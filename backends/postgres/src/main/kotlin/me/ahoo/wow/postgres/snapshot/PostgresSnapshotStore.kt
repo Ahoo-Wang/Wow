@@ -588,6 +588,37 @@ class PostgresSnapshotStore(
         return SnapshotNewest.Unsupported
     }
 
+    override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean = dispatcher.jdbcRead {
+        require(type.context == context) { "$type is not in context $context." }
+        require(fingerprint.isNotBlank() && SnapshotRecord.WITHOUT !in fingerprint) {
+            "A schema fingerprint is non-blank and carries no '${SnapshotRecord.WITHOUT}' suffix."
+        }
+        if (type.name in removed) {
+            return@jdbcRead false
+        }
+        dataSource.autoCommitted { connection ->
+            val tables = PostgresSnapshotTables(context, type.name)
+            if (PostgresFormat.finds(connection, PostgresSnapshotTables.TABLES) &&
+                tables.recorded(connection)?.removed == true
+            ) {
+                removed.found(type.name)
+                return@autoCommitted false
+            }
+            try {
+                connection.prepareStatement(tables.outdated).use { query ->
+                    query.setString(1, fingerprint)
+                    query.executeQuery().use { rows -> rows.next() }
+                }
+            } catch (failure: SQLException) {
+                if (failure.sqlState == UNDEFINED_TABLE) {
+                    false
+                } else {
+                    throw PostgresFailures.translate(failure)
+                }
+            }
+        }
+    }
+
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = dispatcher.jdbcRead {
         require(ref.type.context == context) { "$ref is not in context $context." }

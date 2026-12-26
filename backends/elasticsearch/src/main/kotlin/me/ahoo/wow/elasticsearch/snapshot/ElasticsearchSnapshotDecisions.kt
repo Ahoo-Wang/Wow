@@ -13,7 +13,13 @@
 
 package me.ahoo.wow.elasticsearch.snapshot
 
+import co.elastic.clients.elasticsearch._types.Script
+import co.elastic.clients.elasticsearch._types.ScriptLanguage
+import co.elastic.clients.elasticsearch._types.mapping.RuntimeField
+import co.elastic.clients.elasticsearch._types.mapping.RuntimeFieldType
 import co.elastic.clients.elasticsearch._types.query_dsl.Query
+import co.elastic.clients.elasticsearch.core.SearchRequest
+import co.elastic.clients.json.JsonData
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.AGGREGATE_ID
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.CLAIM_EPOCH
@@ -118,4 +124,46 @@ internal object ElasticsearchSnapshotDecisions {
         ),
         tag = ElasticsearchSnapshotDocuments.tagOf(source),
     )
+
+    private const val OUTDATED_RUNTIME_FIELD = "wow_outdated_shape"
+
+    private const val OUTDATED_SCRIPT = """
+        def fp = params._source.schema_fingerprint;
+        if (fp == null) { emit(true); return; }
+        String s = fp.toString();
+        int cut = s.indexOf(params.without);
+        String base = cut >= 0 ? s.substring(0, cut) : s;
+        emit(!params.fingerprint.equals(base));
+    """
+
+    /**
+     * Ephemeral runtime-field search asking [index] for one snapshot whose `schema_fingerprint` (stripped of
+     * [SnapshotRecord.WITHOUT]) differs from [fingerprint], without touching index mappings (#10343).
+     */
+    fun outdatedSearch(index: String, fingerprint: String): SearchRequest = SearchRequest.of { search ->
+        search.index(index)
+            .size(1)
+            .allowPartialSearchResults(false)
+            .trackTotalHits { it.enabled(false) }
+            .source { it.fetch(false) }
+            .runtimeMappings(
+                OUTDATED_RUNTIME_FIELD,
+                RuntimeField.of { field ->
+                    field.type(RuntimeFieldType.Boolean)
+                        .script(
+                            Script.of { script ->
+                                script.lang(ScriptLanguage.Painless)
+                                    .source { it.scriptString(OUTDATED_SCRIPT) }
+                                    .params(
+                                        mapOf(
+                                            "fingerprint" to JsonData.of(fingerprint),
+                                            "without" to JsonData.of(SnapshotRecord.WITHOUT),
+                                        ),
+                                    )
+                            },
+                        )
+                },
+            )
+            .query { q -> q.term { t -> t.field(OUTDATED_RUNTIME_FIELD).value(true) } }
+    }
 }

@@ -70,6 +70,29 @@ class PostgresReadsReplicaIntegrationTest {
                     standbyQueryPool.connection.use { conn ->
                         conn.prepareStatement("SELECT pg_wal_replay_pause()").use { it.executeQuery().close() }
                     }
+                    // Commit a write on the primary while standby WAL replay is paused so the standby is genuinely behind.
+                    writePool.connection.use { conn ->
+                        conn.createStatement().use { stmt ->
+                            stmt.execute("CREATE TABLE IF NOT EXISTS replica_probe_check (id INT PRIMARY KEY)")
+                            stmt.execute("INSERT INTO replica_probe_check (id) VALUES (1) ON CONFLICT DO NOTHING")
+                        }
+                    }
+                    primaryQueryPool.connection.use { conn ->
+                        conn.prepareStatement("SELECT count(*) FROM replica_probe_check").use { query ->
+                            query.executeQuery().use { rs ->
+                                rs.next().assert().isTrue()
+                                rs.getInt(1).assert().isEqualTo(1)
+                            }
+                        }
+                    }
+                    standbyQueryPool.connection.use { conn ->
+                        conn.prepareStatement("SELECT pg_is_wal_replay_paused()").use { query ->
+                            query.executeQuery().use { rs ->
+                                rs.next().assert().isTrue()
+                                rs.getBoolean(1).assert().isTrue()
+                            }
+                        }
+                    }
                     val primaryStore = PostgresStore(
                         StoreConfig.of("primary", PostgresStoreProvider.TYPE),
                         writePool,

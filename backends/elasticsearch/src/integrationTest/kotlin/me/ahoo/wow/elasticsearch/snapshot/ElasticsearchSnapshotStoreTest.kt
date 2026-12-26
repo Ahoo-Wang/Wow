@@ -592,6 +592,32 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         store.rebuilds.pending(orders, 2, limit = 10).map { it.ref }.assert().containsExactly(newerOrder.ref)
     }
 
+    @Test
+    fun `outdated checks schema_fingerprint via an ephemeral runtime field without mutating persisted mappings`(): Unit =
+        runBlocking {
+            val context = ElasticsearchFixture.newContext()
+            val store = createStore(context) as ElasticsearchSnapshotStore
+            val type = AggregateType(context, "aggregate")
+            val index = ElasticsearchFixture.names.snapshots(context, type.name)
+            val current = "0123456789abcdef"
+            val older = "fedcba9876543210"
+            store.save(snapshot("a", 1, aggregate = type).copyWith(schemaFingerprint = older, epoch = 1))
+                .assert().isEqualTo(SnapshotSaveOutcome.Written)
+            val before = ElasticsearchFixture.client.indices().getMapping { it.index(index) }.await()
+                .mappings().values.single().mappings()
+            store.rebuilds.outdated(type, current).assert().isTrue()
+            store.rebuilds.outdated(type, older).assert().isFalse()
+
+            val after = ElasticsearchFixture.client.indices().getMapping { it.index(index) }.await()
+                .mappings().values.single().mappings()
+            after.toString().assert().isEqualTo(before.toString())
+            after.runtime().assert().doesNotContainKey("wow_outdated_shape")
+            after.properties().assert().doesNotContainKey("wow_outdated_shape")
+            val fpMapping = checkNotNull(after.properties()["schema_fingerprint"]?.keyword())
+            fpMapping.index().assert().isEqualTo(false)
+            fpMapping.docValues()?.enabled().assert().isEqualTo(false)
+        }
+
     private companion object {
         const val ALLOCATION_DELAY = 1_500L
         const val LONG_TENANT = 64

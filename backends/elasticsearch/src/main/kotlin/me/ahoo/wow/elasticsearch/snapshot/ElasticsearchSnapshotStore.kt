@@ -481,6 +481,35 @@ class ElasticsearchSnapshotStore internal constructor(
         return SnapshotNewest.Found(ElasticsearchSnapshotDocuments.newestSnapshot(type, source))
     }
 
+    override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean {
+        require(type.context == context) { "$type is not in context $context." }
+        require(fingerprint.isNotBlank() && SnapshotRecord.WITHOUT !in fingerprint) {
+            "A schema fingerprint is non-blank and carries no '${SnapshotRecord.WITHOUT}' suffix."
+        }
+        val index = names.snapshots(context, type.name)
+        if (isRemovedPersisted(type.name, index)) {
+            return false
+        }
+        val request = ElasticsearchSnapshotDecisions.outdatedSearch(index, fingerprint)
+        val response = try {
+            refreshForNewest(index)
+            whenShardReady { client.search(request, ObjectNode::class.java).awaitElasticsearch() }
+        } catch (failure: ElasticsearchException) {
+            if (ElasticsearchFailures.isIndexNotFound(failure)) {
+                return false
+            }
+            throw failure
+        }
+        val failedShards = response.shards().failed().toInt()
+        if (response.timedOut() || failedShards > 0) {
+            throw StorageUnavailableException(
+                "Outdated snapshot shape search of [$index] was incomplete " +
+                    "(timedOut=${response.timedOut()}, failedShards=$failedShards).",
+            )
+        }
+        return response.hits().hits().isNotEmpty()
+    }
+
     /**
      * Whether [aggregate]'s table is recorded removed — in memory or in the persisted `wow_snapshot_table` registry —
      * read-only, without creating the registry index when missing.

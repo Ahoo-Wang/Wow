@@ -23,6 +23,7 @@ import com.mongodb.client.model.BulkWriteOptions
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
+import com.mongodb.client.model.Projections
 import com.mongodb.client.model.Sorts
 import com.mongodb.client.model.UpdateOneModel
 import com.mongodb.client.model.UpdateOptions
@@ -421,6 +422,31 @@ class MongoSnapshotStore(
     override suspend fun newest(type: AggregateType): SnapshotNewest {
         require(type.context == context) { "$type is not in context $context." }
         return SnapshotNewest.Unsupported
+    }
+
+    override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean = dispatcher.mongoRead {
+        require(type.context == context) { "$type is not in context $context." }
+        require(fingerprint.isNotBlank() && SnapshotRecord.WITHOUT !in fingerprint) {
+            "A schema fingerprint is non-blank and carries no '${SnapshotRecord.WITHOUT}' suffix."
+        }
+        if (type.name in removed) {
+            return@mongoRead false
+        }
+        val name = collectionName(context, type.name)
+        if (tables.isRemovedPersisted(name)) {
+            removed += type.name
+            return@mongoRead false
+        }
+        val rawFingerprint = Document("\$ifNull", listOf("\$$SCHEMA_FINGERPRINT", ""))
+        val base = Document(
+            "\$arrayElemAt",
+            listOf(
+                Document("\$split", listOf(rawFingerprint, SnapshotRecord.WITHOUT)),
+                0,
+            ),
+        )
+        val filter = Document("\$expr", Document("\$ne", listOf(base, fingerprint)))
+        database.getCollection(name).find(filter).projection(Projections.include(ID)).limit(1).first() != null
     }
 
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.

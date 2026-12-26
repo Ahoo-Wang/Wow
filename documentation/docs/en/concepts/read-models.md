@@ -31,7 +31,7 @@ Snapshots are derived state, never the source of truth. If a snapshot is missing
 - **Targeted repair**: Trigger a system rebuild command for specific aggregate IDs.
 - **New snapshot store**: Populate a new store from the log while queries report `Wow-Freshness: rebuilding` ([Rebuild and Replay](../operate/replay)).
 
-Every snapshot, events, and dataset query response (including descriptors, `304`, SSE streams, and `single` `404`) carries the `Wow-Freshness` header (`current`, `rebuilding`, `behind`, or `unknown`), reporting lag past 1 minute, parked entries, rebuilds, and replica reads explicitly ([HTTP Reference](../reference/http#responses)).
+Every snapshot, events, and dataset query response (including descriptors, `304`, SSE streams, and `single` `404`) carries the `Wow-Freshness` header (`current`, `rebuilding`, `behind`, or `unknown`), reporting lag past 1 minute, parked entries, older-shape snapshots (checked at startup and hourly until a raised revision rebuilds them), rebuilds, and replica reads explicitly ([HTTP Reference](../reference/http#responses)).
 
 ## Three Query Models {#three-query-models}
 

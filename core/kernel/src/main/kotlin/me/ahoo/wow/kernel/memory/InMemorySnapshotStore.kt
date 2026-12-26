@@ -147,6 +147,19 @@ class InMemorySnapshotStore : SnapshotStore, SnapshotRebuildStore {
         return SnapshotNewest.Found(found.record())
     }
 
+    override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean {
+        require(fingerprint.isNotBlank() && SnapshotRecord.WITHOUT !in fingerprint) {
+            "A schema fingerprint is non-blank and carries no '${SnapshotRecord.WITHOUT}' suffix."
+        }
+        if (tables[type]?.removed == true) {
+            return false
+        }
+        return snapshots.values.any { stored ->
+            stored.snapshot.ref.type == type &&
+                stored.snapshot.schemaFingerprint.substringBefore(SnapshotRecord.WITHOUT) != fingerprint
+        }
+    }
+
     private companion object {
         /** By tenant, then aggregate id, each by code point, as a database's binary collation orders them. */
         val KEY_ORDER: Comparator<AggregateRef> = Comparator { left, right ->

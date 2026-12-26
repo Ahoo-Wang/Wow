@@ -98,6 +98,16 @@ interface SnapshotRebuildStore {
      * never implicitly create a missing table, collection or index.
      */
     suspend fun newest(type: AggregateType): SnapshotNewest
+
+    /**
+     * Whether [type]'s snapshot table holds at least one snapshot whose [SnapshotRecord.schemaFingerprint], stripped of
+     * any [SnapshotRecord.WITHOUT] suffix (`LeftOutFields`), differs from [fingerprint].
+     *
+     * Used by background read-freshness sampling at startup and hourly so queries answer `behind` when a state gained a
+     * field without raising `stateRevision` (#10343). Must never implicitly create a missing table, collection, or
+     * index; returns `false` when the table is empty, missing, or recorded removed.
+     */
+    suspend fun outdated(type: AggregateType, fingerprint: String): Boolean
 }
 
 /**

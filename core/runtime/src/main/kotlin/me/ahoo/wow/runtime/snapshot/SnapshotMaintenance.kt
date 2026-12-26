@@ -180,6 +180,16 @@ class SnapshotMaintenance(
     /** The snapshot store names managed by this maintenance. */
     internal fun stores(): Set<String> = stored.keys
 
+    /** The aggregate types stored in [store]. */
+    internal fun typesOf(store: String): Set<AggregateType> = stored.getValue(store)
+
+    /** The current model's state schema fingerprint for [type], without any `LeftOutFields` suffix. */
+    internal fun fingerprintOf(type: AggregateType): String = codec.stateSchemaFingerprint(models.getValue(type))
+
+    /** Whether [store] holds any snapshot of [type] in an older state schema shape than this node's model. */
+    internal suspend fun outdatedShape(store: String, type: AggregateType): Boolean =
+        storeOf(store).rebuilds.outdated(type, fingerprintOf(type))
+
     /**
      * Refreshes the cached table records of [store] for standby freshness sampling without claiming or acquiring
      * leases (a table read may still record the store's guarded `removed` mark as allowed by SPI).

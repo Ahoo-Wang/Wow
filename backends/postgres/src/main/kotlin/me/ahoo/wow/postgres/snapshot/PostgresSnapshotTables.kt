@@ -22,6 +22,7 @@ import me.ahoo.wow.postgres.inTransaction
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.PendingSnapshots
 import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.snapshot.SnapshotTag
 import org.slf4j.LoggerFactory
@@ -239,6 +240,10 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         UPDATE $snapshot SET stale_version = GREATEST(COALESCE(stale_version, 0), version)
         WHERE tenant_id = ? AND aggregate_id = ?
     """.trimIndent()
+
+    /** Checks whether any row carries another state schema fingerprint after stripping `LeftOutFields` (` without `). */
+    val outdated =
+        "SELECT 1 FROM $snapshot WHERE split_part(schema_fingerprint, '${SnapshotRecord.WITHOUT}', 1) IS DISTINCT FROM ? LIMIT 1"
 
     private val keys =
         "SELECT tenant_id, aggregate_id, version, claim_epoch, schema_fingerprint, stale_version, " +

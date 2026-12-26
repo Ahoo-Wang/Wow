@@ -19,6 +19,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
@@ -324,6 +325,45 @@ abstract class SnapshotStoreSpec : SnapshotTableCases() {
         store.save(snapshot("a", 1))
         store.load(type.ref("tenant", "missing")).assert().isNull()
         store.load(type.ref("nobody", "a")).assert().isNull()
+    }
+
+    @Test
+    fun `outdated reports whether any stored snapshot carries another state schema fingerprint`(): Unit = runBlocking {
+        val store = createStore()
+        val current = "0123456789abcdef"
+        val older = "fedcba9876543210"
+        // Missing / empty table answers false without creating structures.
+        store.rebuild.outdated(type, current).assert().isFalse()
+
+        // Current-shape snapshots — complete or with a LeftOutFields suffix — are not outdated.
+        store.save(snapshot("a", 1).copyWith(schemaFingerprint = current, epoch = 1))
+            .assert().isEqualTo(SnapshotSaveOutcome.Written)
+        store.save(snapshot("b", 1).copyWith(schemaFingerprint = "$current without Added:x.Added.note", epoch = 1))
+            .assert().isEqualTo(SnapshotSaveOutcome.WrittenPending)
+        store.rebuild.outdated(type, current).assert().isFalse()
+
+        // An older-shape snapshot (plain or with a LeftOutFields suffix) makes the table outdated.
+        val oldRow = snapshot("c", 1).copyWith(schemaFingerprint = "$older without *", epoch = 1)
+        store.save(oldRow).assert().isEqualTo(SnapshotSaveOutcome.WrittenPending)
+        store.rebuild.outdated(type, current).assert().isTrue()
+
+        // Rewriting that row to the current shape ends outdated.
+        val tag = checkNotNull(store.load(oldRow.ref)).tag
+        store.rebuild.rewrite(oldRow.copyWith(schemaFingerprint = current, stateRevision = 2, epoch = 2), tag)
+            .assert().isTrue()
+        store.rebuild.outdated(type, current).assert().isFalse()
+
+        // Plain older-shape snapshot (no suffix) is outdated too.
+        store.save(snapshot("d", 1).copyWith(schemaFingerprint = older, epoch = 1))
+            .assert().isEqualTo(SnapshotSaveOutcome.Written)
+        store.rebuild.outdated(type, current).assert().isTrue()
+
+        // Blank or suffixed fingerprints are refused.
+        assertThrownBy<IllegalArgumentException> { runBlocking { store.rebuild.outdated(type, "") } }
+        assertThrownBy<IllegalArgumentException> { runBlocking { store.rebuild.outdated(type, "   ") } }
+        assertThrownBy<IllegalArgumentException> {
+            runBlocking { store.rebuild.outdated(type, "$current without Added:x.Added.note") }
+        }
     }
 
     @Test
