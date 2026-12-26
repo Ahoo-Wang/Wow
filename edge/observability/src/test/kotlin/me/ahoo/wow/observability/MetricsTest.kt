@@ -77,9 +77,11 @@ class MetricsTest {
         val dataset = AggregateType(SALES, "revenue")
         queries.start(dataset, QueryType.COUNT, QueryModel.DATASET).observe { }
         val span = telemetry.named("query $dataset").single()
-        span.attr(WowAttributes.DATASET).assert().isEqualTo("revenue")
+        span.attr("wow.context").assert().isEqualTo(SALES)
+        span.attr("wow.dataset").assert().isEqualTo("revenue")
+        span.attr("wow.query.type").assert().isEqualTo("count")
         span.attributes.asMap().keys.map { it.key }.assert().doesNotContain(WowAttributes.AGGREGATE)
-        telemetry.meters.find(WowMetrics.DATASET_QUERY_DURATION.name)
+        telemetry.meters.find("wow.query.dataset.duration")
             .tags(WowMetrics.DATASET_QUERY_DURATION.tagsOf(SALES, "revenue", "count", ObservedOutcome.OK.value))
             .timer()?.count().assert().isEqualTo(1L)
         telemetry.meters.find(WowMetrics.QUERY_DURATION.name).timer().assert().isNull()

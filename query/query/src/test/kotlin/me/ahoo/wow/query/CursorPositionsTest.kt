@@ -320,6 +320,21 @@ class CursorPositionsTest {
     }
 
     @Test
+    fun `a token of each model matches its frozen wire encoding byte for byte`() {
+        val position = CursorPosition(listOf("aggregate-1"))
+        val golden = mapOf(
+            QueryModel.SNAPSHOT to "AsZTEHfQNsYT7UoXdT0FEelbImFnZ3JlZ2F0ZS0xIl0",
+            QueryModel.EVENTS to "Am4qiO0CpHY-lpfdhW6hHipbImFnZ3JlZ2F0ZS0xIl0",
+            QueryModel.DATASET to "AoLENg9PcnLtr2YJVsGi1WNbImFnZ3JlZ2F0ZS0xIl0",
+        )
+        golden.forEach { (model, expected) ->
+            val modelSchema = gatewaySchema(model)
+            CursorTokens.encode(position, aggregate, modelSchema, sort, codec).assert().isEqualTo(expected)
+            CursorTokens.decode(expected, aggregate, modelSchema, sort, codec).assert().isEqualTo(position)
+        }
+    }
+
+    @Test
     fun `a token for another aggregate, model, sort or in another version is the invalid cursor`() {
         val token = CursorTokens.encode(CursorPosition(listOf("aggregate-1")), aggregate, schema, sort, codec)
         val bytes = Base64.getUrlDecoder().decode(token)

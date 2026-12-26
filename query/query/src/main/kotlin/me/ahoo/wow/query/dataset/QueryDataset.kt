@@ -354,15 +354,9 @@ class QueryDataset @InternalWowApi constructor(
         fun parse(name: DatasetName, document: String): QueryDataset =
             parseDatasetDocument(name.toAggregateType(), document)
 
-        /** The dataset name `{context}.{dataset}`: the context is everything before the last dot. */
+        /** The dataset name `{context}.{dataset}`, parsed by [DatasetName.parse]. */
         @JvmStatic
-        fun nameOf(name: String): AggregateType {
-            val separator = name.lastIndexOf('.')
-            require(separator > 0 && separator < name.length - 1) {
-                "Dataset name [$name] must be {context}.{dataset}."
-            }
-            return AggregateType(name.substring(0, separator), name.substring(separator + 1))
-        }
+        fun nameOf(name: String): AggregateType = DatasetName.parse(name).toAggregateType()
     }
 
     override fun equals(other: Any?): Boolean =
@@ -435,7 +429,7 @@ class QueryDatasetBuilder(private val name: AggregateType) {
 
     /** The rows are of the aggregate [aggregate] (`context.aggregate`), whose id column [id] holds: its policy decides. */
     fun access(aggregate: String, id: String) {
-        access = QueryDatasetAccess(QueryDataset.nameOf(aggregate), QueryField(id))
+        access = QueryDatasetAccess(parseAggregateType(aggregate), QueryField(id))
     }
 
     /** Adds a governed aggregate source binding ([QueryDatasetAccessSource]) to this dataset's scope. */
@@ -554,6 +548,15 @@ class QueryDatasetBuilder(private val name: AggregateType) {
             exactNumbers = exactNumbers,
         )
     }
+}
+
+/** Parses an aggregate name `{context}.{aggregate}`: the context is everything before the last dot. */
+internal fun parseAggregateType(value: String): AggregateType {
+    val separator = value.lastIndexOf('.')
+    require(separator > 0 && separator < value.length - 1) {
+        "Aggregate name [$value] must be {context}.{aggregate}."
+    }
+    return AggregateType(value.substring(0, separator), value.substring(separator + 1))
 }
 
 /** Whether this field is [other], above it or inside it: one protects the other. */

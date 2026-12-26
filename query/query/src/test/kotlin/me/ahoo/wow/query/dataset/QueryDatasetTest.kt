@@ -21,6 +21,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.MaskRule
 import me.ahoo.wow.query.schema.QueryMask
@@ -108,12 +109,42 @@ class QueryDatasetTest {
     }
 
     @Test
-    fun `a dataset name is its context and the name after the last dot`() {
+    fun `a dataset name follows DatasetName rules while scope access parses dotted aggregate names`() {
         QueryDataset.nameOf("analytics.orders").assert().isEqualTo(ORDERS)
-        QueryDataset.nameOf("shop.v2.sales").assert().isEqualTo(AggregateType("shop.v2", "sales"))
-        listOf("orders", ".orders", "analytics.").forEach { name ->
+        listOf("orders", ".orders", "analytics.", "shop.v2.sales", "1bad.sales", "shop.1bad").forEach { name ->
             assertThrows<IllegalArgumentException> { QueryDataset.nameOf(name) }
         }
+        val dottedAccess = QueryDataset.of(DatasetName.of("analytics", "orders")) {
+            tenant("tenant_id")
+            access("shop.v2.order", "order_id")
+            field("tenant_id") {}
+            field("order_id") {}
+        }
+        dottedAccess.scope.access!!.aggregate.assert().isEqualTo(AggregateType("shop.v2", "order"))
+        val parsed = QueryDataset.parse(
+            DatasetName.of("analytics", "orders"),
+            """{ "scope": { "tenant": "t", "access": { "aggregate": "shop.v2.order", "id": "o" } }, "fields": { "t": {}, "o": {} } }""",
+        )
+        parsed.scope.access!!.aggregate.assert().isEqualTo(AggregateType("shop.v2", "order"))
+    }
+
+    @Test
+    fun `datasets and dataset files accept DatasetName overloads and refuse invalid file names`(@TempDir config: Path) {
+        val ordersName = DatasetName.of("analytics", "orders")
+        val datasets = QueryDatasets(listOf(orders()))
+        datasets[ordersName].assert().isEqualTo(orders())
+        datasets.remove(ordersName).assert().isTrue()
+        datasets[ordersName].assert().isNull()
+
+        write(config, "analytics.orders", """{ "scope": { "tenant": "t" }, "fields": { "t": {} } }""")
+        val loader = files(config)
+        loader.load(ordersName).datasetName.assert().isEqualTo(ordersName)
+        loader.loadAll(listOf(ordersName))[ordersName].assert().isNotNull()
+
+        write(config, "shop.v2.sales", """{ "scope": { "tenant": "t" }, "fields": { "t": {} } }""")
+        assertThrows<IllegalArgumentException> { loader.loadDirectory() }.message.assert()
+            .contains("shop.v2.sales.json")
+            .contains("Rename")
     }
 
     @Test

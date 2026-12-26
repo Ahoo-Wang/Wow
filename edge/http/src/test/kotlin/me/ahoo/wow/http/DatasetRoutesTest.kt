@@ -350,8 +350,12 @@ class DatasetRoutesTest {
         node.get("/wow/dataset/shop/none/query", "alice").assertQueryProblem(404, notFound)
         node.query("""{"kind":"count","filter":{"op":"match-all"}}""", path = REGIONS).assertQueryProblem(404, notFound)
         node.get(REGIONS, "alice").assertQueryProblem(404, notFound)
-        // A path whose context or name is no aggregate type's names no dataset either.
+        // A path whose context or name DatasetName refuses names no dataset either.
         node.get("/wow/dataset/shop/-/query", "alice").assertQueryProblem(404, notFound)
+        node.get("/wow/dataset/shop.v2/sales/query", "alice").assertQueryProblem(404, notFound)
+        node.query("""{"kind":"count","filter":{"op":"match-all"}}""", path = "/wow/dataset/shop.v2/sales/query")
+            .assertQueryProblem(404, notFound)
+        node.get("/wow/dataset/shop/1sales/query", "alice").assertQueryProblem(404, notFound)
         val platform = mapOf(WowHeaders.SCOPE to "tenant=\"(0)\", owner=?0, space=?0", "X-Admin" to "yes")
         node.query("""{"kind":"count","filter":{"op":"match-all"}}""", path = REGIONS, headers = platform)
             .body!!["count"].asLong().assert().isEqualTo(1)
@@ -496,6 +500,34 @@ class DatasetRoutesTest {
                 refused.status.assert().isEqualTo(400)
                 refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
             }
+    }
+
+    @Test
+    fun `peer read dataset routes should answer 404 for names DatasetName refuses`() {
+        val services = DeclaredServices.resolver(TENANT)
+        val client = WebTestClient.bindToRouterFunction(
+            peerReadRoutes(node.manifest, node.gateway, services, node.httpQueries),
+        ).build()
+        val call = CallHeaders.format(CallContext.of("c", TENANT, Scope("alice"), Causation("c", "c")))
+        val body = """{"kind":"list","filter":{"op":"match-all"}}"""
+        listOf("/wow/dataset/shop.v2/sales/query", "/wow/dataset/shop/1sales/query").forEach { invalidPath ->
+            client.post().uri(invalidPath)
+                .header(WowHeaders.SERVICE, SERVICE)
+                .header(WowHeaders.CALL, call)
+                .header("Content-Type", "application/json")
+                .bodyValue(body)
+                .answer().let { notFound ->
+                    notFound.status.assert().isEqualTo(404)
+                    notFound.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_DATASET_NOT_FOUND)
+                }
+            client.get().uri(invalidPath)
+                .header(WowHeaders.SERVICE, SERVICE)
+                .header(WowHeaders.CALL, call)
+                .answer().let { notFound ->
+                    notFound.status.assert().isEqualTo(404)
+                    notFound.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_DATASET_NOT_FOUND)
+                }
+        }
     }
 
     private companion object {

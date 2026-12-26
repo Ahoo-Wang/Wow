@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelProfile
 import me.ahoo.wow.query.schema.QuerySchemaContext
@@ -122,6 +123,8 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
 
     operator fun get(name: AggregateType): QueryDataset? = byName[name]
 
+    operator fun get(name: DatasetName): QueryDataset? = byName[name.toAggregateType()]
+
     /**
      * Follows every later change; the datasets already here are [all]. Returns an [AutoCloseable] handle whose
      * [AutoCloseable.close] unregisters this listener idempotently.
@@ -153,6 +156,9 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
     fun put(dataset: QueryDataset) = mutate(dataset) { resolved ->
         byName[dataset.name]?.let { QueryDatasetChange.Replaced(it, resolved) } ?: QueryDatasetChange.Added(resolved)
     }
+
+    /** Removes the dataset of [name]; `false` when there is none. */
+    fun remove(name: DatasetName): Boolean = remove(name.toAggregateType())
 
     /** Removes the dataset of [name]; `false` when there is none. */
     fun remove(name: AggregateType): Boolean {

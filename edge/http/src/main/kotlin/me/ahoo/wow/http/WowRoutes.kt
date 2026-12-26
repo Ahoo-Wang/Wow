@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.problem.ProblemMapper
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.AcceptPolicy
@@ -54,6 +55,7 @@ import me.ahoo.wow.openapi.OpenApiOptions
 import me.ahoo.wow.openapi.OpenApiSecurityScheme
 import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.dataset.DatasetQueryGateways
+import me.ahoo.wow.query.dataset.toAggregateType
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.runtime.admission.CommandGateway
@@ -587,7 +589,7 @@ private const val DATASET_NAME = "dataset"
 
 /** The dataset name of [request]'s path, or null when its segments cannot name one. */
 private fun datasetOf(request: ServerRequest): AggregateType? = try {
-    AggregateType(request.pathVariable(DATASET_CONTEXT), request.pathVariable(DATASET_NAME))
+    DatasetName.of(request.pathVariable(DATASET_CONTEXT), request.pathVariable(DATASET_NAME)).toAggregateType()
 } catch (_: IllegalArgumentException) {
     null
 }
