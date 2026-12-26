@@ -221,7 +221,7 @@ wow:
 
 1. 等到该 Sink 所写的聚合没有一个的 `wow.access.walk.pending` 为 `1`。等不了时，先停下所有节点，在第 4 步把它们全部启动，不要滚动重启；如果遍历期间运行过更旧访问模式的节点，同时提高访问修订号（[访问属性](./replay#access-attributes)）。
 2. 清空索引：删除它的具体索引 `<name>--1`，因为 Elasticsearch 不经由别名删除索引。若保留文档就重放，每次写入都可能重新读取聚合的整段历史。
-3. 把存储的 Sink 代数加一：`wow.stores.<name>.sink.generation`，默认 1。
+3. 把 `wow.stores.<name>.sink.generation` 设为运行过的最高代数加一（默认是 1，所以第一次调高是调到 2）。每个 `wow.subscriptions.[…wow.elasticsearch-sink.<aggregate>]` 或 `wow.subscriptions.[…wow.elasticsearch-sink@<n>.<aggregate>]` 配置项也要一起改名为新一代的名字（`wow.elasticsearch-sink@<n>.<aggregate>`）：留在旧名字下的配置项会让启动被拒绝。
 4. 滚动重启节点。
 
 Sink 随后作为新的订阅 `wow.elasticsearch-sink@<n>.<aggregate>` 运行，该存储的 Sink 写入的每个聚合一个，各自从日志开头写起；在 `ddl: auto` 下，Sink 在启动时保存任何检查点之前重新建出这一对；在 `ddl: validate` 下，滚动重启节点前须先建出替代的具体索引 `<name>--1` 及其写别名 `<name>`（新一代的检查点从 0 开始，启动会拒绝缺失的事件索引）。代数只能调高：调低会续用那一代的检查点，已删除的不会再写。节点滚动期间新旧两代都在写，这无害，因为一个提交的文档只有一个 id。旧一代的检查点留着，它停放的条目也留着：每个节点首次启动时以旧名字告警它们，`GET /wow/ops/subscriptions` 把它们列为 `orphans`（[改名与回卷](./ops-console#rename-and-rewind)）。这些停放条目属于已清空的目标：在 ops 控制台里跳过它们。调低代数，较高的那一代也会这样显示为遗留，这正是代数只能调高的原因。 两者都不需要自己的备份（[备份与恢复](./backup)）。

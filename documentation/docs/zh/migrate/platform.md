@@ -11,7 +11,7 @@ outline: deep
 | 9.x 服务 | V10 对应形态 | 数据迁移方式 |
 | --- | --- | --- |
 | 补偿服务 | ops 服务与控制台（汇总各服务失败台账） | 随各服务历史由 `migrate-data` 一并导入 |
-| 视图存储 | V10 视图存储 | 作为标准 Wow 服务，由 `migrate-data` 导入 |
+| 视图存储 | V10 视图存储 | 事件历史由 `migrate-data` 导入；9.x 保存的视图会被 V10 视图引擎拒绝，须重新创建 |
 | 数据集注册中心 | 分析目录*（孵化中）* | 在 V10 数仓表之上重新定义，不迁移旧定义 |
 
 平台服务也是服务群依赖图中的节点，应与依赖它们的业务服务在同一窗口完成切换（[找出服务群](./cutover#find-the-estate)）。逐项能力对照见[V10 中的 9.x 能力](./capabilities)。
@@ -30,14 +30,18 @@ outline: deep
 
 ## 视图存储 → V10 视图存储 {#view-store-→-v10-view-store}
 
-用于持久化视图引擎视图与仪表盘的视图存储已基于 V10 重写。它本身就是一个标准 Wow 服务，因此只需像普通业务服务一样，用 `migrate-data` 将 9.x 视图历史导入 V10 日志。
-
-V10 视图存储可直接兼容读取导入的 9.x 历史：
+用于持久化视图引擎视图与仪表盘的视图存储已基于 V10 重写。它本身就是一个标准 Wow 服务，因此可用 `migrate-data` 将 9.x 视图历史导入 V10 日志，且 V10 视图存储可直接读取导入的历史事件：
 
 - **视图 `kind` 自动升级：** 9.x 未在视图上记录 `kind`，而修订号 2 的 `ViewCreated` 和 `ViewSaved` 要求携带该字段。内置 `@Upgrade` 函数会从 9.x 视图配置中提取 `kind`；若某条历史配置缺失 `kind`，读取会报错并点名该视图（详见[演进事件](../guide/event-evolution)）。
 - **只读历史受众变更事件：** 9.x 将视图转移给其他受众（所有者转移）的操作保留为只读历史事件 `ViewAudienceChanged`，既有视图仍按原受众与所有者加载，但 V10 命令不再产生该事件。
 
-切换时将 V10 视图引擎及 `@ahoo-wang/wow-view-store` 客户端指向 V10 视图存储的新路由。
+**9.x 保存的视图无法在 V10 视图引擎中打开，必须重新创建。** 修订号 1 事件的升级只补充 `kind`，保留了 9.x 写入的配置关键字（`TERMS`、`COUNT`、`SUM`、`EQ`、`DESC`），而 V10 视图引擎只识别 V10 的小写关键字（`terms`、`count`、`sum`、`eq`、`desc`）并会拒绝 9.x 配置（例如分析视图报 `analysis.group.unsupported` 与 `analysis.metric.type-unknown`，列表视图拒绝排序）。9.x 页面保存在浏览器本地存储（`localStorageSnapshot`）中的视图同样带有这些 9.x 关键字，且没有导入路径。
+
+切换后按以下顺序重建已保存视图：
+
+1. 将 V10 视图引擎及 `@ahoo-wang/wow-view-store` 客户端指向 V10 视图存储的新路由。
+2. 从 V10 视图存储列出导入的 9.x 视图（`POST /view-store/view/snapshot/query` 或 `GET /view-store/views/{id}`），查看每个视图的定义、受众、所有者与原配置。
+3. 在 V10 视图引擎中重新创建这些视图，并删除旧的 9.x 视图。
 
 ## 数据集注册中心 → 分析目录 {#dataset-registry-→-analytics-catalog}
 
