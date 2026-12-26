@@ -28,7 +28,7 @@ import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.mask.MaskedPaths
 import me.ahoo.wow.query.schema.LogicalQuerySchema
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.spi.auth.Authorization
 import tools.jackson.databind.node.ObjectNode
@@ -123,7 +123,7 @@ internal object DatasetPolicyEnforcement {
         val verdict = authorizer.authorize(caller, read)
         if (verdict !is Authorization.Denied) {
             // Every read of the gateway sets its own: one that does not must not run without its policy.
-            checkNotNull(coroutineContext[Operation]) { "A read of [${read.type}] runs outside its dataset policy." }
+            checkNotNull(coroutineContext[Operation]) { "A read of [${read.ref}] runs outside its dataset policy." }
                 .decide(caller, read)
         }
         verdict
@@ -164,7 +164,7 @@ internal object DatasetPolicyEnforcement {
     ): DatasetPolicyDecision {
         if (resolver === DatasetPolicyResolver.ALLOW_ALL) return DatasetPolicyDecision.ALLOW
         val acting = caller.caller ?: return DatasetPolicyDecision.ALLOW
-        val action = ReadAction(dataset.name, QueryModel.DATASET, operation, caller.entry, caller.vouched)
+        val action = ReadAction(QueryModelRef.Dataset(dataset.name), operation, caller.entry, caller.vouched)
         return evaluate(resolver, dataset, acting, action)
     }
 

@@ -105,7 +105,7 @@ class QueryApiTiersTest {
             .filter { Modifier.isPublic(it.modifiers) && !Modifier.isStatic(it.modifiers) && !it.isSynthetic }
             .map { it.name }.distinct()
             .assert().containsExactlyInAnyOrder(
-                *(primitives + "getAggregateType" + "getCursorPositions").toTypedArray()
+                *(primitives + "getRef" + "getCursorPositions").toTypedArray()
             )
         QueryBackend::class.java.declaredMethods.filter { it.name in primitives }.forEach { method ->
             Modifier.isAbstract(method.modifiers).assert().isTrue()

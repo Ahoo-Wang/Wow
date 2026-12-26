@@ -17,7 +17,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
@@ -50,6 +49,7 @@ import me.ahoo.wow.query.dataset.DatasetFloatPlan
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageTimeoutException
@@ -184,7 +184,7 @@ internal class PostgresDatasetQueryBackend(
     private val metadata: PostgresDatasetTableMetadata,
     private val dispatcher: CoroutineDispatcher,
 ) : QueryBackend {
-    override val aggregateType: AggregateType = dataset.name
+    override val ref: QueryModelRef = QueryModelRef.Dataset(dataset.name)
     override val cursorPositions: CursorPositionCodec = CursorPositionCodec.EXACT
     private val fields: List<String> = dataset.declaration.fields.keys.map(QueryField<*>::path)
 

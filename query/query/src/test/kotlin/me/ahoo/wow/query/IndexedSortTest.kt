@@ -42,7 +42,7 @@ import me.ahoo.wow.query.schema.ManifestFixtures
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryFieldBindingTemplate
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryPathSegment
 import me.ahoo.wow.query.schema.QuerySchemaContext
@@ -92,7 +92,7 @@ class IndexedSortTest {
     }
 
     private suspend fun schema(): QueryModelSchema = DefaultQueryModelSchemaProvider(
-        QuerySchemaContext(ManifestFixtures.ORDER, QueryModel.SNAPSHOT),
+        QuerySchemaContext(QueryModelRef.Snapshot(ManifestFixtures.ORDER)),
         listOf(ManifestQuerySchemaSource(ManifestFixtures.manifest(), ManifestFixtures.STRATEGIES)),
         IndexedAdapter,
     ).schema()
@@ -122,7 +122,7 @@ class IndexedSortTest {
             val schema = schema()
             val backend = InMemoryQueryStorage().binding(ManifestFixtures.ORDER).backend
             fun gateway(budget: QueryBudget) = DefaultQueryGateway(
-                ManifestFixtures.ORDER,
+                QueryModelRef.Snapshot(ManifestFixtures.ORDER),
                 backend,
                 FixedQueryModelSchemaProvider(schema),
                 entryPolicy = QueryEntryPolicy(http = budget),
@@ -156,7 +156,7 @@ class IndexedSortTest {
     fun `a sort is judged by its leading written key, and the order admission adds is never refused`() {
         runTest {
             val strict = DefaultQueryGateway(
-                ManifestFixtures.ORDER,
+                QueryModelRef.Snapshot(ManifestFixtures.ORDER),
                 InMemoryQueryStorage().binding(ManifestFixtures.ORDER).backend,
                 FixedQueryModelSchemaProvider(schema()),
                 entryPolicy = QueryEntryPolicy(
@@ -190,7 +190,7 @@ class IndexedSortTest {
     fun `an aggregation sorted by a group is not judged by the record's sort indexes`() {
         runTest {
             val strict = DefaultQueryGateway(
-                ManifestFixtures.ORDER,
+                QueryModelRef.Snapshot(ManifestFixtures.ORDER),
                 InMemoryQueryStorage().binding(ManifestFixtures.ORDER).backend,
                 FixedQueryModelSchemaProvider(schema()),
                 entryPolicy = QueryEntryPolicy(

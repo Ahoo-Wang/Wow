@@ -26,6 +26,7 @@ import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
@@ -69,24 +70,25 @@ class QueryTargets(
     fun ownershipOf(type: AggregateType): Ownership = ownerships.ownershipOf(type)
 
     /**
-     * The query caller [caller] reads [type] as on [entry], in the [target] scope and across the [tenants][reads] it
+     * The query caller [caller] reads [ref] as on [entry], in the [target] scope and across the [tenants][reads] it
      * names, when it names them: the caller's identity acting in the decided tenant and scope, carrying the [target]
      * and, for a cross-tenant read, the tenants it reads. Throws the [QueryError] that refuses it.
      */
     fun of(
-        type: AggregateType,
+        ref: QueryModelRef,
         caller: Caller,
         target: TargetScope? = null,
         reads: CrossTenant? = null,
         entry: QueryEntry = QueryEntry.HTTP,
     ): QueryCaller {
         val named = targetOf(caller, target)
-        check(caller, named, reads, type, originTenantId = caller.tenantId)
+        check(caller, named, reads, ref, originTenantId = caller.tenantId)
         val scope = named?.scope ?: caller.scope
+        val aggregate = ref.aggregate
         if (reads != null) {
-            val fixed = tenants.fixedTenant(type)
+            val fixed = aggregate?.let(tenants::fixedTenant)
             if (fixed != null && !reads.covers(fixed)) {
-                throw QueryTargetException(QueryErrors.MALFORMED, "The tenant of $type is fixed.")
+                throw QueryTargetException(QueryErrors.MALFORMED, "The tenant of $aggregate is fixed.")
             }
             // A fixed tenant narrows the read to itself, whatever else the caller names.
             val narrowed = fixed?.let { CrossTenant(setOf(it)) } ?: reads
@@ -98,10 +100,14 @@ class QueryTargets(
                 originTenantId = caller.tenantId,
             )
         }
-        val tenant = try {
-            tenants.tenantOf(type, caller, named)
-        } catch (conflict: TenantConflictException) {
-            throw QueryTargetException(QueryErrors.MALFORMED, conflict.message!!)
+        val tenant = if (aggregate != null) {
+            try {
+                tenants.tenantOf(aggregate, caller, named)
+            } catch (conflict: TenantConflictException) {
+                throw QueryTargetException(QueryErrors.MALFORMED, conflict.message!!)
+            }
+        } else {
+            named?.tenantId ?: caller.tenantId
         }
         return QueryCaller(
             caller.copyWith(tenantId = tenant, scope = scope),
@@ -121,7 +127,7 @@ class QueryTargets(
      */
     fun acting(caller: Caller, target: TargetScope? = null): Caller {
         val named = targetOf(caller, target)
-        check(caller, named, null, type = null, originTenantId = caller.tenantId, TenantPolicy.CANNOT_ACT_ELSEWHERE)
+        check(caller, named, null, ref = null, originTenantId = caller.tenantId, TenantPolicy.CANNOT_ACT_ELSEWHERE)
         return caller.copyWith(tenantId = named?.tenantId ?: caller.tenantId, scope = named?.scope ?: caller.scope)
     }
 
@@ -131,7 +137,7 @@ class QueryTargets(
      * target of its own tenant and scope is none. Throws the [QueryErrors.FORBIDDEN] [QueryError] that refuses it.
      */
     fun admit(caller: Caller, target: TargetScope? = null, reads: CrossTenant? = null) {
-        check(caller, targetOf(caller, target), reads, type = null, originTenantId = caller.tenantId)
+        check(caller, targetOf(caller, target), reads, ref = null, originTenantId = caller.tenantId)
     }
 
     /**
@@ -144,8 +150,8 @@ class QueryTargets(
      * [admit]'s check of a [target] as it stands, no target of its own taken out: the entries' once they took it out,
      * and [recheck]'s, whose identity already acts in the target, which would take every target for that identity's
      * own. A target or tenants the caller may not name are refused with [elsewhere]: a read's sentence, unless its
-     * entry acts there ([acting]). A reserved target opens [type] to the tenant [originTenantId] the caller came from,
-     * which each caller states (the identity of [recheck] already acts in the target); a check of no [type] opens none.
+     * entry acts there ([acting]). A reserved target opens [ref] to the tenant [originTenantId] the caller came from,
+     * which each caller states (the identity of [recheck] already acts in the target); a check of no [ref] opens none.
      * A caller that may act across scopes names any target, and is asked nothing more.
      */
     @Suppress("LongParameterList")
@@ -153,26 +159,26 @@ class QueryTargets(
         caller: Caller,
         target: TargetScope?,
         reads: CrossTenant?,
-        type: AggregateType?,
+        ref: QueryModelRef?,
         originTenantId: String?,
         elsewhere: String = CANNOT_READ_ELSEWHERE,
     ) {
         val refusal = when {
             caller.crossScope -> null
             reads != null -> elsewhere
-            else -> target?.let { refusalOf(type, caller, it, originTenantId, elsewhere) }
+            else -> target?.let { refusalOf(ref, caller, it, originTenantId, elsewhere) }
         } ?: "Cross-tenant queries are off (wow.query.allow-cross-tenant).".takeIf { reads != null && !crossTenant }
         refusal?.let { throw QueryTargetException(QueryErrors.FORBIDDEN, it) }
     }
 
     /**
-     * Why [caller], who may not act across scopes, may not read [type] (a type-free check when null, which opens none
+     * Why [caller], who may not act across scopes, may not read [ref] (a model-free check when null, which opens none
      * by itself) under [target]: [elsewhere] for a target the service does not reserve; else what the tenant policy's
      * one rule ([TenantPolicy.opens]) refuses for a reserved target naming another tenant than [originTenantId], whose
-     * owner does not restrict the type for the caller acting there ([refusalAt], #8059, #8454, #8499); null when it may.
+     * owner does not restrict the model for the caller acting there ([refusalAt], #8059, #8454, #8499); null when it may.
      */
     private fun refusalOf(
-        type: AggregateType?,
+        ref: QueryModelRef?,
         caller: Caller,
         target: TargetScope,
         originTenantId: String?,
@@ -185,46 +191,47 @@ class QueryTargets(
             tenantId = target.tenantId ?: caller.tenantId,
             scope = target.scope ?: caller.scope
         )
-        return type?.let { refusalAt(it, target, originTenantId, acting, elsewhere) }
+        return ref?.let { refusalAt(it, target, originTenantId, acting, elsewhere) }
     }
 
     /**
-     * Why [target], a reserved target or one an entry admitted with no type, does not open [type] to [acting], the
-     * caller of the tenant [originTenantId] acting in it, by [TenantPolicy.opens]: a governed type's policy that does not
+     * Why [target], a reserved target or one an entry admitted with no model, does not open [ref] to [acting], the
+     * caller of the tenant [originTenantId] acting in it, by [TenantPolicy.opens]: a governed model's policy that does not
      * hold the caller to the target's owner says so and what to write ([OwnerRestrictions.refusalOf]); any other,
      * [elsewhere]; null when it opens it. What [restrictions] answer is asked only where the target names another
      * tenant: no other read builds a policy's predicate for it.
      */
     private fun refusalAt(
-        type: AggregateType,
+        ref: QueryModelRef,
         target: TargetScope,
         originTenantId: String?,
         acting: Caller?,
         elsewhere: String,
     ): String? {
+        val ownership = ref.aggregate?.let(ownerships::ownershipOf) ?: Ownership.OWNER
         val opens = TenantPolicy.opens(target, originTenantId) {
             val owner = target.scope?.ownerId
-            acting != null && owner != null && restrictions.restricts(type, ownerships.ownershipOf(type), acting, owner)
+            acting != null && owner != null && restrictions.restricts(ref, ownership, acting, owner)
         }
         if (opens) {
             return null
         }
-        return restrictions.refusalOf(type, target) ?: elsewhere
+        return restrictions.refusalOf(ref, target) ?: elsewhere
     }
 
     /**
-     * Checks again, as the engine admits [caller]'s read of [type], what [of] decided for an
+     * Checks again, as the engine admits [caller]'s read of [ref], what [of] decided for an
      * [HTTP][QueryEntry.HTTP] caller: the [target][QueryCaller.targetScope] and the
      * [tenants it reads][QueryCaller.crossTenant] are refused unless its identity may name them, as [admit] checks
-     * them but on the target as it stands (the identity acts in it already), and a type whose tenant is fixed is read
-     * in it alone. A caller [of] built passes; one built otherwise reaches no further. An
+     * them but on the target as it stands (the identity acts in it already), and an aggregate whose tenant is fixed is
+     * read in it alone. A caller [of] built passes; one built otherwise reaches no further. An
      * in-process caller is trusted by its entry, but for the target its entry admitted for it (a service route's call,
      * whose reads carry the call's `Wow-Scope`): to an identity that may not act across scopes, its target opens
-     * [type] only by the half of the rule of a reserved target on a type that its admission did not decide
+     * [ref] only by the half of the rule of a reserved target on a model that its admission did not decide
      * ([TenantPolicy.opens], with the tenant the caller came from, `QueryCaller.originTenantId`, #8454), whichever
-     * policy admitted it, and a type whose tenant is fixed refuses a target naming another, by the one rule of a
+     * policy admitted it, and an aggregate whose tenant is fixed refuses a target naming another, by the one rule of a
      * read's target ([checkTarget]), as [of] refuses both on a query route. On either entry, an identity that may not
-     * act across scopes, carrying a target that names a tenant and not the tenant it came from, reads no type of its
+     * act across scopes, carrying a target that names a tenant and not the tenant it came from, reads no model of its
      * tenant.
      *
      * Before all that, whatever the entry, a caller that is no service identity whose subject the framework reserves
@@ -232,13 +239,14 @@ class QueryTargets(
      * the edge's and the write side's refusal again, for a read no edge stands in front of (the node's own `QueryApi`
      * with a caller the application built).
      */
-    fun recheck(type: AggregateType, caller: QueryCaller) {
+    fun recheck(ref: QueryModelRef, caller: QueryCaller) {
         checkSubject(caller)
         val target = caller.targetScope
+        val aggregate = ref.aggregate
         if (caller.entry != QueryEntry.HTTP) {
             target?.let {
-                checkOpens(type, caller, it)
-                checkTarget(type, it)
+                checkOpens(ref, caller, it)
+                if (aggregate != null) checkTarget(aggregate, it)
             }
             return
         }
@@ -250,26 +258,26 @@ class QueryTargets(
             }
             return
         }
-        check(identity, target, reads, type, originTenantId = caller.originTenantId)
-        val fixed = tenants.fixedTenant(type)
+        check(identity, target, reads, ref, originTenantId = caller.originTenantId)
+        val fixed = aggregate?.let(tenants::fixedTenant)
         if (reads != null && fixed != null && !reads.covers(fixed)) {
-            throw QueryTargetException(QueryErrors.MALFORMED, "The tenant of $type is fixed.")
+            throw QueryTargetException(QueryErrors.MALFORMED, "The tenant of $aggregate is fixed.")
         }
-        target?.let { checkTarget(type, it) }
+        if (aggregate != null) target?.let { checkTarget(aggregate, it) }
     }
 
     /**
-     * Refuses an in-process [caller]'s read of [type] in the [target] its entry admitted with no type ([acting]), which
+     * Refuses an in-process [caller]'s read of [ref] in the [target] its entry admitted with no model ([acting]), which
      * opens none by itself, where its identity may not act across scopes (one without an identity may not) and the
-     * target does not open the type to the tenant it came from ([TenantPolicy.opens]), as [check] refuses it. Whatever
-     * policy admitted the target (the node's, or a test's call of its own), the type's ownership is this read's.
+     * target does not open the model to the tenant it came from ([TenantPolicy.opens]), as [check] refuses it. Whatever
+     * policy admitted the target (the node's, or a test's call of its own), the model's ownership is this read's.
      */
-    private fun checkOpens(type: AggregateType, caller: QueryCaller, target: TargetScope) {
+    private fun checkOpens(ref: QueryModelRef, caller: QueryCaller, target: TargetScope) {
         val identity = caller.caller
         if (identity?.crossScope == true) {
             return
         }
-        refusalAt(type, target, caller.originTenantId, identity, CANNOT_READ_ELSEWHERE)?.let { refusal ->
+        refusalAt(ref, target, caller.originTenantId, identity, CANNOT_READ_ELSEWHERE)?.let { refusal ->
             throw QueryTargetException(QueryErrors.FORBIDDEN, refusal)
         }
     }

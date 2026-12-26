@@ -27,6 +27,7 @@ import me.ahoo.wow.query.observe.QueryAudit
 import me.ahoo.wow.query.observe.QueryAuditTrail
 import me.ahoo.wow.query.schema.MaskRule
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import org.junit.jupiter.api.Test
@@ -54,7 +55,12 @@ class QueryAuditMaskedFieldsTest {
 
     private fun maskedFields(projection: Projection, queryType: QueryType = QueryType.LIST): List<String> {
         val query = ListQuery(MatchAllFilter, projection, limit = 10)
-        val trail = QueryAuditTrail(AggregateType("audit", "order"), queryType, query, QueryCaller.IN_PROCESS)
+        val trail = QueryAuditTrail(
+            QueryModelRef.Snapshot(AggregateType("audit", "order")),
+            queryType,
+            query,
+            QueryCaller.IN_PROCESS,
+        )
         trail.schema(schema)
         trail.admitted(query, MaskedPaths.of(schema))
         return trail.audit(QueryAudit.Outcome.COMPLETE).maskedFields
@@ -80,7 +86,12 @@ class QueryAuditMaskedFieldsTest {
     fun `a revealing query rejected before its schema loaded names no fields`() {
         val revealing = QueryCaller(entry = QueryEntry.IN_PROCESS, revealsDisplay = true)
         val query = ListQuery(MatchAllFilter, limit = 10)
-        val audit = QueryAuditTrail(AggregateType("audit", "order"), QueryType.LIST, query, revealing)
+        val audit = QueryAuditTrail(
+            QueryModelRef.Snapshot(AggregateType("audit", "order")),
+            QueryType.LIST,
+            query,
+            revealing,
+        )
             .audit(QueryAudit.Outcome.ERROR)
         audit.maskedFields.assert().isEmpty()
         audit.revealedFields.assert().isEmpty()

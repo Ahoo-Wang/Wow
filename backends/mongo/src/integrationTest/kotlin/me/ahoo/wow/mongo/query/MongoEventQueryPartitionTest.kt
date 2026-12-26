@@ -33,8 +33,8 @@ import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.EventRecord
@@ -90,7 +90,7 @@ class MongoEventQueryPartitionTest {
         )
         val binding = checkNotNull(storage.binding(type))
         val schema = QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-            .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage)
+            .compile(QuerySchemaContext(QueryModelRef.Events(type)), binding.storage)
             .schema()
         val namespace = "${MongoLogFixture.DATABASE}.${storage.collection(type.name)}"
         fun streams(filter: FilterExpression): List<String> = runBlocking {

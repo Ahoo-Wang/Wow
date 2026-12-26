@@ -47,6 +47,7 @@ import me.ahoo.wow.query.dataset.DefaultDatasetQueryGateway
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.policy.QueryPolicy
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QueryValueType
@@ -144,7 +145,7 @@ class ClickHouseMaskedStateFlatSqlTest {
         runBlocking {
             var captured: AdmittedQuery<ListQuery>? = null
             val backend = object : QueryBackend {
-                override val aggregateType: AggregateType = dataset.name
+                override val ref: QueryModelRef = QueryModelRef.Dataset(dataset.name)
                 override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
                 override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> {
                     captured = query

@@ -63,6 +63,7 @@ import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
@@ -108,7 +109,10 @@ class EventQueryGatewaysTest {
     )
     private val storage = InMemoryEventQueryStorage({ streams })
     private val binding = storage.binding(type)
-    private val schema = QueryModelCompiler.of().compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage)
+    private val schema = QueryModelCompiler.of().compile(
+        QuerySchemaContext(QueryModelRef.Events(type)),
+        binding.storage
+    )
 
     private fun gateway(
         entryPolicy: QueryEntryPolicy = QueryEntryPolicy(inProcessTimeout = null),
@@ -398,7 +402,7 @@ class EventQueryGatewaysTest {
         )
         val aliasBinding = InMemoryEventQueryStorage({ history }).binding(type)
         val aliasProvider = QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-            .compile(QuerySchemaContext(type, QueryModel.EVENTS), aliasBinding.storage)
+            .compile(QuerySchemaContext(QueryModelRef.Events(type)), aliasBinding.storage)
         return EventQueryGateways.create(
             type,
             aliasBinding.backend,

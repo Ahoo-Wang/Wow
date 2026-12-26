@@ -14,16 +14,20 @@
 package me.ahoo.wow.consumer
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.policy.ReadAction
+import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryCardinality
 import me.ahoo.wow.query.schema.QueryFieldBindingTemplate
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryStorageFacts
 import me.ahoo.wow.query.schema.QueryValueBindings
@@ -40,6 +44,7 @@ import me.ahoo.wow.query.store.StoreQueryBindings
 import me.ahoo.wow.query.store.StoreQueryIndexes
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.auth.Authorization
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -157,5 +162,25 @@ object AcmeStorageAdapter : QueryStorageAdapter {
             if (families.all { sets -> sets.isNotEmpty() && sets.all(Set<*>::isNotEmpty) }) capabilities += capability
         }
         return capabilities
+    }
+}
+
+/**
+ * Application-level [ReadAuthorizer] proving that matching [QueryModelRef.Snapshot] and [QueryModelRef.Dataset]
+ * (with `else`) compiles on the public application API with no opt-in.
+ */
+class AcmeReadAuthorizer(private val allowedRole: String) : ReadAuthorizer {
+    override suspend fun authorize(caller: Caller, read: ReadAction): Authorization = when (val ref = read.ref) {
+        is QueryModelRef.Snapshot -> if (ref.type.context == "acme" || allowedRole in caller.roles) {
+            Authorization.Allowed
+        } else {
+            Authorization.Denied.of("Role [$allowedRole] required to read snapshot ${ref.type}.")
+        }
+        is QueryModelRef.Dataset -> if (ref.name.context == "acme" && allowedRole in caller.roles) {
+            Authorization.Allowed
+        } else {
+            Authorization.Denied.of("Role [$allowedRole] required to read dataset ${ref.name}.")
+        }
+        else -> Authorization.Allowed
     }
 }

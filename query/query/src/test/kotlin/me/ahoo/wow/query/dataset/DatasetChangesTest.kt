@@ -28,6 +28,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SingleQuery
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.backend.CachedQueryBindings
@@ -40,8 +41,8 @@ import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QueryValueType
@@ -102,16 +103,17 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
     @Test
     fun `the catalog recompiles a dataset that changes and refuses one that takes an aggregate's name`() = runTest {
         val datasets = QueryDatasets(listOf(orders))
+        val otherAggregate = AggregateType(OTHER.context, OTHER.name)
         val catalog = QuerySchemaCatalog(
             storages = QueryBackendStorages(
-                datasetBindings = { QueryBackendBinding(RecordingBackend(it.name), ADAPTER) },
+                datasetBindings = { QueryBackendBinding(RecordingBackend(QueryModelRef.Dataset(it.name)), ADAPTER) },
                 datasets = datasets
             ),
             compiler = QueryModelCompiler.of(datasets = datasets),
-            aggregates = listOf(OTHER),
+            aggregates = listOf(otherAggregate),
             datasets = datasets,
         )
-        catalog.schema(orders.name, QueryModel.DATASET).field(QueryField("city")).assert().isNotNull()
+        catalog.schema(QueryModelRef.Dataset(orders.name)).field(QueryField("city")).assert().isNotNull()
         val renamed = QueryDataset.of(orders.name) {
             tenant("tenant_id")
             field("tenant_id") {
@@ -124,21 +126,24 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
             }
         }
         datasets.replace(renamed)
-        val schema = catalog.schema(orders.name, QueryModel.DATASET)
+        val schema = catalog.schema(QueryModelRef.Dataset(orders.name))
         schema.field(QueryField("region")).assert().isNotNull()
         schema.field(QueryField("city")).assert().isNull()
-        catalog.schema(orders.name, QueryModel.DATASET).assert().isSameAs(schema)
+        catalog.schema(QueryModelRef.Dataset(orders.name)).assert().isSameAs(schema)
         assertThrows<IllegalArgumentException> { datasets.add(orders.with(name = OTHER)) }
             .message.assert().contains("aggregate")
         datasets[OTHER].assert().isNull()
         datasets.remove(orders.name)
-        assertThrows<QuerySchemaUnavailableException> { catalog.schema(orders.name, QueryModel.DATASET) }
+        assertThrows<QuerySchemaUnavailableException> { catalog.schema(QueryModelRef.Dataset(orders.name)) }
     }
 
     @Test
     fun `a dataset never takes the name of an aggregate of its context`() {
         assertThrows<IllegalArgumentException> {
-            QuerySchemaCatalog(aggregates = listOf(orders.name), datasets = QueryDatasets(listOf(orders)))
+            QuerySchemaCatalog(
+                aggregates = listOf(AggregateType(orders.name.context, orders.name.name)),
+                datasets = QueryDatasets(listOf(orders)),
+            )
         }
     }
 
@@ -150,7 +155,7 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
             override fun createBinding(key: QueryDataset): QueryBackendBinding<RecordingBackend>? {
                 if (key.title == "unservable") return null
                 created += key
-                return QueryBackendBinding(RecordingBackend(key.name), ADAPTER)
+                return QueryBackendBinding(RecordingBackend(QueryModelRef.Dataset(key.name)), ADAPTER)
             }
         }
         val catalog = QuerySchemaCatalog(
@@ -184,7 +189,7 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
     fun `failed gateway replacement evicts the previous gateway instead of leaving stale policies serving (#9821)`() {
         val datasets = QueryDatasets(listOf(orders))
         val factory = QueryBindings<QueryDataset> { dataset ->
-            QueryBackendBinding(RecordingBackend(dataset.name), ADAPTER)
+            QueryBackendBinding(RecordingBackend(QueryModelRef.Dataset(dataset.name)), ADAPTER)
         }
         val catalog = QuerySchemaCatalog(
             storages = QueryBackendStorages(datasetBindings = factory, datasets = datasets),
@@ -217,7 +222,7 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
     fun `an unavailable dataset is served with its reason, and every query of it answered so`() = runTest {
         val datasets = QueryDatasets(listOf(orders.withUnavailable("needs revision")))
         val factory = QueryBindings<QueryDataset> { dataset ->
-            QueryBackendBinding(RecordingBackend(dataset.name), ADAPTER)
+            QueryBackendBinding(RecordingBackend(QueryModelRef.Dataset(dataset.name)), ADAPTER)
         }
         val catalog = QuerySchemaCatalog(
             storages = QueryBackendStorages(datasetBindings = factory, datasets = datasets),
@@ -227,7 +232,7 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
         val gateways = DatasetQueryGateways.of(datasets, catalog, factory)
         val gateway = gateways[orders.name]!!
         gateway.dataset.unavailable.assert().isEqualTo("needs revision")
-        gateway.aggregateType.assert().isEqualTo(orders.name)
+        gateway.ref.assert().isEqualTo(QueryModelRef.Dataset(orders.name))
         gateway.entryPolicy.assert().isEqualTo(QueryEntryPolicy.DEFAULT)
         val caller = QueryCaller(Caller(tenantId = "t1"), entry = QueryEntry.HTTP)
         val failures = listOf<suspend () -> Any?>(
@@ -245,7 +250,7 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
             failure.errorCode.assert().isEqualTo(QueryErrors.DATASET_UNAVAILABLE)
             failure.message.assert().isEqualTo("Dataset [${orders.name}] cannot be queried now: needs revision.")
             failure.reason.assert().isEqualTo("needs revision")
-            failure.dataset.assert().isEqualTo(orders.name)
+            failure.ref.assert().isEqualTo(QueryModelRef.Dataset(orders.name))
         }
         // Available again: an ordinary gateway.
         datasets.put(orders)
@@ -259,7 +264,10 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
     fun `gateways over bindings and a catalog serve each dataset and refuse one the bindings do not serve`() = runTest {
         val datasets = QueryDatasets(listOf(orders))
         val factory = QueryBindings<QueryDataset> { dataset ->
-            QueryBackendBinding(RecordingBackend(dataset.name), ADAPTER).takeIf { dataset.title != "unbound" }
+            QueryBackendBinding(
+                RecordingBackend(QueryModelRef.Dataset(dataset.name)),
+                ADAPTER
+            ).takeIf { dataset.title != "unbound" }
         }
         val catalog = QuerySchemaCatalog(
             storages = QueryBackendStorages(datasetBindings = factory, datasets = datasets),
@@ -285,14 +293,16 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
 
     @Test
     fun `storages locate a dataset's backend by name`() {
-        val factory = QueryBindings<QueryDataset> { QueryBackendBinding(RecordingBackend(it.name), ADAPTER) }
+        val factory = QueryBindings<QueryDataset> {
+            QueryBackendBinding(RecordingBackend(QueryModelRef.Dataset(it.name)), ADAPTER)
+        }
         val storages = QueryBackendStorages(datasetBindings = factory, datasets = QueryDatasets(listOf(orders)))
-        storages.storage(orders.name, QueryModel.DATASET).assert().isSameAs(ADAPTER)
-        storages.storage(QueryDatasetTest.OTHER, QueryModel.DATASET).assert().isNull()
-        storages.storage(orders.name, QueryModel.SNAPSHOT).assert().isNull()
-        storages.storage(orders.name, QueryModel("custom")).assert().isNull()
+        val ordersRef = QueryModelRef.Dataset(orders.name)
+        storages.storage(ordersRef).assert().isSameAs(ADAPTER)
+        storages.storage(QueryModelRef.Dataset(QueryDatasetTest.OTHER)).assert().isNull()
+        storages.storage(QueryModelRef.Snapshot(AggregateType(orders.name.context, orders.name.name))).assert().isNull()
         QueryBackendStorages(datasets = QueryDatasets(listOf(orders)))
-            .storage(orders.name, QueryModel.DATASET).assert().isNull()
+            .storage(ordersRef).assert().isNull()
     }
 
     @Test
@@ -301,7 +311,10 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
         val factory = object : CachedQueryBindings<QueryDataset>(QueryDataset::name) {
             override fun createBinding(key: QueryDataset): QueryBackendBinding<RecordingBackend>? {
                 created++
-                return QueryBackendBinding(RecordingBackend(key.name), ADAPTER).takeIf { key.title != "unbound" }
+                return QueryBackendBinding(
+                    RecordingBackend(QueryModelRef.Dataset(key.name)),
+                    ADAPTER
+                ).takeIf { key.title != "unbound" }
             }
         }
         factory.binding(orders).assert().isSameAs(factory.binding(orders))
@@ -314,12 +327,14 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
 
     @Test
     fun `bindings that hold nothing forget nothing`() {
-        val bindings = QueryBindings<QueryDataset> { QueryBackendBinding(RecordingBackend(it.name), ADAPTER) }
+        val bindings = QueryBindings<QueryDataset> {
+            QueryBackendBinding(RecordingBackend(QueryModelRef.Dataset(it.name)), ADAPTER)
+        }
         bindings.forget(orders)
         bindings.binding(orders)?.storage.assert().isSameAs(ADAPTER)
     }
 }
 
 /** This dataset under [name] and with [title]; the dataset's other properties unchanged. */
-private fun QueryDataset.with(name: AggregateType = this.name, title: String? = this.title): QueryDataset =
+private fun QueryDataset.with(name: DatasetName = this.name, title: String? = this.title): QueryDataset =
     QueryDataset(name, scope, declaration, identity, eventTime, title, storage, unavailable)

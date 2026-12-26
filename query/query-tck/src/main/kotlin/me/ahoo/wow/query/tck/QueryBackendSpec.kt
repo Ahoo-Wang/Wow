@@ -46,6 +46,7 @@ import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.error.QueryTimeoutException
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.querySchema
@@ -124,7 +125,11 @@ abstract class QueryBackendSpec : SnapshotMatrixCases() {
     @Test
     fun `the gateway admits snapshot queries with the active default scope`() = blocking {
         val fixture = given(orders())
-        val gateway = DefaultQueryGateway(type, fixture.backend, FixedQueryModelSchemaProvider(fixture.schema))
+        val gateway = DefaultQueryGateway(
+            QueryModelRef.Snapshot(type),
+            fixture.backend,
+            FixedQueryModelSchemaProvider(fixture.schema),
+        )
         gateway.list(ListQuery(MatchAllFilter, sort = listOf(Sort(AMOUNT, Sort.Direction.ASC))), QueryCaller.IN_PROCESS)
             .toList().map { it.id() }.assert().containsExactly("o1", "o2", "o3", "o5")
         gateway.count(
@@ -142,7 +147,7 @@ abstract class QueryBackendSpec : SnapshotMatrixCases() {
             http = QueryBudget(QueryBudget.HTTP_LABEL, countLimit = 2, timeout = GENEROUS.toKotlinDuration())
         )
         val gateway = DefaultQueryGateway(
-            type,
+            QueryModelRef.Snapshot(type),
             fixture.backend,
             FixedQueryModelSchemaProvider(fixture.schema),
             entryPolicy = policy

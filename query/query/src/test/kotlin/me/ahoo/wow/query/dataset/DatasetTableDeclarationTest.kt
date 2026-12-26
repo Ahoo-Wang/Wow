@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -258,8 +259,8 @@ class DatasetTableDeclarationTest {
     }
 
     private companion object {
-        val ROWS = AggregateType("docs", "document_rows")
-        val OTHER = AggregateType("docs", "other_rows")
+        val ROWS = DatasetName.of("docs", "document_rows")
+        val OTHER = DatasetName.of("docs", "other_rows")
         val INVOICE = AggregateType("billing", "invoice")
 
         class InvoiceState

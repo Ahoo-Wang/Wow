@@ -40,7 +40,7 @@ import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.ManifestFixtures
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaConflictException
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaDeclarationBuilder
@@ -413,7 +413,7 @@ class WriteOnlyMasksTest {
             override val priority: Int = QuerySchemaSourcePriority.BEAN
             override suspend fun load(context: QuerySchemaContext) = BeanQuerySchemaSource(
                 listOf(
-                    querySchemaRegistration(type, QueryModel.SNAPSHOT) {
+                    querySchemaRegistration(QueryModelRef.Snapshot(type)) {
                         field("state.lines") { items { property("sku") { types(QueryValueType.STRING) } } }
                     },
                 ),
@@ -421,7 +421,7 @@ class WriteOnlyMasksTest {
         }
         val schema = runBlocking {
             DefaultQueryModelSchemaProvider(
-                QuerySchemaContext(type, QueryModel.SNAPSHOT),
+                QuerySchemaContext(QueryModelRef.Snapshot(type)),
                 listOf(ManifestQuerySchemaSource(manifest), bean),
                 InMemoryQueryStorageAdapter,
             ).schema()
@@ -491,10 +491,12 @@ class WriteOnlyMasksTest {
         val bean = object : QuerySchemaSource {
             override val priority: Int = QuerySchemaSourcePriority.BEAN
             override suspend fun load(context: QuerySchemaContext) =
-                BeanQuerySchemaSource(listOf(querySchemaRegistration(type, QueryModel.SNAPSHOT, declare))).load(context)
+                BeanQuerySchemaSource(
+                    listOf(querySchemaRegistration(QueryModelRef.Snapshot(type), declare))
+                ).load(context)
         }
         DefaultQueryModelSchemaProvider(
-            QuerySchemaContext(type, QueryModel.SNAPSHOT),
+            QuerySchemaContext(QueryModelRef.Snapshot(type)),
             listOf(ManifestQuerySchemaSource(manifest), bean),
             InMemoryQueryStorageAdapter,
         ).schema()

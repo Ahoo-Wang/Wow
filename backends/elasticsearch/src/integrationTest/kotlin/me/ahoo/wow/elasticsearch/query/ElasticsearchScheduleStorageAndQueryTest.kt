@@ -40,7 +40,7 @@ import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaContext
@@ -67,7 +67,7 @@ class ElasticsearchScheduleStorageAndQueryTest {
 
     private fun provider(queries: ElasticsearchSnapshotQueries): QueryModelSchemaProvider =
         DefaultQueryModelSchemaProvider(
-            QuerySchemaContext(type, QueryModel.SNAPSHOT),
+            QuerySchemaContext(QueryModelRef.Snapshot(type)),
             emptyList(),
             queries.binding(type).storage,
         )

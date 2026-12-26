@@ -15,8 +15,8 @@ package me.ahoo.wow.query.json
 
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.DefaultQueryGateway
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -25,8 +25,8 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
 import org.junit.jupiter.api.Test
@@ -48,7 +48,7 @@ class TypeScriptDatasetDescriptorTest {
     @Test
     fun `the fixture should hold the descriptor a dataset's query route writes`() = runTest {
         val storage = InMemoryDatasetStorage()
-        val dataset = QueryDataset.of(AggregateType("shop", "orders")) {
+        val dataset = QueryDataset.of(DatasetName.of("shop", "orders")) {
             tenant("tenant")
             identity("id")
             storage(storage.put("orders", emptyList()))
@@ -77,9 +77,9 @@ class TypeScriptDatasetDescriptorTest {
             storages = storages,
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
-        ).schema(dataset.name, QueryModel.DATASET)
+        ).schema(QueryModelRef.Dataset(dataset.name))
         val gateway = DefaultQueryGateway(
-            dataset.name,
+            QueryModelRef.Dataset(dataset.name),
             checkNotNull(storage.binding(dataset)).backend,
             FixedQueryModelSchemaProvider(schema),
         )

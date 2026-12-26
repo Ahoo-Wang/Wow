@@ -13,12 +13,12 @@
 
 package me.ahoo.wow.query.dataset
 
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.ALIASES
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.DEPRECATED
@@ -183,7 +183,7 @@ val DECLARABLE_TYPES: List<QueryValueType> =
     listOf(QueryValueType.STRING, QueryValueType.INTEGER, QueryValueType.DECIMAL, QueryValueType.BOOLEAN)
 
 /** Parses a dataset file ([QueryDatasetProperties]) of [name]; an [IllegalArgumentException] says what is wrong. */
-internal fun parseDatasetDocument(name: AggregateType, json: String): QueryDataset {
+internal fun parseDatasetDocument(name: DatasetName, json: String): QueryDataset {
     val root = try {
         QueryJson.mapper.readTree(json)
     } catch (error: JacksonException) {

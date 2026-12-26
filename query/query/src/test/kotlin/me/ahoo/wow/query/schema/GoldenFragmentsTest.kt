@@ -152,7 +152,7 @@ class GoldenFragmentsTest {
         val source = ManifestQuerySchemaSource(manifest, ManifestFixtures.STRATEGIES)
         val schema = runBlocking {
             DefaultQueryModelSchemaProvider(
-                QuerySchemaContext(type, QueryModel.SNAPSHOT),
+                QuerySchemaContext(QueryModelRef.Snapshot(type)),
                 listOf(source),
                 InMemoryQueryStorageAdapter,
             ).schema()

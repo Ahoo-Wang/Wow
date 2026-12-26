@@ -23,6 +23,7 @@ import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.mongo.MongoPoolGauge
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
@@ -197,7 +198,7 @@ class BenchCallers {
         const val OWNERS = "owners"
         const val INLINED_TABLE = "account_rows_inlined"
         val ACCOUNT_TYPE = AggregateType("transfer", "account")
-        val INLINED_DATASET = AggregateType("transfer", INLINED_TABLE)
+        val INLINED_DATASET = DatasetName.of("transfer", INLINED_TABLE)
         val TELLER = Caller.of(subject = "bench-teller", roles = listOf("teller"))
 
         /** Reads the accounts of 10 of the scale check's 100 owners (`u0` to `u9`): a tenth of them. */

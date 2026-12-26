@@ -50,7 +50,7 @@ import java.time.Duration
  */
 internal class InMemoryValueComparisonTest : InMemoryReferenceFixtures() {
     private fun backendOf(rows: List<ObjectNode>) =
-        InMemoryQueryBackend(backend.aggregateType, { rows.map(ObjectNode::deepCopy) }, Duration.ZERO)
+        InMemoryQueryBackend(backend.ref, { rows.map(ObjectNode::deepCopy) }, Duration.ZERO)
 
     private fun rows(vararg json: String): List<ObjectNode> = json.map { WowJson.mapper.readTree(it) as ObjectNode }
 

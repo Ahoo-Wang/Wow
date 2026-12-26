@@ -16,7 +16,6 @@ package me.ahoo.wow.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
@@ -38,6 +37,7 @@ import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -45,8 +45,8 @@ import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryQueryBackend
 import me.ahoo.wow.query.resolve.DateOperands
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
@@ -253,7 +253,7 @@ class DateOperandsTest {
             val two = nodes.objectNode().put("id", "two").put("tenant", "t").apply {
                 putArray("dates").add("2026-01-01T00:00:00Z").add("2026-01-02T00:00:00Z")
             }
-            val dataset = QueryDataset.of(AggregateType("memory", "contains-all-dates")) {
+            val dataset = QueryDataset.of(DatasetName.of("memory", "contains-all-dates")) {
                 tenant("tenant")
                 identity("id")
                 storage(storage.put("contains-all-dates", listOf(one, two)))
@@ -273,7 +273,7 @@ class DateOperandsTest {
                 compiler = QueryModelCompiler.of(datasets = datasets),
                 datasets = datasets,
             )
-            val schema = catalog.schema(dataset.name, QueryModel.DATASET)
+            val schema = catalog.schema(QueryModelRef.Dataset(dataset.name))
             val backend = checkNotNull(storage.binding(dataset)).backend as InMemoryQueryBackend
             suspend fun ids(filter: FilterExpression): List<String> =
                 backend.stream(QueryAdmission.Trusted.list(ListQuery(filter), schema)).toList()

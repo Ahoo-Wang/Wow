@@ -245,7 +245,7 @@ class MemoryQueriesDatasetTest {
 
     @Test
     fun `datasets should enforce sensitivity masking and source lineage protections`(): Unit = runBlocking {
-        val lineageDataset = QueryDataset.of(AggregateType("shop", "lineage_sales")) {
+        val lineageDataset = QueryDataset.of(DatasetName.of("shop", "lineage_sales")) {
             tenant("tenantId")
             identity("id")
             field("id") { types(QueryValueType.STRING) }
@@ -378,7 +378,7 @@ class MemoryQueriesDatasetTest {
     fun `datasets should support empty defaults and non-string storage table fallback`(): Unit = runBlocking {
         val queries = memoryQueries()
         val acme = staffOf("acme")
-        val emptyDeclared = QueryDataset.of(AggregateType("shop", "empty_one")) {
+        val emptyDeclared = QueryDataset.of(DatasetName.of("shop", "empty_one")) {
             tenant("tenantId")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", 42))
@@ -437,7 +437,7 @@ class MemoryQueriesDatasetTest {
         val reactor = ProcessorBinding.react("SalesWatcher", "onOrderPlaced", OrderPlaced::class.java) { _, context ->
             observedCounts += context.queries.datasets<ObjectNode>(SALES).count(countQuery { }).count
         }
-        val explicitDataset = QueryDataset.of(AggregateType("shop", "sales")) {
+        val explicitDataset = QueryDataset.of(DatasetName.of("shop", "sales")) {
             tenant("tenantId")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "custom_sales_table"))

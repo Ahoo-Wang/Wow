@@ -16,7 +16,6 @@ package me.ahoo.wow.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.query.AggregationElement
 import me.ahoo.wow.api.query.AggregationExpression
@@ -35,6 +34,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
@@ -49,6 +49,7 @@ import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.ManifestFixtures
 import me.ahoo.wow.query.schema.MaskRule
 import me.ahoo.wow.query.schema.QueryFieldDeclaration
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
 import me.ahoo.wow.query.schema.QuerySensitivityPolicy
 import me.ahoo.wow.query.schema.QueryValueType
@@ -69,7 +70,7 @@ class DisplayAggregationFilterPolicyTest {
         val schema = ManifestFixtures.orderSchema(sensitivity)
         val binding = storage.binding(ManifestFixtures.ORDER)
         return DefaultQueryGateway(
-            ManifestFixtures.ORDER,
+            QueryModelRef.Snapshot(ManifestFixtures.ORDER),
             binding.backend,
             FixedQueryModelSchemaProvider(schema),
         )
@@ -139,7 +140,7 @@ class DisplayAggregationFilterPolicyTest {
             nullable = DeclarationValue.Set(false),
         )
         val contactDataset = QueryDataset(
-            name = AggregateType("crm", "accounts"),
+            name = DatasetName.of("crm", "accounts"),
             scope = QueryDatasetScope(tenant = QueryField("tenant_id")),
             identity = QueryField("id"),
             storage = WowJson.mapper.createObjectNode().put("table", "accounts"),
@@ -182,7 +183,7 @@ class DisplayAggregationFilterPolicyTest {
             .sensitivity(sensitivity)
             .datasets(QueryDatasets(listOf(contactDataset)), storage)
             .build()
-        return engine.datasets[AggregateType("crm", "accounts")]!!
+        return engine.datasets[DatasetName.of("crm", "accounts")]!!
     }
 
     @Test

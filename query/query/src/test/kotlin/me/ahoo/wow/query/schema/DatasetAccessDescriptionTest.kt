@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
@@ -62,7 +63,7 @@ class DatasetAccessDescriptionTest {
     private fun describeDataset(
         sources: List<QueryDatasetAccessSource>,
         withSensitive: Boolean = false,
-    ) = QueryDataset.of(AggregateType("bi", "orders")) {
+    ) = QueryDataset.of(DatasetName.of("bi", "orders")) {
         tenant("tenant_id")
         identity("id")
         sources.forEach(::accessSource)

@@ -44,8 +44,8 @@ import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.state.SnapshotPolicyGateway
 import me.ahoo.wow.runtime.state.KernelStateReads
@@ -117,7 +117,7 @@ fun cartEvents(
     return EventQueryGateways.create(
         cartType,
         checkNotNull(storage.binding(cartType)).backend,
-        catalog.provider(cartType, QueryModel.EVENTS),
+        catalog.provider(QueryModelRef.Events(cartType)),
         policies = listOf(
             ScopeQueryPolicy(
                 tenants,
@@ -149,9 +149,9 @@ fun cartSnapshots(
         QueryModelCompiler.of(listOf(ManifestQuerySchemaSource(manifest))),
     )
     return DefaultQueryGateway(
-        cartType,
+        QueryModelRef.Snapshot(cartType),
         checkNotNull(storage.binding(cartType)).backend,
-        catalog.provider(cartType, QueryModel.SNAPSHOT),
+        catalog.provider(QueryModelRef.Snapshot(cartType)),
         policies = listOf(
             ScopeQueryPolicy(tenants, ownerships = QueryOwnership.of(manifest), restrictions = OwnerRestrictions.BY_OWNERSHIP, crossTenant = crossTenant),
         ) + policies,

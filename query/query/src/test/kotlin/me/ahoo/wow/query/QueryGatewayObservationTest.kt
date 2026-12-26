@@ -24,7 +24,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
@@ -67,6 +66,7 @@ import me.ahoo.wow.query.observe.fingerprintOf
 import me.ahoo.wow.query.observe.started
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -106,10 +106,10 @@ class QueryGatewayObservationTest {
                 .isEqualTo(CountResult(0, exact = true))
 
             val (list, count) = audits
-            list.aggregateType.assert().isEqualTo(AGGREGATE)
+            list.ref.assert().isEqualTo(QueryModelRef.Snapshot(AGGREGATE))
             list.queryType.assert().isEqualTo(QueryType.LIST)
             list.entry.assert().isEqualTo(QueryEntry.HTTP)
-            list.model.assert().isEqualTo(QueryModel.SNAPSHOT)
+            list.ref.model.assert().isEqualTo(QueryModel.SNAPSHOT)
             list.modelVersion.assert().isEqualTo(SCHEMA.version)
             list.scopeFields.assert().containsExactly("tenantId")
             list.policies.assert().containsExactly(restricting::class.java.name)
@@ -149,7 +149,7 @@ class QueryGatewayObservationTest {
                 gateway.list(tooMany, QueryCaller(entry = QueryEntry.HTTP)).toList()
             }
             audits.single().outcome.assert().isEqualTo(QueryAudit.Outcome.ERROR)
-            audits.single().model.assert().isNull()
+            audits.single().ref.assert().isEqualTo(QueryModelRef.Snapshot(AGGREGATE))
             audits.single().modelVersion.assert().isNull()
             audits.single().errorCode.assert()
                 .isEqualTo("${QueryErrors.INVALID}:${QueryErrorCodes.SIZE_OUT_OF_RANGE}")
@@ -184,7 +184,7 @@ class QueryGatewayObservationTest {
     fun `observer failure cannot replace successful completion`() {
         runTest {
             val observer = object : QueryObserver {
-                override fun onComplete(aggregateType: AggregateType, queryType: QueryType) {
+                override fun onComplete(ref: QueryModelRef, queryType: QueryType) {
                     throw AssertionError("observer")
                 }
             }
@@ -198,7 +198,7 @@ class QueryGatewayObservationTest {
         runTest {
             val completed = mutableListOf<QueryType>()
             val observer = object : QueryObserver {
-                override fun onComplete(aggregateType: AggregateType, queryType: QueryType) {
+                override fun onComplete(ref: QueryModelRef, queryType: QueryType) {
                     completed += queryType
                 }
             }
@@ -326,7 +326,7 @@ class QueryGatewayObservationTest {
                 override suspend fun schema(): QueryModelSchema = awaitCancellation()
             }
             val observer = object : QueryObserver {
-                override fun onCancel(aggregateType: AggregateType, queryType: QueryType) {
+                override fun onCancel(ref: QueryModelRef, queryType: QueryType) {
                     cancelled.incrementAndGet()
                 }
             }
@@ -349,15 +349,15 @@ class QueryGatewayObservationTest {
     private fun terminalObserver(terminals: MutableList<String>, audit: (QueryAudit) -> Unit) =
         object : QueryObserver {
             override val audits: Boolean = true
-            override fun onComplete(aggregateType: AggregateType, queryType: QueryType) {
+            override fun onComplete(ref: QueryModelRef, queryType: QueryType) {
                 terminals += "complete"
             }
 
-            override fun onError(aggregateType: AggregateType, queryType: QueryType, error: Throwable) {
+            override fun onError(ref: QueryModelRef, queryType: QueryType, error: Throwable) {
                 terminals += "error"
             }
 
-            override fun onCancel(aggregateType: AggregateType, queryType: QueryType) {
+            override fun onCancel(ref: QueryModelRef, queryType: QueryType) {
                 terminals += "cancel"
             }
 
@@ -387,7 +387,7 @@ class QueryGatewayObservationTest {
     }
 
     private fun startingObserver(name: String, told: MutableList<String>) = object : QueryObserver {
-        override fun start(aggregateType: AggregateType, queryType: QueryType, model: QueryModel): Observation =
+        override fun start(ref: QueryModelRef, queryType: QueryType): Observation =
             Told("$name ${queryType.name}", told)
     }
 
@@ -426,7 +426,7 @@ class QueryGatewayObservationTest {
         runTest {
             val told = CopyOnWriteArrayList<String>()
             val throwing = object : QueryObserver {
-                override fun start(aggregateType: AggregateType, queryType: QueryType, model: QueryModel): Observation =
+                override fun start(ref: QueryModelRef, queryType: QueryType): Observation =
                     Throwing()
             }
             val alone = QueryObserver.of(listOf(throwing))
@@ -444,12 +444,13 @@ class QueryGatewayObservationTest {
                 }
             }
             told.assert().containsExactly("q SINGLE end", "q LIST end", "q LIST failed", "q LIST end")
-            val observation = alone.started(AGGREGATE, QueryType.COUNT, QueryModel.SNAPSHOT)
+            val ref = QueryModelRef.Snapshot(AGGREGATE)
+            val observation = alone.started(ref, QueryType.COUNT)
             observation.outcome(ObservedOutcome.OK)
             observation.failed(IllegalStateException("boom"))
             observation.end()
             val traced = QueryObserver.of(listOf(startingObserver("t", told)))
-            val trace = traced.started(AGGREGATE, QueryType.LIST, QueryModel.SNAPSHOT).trace
+            val trace = traced.started(ref, QueryType.LIST).trace
             trace.assert().isEqualTo(mapOf("traceparent" to "t LIST"))
         }
     }
@@ -457,23 +458,20 @@ class QueryGatewayObservationTest {
     @Test
     fun `observers together should each observe, and one that fails to start observe nothing (D174)`() {
         val told = CopyOnWriteArrayList<String>()
+        val ref = QueryModelRef.Snapshot(AGGREGATE)
         val failing = object : QueryObserver {
-            override fun start(
-                aggregateType: AggregateType,
-                queryType: QueryType,
-                model: QueryModel
-            ): Observation = error(
+            override fun start(ref: QueryModelRef, queryType: QueryType): Observation = error(
                 "No tracer."
             )
         }
-        QueryObserver.of(listOf(failing, QueryLogObserver())).start(AGGREGATE, QueryType.LIST, QueryModel.SNAPSHOT)
+        QueryObserver.of(listOf(failing, QueryLogObserver())).start(ref, QueryType.LIST)
             .assert().isSameAs(Observation.NONE)
         QueryObserver.of(
             listOf(startingObserver("a", told), QueryLogObserver())
-        ).start(AGGREGATE, QueryType.LIST, QueryModel.SNAPSHOT)
+        ).start(ref, QueryType.LIST)
             .context.trace.assert().isEqualTo(mapOf("traceparent" to "a LIST"))
         val both = QueryObserver.of(listOf(startingObserver("a", told), startingObserver("b", told)))
-            .start(AGGREGATE, QueryType.COUNT, QueryModel.SNAPSHOT)
+            .start(ref, QueryType.COUNT)
         both.context.trace.assert().isEqualTo(mapOf("traceparent" to "a COUNT"))
         both.outcome(ObservedOutcome.OK)
         both.failed(IllegalStateException("boom"))
@@ -486,6 +484,6 @@ class QueryGatewayObservationTest {
             "a COUNT end",
             "b COUNT end",
         )
-        QueryObserver.NONE.start(AGGREGATE, QueryType.LIST, QueryModel.SNAPSHOT).assert().isSameAs(Observation.NONE)
+        QueryObserver.NONE.start(ref, QueryType.LIST).assert().isSameAs(Observation.NONE)
     }
 }

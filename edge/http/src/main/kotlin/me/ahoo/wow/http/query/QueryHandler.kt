@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
@@ -34,6 +33,7 @@ import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.ScopeHeader
@@ -75,6 +75,7 @@ import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.json.QueryJson
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.redacted
@@ -125,7 +126,7 @@ internal class QueryHandler(
 ) {
     suspend fun query(request: ServerRequest, target: QueryTarget): ServerResponse =
         answering(target.type.context) {
-            val caller = caller(request, target.type)
+            val caller = caller(request, target.ref)
             val (body, eventStream) = bodyAndStream(request)
             run(
                 checkNotNull(queries.gateway(target.type, target.model)),
@@ -140,7 +141,7 @@ internal class QueryHandler(
         answering(target.type.context) {
             // The caller in its own scope, which the read authorizers are asked about first: a descriptor reads no
             // Wow-Scope, since its content is the same in every scope.
-            val caller = targets.of(target.type, authenticator.authenticate(request)).vouchedFor(request)
+            val caller = targets.of(target.ref, authenticator.authenticate(request)).vouchedFor(request)
             val gateway = checkNotNull(queries.gateway(target.type, target.model))
             val described = gateway.describe(QueryEntry.HTTP, caller, gateway.entryPolicy.http.listDefault())
             tagged(
@@ -155,18 +156,18 @@ internal class QueryHandler(
      * `POST /wow/dataset/{context}/{dataset}/query`: the body's query on the dataset [name], as on a
      * snapshot model, every `kind` included; a dataset this node does not serve, or the caller does not see, is a 404.
      */
-    suspend fun queryDataset(request: ServerRequest, name: AggregateType): ServerResponse =
+    suspend fun queryDataset(request: ServerRequest, name: DatasetName): ServerResponse =
         answering(name.context) {
-            val caller = caller(request, name)
+            val caller = caller(request, QueryModelRef.Dataset(name))
             val gateway = dataset(name, caller)
             val (body, eventStream) = bodyAndStream(request)
             run(gateway, body, caller, eventStream, lastEventId(request))
         }
 
     /** `GET /wow/dataset/{context}/{dataset}/query`: the dataset's descriptor, with its version as the `ETag`. */
-    suspend fun describeDataset(request: ServerRequest, name: AggregateType): ServerResponse =
+    suspend fun describeDataset(request: ServerRequest, name: DatasetName): ServerResponse =
         answering(name.context) {
-            val caller = caller(request, name)
+            val caller = caller(request, QueryModelRef.Dataset(name))
             val gateway = dataset(name, caller)
             Negotiation.checkAcceptable(request, alsoEventStream = false)
             val described = gateway.describe(QueryEntry.HTTP, caller, gateway.entryPolicy.http.listDefault())
@@ -217,7 +218,7 @@ internal class QueryHandler(
     }
 
     /** The gateway of the dataset [name] when [caller] sees it; 404 `wow.query.dataset-not-found` otherwise. */
-    private fun dataset(name: AggregateType, caller: QueryCaller): DatasetQueryGateway =
+    private fun dataset(name: DatasetName, caller: QueryCaller): DatasetQueryGateway =
         queries.datasets[name]?.takeIf { queries.datasetVisibility.visible(it.dataset, caller) }
             ?: throw ProblemException(
                 statuses.problemOf(QueryErrors.DATASET_NOT_FOUND, "No dataset $name is served.", name.context),
@@ -265,12 +266,12 @@ internal class QueryHandler(
     private fun ServerResponse.BodyBuilder.freshness(freshness: ReadFreshness?): ServerResponse.BodyBuilder =
         if (freshness != null) header(WowHeaders.FRESHNESS, freshness.wire) else this
 
-    /** The query caller of [request] for a query of [type]. */
-    private suspend fun caller(request: ServerRequest, type: AggregateType): QueryCaller {
+    /** The query caller of [request] for a query of [ref]. */
+    private suspend fun caller(request: ServerRequest, ref: QueryModelRef): QueryCaller {
         // Deferred: POST /query negotiates SSE from the body; GET /query hides invisible datasets behind 404 first.
         val caller = authenticator.authenticate(request, AcceptPolicy.DEFERRED)
         val named = named(request)
-        return targets.of(type, caller, named?.targetScope, named?.crossTenant).revealedFor(request)
+        return targets.of(ref, caller, named?.targetScope, named?.crossTenant).revealedFor(request)
             .vouchedFor(request)
     }
 
@@ -306,7 +307,7 @@ internal class QueryHandler(
         val result = outcome.getOrThrow()
         val freshness = (tracker.signal ?: gateway.freshness()).freshness
         return if (body.kind == QueryKind.SINGLE) {
-            single(result as ObjectNode?, gateway.aggregateType, freshness)
+            single(result as ObjectNode?, gateway.ref, freshness)
         } else {
             json(checkNotNull(result), freshness)
         }
@@ -339,11 +340,11 @@ internal class QueryHandler(
         extraHeaderValue = freshness.wire,
     )
 
-    private fun single(record: ObjectNode?, type: AggregateType, freshness: ReadFreshness): ServerResponse =
+    private fun single(record: ObjectNode?, ref: QueryModelRef, freshness: ReadFreshness): ServerResponse =
         if (record != null) {
             json(record, freshness)
         } else {
-            statuses.problemOf(QueryErrors.NOT_FOUND, "No record of $type matches the query.", type.context)
+            statuses.problemOf(QueryErrors.NOT_FOUND, "No record of $ref matches the query.", ref.context)
                 .toResponse(WowHeaders.FRESHNESS, freshness.wire)
         }
 
@@ -359,7 +360,7 @@ internal class QueryHandler(
         caller: QueryCaller,
         after: String?,
     ): ServerResponse {
-        val context = gateway.aggregateType.context
+        val context = gateway.ref.context
         val streams = queries.streams
         if (streams.closed) {
             throw ProblemException(statuses.problemOf(FrameworkCodes.NODE_CLOSING, NODE_STOPPING, context))
@@ -527,12 +528,12 @@ internal class QueryHandler(
         headers.queryTarget(request)
 
     /**
-     * [caller]'s query caller of the dataset [type] in what it [named], once [listDatasets] admitted the caller to name
+     * [caller]'s query caller of the dataset [name] in what it [named], once [listDatasets] admitted the caller to name
      * it: null when the dataset's tenant is fixed to another, or when the reserved target it names does not open the
      * dataset to a caller of another tenant (#8499), which are left out of the listing as a query of them is refused.
      */
-    private fun queryCaller(type: AggregateType, caller: Caller, named: ScopeHeader.QueryTarget?): QueryCaller? = try {
-        targets.of(type, caller, named?.targetScope, named?.crossTenant)
+    private fun queryCaller(name: DatasetName, caller: Caller, named: ScopeHeader.QueryTarget?): QueryCaller? = try {
+        targets.of(QueryModelRef.Dataset(name), caller, named?.targetScope, named?.crossTenant)
     } catch (refused: QueryTargetException) {
         if (refused.errorCode != QueryErrors.MALFORMED && refused.errorCode != QueryErrors.FORBIDDEN) throw refused
         null
@@ -545,7 +546,7 @@ internal class QueryHandler(
         private val logger = KotlinLogging.logger {}
 
         /** The path of the query route of the dataset [name]: `/wow/dataset/{context}/{dataset}/query`. */
-        fun datasetPath(name: AggregateType): String =
+        fun datasetPath(name: DatasetName): String =
             "${WowPaths.DATASETS}/${name.context}/${name.name}/${QueryRoutes.SEGMENT}"
     }
 }

@@ -20,6 +20,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.events.EventStreamRecords
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import java.time.Duration
@@ -45,7 +46,11 @@ class InMemoryEventQueryStorage(
     override fun binding(key: AggregateType): QueryBackendBinding<InMemoryQueryBackend> =
         backends.computeIfAbsent(key) { type ->
             QueryBackendBinding(
-                InMemoryQueryBackend(type, { streams(type).map(EventStreamRecords::stored) }, delay),
+                InMemoryQueryBackend(
+                    QueryModelRef.Events(type),
+                    { streams(type).map(EventStreamRecords::stored) },
+                    delay
+                ),
                 InMemoryReferenceStorageAdapter,
             )
         }

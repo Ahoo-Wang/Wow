@@ -40,8 +40,8 @@ import me.ahoo.wow.query.backend.countBounded
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryOptions
@@ -216,7 +216,7 @@ class PostgresUnseenTableTest {
         val schema = when (model) {
             Model.SNAPSHOT -> QueryFixtures.schema(type, binding.storage)
             Model.EVENTS -> QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-                .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage)
+                .compile(QuerySchemaContext(QueryModelRef.Events(type)), binding.storage)
                 .schema()
         }
         val groups = AggregationQuery(

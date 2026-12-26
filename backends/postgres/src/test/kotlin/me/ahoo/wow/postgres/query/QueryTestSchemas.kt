@@ -18,7 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
@@ -32,7 +32,7 @@ object QueryTestSchemas {
     const val TABLE = "\"wow_snapshot__shop__order\""
 
     val SCHEMA: QueryModelSchema by lazy {
-        val context = QuerySchemaContext(TYPE, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(TYPE))
         val declaration = querySchema {
             field("state.name") { types(QueryValueType.STRING) }
             field("state.amount") { types(QueryValueType.DECIMAL) }

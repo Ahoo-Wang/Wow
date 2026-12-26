@@ -45,7 +45,6 @@ import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.QueryDataset
-import me.ahoo.wow.query.dataset.toAggregateType
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.runtime.admission.CallContext
@@ -271,8 +270,8 @@ private suspend fun notServed(model: String): ServerResponse =
     Problem.ofStatus(HttpStatus.NOT_FOUND, "No query of $model is served on this node.").respond()
 
 /** The dataset name of [request]'s path, or null when its segments cannot name one (#7789). */
-private fun datasetNameOrNull(request: ServerRequest): AggregateType? = try {
-    DatasetName.of(request.pathVariable(DATASET_CONTEXT), request.pathVariable(DATASET_NAME)).toAggregateType()
+private fun datasetNameOrNull(request: ServerRequest): DatasetName? = try {
+    DatasetName.of(request.pathVariable(DATASET_CONTEXT), request.pathVariable(DATASET_NAME))
 } catch (_: IllegalArgumentException) {
     null
 }

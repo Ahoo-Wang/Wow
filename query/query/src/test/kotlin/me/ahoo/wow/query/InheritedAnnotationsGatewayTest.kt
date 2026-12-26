@@ -29,6 +29,7 @@ import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.ManifestFixtures
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
@@ -57,7 +58,7 @@ class InheritedAnnotationsGatewayTest {
         val manifest = ManifestFixtures.manifest(ManifestFixtures.INHERITED_DEFS, ManifestFixtures.INHERITED_STATE)
         val schema = ManifestFixtures.schemaOf(ManifestQuerySchemaSource(manifest, ManifestFixtures.STRATEGIES))
         return DefaultQueryGateway(
-            ManifestFixtures.ORDER,
+            QueryModelRef.Snapshot(ManifestFixtures.ORDER),
             storage.binding(ManifestFixtures.ORDER).backend,
             FixedQueryModelSchemaProvider(schema),
         )

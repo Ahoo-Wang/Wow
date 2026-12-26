@@ -16,7 +16,6 @@ package me.ahoo.wow.postgres.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
@@ -39,6 +38,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackendStorages
@@ -51,8 +51,8 @@ import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryExecutionException
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -113,7 +113,7 @@ class PostgresDatasetInfiniteTimeReadIntegrationTest {
         }
     }
 
-    private fun dataset(case: ColumnCase): QueryDataset = QueryDataset.of(AggregateType(CONTEXT, case.relation)) {
+    private fun dataset(case: ColumnCase): QueryDataset = QueryDataset.of(DatasetName.of(CONTEXT, case.relation)) {
         tenant("tenant_id")
         identity("id")
         storage(WowJson.mapper.createObjectNode().put("table", "$schema.${case.relation}"))
@@ -132,7 +132,7 @@ class PostgresDatasetInfiniteTimeReadIntegrationTest {
             storages = QueryBackendStorages(datasetBindings = bindings, datasets = datasets),
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
-        ).schema(dataset.name, QueryModel.DATASET)
+        ).schema(QueryModelRef.Dataset(dataset.name))
     }
 
     @ParameterizedTest(name = "{0}")
@@ -274,7 +274,7 @@ class PostgresDatasetInfiniteTimeReadIntegrationTest {
     }
 
     private fun contractViewDataset(viewName: String): QueryDataset = QueryDataset.of(
-        AggregateType(CONTEXT, viewName)
+        DatasetName.of(CONTEXT, viewName)
     ) {
         tenant("tenant_id")
         identity("id")
@@ -369,7 +369,7 @@ class PostgresDatasetInfiniteTimeReadIntegrationTest {
                 leapBackend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), leapSchema)).toList()
             }.message.assert().isEqualTo("Query result [valid_to] holds a time the PostgreSQL driver cannot read.")
 
-            val arrDs = QueryDataset.of(AggregateType(CONTEXT, "date_arr")) {
+            val arrDs = QueryDataset.of(DatasetName.of(CONTEXT, "date_arr")) {
                 tenant("tenant_id")
                 identity("id")
                 storage(WowJson.mapper.createObjectNode().put("table", "$schema.date_arr"))

@@ -190,7 +190,7 @@ internal object ManifestFixtures {
         source: QuerySchemaSource,
         sensitivity: QuerySensitivityPolicy = QuerySensitivityPolicy.DEFAULT,
     ): QueryModelSchema = DefaultQueryModelSchemaProvider(
-        QuerySchemaContext(ORDER, QueryModel.SNAPSHOT),
+        QuerySchemaContext(QueryModelRef.Snapshot(ORDER)),
         listOf(source),
         InMemoryQueryStorageAdapter,
         sensitivity = sensitivity,

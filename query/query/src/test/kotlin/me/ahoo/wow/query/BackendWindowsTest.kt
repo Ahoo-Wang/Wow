@@ -52,6 +52,7 @@ import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.AggregationSupport
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
@@ -509,7 +510,7 @@ class BackendWindowsTest {
         )
 
     private class RecordingBackend(private val groups: () -> Flow<ObjectNode>) : QueryBackend {
-        override val aggregateType: AggregateType = AggregateType("context", "aggregate")
+        override val ref: QueryModelRef = QueryModelRef.Snapshot(AggregateType("context", "aggregate"))
         override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
         val windows = mutableListOf<GroupWindow>()
         val aggregations = mutableListOf<AggregationQuery>()

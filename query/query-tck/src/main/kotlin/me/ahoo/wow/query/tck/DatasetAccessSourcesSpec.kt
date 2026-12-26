@@ -45,6 +45,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
@@ -261,7 +262,7 @@ abstract class DatasetAccessSourcesSpec {
         policies: List<QueryPolicy> = emptyList(),
         policyResolvers: List<DatasetPolicyResolver> = emptyList(),
     ): DatasetQueryGateway {
-        val dataset = QueryDataset.of(AggregateType("tck", name)) {
+        val dataset = QueryDataset.of(DatasetName.of("tck", name)) {
             tenant("tenant_id")
             identity("id")
             lineage(QueryDatasetLineage.NONE)

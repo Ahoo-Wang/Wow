@@ -72,8 +72,8 @@ import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.policy.QueryPolicy
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaContext
@@ -758,12 +758,12 @@ private fun buildNonNullMaskFixture(
 private fun schemaOf(dataset: QueryDataset, table: ClickHouseTable): QueryModelSchema {
     val storage = ClickHouseDatasetStorage.of(dataset, "wow")
     val relations =
-        ClickHouseDatasetRelations(dataset.datasetName, Duration.ofMinutes(1)) { ClickHouseDatasetRelation(table) }
+        ClickHouseDatasetRelations(dataset.name, Duration.ofMinutes(1)) { ClickHouseDatasetRelation(table) }
     val adapter = ClickHouseQuerySchemaAdapter(dataset, storage, relations)
     return ClickHouseQueryFixtures.schema(adapter, dataset)
 }
 
-private class CapturingBackend(override val aggregateType: AggregateType) : QueryBackend {
+private class CapturingBackend(override val ref: QueryModelRef) : QueryBackend {
     override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
     var lastList: AdmittedQuery<ListQuery>? = null
     var lastCount: AdmittedQuery<CountQuery>? = null
@@ -794,7 +794,7 @@ private fun admitDatasetList(
     policyFilter: FilterExpression,
     callerFilter: FilterExpression = MatchAllFilter,
 ): AdmittedQuery<ListQuery> = runBlocking {
-    val backend = CapturingBackend(dataset.name)
+    val backend = CapturingBackend(QueryModelRef.Dataset(dataset.name))
     val gw = DefaultDatasetQueryGateway(
         dataset = dataset,
         backend = backend,
@@ -813,7 +813,7 @@ private fun admitDatasetAggregate(
     policyFilter: FilterExpression,
     query: AggregationQuery,
 ): AdmittedQuery<AggregationQuery> = runBlocking {
-    val backend = CapturingBackend(dataset.name)
+    val backend = CapturingBackend(QueryModelRef.Dataset(dataset.name))
     val gw = DefaultDatasetQueryGateway(
         dataset = dataset,
         backend = backend,
@@ -879,7 +879,7 @@ private fun assertMissingAccessColumnFallback(
         dataset = dataset,
         storage = storage,
         executor = ClickHouseExecutor(client),
-        relations = ClickHouseDatasetRelations(dataset.datasetName, Duration.ofMinutes(1)) {
+        relations = ClickHouseDatasetRelations(dataset.name, Duration.ofMinutes(1)) {
             ClickHouseDatasetRelation(resolved, access = StateRead.Readable(fullState))
         },
         access = access,
@@ -1097,7 +1097,7 @@ private fun assertAccessLoadEdgeCases(flatTable: ClickHouseTable) = runBlocking 
         dataset = crossDbDataset,
         storage = crossDbStorage,
         executor = executor,
-        relations = ClickHouseDatasetRelations(crossDbDataset.datasetName, Duration.ZERO, load = crossReader::read),
+        relations = ClickHouseDatasetRelations(crossDbDataset.name, Duration.ZERO, load = crossReader::read),
         access = ClickHouseDatasetAccess(crossDbDataset, "wow", crossDbStorage),
     )
     val schema = schemaOf(crossDbDataset, crossDbView)
@@ -1166,7 +1166,7 @@ private fun assertStateDeniedRecoveryOnGrant(flatTable: ClickHouseTable) = runBl
         dataset = dataset,
         storage = storage,
         executor = ClickHouseExecutor(restrictedStateFlatClient(staleColumns, DENIED_STATE_BACKING, executedSql)),
-        relations = ClickHouseDatasetRelations(dataset.datasetName, Duration.ZERO) {
+        relations = ClickHouseDatasetRelations(dataset.name, Duration.ZERO) {
             ClickHouseDatasetRelation(
                 table = staleView,
                 access = if (granted) StateRead.Readable(fullState) else StateRead.Hidden("wow", "shop__order__state"),
@@ -1217,7 +1217,7 @@ private fun assertRestrictedQueryTimeFailures(flatTable: ClickHouseTable) = runB
         dataset = bound,
         storage = storage,
         executor = ClickHouseExecutor(restrictedStateFlatClient(cols, emptySet(), queryFailure = unknownTable)),
-        relations = ClickHouseDatasetRelations(bound.datasetName, Duration.ZERO) {
+        relations = ClickHouseDatasetRelations(bound.name, Duration.ZERO) {
             ClickHouseDatasetRelation(flatTable, access = StateRead.Readable(fullState))
         },
         access = ClickHouseDatasetAccess(bound, "wow", storage),
@@ -1231,7 +1231,7 @@ private fun assertRestrictedQueryTimeFailures(flatTable: ClickHouseTable) = runB
         dataset = bound,
         storage = ClickHouseDatasetStorage("wow", "shop__order__state", ClickHouseDatasetStorage.Deduplicate.FINAL),
         executor = ClickHouseExecutor(restrictedStateFlatClient(cols, emptySet(), queryFailure = unknownTable)),
-        relations = ClickHouseDatasetRelations(bound.datasetName, Duration.ZERO) {
+        relations = ClickHouseDatasetRelations(bound.name, Duration.ZERO) {
             ClickHouseDatasetRelation(plainTable, access = StateRead.Readable(plainTable))
         },
         access = ClickHouseDatasetAccess(bound, "wow", storage),
@@ -1327,7 +1327,7 @@ private fun advancedCheckpoints(): SinkCheckpoints = object : SinkCheckpoints {
 private suspend fun compileDataset(dataset: QueryDataset, bindings: ClickHouseDatasetBindings): QueryModelSchema {
     val datasets = QueryDatasets(listOf(dataset))
     return QueryModelCompiler.of(datasets = datasets)
-        .compile(QuerySchemaContext(dataset.name, QueryModel.DATASET), bindings.binding(dataset)!!.storage)
+        .compile(QuerySchemaContext(QueryModelRef.Dataset(dataset.name)), bindings.binding(dataset)!!.storage)
         .schema()
 }
 
@@ -1336,7 +1336,7 @@ private fun admitDatasetCount(
     schema: QueryModelSchema,
     policyFilter: FilterExpression,
 ): AdmittedQuery<CountQuery> = runBlocking {
-    val backend = CapturingBackend(dataset.name)
+    val backend = CapturingBackend(QueryModelRef.Dataset(dataset.name))
     val gw = DefaultDatasetQueryGateway(
         dataset = dataset,
         backend = backend,

@@ -75,7 +75,7 @@ class InProcessReservedSubjectReadsTest {
     }
 
     private val rows = InMemoryDatasetStorage()
-    private val dataset = QueryDataset.of(AggregateType(ROWS.context, ROWS.name)) {
+    private val dataset = QueryDataset.of(DatasetName.of(ROWS.context, ROWS.name)) {
         tenant("tenant_id")
         identity("row_id")
         val row = WowJson.mapper.createObjectNode().put("row_id", "r1").put("tenant_id", "acme")

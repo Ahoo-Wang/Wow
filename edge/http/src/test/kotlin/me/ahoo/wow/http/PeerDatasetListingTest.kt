@@ -15,7 +15,6 @@ package me.ahoo.wow.http
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
@@ -61,7 +60,7 @@ class PeerDatasetListingTest {
     private val services = DeclaredServices.resolver(TENANT)
 
     private fun dataset(context: String, name: String, title: String, tenantless: Boolean = false): QueryDataset =
-        QueryDataset.of(AggregateType(context, name)) {
+        QueryDataset.of(DatasetName.of(context, name)) {
             if (tenantless) tenantless() else tenant("tenantId")
             identity("id")
             title(title)
@@ -118,7 +117,7 @@ class PeerDatasetListingTest {
         val secret = dataset("shop", "secret", "Secret")
         val global = dataset("shop", "global", "Global", tenantless = true)
         val authorizer = ReadAuthorizer { _, action ->
-            if (action.operation == QueryType.DESCRIBE && action.type == secret.name) {
+            if (action.operation == QueryType.DESCRIBE && action.ref.dataset == secret.name) {
                 Authorization.Denied.of("forbidden")
             } else {
                 Authorization.Allowed

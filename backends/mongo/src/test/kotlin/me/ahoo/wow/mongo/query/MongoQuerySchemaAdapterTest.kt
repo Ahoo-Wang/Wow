@@ -31,7 +31,7 @@ import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.NumericArithmetic
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryFieldDeclaration
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryPathSegment
 import me.ahoo.wow.query.schema.QueryPathTemplate
@@ -153,7 +153,7 @@ class MongoQuerySchemaAdapterTest {
                 ),
             ),
         )
-        val context = QuerySchemaContext(MongoQueryTestSchemas.TYPE, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(MongoQueryTestSchemas.TYPE))
         val schema = runBlocking {
             DefaultQueryModelSchemaProvider(
                 context,

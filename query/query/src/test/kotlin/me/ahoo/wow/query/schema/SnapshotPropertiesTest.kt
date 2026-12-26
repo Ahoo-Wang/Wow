@@ -52,7 +52,7 @@ class SnapshotPropertiesTest {
     @Test
     fun `every property and a tag resolve in a compiled snapshot schema`() {
         val type = AggregateType("properties", "order")
-        val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
         val schema = runBlocking {
             DefaultQueryModelSchemaProvider(
                 context,

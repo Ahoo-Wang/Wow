@@ -15,11 +15,11 @@ package me.ahoo.wow.query.dataset
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.Queryable
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.BackendPage
 import me.ahoo.wow.query.backend.CursorPosition
@@ -32,8 +32,8 @@ import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.memory.InMemoryQueryStorageAdapter
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryPolicy
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.spi.json.WowJson
@@ -68,12 +68,14 @@ internal abstract class DatasetQueryGatewayFixtures {
     ): DatasetQueryGateway = DefaultDatasetQueryGateway(
         dataset = dataset,
         backend = backend,
-        schemaProvider = catalog(dataset, backend, adapter).provider(dataset.name, QueryModel.DATASET),
+        schemaProvider = catalog(dataset, backend, adapter).provider(QueryModelRef.Dataset(dataset.name)),
         policies = policies,
         entryPolicy = entryPolicy,
     )
 
-    protected class RecordingBackend(override val aggregateType: AggregateType = QueryDatasetTest.ORDERS) : QueryBackend {
+    protected class RecordingBackend(
+        override val ref: QueryModelRef = QueryModelRef.Dataset(QueryDatasetTest.ORDERS),
+    ) : QueryBackend {
         val admitted = mutableListOf<AdmittedQuery<*>>()
         override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
 
@@ -103,7 +105,7 @@ internal abstract class DatasetQueryGatewayFixtures {
     }
 
     protected companion object {
-        val OTHER = AggregateType("analytics", "other")
+        val OTHER = DatasetName.of("analytics", "other")
         val ADAPTER = InMemoryQueryStorageAdapter
     }
 }

@@ -16,7 +16,6 @@ package me.ahoo.wow.postgres.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationDateUnit
@@ -63,6 +62,7 @@ import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.api.query.TotalMode
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.query.QueryCaller
@@ -145,7 +145,7 @@ class PostgresDatasetFilterAndAccessIntegrationTest {
         name: String = "typed_orders",
         withOwner: Boolean = false,
         withSpace: Boolean = false,
-    ): QueryDataset = QueryDataset.of(AggregateType("analytics", name)) {
+    ): QueryDataset = QueryDataset.of(DatasetName.of("analytics", name)) {
         tenant("tenant_id")
         if (withOwner) owner("owner_id")
         if (withSpace) space("space_id")

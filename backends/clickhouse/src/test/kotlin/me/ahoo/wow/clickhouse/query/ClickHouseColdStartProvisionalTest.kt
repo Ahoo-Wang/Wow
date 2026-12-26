@@ -59,8 +59,8 @@ import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.read.InProcessQueryApi
 import me.ahoo.wow.query.read.ReadModels
 import me.ahoo.wow.query.schema.QueryCapability
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaContext
@@ -159,7 +159,7 @@ class ClickHouseColdStartProvisionalTest {
     private fun compile(dataset: QueryDataset, bindings: ClickHouseDatasetBindings): QueryModelSchema = runBlocking {
         val datasets = QueryDatasets(listOf(dataset))
         QueryModelCompiler.of(datasets = datasets)
-            .compile(QuerySchemaContext(dataset.name, QueryModel.DATASET), bindings.binding(dataset)!!.storage)
+            .compile(QuerySchemaContext(QueryModelRef.Dataset(dataset.name)), bindings.binding(dataset)!!.storage)
             .schema()
     }
 
@@ -357,7 +357,7 @@ class ClickHouseColdStartProvisionalTest {
                 datasets = datasets,
             )
             assertThrows<QueryStorageUnavailableException> {
-                catalog.schema(dataset.name, QueryModel.DATASET)
+                catalog.schema(QueryModelRef.Dataset(dataset.name))
             }
         }
 

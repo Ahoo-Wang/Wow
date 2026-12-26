@@ -98,7 +98,7 @@ class GeneratedShapesContractTest {
                     ),
                 )
                 val gateway = DefaultQueryGateway(
-                    type,
+                    QueryModelRef.Snapshot(type),
                     storage.binding(type).backend,
                     FixedQueryModelSchemaProvider(schema),
                 )
@@ -135,7 +135,7 @@ class GeneratedShapesContractTest {
                 )
                 val binding = InMemoryEventQueryStorage({ listOf(stream) }).binding(type)
                 val schema = QueryModelCompiler.of(events = EventsQuerySchemas(manifest(state, defs)))
-                    .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage)
+                    .compile(QuerySchemaContext(QueryModelRef.Events(type)), binding.storage)
                 schema.schema().describe(QueryBudget.HTTP_DEFAULT, defaultListSize = null)
                 val read = EventQueryGateways.create(type, binding.backend, schema)
                     .list(ListQuery(MatchAllFilter, limit = 1), caller).toList().single()

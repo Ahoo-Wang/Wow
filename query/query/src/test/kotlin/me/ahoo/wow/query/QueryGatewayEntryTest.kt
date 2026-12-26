@@ -18,7 +18,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
@@ -34,7 +33,7 @@ import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.query.TotalMode
-import me.ahoo.wow.query.QueryGatewayFixtures.AGGREGATE
+import me.ahoo.wow.query.QueryGatewayFixtures.AGGREGATE_REF
 import me.ahoo.wow.query.QueryGatewayFixtures.GatewayBackend
 import me.ahoo.wow.query.QueryGatewayFixtures.SCHEMA
 import me.ahoo.wow.query.QueryGatewayFixtures.gateway
@@ -55,6 +54,7 @@ import me.ahoo.wow.query.observe.QueryAudit
 import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.observe.audits
 import me.ahoo.wow.query.policy.QueryEntryPolicy
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QueryViolation
@@ -130,7 +130,7 @@ class QueryGatewayEntryTest {
             val gateway = gateway(GatewayBackend())
             gateway.single(SingleQuery(MatchAllFilter), QueryCaller.IN_PROCESS).assert().isNull()
             gateway.entryPolicy.assert().isEqualTo(QueryEntryPolicy.DEFAULT)
-            gateway.aggregateType.assert().isEqualTo(AGGREGATE)
+            gateway.ref.assert().isEqualTo(AGGREGATE_REF)
         }
     }
 
@@ -234,7 +234,7 @@ class QueryGatewayEntryTest {
             val audits = mutableListOf<QueryAudit>()
             val observer = object : QueryObserver {
                 override val audits: Boolean = true
-                override fun onError(aggregateType: AggregateType, queryType: QueryType, error: Throwable) {
+                override fun onError(ref: QueryModelRef, queryType: QueryType, error: Throwable) {
                     errors += error
                 }
 

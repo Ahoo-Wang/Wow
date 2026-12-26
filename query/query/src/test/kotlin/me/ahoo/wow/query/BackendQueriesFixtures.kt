@@ -28,6 +28,7 @@ import me.ahoo.wow.query.backend.CursorPositionCodec
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.StorageSupport
@@ -51,7 +52,7 @@ internal abstract class BackendQueriesFixtures {
     )
 
     protected class RecordingBackend(
-        override val aggregateType: AggregateType = AggregateType("context", "aggregate"),
+        override val ref: QueryModelRef = QueryModelRef.Snapshot(AggregateType("context", "aggregate")),
         private val pages: suspend (PageWindow) -> BackendPage = { BackendPage(emptyList(), 0, emptyList()) },
         private val groups: () -> Flow<ObjectNode> = { emptyFlow() },
         private val records: () -> Flow<ObjectNode> = { emptyFlow() },

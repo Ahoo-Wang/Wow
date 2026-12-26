@@ -33,6 +33,7 @@ import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.IntegerWidth
 import me.ahoo.wow.query.schema.NumericArithmetic
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
@@ -128,7 +129,7 @@ class ElasticsearchValueFactsTest {
         val type = AggregateType("test", "order")
         val descriptor = runBlocking {
             DefaultQueryGateway(
-                type,
+                QueryModelRef.Snapshot(type),
                 InMemoryQueryStorage().binding(type).backend,
                 FixedQueryModelSchemaProvider(schema),
             ).describe(QueryEntry.IN_PROCESS, QueryCaller.IN_PROCESS)

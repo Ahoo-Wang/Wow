@@ -50,8 +50,8 @@ import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.dataset.RoutingDatasetBindings
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.AfterAll
@@ -352,7 +352,7 @@ class DatasetDynamicInTest {
         )
         val queried = runBlocking {
             val backend = checkNotNull(bindings.binding(dataset)).backend
-            val schema = schemas.schema(dataset.name, QueryModel.DATASET)
+            val schema = schemas.schema(QueryModelRef.Dataset(dataset.name))
             backend.list(
                 QueryAdmission.Trusted.list(
                     ListQuery(EqualFilter.of(QueryField("outside_eu"), 1), limit = MAX_LIST),

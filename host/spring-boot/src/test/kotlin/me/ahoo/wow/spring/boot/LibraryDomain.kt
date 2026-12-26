@@ -120,7 +120,7 @@ class LibraryModels : ModelProvider {
 class LibrarianRole : ReadAuthorizer {
     override suspend fun authorize(caller: Caller, read: ReadAction): Authorization {
         val roles = caller.attributes[Caller.ROLES].orEmpty()
-        return if (read.type.context != LIBRARY || LIBRARIAN in roles) {
+        return if (read.ref.context != LIBRARY || LIBRARIAN in roles) {
             Authorization.Allowed
         } else {
             Authorization.Denied.of("${caller.subject} reads no book: it needs $LIBRARIAN.")

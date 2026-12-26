@@ -50,7 +50,7 @@ internal class InMemoryTextOrderTest : InMemoryReferenceFixtures() {
     ).map { WowJson.mapper.readTree(it) as ObjectNode }
 
     private fun backendOf() =
-        InMemoryQueryBackend(backend.aggregateType, { rows.map(ObjectNode::deepCopy) }, Duration.ZERO)
+        InMemoryQueryBackend(backend.ref, { rows.map(ObjectNode::deepCopy) }, Duration.ZERO)
 
     private fun idsOf(filter: FilterExpression, sort: List<Sort> = listOf(Sort(ID, Sort.Direction.ASC))) =
         runBlocking {

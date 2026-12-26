@@ -34,6 +34,7 @@ import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.schema.QueryModelRef
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
@@ -59,7 +60,7 @@ class DatasetPublicationsServerTest {
         @OptIn(WowSpi::class)
         fun datasetBindings(): QueryBindings<QueryDataset> = QueryBindings { dataset ->
             val backend = mockk<QueryBackend>(relaxed = true) {
-                every { aggregateType } returns dataset.name
+                every { ref } returns QueryModelRef.Dataset(dataset.name)
             }
             mockk<QueryBackendBinding<QueryBackend>>(relaxed = true) {
                 every { this@mockk.backend } returns backend

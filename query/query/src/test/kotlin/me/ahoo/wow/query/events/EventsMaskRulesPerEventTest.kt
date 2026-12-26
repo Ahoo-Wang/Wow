@@ -36,8 +36,8 @@ import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaConflictException
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySensitivityPolicy
@@ -129,7 +129,7 @@ class EventsMaskRulesPerEventTest {
             type,
             binding.backend,
             QueryModelCompiler.of(events = EventsQuerySchemas(manifest), sensitivity = sensitivity)
-                .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage),
+                .compile(QuerySchemaContext(QueryModelRef.Events(type)), binding.storage),
             masks = PayloadMasks(manifest),
         )
     }
@@ -256,7 +256,7 @@ class EventsMaskRulesPerEventTest {
             type,
             binding.backend,
             QueryModelCompiler.of(events = EventsQuerySchemas(nestedManifest))
-                .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage),
+                .compile(QuerySchemaContext(QueryModelRef.Events(type)), binding.storage),
             masks = PayloadMasks(nestedManifest),
         )
         val expandCards = QueryJson.mapper.readValue(

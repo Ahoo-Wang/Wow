@@ -16,6 +16,7 @@ package me.ahoo.wow.spring.boot.query
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.query.backend.QueryBackend
@@ -272,7 +273,7 @@ class HostReadFreshnessTest {
         companion object {
             val sinkProcessor = AtomicReference<String?>("wow.clickhouse-sink@2")
 
-            val SINK_DATASET: QueryDataset = QueryDataset.of(AggregateType(BANK, "account_summary")) {
+            val SINK_DATASET: QueryDataset = QueryDataset.of(DatasetName.of(BANK, "account_summary")) {
                 tenant("tenant_id")
                 identity("id")
                 lineage(QueryDatasetLineage.DECLARED)
@@ -285,7 +286,7 @@ class HostReadFreshnessTest {
                 }
             }
 
-            val OUTSIDE_DATASET: QueryDataset = QueryDataset.of(AggregateType(BANK, "outside_table")) {
+            val OUTSIDE_DATASET: QueryDataset = QueryDataset.of(DatasetName.of(BANK, "outside_table")) {
                 tenant("tenant_id")
                 identity("id")
                 lineage(QueryDatasetLineage.NONE)

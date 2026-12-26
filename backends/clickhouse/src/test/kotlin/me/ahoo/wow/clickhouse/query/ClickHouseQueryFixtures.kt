@@ -19,8 +19,8 @@ import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QueryValueType
@@ -117,7 +117,7 @@ internal object ClickHouseQueryFixtures {
         clock: () -> Long = System::nanoTime,
         isSinkRemoved: suspend () -> Boolean = { false },
         load: suspend () -> ClickHouseDatasetRelation = { ClickHouseDatasetRelation(TABLE) },
-    ): ClickHouseDatasetRelations = ClickHouseDatasetRelations(dataset.datasetName, ttl, clock, isSinkRemoved, load)
+    ): ClickHouseDatasetRelations = ClickHouseDatasetRelations(dataset.name, ttl, clock, isSinkRemoved, load)
 
     fun adapter(
         dataset: QueryDataset = DATASET,
@@ -134,7 +134,7 @@ internal object ClickHouseQueryFixtures {
         dataset: QueryDataset = DATASET,
     ): QueryModelSchema = runBlocking {
         QueryModelCompiler.of(datasets = QueryDatasets(listOf(dataset)))
-            .compile(QuerySchemaContext(dataset.name, QueryModel.DATASET), adapter)
+            .compile(QuerySchemaContext(QueryModelRef.Dataset(dataset.name)), adapter)
             .schema()
     }
 

@@ -28,6 +28,7 @@ import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.PageWindow
+import me.ahoo.wow.query.schema.QueryModelRef
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.CompletableFuture
@@ -52,7 +53,8 @@ internal class ElasticsearchCountLimitTest {
             override val payload = "state"
             override fun record(source: ObjectNode): ObjectNode = source
         }
-        val backend = ElasticsearchQueryBackend(AggregateType("shop", "cart"), client, "index", documents)
+        val backend =
+            ElasticsearchQueryBackend(QueryModelRef.Snapshot(AggregateType("shop", "cart")), client, "index", documents)
         if (page) {
             val window = PageWindow.Offset(0, 1, true, limit)
             backend.page(QueryAdmission.Trusted.list(ListQuery(), nativeSchema()), window).total.assert().isEqualTo(0L)

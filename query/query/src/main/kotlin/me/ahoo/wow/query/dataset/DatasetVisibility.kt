@@ -68,9 +68,7 @@ fun interface DatasetVisibility {
             } else if (access.primarySources(dataset).isNotEmpty()) {
                 true
             } else {
-                val ownerType = scope.access?.aggregate ?: dataset.name
-                val ownership = access.ownershipOrNull(ownerType) ?: ownerships.ownershipOf(ownerType)
-                val rule = access.defaultRuleOf(ownerType, ownership, caller.caller)
+                val rule = access.datasetDefaultRuleOf(dataset, ownerships, caller.caller)
                 (scope.owner != null || !rule.compares(AccessAttribute.OWNER)) &&
                     (scope.space != null || !rule.compares(AccessAttribute.SPACE))
             }

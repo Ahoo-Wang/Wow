@@ -19,6 +19,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.read.DatasetName
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 
@@ -66,7 +67,7 @@ class SnapshotsRemovedRefusalTest {
 
     @Test
     fun `sourceTableMissing omits database and table from public message and logs once at WARN`() {
-        val type = AggregateType("analytics", "missing_source")
+        val type = DatasetName.of("analytics", "missing_source")
         val logger = LoggerFactory.getLogger(QueryDatasetUnavailableException::class.java) as Logger
         val appender = ListAppender<ILoggingEvent>().apply { start() }
         logger.addAppender(appender)

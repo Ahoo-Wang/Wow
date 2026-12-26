@@ -18,13 +18,13 @@ import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.cursor
@@ -32,8 +32,8 @@ import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.schema.QueryCapability
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
@@ -116,7 +116,7 @@ class PostgresDatasetUnprovenNotNullIntegrationTest {
         container.stop()
     }
 
-    private fun dataset(relation: String): QueryDataset = QueryDataset.of(AggregateType(CONTEXT, relation)) {
+    private fun dataset(relation: String): QueryDataset = QueryDataset.of(DatasetName.of(CONTEXT, relation)) {
         tenant("tenant_id")
         identity("id")
         storage(WowJson.mapper.createObjectNode().put("table", "$SCHEMA.$relation"))
@@ -129,7 +129,7 @@ class PostgresDatasetUnprovenNotNullIntegrationTest {
             storages = QueryBackendStorages(datasetBindings = bindings, datasets = datasets),
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
-        ).schema(dataset.name, QueryModel.DATASET)
+        ).schema(QueryModelRef.Dataset(dataset.name))
     }
 
     private fun ids(rows: List<ObjectNode>): List<String> = rows.map { it.path("id").stringValue() }

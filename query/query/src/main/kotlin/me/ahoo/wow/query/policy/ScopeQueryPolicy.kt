@@ -122,11 +122,11 @@ class ScopeQueryPolicy(
     private val targets = QueryTargets(tenants, ownerships, restrictions, crossTenant)
 
     override suspend fun evaluate(caller: QueryCaller, context: QueryContext<*>): FilterExpression {
-        targets.recheck(context.aggregateType, caller)
-        val type = context.aggregateType
+        targets.recheck(context.ref, caller)
+        val aggregate = context.ref.aggregate
         // Every query of an aggregate, trusted or not, is admitted here: a missing policy refused at the read is, and
         // so is one of the aggregate a dataset's rows are bound to.
-        access.requireReadable(type)
+        aggregate?.let(access::requireReadable)
         val dataset = (context.schema.profile as? DatasetQueryModelProfile)?.dataset
         val bound = dataset?.scope?.access?.aggregate
         bound?.let(access::requireReadable)
@@ -134,15 +134,24 @@ class ScopeQueryPolicy(
         // of one this node hosts, whose own policy, or the default rule without one, is the one that holds.
         val primaryGoverned = dataset != null && access.primarySources(dataset).isNotEmpty()
         // An access policy of the aggregate's own decides its owner and space instead; so it does for a dataset of
-        // the rows of an aggregate it governs. Without a policy, a bound dataset follows its aggregate's ownership.
-        val ownerType = bound ?: type
-        val rule = if (primaryGoverned) {
-            AccessPredicate.Allowed
-        } else {
-            access.defaultRuleOf(ownerType, ownerships.ownershipOf(ownerType), caller.caller)
+        // the rows of an aggregate it governs. Without a policy, a bound dataset follows its aggregate's ownership,
+        // and an unbound dataset is read by owner scope (AccessPolicies.datasetDefaultRuleOf).
+        val rule = when {
+            primaryGoverned -> AccessPredicate.Allowed
+            dataset != null -> access.datasetDefaultRuleOf(dataset, ownerships, caller.caller)
+            aggregate != null -> access.defaultRuleOf(aggregate, ownerships.ownershipOf(aggregate), caller.caller)
+            else -> if (caller.caller == null) {
+                AccessPredicate.Allowed
+            } else {
+                ScopeAccess.of(
+                    caller.caller,
+                    Ownership.OWNER
+                )
+            }
         }
+        val tenant = if (aggregate != null) tenants.queryTenantOf(aggregate, caller) else caller.tenantId
         val restrictions = buildList {
-            (tenants.queryTenantOf(type, caller)?.let(::TenantIdFilter) ?: caller.crossTenant?.filter())?.let(::add)
+            (tenant?.let(::TenantIdFilter) ?: caller.crossTenant?.filter())?.let(::add)
             addAll(filterOf(rule, context, dataset).parts())
             context.schema.profile?.defaultScope(context.filter)?.takeUnless { it === MatchAllFilter }?.let(::add)
         }

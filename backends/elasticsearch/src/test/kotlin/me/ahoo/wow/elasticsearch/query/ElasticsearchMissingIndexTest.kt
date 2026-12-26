@@ -33,6 +33,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
@@ -57,7 +58,12 @@ internal class ElasticsearchMissingIndexTest {
             override fun record(source: ObjectNode): ObjectNode = source
         }
         private val backend =
-            ElasticsearchQueryBackend(AggregateType("shop", "cart"), client, "source-index", documents)
+            ElasticsearchQueryBackend(
+                QueryModelRef.Snapshot(AggregateType("shop", "cart")),
+                client,
+                "source-index",
+                documents,
+            )
 
         init {
             val hits = listOf("a", "b").map { id ->

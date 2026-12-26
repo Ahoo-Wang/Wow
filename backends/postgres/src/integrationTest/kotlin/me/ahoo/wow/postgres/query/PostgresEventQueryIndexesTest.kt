@@ -40,8 +40,8 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.StoreQueries
@@ -114,7 +114,7 @@ class PostgresEventQueryIndexesTest {
                 PostgresEventQueryStorage(PostgresFixture.dataSource, type.context).binding(type)
             )
             val schema = QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-                .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage)
+                .compile(QuerySchemaContext(QueryModelRef.Events(type)), binding.storage)
                 .schema()
             val declarations = QueryIndexDeclaration.accessOf(manifest, type.context, type.name) +
                 QueryIndexDeclaration.BUILT_IN_ACCESS

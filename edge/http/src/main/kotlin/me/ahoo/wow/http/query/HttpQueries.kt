@@ -77,9 +77,9 @@ class HttpQueries(
     val displayShared: Boolean,
 ) {
     val datasetVisibility: DatasetVisibility = datasetVisibility ?: DatasetVisibility.of(access)
-    private val snapshots: Map<AggregateType, QueryGateway> = snapshots.associateBy { it.aggregateType }
-    private val events: Map<AggregateType, QueryGateway> = events.associateBy { it.aggregateType }
-    private val policies: Map<AggregateType, QueryGateway> = policies.associateBy { it.aggregateType }
+    private val snapshots: Map<AggregateType, QueryGateway> = snapshots.associateBy { checkNotNull(it.ref.aggregate) }
+    private val events: Map<AggregateType, QueryGateway> = events.associateBy { checkNotNull(it.ref.aggregate) }
+    private val policies: Map<AggregateType, QueryGateway> = policies.associateBy { checkNotNull(it.ref.aggregate) }
 
     init {
         require(defaultListSize >= 0) { "defaultListSize must be greater than or equal to 0." }

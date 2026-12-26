@@ -14,7 +14,6 @@
 package me.ahoo.wow.query.backend
 
 import kotlinx.coroutines.flow.Flow
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
@@ -24,6 +23,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.error.checkExecution
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import tools.jackson.databind.node.ObjectNode
 
@@ -72,8 +72,8 @@ class QueryBackendBinding<out B : QueryBackend> @InternalWowApi constructor(
  */
 @WowSpi
 interface QueryBackend {
-    /** The aggregate type whose records this backend reads. */
-    val aggregateType: AggregateType
+    /** The read model whose records this backend reads (snapshot, events, or dataset). */
+    val ref: QueryModelRef
 
     /** Encodes and decodes the native [CursorPosition]s [page] returns for a [PageWindow.Keyset]. */
     val cursorPositions: CursorPositionCodec

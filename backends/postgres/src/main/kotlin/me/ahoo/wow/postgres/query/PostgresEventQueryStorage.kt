@@ -25,6 +25,7 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryFieldBindingTemplate
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryPathSegment
 import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.query.schema.QueryStorageAdapter
@@ -73,7 +74,7 @@ class PostgresEventQueryStorage @JvmOverloads constructor(
         require(key.context == context) { "$key is not in context $context." }
         return QueryBackendBinding(
             PostgresQueryBackend(
-                key,
+                QueryModelRef.Events(key),
                 dataSource,
                 table(key.name),
                 options,

@@ -47,6 +47,7 @@ import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryFieldBindingTemplate
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryStorageFacts
@@ -101,7 +102,10 @@ class InMemoryQueryStorage(
 
     override fun binding(key: AggregateType): QueryBackendBinding<InMemoryQueryBackend> =
         backends.computeIfAbsent(key) {
-            QueryBackendBinding(InMemoryQueryBackend(it, { records(it) }, delay), InMemoryReferenceStorageAdapter)
+            QueryBackendBinding(
+                InMemoryQueryBackend(QueryModelRef.Snapshot(it), { records(it) }, delay),
+                InMemoryReferenceStorageAdapter,
+            )
         }
 
     private fun put(snapshot: SnapshotRecord, replaces: (current: SnapshotRecord) -> Boolean): Boolean {
@@ -131,7 +135,7 @@ class InMemoryQueryStorage(
  */
 @WowSpi
 class InMemoryQueryBackend internal constructor(
-    override val aggregateType: AggregateType,
+    override val ref: QueryModelRef,
     private val records: suspend () -> List<ObjectNode>,
     private val delay: Duration,
     /** The current access record of each row's aggregate, for a dataset bound to one ([InMemoryDatasetStorage]). */

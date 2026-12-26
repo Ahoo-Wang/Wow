@@ -68,6 +68,7 @@ import me.ahoo.wow.query.observe.QueryAuditTrail
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.Temporal
@@ -143,7 +144,7 @@ class QueryAdmissionTest {
         ),
     )
     private val note = EqualFilter(QueryField("note"), null)
-    private val aggregateType = AggregateType("admission", "order")
+    private val aggregateType = QueryModelRef.Snapshot(AggregateType("admission", "order"))
     private val http = QueryCaller(entry = QueryEntry.HTTP)
 
     private fun <Q : RewritableFilter<Q>> QueryAdmission.admitBlocking(
@@ -171,7 +172,7 @@ class QueryAdmissionTest {
             seen += "policy:${(context.query as ListQuery).filter}"
             caller.entry.assert().isEqualTo(QueryEntry.HTTP)
             context.queryType.assert().isEqualTo(QueryType.LIST)
-            context.aggregateType.assert().isEqualTo(aggregateType)
+            context.ref.assert().isEqualTo(aggregateType)
             OwnerIdFilter("o1")
         }
         val trail = QueryAuditTrail(aggregateType, QueryType.LIST, Unit, http)
@@ -197,7 +198,7 @@ class QueryAdmissionTest {
         admitted.provisional.assert().isFalse()
         admitted.toString().assert().startsWith("AdmittedQuery(entry=HTTP, model=")
         trail.audit(QueryAudit.Outcome.COMPLETE).run {
-            model.assert().isEqualTo(QueryModel.SNAPSHOT)
+            ref.model.assert().isEqualTo(QueryModel.SNAPSHOT)
             policies.assert().hasSize(1)
         }
     }

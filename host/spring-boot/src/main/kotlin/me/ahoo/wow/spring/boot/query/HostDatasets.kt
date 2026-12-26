@@ -51,7 +51,7 @@ internal object HostDatasets {
      */
     fun load(configDirectory: Path, classLoader: ClassLoader): QueryDatasets {
         val files = QueryDatasetFiles(configDirectory, classLoader)
-        val fromDirectory = files.loadDirectory().all.associateBy(QueryDataset::datasetName)
+        val fromDirectory = files.loadDirectory().all.associateBy(QueryDataset::name)
         val fromClasspath = classpathNames(classLoader)
             .distinct()
             .filterNot { it in fromDirectory }

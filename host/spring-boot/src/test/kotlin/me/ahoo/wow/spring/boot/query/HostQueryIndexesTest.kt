@@ -34,8 +34,8 @@ import me.ahoo.wow.query.engine.ManifestStateSchemas
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.store.QueryIndexBuild
@@ -623,7 +623,7 @@ class HostQueryIndexesTest {
             ),
             defs = defs,
         )
-        val context = QuerySchemaContext(ACCOUNT, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(ACCOUNT))
         val declared = ManifestStateSchemas(
             manifest(
                 mapOf(
@@ -672,7 +672,7 @@ class HostQueryIndexesTest {
     }
 
     private suspend fun catalogSchema() =
-        QuerySchemaCatalog(QueryBackendStorages(InMemoryQueryStorage())).schema(ACCOUNT, QueryModel.SNAPSHOT)
+        QuerySchemaCatalog(QueryBackendStorages(InMemoryQueryStorage())).schema(QueryModelRef.Snapshot(ACCOUNT))
 
     private fun report(
         created: List<String> = emptyList(),

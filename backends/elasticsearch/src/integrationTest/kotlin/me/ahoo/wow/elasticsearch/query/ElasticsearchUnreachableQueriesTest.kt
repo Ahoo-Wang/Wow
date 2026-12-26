@@ -29,8 +29,8 @@ import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.query.schema.QueryStorageAdapter
@@ -57,8 +57,8 @@ class ElasticsearchUnreachableQueriesTest {
         rest.close()
     }
 
-    private suspend fun schemaOf(model: QueryModel, storage: QueryStorageAdapter) {
-        val context = QuerySchemaContext(type, model)
+    private suspend fun schemaOf(ref: QueryModelRef, storage: QueryStorageAdapter) {
+        val context = QuerySchemaContext(ref)
         DefaultQueryModelSchemaProvider(
             context,
             listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, QueryBackendSpec.DECLARATION)))),
@@ -70,7 +70,7 @@ class ElasticsearchUnreachableQueriesTest {
     fun `a snapshot query of an unreachable store is unavailable`(): Unit = runBlocking {
         val queries = ElasticsearchSnapshotQueries(client, ElasticsearchFixture.names)
         val failure = assertThrows<QueryStorageUnavailableException> {
-            schemaOf(QueryModel.SNAPSHOT, queries.binding(type).storage)
+            schemaOf(QueryModelRef.Snapshot(type), queries.binding(type).storage)
         }
         failure.errorCode.assert().isEqualTo(QueryErrors.STORAGE_UNAVAILABLE)
     }
@@ -95,7 +95,7 @@ class ElasticsearchUnreachableQueriesTest {
         )
         val failure = assertThrows<QueryStorageUnavailableException> {
             QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-                .compile(QuerySchemaContext(type, QueryModel.EVENTS), queries.binding(type).storage)
+                .compile(QuerySchemaContext(QueryModelRef.Events(type)), queries.binding(type).storage)
                 .schema()
         }
         failure.errorCode.assert().isEqualTo(QueryErrors.STORAGE_UNAVAILABLE)

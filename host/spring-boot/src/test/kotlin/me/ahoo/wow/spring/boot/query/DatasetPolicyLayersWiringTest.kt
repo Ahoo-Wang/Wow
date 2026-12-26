@@ -42,6 +42,7 @@ import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.client.AccessResolveClient
@@ -90,6 +91,7 @@ import me.ahoo.wow.query.policy.ColumnAction
 import me.ahoo.wow.query.policy.DatasetPolicyDecision
 import me.ahoo.wow.query.policy.DatasetPolicyResolver
 import me.ahoo.wow.query.schema.QueryMask
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.spi.json.WowJson
@@ -127,7 +129,7 @@ class DatasetPolicyLayersWiringTest {
 
     private val orderType = AggregateType("ordering", "order")
     private val customerType = AggregateType("crm", "customer")
-    private val datasetType = AggregateType("analytics", "orders_with_customer")
+    private val datasetType = DatasetName.of("analytics", "orders_with_customer")
 
     private val deptAttr: AccessAttribute.Single<OrderState, String> =
         AccessAttribute.single("department", String::class.java)
@@ -237,7 +239,7 @@ class DatasetPolicyLayersWiringTest {
             }
             val inMemory = delegate.binding(key)!!
             val backend = object : QueryBackend {
-                override val aggregateType: AggregateType = key.name
+                override val ref: QueryModelRef = QueryModelRef.Dataset(key.name)
                 override val cursorPositions: CursorPositionCodec = inMemory.backend.cursorPositions
 
                 override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> {
@@ -484,7 +486,7 @@ class DatasetPolicyLayersWiringTest {
         val storage = InMemoryDatasetStorage().apply {
             put("orders_wide", emptyList())
         }
-        val simpleDataset = QueryDataset.of(AggregateType("sales", "orders_wide")) {
+        val simpleDataset = QueryDataset.of(DatasetName.of("sales", "orders_wide")) {
             tenant("tenant_id")
             identity("order_id")
             lineage(QueryDatasetLineage.NONE)

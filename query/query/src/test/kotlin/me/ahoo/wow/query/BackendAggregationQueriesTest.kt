@@ -40,6 +40,7 @@ import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.StorageSupport
@@ -261,7 +262,7 @@ internal class BackendAggregationQueriesTest : BackendQueriesFixtures() {
             )
             val summary = AggregationQuery(metrics = listOf(AggregationMetric.Count("n")))
             val summaryGateway = DefaultQueryGateway(
-                type,
+                QueryModelRef.Snapshot(type),
                 RecordingBackend(groups = { emptyFlow() }),
                 FixedQueryModelSchemaProvider(httpSchema),
                 entryPolicy = httpPolicy,
@@ -269,7 +270,7 @@ internal class BackendAggregationQueriesTest : BackendQueriesFixtures() {
             summaryGateway.aggregate(summary, httpCaller).toList().single()["n"].longValue().assert().isEqualTo(0L)
 
             val groupedGateway = DefaultQueryGateway(
-                type,
+                QueryModelRef.Snapshot(type),
                 RecordingBackend(groups = { groups(cap + 1) }),
                 FixedQueryModelSchemaProvider(httpSchema),
                 entryPolicy = httpPolicy,

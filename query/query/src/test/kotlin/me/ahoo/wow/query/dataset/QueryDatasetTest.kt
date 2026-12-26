@@ -26,6 +26,7 @@ import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.MaskRule
 import me.ahoo.wow.query.schema.QueryMask
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
@@ -96,23 +97,24 @@ class QueryDatasetTest {
     @Test
     fun `datasets answer each dataset model's profile and fields`() {
         val datasets = QueryDatasets(listOf(orders()))
-        val context = QuerySchemaContext(ORDERS, QueryModel.DATASET)
+        val context = QuerySchemaContext(QueryModelRef.Dataset(ORDERS))
+        val snapshotRef = QueryModelRef.Snapshot(AggregateType("analytics", "orders"))
         datasets.profile(context).assert().isInstanceOf(DatasetQueryModelProfile::class.java)
-        datasets.profile(QuerySchemaContext(ORDERS, QueryModel.SNAPSHOT)).assert().isSameAs(SnapshotQueryModelProfile)
-        datasets.profile(QuerySchemaContext(OTHER, QueryModel.DATASET)).assert().isNull()
+        datasets.profile(QuerySchemaContext(snapshotRef)).assert().isSameAs(SnapshotQueryModelProfile)
+        datasets.profile(QuerySchemaContext(QueryModelRef.Dataset(OTHER))).assert().isNull()
         runBlocking {
             datasets.schemaSource.load(context).assert().containsExactly(orders().declaration)
-            datasets.schemaSource.load(QuerySchemaContext(ORDERS, QueryModel.SNAPSHOT)).assert().isEmpty()
-            datasets.schemaSource.load(QuerySchemaContext(OTHER, QueryModel.DATASET)).assert().isEmpty()
+            datasets.schemaSource.load(QuerySchemaContext(snapshotRef)).assert().isEmpty()
+            datasets.schemaSource.load(QuerySchemaContext(QueryModelRef.Dataset(OTHER))).assert().isEmpty()
         }
         assertThrows<IllegalArgumentException> { QueryDatasets(listOf(orders(), orders())) }
     }
 
     @Test
     fun `a dataset name follows DatasetName rules while scope access parses dotted aggregate names`() {
-        QueryDataset.nameOf("analytics.orders").assert().isEqualTo(ORDERS)
+        DatasetName.parse("analytics.orders").assert().isEqualTo(ORDERS)
         listOf("orders", ".orders", "analytics.", "shop.v2.sales", "1bad.sales", "shop.1bad").forEach { name ->
-            assertThrows<IllegalArgumentException> { QueryDataset.nameOf(name) }
+            assertThrows<IllegalArgumentException> { DatasetName.parse(name) }
         }
         val dottedAccess = QueryDataset.of(DatasetName.of("analytics", "orders")) {
             tenant("tenant_id")
@@ -129,26 +131,16 @@ class QueryDatasetTest {
     }
 
     @Test
-    fun `datasets and dataset files accept DatasetName overloads and refuse invalid names`(@TempDir config: Path) {
+    fun `datasets and dataset files accept DatasetName and refuse invalid filenames`(@TempDir config: Path) {
         val ordersName = DatasetName.of("analytics", "orders")
         val datasets = QueryDatasets(listOf(orders()))
         datasets[ordersName].assert().isEqualTo(orders())
         datasets.remove(ordersName).assert().isTrue()
         datasets[ordersName].assert().isNull()
 
-        listOf(AggregateType("analytics", "2024_orders"), AggregateType("shop.v2", "sales")).forEach { bad ->
-            val dataset = QueryDataset.of(bad) {
-                tenant("t")
-                field("t") {}
-            }
-            assertThrows<IllegalArgumentException> { QueryDatasets(listOf(dataset)) }
-            assertThrows<IllegalArgumentException> { datasets.add(dataset) }
-            assertThrows<IllegalArgumentException> { datasets.put(dataset) }
-        }
-
         write(config, "analytics.orders", """{ "scope": { "tenant": "t" }, "fields": { "t": {} } }""")
         val loader = files(config)
-        loader.load(ordersName).datasetName.assert().isEqualTo(ordersName)
+        loader.load(ordersName).name.assert().isEqualTo(ordersName)
         loader.loadAll(listOf(ordersName))[ordersName].assert().isNotNull()
 
         listOf("orders", ".sales", "shop.1bad", "shop.v2.sales").forEach { stem ->
@@ -222,7 +214,7 @@ class QueryDatasetTest {
     @Test
     fun `a dataset without a tenant column is declared tenantless`(@TempDir config: Path) {
         write(config, "analytics.erp", """{ "scope": { "tenantless": true }, "fields": { "sku": {} } }""")
-        val dataset = files(config).load(AggregateType("analytics", "erp"))
+        val dataset = files(config).load(DatasetName.of("analytics", "erp"))
         dataset.scope.tenantless.assert().isTrue()
         dataset.scope.tenant.assert().isNull()
         dataset.scope.fields.assert().isEmpty()
@@ -273,11 +265,11 @@ class QueryDatasetTest {
         )
         invalid.forEach { (name, json) -> write(config, "analytics.$name", json) }
         invalid.keys.forEach { name ->
-            assertThrows<QuerySchemaUnavailableException> { files(config).load(AggregateType("analytics", name)) }
+            assertThrows<QuerySchemaUnavailableException> { files(config).load(DatasetName.of("analytics", name)) }
                 .cause.assert().isInstanceOf(IllegalArgumentException::class.java)
         }
         assertThrows<QuerySchemaUnavailableException> { files(config).load(OTHER) }
-        assertThrows<IllegalArgumentException> { files(config).load(AggregateType("a/b", "x")) }
+        assertThrows<IllegalArgumentException> { DatasetName.of("a/b", "x") }
     }
 
     @Test
@@ -300,7 +292,7 @@ class QueryDatasetTest {
         Files.writeString(config.resolve("wow/dataset/notes.txt"), "not a dataset")
         Files.createDirectories(config.resolve("wow/dataset/nested.json"))
         files(config).loadDirectory().all.map { it.name }.assert()
-            .containsExactly(ORDERS, AggregateType("shop", "sales"))
+            .containsExactly(ORDERS, DatasetName.of("shop", "sales"))
     }
 
     @Test
@@ -425,7 +417,7 @@ class QueryDatasetTest {
         }
         URLClassLoader(arrayOf(first.toUri().toURL(), second.toUri().toURL()), null).use { loader ->
             val files = QueryDatasetFiles(first.resolve("none"), loader)
-            assertThrows<IllegalArgumentException> { files.load(AggregateType("analytics", "twice")) }
+            assertThrows<IllegalArgumentException> { files.load(DatasetName.of("analytics", "twice")) }
                 .message.assert().contains("more than once")
         }
     }
@@ -471,9 +463,9 @@ class QueryDatasetTest {
     }
 
     companion object {
-        val ORDERS = AggregateType("analytics", "orders")
-        val OTHER = AggregateType("analytics", "missing")
-        val CLASSPATH_ORDERS = AggregateType("analytics", "classpath_orders")
+        val ORDERS = DatasetName.of("analytics", "orders")
+        val OTHER = DatasetName.of("analytics", "missing")
+        val CLASSPATH_ORDERS = DatasetName.of("analytics", "classpath_orders")
 
         /** The orders dataset, its `phone` column sensitive at [phone]. */
         fun orders(phone: SensitivityLevel = SensitivityLevel.CONFIDENTIAL): QueryDataset = QueryDataset.of(ORDERS) {

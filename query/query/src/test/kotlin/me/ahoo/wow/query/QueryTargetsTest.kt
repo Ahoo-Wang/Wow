@@ -25,12 +25,14 @@ import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
 
 /** The read side's scope authorization, decided once in `:query` for every edge (review R5.C-1). */
 class QueryTargetsTest {
-    private val cart = AggregateType("shop", "cart")
+    private val cartType = AggregateType("shop", "cart")
+    private val cart = QueryModelRef.Snapshot(cartType)
     private val operator = Caller(
         tenantId = TENANT,
         scope = Scope("alice", "s-1"),
@@ -39,7 +41,7 @@ class QueryTargetsTest {
         attributes = mapOf("region" to listOf("eu")),
     )
     private val user = operator.copyWith(crossScope = false)
-    private val fixed = TenantPolicy.fixed(mapOf(cart to "platform"))
+    private val fixed = TenantPolicy.fixed(mapOf(cartType to "platform"))
     private val defaults = QueryTargets.DEFAULT
     private val none = OwnerRestrictions.BY_OWNERSHIP
     private val acrossTenants = QueryTargets(TenantPolicy.CALLERS, QueryOwnership.OWNERS, none, crossTenant = true)
@@ -265,20 +267,21 @@ class QueryTargetsTest {
     fun `a fixed tenant holds whoever reads, and refuses a target naming another`() {
         fixedReads.of(cart, user).tenantId.assert().isEqualTo("platform")
         fixedReads.of(cart, operator, TargetScope.of("platform")).tenantId.assert().isEqualTo("platform")
-        fixedReads.of(AggregateType("shop", "order"), user).tenantId.assert().isEqualTo(TENANT)
+        fixedReads.of(QueryModelRef.Snapshot(AggregateType("shop", "order")), user).tenantId.assert().isEqualTo(TENANT)
         refusal { fixedReads.of(cart, operator, TargetScope.of("other")) }
             .errorCode.assert().isEqualTo(QueryErrors.MALFORMED)
     }
 
     @Test
     fun `a reserved target naming another tenant does not open a tenant-owned type (#8059)`() {
-        val wording = AggregateType("view-store", "dataset-wording")
-        val view = AggregateType("view-store", "view")
+        val wordingType = AggregateType("view-store", "dataset-wording")
+        val wording = QueryModelRef.Snapshot(wordingType)
+        val view = QueryModelRef.Snapshot(AggregateType("view-store", "view"))
         val system = TargetScope.of(Caller.PLATFORM_TENANT, Scope("(system)"))
         val shared = TargetScope.of(scope = Scope("(shared)"))
         val ownTeam = TargetScope.of(TENANT, Scope("(team)"))
         val policy = TenantPolicy.CALLERS.withReserved(listOf(system, shared, ownTeam))
-        val ownerships = QueryOwnership { if (it == wording) Ownership.TENANT else Ownership.OWNER }
+        val ownerships = QueryOwnership { if (it == wordingType) Ownership.TENANT else Ownership.OWNER }
         val targets = QueryTargets(policy, ownerships, none)
 
         // Caller of another tenant without crossScope is refused for TENANT-owned type at both of() and recheck().
@@ -317,11 +320,12 @@ class QueryTargetsTest {
 
     @Test
     fun `a call acting in a reserved target of another tenant reads no tenant-owned type there (#8454)`() {
-        val wording = AggregateType("view-store", "dataset-wording")
-        val view = AggregateType("view-store", "view")
+        val wordingType = AggregateType("view-store", "dataset-wording")
+        val wording = QueryModelRef.Snapshot(wordingType)
+        val view = QueryModelRef.Snapshot(AggregateType("view-store", "view"))
         val system = TargetScope.of(Caller.PLATFORM_TENANT, Scope("(system)"))
         val policy = TenantPolicy.CALLERS.withReserved(listOf(system))
-        val ownerships = QueryOwnership { if (it == wording) Ownership.TENANT else Ownership.OWNER }
+        val ownerships = QueryOwnership { if (it == wordingType) Ownership.TENANT else Ownership.OWNER }
         val targets = QueryTargets(policy, ownerships, none)
 
         // A service route's admission asks no type: it lets the call act there, and opens no type by itself.
@@ -352,10 +356,10 @@ class QueryTargetsTest {
         val policy = TenantPolicy.CALLERS.withReserved(listOf(team))
         val gina = user.copyWith(tenantId = "globex")
         fun governedBy(ownership: Ownership) = object : OwnerRestrictions {
-            override fun refusalOf(type: AggregateType, target: TargetScope): String =
-                TenantPolicy.notRestrictedByOwner(target, type, ownership)
+            override fun refusalOf(ref: QueryModelRef, target: TargetScope): String =
+                TenantPolicy.notRestrictedByOwner(target, checkNotNull(ref.aggregate), ownership)
 
-            override fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String) = false
+            override fun restricts(ref: QueryModelRef, ownership: Ownership, acting: Caller, ownerId: String) = false
         }
 
         // A policy that does not hold the caller to the target's owner: what to write, by the aggregate's ownership.
@@ -366,9 +370,9 @@ class QueryTargetsTest {
             .contains("belongs to its tenant and checks no owner")
         // Asked of no read whose target names the caller's own tenant, nor of a caller with reach.
         val unasked = object : OwnerRestrictions {
-            override fun refusalOf(type: AggregateType, target: TargetScope): String = error("asked")
+            override fun refusalOf(ref: QueryModelRef, target: TargetScope): String = error("asked")
 
-            override fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String) =
+            override fun restricts(ref: QueryModelRef, ownership: Ownership, acting: Caller, ownerId: String) =
                 error("asked")
         }
         val targets = QueryTargets(policy, QueryOwnership.OWNERS, unasked)

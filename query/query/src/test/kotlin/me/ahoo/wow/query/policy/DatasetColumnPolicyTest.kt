@@ -16,7 +16,6 @@ package me.ahoo.wow.query.policy
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationElement
 import me.ahoo.wow.api.query.AggregationExpression
@@ -44,6 +43,7 @@ import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -57,7 +57,7 @@ import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
@@ -70,7 +70,7 @@ import tools.jackson.databind.node.ObjectNode
  * element, under an alias, as a system field, and in a position; and only a caller who may read at all is told of it.
  */
 class DatasetColumnPolicyTest {
-    private val name = AggregateType("sales", "orders_deep")
+    private val name = DatasetName.of("sales", "orders_deep")
 
     private val dataset = QueryDataset.of(name) {
         tenant("tenant_id")
@@ -385,7 +385,7 @@ class DatasetColumnPolicyTest {
     /** A read that forgets to say which policy it runs under fails; it never runs without one. */
     @Test
     fun `a read outside a policy operation is refused`(): Unit = runTest {
-        val action = ReadAction.of(name, QueryModel.DATASET, QueryType.LIST, QueryEntry.HTTP)
+        val action = ReadAction.of(QueryModelRef.Dataset(name), QueryType.LIST, QueryEntry.HTTP)
         assertThrows<IllegalStateException> {
             DatasetPolicyEnforcement.after(ReadAuthorizer.ALLOW_ALL).authorize(ann.caller!!, action)
         }

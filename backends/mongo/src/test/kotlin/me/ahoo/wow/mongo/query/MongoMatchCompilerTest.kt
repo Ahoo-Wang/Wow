@@ -65,8 +65,8 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -362,7 +362,7 @@ class MongoMatchCompilerTest {
         )
         return runBlocking {
             QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-                .compile(QuerySchemaContext(type, QueryModel.EVENTS), MongoEventStorageAdapter)
+                .compile(QuerySchemaContext(QueryModelRef.Events(type)), MongoEventStorageAdapter)
                 .schema()
         }
     }

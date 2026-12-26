@@ -33,7 +33,7 @@ import me.ahoo.wow.ops.api.topology.SyncTopology
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.ReadAction
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.RouteAction
@@ -105,8 +105,7 @@ class OpsAuthorizerTest {
             )
             listOf(AggregateType("ops", "parked"), AggregateType("ops", "topology")).forEach { type ->
                 val read = ReadAction.of(
-                    type,
-                    QueryModel.SNAPSHOT,
+                    QueryModelRef.Snapshot(type),
                     QueryType.LIST,
                     QueryEntry.HTTP
                 )

@@ -25,8 +25,8 @@ import me.ahoo.wow.elasticsearch.events.ElasticsearchEventSinks
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.tck.EventQueryBackendSpec
 import me.ahoo.wow.spi.access.AccessStamp
@@ -51,7 +51,7 @@ class ElasticsearchEventQueryBackendTest : EventQueryBackendSpec() {
         val sink = ElasticsearchEventSinks.of(ElasticsearchFixture.store()).sinkOf(type.context, type.name)
         sink.prepare()
         QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-            .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding(type).storage)
+            .compile(QuerySchemaContext(QueryModelRef.Events(type)), binding(type).storage)
             .schema()
         val (stamped, unstamped) = streams.partition { it.stream.access != null }
         sink.write(stamped.map { recordOf(it.stream, it.transport) })

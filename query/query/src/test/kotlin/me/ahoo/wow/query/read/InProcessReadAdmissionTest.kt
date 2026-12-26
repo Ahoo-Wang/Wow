@@ -287,7 +287,6 @@ class InProcessReadAdmissionTest {
     private val shared = TargetScope.of(scope = Scope("(shared)"))
     private val system = TargetScope.of("(platform)", Scope("(system)"))
     private val datasetName = DatasetName.of("shop", "sales")
-    private val datasetType = AggregateType("shop", "sales")
 
     private fun targetedManifest(): Manifest = Manifest(
         contexts = listOf(
@@ -370,7 +369,7 @@ class InProcessReadAdmissionTest {
             access = AccessValues.ofStream(emptyMap(), Scope("bob")),
         )
         val rows = InMemoryDatasetStorage()
-        val dataset = QueryDataset.of(datasetType) {
+        val dataset = QueryDataset.of(datasetName) {
             tenant("tenant_id")
             owner("owner_id")
             identity("row_id")

@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.query.observe
 
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.CrossTenant
 import me.ahoo.wow.api.query.FieldPredicate
@@ -28,8 +27,8 @@ import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.mask.MaskedPaths
 import me.ahoo.wow.query.policy.QueryPolicy
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelProfile
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.spec.SystemField
 import me.ahoo.wow.query.spec.spec
@@ -41,11 +40,10 @@ import java.time.Duration
  * model version, under which restrictions, and what came back. It never carries a filter value, so no personal data
  * from the query reaches the audit log.
  *
- * @property aggregateType the aggregate type queried.
+ * @property ref the model read (snapshot, events, or dataset), always set — including for a state read, a trace, or a
+ * query rejected before its schema loaded.
  * @property queryType the gateway operation.
  * @property entry the query's entry, as the caller stated it.
- * @property model the queried model, or `null` when the query was rejected before its schema loaded, and for a state
- * read ([QueryType.STATE], [QueryType.TRACE]), which reads no query model.
  * @property modelVersion the content hash of the model's schema ([QueryModelSchema.version]).
  * @param fingerprinter computes [fingerprint] on first read.
  * @property scopeFields the fields the caller's scope restricts (`tenantId`, `ownerId`, ...), not their values.
@@ -73,10 +71,9 @@ import java.time.Duration
  */
 @WowSpi
 class QueryAudit internal constructor(
-    val aggregateType: AggregateType,
+    val ref: QueryModelRef,
     val queryType: QueryType,
     val entry: QueryEntry,
-    val model: QueryModel?,
     val modelVersion: String?,
     fingerprinter: () -> String,
     val scopeFields: List<String>,
@@ -120,7 +117,7 @@ class QueryAudit internal constructor(
 
     /** Leaves [caller] out: it holds scope values and principal attributes that must not reach a log line. */
     override fun toString(): String =
-        "QueryAudit(aggregateType=$aggregateType, queryType=$queryType, entry=$entry, model=$model, " +
+        "QueryAudit(ref=$ref, model=${ref.model}, queryType=$queryType, entry=$entry, " +
             "modelVersion=$modelVersion, fingerprint=$fingerprint, scopeFields=$scopeFields, policies=$policies, " +
             "rows=$rows, maskedFields=$maskedFields, revealedFields=$revealedFields, outcome=$outcome, " +
             "errorCode=$errorCode, elapsed=$elapsed" +
@@ -129,7 +126,7 @@ class QueryAudit internal constructor(
 
 /** Collects one query's [QueryAudit]. */
 internal class QueryAuditTrail(
-    private val aggregateType: AggregateType,
+    private val ref: QueryModelRef,
     private val queryType: QueryType,
     private val query: Any,
     private val caller: QueryCaller,
@@ -208,10 +205,9 @@ internal class QueryAuditTrail(
             emptyList()
         }
         return QueryAudit(
-            aggregateType = aggregateType,
+            ref = ref,
             queryType = queryType,
             entry = caller.entry,
-            model = schema?.model,
             modelVersion = schema?.version,
             fingerprinter = { fingerprintOf(queryType, query) },
             scopeFields = scopeFieldsOf(caller.scope, schema?.profile),

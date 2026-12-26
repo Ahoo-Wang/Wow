@@ -46,6 +46,7 @@ import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryPathSegment
 import me.ahoo.wow.query.schema.QueryPathTemplate
@@ -301,7 +302,9 @@ class ElasticsearchNestedFlattenedMapsTest {
     /** The [model] of [TYPE] over the index Wow creates, each of its maps mapped as [map]. */
     private class Indexed(private val model: QueryModel, map: String = CAPPED) {
         private val mapping = ElasticsearchIndexMapping.from("index", typeMappingOf(mappingOf(model, map)))
-        private val context = QuerySchemaContext(TYPE, model)
+        private val ref: QueryModelRef =
+            if (model == QueryModel.EVENTS) QueryModelRef.Events(TYPE) else QueryModelRef.Snapshot(TYPE)
+        private val context = QuerySchemaContext(ref)
         private val storage = object : QueryStorageAdapter {
             override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts =
                 ElasticsearchQuerySchemaAdapter.facts(logicalSchema, mapping, model)
@@ -331,7 +334,7 @@ class ElasticsearchNestedFlattenedMapsTest {
             val gateway = if (model == QueryModel.EVENTS) {
                 EventQueryGateways.create(TYPE, backend, provider)
             } else {
-                DefaultQueryGateway(TYPE, backend, provider)
+                DefaultQueryGateway(QueryModelRef.Snapshot(TYPE), backend, provider)
             }
             gateway.describe(QueryEntry.HTTP, QueryCaller.IN_PROCESS, DEFAULT_LIST_SIZE)
         }

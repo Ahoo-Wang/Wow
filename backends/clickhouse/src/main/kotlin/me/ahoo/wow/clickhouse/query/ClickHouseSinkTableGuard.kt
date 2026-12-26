@@ -16,7 +16,6 @@ package me.ahoo.wow.clickhouse.query
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider
-import me.ahoo.wow.query.dataset.toAggregateType
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 
@@ -80,7 +79,7 @@ internal class ClickHouseSinkTableGuard(
             val confirmedMissing = missing.filterNot { executor.tableExists(database, it) }
             if (confirmedMissing.isNotEmpty()) {
                 throw QueryDatasetUnavailableException.sinkTableRemoved(
-                    dataset.toAggregateType(),
+                    dataset,
                     database,
                     confirmedMissing,
                 )

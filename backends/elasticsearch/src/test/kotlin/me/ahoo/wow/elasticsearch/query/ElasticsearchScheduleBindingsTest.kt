@@ -48,6 +48,7 @@ import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryPathSegment
 import me.ahoo.wow.query.schema.QuerySchemaContext
@@ -72,7 +73,7 @@ class ElasticsearchScheduleBindingsTest {
     private val schema: QueryModelSchema = runBlocking { provider.schema() }
 
     private fun provider(mapping: ElasticsearchIndexMapping) = DefaultQueryModelSchemaProvider(
-        QuerySchemaContext(order, QueryModel.SNAPSHOT),
+        QuerySchemaContext(QueryModelRef.Snapshot(order)),
         emptyList(),
         object : QueryStorageAdapter {
             override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts =
@@ -214,7 +215,7 @@ class ElasticsearchScheduleBindingsTest {
     @Test
     fun `the descriptor should offer filters and sorts of any key and no aggregation`(): Unit = runBlocking {
         val backend = checkNotNull(InMemoryQueryStorage().binding(order)).backend
-        val described = DefaultQueryGateway(order, backend, provider)
+        val described = DefaultQueryGateway(QueryModelRef.Snapshot(order), backend, provider)
             .describe(QueryEntry.HTTP, QueryCaller.IN_PROCESS, 20)
         val patterns = described.dynamic.filter { it.pattern.startsWith("schedules.") }.associateBy { it.pattern }
         patterns.keys.assert().containsExactlyInAnyOrder(

@@ -36,8 +36,8 @@ import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.QueryCapability
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
@@ -70,7 +70,7 @@ class ElasticsearchIndexStateAndBudgetTest {
         queries: ElasticsearchSnapshotQueries,
         declaration: QuerySchemaDeclaration,
     ): QueryModelSchema {
-        val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
         return DefaultQueryModelSchemaProvider(
             context,
             listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, declaration)))),
@@ -179,7 +179,7 @@ class ElasticsearchIndexStateAndBudgetTest {
             val queries = ElasticsearchEventQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
             val manifest = wideEvents()
             suspend fun load(): QueryModelSchema = QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-                .compile(QuerySchemaContext(type, QueryModel.EVENTS), queries.binding(type).storage)
+                .compile(QuerySchemaContext(QueryModelRef.Events(type)), queries.binding(type).storage)
                 .schema()
 
             val queryFailure = assertThrows<QuerySchemaUnavailableException> { load() }

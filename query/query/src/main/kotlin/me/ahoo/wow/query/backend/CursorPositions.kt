@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.query.backend
 
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.Sort
@@ -23,6 +22,7 @@ import me.ahoo.wow.query.schema.BuiltInQueryModelProfile
 import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.Temporal
@@ -178,27 +178,27 @@ internal object CursorTokens {
 
     fun encode(
         position: CursorPosition,
-        aggregate: AggregateType,
+        ref: QueryModelRef,
         schema: QueryModelSchema,
         sort: List<Sort>,
         codec: CursorPositionCodec,
-    ): String = of(aggregate, schema, sort, codec).encode(position)
+    ): String = of(ref, schema, sort, codec).encode(position)
 
     /** Decodes a token issued for the same model and effective sort, or throws the invalid cursor error. */
     fun decode(
         token: String,
-        aggregate: AggregateType,
+        ref: QueryModelRef,
         schema: QueryModelSchema,
         sort: List<Sort>,
         codec: CursorPositionCodec,
-    ): CursorPosition = of(aggregate, schema, sort, codec).decode(token)
+    ): CursorPosition = of(ref, schema, sort, codec).decode(token)
 
     /**
      * The tokens of one model and effective sort, its fingerprint and [CursorKey]s computed once: a stream encodes the
      * position of every record it emits.
      */
-    fun of(aggregate: AggregateType, schema: QueryModelSchema, sort: List<Sort>, codec: CursorPositionCodec): Bound =
-        Bound(fingerprint(aggregate, schema, sort), keysOf(schema, sort), codec)
+    fun of(ref: QueryModelRef, schema: QueryModelSchema, sort: List<Sort>, codec: CursorPositionCodec): Bound =
+        Bound(fingerprint(ref, schema, sort), keysOf(schema, sort), codec)
 
     class Bound internal constructor(
         private val fingerprint: ByteArray,
@@ -263,10 +263,15 @@ internal object CursorTokens {
         }
     }
 
-    private fun fingerprint(aggregate: AggregateType, schema: QueryModelSchema, sort: List<Sort>): ByteArray {
+    private fun fingerprint(ref: QueryModelRef, schema: QueryModelSchema, sort: List<Sort>): ByteArray {
+        val targetName = when (ref) {
+            is QueryModelRef.Snapshot -> ref.type.name
+            is QueryModelRef.Events -> ref.type.name
+            is QueryModelRef.Dataset -> ref.name.name
+        }
         val canonical = buildString {
-            append(aggregate.context).append('\n')
-            append(aggregate.name).append('\n')
+            append(ref.context).append('\n')
+            append(targetName).append('\n')
             append(schema.model.value).append('\n')
             sort.forEach { append(it.field.path).append(' ').append(it.direction.name).append('\n') }
         }

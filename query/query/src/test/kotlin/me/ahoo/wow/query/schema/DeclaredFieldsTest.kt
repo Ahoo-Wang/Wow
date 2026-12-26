@@ -24,13 +24,13 @@ class DeclaredFieldsTest {
     private val aggregateType = AggregateType("example", "mock_aggregate")
 
     /** A lower-priority declaration, as the Manifest's state schema states one. */
-    private val manifest = querySchemaRegistration(aggregateType, QueryModel.SNAPSHOT) {
+    private val manifest = querySchemaRegistration(QueryModelRef.Snapshot(aggregateType)) {
         field("state.name") { types(QueryValueType.STRING) }
         field("state.config") { description("Config") }
     }
 
     /** A higher-priority declaration that opens `state.config`, as the view store's does. */
-    private val declared = querySchemaRegistration(aggregateType, QueryModel.SNAPSHOT) {
+    private val declared = querySchemaRegistration(QueryModelRef.Snapshot(aggregateType)) {
         field("state.config") {
             kind(QueryValueKind.OBJECT)
             property("kind") { types(QueryValueType.STRING) }

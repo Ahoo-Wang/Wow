@@ -42,6 +42,7 @@ import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryPathSegment
 import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.query.schema.QueryValueSchema
@@ -146,7 +147,7 @@ class PostgresQueryPartsTest {
         }
 
         val backend = PostgresQueryBackend(
-            aggregateType = QueryTestSchemas.TYPE,
+            ref = QueryModelRef.Snapshot(QueryTestSchemas.TYPE),
             dataSource = dataSource,
             table = QueryTestSchemas.TABLE,
             options = PostgresQueryOptions(),

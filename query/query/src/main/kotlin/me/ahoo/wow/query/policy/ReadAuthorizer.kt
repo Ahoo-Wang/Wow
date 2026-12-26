@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.query.policy
 
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
@@ -21,7 +20,7 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.filter.QueryType
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.auth.Authorization
 
 /**
@@ -79,9 +78,10 @@ fun interface ReadAuthorizer {
 }
 
 /**
- * What a caller reads: the [model] of [type] (an aggregate type, or a dataset's context and name), by [operation],
- * from [entry]. A state read and a trace read the [snapshot][QueryModel.SNAPSHOT] model, by [QueryType.STATE] and
- * [QueryType.TRACE]: the names `wow.callers.<service>.reads` gives them are `<type>.state`.
+ * What a caller reads: [ref] (an aggregate's [QueryModelRef.Snapshot] or [QueryModelRef.Events] model, or a
+ * [QueryModelRef.Dataset]), by [operation], from [entry]. A state read and a trace read the
+ * [snapshot][QueryModelRef.Snapshot] model, by [QueryType.STATE] and [QueryType.TRACE]: the names
+ * `wow.callers.<service>.reads` gives them are `<type>.state`.
  *
  * [vouched] says whether a calling service stated the caller, and no credential of it was proved on this node: a
  * caller's read made through a service's call, a peer's read on the internal port in service mode (#7729), which
@@ -93,8 +93,7 @@ fun interface ReadAuthorizer {
  */
 @Poko
 class ReadAction @InternalWowApi constructor(
-    val type: AggregateType,
-    val model: QueryModel,
+    val ref: QueryModelRef,
     val operation: QueryType,
     val entry: QueryEntry,
     /** Whether a calling service stated this caller, and no credential of it was proved on this node. */
@@ -105,12 +104,11 @@ class ReadAction @InternalWowApi constructor(
         @JvmStatic
         @JvmOverloads
         fun of(
-            type: AggregateType,
-            model: QueryModel,
+            ref: QueryModelRef,
             operation: QueryType,
             entry: QueryEntry,
             vouched: Boolean = false,
-        ): ReadAction = ReadAction(type, model, operation, entry, vouched)
+        ): ReadAction = ReadAction(ref, operation, entry, vouched)
     }
 }
 

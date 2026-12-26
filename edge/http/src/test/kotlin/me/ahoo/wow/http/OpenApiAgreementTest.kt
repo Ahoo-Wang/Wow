@@ -23,13 +23,13 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.route.RouteCall
@@ -806,7 +806,7 @@ class OpenApiAgreementTest {
 
     private companion object {
         const val CART = "c-1"
-        val SALES = AggregateType(CONTEXT, "sales")
+        val SALES = DatasetName.of(CONTEXT, "sales")
 
         /** The caller of the commands, apart from the reads' [OPERATOR]. */
         const val WRITER = "carol"

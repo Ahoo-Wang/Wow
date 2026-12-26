@@ -22,6 +22,7 @@ import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -173,7 +174,7 @@ class DefaultQueryModelSchemaProviderTest {
     fun `a model without a profile is unsupported`() {
         runTest {
             val provider = DefaultQueryModelSchemaProvider(
-                QuerySchemaContext(AggregateType("test-context", "test-aggregate"), QueryModel("custom")),
+                QuerySchemaContext(QueryModelRef.Dataset(DatasetName.of("test-context", "test-dataset"))),
                 listOf(CountingSource()),
                 CountingAdapter(),
             )
@@ -194,7 +195,7 @@ class DefaultQueryModelSchemaProviderTest {
             }
             val source = BeanQuerySchemaSource(
                 listOf(
-                    querySchemaRegistration(CONTEXT.aggregateType, QueryModel.SNAPSHOT) {
+                    querySchemaRegistration(CONTEXT.ref) {
                         field("state.name") { types(QueryValueType.STRING) }
                     },
                 ),
@@ -373,8 +374,7 @@ class DefaultQueryModelSchemaProviderTest {
 
     companion object {
         private val CONTEXT = QuerySchemaContext(
-            AggregateType("test-context", "test-aggregate"),
-            QueryModel.SNAPSHOT,
+            QueryModelRef.Snapshot(AggregateType("test-context", "test-aggregate"))
         )
 
         private const val WAIT_SECONDS = 10L

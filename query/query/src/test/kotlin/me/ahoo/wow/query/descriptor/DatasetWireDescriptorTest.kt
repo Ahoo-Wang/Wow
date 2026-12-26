@@ -15,13 +15,13 @@ package me.ahoo.wow.query.descriptor
 
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.MaskStrategy
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.DefaultQueryGateway
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -39,8 +39,8 @@ import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.MaskStrategyResolver
 import me.ahoo.wow.query.schema.NumericFormat
 import me.ahoo.wow.query.schema.QueryMask
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
@@ -64,9 +64,9 @@ class DatasetWireDescriptorTest {
             storages = storages,
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
-        ).schema(dataset.name, QueryModel.DATASET)
+        ).schema(QueryModelRef.Dataset(dataset.name))
         val gateway = DefaultQueryGateway(
-            dataset.name,
+            QueryModelRef.Dataset(dataset.name),
             checkNotNull(storage.binding(dataset)).backend,
             FixedQueryModelSchemaProvider(schema),
         )
@@ -74,7 +74,7 @@ class DatasetWireDescriptorTest {
     }
 
     private fun richOrdersDataset(storage: InMemoryDatasetStorage): QueryDataset =
-        QueryDataset.of(AggregateType("shop", "orders")) {
+        QueryDataset.of(DatasetName.of("shop", "orders")) {
             tenant("tenant_id")
             identity("id")
             title("Orders")
@@ -178,7 +178,7 @@ class DatasetWireDescriptorTest {
             val storage = InMemoryDatasetStorage()
             storage.put("orders", emptyList())
             val parsed = QueryDataset.parse(
-                AggregateType("shop", "orders"),
+                DatasetName.of("shop", "orders"),
                 """
                 {
                   "title": "Orders",
@@ -238,7 +238,7 @@ class DatasetWireDescriptorTest {
     @Test
     fun `invalid reference tenantField and dataset metadata fail closed`() = runTest {
         val storage = InMemoryDatasetStorage()
-        val missingTenant = QueryDataset.of(AggregateType("shop", "bad_ref")) {
+        val missingTenant = QueryDataset.of(DatasetName.of("shop", "bad_ref")) {
             tenant("tenant_id")
             identity("id")
             lineage(QueryDatasetLineage.NONE)
@@ -253,7 +253,7 @@ class DatasetWireDescriptorTest {
         assertThrows<QuerySchemaConflictException> { compile(missingTenant, storage) }
 
         assertThrows<IllegalArgumentException> {
-            QueryDataset.of(AggregateType("shop", "bad_tag")) {
+            QueryDataset.of(DatasetName.of("shop", "bad_tag")) {
                 tenant("tenant_id")
                 tags("   ")
                 field("tenant_id") { types(QueryValueType.STRING) }
@@ -307,10 +307,10 @@ class DatasetWireDescriptorTest {
             """{"scope":{"tenant":"t"},"fields":{"t":{"types":["string"],"group":" "}}}""",
             """{"scope":{"tenant":"t"},"fields":{"t":{"types":["string"],"exactNumber":"yes"}}}""",
         ).forEach { doc ->
-            assertThrows<IllegalArgumentException> { QueryDataset.parse(AggregateType("shop", "bad"), doc) }
+            assertThrows<IllegalArgumentException> { QueryDataset.parse(DatasetName.of("shop", "bad"), doc) }
         }
         val withSemantic = QueryDataset.parse(
-            AggregateType("shop", "ok_metric"),
+            DatasetName.of("shop", "ok_metric"),
             """{$base,"metrics":[{"name":"c","metric":{"type":"count","alias":"c"},"semantic":{"type":"money","currency":"USD","scale":2}}]}""",
         )
         withSemantic.metrics.single().semantic.assert().isEqualTo(NumericFormat.Money(currency = "USD", scale = 2))
@@ -319,7 +319,7 @@ class DatasetWireDescriptorTest {
     @Test
     fun `QueryDataset builder helpers and DatasetQueryGateway describeVersion handle edge cases`() = runTest {
         assertThrows<IllegalArgumentException> {
-            QueryDataset.of(AggregateType("shop", "dup_metric")) {
+            QueryDataset.of(DatasetName.of("shop", "dup_metric")) {
                 tenant("t")
                 field("t") { types(QueryValueType.STRING) }
                 metric(SemanticMetricDescriptor.of("m", AggregationMetric.Count("m")))
@@ -327,13 +327,13 @@ class DatasetWireDescriptorTest {
             }
         }
         assertThrows<IllegalArgumentException> {
-            QueryDataset.of(AggregateType("shop", "blank_group")) {
+            QueryDataset.of(DatasetName.of("shop", "blank_group")) {
                 tenant("t")
                 field("t") { types(QueryValueType.STRING) }
                 fieldGroup("t", " ")
             }
         }
-        val built = QueryDataset.of(AggregateType("shop", "built")) {
+        val built = QueryDataset.of(DatasetName.of("shop", "built")) {
             tenant("t")
             tags(listOf("a", "b"))
             field("t") { types(QueryValueType.STRING) }

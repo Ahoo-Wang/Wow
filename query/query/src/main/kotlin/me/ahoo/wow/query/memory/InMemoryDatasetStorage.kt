@@ -22,6 +22,7 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSource
 import me.ahoo.wow.query.dataset.QueryDatasetSources
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
@@ -108,7 +109,7 @@ class InMemoryDatasetStorage(
         val table = dataset.storage.get(TABLE)?.takeIf { it.isString }?.stringValue()
         require(table != null) { "Dataset [${dataset.name}] names no in-memory [$TABLE] in its storage binding." }
         val backend = InMemoryQueryBackend(
-            dataset.name,
+            QueryModelRef.Dataset(dataset.name),
             { rows(table) },
             delay,
             rowAccess(dataset),

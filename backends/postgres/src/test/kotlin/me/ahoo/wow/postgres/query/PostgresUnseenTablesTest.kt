@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.PostgresStore
 import me.ahoo.wow.postgres.PostgresStoreProvider
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.store.StoreConfig
 import org.junit.jupiter.api.Test
@@ -48,7 +49,7 @@ class PostgresUnseenTablesTest {
 
     private fun refuse(own: DataSource, reads: DataSource) =
         PostgresUnseenTables(PostgresStore(StoreConfig.of("main", PostgresStoreProvider.TYPE), own, reads))
-            .refuse(type, TABLE)
+            .refuse(QueryModelRef.Snapshot(type), TABLE)
 
     @Test
     fun `a table the store holds and its query DataSource does not see should be refused, naming the option`() {

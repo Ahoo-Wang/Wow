@@ -31,7 +31,7 @@ import me.ahoo.wow.query.policy.AccessFixtures.caller
 import me.ahoo.wow.query.policy.AccessFixtures.documents
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import org.junit.jupiter.api.Test
 
@@ -46,13 +46,13 @@ class AccessQueryPolicyGuardTest {
     )
     private val recorded = IsNotNullFilter(QueryField("access"))
 
-    private fun filterOf(model: QueryModel): FilterExpression = runBlocking {
+    private fun filterOf(ref: QueryModelRef): FilterExpression = runBlocking {
         val schema = DefaultQueryModelSchemaProvider(
-            QuerySchemaContext(DOCUMENT, model),
+            QuerySchemaContext(ref),
             listOf(ManifestQuerySchemaSource(MANIFEST)),
             InMemoryQueryStorage().binding(DOCUMENT).storage,
         ).schema()
-        val context = QueryContext(ListQuery(MatchAllFilter), DOCUMENT, schema, QueryType.LIST, QueryEntry.HTTP)
+        val context = QueryContext(ListQuery(MatchAllFilter), ref, schema, QueryType.LIST, QueryEntry.HTTP)
         policy.evaluate(caller("alice", "departments" to listOf("sales")), context)
     }
 
@@ -60,11 +60,11 @@ class AccessQueryPolicyGuardTest {
 
     @Test
     fun `a snapshot query's filter has no check that the attributes are recorded`() {
-        filterOf(QueryModel.SNAPSHOT).operands().assert().doesNotContain(recorded)
+        filterOf(QueryModelRef.Snapshot(DOCUMENT)).operands().assert().doesNotContain(recorded)
     }
 
     @Test
     fun `an events query's filter keeps the check, a stream not stamped never read`() {
-        filterOf(QueryModel.EVENTS).operands().assert().contains(recorded)
+        filterOf(QueryModelRef.Events(DOCUMENT)).operands().assert().contains(recorded)
     }
 }

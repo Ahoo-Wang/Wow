@@ -153,7 +153,7 @@ class DefaultQueryModelSchemaProvider(
         listOf("identity" to profile.identityField, "eventTime" to profile.eventTimeField).forEach { (role, field) ->
             val level = field?.let(schema::field)?.protection ?: return@forEach
             throw QuerySchemaConflictException(
-                "The $role [$field] of the ${context.model} model of ${context.aggregateType} is protected ($level): " +
+                "The $role [$field] of the ${context.model} model of ${context.ref} is protected ($level): " +
                     "a model compares its identity and its event time raw, so neither may be protected. Remove the " +
                     "protection a schema source gives it, or name another column as the $role.",
             )

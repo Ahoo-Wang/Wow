@@ -36,8 +36,8 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.Temporal
 import org.junit.jupiter.api.Test
@@ -76,7 +76,7 @@ class PreviousOnEventsTest {
     private val schema = runBlocking {
         val storage = InMemoryEventQueryStorage({ emptyList() }).binding(type).storage
         QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-            .compile(QuerySchemaContext(type, QueryModel.EVENTS), storage).schema()
+            .compile(QuerySchemaContext(QueryModelRef.Events(type)), storage).schema()
     }
 
     private val paidAt = QueryField("body.paidAt")

@@ -50,8 +50,8 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.store.QueryIndexNames
@@ -411,7 +411,7 @@ class MongoEventQueryIndexesTest {
 /** The `events` schema of [type] over this log, as the query engine compiles it. */
     private suspend fun schema() = QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
         .compile(
-            QuerySchemaContext(type, QueryModel.EVENTS),
+            QuerySchemaContext(QueryModelRef.Events(type)),
             checkNotNull(
                 MongoEventQueryStorage(
                     MongoLogFixture.client,

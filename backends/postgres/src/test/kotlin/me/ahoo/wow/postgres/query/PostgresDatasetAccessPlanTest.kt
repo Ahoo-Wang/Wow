@@ -32,6 +32,7 @@ import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NOT_NULL
 import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NULLABLE
 import me.ahoo.wow.query.admission.QueryAdmission
@@ -40,8 +41,8 @@ import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasets
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -68,7 +69,7 @@ class PostgresDatasetAccessPlanTest {
     )
 
     private fun dataset(vararg sources: QueryDatasetAccessSource): QueryDataset =
-        QueryDataset.of(AggregateType("bi", "orders")) {
+        QueryDataset.of(DatasetName.of("bi", "orders")) {
             tenant("tenant_id")
             identity("order_id")
             storage(WowJson.mapper.createObjectNode().put("table", "bi.ds_orders"))
@@ -85,7 +86,9 @@ class PostgresDatasetAccessPlanTest {
     private fun schemaOf(dataset: QueryDataset, table: PostgresDatasetTable = baseTable): QueryModelSchema {
         val adapter = PostgresDatasetSchemaAdapter(dataset, PostgresDatasetTableMetadata(Duration.ZERO) { table })
         val compiler = QueryModelCompiler.of(datasets = QueryDatasets(listOf(dataset)))
-        return runBlocking { compiler.compile(QuerySchemaContext(dataset.name, QueryModel.DATASET), adapter).schema() }
+        return runBlocking {
+            compiler.compile(QuerySchemaContext(QueryModelRef.Dataset(dataset.name)), adapter).schema()
+        }
     }
 
     @Test
@@ -196,7 +199,7 @@ class PostgresDatasetAccessPlanTest {
             ),
             isView = true,
         )
-        val scopedDs = QueryDataset.of(AggregateType("bi", "scoped")) {
+        val scopedDs = QueryDataset.of(DatasetName.of("bi", "scoped")) {
             tenant("tenant_id")
             owner("owner_id")
             space("space_id")

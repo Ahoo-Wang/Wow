@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withContext
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationQuery
@@ -32,6 +31,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.PagedList
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.query.DefaultQueryGateway
 import me.ahoo.wow.query.ListResult
@@ -61,7 +61,7 @@ import me.ahoo.wow.query.policy.ReadDeniedException
 import me.ahoo.wow.query.policy.allows
 import me.ahoo.wow.query.policy.authorizeOrThrow
 import me.ahoo.wow.query.schema.LogicalQuerySchema
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.unlessUnavailable
@@ -116,7 +116,7 @@ class DefaultDatasetQueryGateway private constructor(
         dataset = dataset,
         schemaProvider = schemaProvider,
         delegate = DefaultQueryGateway(
-            dataset.name,
+            QueryModelRef.Dataset(dataset.name),
             backend,
             schemaProvider,
             if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) {
@@ -131,7 +131,6 @@ class DefaultDatasetQueryGateway private constructor(
             },
             observer,
             entryPolicy,
-            model = QueryModel.DATASET,
             authorizer = if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) {
                 authorizer
             } else {
@@ -142,8 +141,8 @@ class DefaultDatasetQueryGateway private constructor(
         ),
         policyResolver = policyResolver,
     ) {
-        require(backend.aggregateType == dataset.name) {
-            "The backend of [${backend.aggregateType}] does not serve dataset [${dataset.name}]."
+        require(backend.ref == QueryModelRef.Dataset(dataset.name)) {
+            "The backend of [${backend.ref}] does not serve dataset [${dataset.name}]."
         }
     }
 
@@ -309,7 +308,7 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
         get() = byName.values
 
     /** The gateway of [name], or `null` when this node serves no such dataset. */
-    operator fun get(name: AggregateType): DatasetQueryGateway? = byName[name]
+    operator fun get(name: DatasetName): DatasetQueryGateway? = byName[name]
 
     @InternalWowApi
     companion object {
@@ -378,7 +377,7 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
             policies: List<QueryPolicy> = emptyList(),
             observer: QueryObserver = QueryObserver.NONE,
             entryPolicy: QueryEntryPolicy = QueryEntryPolicy.DEFAULT,
-            bulkhead: (AggregateType) -> QueryBulkhead? = { null },
+            bulkhead: (DatasetName) -> QueryBulkhead? = { null },
             authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
             policyResolver: DatasetPolicyResolver = DatasetPolicyResolver.ALLOW_ALL,
             freshness: (QueryDataset) -> FreshnessSignal = { FreshnessSignal.UNKNOWN },
@@ -386,8 +385,8 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
             datasets,
             requireServable = { dataset ->
                 val backend = bindings.served(dataset).backend
-                require(backend.aggregateType == dataset.name) {
-                    "The backend of [${backend.aggregateType}] does not serve dataset [${dataset.name}]."
+                require(backend.ref == QueryModelRef.Dataset(dataset.name)) {
+                    "The backend of [${backend.ref}] does not serve dataset [${dataset.name}]."
                 }
             },
             authorizer,
@@ -396,7 +395,7 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
             DefaultDatasetQueryGateway(
                 dataset = dataset,
                 backend = bindings.served(dataset).backend.under(bulkhead(dataset.name)),
-                schemaProvider = catalog.provider(dataset.name, QueryModel.DATASET),
+                schemaProvider = catalog.provider(QueryModelRef.Dataset(dataset.name)),
                 filters = filters,
                 policies = policies,
                 observer = observer,
@@ -420,13 +419,13 @@ internal class UnavailableDatasetQueryGateway(
     private val authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
     private val policyResolver: DatasetPolicyResolver = DatasetPolicyResolver.ALLOW_ALL,
 ) : DatasetQueryGateway {
-    override val aggregateType: AggregateType get() = dataset.name
+    override val ref: QueryModelRef = QueryModelRef.Dataset(dataset.name)
     override val entryPolicy: QueryEntryPolicy get() = QueryEntryPolicy.DEFAULT
 
     private suspend fun authorize(operation: QueryType, caller: QueryCaller) {
         QueryTargets.checkSubject(caller)
         authorizer.authorizeOrThrow(caller) {
-            ReadAction(aggregateType, QueryModel.DATASET, operation, caller.entry, caller.vouched)
+            ReadAction(ref, operation, caller.entry, caller.vouched)
         }
         DatasetPolicyEnforcement.evaluate(policyResolver, dataset, operation, caller)
     }
@@ -489,7 +488,7 @@ internal class UnavailableDatasetQueryGateway(
     override suspend fun effectiveDataset(caller: QueryCaller): EffectiveDataset? {
         QueryTargets.checkSubject(caller)
         val authorized = authorizer.allows(caller) {
-            ReadAction(aggregateType, QueryModel.DATASET, QueryType.DESCRIBE, caller.entry, caller.vouched)
+            ReadAction(ref, QueryType.DESCRIBE, caller.entry, caller.vouched)
         }
         if (!authorized) return null
         return try {

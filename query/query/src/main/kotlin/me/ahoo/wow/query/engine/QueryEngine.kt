@@ -57,8 +57,8 @@ import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.MaskStrategyResolver
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaSource
 import me.ahoo.wow.query.schema.QuerySensitivityPolicy
@@ -120,9 +120,9 @@ class QueryEngine private constructor(
     val targets: QueryTargets =
         QueryTargets(tenants, ownerships, access.ownerRestrictions { datasets[it]?.dataset }, crossTenant)
 
-    private val snapshotGateways = snapshots.associateBy { it.aggregateType }
-    private val eventGateways = events.associateBy { it.aggregateType }
-    private val policyGateways = policies.associateBy { it.aggregateType }
+    private val snapshotGateways = snapshots.associateBy { checkNotNull(it.ref.aggregate) }
+    private val eventGateways = events.associateBy { checkNotNull(it.ref.aggregate) }
+    private val policyGateways = policies.associateBy { checkNotNull(it.ref.aggregate) }
 
     /** The snapshot query gateways, one per aggregate type a backend serves the snapshots of. */
     val snapshots: Collection<QueryGateway> get() = snapshotGateways.values
@@ -165,14 +165,14 @@ class QueryEngine private constructor(
     @Suppress("TooGenericExceptionCaught") // Each failure is asked whether it is a refusal; any other is thrown again.
     suspend fun requireModels() {
         val refusals = StartRefusals("The read side refuses query models of the node's Manifest:")
-        val models = (snapshotGateways.keys + policyGateways.keys).map { it to QueryModel.SNAPSHOT } +
-            eventGateways.keys.map { it to QueryModel.EVENTS } +
-            datasets.all.filter { it.dataset.unavailable == null }.map { it.dataset.name to QueryModel.DATASET }
-        models.forEach { (type, model) ->
+        val models: List<QueryModelRef> = (snapshotGateways.keys + policyGateways.keys).map(QueryModelRef::Snapshot) +
+            eventGateways.keys.map(QueryModelRef::Events) +
+            datasets.all.filter { it.dataset.unavailable == null }.map { QueryModelRef.Dataset(it.dataset.name) }
+        models.forEach { ref ->
             try {
-                catalog.declaredSchema(type, model)
+                catalog.declaredSchema(ref)
             } catch (failure: RuntimeException) {
-                refusals.failed("the $model model of $type", failure)
+                refusals.failed("the ${ref.model} model of $ref", failure)
             }
         }
         refusals.complete()
@@ -216,7 +216,7 @@ class QueryEngine private constructor(
         private var snapshotCounts: QueryCountCache? = null
         private var eventCounts: QueryCountCache? = null
         private var reading: (AggregateType) -> ((EventRecord) -> EventRecord?) = { { it } }
-        private var bulkheads: (AggregateType, QueryModel) -> QueryBulkhead? = { _, _ -> null }
+        private var bulkheads: (QueryModelRef) -> QueryBulkhead? = { null }
         private var unpinned: (AggregateType) -> UnpinnedEvents = { UnpinnedEvents.ALLOW }
         private var freshness: ReadFreshnessSource = ReadFreshnessSource.NONE
 
@@ -338,11 +338,10 @@ class QueryEngine private constructor(
         fun reading(reading: (AggregateType) -> ((EventRecord) -> EventRecord?)) = apply { this.reading = reading }
 
         /**
-         * The bulkhead of the store each aggregate type's [model] (snapshots or events) is queried on,
-         * one instance per store, null for none: the queries of every model on one store share it; for
-         * [QueryModel.DATASET], the one the queries of the dataset of that name run under.
+         * The bulkhead of the store each model (snapshots, events, or dataset) is queried on,
+         * one instance per store, null for none: the queries of every model on one store share it.
          */
-        fun bulkheads(bulkheads: (type: AggregateType, model: QueryModel) -> QueryBulkhead?) = apply {
+        fun bulkheads(bulkheads: (ref: QueryModelRef) -> QueryBulkhead?) = apply {
             this.bulkheads = bulkheads
         }
 
@@ -370,14 +369,15 @@ class QueryEngine private constructor(
             val gatewayPolicies = scope + accessPolicy(access) + policies
             datasets.requireAccess(access)
             val snapshots = snapshotGateways(catalog, gatewayPolicies, observer)
-            val queried = snapshots.map { it.aggregateType }.toSet()
+            val queried = snapshots.mapNotNull { it.ref.aggregate }.toSet()
             val policyGateways = policyGateways(catalog, queried, gatewayPolicies, access)
             val events = ManifestTypes.events(manifest, contexts).mapNotNull { type ->
                 val binding = eventBackend?.binding(type) ?: return@mapNotNull null
+                val ref = QueryModelRef.Events(type)
                 EventQueryGateways.create(
                     aggregateType = type,
-                    backend = binding.backend.under(bulkheads(type, QueryModel.EVENTS)),
-                    schemaProvider = catalog.provider(type, QueryModel.EVENTS),
+                    backend = binding.backend.under(bulkheads(ref)),
+                    schemaProvider = catalog.provider(ref),
                     filters = filters,
                     policies = gatewayPolicies,
                     observer = observer,
@@ -452,7 +452,7 @@ class QueryEngine private constructor(
                 policies = gatewayPolicies,
                 observer = observer,
                 entryPolicy = entryPolicy,
-                bulkhead = { name -> bulkheads(name, QueryModel.DATASET) },
+                bulkhead = { name -> bulkheads(QueryModelRef.Dataset(name)) },
                 authorizer = readAuthorizer,
                 policyResolver = datasetPolicyResolver,
                 freshness = freshness::dataset,
@@ -486,12 +486,13 @@ class QueryEngine private constructor(
         ): List<QueryGateway> {
             val factory = snapshotBackend ?: return emptyList()
             return servedSnapshots().map { type ->
+                val ref = QueryModelRef.Snapshot(type)
                 DefaultQueryGateway(
-                    aggregateType = type,
+                    ref = ref,
                     backend = checkNotNull(factory.binding(type)) {
                         "The snapshots of $type are served, but the snapshot query backend answers no binding for them."
-                    }.backend.under(bulkheads(type, QueryModel.SNAPSHOT)),
-                    schemaProvider = catalog.provider(type, QueryModel.SNAPSHOT),
+                    }.backend.under(bulkheads(ref)),
+                    schemaProvider = catalog.provider(ref),
                     filters = filters,
                     policies = gatewayPolicies,
                     observer = observer,

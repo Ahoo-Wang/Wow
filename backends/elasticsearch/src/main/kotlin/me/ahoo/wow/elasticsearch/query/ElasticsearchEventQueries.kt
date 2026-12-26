@@ -25,6 +25,7 @@ import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.store.StoreQueryBindings
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.query.EventStreamFields
@@ -85,7 +86,7 @@ internal class ElasticsearchEventQueries(
         val index = names.events(type.context, type.name)
         return QueryBackendBinding(
             ElasticsearchQueryBackend(
-                type,
+                QueryModelRef.Events(type),
                 client,
                 index,
                 StreamDocuments,

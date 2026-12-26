@@ -30,6 +30,7 @@ import me.ahoo.wow.clickhouse.query.ClickHouseQueryFixtures.TABLE
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetBuilder
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
@@ -246,7 +247,7 @@ class ClickHouseDatasetStorageParsingTest {
             },
         )
         invalid.forEach { (message, block) ->
-            val dataset = QueryDataset.of(DATASET.datasetName) {
+            val dataset = QueryDataset.of(DATASET.name) {
                 tenant("tenant_id")
                 field("tenant_id") {
                     types(QueryValueType.STRING)
@@ -257,7 +258,7 @@ class ClickHouseDatasetStorageParsingTest {
             assertThrows<QuerySchemaValidationException>(message) { ClickHouseQueryFixtures.schema(dataset) }
                 .message.assert().contains(message)
         }
-        val nullableTenant = QueryDataset.of(DATASET.datasetName) {
+        val nullableTenant = QueryDataset.of(DATASET.name) {
             tenant("note")
             field("note") { types(QueryValueType.STRING) }
         }
@@ -323,7 +324,7 @@ class ClickHouseDatasetStorageParsingTest {
     fun `the metadata should be read again only once its time to live has passed`() = runBlocking {
         var now = 0L
         var reads = 0
-        val relations = ClickHouseDatasetRelations(DATASET.datasetName, Duration.ofNanos(10), { now }) {
+        val relations = ClickHouseDatasetRelations(DATASET.name, Duration.ofNanos(10), { now }) {
             reads++
             ClickHouseDatasetRelation(TABLE)
         }
@@ -334,7 +335,7 @@ class ClickHouseDatasetStorageParsingTest {
         relations.get()
         reads.assert().isEqualTo(2)
         val backend = factory().binding(DATASET)!!.backend
-        backend.aggregateType.assert().isEqualTo(DATASET.name)
+        backend.ref.assert().isEqualTo(QueryModelRef.Dataset(DATASET.name))
         backend.toString().assert().isEqualTo("ClickHouseDatasetQueryBackend(bi.orders on bi.orders)")
         Unit
     }

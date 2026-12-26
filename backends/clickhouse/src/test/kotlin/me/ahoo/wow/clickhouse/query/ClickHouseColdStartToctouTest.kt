@@ -185,7 +185,7 @@ class ClickHouseColdStartToctouTest {
             val coldStart = ColdStartStatus(viewTable, shopOrder, AggregateLogPresence { true })
             val guard = ClickHouseSinkTableGuard(executor, gatedCheckpoints(sinkCommittedCheckpoint, advanced))
             val reader = ClickHouseRelationReader(ds, storage, executor, guard, lineage = lineage)
-            val relations = ClickHouseDatasetRelations(ds.datasetName, Duration.ZERO, load = reader::read)
+            val relations = ClickHouseDatasetRelations(ds.name, Duration.ZERO, load = reader::read)
             val backend = ClickHouseDatasetQueryBackend(ds, storage, executor, relations, coldStart = coldStart)
 
             val check = async { backend.checkRebuilding() }
@@ -353,7 +353,7 @@ class ClickHouseColdStartToctouTest {
             val coldStart = ColdStartStatus(viewTable, shopOrder, AggregateLogPresence { true })
             val guard = ClickHouseSinkTableGuard(executor, checkpoints(advanced = false, checks = checkpointChecks))
             val reader = ClickHouseRelationReader(ds, storage, executor, guard, lineage = lineage)
-            val relations = ClickHouseDatasetRelations(ds.datasetName, Duration.ZERO, load = reader::read)
+            val relations = ClickHouseDatasetRelations(ds.name, Duration.ZERO, load = reader::read)
             val backend = ClickHouseDatasetQueryBackend(ds, storage, executor, relations, coldStart = coldStart)
 
             val check = async { backend.checkRebuilding() }

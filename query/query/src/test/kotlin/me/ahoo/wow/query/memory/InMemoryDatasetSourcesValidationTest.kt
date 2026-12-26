@@ -33,6 +33,7 @@ import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.StartsWithFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.dataset.DatasetAccess
@@ -43,8 +44,8 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.policy.QueryPolicy
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -68,7 +69,7 @@ import java.math.BigDecimal
 @OptIn(InternalWowApi::class)
 class InMemoryDatasetSourcesValidationTest {
     private val orderType = AggregateType("shop", "order")
-    private val datasetType = AggregateType("shop", "order_validation")
+    private val datasetType = DatasetName.of("shop", "order_validation")
     private val orders = QueryDatasetAccessSource.of(
         alias = "o",
         aggregate = orderType,
@@ -96,7 +97,7 @@ class InMemoryDatasetSourcesValidationTest {
             storages = QueryBackendStorages(datasetBindings = storage, datasets = datasets),
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
-        ).schema(dataset.name, QueryModel.DATASET)
+        ).schema(QueryModelRef.Dataset(dataset.name))
         val gateway = DefaultDatasetQueryGateway(
             dataset = dataset,
             backend = checkNotNull(storage.binding(dataset)).backend,

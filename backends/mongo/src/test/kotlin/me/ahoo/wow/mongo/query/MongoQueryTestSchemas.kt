@@ -19,7 +19,7 @@ import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.LogicalQuerySchema
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
@@ -102,7 +102,7 @@ object MongoQueryTestSchemas {
         }
 
     fun schema(adapter: QueryStorageAdapter = adapter()): QueryModelSchema {
-        val context = QuerySchemaContext(TYPE, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(TYPE))
         return runBlocking {
             DefaultQueryModelSchemaProvider(
                 context,

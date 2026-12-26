@@ -176,7 +176,7 @@ class PublicationCodecTest {
             descriptor.storage,
             "unavailable-reason",
         )
-        unavailableByStorage.datasetName.assert().isEqualTo(descriptor.datasetName)
+        unavailableByStorage.name.assert().isEqualTo(descriptor.datasetName)
         unavailableByStorage.unavailable.assert().isEqualTo("unavailable-reason")
     }
 

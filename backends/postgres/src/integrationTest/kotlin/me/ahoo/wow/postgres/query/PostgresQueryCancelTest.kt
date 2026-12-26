@@ -34,6 +34,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.TotalMode
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -53,8 +54,8 @@ import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.error.QueryTimeoutException
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaContext
@@ -101,7 +102,10 @@ class PostgresQueryCancelTest {
                     pool,
                     PostgresDatasetOptions(schema = "public", metadataTtl = Duration.ofMinutes(5)),
                 )
-                val datasetSchema = datasetCatalog(datasets, datasetBindings).schema(dataset.name, QueryModel.DATASET)
+                val datasetSchema = datasetCatalog(
+                    datasets,
+                    datasetBindings
+                ).schema(QueryModelRef.Dataset(dataset.name))
                 val datasetBackend = checkNotNull(datasetBindings.binding(dataset)).backend
                 val coldCatalog = datasetCatalog(
                     datasets,
@@ -122,7 +126,7 @@ class PostgresQueryCancelTest {
                     QueryFixtures.schema(type, snapshotBinding.storage)
                 }
                 assertSchemaReadEnds(postgres, "dataset schema", pool) {
-                    coldCatalog.schema(dataset.name, QueryModel.DATASET)
+                    coldCatalog.schema(QueryModelRef.Dataset(dataset.name))
                 }
 
                 // Back online, every backend and schema read works again.
@@ -204,7 +208,7 @@ class PostgresQueryCancelTest {
             pool,
             PostgresDatasetOptions(schema = "public", metadataTtl = Duration.ofMinutes(5)),
         )
-        val schema = datasetCatalog(datasets, bindings).schema(slow.name, QueryModel.DATASET)
+        val schema = datasetCatalog(datasets, bindings).schema(QueryModelRef.Dataset(slow.name))
         val backend = checkNotNull(bindings.binding(slow)).backend
 
         val call = CoroutineScope(Dispatchers.Default).async {
@@ -245,11 +249,11 @@ class PostgresQueryCancelTest {
             defs = mapOf("it.S" to mapOf("type" to "object")),
         )
         return QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-            .compile(QuerySchemaContext(type, QueryModel.EVENTS), adapter)
+            .compile(QuerySchemaContext(QueryModelRef.Events(type)), adapter)
             .schema()
     }
 
-    private fun cancelDataset(table: String): QueryDataset = QueryDataset.of(AggregateType(CONTEXT, table)) {
+    private fun cancelDataset(table: String): QueryDataset = QueryDataset.of(DatasetName.of(CONTEXT, table)) {
         tenant("tenant_id")
         identity("id")
         storage(WowJson.mapper.createObjectNode().put("table", "public.$table"))

@@ -15,7 +15,6 @@ package me.ahoo.wow.query.policy
 
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
@@ -44,6 +43,7 @@ import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.SearchMode
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -63,7 +63,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 class DatasetPolicyValidationTest {
-    private val datasetType = AggregateType("sales", "orders_wide")
+    private val datasetType = DatasetName.of("sales", "orders_wide")
 
     private fun dataset(): QueryDataset = QueryDataset.of(datasetType) {
         tenant("tenant_id")

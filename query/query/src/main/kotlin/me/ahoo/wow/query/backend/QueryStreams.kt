@@ -58,7 +58,7 @@ fun QueryBackend.chunks(query: AdmittedQuery<CursorQuery>, limit: Int? = null): 
     return flow {
         val cursor = query.query
         val sort = cursor.sort.map { Sort(query.field(it.field).logicalField, it.direction) }
-        val tokens = CursorTokens.of(aggregateType, query.schema, sort, cursorPositions)
+        val tokens = CursorTokens.of(ref, query.schema, sort, cursorPositions)
         var after = cursor.cursor?.let(tokens::decode)
         val chunkSize = cursor.admittedSize()
         var remaining = limit ?: 0

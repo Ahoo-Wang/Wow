@@ -31,6 +31,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -65,6 +66,7 @@ import me.ahoo.wow.query.policy.AccessFixtures.state
 import me.ahoo.wow.query.policy.AccessFixtures.stream
 import me.ahoo.wow.query.read.InProcessQueryApi
 import me.ahoo.wow.query.read.ReadModels
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.state.StateVisibility
 import me.ahoo.wow.spi.json.WowJson
@@ -290,7 +292,7 @@ class AccessQueryEngineTest {
                 .snapshots(storage) { it == NOTE }
                 .accessPolicies(listOf(documents), AccessFixtures::aggregatesOf)
                 .build()
-            engine.policies.map { it.aggregateType }.assert().containsExactlyInAnyOrder(DOCUMENT, LEDGER)
+            engine.policies.map { it.ref.aggregate }.assert().containsExactlyInAnyOrder(DOCUMENT, LEDGER)
             val hr = state(record(DOCUMENT, "d-hr", mapOf("department" to "hr")))
             engine.reads.admitted(alice, hr).assert().isNull()
             engine.reads.admitted(caller("dave", "departments" to listOf("hr")), hr).assert().isNotNull()
@@ -336,7 +338,7 @@ class AccessQueryEngineTest {
             mapOf("owner" to "zed", "department" to "hr", "sharedWith" to listOf("bob"))
         )
         rows.putAccess(DOCUMENT, "other", "d-sales", 1, mapOf("owner" to "zed", "department" to "sales"))
-        val dataset = QueryDataset.of(AggregateType("docs", "document_rows")) {
+        val dataset = QueryDataset.of(DatasetName.of("docs", "document_rows")) {
             tenant("tenant_id")
             identity("row_id")
             access("docs.document", "document_id")
@@ -371,7 +373,7 @@ class AccessQueryEngineTest {
                 ),
             )
             rows.putAccess(DOCUMENT, "acme", "d-sales", 1, mapOf("department" to "sales"))
-            val dataset = QueryDataset.of(AggregateType("docs", "document_rows")) {
+            val dataset = QueryDataset.of(DatasetName.of("docs", "document_rows")) {
                 tenant("tenant_id")
                 identity("row_id")
                 access("docs.document", "document_id")
@@ -396,7 +398,7 @@ class AccessQueryEngineTest {
                 .build()
             val gina = Caller.of("globex", Scope("gina"), "gina", attributes = mapOf("departments" to listOf("sales")))
             // Over HTTP: refused when the caller is built, as the aggregate's own reads are.
-            assertThrows<QueryTargetException> { engine.targets.of(dataset.name, gina, team) }
+            assertThrows<QueryTargetException> { engine.targets.of(QueryModelRef.Dataset(dataset.name), gina, team) }
                 .errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
             // In process, a service route's call admitted in the target with no type: refused at the read.
             val acting = gina.copyWith(tenantId = "acme", scope = Scope("(team)"))
@@ -415,7 +417,7 @@ class AccessQueryEngineTest {
             val binding = rows.put("document_rows", listOf(row("r-team", "d-team"), row("r-bob", "d-bob")))
             rows.putAccess(DOCUMENT, "acme", "d-team", 1, mapOf("owner" to "(team)"))
             rows.putAccess(DOCUMENT, "acme", "d-bob", 1, mapOf("owner" to "bob"))
-            val dataset = QueryDataset.of(AggregateType("docs", "document_rows")) {
+            val dataset = QueryDataset.of(DatasetName.of("docs", "document_rows")) {
                 tenant("tenant_id")
                 identity("row_id")
                 access("docs.document", "document_id")
@@ -432,7 +434,7 @@ class AccessQueryEngineTest {
                 .build()
             val gina = Caller.of("globex", Scope("gina"), "gina")
             // Opened, and read as the owner the target names: (team)'s rows alone.
-            val reader = engine.targets.of(dataset.name, gina, team)
+            val reader = engine.targets.of(QueryModelRef.Dataset(dataset.name), gina, team)
             engine.datasets[dataset.name]!!.list(ListQuery(MatchAllFilter, limit = 100), reader).toList()
                 .map { it["row_id"].stringValue() }.assert().containsExactly("r-team")
         }

@@ -38,8 +38,8 @@ import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.EventRecord
@@ -147,7 +147,7 @@ class PostgresPinnedTenantKeysetTest {
         )
         val binding = checkNotNull(PostgresEventQueryStorage(PostgresFixture.dataSource, type.context).binding(type))
         val schema = QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-            .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage)
+            .compile(QuerySchemaContext(QueryModelRef.Events(type)), binding.storage)
             .schema()
         val compiler = PostgresSnapshotSqlCompiler(table, PostgresEventQueryLayout.EVENTS)
         fun keyset(filter: FilterExpression): SqlStatement {

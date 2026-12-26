@@ -27,12 +27,13 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.ReadAction
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.Test
@@ -106,9 +107,8 @@ class AnalyticsCatalogAuthorizerTest {
     @Test
     fun `the catalog's own models should be read by its roles, its datasets by anyone`(): Unit = runBlocking {
         val role = AnalyticsCatalogReaderRole()
-        fun read(context: String, model: QueryModel) =
-            ReadAction.of(AggregateType(context, "x"), model, QueryType.LIST, QueryEntry.HTTP)
-        val sources = read(AnalyticsCatalogContext.NAME, QueryModel.SNAPSHOT)
+        fun read(ref: QueryModelRef) = ReadAction.of(ref, QueryType.LIST, QueryEntry.HTTP)
+        val sources = read(QueryModelRef.Snapshot(AggregateType(AnalyticsCatalogContext.NAME, "x")))
         role.authorize(caller(AnalyticsCatalogRoles.VIEWER), sources).assert().isEqualTo(Authorization.Allowed)
         listOf(caller(), caller("other")).forEach { reader ->
             val refused = role.authorize(reader, sources) as Authorization.Denied
@@ -117,8 +117,9 @@ class AnalyticsCatalogAuthorizerTest {
             refused.message.assert().contains("reads no source")
         }
         // A published dataset is the data plane's: its readers need no catalog role.
-        role.authorize(caller("other"), read(AnalyticsCatalogContext.NAME, QueryModel.DATASET))
+        role.authorize(caller("other"), read(QueryModelRef.Dataset(DatasetName.of(AnalyticsCatalogContext.NAME, "x"))))
             .assert().isEqualTo(Authorization.Allowed)
-        role.authorize(caller("other"), read("shop", QueryModel.SNAPSHOT)).assert().isEqualTo(Authorization.Allowed)
+        role.authorize(caller("other"), read(QueryModelRef.Snapshot(AggregateType("shop", "x"))))
+            .assert().isEqualTo(Authorization.Allowed)
     }
 }

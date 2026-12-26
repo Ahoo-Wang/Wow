@@ -39,6 +39,7 @@ import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.engine.ReadFacade
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.mask.PayloadMasks
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.state.InvalidStateReadException
 import me.ahoo.wow.query.state.StateNotFoundException
 import me.ahoo.wow.query.state.StateNotFoundException.Reason
@@ -227,7 +228,8 @@ internal class StateHandler(
         val caller = authenticator.authenticate(request)
         answering(type) { checkParameters(request, parameters) }
         val target = headers.target(request)
-        val queryCaller = answering(type) { targets.of(type, caller, target) }.revealedFor(request).vouchedFor(request)
+        val queryCaller = answering(type) { targets.of(QueryModelRef.Snapshot(type), caller, target) }
+            .revealedFor(request).vouchedFor(request)
         val acting = checkNotNull(queryCaller.caller)
         // An aggregate's own access policy decides its owner and space, as its snapshot queries' policy does.
         val rule = queries.access.defaultRuleOf(type, targets.ownershipOf(type), acting)

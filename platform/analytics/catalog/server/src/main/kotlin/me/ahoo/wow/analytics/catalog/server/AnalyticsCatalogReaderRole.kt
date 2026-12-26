@@ -17,7 +17,6 @@ import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorizer
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.spi.auth.Authorization
 
 /**
@@ -32,7 +31,7 @@ import me.ahoo.wow.spi.auth.Authorization
  */
 class AnalyticsCatalogReaderRole : ReadAuthorizer {
     override suspend fun authorize(caller: Caller, read: ReadAction): Authorization {
-        val catalog = read.type.context == AnalyticsCatalogContext.NAME && read.model != QueryModel.DATASET
+        val catalog = read.ref.aggregate?.context == AnalyticsCatalogContext.NAME
         return if (!catalog || caller.roles.any { it in AnalyticsCatalogRoles.READERS }) {
             Authorization.Allowed
         } else {

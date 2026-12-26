@@ -36,7 +36,7 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
@@ -89,7 +89,7 @@ class ElasticsearchPointInTimeRenewalIntegrationTest {
         val snapshots = store.snapshots(type.context) as ElasticsearchSnapshotStore
         snapshots.createIndex(type.name)
         val queries = ElasticsearchSnapshotQueries(client, names)
-        val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
         schema = DefaultQueryModelSchemaProvider(
             context,
             listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, QueryBackendSpec.DECLARATION)))),
@@ -125,7 +125,7 @@ class ElasticsearchPointInTimeRenewalIntegrationTest {
         ).awaitElasticsearch().id()
 
         val backend = ElasticsearchQueryBackend(
-            type,
+            QueryModelRef.Snapshot(type),
             client,
             indexName,
             SnapshotDocuments,
@@ -162,7 +162,7 @@ class ElasticsearchPointInTimeRenewalIntegrationTest {
     fun `unbounded stream survives a blocking consumer on a single-threaded runBlocking collector`(): Unit =
         runBlocking {
             val backend = ElasticsearchQueryBackend(
-                type,
+                QueryModelRef.Snapshot(type),
                 client,
                 indexName,
                 SnapshotDocuments,

@@ -16,6 +16,7 @@ package me.ahoo.wow.query.store
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
@@ -90,7 +91,7 @@ class StoreQueriesTest {
         val storage = InMemoryQueryStorage()
         val queries = StoreQueryBindings { key -> storage.binding(key) }
         queries.indexes.assert().isNull()
-        queries.binding(type)?.backend?.aggregateType.assert().isEqualTo(type)
+        queries.binding(type)?.backend?.ref.assert().isEqualTo(QueryModelRef.Snapshot(type))
         StoreQueryBindings { null }.indexes.assert().isNull()
     }
 

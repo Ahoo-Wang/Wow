@@ -37,6 +37,7 @@ import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
@@ -207,7 +208,12 @@ class MongoSnapshotQueryStorageTest {
         val collection = mockk<MongoCollection<Document>> {
             every { find(any<Bson>()) } returns failingFind
         }
-        val backend = MongoSnapshotQueryBackend(type, collection, MongoQueryOptions(), VirtualThreads.dispatcher)
+        val backend = MongoSnapshotQueryBackend(
+            QueryModelRef.Snapshot(type),
+            collection,
+            MongoQueryOptions(),
+            VirtualThreads.dispatcher,
+        )
         val query = QueryAdmission.Trusted.list(ListQuery(), MongoQueryTestSchemas.SCHEMA)
         runBlocking { backend.stream(query).toList() }.assert().isEmpty()
         verify(exactly = 1) { failingClose.close() }

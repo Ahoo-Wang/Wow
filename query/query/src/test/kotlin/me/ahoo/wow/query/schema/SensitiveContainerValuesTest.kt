@@ -232,7 +232,7 @@ class SensitiveContainerValuesTest {
             val caller = QueryCaller.IN_PROCESS.withScope(
                 ElementMatchFilter(cards, MatchAllFilter),
             )
-            val admitted = QueryAdmission(AggregateType("test", "card")).admit(
+            val admitted = QueryAdmission(QueryModelRef.Snapshot(AggregateType("test", "card"))).admit(
                 QueryOperation.COUNT,
                 CountQuery(MatchAllFilter),
                 caller,
@@ -368,7 +368,7 @@ class SensitiveContainerValuesTest {
         val revealingCaller = QueryCaller(entry = QueryEntry.IN_PROCESS, revealsDisplay = true)
         listOf(QueryField("state.cards"), QueryField("state.phones")).forEach { field ->
             assertThrows<QuerySchemaValidationException> {
-                QueryAdmission(AggregateType("test", "card")).admit(
+                QueryAdmission(QueryModelRef.Snapshot(AggregateType("test", "card"))).admit(
                     QueryOperation.AGGREGATION,
                     AggregationQuery(elements = listOf(AggregationElement(field)), metrics = count),
                     revealingCaller,

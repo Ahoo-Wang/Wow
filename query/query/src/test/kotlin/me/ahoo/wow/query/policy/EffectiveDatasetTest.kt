@@ -18,7 +18,6 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessOperator
 import me.ahoo.wow.api.access.AccessPredicate
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
@@ -34,6 +33,7 @@ import me.ahoo.wow.api.query.Pagination
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SingleQuery
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
@@ -49,7 +49,7 @@ internal class EffectiveDatasetTest {
     private val regionAttr: AccessAttribute.Single<Any, String> =
         AccessAttribute.single("region", String::class.java)
 
-    private val dataset: QueryDataset = QueryDataset.of(AggregateType("analytics", "orders")) {
+    private val dataset: QueryDataset = QueryDataset.of(DatasetName.of("analytics", "orders")) {
         tenant("tenantId")
         identity("id")
         lineage(QueryDatasetLineage.NONE)

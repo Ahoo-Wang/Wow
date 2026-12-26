@@ -16,7 +16,6 @@ package me.ahoo.wow.query.policy
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
@@ -26,6 +25,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -46,7 +46,7 @@ import me.ahoo.wow.query.policy.AccessFixtures.caller
 import me.ahoo.wow.query.policy.AccessFixtures.record
 import me.ahoo.wow.query.policy.AccessFixtures.state
 import me.ahoo.wow.query.policy.AccessFixtures.stream
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.state.StateRead
 import me.ahoo.wow.spi.auth.Authorization
@@ -95,9 +95,9 @@ class ReadAuthorizerTest {
         snapshots.count(CountQuery(MatchAllFilter), reader).count.assert().isEqualTo(1)
         engine.events(NOTE)!!.list(ListQuery(MatchAllFilter, limit = 10), reader).toList().assert().hasSize(1)
         asked.map { it.second }.assert().containsExactly(
-            ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.IN_PROCESS),
-            ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.COUNT, QueryEntry.IN_PROCESS),
-            ReadAction.of(NOTE, QueryModel.EVENTS, QueryType.LIST, QueryEntry.IN_PROCESS),
+            ReadAction.of(QueryModelRef.Snapshot(NOTE), QueryType.LIST, QueryEntry.IN_PROCESS),
+            ReadAction.of(QueryModelRef.Snapshot(NOTE), QueryType.COUNT, QueryEntry.IN_PROCESS),
+            ReadAction.of(QueryModelRef.Events(NOTE), QueryType.LIST, QueryEntry.IN_PROCESS),
         )
         val denied = refused { snapshots.single(SingleQuery(MatchAllFilter), stranger) }
         denied.errorCode.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
@@ -123,7 +123,7 @@ class ReadAuthorizerTest {
         refused { read(stranger, StateRead.TRACE) }
         loaded.assert().isEqualTo(1)
         asked.map { it.second.operation }.assert().containsExactly(QueryType.STATE, QueryType.STATE, QueryType.TRACE)
-        asked.map { it.second.model }.distinct().assert().containsExactly(QueryModel.SNAPSHOT)
+        asked.map { it.second.ref }.distinct().assert().containsExactly(QueryModelRef.Snapshot(NOTE))
     }
 
     @Test
@@ -134,14 +134,14 @@ class ReadAuthorizerTest {
             val http = QueryCaller(reader.caller, entry = QueryEntry.HTTP)
             engine.snapshots(NOTE)!!.describe(QueryEntry.HTTP, http).fields.assert().isNotEmpty()
             asked.single().second.assert()
-                .isEqualTo(ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.DESCRIBE, QueryEntry.HTTP))
+                .isEqualTo(ReadAction.of(QueryModelRef.Snapshot(NOTE), QueryType.DESCRIBE, QueryEntry.HTTP))
             val denied = refused {
                 engine.events(NOTE)!!.describe(QueryEntry.HTTP, QueryCaller(stranger.caller, entry = QueryEntry.HTTP))
             }
             denied.errorCode.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
             denied.violations.assert().isEmpty()
             asked.last().second.operation.assert().isEqualTo(QueryType.DESCRIBE)
-            asked.last().second.model.assert().isEqualTo(QueryModel.EVENTS)
+            asked.last().second.ref.assert().isEqualTo(QueryModelRef.Events(NOTE))
             // Trusted code describes with no caller, and is not asked.
             engine.snapshots(NOTE)!!.describe(QueryEntry.HTTP, QueryCaller.IN_PROCESS).fields.assert().isNotEmpty()
             asked.assert().hasSize(2)
@@ -179,7 +179,7 @@ class ReadAuthorizerTest {
             Authorization.Allowed
         }
         val both = ReadAuthorizer.allOf(listOf(allowing, readers))
-        val read = ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP)
+        val read = ReadAction.of(QueryModelRef.Snapshot(NOTE), QueryType.LIST, QueryEntry.HTTP)
         both.authorize(checkNotNull(reader.caller), read).assert().isSameAs(Authorization.Allowed)
         both.authorize(checkNotNull(stranger.caller), read).assert().isInstanceOf(Authorization.Denied::class.java)
         askedFirst.assert().isEqualTo(2)
@@ -199,9 +199,9 @@ class ReadAuthorizerTest {
                 engine.reads.read(vouched, { state(note) }, { it })
             }
             asked.map { it.second }.assert().containsExactly(
-                ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP, vouched = true),
-                ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.DESCRIBE, QueryEntry.HTTP, vouched = true),
-                ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.STATE, QueryEntry.HTTP, vouched = true),
+                ReadAction.of(QueryModelRef.Snapshot(NOTE), QueryType.LIST, QueryEntry.HTTP, vouched = true),
+                ReadAction.of(QueryModelRef.Snapshot(NOTE), QueryType.DESCRIBE, QueryEntry.HTTP, vouched = true),
+                ReadAction.of(QueryModelRef.Snapshot(NOTE), QueryType.STATE, QueryEntry.HTTP, vouched = true),
             )
             // The same caller its own port authenticated is not.
             engine.snapshots(NOTE)!!.count(CountQuery(MatchAllFilter), vouched.copy(vouched = false))
@@ -212,19 +212,21 @@ class ReadAuthorizerTest {
 
     @Test
     fun `a read and a refusal compare by their fields`() {
-        val read = ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP)
+        val snapshotRef = QueryModelRef.Snapshot(NOTE)
+        val eventsRef = QueryModelRef.Events(NOTE)
+        val read = ReadAction.of(snapshotRef, QueryType.LIST, QueryEntry.HTTP)
         val same: Any = read
         val text: Any = read.toString()
         (read == same).assert().isTrue()
         (read == text).assert().isFalse()
-        read.assert().isEqualTo(ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP))
-            .hasSameHashCodeAs(ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP))
-            .isNotEqualTo(ReadAction.of(NOTE, QueryModel.EVENTS, QueryType.LIST, QueryEntry.HTTP))
-            .isNotEqualTo(ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP, vouched = true))
+        read.assert().isEqualTo(ReadAction.of(snapshotRef, QueryType.LIST, QueryEntry.HTTP))
+            .hasSameHashCodeAs(ReadAction.of(snapshotRef, QueryType.LIST, QueryEntry.HTTP))
+            .isNotEqualTo(ReadAction.of(eventsRef, QueryType.LIST, QueryEntry.HTTP))
+            .isNotEqualTo(ReadAction.of(snapshotRef, QueryType.LIST, QueryEntry.HTTP, vouched = true))
         read.vouched.assert().isFalse()
         read.toString().assert().contains("vouched=false")
-        ReadAction(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP, true).assert()
-            .isEqualTo(ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP, vouched = true))
+        ReadAction(snapshotRef, QueryType.LIST, QueryEntry.HTTP, true).assert()
+            .isEqualTo(ReadAction.of(snapshotRef, QueryType.LIST, QueryEntry.HTTP, vouched = true))
         val denied = Authorization.Denied("no")
         val itself: Any = denied
         (denied == itself).assert().isTrue()
@@ -246,21 +248,25 @@ class ReadAuthorizerTest {
         refused.message.assert().isEqualTo("Only clerks may read.")
         assertThrows<IllegalArgumentException> { Authorization.Denied.of("no", " ") }
         Authorization.Denied.of("no").code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-        ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.STATE, QueryEntry.HTTP).toString().assert().contains("STATE")
+        ReadAction.of(
+            QueryModelRef.Snapshot(NOTE),
+            QueryType.STATE,
+            QueryEntry.HTTP
+        ).toString().assert().contains("STATE")
         Caller.ANONYMOUS.app.assert().isNull()
     }
 
     @Test
     fun `an unavailable dataset authorizes the caller and checks reserved subjects before refusing as unavailable`(): Unit =
         runBlocking {
-            fun unavailableDataset(name: AggregateType, reason: String) = QueryDataset.of(name) {
+            fun unavailableDataset(name: DatasetName, reason: String) = QueryDataset.of(name) {
                 tenant("tenant_id")
                 field("tenant_id") { types(QueryValueType.STRING) }
                 lineage(QueryDatasetLineage.NONE)
                 storage(WowJson.mapper.createObjectNode().put("table", name.name))
             }.withUnavailable(reason)
 
-            val unavailable = unavailableDataset(AggregateType("analytics", "orders"), "rebuilding")
+            val unavailable = unavailableDataset(DatasetName.of("analytics", "orders"), "rebuilding")
             val datasets = QueryDatasets(listOf(unavailable))
             val engine = QueryEngine.Builder(MANIFEST)
                 .datasets(datasets, InMemoryDatasetStorage())
@@ -288,7 +294,7 @@ class ReadAuthorizerTest {
             }
             asked.map { it.second }.assert().containsExactlyElementsOf(
                 operations.map { (op, _) ->
-                    ReadAction.of(unavailable.name, QueryModel.DATASET, op, QueryEntry.HTTP, vouched = true)
+                    ReadAction.of(QueryModelRef.Dataset(unavailable.name), op, QueryEntry.HTTP, vouched = true)
                 },
             )
             // Reserved non-service subject is refused before ReadAuthorizer is even asked.
@@ -308,7 +314,7 @@ class ReadAuthorizerTest {
                 assertThrows<QueryDatasetUnavailableException> { runBlocking { run(QueryCaller.IN_PROCESS) } }
             }
             // Dynamically added unavailable dataset also enforces the authorizer.
-            val dynamic = unavailableDataset(AggregateType("analytics", "invoices"), "migrating")
+            val dynamic = unavailableDataset(DatasetName.of("analytics", "invoices"), "migrating")
             datasets.put(dynamic)
             refused { checkNotNull(engine.datasets[dynamic.name]).describe(QueryEntry.HTTP, strangerHttp) }
                 .errorCode.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)

@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.query.schema
 
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
@@ -229,12 +228,11 @@ class QueryFieldDeclarationBuilder {
 fun querySchema(block: QuerySchemaDeclarationBuilder.() -> Unit): QuerySchemaDeclaration =
     QuerySchemaDeclarationBuilder().apply(block).build()
 
-/** The declaration [block] builds for [aggregateType]'s [model]. */
+/** The declaration [block] builds for [ref]. */
 internal fun querySchemaRegistration(
-    aggregateType: AggregateType,
-    model: QueryModel,
+    ref: QueryModelRef,
     block: QuerySchemaDeclarationBuilder.() -> Unit,
 ): QuerySchemaRegistration = QuerySchemaRegistration(
-    context = QuerySchemaContext(aggregateType, model),
+    context = QuerySchemaContext(ref),
     declaration = querySchema(block),
 )

@@ -13,7 +13,6 @@
 package me.ahoo.wow.query.observe
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.read.MinVersionNotReachedException
 import me.ahoo.wow.query.error.QueryBusyException
@@ -25,6 +24,7 @@ import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.ReadDeniedException
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.state.InvalidStateReadException
 import me.ahoo.wow.query.state.StateNotFoundException
@@ -55,13 +55,13 @@ class QueryLogObserver : QueryObserver {
         private val log = KotlinLogging.logger { }
     }
 
-    override fun onError(aggregateType: AggregateType, queryType: QueryType, error: Throwable) {
+    override fun onError(ref: QueryModelRef, queryType: QueryType, error: Throwable) {
         when {
             error.isRejection() -> if (log.isDebugEnabled()) {
-                log.debug { "Query [$aggregateType/$queryType] rejected: ${error.message}" }
+                log.debug { "Query [$ref/$queryType] rejected: ${error.message}" }
             }
 
-            error is QueryBusyException -> refused(aggregateType, queryType, error)
+            error is QueryBusyException -> refused(ref, queryType, error)
 
             error is QueryStorageUnavailableException -> {
                 val cause = error.cause
@@ -73,14 +73,14 @@ class QueryLogObserver : QueryObserver {
                 if (cause == null) log.error { error.message } else log.error(cause.redacted()) { error.message }
             }
             else -> log.error(error.redacted()) {
-                "Query [$aggregateType/$queryType] failed with ${error.javaClass.name}."
+                "Query [$ref/$queryType] failed with ${error.javaClass.name}."
             }
         }
     }
 
-    private fun refused(aggregateType: AggregateType, queryType: QueryType, error: QueryBusyException) {
+    private fun refused(ref: QueryModelRef, queryType: QueryType, error: QueryBusyException) {
         if (log.isDebugEnabled()) {
-            log.debug { "Query [$aggregateType/$queryType] refused: store [${error.store}] is at its limit." }
+            log.debug { "Query [$ref/$queryType] refused: store [${error.store}] is at its limit." }
         }
     }
 }

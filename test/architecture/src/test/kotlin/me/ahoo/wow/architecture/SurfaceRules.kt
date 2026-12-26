@@ -303,6 +303,7 @@ object SurfaceRules {
         "me.ahoo.wow.query.filter.QueryType" to "the operation a ReadAction names",
         "me.ahoo.wow.query.QueryEntry" to "the entry a ReadAction names",
         "me.ahoo.wow.query.schema.QueryModel" to "the model a ReadAction names",
+        "me.ahoo.wow.query.schema.QueryModelRef" to "the aggregate or dataset target a ReadAction names",
         "me.ahoo.wow.query.schema.MaskStrategyResolver" to "a bean the application gives (guide/spring-boot.md)",
         "me.ahoo.wow.query.schema.QueryMask" to "what a MaskStrategyResolver resolves",
         "me.ahoo.wow.query.cache.QueryCountCache" to "a bean the application gives (guide/spring-boot.md)",

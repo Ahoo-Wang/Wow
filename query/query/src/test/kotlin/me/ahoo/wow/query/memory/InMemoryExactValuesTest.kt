@@ -15,7 +15,6 @@ package me.ahoo.wow.query.memory
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
@@ -25,6 +24,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackendStorages
@@ -32,8 +32,8 @@ import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.orderOf
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
@@ -57,7 +57,7 @@ class InMemoryExactValuesTest {
         nodes.objectNode().put("id", id).put("tenant", "t").apply(build)
 
     private suspend fun target(rows: List<ObjectNode>): Pair<QueryModelSchema, InMemoryQueryBackend> {
-        val dataset = QueryDataset.of(AggregateType("memory", "exact")) {
+        val dataset = QueryDataset.of(DatasetName.of("memory", "exact")) {
             tenant("tenant")
             identity("id")
             storage(storage.put("exact", rows))
@@ -84,7 +84,7 @@ class InMemoryExactValuesTest {
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
         )
-        return catalog.schema(dataset.name, QueryModel.DATASET) to
+        return catalog.schema(QueryModelRef.Dataset(dataset.name)) to
             checkNotNull(storage.binding(dataset)).backend as InMemoryQueryBackend
     }
 

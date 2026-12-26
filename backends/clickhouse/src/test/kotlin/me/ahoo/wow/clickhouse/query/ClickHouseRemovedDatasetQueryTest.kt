@@ -49,8 +49,8 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetBuilder
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
@@ -163,7 +163,7 @@ class ClickHouseRemovedDatasetQueryTest {
     private fun compile(dataset: QueryDataset, bindings: ClickHouseDatasetBindings): QueryModelSchema = runBlocking {
         val datasets = QueryDatasets(listOf(dataset))
         QueryModelCompiler.of(datasets = datasets)
-            .compile(QuerySchemaContext(dataset.name, QueryModel.DATASET), bindings.binding(dataset)!!.storage)
+            .compile(QuerySchemaContext(QueryModelRef.Dataset(dataset.name)), bindings.binding(dataset)!!.storage)
             .schema()
     }
 

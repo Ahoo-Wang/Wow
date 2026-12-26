@@ -86,7 +86,7 @@ class EventBodyDeclarationsTest {
     private val bodies = runBlocking {
         val storage = InMemoryEventQueryStorage({ emptyList() }).binding(type).storage
         QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-            .compile(QuerySchemaContext(type, QueryModel.EVENTS), storage).schema()
+            .compile(QuerySchemaContext(QueryModelRef.Events(type)), storage).schema()
     }.eventBodies!!
 
     private fun declaring(path: String) = bodies.declaring(QueryField(path).toPathTemplate())
@@ -154,7 +154,7 @@ class EventBodyDeclarationsTest {
         val compiled = runBlocking {
             val storage = InMemoryEventQueryStorage({ emptyList() }).binding(type).storage
             QueryModelCompiler.of(events = EventsQuerySchemas(unionManifest))
-                .compile(QuerySchemaContext(type, QueryModel.EVENTS), storage).schema()
+                .compile(QuerySchemaContext(QueryModelRef.Events(type)), storage).schema()
         }
         val unionBodies = compiled.eventBodies!!
         unionBodies.declaring(QueryField("sku").toPathTemplate()).assert()

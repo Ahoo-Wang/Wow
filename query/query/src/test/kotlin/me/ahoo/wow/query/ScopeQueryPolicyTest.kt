@@ -58,6 +58,7 @@ import me.ahoo.wow.query.policy.queryTenantOf
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.ManifestFixtures
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.boundSchemaFixture
 import me.ahoo.wow.query.schema.objectFixture
@@ -70,7 +71,7 @@ class ScopeQueryPolicyTest {
     private suspend fun context(filter: FilterExpression = MatchAllFilter, schema: QueryModelSchema? = null) =
         QueryContext(
             ListQuery(filter),
-            ManifestFixtures.ORDER,
+            QueryModelRef.Snapshot(ManifestFixtures.ORDER),
             schema ?: ManifestFixtures.orderSchema(),
             QueryType.LIST,
             QueryEntry.HTTP,
@@ -243,7 +244,7 @@ class ScopeQueryPolicyTest {
                 snapshot("f", "t1", Scope.NONE),
             ).forEach(storage::save)
             val gateway = DefaultQueryGateway(
-                ManifestFixtures.ORDER,
+                QueryModelRef.Snapshot(ManifestFixtures.ORDER),
                 storage.binding(ManifestFixtures.ORDER).backend,
                 FixedQueryModelSchemaProvider(ManifestFixtures.orderSchema()),
                 policies = listOf(
@@ -332,7 +333,7 @@ class ScopeQueryPolicyTest {
             ).forEach(storage::save)
             val schema = ManifestFixtures.orderSchema()
             fun gateway(tenants: TenantPolicy) = DefaultQueryGateway(
-                ManifestFixtures.ORDER,
+                QueryModelRef.Snapshot(ManifestFixtures.ORDER),
                 storage.binding(ManifestFixtures.ORDER).backend,
                 FixedQueryModelSchemaProvider(schema),
                 policies = listOf(

@@ -15,7 +15,7 @@ package me.ahoo.wow.spring.boot.query
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.query.admission.QueryBulkhead
@@ -44,7 +44,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 
-private val LEDGER = AggregateType(BANK, "ledger")
+private val LEDGER = DatasetName.of(BANK, "ledger")
 
 /** The development headers of a user without an owner: a caller who reaches the whole default tenant. */
 private val CLERK = mapOf(DevelopmentHeaders.USER to "clerk")

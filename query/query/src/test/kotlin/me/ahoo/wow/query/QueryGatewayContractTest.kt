@@ -47,6 +47,7 @@ import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
 import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
@@ -59,7 +60,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class QueryGatewayContractTest {
     private val gateway = DefaultQueryGateway(
-        AGGREGATE,
+        QueryModelRef.Snapshot(AGGREGATE),
         SnapshotBackend,
         FixedQueryModelSchemaProvider(gatewaySchema()),
     )
@@ -135,7 +136,7 @@ class QueryGatewayContractTest {
     }
 
     private object SnapshotBackend : QueryBackend {
-        override val aggregateType: AggregateType = AGGREGATE
+        override val ref: QueryModelRef = QueryModelRef.Snapshot(AGGREGATE)
         override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
 
         @Volatile

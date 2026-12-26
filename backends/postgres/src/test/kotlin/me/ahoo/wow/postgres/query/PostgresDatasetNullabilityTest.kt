@@ -19,7 +19,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.ListQuery
@@ -27,6 +26,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NOT_NULL
 import me.ahoo.wow.postgres.query.PostgresDatasetNullability.UNPROVEN
 import me.ahoo.wow.query.admission.QueryAdmission
@@ -36,8 +36,8 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryCapability
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -71,7 +71,7 @@ class PostgresDatasetNullabilityTest {
     )
 
     private fun dataset(kNullable: Boolean = true, keyOnK: Boolean = false): QueryDataset =
-        QueryDataset.of(AggregateType("shop", "sample")) {
+        QueryDataset.of(DatasetName.of("shop", "sample")) {
             tenant(if (keyOnK) "k" else "tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "public.sample"))
@@ -91,7 +91,7 @@ class PostgresDatasetNullabilityTest {
 
     private fun compile(dataset: QueryDataset, table: PostgresDatasetTable): QueryModelSchema = runBlocking {
         QueryModelCompiler.of(datasets = QueryDatasets(listOf(dataset))).compile(
-            QuerySchemaContext(dataset.name, QueryModel.DATASET),
+            QuerySchemaContext(QueryModelRef.Dataset(dataset.name)),
             PostgresDatasetSchemaAdapter(dataset, PostgresDatasetTableMetadata(Duration.ofMinutes(1)) { table }),
         ).schema()
     }

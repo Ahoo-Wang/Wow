@@ -26,6 +26,7 @@ import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.index.QueryIndexPlan
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryBindings
@@ -84,7 +85,11 @@ private class PostgresEventQueries(private val store: PostgresStore, options: St
 
     override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend>? =
         storages.computeIfAbsent(key.context) {
-            PostgresEventQueryStorage(store.queryDataSource, it, missed = { type -> unseen.refuse(type, table(type)) })
+            PostgresEventQueryStorage(
+                store.queryDataSource,
+                it,
+                missed = { type -> unseen.refuse(QueryModelRef.Events(type), table(type)) },
+            )
         }.binding(key)
 
     override val indexes: StoreQueryIndexes = object : StoreQueryIndexes {
@@ -183,7 +188,7 @@ private class PostgresSnapshotQueries(
             val unmade = "the table $table".takeUnless { store.config.ddl.checks }
             throw QueryDatasetUnavailableException.snapshotsRemoved(type, store.name, unmade)
         }
-        unseen.refuse(type, table)
+        unseen.refuse(QueryModelRef.Snapshot(type), table)
     }
 
     override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend>? = storage(key.context).binding(key)

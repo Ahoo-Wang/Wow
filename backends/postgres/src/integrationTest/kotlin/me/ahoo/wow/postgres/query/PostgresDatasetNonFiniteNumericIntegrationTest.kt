@@ -18,7 +18,6 @@ import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
@@ -37,6 +36,7 @@ import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackendStorages
@@ -45,8 +45,8 @@ import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryExecutionException
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
@@ -167,7 +167,7 @@ class PostgresDatasetNonFiniteNumericIntegrationTest {
     }
 
     private fun dataset(relation: String, qualifiedSchema: String = schema): QueryDataset =
-        QueryDataset.of(AggregateType("num_nf", relation)) {
+        QueryDataset.of(DatasetName.of("num_nf", relation)) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "$qualifiedSchema.$relation"))
@@ -185,7 +185,7 @@ class PostgresDatasetNonFiniteNumericIntegrationTest {
             storages = QueryBackendStorages(datasetBindings = dsBindings, datasets = datasets),
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
-        ).schema(ds.name, QueryModel.DATASET)
+        ).schema(QueryModelRef.Dataset(ds.name))
     }
 
     @Test
@@ -344,7 +344,7 @@ class PostgresDatasetNonFiniteNumericIntegrationTest {
         }
 
         // Two numeric sibling conjuncts: amount1 = 200 does not prevent checking sibling numeric amount2 = NaN.
-        val twoDs = QueryDataset.of(AggregateType("num_nf", "two_decimals")) {
+        val twoDs = QueryDataset.of(DatasetName.of("num_nf", "two_decimals")) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "$schema.two_decimals"))

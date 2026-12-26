@@ -56,6 +56,7 @@ import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.PagingSupport
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryStorageAdapter
@@ -211,7 +212,7 @@ internal class BackendQueriesTest : BackendQueriesFixtures() {
             val token = backend.cursor(QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, size = 1), schema))
                 .nextCursor!!
             val descending = listOf(Sort(QueryField("aggregateId"), Sort.Direction.DESC))
-            val other = RecordingBackend(AggregateType("other", "aggregate"))
+            val other = RecordingBackend(QueryModelRef.Snapshot(AggregateType("other", "aggregate")))
             val legacy = Base64.getUrlEncoder().withoutPadding().encodeToString("[1]".toByteArray())
             listOf(
                 backend to CursorQuery(MatchAllFilter, sort = descending, size = 1, cursor = token),
@@ -382,7 +383,7 @@ internal class BackendQueriesTest : BackendQueriesFixtures() {
                     throw QuerySchemaUnavailableException("no storage")
             },
         )
-        binding.backend.aggregateType.assert().isEqualTo(AggregateType("context", "aggregate"))
+        binding.backend.ref.assert().isEqualTo(QueryModelRef.Snapshot(AggregateType("context", "aggregate")))
     }
 
     @Test

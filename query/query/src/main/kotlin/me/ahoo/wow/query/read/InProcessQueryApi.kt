@@ -64,15 +64,13 @@ import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
 import me.ahoo.wow.query.backend.single
-import me.ahoo.wow.query.dataset.get
-import me.ahoo.wow.query.dataset.toAggregateType
 import me.ahoo.wow.query.engine.CommittedStates
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.engine.ReadFacade
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.policy.queryTenantOf
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.state.StateNotFoundException
 import me.ahoo.wow.query.state.StateNotFoundException.Reason
@@ -190,23 +188,24 @@ class InProcessQueryApi @InternalWowApi constructor(
 
         override fun <S : Any> snapshots(stateType: Class<S>): TenantSnapshotQueries<S> {
             val type = models.typeOf(stateType)
-            return Snapshots(type, stateType, { admit(type) }, null, listener)
+            return Snapshots(type, stateType, { admit(QueryModelRef.Snapshot(type)) }, null, listener)
         }
 
         override fun snapshots(type: AggregateType): TenantSnapshotQueries<ObjectNode> =
-            Snapshots(type, ObjectNode::class.java, { admit(type) }, null, listener)
+            Snapshots(type, ObjectNode::class.java, { admit(QueryModelRef.Snapshot(type)) }, null, listener)
 
-        override fun events(type: AggregateType): EventQueries = Events(type, { admit(type) }, listener)
+        override fun events(type: AggregateType): EventQueries =
+            Events(type, { admit(QueryModelRef.Events(type)) }, listener)
 
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> {
-            val type = name.toAggregateType()
-            datasetGateway(name, admit(type))
-            return Datasets(name, { datasetGateway(name, it) }, { admit(type) }, listener) { decode(it, rowType) }
+            val ref = QueryModelRef.Dataset(name)
+            datasetGateway(name, admit(ref))
+            return Datasets(name, { datasetGateway(name, it) }, { admit(ref) }, listener) { decode(it, rowType) }
         }
 
-        private fun admit(type: AggregateType): QueryCaller = mapped(type.context) {
+        private fun admit(ref: QueryModelRef): QueryCaller = mapped(ref.context) {
             QueryTargets.checkSubject(QueryCaller.of(caller))
-            engine.targets.of(type, caller, target, entry = QueryEntry.IN_PROCESS)
+            engine.targets.of(ref, caller, target, entry = QueryEntry.IN_PROCESS)
         }
     }
 
@@ -283,7 +282,7 @@ class InProcessQueryApi @InternalWowApi constructor(
             listener: FreshnessListener?,
             check: (ProjectionCapable) -> Unit,
             row: (ObjectNode) -> R,
-        ) : this(gateway.aggregateType.context, { gateway }, callerOf, listener, check, row)
+        ) : this(gateway.ref.context, { gateway }, callerOf, listener, check, row)
 
         override suspend fun single(query: SingleQuery): R? {
             check(query)
@@ -559,10 +558,10 @@ class InProcessQueryApi @InternalWowApi constructor(
         } ?: throw Misuse.Argument("No dataset $name is served.")
 
     private fun snapshotGateway(type: AggregateType): QueryGateway =
-        engine.snapshots(type) ?: throw QueryNotServedException(type, QueryModel.SNAPSHOT)
+        engine.snapshots(type) ?: throw QueryNotServedException(QueryModelRef.Snapshot(type))
 
     private fun eventGateway(type: AggregateType): QueryGateway =
-        engine.events(type) ?: throw QueryNotServedException(type, QueryModel.EVENTS)
+        engine.events(type) ?: throw QueryNotServedException(QueryModelRef.Events(type))
 
     @InternalWowApi
     companion object {

@@ -15,13 +15,13 @@ package me.ahoo.wow.query.dataset
 
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.CrossTenant
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -36,7 +36,7 @@ import org.junit.jupiter.api.Test
  * before the identity column so cross-tenant cursor paging never drops rows sharing the same identity across tenants.
  */
 class DatasetCrossTenantCursorTest {
-    private val sales = AggregateType("shop", "sales")
+    private val sales = DatasetName.of("shop", "sales")
 
     private val multiTenantDataset = QueryDataset.of(sales) {
         tenant("tenant_id")
@@ -54,7 +54,7 @@ class DatasetCrossTenantCursorTest {
         }
     }
 
-    private val tenantlessDataset = QueryDataset.of(AggregateType("platform", "regions")) {
+    private val tenantlessDataset = QueryDataset.of(DatasetName.of("platform", "regions")) {
         tenantless()
         identity("code")
         field("code") {
@@ -63,7 +63,7 @@ class DatasetCrossTenantCursorTest {
         }
     }
 
-    private val keylessDataset = QueryDataset.of(AggregateType("shop", "events_log")) {
+    private val keylessDataset = QueryDataset.of(DatasetName.of("shop", "events_log")) {
         tenant("tenant_id")
         field("tenant_id") {
             types(QueryValueType.STRING)
@@ -71,7 +71,7 @@ class DatasetCrossTenantCursorTest {
         }
     }
 
-    private val sameTenantAndIdentityDataset = QueryDataset.of(AggregateType("platform", "tenants")) {
+    private val sameTenantAndIdentityDataset = QueryDataset.of(DatasetName.of("platform", "tenants")) {
         tenant("tenant_id")
         identity("tenant_id")
         field("tenant_id") {

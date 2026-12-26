@@ -16,7 +16,6 @@ package me.ahoo.wow.query.dataset
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
@@ -30,6 +29,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.engine.QueryEngine
@@ -49,7 +49,7 @@ import tools.jackson.databind.node.ObjectNode
  * across tenants stays totally ordered by it, though no caller may compare it, read it or hold a position of it.
  */
 class DatasetProtectedTenantTest {
-    private val name = AggregateType("shop", "protected_tenant")
+    private val name = DatasetName.of("shop", "protected_tenant")
 
     private fun gateway(level: SensitivityLevel?, action: ColumnAction?): DatasetQueryGateway {
         val dataset = QueryDataset.of(name) {

@@ -82,6 +82,7 @@ import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.api.query.WindowFunction
 import me.ahoo.wow.api.query.YesterdayFilter
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -591,7 +592,10 @@ class DescriptorAdmissionConsistencyTest {
     private fun items(descriptor: QueryModelDescriptor): Boolean = descriptor.elements.any { it.path == "state.items" }
 
     private fun entryAdmission(budget: QueryBudget): QueryAdmission =
-        QueryAdmission(AggregateType("sales", "order"), entryPolicy = QueryEntryPolicy(http = budget))
+        QueryAdmission(
+            QueryModelRef.Snapshot(AggregateType("sales", "order")),
+            entryPolicy = QueryEntryPolicy(http = budget)
+        )
 
     private fun aggregate(query: AggregationQuery, schema: QueryModelSchema, budget: QueryBudget): Any {
         budget.check(query)
@@ -752,7 +756,7 @@ private fun kpiDatasetFixture(): QueryDataset {
             DerivedExpression.Binary(AggregationExpressionOperator.DIVIDE, DerivedExpression.MetricRef("p95"), rev),
         ),
     )
-    return QueryDataset.of(AggregateType("sales", "kpis")) {
+    return QueryDataset.of(DatasetName.of("sales", "kpis")) {
         tenant("tenantId")
         identity("aggregateId")
         eventTime("createdAt")
@@ -769,7 +773,7 @@ private fun kpiDatasetFixture(): QueryDataset {
     }
 }
 
-private fun percentileOnlyDatasetFixture(): QueryDataset = QueryDataset.of(AggregateType("sales", "p95-only")) {
+private fun percentileOnlyDatasetFixture(): QueryDataset = QueryDataset.of(DatasetName.of("sales", "p95-only")) {
     tenant("tenantId")
     identity("aggregateId")
     lineage(QueryDatasetLineage.NONE)

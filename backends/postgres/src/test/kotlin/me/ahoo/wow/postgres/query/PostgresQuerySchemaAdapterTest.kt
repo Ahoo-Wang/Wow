@@ -25,7 +25,7 @@ import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.LogicalQuerySchema
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
@@ -51,7 +51,7 @@ class PostgresQuerySchemaAdapterTest {
             every { transactionIsolation } returns Connection.TRANSACTION_READ_COMMITTED
         }
         val dataSource = mockk<DataSource> { every { this@mockk.connection } returns connection }
-        val context = QuerySchemaContext(QueryTestSchemas.TYPE, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(QueryTestSchemas.TYPE))
         val declaration = querySchema { field("state.name") { types(QueryValueType.STRING) } }
         val adapter = PostgresQuerySchemaAdapter(
             dataSource,

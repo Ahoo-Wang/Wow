@@ -31,7 +31,7 @@ import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.query.schema.QueryValueType
@@ -77,7 +77,7 @@ class MongoHistogramDoubleEdgesTest {
             val store = MongoSnapshotStore(client, database, context, sharding = MongoSharding.NONE)
             val storage = MongoSnapshotQueryStorage(client, database, context)
             val binding = checkNotNull(storage.binding(type))
-            val schemaContext = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+            val schemaContext = QuerySchemaContext(QueryModelRef.Snapshot(type))
             val schema = DefaultQueryModelSchemaProvider(
                 schemaContext,
                 listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(schemaContext, declaration)))),

@@ -44,10 +44,11 @@ class ManifestStateSchemas(
     override val priority: Int = source.priority
 
     override suspend fun load(context: QuerySchemaContext): List<QuerySchemaDeclaration> {
-        if (declares(context.aggregateType)) return source.load(context)
-        if (aggregateOf(context.aggregateType) != null && warned.add(context.aggregateType)) {
+        val type = context.ref.aggregate ?: return emptyList()
+        if (declares(type)) return source.load(context)
+        if (aggregateOf(type) != null && warned.add(type)) {
             logger.warn {
-                "The Manifest carries no state schema of ${context.aggregateType}: only its system fields are " +
+                "The Manifest carries no state schema of $type: only its system fields are " +
                     "queried. Build its module with the Wow Gradle plugin, which writes the schemas."
             }
         }

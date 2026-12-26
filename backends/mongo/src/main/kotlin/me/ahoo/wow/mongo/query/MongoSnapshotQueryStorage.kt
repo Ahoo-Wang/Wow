@@ -29,6 +29,7 @@ import me.ahoo.wow.mongo.snapshot.MongoSnapshotTables
 import me.ahoo.wow.query.backend.CachedQueryBindings
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
@@ -97,7 +98,12 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
         require(key.context == context) { "$key is not in context $context." }
         val collection = collection(key.name)
         return QueryBackendBinding(
-            MongoSnapshotQueryBackend(key, collectionOf(key), options, dispatcher) { refuseRemoved(key) },
+            MongoSnapshotQueryBackend(
+                QueryModelRef.Snapshot(key),
+                collectionOf(key),
+                options,
+                dispatcher,
+            ) { refuseRemoved(key) },
             MongoQuerySchemaAdapter(stores, collection, dispatcher, operationTimeout),
         )
     }

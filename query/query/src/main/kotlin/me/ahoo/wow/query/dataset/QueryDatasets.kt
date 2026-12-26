@@ -14,7 +14,6 @@
 package me.ahoo.wow.query.dataset
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.read.DatasetName
@@ -101,11 +100,11 @@ interface QueryDatasetListener {
 class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
     /** Each dataset as it is declared. */
     @Volatile
-    private var declared: Map<AggregateType, QueryDataset> = datasets.associateBy { it.name }
+    private var declared: Map<DatasetName, QueryDataset> = datasets.associateBy { it.name }
 
     /** Each dataset as it is served. */
     @Volatile
-    private var byName: Map<AggregateType, QueryDataset> = datasets.associateBy { it.name }
+    private var byName: Map<DatasetName, QueryDataset> = datasets.associateBy { it.name }
     private val listeners = CopyOnWriteArrayList<QueryDatasetListener>()
 
     /** Gives a declared dataset its source's protection: identity until [resolveLineage]. */
@@ -115,16 +114,13 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
     private val lineageResolved = AtomicBoolean(false)
 
     init {
-        datasets.forEach { DatasetName.of(it.name.context, it.name.name) }
         require(byName.size == datasets.size) { "Datasets must have unique names: ${datasets.map { it.name }}." }
     }
 
     val all: Collection<QueryDataset>
         get() = byName.values
 
-    operator fun get(name: AggregateType): QueryDataset? = byName[name]
-
-    operator fun get(name: DatasetName): QueryDataset? = byName[name.toAggregateType()]
+    operator fun get(name: DatasetName): QueryDataset? = byName[name]
 
     /**
      * Follows every later change; the datasets already here are [all]. Returns an [AutoCloseable] handle whose
@@ -159,10 +155,7 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
     }
 
     /** Removes the dataset of [name]; `false` when there is none. */
-    fun remove(name: DatasetName): Boolean = remove(name.toAggregateType())
-
-    /** Removes the dataset of [name]; `false` when there is none. */
-    fun remove(name: AggregateType): Boolean {
+    fun remove(name: DatasetName): Boolean {
         check(this !== NONE) { "QueryDatasets.NONE never changes." }
         return synchronized(this) {
             val dataset = byName[name] ?: return@synchronized false
@@ -184,7 +177,7 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
         }
         var succeeded = false
         try {
-            val resolvedCache = HashMap<AggregateType, Pair<QueryDataset, QueryDataset>>()
+            val resolvedCache = HashMap<DatasetName, Pair<QueryDataset, QueryDataset>>()
             while (true) {
                 val snapshot = declared
                 val resolved = snapshot.mapValues { (name, ds) ->
@@ -220,7 +213,6 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
      */
     private inline fun mutate(dataset: QueryDataset, buildChange: (QueryDataset) -> QueryDatasetChange) {
         check(this !== NONE) { "QueryDatasets.NONE never changes." }
-        DatasetName.of(dataset.name.context, dataset.name.name)
         while (true) {
             val resolver = lineage
             val resolved = resolver(dataset)
@@ -242,8 +234,8 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
     @Suppress("TooGenericExceptionCaught") // Commit phase is infallible; one listener must not block others.
     private fun commitPrepared(
         change: QueryDatasetChange,
-        nextDeclared: Map<AggregateType, QueryDataset>,
-        nextByName: Map<AggregateType, QueryDataset>,
+        nextDeclared: Map<DatasetName, QueryDataset>,
+        nextByName: Map<DatasetName, QueryDataset>,
     ) {
         val snapshot = listeners.toList()
         val commits = snapshot.map { it.prepare(change) }
@@ -260,11 +252,8 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
 
     /** The profile of [context]'s model: the dataset's own for [QueryModel.DATASET], the built-in one otherwise. */
     @InternalWowApi
-    fun profile(context: QuerySchemaContext): QueryModelProfile? = if (context.model == QueryModel.DATASET) {
-        get(context.aggregateType)?.profile
-    } else {
-        QueryModelProfile.of(context.model)
-    }
+    fun profile(context: QuerySchemaContext): QueryModelProfile? =
+        context.ref.dataset?.let { get(it)?.profile } ?: QueryModelProfile.of(context.model)
 
     /**
      * The schema source of the datasets' fields: a dataset's declaration is the base of its model, as the Manifest is
@@ -275,11 +264,7 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
         override val priority: Int = QuerySchemaSourcePriority.MANIFEST
 
         override suspend fun load(context: QuerySchemaContext): List<QuerySchemaDeclaration> =
-            if (context.model == QueryModel.DATASET) {
-                listOfNotNull(get(context.aggregateType)?.declaration)
-            } else {
-                emptyList()
-            }
+            listOfNotNull(context.ref.dataset?.let { get(it)?.declaration })
     }
 
     companion object {

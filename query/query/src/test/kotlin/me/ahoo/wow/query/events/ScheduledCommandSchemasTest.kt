@@ -35,8 +35,8 @@ import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.mask.written
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.policy.QueryEntryPolicy
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
@@ -191,7 +191,7 @@ class ScheduledCommandSchemasTest {
         val gateway = EventQueryGateways.create(
             type,
             binding.backend,
-            QueryModelCompiler.of().compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage),
+            QueryModelCompiler.of().compile(QuerySchemaContext(QueryModelRef.Events(type)), binding.storage),
             entryPolicy = QueryEntryPolicy(inProcessTimeout = null),
             masks = masks,
         )

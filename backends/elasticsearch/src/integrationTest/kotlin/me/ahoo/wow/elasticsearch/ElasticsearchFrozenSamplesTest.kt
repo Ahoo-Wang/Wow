@@ -78,8 +78,8 @@ import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
@@ -652,7 +652,7 @@ class ElasticsearchFrozenSamplesTest {
         type: me.ahoo.wow.api.aggregate.AggregateType,
         declaration: QuerySchemaDeclaration,
     ): QueryModelSchema {
-        val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
         return DefaultQueryModelSchemaProvider(
             context,
             listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, declaration)))),
@@ -662,7 +662,7 @@ class ElasticsearchFrozenSamplesTest {
 
     private suspend fun eventSchema(queries: ElasticsearchEventQueries): QueryModelSchema =
         QueryModelCompiler.of(events = EventsQuerySchemas(ORDER_MANIFEST))
-            .compile(QuerySchemaContext(ORDER_TYPE, QueryModel.EVENTS), queries.binding(ORDER_TYPE).storage)
+            .compile(QuerySchemaContext(QueryModelRef.Events(ORDER_TYPE)), queries.binding(ORDER_TYPE).storage)
             .schema()
 
     private suspend fun mapAndSettle(

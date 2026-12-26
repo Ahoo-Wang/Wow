@@ -42,6 +42,7 @@ import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.backend.QueryBackendStorages
@@ -57,8 +58,8 @@ import me.ahoo.wow.query.policy.AccessQueryPolicy
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryFieldDeclarationBuilder
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
@@ -82,7 +83,7 @@ class InMemoryDatasetSourcesTest {
 
     private val orderType = AggregateType("shop", "order")
     private val customerType = AggregateType("crm", "customer")
-    private val datasetType = AggregateType("shop", "order_customer")
+    private val datasetType = DatasetName.of("shop", "order_customer")
     private val region: AccessAttribute.Single<OrderState, String> = AccessAttribute.single(
         "region",
         String::class.java
@@ -211,7 +212,7 @@ class InMemoryDatasetSourcesTest {
         return DefaultDatasetQueryGateway(
             dataset = dataset,
             backend = checkNotNull(storage.binding(dataset)).backend,
-            schemaProvider = catalog.provider(dataset.name, QueryModel.DATASET),
+            schemaProvider = catalog.provider(QueryModelRef.Dataset(dataset.name)),
             policies = listOf(policy),
         )
     }
@@ -471,7 +472,7 @@ class InMemoryDatasetSourcesTest {
             storages = QueryBackendStorages(datasetBindings = storage, datasets = datasets),
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
-        ).schema(dataset.name, QueryModel.DATASET)
+        ).schema(QueryModelRef.Dataset(dataset.name))
         schema.storage.datasetSources.assert().isEqualTo(SupportMode.NATIVE)
         checkNotNull(schema.field(QueryField("customer_name"))).capabilities.assert()
             .doesNotContain(QueryCapability.CURSOR_SORT).contains(QueryCapability.PRESENCE)
