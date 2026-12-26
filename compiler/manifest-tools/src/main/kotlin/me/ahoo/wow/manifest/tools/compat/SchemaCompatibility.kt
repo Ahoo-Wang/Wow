@@ -294,15 +294,15 @@ internal class SchemaCompatibility(
             if (legacyType == null) compareNumbers(path, effectiveOld, new)
             compareEnums(path, effectiveOld, new, nullRefused)
             compareProperties(path, effectiveOld, new, queryPath)
-            comparePrefixItems(path, effectiveOld, new)
+            comparePrefixItems(path, effectiveOld, new, queryPath)
             if (ITEMS in effectiveOld || ITEMS in new) {
-                compare("$path[]", effectiveOld[ITEMS] ?: true, new[ITEMS] ?: true, null)
+                compare("$path[]", effectiveOld[ITEMS] ?: true, new[ITEMS] ?: true, queryPath)
             }
             additionalPairOf(effectiveOld, new, baselineDefs, currentDefs, baselineSource, currentSource, path)
                 ?.let { (o, n) -> compare("$path{}", o, n, null) }
             compareKeys(path, effectiveOld, new)
             compareUniqueItems(path, effectiveOld, new)
-            ALTERNATIVES.forEach { compareAlternatives(path, effectiveOld, new, it) }
+            ALTERNATIVES.forEach { compareAlternatives(path, effectiveOld, new, it, queryPath, nullRefused) }
             compareMembers(path, effectiveOld, new, queryPath)
             compareKeywords(path, effectiveOld, new, nullRefused)
         }
@@ -508,7 +508,12 @@ internal class SchemaCompatibility(
          * Tuple positions (`prefixItems`), compared position by position through `$ref`s as `items` is; beyond the
          * shorter prefix, a side's `items` schema (defaulting to `true`) governs the position.
          */
-        private fun comparePrefixItems(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
+        private fun comparePrefixItems(
+            path: String,
+            old: Map<String, Any?>,
+            new: Map<String, Any?>,
+            queryPath: String?,
+        ) {
             if (PREFIX_ITEMS !in old && PREFIX_ITEMS !in new) return
             val oldPrefix = requireList(old, PREFIX_ITEMS, baselineSource, path) ?: emptyList<Any?>()
             val newPrefix = requireList(new, PREFIX_ITEMS, currentSource, path) ?: emptyList<Any?>()
@@ -517,7 +522,7 @@ internal class SchemaCompatibility(
             for (index in 0 until maxOf(oldPrefix.size, newPrefix.size)) {
                 val oldPosition = if (index < oldPrefix.size) oldPrefix[index] else oldTail
                 val newPosition = if (index < newPrefix.size) newPrefix[index] else newTail
-                compare("$path[$index]", oldPosition, newPosition, null)
+                compare("$path[$index]", oldPosition, newPosition, queryPath)
             }
         }
 

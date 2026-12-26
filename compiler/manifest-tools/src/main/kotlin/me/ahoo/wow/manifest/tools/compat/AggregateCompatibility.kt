@@ -198,11 +198,12 @@ internal fun snapshotsKeepName(stateRevision: Int): String =
 
 /**
  * What a state's value narrowed from `null` leaves behind when the state revision stays: nullability is no part of the
- * state fingerprint, so a load past the cache does not have the snapshot written again (#10798).
+ * state fingerprint except for primitives (`Int?` to `Int`, etc.), so a load past the cache rewrites a snapshot only
+ * where the state's shape changes too (#10798).
  */
 internal fun snapshotsKeepNull(stateRevision: Int): String =
-    "stored snapshots that hold null keep it until their aggregates commit again, and a query by its value misses " +
-        "them; ${rewrite(stateRevision)}"
+    "stored snapshots that hold null keep it until their aggregates commit again, or, where the state's shape changes " +
+        "too, are loaded past the cache, and a query by its value misses them; ${rewrite(stateRevision)}"
 
 /** Whether this path is [ancestor] or within it: a field, an item or a value of it. */
 internal fun String.isUnder(ancestor: String): Boolean =
@@ -229,8 +230,12 @@ private fun Changes.readerBreaks(
     // A write-only mark removed gives the readers a property the service's own records always held: theirs alone.
     list += outputs.filter { it.kind == ChangeKind.ADDITIVE && it.description == WRITE_ONLY_REMOVED }
     val breaks = outputs
-        // A change under one that already breaks the service's own records is reported there.
-        .filter { change -> change.kind == ChangeKind.BREAKING && ownBreaks.none { change.path.isUnder(it) } }
+        // A change under one that already breaks the service's own records is reported there; an OUTPUT-only
+        // `alternative added` on a subtype whose own renamed/changed field already breaks is reported on that field.
+        .filter { change ->
+            change.kind == ChangeKind.BREAKING && ownBreaks.none { change.path.isUnder(it) } &&
+                !(change.description == ALTERNATIVE_ADDED && ownBreaks.any { it.isUnder(change.path) })
+        }
     list.removeAll { change ->
         change.kind == ChangeKind.ADDITIVE && breaks.any {
             it.path == change.path &&

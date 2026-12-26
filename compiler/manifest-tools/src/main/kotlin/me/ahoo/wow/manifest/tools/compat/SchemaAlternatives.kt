@@ -107,16 +107,22 @@ private fun loneNonNullAlternative(
     return keyword to resolve(nonNull.single(), defs, source = source, path = path)
 }
 
+/** The description of a union alternative added in [compareAlternatives] / [compareProduced]. */
+internal const val ALTERNATIVE_ADDED = "alternative added"
+
 /**
  * `anyOf` / `oneOf`: each baseline alternative needs a current one that accepts it without a breaking change;
  * a current alternative that none of the baseline's matches is added. A schema without the keyword is a single
  * alternative accepting anything.
  */
+@Suppress("LongParameterList") // Path, both sides, union keyword, logical query path, and null-narrowing flag.
 internal fun Comparison.compareAlternatives(
     path: String,
     old: Map<String, Any?>,
     new: Map<String, Any?>,
     keyword: String,
+    queryPath: String?,
+    nullRefused: Boolean,
 ) {
     if (keyword !in old && keyword !in new) return
     val oldAlternatives = requireList(old, keyword, schemas.baselineSource, path) ?: listOf(true)
@@ -126,7 +132,7 @@ internal fun Comparison.compareAlternatives(
     // matched and its rollout breaks are reported at its index.
     val attempt = { at: String, old: Any?, new: Any? ->
         schemas.Comparison(direction, commandBody, comparing.toMutableSet(), rewriteRevision, event, scheduled)
-            .also { it.compare(at, old, new, null) }
+            .also { it.compare(at, old, new, queryPath) }
     }
     if (direction == SchemaDirection.OUTPUT) {
         compareProduced("$path.$keyword", keyword == ONE_OF, oldAlternatives, newAlternatives) { at, old, new ->
@@ -145,18 +151,7 @@ internal fun Comparison.compareAlternatives(
         val own = attempts.getOrNull(now[index])
         val match = matching(attempts, own)
         if (match == null) {
-            // A stored value a current alternative still reads, a name it lost aside, reads (#8431).
-            val read = direction == SchemaDirection.STORED &&
-                attempts.any { tried -> tried.changes.none { it.kind == ChangeKind.UNREADABLE } }
-            val at = "$path.$keyword[$index]"
-            val isNull = types(
-                resolve(oldAlternatives[index], schemas.baselineDefs, source = schemas.baselineSource, path = at),
-            ) == setOf(NULL)
-            val description = keepingNull("alternative no longer accepted", isNull)
-            if (read) breaking(at, description) else refused(at, description)
-            // What is warned of, as the fields it gained that the stored snapshots stay without, is named all the same (#10332).
-            changes += own?.changes.orEmpty().filter { it.isWarned && it !in changes }
-            rollouts += own?.rollouts.orEmpty().filter { it.isWarned && it !in rollouts }
+            unmatchedAlternative("$path.$keyword[$index]", oldAlternatives[index], attempts, own, nullRefused)
         } else {
             // Unchanged only when every old alternative it matched is.
             matched.merge(attempts.indexOf(match), match.unchanged, Boolean::and)
@@ -164,10 +159,28 @@ internal fun Comparison.compareAlternatives(
             rollouts += match.rollouts
         }
     }
-    (newAlternatives.indices - matched.keys).forEach { additive("$path.$keyword[$it]", "alternative added") }
+    (newAlternatives.indices - matched.keys).forEach { additive("$path.$keyword[$it]", ALTERNATIVE_ADDED) }
     if (keyword == ONE_OF) {
         compareExclusive(path, newAlternatives, newAlternatives.indices.filter { matched[it] != true })
     }
+}
+
+private fun Comparison.unmatchedAlternative(
+    at: String,
+    alternative: Any?,
+    attempts: List<Comparison>,
+    own: Comparison?,
+    nullRefused: Boolean,
+) {
+    // A stored value a current alternative still reads, a name it lost aside, reads (#8431).
+    val read = direction == SchemaDirection.STORED &&
+        attempts.any { tried -> tried.changes.none { it.kind == ChangeKind.UNREADABLE } }
+    val isNull = nullRefused && admitsNull(at, alternative, schemas.baselineDefs, schemas.baselineSource)
+    val description = keepingNull("alternative no longer accepted", isNull)
+    if (read) breaking(at, description) else refused(at, description)
+    // What is warned of, as the fields it gained or narrowed that stored snapshots stay behind on, is named too (#10332).
+    changes += own?.changes.orEmpty().filter { it.isWarned && it !in changes }
+    rollouts += own?.rollouts.orEmpty().filter { it.isWarned && it !in rollouts }
 }
 
 /**
@@ -228,7 +241,7 @@ private fun Comparison.compareProduced(
         }
         val match = candidates.firstOrNull { (_, found) -> found.isEmpty() } ?: candidates.firstOrNull()
         if (match == null) {
-            breaking(at, "alternative added")
+            breaking(at, ALTERNATIVE_ADDED)
             return@forEachIndexed
         }
         val (matchedOld, matchedChanges) = match

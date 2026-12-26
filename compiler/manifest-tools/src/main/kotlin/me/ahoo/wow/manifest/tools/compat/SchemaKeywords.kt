@@ -39,7 +39,7 @@ internal fun Comparison.compareKeywords(
     path: String,
     old: Map<String, Any?>,
     new: Map<String, Any?>,
-    nullRefused: Boolean = false,
+    nullRefused: Boolean,
 ) {
     (old.keys + new.keys).filter { it !in HANDLED && it !in IGNORED }.sorted().forEach { keyword ->
         val oldValue = old[keyword]
