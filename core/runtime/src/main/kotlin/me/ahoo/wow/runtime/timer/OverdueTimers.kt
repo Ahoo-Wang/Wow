@@ -20,18 +20,26 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * How long the oldest slot this runner should have sent by [now] has waited, from when the slot was due
- * ([Timer.slotDueAt]): zero when none waits, null when the runner owns no partition. It counts the timers due in the
- * wheel, those being sent, and those whose claim the store failed, which stay due until the store lists them again.
+ * ([Timer.slotDueAt]): zero when none waits and reads succeed, null when the runner owns no partition or when nothing
+ * is known due while reads are failing or a partition has not completed its first read. It counts every timer the node
+ * could read whose slot is due: in the wheel, being sent, waiting for retry backoff (including backoffs beyond the
+ * lookahead), or missed on claim/settle until sent, parked, cancelled, or expired.
  *
- * A timer that waits for its retry's backoff is not due yet, and is left out. So is one past [TimerOptions.expiresAfter],
- * which the application asked not to send: it is cancelled, or moved on to its next slot, not sent late.
+ * Only a timer past [TimerOptions.expiresAfter], which the application asked not to send, is excluded: it is
+ * cancelled, or moved on to its next slot, not sent late.
  */
 internal fun TimerRunner.overdue(now: Long = clock.millis()): Duration? {
     if (partitions.isEmpty()) {
         return null
     }
     val oldest = due(now).sortedBy { it.slotDueAt }.firstOrNull { it.slotDueAt <= now && !expired(it, now) }
-    return oldest?.let { TimerRuleReading.overdueMillis(now, it.slotDueAt).milliseconds } ?: Duration.ZERO
+    if (oldest != null) {
+        return TimerRuleReading.overdueMillis(now, oldest.slotDueAt).milliseconds
+    }
+    if (reads.failing != null || !allLoaded()) {
+        return null
+    }
+    return Duration.ZERO
 }
 
 /**

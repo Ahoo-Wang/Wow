@@ -14,7 +14,6 @@
 package me.ahoo.wow.runtime.access
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -34,7 +33,6 @@ import me.ahoo.wow.runtime.ledger.replaying
 import me.ahoo.wow.runtime.snapshot.LogProgress
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.subscription.RetryOutcome
-import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
@@ -47,7 +45,6 @@ import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
 import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import java.util.concurrent.ConcurrentHashMap
@@ -167,27 +164,9 @@ class AccessWalking(
     /** Runs [maintain] in [scope], at once and again immediately while a walk remains on this node, else after interval. */
     fun start(scope: CoroutineScope) {
         loop = scope.launchLoop("access walks of $context") {
-            val walking = reportRound("advance the access walks") { maintained() }
+            val walking = reportRound("advance the access walks") { maintain() }
             if (walking != true) {
                 delay(options.interval)
-            }
-        }
-    }
-
-    /** [maintain], a failure but an outage told at once and each time: only an operator mends a refusing store. */
-    private suspend fun maintained(): Boolean = try {
-        maintain()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
-        tellRefusal(failure)
-        throw failure
-    }
-
-    private fun tellRefusal(failure: Exception) {
-        if (failure !is StorageUnavailableException && failure !is StorageTimeoutException) {
-            logger.error(failure.redacted()) {
-                "The access walks of $context failed; they run again: ${failure.message}"
             }
         }
     }

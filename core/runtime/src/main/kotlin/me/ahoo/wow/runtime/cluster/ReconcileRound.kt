@@ -18,6 +18,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import me.ahoo.wow.runtime.health.RoundFailures
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
@@ -28,17 +29,18 @@ import java.util.concurrent.ConcurrentLinkedQueue
  */
 internal class ReconcileRound(private val runs: PartitionRuns, private val gates: Map<Int, PartitionGate>) {
     /** Moves the partitions held towards [goal]; those it acquires read once [reads] completes, when given. */
-    suspend fun move(goal: Set<Int>, reads: Job?) = supervisorScope {
+    suspend fun move(goal: Set<Int>, reads: Job?, throwStartFailures: Boolean = true) = supervisorScope {
         val acquired = ConcurrentLinkedQueue<Int>()
+        val failures = if (throwStartFailures) RoundFailures() else null
         val lost = gates.filterValues { it.lost }
-        val dropping = async { runs.dropLost(lost, goal, reads) { acquired += it } }
+        val dropping = async { runs.dropLost(lost, goal, reads, failures) { acquired += it } }
         val moving = async {
             runs.handOff(gates.keys.filter { it !in goal && it !in lost })
             val missing = goal.filter { !gates.containsKey(it) && it !in lost }
             coroutineScope {
                 missing.forEach { partition ->
                     launch {
-                        if (runs.acquire(partition, reads)) {
+                        if (runs.acquire(partition, reads, failures)) {
                             acquired += partition
                         }
                     }
@@ -47,6 +49,7 @@ internal class ReconcileRound(private val runs: PartitionRuns, private val gates
         }
         try {
             listOf(dropping, moving).awaitEach()
+            failures?.throwAll()
         } finally {
             runs.logAcquired(acquired)
         }

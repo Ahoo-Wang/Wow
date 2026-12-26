@@ -59,7 +59,8 @@ class OverdueTimersTest : TimerRunnerFixtures() {
             runner.overdue().assert().isNull()
 
             runner.startPartition(0)
-            runner.overdue().assert().isEqualTo(Duration.ZERO)
+            // Before the first due-timer read completes, do not report a confident 0.
+            runner.overdue().assert().isNull()
             advanceRounds(2)
             clock.advance(30.seconds)
             runner.overdue().assert().isEqualTo(30.seconds)
@@ -109,20 +110,88 @@ class OverdueTimersTest : TimerRunnerFixtures() {
     }
 
     @Test
-    fun `a timer that waits for its retry should not be overdue, and be so since its slot was due once it is tried again`():
+    fun `a due timer whose sends keep failing should grow overdue across retry backoffs, even past the lookahead`():
         Unit = runTimerTest {
         answers["pay"] = IllegalStateException("The target refuses it.")
         store.put(timer("pay"))
-        val runner = runner(timers = timers)
+        val runner = runner(timers = timers, loop = loop(maxAttempts = 5))
+        runner.startPartition(0)
+        // Attempt 1 fails immediately: backoff is 1s (within 1s lookahead).
+        awaitUntil { status("pay").attempts == 1 }
+        clock.advance(500.milliseconds)
+        advanceRounds(2)
+        runner.overdue().assert().isEqualTo(500.milliseconds)
+
+        // Attempt 2 fails after 1s: backoff is 2s (exceeds the 1s lookahead, so store.due omits it until near dueAt).
+        clock.advance(600.milliseconds)
+        awaitUntil { status("pay").attempts == 2 }
+        advanceRounds(3)
+        runner.overdue().assert().isEqualTo(1100.milliseconds)
+
+        // Halfway through the 2s backoff (> lookahead), the gauge still grows from slotDueAt without dipping to 0.
+        clock.advance(900.milliseconds)
+        advanceRounds(3)
+        runner.overdue().assert().isEqualTo(2.seconds)
+
+        // Once the target recovers and the retry fires, overdue drops back to zero.
+        answers.remove("pay")
+        clock.advance(2.seconds)
+        awaitUntil { status("pay").status == TimerStatus.FIRED }
+        awaitUntil { runner.overdue() == Duration.ZERO }
+    }
+
+    @Test
+    fun `a retrying timer cancelled while its backoff is past the lookahead should stop counting as overdue`():
+        Unit = runTimerTest {
+        answers["pay"] = IllegalStateException("The target refuses it.")
+        store.put(timer("pay"))
+        val runner = runner(timers = timers, loop = loop(maxAttempts = 5))
         runner.startPartition(0)
         awaitUntil { status("pay").attempts == 1 }
+        clock.advance(1.seconds)
+        awaitUntil { status("pay").attempts == 2 }
+        // In 2s backoff (> 1s lookahead): still overdue.
+        advanceRounds(2)
+        runner.overdue().assert().isEqualTo(1.seconds)
+
+        // Cancelled while outside the lookahead: immediately drops back to zero.
+        store.cancel(order("o-1"), "pay", version = 2)
+        runner.cancelled(order("o-1"), "pay")
+        runner.overdue().assert().isEqualTo(Duration.ZERO)
+    }
+
+    @Test
+    fun `while due-timer reads keep failing with nothing known due, overdue should omit 0 until reads recover`():
+        Unit = runTimerTest {
+        timers.readsDown = true
+        gates["pay"] = CompletableDeferred()
+        store.put(timer("pay"))
+        val runner = runner(timers = timers)
+        runner.startPartition(0)
+        advanceRounds(3)
+        runner.overdue().assert().isNull()
+
+        // Once reads succeed, the overdue timer that piled up while reads failed is reported immediately.
+        clock.advance(25.seconds)
+        timers.readsDown = false
+        awaitUntil { fired.size == 1 }
+        runner.overdue().assert().isEqualTo(25.seconds)
+
+        // If reads fail again while that timer is still in flight, overdue keeps growing; once it finishes firing and
+        // nothing else is known due while reads fail, overdue omits 0 again.
+        timers.readsDown = true
+        clock.advance(5.seconds)
+        advanceRounds(2)
+        runner.overdue().assert().isEqualTo(30.seconds)
+
+        gates.getValue("pay").complete(Unit)
+        awaitUntil { status("pay").status == TimerStatus.FIRED }
+        advanceRounds(2)
+        runner.overdue().assert().isNull()
+
+        timers.readsDown = false
         advanceRounds(2)
         runner.overdue().assert().isEqualTo(Duration.ZERO)
-
-        timers.writesDown = true
-        clock.advance(10.seconds)
-        advanceRounds(2)
-        runner.overdue().assert().isEqualTo(10.seconds)
     }
 
     @Test

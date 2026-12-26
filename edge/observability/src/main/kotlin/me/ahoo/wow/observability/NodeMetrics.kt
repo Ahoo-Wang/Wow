@@ -57,8 +57,9 @@ import kotlin.time.DurationUnit
  * - [WowMetrics.EXECUTOR_IN_FLIGHT], [WowMetrics.EXECUTOR_LANES] and [WowMetrics.APPEND_QUEUE_DEPTH], per context: the
  *   commands in its executor, the aggregates with commands in flight, and the appends queued on its partitions,
  *   which show a store slowing down before the node refuses commands as busy.
- * - [WowMetrics.TIMER_OVERDUE], per context: how long the oldest timer due on this node has waited to be sent
- *   (`ServiceNode.overdueTimers`), 0 while none is overdue, and no series while the node runs the timers of no partition.
+ * - [WowMetrics.TIMER_OVERDUE], per context: how long the oldest due timer this node could read has waited to be sent
+ *   (`ServiceNode.overdueTimers`, including timers waiting for retry backoff), 0 while none is overdue and reads
+ *   succeed, and no series while the node runs the timers of no partition or reads fail with nothing known due.
  * - [WowMetrics.ACCESS_WALK_PENDING] and [WowMetrics.ACCESS_WALK_WALKED], per context and aggregate type: 1 until the
  *   access walk of the type of this node's access schema has completed, and the aggregates it has stamped, as this
  *   node last read its log ([me.ahoo.wow.runtime.access.AccessWalking.ownWalk]); while the log records another

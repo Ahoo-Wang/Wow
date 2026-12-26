@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.sync.Semaphore
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.timer.Timer
 import java.util.TreeSet
 import java.util.concurrent.ConcurrentHashMap
@@ -27,8 +28,8 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
- * One partition's timers of a [TimerRunner]: those loaded and not sent yet ([wheel]), and those being sent or written
- * ([sending]).
+ * One partition's timers of a [TimerRunner]: those loaded and not sent yet ([wheel]), those being sent or written
+ * ([sending]), and those settled back to retry beyond the lookahead.
  */
 internal class TimerPart(val partition: Int, loop: TimerLoop, private val timeSource: TimeSource) {
     val job = SupervisorJob(loop.scope.coroutineContext[Job])
@@ -36,8 +37,16 @@ internal class TimerPart(val partition: Int, loop: TimerLoop, private val timeSo
     val wheel = TreeSet(DUE_ORDER)
     val sending: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    /** Whether the store has returned at least one due-timer read for this partition. */
+    @Volatile
+    var loaded: Boolean = false
+        private set
+
     /** The due timers out of the [wheel] whose sending is not settled, by id, as loaded ([due]). */
     private val taken = ConcurrentHashMap<String, Timer>()
+
+    /** Due timers settled back to PENDING for retry beyond the loop's lookahead, by id, until reloaded or ended. */
+    private val retrying = ConcurrentHashMap<String, Timer>()
 
     /** How many times in a row each timer's target refused it as busy, by timer id. */
     val busy = ConcurrentHashMap<String, Int>()
@@ -52,12 +61,41 @@ internal class TimerPart(val partition: Int, loop: TimerLoop, private val timeSo
     /** When the partition may send its next timer, by its rate. */
     private var next: TimeMark = timeSource.markNow()
 
-    /** Puts [due], the timers of this partition the store just listed, in the [wheel], but those being sent. */
-    fun load(due: List<Timer>): Unit = synchronized(this) {
+    /**
+     * Puts [due], the timers of this partition the store just listed up to [until], in the [wheel], but those being
+     * sent. Drops delayed-retry entries now back in the store's list, or due within [until] when the read was not
+     * [truncated] by the batch limit (cancelled, fired, or parked since).
+     */
+    fun load(due: List<Timer>, until: Long, truncated: Boolean): Unit = synchronized(this) {
+        loaded = true
         wheel.clear()
         // What the store lists is due from the wheel again: only what is being sent is out of it.
         taken.keys.retainAll(sending)
+        val listed = due.mapTo(HashSet(due.size)) { it.id }
+        retrying.entries.removeIf { (id, timer) ->
+            id in listed || (!truncated && timer.dueAt <= until && id !in sending)
+        }
         due.filterNot { it.id in sending }.forEach(wheel::add)
+    }
+
+    /**
+     * Puts [timer] into the [wheel] when its [Timer.dueAt] is within [until], or remembers it as retrying when it is
+     * a delayed retry (`dueAt > slotDueAt`) past [until]. Returns true when [wheel] changed and the loop should wake.
+     */
+    fun offer(timer: Timer, until: Long): Boolean = synchronized(this) {
+        if (timer.id in sending) return false
+        wheel.removeIf { it.id == timer.id }
+        if (timer.dueAt <= until) {
+            retrying.remove(timer.id)
+            wheel.add(timer)
+            return true
+        }
+        if (timer.dueAt > timer.slotDueAt) {
+            retrying[timer.id] = timer
+        } else {
+            retrying.remove(timer.id)
+        }
+        false
     }
 
     /**
@@ -85,16 +123,33 @@ internal class TimerPart(val partition: Int, loop: TimerLoop, private val timeSo
     fun done(id: String) {
         sending.remove(id)
         taken.remove(id)
+        retrying.remove(id)
     }
 
-    /** The timer [id] is not sent, for the store failed its claim: still due, until the store lists it again ([load]). */
+    /** Forgets any delayed-retry entry for [id] (e.g. when claimed locally by an operator's `fireNow`). */
+    fun clearRetrying(id: String) {
+        retrying.remove(id)
+    }
+
+    /** Drops delayed-retry entries for [owner]'s cancelled timer (or all of [owner]'s timers when [key] is null). */
+    fun cancelled(owner: AggregateRef, key: String?) {
+        retrying.values.removeIf { it.owner == owner && (key == null || it.key == key) }
+    }
+
+    /** The timer [id] is not sent, for the store failed its claim or settle: still due until the next [load]. */
     fun missed(id: String) {
         sending.remove(id)
     }
 
-    /** The timers due by [now] whose sending is not settled: in the [wheel], being sent, or [missed]. */
-    fun due(now: Long): List<Timer> =
-        synchronized(this) { wheel.takeWhile { it.dueAt <= now } } + taken.values.filter { it.dueAt <= now }
+    /**
+     * The timers whose slot was due by [now] and whose sending is not settled: in the [wheel] (including those
+     * waiting for retry backoff), being sent, [missed], or retrying past the lookahead.
+     */
+    fun due(now: Long): List<Timer> = synchronized(this) {
+        wheel.filter { it.slotDueAt <= now } +
+            taken.values.filter { it.slotDueAt <= now } +
+            retrying.values.filter { it.slotDueAt <= now }
+    }
 
     private companion object {
         val DUE_ORDER: Comparator<Timer> = compareBy<Timer>({ it.dueAt }, { it.id })

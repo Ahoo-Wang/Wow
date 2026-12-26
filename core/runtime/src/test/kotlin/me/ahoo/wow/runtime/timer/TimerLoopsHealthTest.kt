@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.timer
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import me.ahoo.test.asserts.assert
@@ -25,8 +26,11 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
+import me.ahoo.wow.spi.timer.TimerStore
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
@@ -127,6 +131,34 @@ class TimerLoopsHealthTest : TimerRunnerFixtures() {
             advanceRounds(3)
             fatals.failingLoops.assert().isEmpty()
         }
+
+    @Test
+    fun `stopping the last partition should clear failing reads even when flush throws a store cancellation (#10056)`():
+        Unit = runTimerTest {
+        val fatals = fatals()
+        val timers = FlakyTimers(store)
+        var cancelSettle = false
+        val cancelling = object : TimerStore by timers {
+            override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
+                if (cancelSettle) throw CancellationException("store write timed out")
+                return timers.settle(changes)
+            }
+        }
+        val runner = runner(timers = cancelling, loop = loop(fatals = fatals))
+        runner.startPartition(0)
+        timers.readsDown = true
+        awaitUntil { fatals.failing() == listOf(READS) }
+
+        // Queue a pending flush change and make settle throw a store CancellationException while stopping partition 0.
+        val sample = timer("pay")
+        val part = checkNotNull(runner.partOf(0))
+        runner.settle(part, sample, sample.copyWith(status = TimerStatus.FIRED))
+        cancelSettle = true
+        assertThrows<CancellationException> { runner.stopPartition(0) }
+
+        fatals.failing().assert().isEmpty()
+        fatals.failingLoops.assert().isEmpty()
+    }
 
     /** [ledger], whose writes fail while [down]. */
     private class FlakyLedger(private val ledger: FailureLedger) : FailureLedger by ledger {

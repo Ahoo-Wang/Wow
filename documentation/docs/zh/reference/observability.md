@@ -58,7 +58,7 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 | `wow.subscription.backpressure.refusals` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `error.type` | 因背压被拒绝的处理尝试，按 problem 错误码 |
 | `wow.subscription.undecodable.messages` | Counter | `messaging.destination.name`, `wow.outcome` | 某个 topic 中当前版本无法解码的消息，被停放（`wow.outcome=parked`）或跳过（`wow.outcome=skipped`） |
 | `wow.timer.delay` | Timer | `wow.context` | 定时器在到期时间之后多晚触发 |
-| `wow.timer.overdue` | Gauge | `wow.context` | 该节点上最早到期的定时器已等待发送多少秒，没有逾期的则为 0；节点没有负责任何分区的定时器时没有这个序列 |
+| `wow.timer.overdue` | Gauge | `wow.context` | 该节点能读到的最早到期定时器已等待发送多少秒（含退避重试中的定时器），读正常且没有逾期的则为 0；节点没有负责任何分区的定时器，或读取失败且无已知逾期定时器时没有这个序列（读取失败由 `loops` 的 `reads of <context>` 报出） |
 | `wow.subscription.offset.gaps` | Counter | `messaging.destination.name` | 读取 topic 时要从分区已不再保留的 offset 开始的次数：消息因保留期而丢失 |
 | `wow.subscription.trimmed.starts` | Counter | `messaging.destination.name` | 第一次从头或从某个时刻读 topic 时，最初的记录已被删除、因而从最早保留的一条读起的分区数：不是偏移量缺口，但被删除的内容（例如命令）不会再被处理 |
 

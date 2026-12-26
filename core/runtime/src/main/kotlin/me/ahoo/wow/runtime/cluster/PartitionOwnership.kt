@@ -387,7 +387,7 @@ class PartitionOwnership internal constructor(
         // Watched from the first reconcile on (RT-12): one stuck in a start fences the group as any other does.
         run.membership.every(options.heartbeatInterval, "check the reconcile") { fence.check(running?.upkeep) }
         try {
-            reconcile(reads ?: own)
+            reconcile(reads ?: own, throwStartFailures = false)
         } finally {
             release?.cancel()
             own?.complete()
@@ -584,7 +584,7 @@ class PartitionOwnership internal constructor(
     suspend fun reconcile(): Unit = reconcile(null)
 
     /** [reconcile], the partitions it acquires reading once [reads] completes when given. */
-    private suspend fun reconcile(reads: Job?): Unit = reconcileLock.withLock {
+    private suspend fun reconcile(reads: Job?, throwStartFailures: Boolean = true): Unit = reconcileLock.withLock {
         if (running == null || isSteppedOut) {
             return@withLock
         }
@@ -597,7 +597,7 @@ class PartitionOwnership internal constructor(
             peerRoutes.membersSeen(members)
             val goal = Hrw.partitionsOf(node, members + node, partitions)
             target = goal
-            round.move(goal, reads)
+            round.move(goal, reads, throwStartFailures)
         } finally {
             reconciling = null
             fence.reconcileEnded()

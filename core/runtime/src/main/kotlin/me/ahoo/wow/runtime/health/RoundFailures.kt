@@ -31,16 +31,21 @@ internal class RoundFailures {
         @Suppress("TooGenericExceptionCaught") // Thrown once the other parts are done ([throwAll]).
         failure: Exception,
     ) {
-        failed[part] = failure
+        record(part, failure)
         null
     }
 
+    /** Records that [part] failed with [failure] while the rest of the round went on. */
+    fun record(part: String, failure: Exception) {
+        synchronized(failed) { failed[part] = failure }
+    }
+
     /** What the round failed with, naming every part that did; null when none did. */
-    fun failure(): RoundFailure? {
-        val failures = failed.values.toList()
-        val first = failures.firstOrNull() ?: return null
-        return RoundFailure("${failed.keys.joinToString()} failed", first).also { round ->
-            failures.drop(1).forEach(round::addSuppressed)
+    fun failure(): RoundFailure? = synchronized(failed) {
+        val entries = failed.entries.toList()
+        val first = entries.firstOrNull()?.value ?: return null
+        RoundFailure("${entries.joinToString { it.key }} failed", first).also { round ->
+            entries.drop(1).forEach { round.addSuppressed(it.value) }
         }
     }
 

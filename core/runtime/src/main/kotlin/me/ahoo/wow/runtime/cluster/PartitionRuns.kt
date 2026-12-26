@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import me.ahoo.wow.runtime.health.RoundFailures
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -85,58 +86,60 @@ internal class PartitionRuns(
      *
      * @return `true` if this call acquired the lease and opened the partition's gate; `false` otherwise.
      */
-    suspend fun acquire(partition: Int, reads: Job?): Boolean = leaseCalls.bounded {
+    suspend fun acquire(partition: Int, reads: Job?, failures: RoundFailures? = null): Boolean = leaseCalls.bounded {
         try {
-            start(partition, reads)
+            start(partition, reads, failures)
         } finally {
             progressed()
         }
     }
 
-    private suspend fun start(partition: Int, reads: Job?): Boolean = withContext(NonCancellable) {
-        val asked = timeSource.markNow()
-        acquireLease(partition) ?: return@withContext false
-        // Tracked from now on, so the renewals keep the lease while the partition starts; it takes no command yet.
-        val gate = PartitionGate(asked, unrenewedLimit)
-        gate.current = !gate.overdue
-        // Put before the fence is asked: a fence that falls after the put sees the gate when it walks the gates, and
-        // one that fell before is seen here. Either way the gate is lost, never renewed, and expires for the others.
-        handedOff.remove(partition)
-        gates[partition] = gate
-        closeIfFenced(gate)
-        try {
-            // Another node may have committed to the partition's aggregates since this one last cached them.
-            partitionChanged(partition)
-            runtimes.forEach { it.startPartition(partition, reads) }
-            intake?.startPartition(partition, reads)
-            // The timers and the jobs send commands as the partition's owner: never under a gate already lost.
+    private suspend fun start(partition: Int, reads: Job?, failures: RoundFailures?): Boolean =
+        withContext(NonCancellable) {
+            val asked = timeSource.markNow()
+            acquireLease(partition) ?: return@withContext false
+            // Tracked from now on, so the renewals keep the lease while the partition starts; it takes no command yet.
+            val gate = PartitionGate(asked, unrenewedLimit)
+            gate.current = !gate.overdue
+            // Put before the fence is asked: a fence that falls after the put sees the gate when it walks the gates, and
+            // one that fell before is seen here. Either way the gate is lost, never renewed, and expires for the others.
+            handedOff.remove(partition)
+            gates[partition] = gate
             closeIfFenced(gate)
-            if (!gate.lost) {
-                timers.forEach { it.startPartition(partition) }
+            try {
+                // Another node may have committed to the partition's aggregates since this one last cached them.
+                partitionChanged(partition)
+                runtimes.forEach { it.startPartition(partition, reads) }
+                intake?.startPartition(partition, reads)
+                // The timers and the jobs send commands as the partition's owner: never under a gate already lost.
+                closeIfFenced(gate)
+                if (!gate.lost) {
+                    timers.forEach { it.startPartition(partition) }
+                }
+            } catch (cancelled: CancellationException) {
+                // A start cancelled from within takes the same way out, then goes on up: no gate is left behind.
+                failedStart(partition, gate, cancelled, log = true)
+                throw cancelled
+            } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+                failedStart(partition, gate, failure, log = failures == null)
+                failures?.record("partition $partition", failure)
+                return@withContext false
             }
-        } catch (cancelled: CancellationException) {
-            // A start cancelled from within takes the same way out, then goes on up: no gate is left behind.
-            failedStart(partition, gate, cancelled)
-            throw cancelled
-        } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
-            failedStart(partition, gate, failure)
-            return@withContext false
+            gate.started()
+            // A fence may have fallen while the partition started, its walk closing a gate this start then opened: asked
+            // again once the gate is open, and closed at once.
+            closeIfFenced(gate)
+            if (gate.lost) {
+                // Lost while it started, to a fence or a renewal: its timers and jobs, should they have started, stop now;
+                // the next reconcile stops the rest, as any partition whose lease was lost.
+                stopTimers(partition)
+                logger.warn { "$node lost the lease of partition $partition of ${group.display} while starting it." }
+                false
+            } else {
+                logger.debug { "$node acquired partition $partition of ${group.display}." }
+                true
+            }
         }
-        gate.started()
-        // A fence may have fallen while the partition started, its walk closing a gate this start then opened: asked
-        // again once the gate is open, and closed at once.
-        closeIfFenced(gate)
-        if (gate.lost) {
-            // Lost while it started, to a fence or a renewal: its timers and jobs, should they have started, stop now;
-            // the next reconcile stops the rest, as any partition whose lease was lost.
-            stopTimers(partition)
-            logger.warn { "$node lost the lease of partition $partition of ${group.display} while starting it." }
-            false
-        } else {
-            logger.debug { "$node acquired partition $partition of ${group.display}." }
-            true
-        }
-    }
 
     /** Logs a single INFO summary line for all partitions acquired during a reconcile wave. */
     internal fun logAcquired(partitions: Collection<Int>) {
@@ -163,11 +166,14 @@ internal class PartitionRuns(
     }
 
     /**
-     * A start of [partition] that [failure] ended: logged, its timers, intake and subscriptions stopped as a hand-off
-     * stops them, whichever had started, its lease released and its gate removed.
+     * A start of [partition] that [failure] ended: logged when [log] (when no round report logs it), its timers,
+     * intake and subscriptions stopped as a hand-off stops them, whichever had started, its lease released and its gate
+     * removed.
      */
-    private suspend fun failedStart(partition: Int, gate: PartitionGate, failure: Exception) {
-        logger.warn(failure) { "$node failed to start partition $partition of ${group.display}; releasing it." }
+    private suspend fun failedStart(partition: Int, gate: PartitionGate, failure: Exception, log: Boolean) {
+        if (log) {
+            logger.warn(failure) { "$node failed to start partition $partition of ${group.display}; releasing it." }
+        }
         stopTimers(partition)
         stopIntake(partition)
         stopSubscriptions(partition)
@@ -217,12 +223,13 @@ internal class PartitionRuns(
         lost: Map<Int, PartitionGate>,
         retaken: Set<Int>,
         reads: Job?,
+        failures: RoundFailures? = null,
         onAcquired: (Int) -> Unit = {},
     ) = supervisorScope {
         lost.map { (partition, gate) ->
             async {
                 drop(partition, gate)
-                if (partition in retaken && acquire(partition, reads)) {
+                if (partition in retaken && acquire(partition, reads, failures)) {
                     onAcquired(partition)
                 }
             }

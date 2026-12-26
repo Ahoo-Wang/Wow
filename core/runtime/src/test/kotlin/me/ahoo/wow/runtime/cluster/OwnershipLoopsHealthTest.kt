@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.runtime.cluster
 
+import ch.qos.logback.classic.Level
+import io.mockk.coEvery
+import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -20,16 +23,20 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.clockOf
 import me.ahoo.wow.runtime.health.HealthOptions
+import me.ahoo.wow.runtime.health.LoopReport
 import me.ahoo.wow.runtime.health.LoopsHealth
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import kotlin.time.Duration
@@ -99,7 +106,11 @@ class OwnershipLoopsHealthTest {
             leases.leave(service, node, membership)
     }
 
-    private fun TestScope.ownership(leases: LeaseStore, fatals: NodeFatals): PartitionOwnership {
+    private fun TestScope.ownership(
+        leases: LeaseStore,
+        fatals: NodeFatals,
+        subscriptions: SubscriptionRuntime? = null,
+    ): PartitionOwnership {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val address = { "$NODE.internal:7070" }
         val membership = ServiceMembership(
@@ -116,6 +127,7 @@ class OwnershipLoopsHealthTest {
             address,
             PARTITIONS,
             leases,
+            subscriptions = subscriptions,
             context = dispatcher + fatals.contextOf(Component.OWNERSHIP, LEASES.display),
             timeSource = testScheduler.timeSource,
             membership = membership,
@@ -153,6 +165,40 @@ class OwnershipLoopsHealthTest {
             }
             fatals.failingLoops.assert().isEmpty()
         }
+
+    @Test
+    fun `a reconcile whose partition start keeps failing while acquire succeeds should name reconcile once`() = runTest {
+        val fatals = NodeFatals(NODE, nanos = { testScheduler.currentTime * NANOS_PER_MILLI })
+        val memory = InMemoryLeaseStore(clockOf { testScheduler.currentTime })
+        // Another node held partition 0 as it crashed: this node acquires 1..3 cleanly at start, then retries 0.
+        memory.acquire(LEASES, 0, "crashed", 3.seconds).assert().isNotNull()
+        var failZero = true
+        val subscriptions = mockk<SubscriptionRuntime>(relaxed = true)
+        coEvery { subscriptions.startPartition(0, any()) } coAnswers {
+            if (failZero) throw StorageUnavailableException("The checkpoint store is down.")
+        }
+        val ownership = ownership(memory, fatals, subscriptions)
+        LoggedEvents.of<LoopReport>().use { logged ->
+            ownership.start()
+            try {
+                // Partitions 1..3 started cleanly while partition 0's start keeps failing after the lease expires.
+                ownership.owned.assert().containsExactlyInAnyOrder(1, 2, 3)
+                delay(30.seconds)
+                fatals.failing().assert().containsExactly(Call.ACQUIRE.loop)
+                ownership.owned.assert().containsExactlyInAnyOrder(1, 2, 3)
+                logged.events.count {
+                    it.level == Level.WARN && Call.ACQUIRE.loop in it.formattedMessage
+                }.assert().isEqualTo(1)
+
+                failZero = false
+                delay(10.seconds)
+                fatals.failingLoops.assert().isEmpty()
+                ownership.owned.assert().hasSize(PARTITIONS)
+            } finally {
+                ownership.abort()
+            }
+        }
+    }
 
     private companion object {
         const val SERVICE = "loops-service"

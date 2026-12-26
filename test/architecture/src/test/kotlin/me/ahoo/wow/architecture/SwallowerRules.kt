@@ -25,8 +25,10 @@ import java.io.File
  * - [silentLoops]: each `launchLoop`, `launchWorker` and `every` runs its round through `reportRound`, in its own
  *   lambda (an `every`, in its file's definition of it), or is one of [SILENT_LOOPS], with what tells its failures
  *   instead.
- * - [swallowers]: a function that takes a lambda and catches an `Exception` or a `Throwable` without a `throw` decides
- *   for every caller that the failure goes no further, so each one is listed in [SWALLOWERS], with where it goes.
+ * - [swallowers]: a higher-order helper that takes a lambda and catches an `Exception` or a `Throwable` without a
+ *   `throw` (or calls `runCatching`), as well as any function calling `isolatedFailure`, decides for its callers that
+ *   a failure goes no further, so each one is listed in [SWALLOWERS] with where the failure goes. (Ordinary non-lambda
+ *   functions that handle a single call directly are outside this rule.)
  *
  * A listed entry that matches nothing any more is stale, and fails too.
  */
@@ -88,10 +90,14 @@ object SwallowerRules {
     /** The functions that take a lambda and do not throw what it failed with, by path and name: where it goes. */
     val SWALLOWERS: Map<Pair<String, String>, String> = mapOf(
         ("$RUNTIME/access/WalkFailures.kt" to "attempt") to "kept, and thrown once the other types are done",
+        ("$RUNTIME/binding/DerivedCommands.kt" to "executeDetailed") to
+            "records remote send failures in the caller's DetailedExecuted report",
         ("$RUNTIME/cluster/LeaseRenewals.kt" to "inTime") to
             "a watch beside the renewal: the round takes the overdue leases as lost itself, after the answer",
         ("$RUNTIME/cluster/PartitionRuns.kt" to "runLogged") to
             "logged with what follows it: a step the caller goes past, no round of a loop",
+        ("$RUNTIME/cluster/ServiceMembership.kt" to "join") to
+            "attaches rollback cleanup failure as suppressed on the primary exception before rethrowing",
         ("$RUNTIME/health/LoopReport.kt" to "attempt") to "reported, for the node's `loops` health to name",
         ("$RUNTIME/health/NodeFatals.kt" to "quietly") to QUIETLY.getValue("$RUNTIME/health/NodeFatals.kt" to "quietly"),
         ("$RUNTIME/health/NodeHealth.kt" to "probe") to "recorded as a failed probe, the `stores` health",
@@ -109,6 +115,8 @@ object SwallowerRules {
             "judged again before the topic is first read, and refused then",
         ("$RUNTIME/subscription/CheckpointFlush.kt" to "flushQuietly") to LATER,
         ("$RUNTIME/subscription/FormerMembers.kt" to "adoptQuietly") to LATER,
+        ("$RUNTIME/subscription/ParkedNotifier.kt" to "notifyIsolated") to
+            "best-effort webhook notifier: fatal errors and caller cancellations are rethrown, failures are logged",
         ("$RUNTIME/subscription/SubscriptionOptions.kt" to "retryForever") to
             "tried again until it succeeds, each failure handed to the caller",
     )
@@ -132,16 +140,26 @@ object SwallowerRules {
                 .map { source.site(it.range.first, launchedName(source, it)) }
         }.unlisted(SILENT_LOOPS, listedToo)
 
-    /** The functions that take a lambda and swallow a failure, outside [SWALLOWERS] (or every one, [listedToo]). */
+    /** Higher-order helpers swallowing a lambda's failure, and `isolatedFailure` sites, outside [SWALLOWERS]. */
     fun swallowers(repositoryRoot: File, listedToo: Boolean = false): List<Site> =
         sources(repositoryRoot).flatMap { source ->
             val code = source.code
             val functions = FUNCTION.findAll(code).toList()
-            CATCH.findAll(code).filter { swallows(code, it.range.last) }.mapNotNull { caught ->
+            val catches = CATCH.findAll(code).filter { swallows(code, it.range.last) }.mapNotNull { caught ->
                 functions.lastOrNull { it.range.first < caught.range.first }
                     ?.takeIf { takesLambda(code, it.range.last) }
                     ?.let { source.site(caught.range.first, it.groupValues[1]) }
             }
+            val runCatchings = RUN_CATCHING.findAll(code).mapNotNull { call ->
+                functions.lastOrNull { it.range.first < call.range.first }
+                    ?.takeIf { takesLambda(code, it.range.last) }
+                    ?.let { source.site(call.range.first, it.groupValues[1]) }
+            }
+            val isolated = ISOLATED_FAILURE.findAll(code).mapNotNull { call ->
+                functions.lastOrNull { it.range.first < call.range.first }
+                    ?.let { source.site(call.range.first, it.groupValues[1]) }
+            }
+            (catches + runCatchings + isolated).sortedBy { it.line }
         }.unlisted(SWALLOWERS, listedToo)
 
     /** The entries of [listed] that match none of [found]. */
@@ -159,6 +177,8 @@ object SwallowerRules {
     private val EVERY = Regex("""\bfun\s+CoroutineScope\.every\s*\(""")
     private val REPORT = Regex("""\breportRound\s*\(""")
     private val CATCH = Regex("""\bcatch\s*\(""")
+    private val RUN_CATCHING = Regex("""\brunCatching\s*\{""")
+    private val ISOLATED_FAILURE = Regex("""\bisolatedFailure\s*\{""")
     private val BROAD = Regex("""\w+\s*:\s*(?:(?:kotlin|java\.lang)\.)?(?:Exception|Throwable)\s*,?\s*$""")
     private val THROW = Regex("""\bthrow\b""")
 

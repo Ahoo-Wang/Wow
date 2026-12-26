@@ -63,11 +63,20 @@ val ServiceNode.stalled: List<StalledPartition>
     } + topicSubscriptions.values.mapNotNull { it.runtime }.flatMap { it.stalled() }
 
 /**
- * How long the oldest timer due on this node has waited to be sent, by context: zero when none is overdue, and no entry
- * for a context whose timers it runs in no partition.
+ * How long the oldest timer due on this node has waited to be sent, by context: zero when none is overdue and reads
+ * succeed, and no entry for a context whose timers it runs in no partition or whose timer reads are failing with
+ * nothing known overdue.
  */
 @InternalWowApi
 val ServiceNode.overdueTimers: Map<String, Duration>
     get() = contexts.mapNotNull { (name, context) ->
-        context.logGroups.mapNotNull { it.timers?.runner?.overdue() }.maxOrNull()?.let { name to it }
+        val active = context.logGroups.mapNotNull { it.timers?.runner }.filter { it.partitions.isNotEmpty() }
+        if (active.isEmpty()) return@mapNotNull null
+        val readings = active.map { it.overdue() }
+        val known = readings.filterNotNull().maxOrNull()
+        when {
+            known != null && known.isPositive() -> name to known
+            readings.any { it == null } -> null
+            else -> known?.let { name to it }
+        }
     }.toMap()

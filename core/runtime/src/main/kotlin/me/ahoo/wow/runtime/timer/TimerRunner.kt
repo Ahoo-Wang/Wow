@@ -167,9 +167,12 @@ class TimerRunner(
      * its target, the new owner sends it again and the target finds it committed. What was sent is written first.
      */
     override suspend fun stopPartition(partition: Int) {
-        parts.remove(partition)?.job?.cancelAndJoin()
-        flush()
-        forgetFailuresIfIdle()
+        try {
+            parts.remove(partition)?.job?.cancelAndJoin()
+            flush()
+        } finally {
+            forgetFailuresIfIdle()
+        }
     }
 
     /** Clears the reports once this runner owns no partition: what fails of its timers is their next owner's to tell. */
@@ -214,6 +217,7 @@ class TimerRunner(
             return false
         }
         part.wheel.removeIf { it.id == timerId }
+        part.clearRetrying(timerId)
         true
     }
 
@@ -252,11 +256,15 @@ class TimerRunner(
      */
     suspend fun skip(target: AggregateRef, parkingId: String? = null): Int? = operatorActions.skip(target, parkingId)
 
-    /** Takes [due], the timers the loop just read, into the wheel of each partition, but those being sent. */
-    internal fun load(due: List<Timer>) {
+    /** Takes [due], the timers the loop just read up to [until], into the wheel of each partition, but those being sent. */
+    internal fun load(due: List<Timer>, until: Long = loop.clock.millis() + options.lookahead.inWholeMilliseconds) {
         val byPartition = due.groupBy { it.partition }
-        parts.values.forEach { part -> part.load(byPartition[part.partition].orEmpty()) }
+        val truncated = due.size >= options.batch
+        parts.values.forEach { part -> part.load(byPartition[part.partition].orEmpty(), until, truncated) }
     }
+
+    /** Whether every partition this runner owns has completed at least one due-timer read. */
+    internal fun allLoaded(): Boolean = parts.values.all { it.loaded }
 
     /** The timers due by [now] in the partitions this runner sends, whose sending is not settled ([overdue]). */
     internal fun due(now: Long): List<Timer> = parts.values.flatMap { it.due(now) }
@@ -303,35 +311,46 @@ class TimerRunner(
     internal suspend fun flush() {
         val batch = generateSequence { settling.poll() }.toList()
         if (batch.isEmpty()) return
-        try {
+        var failed = false
+        val settled = try {
             writes.attempt("write the outcomes of ${batch.size} timers") { store.settle(batch.map { it.change }) }
+                .also { failed = it == null }
         } finally {
-            batch.forEach { it.part.done(it.change.loaded.id) }
+            batch.forEach { item ->
+                val id = item.change.loaded.id
+                if (failed && item.change.next.status == TimerStatus.PENDING) {
+                    item.part.missed(id)
+                } else {
+                    item.part.done(id)
+                }
+            }
         }
-        // A recurring timer's next slot goes straight back into the wheel; its claim fails if the write did not land.
-        batch.forEach { offer(it.change.next) }
+        // A recurring timer's next slot goes straight back into the wheel, and a retry past the lookahead stays in view.
+        if (settled != null) {
+            batch.forEachIndexed { index, item ->
+                if (settled[index]) offer(item.change.next)
+            }
+        }
     }
 
     /**
-     * Takes [timer], just written PENDING on this node, into the wheel of its partition at once, when
-     * this runner sends that partition's timers and the timer is due within the loop's lookahead: the `timers`
-     * subscription's writes, and a recurring timer's next slot. Its send claims it from the row as written, so a timer
-     * the store does not hold so is not sent.
+     * Takes [timer], just written PENDING on this node, into the wheel of its partition when due within the loop's
+     * lookahead, or keeps it in retrying view when it is a delayed retry past the lookahead.
      */
     internal fun offer(timer: Timer) {
         if (timer.status != TimerStatus.PENDING) return
         val part = parts[timer.partition] ?: return
-        if (timer.dueAt > loop.clock.millis() + options.lookahead.inWholeMilliseconds) return
-        synchronized(part) {
-            if (timer.id in part.sending) return
-            part.wheel.removeIf { it.id == timer.id }
-            part.wheel.add(timer)
+        val until = loop.clock.millis() + options.lookahead.inWholeMilliseconds
+        if (part.offer(timer, until)) {
+            loop.wakeUp()
         }
-        loop.wakeUp()
     }
 
-    /** Clears unknown-job tracking when [owner]'s tick timer (or all its timers when [key] is null) is cancelled. */
-    internal fun cancelled(owner: AggregateRef, key: String?) = unknownJobs.cancelled(parts.values, owner, key)
+    /** Clears unknown-job and retry tracking when [owner]'s timer (or all its timers when [key] is null) is cancelled. */
+    internal fun cancelled(owner: AggregateRef, key: String?) {
+        unknownJobs.cancelled(parts.values, owner, key)
+        parts.values.forEach { it.cancelled(owner, key) }
+    }
 
     /** The unknown jobs this runner's owned partitions met on their latest tries, sorted and distinct. */
     internal fun unknownJobNames(): Set<String> = unknownJobs.names(parts.values)

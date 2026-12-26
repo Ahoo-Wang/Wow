@@ -98,12 +98,13 @@ internal class UnknownJobTicks(private val runner: TimerRunner) {
             dueAt = now + backoff.inWholeMilliseconds,
             expireFrom = current.expireFrom ?: current.dueAt,
         )
+        var keepMissed = false
         val written = try {
             runner.writes.attempt("retry the unknown-job timer ${claimed.id}") {
                 runner.store.settle(listOf(TimerChange(claimed, next))).single()
-            }
+            }.also { keepMissed = it == null }
         } finally {
-            part.done(claimed.id)
+            if (keepMissed) part.missed(claimed.id) else part.done(claimed.id)
         }
         when (written) {
             false -> part.unknown.clear(claimed.owner)

@@ -518,8 +518,9 @@ object WowMetrics {
 
     val TIMER_OVERDUE: MetricSpec = MetricSpec.gauge(
         "wow.timer.overdue",
-        "How long the oldest timer due on this node has waited to be sent, 0 while none is overdue: a store or a " +
-            "target that fails, or timers that come due faster than they are sent.",
+        "How long the oldest due timer this node could read has waited to be sent (including retries in backoff), " +
+            "0 while none is overdue and reads succeed: a store or a target that fails, or timers that come due " +
+            "faster than they are sent. Failing reads omit the series and surface in loops health as reads of <context>.",
         tags = listOf(CONTEXT),
         unit = "seconds",
     )

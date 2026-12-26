@@ -140,10 +140,19 @@ class SwallowerRulesTest {
             fun own() {
                 try { read() } catch (failure: Exception) { last = failure }
             }
+            fun runCaught(block: () -> Unit) {
+                runCatching { block() }.getOrNull()
+            }
+            fun ownRunCaught() {
+                runCatching { read() }.getOrNull()
+            }
+            suspend fun isolated(notice: String) {
+                isolatedFailure { send(notice) }
+            }
             """,
         )
         SwallowerRules.swallowers(root).map { it.toString() }.assert()
-            .containsExactly("$path:5: swallowed", "$path:13: kept")
+            .containsExactly("$path:5: swallowed", "$path:13: kept", "$path:25: runCaught", "$path:31: isolated")
     }
 
     @Test
