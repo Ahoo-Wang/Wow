@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -24,6 +25,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.tokenInPartition
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import java.time.Clock
 
 /**
  * The entries parked under the former names of a shared ordered saga's members, which no subscription of those names
@@ -38,21 +40,23 @@ internal class FormerMemberEntries(
     private val shown: () -> CheckpointGroup,
     private val source: EntrySource,
     private val ledger: FailureLedger,
+    private val clock: Clock,
 ) {
     private val entries = ParkedAggregates(ledger)
 
     /**
      * Adopts every entry of [partitions] parked under a former member name of [subscription] into [subscription]
-     * ([ParkedAggregates.adopt]), preserving operator state (request, unrecognized wire request, recoverability, retry
-     * spec) and any claimed request's claim TTL (#8961), then resolves it under the member's name, naming the parking
-     * it took, so that one a node of the release before parked there since stays for a later run, and returns how many
-     * each member left, those with none left out. Run twice, it converges on one entry: a crash between the two writes
-     * leaves both, and the next run adopts again, which the ledger keeps from the earlier from version without losing
-     * operator state, then resolves. A failed resolve leaves the member's entry, which a later run adopts again: an
-     * aggregate retried and resolved meanwhile is parked once more, and its commits from the member's version are
-     * handled again, which their request ids deduplicate. Reads one page of the ledger per member, over all of
-     * [partitions] at once, and one more for each further page; logs only when it took any, and warns per entry if
-     * conflicting operator state on the member entry was dropped in favour of the standing shared entry.
+     * ([ParkedAggregates.adopt]) as a parking of its own ([takenOverBy]), preserving operator state (request,
+     * unrecognized wire request, recoverability, retry spec) and any claimed request's claim TTL (#8961), then resolves
+     * it under the member's name, naming the parking it took, so that one a node of the release before parked there
+     * since stays for a later run, and returns how many each member left, those with none left out. Run twice, it
+     * converges on one entry: a crash between the two writes leaves both, and the next run adopts again, which the
+     * ledger keeps from the earlier from version without losing operator state, then resolves. A failed resolve leaves
+     * the member's entry, which a later run adopts again: an aggregate retried and resolved meanwhile is parked once
+     * more, and its commits from the member's version are handled again, which their request ids deduplicate. Reads one
+     * page of the ledger per member, over all of [partitions] at once, and one more for each further page; logs only
+     * when it took any, and warns per entry if conflicting operator state on the member entry was dropped in favour of
+     * the standing shared entry.
      *
      * Where a worker of [subscription] already runs an entry's partition ([workerOf]), an entry of an aggregate it
      * retries now is left to a later scan, without waiting, so that a retry whose handler does not return holds no
@@ -122,7 +126,7 @@ internal class FormerMemberEntries(
             return false
         }
         val adoptedEntry = (if (moved) rehomed(checkNotNull(source.topic), entry, targetPartition) else entry)
-            .copyWith(subscription = subscription.id)
+            .takenOverBy(subscription.id, clock)
         entries.adopt(adoptedEntry)
         entries.resolve(entry.tokenInPartition)
         if (moved) {
@@ -169,6 +173,19 @@ internal class FormerMemberEntries(
         }
     }
 }
+
+/**
+ * This entry of a former member as [subscription] parks its aggregate by it: a parking of its own, made now and later
+ * than the member's, as one put back is ([ParkWrites.putBack]). Taken over under the member's `parkingId` or time, one
+ * adopted again after [subscription] resolved it would read as a late record of the parking resolved, and the ops
+ * context would go on showing it resolved while it stands (#11187). One never retried waits its first backoff from
+ * now.
+ */
+internal fun ParkedAggregate.takenOverBy(subscription: SubscriptionId, clock: Clock): ParkedAggregate = copyWith(
+    subscription = subscription,
+    parkingId = GlobalIdGenerator.UUID_V7.next(),
+    failedAt = maxOf(clock.millis(), failedAt + 1),
+)
 
 /** Whether [this] carries any operator state that could conflict with a standing shared entry on adoption. */
 internal fun ParkedAggregate.hasOperatorState(): Boolean =

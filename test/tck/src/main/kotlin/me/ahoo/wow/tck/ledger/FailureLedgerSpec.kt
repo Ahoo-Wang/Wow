@@ -481,6 +481,7 @@ abstract class FailureLedgerSpec {
             }.filterNotNull()
             claims.size.assert().isEqualTo(1)
             ledger.parked(subscription, ref("a")).assert().isEqualTo(claims.single())
+            countsOnce(claims.single())
 
             // Zero retry spec, null clearing, and every Recoverable mark round-trip cleanly.
             val zero = ParkedRetrySpec(0, Duration.ZERO, Duration.ZERO)
@@ -491,6 +492,31 @@ abstract class FailureLedgerSpec {
                     .recoverable.assert().isEqualTo(recoverable)
             }
         }
+
+    /**
+     * The retry [leased] is spent by one of several counts at once, not by the lease: whatever was held back behind the
+     * parking since, by none that names another lease's end, and by none while an operator's request stands.
+     */
+    private suspend fun countsOnce(leased: ParkedAggregate) {
+        val until = checkNotNull(leased.nextAttemptAt)
+        leased.retries.assert().isEqualTo(0)
+        leased.lastRetryAt.assert().isNull()
+        leased.request.assert().isEqualTo(LedgerRequest.RETRY)
+        entries.countRetry(leased.token, until, until - 1).changed.assert().isFalse()
+        entries.takeRequest(leased.tokenAsRead).changed.assert().isTrue()
+        ledger.hold(subscription, leased.ref).assert().isTrue()
+        entries.countRetry(leased.token, until + 1, until - 1).changed.assert().isFalse()
+        val counts = coroutineScope {
+            (1..CONCURRENT_PARKS).map { by ->
+                async(Dispatchers.Default) { entries.countRetry(leased.token, until, until - by).afterOrNull }
+            }.awaitAll()
+        }.filterNotNull()
+        val counted = counts.single()
+        counted.retries.assert().isEqualTo(1)
+        counted.nextAttemptAt.assert().isNull()
+        counted.revision.assert().isEqualTo(leased.revision + 3)
+        ledger.parked(subscription, leased.ref).assert().isEqualTo(counted)
+    }
 
     private suspend fun pageDue(partitions: Collection<Int>, now: Long, limit: Int): List<AggregateRef> = buildList {
         var after: DueCursor? = null

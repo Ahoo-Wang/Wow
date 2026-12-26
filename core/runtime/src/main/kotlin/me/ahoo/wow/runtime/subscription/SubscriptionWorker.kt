@@ -340,10 +340,10 @@ internal class SubscriptionWorker(
 
     /**
      * Whether everything of [parked]'s aggregate before the entry it is parked from is done with: read ([hasReadTo]),
-     * and none of it left in its lane. What a scan claims for a retry then runs ([ParkedRetries]).
+     * and none of it left in its lane. What a scan leases then runs ([ParkedRetries]); never once it stopped here.
      */
     suspend fun hasHandledTo(parked: ParkedAggregate): Boolean =
-        hasReadTo(parked) && synchronized(this) { !queued.busyLocked(parked.ref) }
+        hasReadTo(parked) && synchronized(this) { !abandoned && !queued.busyLocked(parked.ref) }
 
     /** Takes [entry] if there is room, without waiting; false when the in-flight bound is reached. */
     fun tryAccept(entry: SourcedEntry): Boolean {
@@ -559,11 +559,11 @@ internal class SubscriptionWorker(
     /**
      * Handles [ref]'s streams again from its parked version and resolves its ledger entry.
      *
-     * @return what it came to; [RetryOutcome.NOT_HERE] when the partition stopped here, or is not read up to the parked
-     * version yet ([hasReadTo]).
+     * @return what it came to; [RetryOutcome.NOT_HERE] when the partition stopped here, is not read up to the parked
+     * version yet ([hasReadTo]), or lost the lease [until] of an automatic retry before it started.
      */
-    suspend fun retry(ref: AggregateRef, acceptGaps: Boolean, parkingId: String? = null): RetryOutcome =
-        parkCoordinator.retry(ref, acceptGaps, parkingId)
+    suspend fun retry(ref: AggregateRef, acceptGaps: Boolean, parkingId: String? = null, until: Long? = null) =
+        parkCoordinator.retry(ref, acceptGaps, parkingId, until)
 
     /** Replays the aggregates parked here that are due and whose ledger entry was removed behind this worker (#8216). */
     suspend fun replayResolvedElsewhere() = parkCoordinator.replayResolvedElsewhere()

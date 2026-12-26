@@ -534,8 +534,8 @@ class SubscriptionPauseTest {
     }
 
     /**
-     * Records each entry parked, and whether the partition was paused then; counts the claimed retries, and the reads of
-     * the due entries, at least one a scan.
+     * Records each entry parked, and whether the partition was paused then; counts the retries leased, or scheduled,
+     * and the reads of the due entries, at least one a scan.
      */
     private class RecordingLedger(private val delegate: FailureLedger) : FailureLedger by delegate {
         val runtime = AtomicReference<SubscriptionRuntime>()
@@ -561,7 +561,7 @@ class SubscriptionPauseTest {
                 }
                 parks += after
             }
-            if (before != null && after != null && after.retries == before.retries + 1) {
+            if (before != null && after?.nextAttemptAt != null && after.nextAttemptAt != before.nextAttemptAt) {
                 claims.incrementAndGet()
             }
             return delegate.replace(before, after)

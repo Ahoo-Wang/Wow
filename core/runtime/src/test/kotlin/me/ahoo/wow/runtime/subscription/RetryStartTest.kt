@@ -232,8 +232,8 @@ class RetryStartTest {
         taken(runtime)
         scannedAgain()
 
-        // Were x2 to fail, it would park x anew: a retry claimed by now would be spent, and run nothing. What x3 and
-        // x4 held back behind it changed is the revision alone.
+        // Were x2 to fail, it would park x anew: a retry leased by now would lose its lease, and run nothing. What x3
+        // and x4 held back behind it changed is the revision alone.
         inner.parked(ID, cart("x"))!!.copyWith(revision = asRead.revision).assert().isEqualTo(asRead)
 
         release.complete(Unit)

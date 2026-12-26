@@ -171,7 +171,8 @@ class ParkedAmendmentFenceTest {
         val staleClaim = AtomicReference<Boolean?>()
         val ledger = holdBeforeReplace(
             stored,
-            { before, after -> after.retries == before.retries + 1 },
+            // The lease of its retry, due at once: nothing schedules it before.
+            { before, after -> before.nextAttemptAt == null && after.nextAttemptAt != null },
             claiming,
             release,
             staleClaim,
@@ -304,7 +305,9 @@ class ParkedAmendmentFenceTest {
             val ledger = object : FailureLedger by stored {
                 override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
                     stored.replace(before, after).also { ok ->
-                        val claimedRetry = ok && before != null && after != null && after.retries == before.retries + 1
+                        // The lease of its retry, due at once: nothing schedules it before.
+                        val claimedRetry =
+                            ok && before != null && before.nextAttemptAt == null && after?.nextAttemptAt != null
                         if (claimedRetry && held.compareAndSet(false, true)) {
                             claimed.complete(Unit)
                             release.await()

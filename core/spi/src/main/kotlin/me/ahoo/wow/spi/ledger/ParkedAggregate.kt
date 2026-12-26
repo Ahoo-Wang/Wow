@@ -30,8 +30,8 @@ import kotlin.time.Duration
  *
  * [parkingId] identifies this parking instance (minted as a UUIDv7 on each new failure), separating parking identity
  * from wall-clock [failedAt] so re-parkings in the same millisecond or across clock steps never collide. Re-home,
- * advance, hold, mark, retry spec, request, claim, schedule, adopt, and restate keep [parkingId]; every new failure
- * mints a new one.
+ * advance, hold, mark, retry spec, request, claim, count, schedule, adopt, and restate keep [parkingId]; every new
+ * failure mints a new one, and so does a shared subscription that takes a former member's entry over.
  *
  * [fromPosition] is where that stream lies in the subscription's source when the source cannot be read by aggregate:
  * the offset of its record in another context's topic, whose partition the ref's key always maps to. A retry re-scans
@@ -53,10 +53,10 @@ import kotlin.time.Duration
  * stored and this one does not know, left for an owner that does.
  *
  * [nextAttemptAt] (epoch milliseconds) is when the owner next looks at the entry: the next automatic retry it computed
- * by the spec, [NEVER] for one that is not retried automatically, null until it has looked. Only the owner sets it; a
- * retry claimed, and an operator's change of the entry, clear it, so the owner looks at the entry again on its next
- * scan ([FailureLedger.due]). A retry spec changed in the host's configuration applies to an entry from the retry
- * after the one it is scheduled for.
+ * by the spec, the end of the lease or claim it took on a retry or a request, [NEVER] for one that is not retried
+ * automatically, null until it has looked. Only the owner sets it; a retry counted as it starts, and an operator's
+ * change of the entry, clear it, so the owner looks at the entry again on its next scan ([FailureLedger.due]). A retry
+ * spec changed in the host's configuration applies to an entry from the retry after the one it is scheduled for.
  *
  * [revision] is the ledger's concurrency token, not an operator's fact: the number of stored changes of the entry
  * since it parked ([FailureLedger]). A new entry parked by Wow starts at 0.

@@ -327,6 +327,7 @@ abstract class FailureLedgerParkingSpec {
         val standing = parked()
         entries.schedule(first.tokenAsRead, ParkedAggregate.NEVER).changed.assert().isFalse()
         entries.claimRetry(first.tokenAsRead, FAILED_AT + 10).changed.assert().isFalse()
+        entries.countRetry(first.token, FAILED_AT + 10, FAILED_AT + 11).changed.assert().isFalse()
         entries.takeRequest(first.tokenAsRead).changed.assert().isFalse()
         entries.claimRequest(first.tokenAsRead, FAILED_AT + CLAIM).changed.assert().isFalse()
         entries.restate(first.tokenAsRead, "stale", FAILED_AT, 5, FAILED_AT + 5, SPEC, Recoverable.RECOVERABLE)

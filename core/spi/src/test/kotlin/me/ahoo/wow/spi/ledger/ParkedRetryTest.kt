@@ -98,7 +98,11 @@ class ParkedRetryTest {
 
     @Test
     fun `pure transitions advance revision and update only the intended fields`() {
-        entry.claimedRetry(5).assert().isEqualTo(entry.copyWith(retries = 1, lastRetryAt = 5, revision = 1))
+        val leased = entry.claimedRetry(5)
+        leased.assert().isEqualTo(entry.copyWith(nextAttemptAt = 5, revision = 1))
+        leased.countedRetry(5, 3).assert().isEqualTo(entry.copyWith(retries = 1, lastRetryAt = 3, revision = 2))
+        leased.countedRetry(6, 3).assert().isNull()
+        entry.countedRetry(5, 3).assert().isNull()
         entry.withRetrySpec(spec).retrySpec.assert().isEqualTo(spec)
         entry.markedRecoverable(Recoverable.RECOVERABLE).recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
         val scheduled = entry.scheduled(ParkedAggregate.NEVER)

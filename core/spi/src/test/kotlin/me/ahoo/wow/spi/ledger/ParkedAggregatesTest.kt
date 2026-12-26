@@ -160,7 +160,7 @@ class ParkedAggregatesTest {
 
         val held = ScriptedLedger(stored = entry)
         val populated = ParkedAggregates(held)
-        populated.claimRetry(entry.token.atRevision(3), at = 200).assert().isEqualTo(Parking.Refused(entry))
+        populated.claimRetry(entry.token.atRevision(3), until = 200).assert().isEqualTo(Parking.Refused(entry))
         populated.markRecoverable(entry.copyWith(parkingId = "other").token, Recoverable.RECOVERABLE)
             .assert().isEqualTo(Parking.Refused(entry))
         held.replaces.assert().isZero()
@@ -186,6 +186,60 @@ class ParkedAggregatesTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun `a claimed retry is leased alone, and counted once as it starts (#10767)`(): Unit = runBlocking {
+        val ledger = ScriptedLedger(stored = entry)
+        val entries = ParkedAggregates(ledger)
+        val leased = entries.claimRetry(entry.tokenAsRead, until = 200).afterOrNull!!
+        leased.assert().isEqualTo(entry.copyWith(nextAttemptAt = 200, revision = 1))
+        leased.retries.assert().isZero()
+        leased.lastRetryAt.assert().isNull()
+
+        val counted = entry.copyWith(retries = 1, lastRetryAt = 150, revision = 2)
+        entries.countRetry(entry.token, until = 200, at = 150).assert().isEqualTo(Parking.Changed(leased, counted))
+        // The count took the lease off: it starts one run, and no other owner's.
+        entries.countRetry(entry.token, until = 200, at = 160).assert().isEqualTo(Parking.Refused(counted))
+        ledger.stored.assert().isEqualTo(counted)
+    }
+
+    @Test
+    fun `a retry is not counted once another owner leased it or an operator changed the entry (#10767)`(): Unit =
+        runBlocking {
+            val leased = entry.claimedRetry(200)
+            listOf(
+                leased.claimedRetry(300),
+                leased.markedRecoverable(Recoverable.RECOVERABLE),
+                leased.withRetrySpec(ParkedRetrySpec.of(maxRetries = 2)),
+                leased.requested(LedgerRequest.SKIP),
+                // An operator's request another owner claimed until the same time is no lease of this retry.
+                leased.requested(LedgerRequest.RETRY).claimedRequest(200),
+                leased.copyWith(parkingId = "park-2"),
+            ).forEach { changed ->
+                val ledger = ScriptedLedger(stored = changed)
+                ParkedAggregates(ledger).countRetry(entry.token, until = 200, at = 150)
+                    .assert().isEqualTo(Parking.Refused(changed))
+                ledger.stored.assert().isEqualTo(changed)
+            }
+            ParkedAggregates(ScriptedLedger()).countRetry(entry.token, until = 200, at = 150)
+                .assert().isEqualTo(Parking.Absent)
+        }
+
+    @Test
+    fun `an entry held back behind the parking since the lease does not keep the retry from being counted (#10767)`():
+        Unit = runBlocking {
+        val ledger = ScriptedLedger(stored = entry)
+        val entries = ParkedAggregates(ledger)
+        val leased = entries.claimRetry(entry.tokenAsRead, until = 200).afterOrNull!!
+        entries.hold(subscription, ref).assert().isTrue()
+        // What stood before the count is told: the retry sees from its revision that an entry came in between.
+        entries.countRetry(leased.token, until = 200, at = 150).assert().isEqualTo(
+            Parking.Changed(
+                leased.copyWith(revision = 2),
+                entry.copyWith(retries = 1, lastRetryAt = 150, revision = 3),
+            ),
+        )
     }
 
     @Test

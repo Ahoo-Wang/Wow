@@ -151,10 +151,11 @@ abstract class FailureLedgerContextsSpec {
             { entries.request(it, LedgerRequest.SKIP).changed },
             { entries.takeRequest(it.atRevision(3)).changed },
             { entries.claimRetry(it.atRevision(4), FAILED_AT + 10).changed },
-            { entries.schedule(it.atRevision(5), FAILED_AT + 20).changed },
+            { entries.countRetry(it, FAILED_AT + 10, FAILED_AT + 5).changed },
+            { entries.schedule(it.atRevision(6), FAILED_AT + 20).changed },
             {
                 entries.restate(
-                    it.atRevision(6),
+                    it.atRevision(7),
                     "restated",
                     FAILED_AT + 30,
                     3,

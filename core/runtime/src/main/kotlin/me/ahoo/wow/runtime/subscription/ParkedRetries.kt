@@ -46,32 +46,38 @@ import java.util.concurrent.ConcurrentHashMap
  *   run that a stop cancels, a node that dies, or a partition that stops before it acts leaves it to the next owner,
  *   which runs it once the claim has lapsed; a retry of an entry that can only be skipped is refused, its request taken
  *   off ([ParkedAggregates.takeRequest]);
- * - otherwise, once its next retry is due ([ParkedAggregate.nextRetryAt]), the retry is claimed in the ledger
- *   ([ParkedAggregates.claimRetry]) and the aggregate retried. A retry that fails again leaves the entry parked from
- *   where it failed; when that was the last retry the spec allows, the entry is exhausted, and the notifier hears it;
+ * - otherwise, once its next retry is due ([ParkedAggregate.nextRetryAt]), the retry is leased in the ledger for the
+ *   entry's claim TTL ([ParkedAggregates.claimRetry]) and the aggregate retried; it is counted as its handler starts
+ *   ([ParkedAggregates.countRetry]). A retry that fails again leaves the entry parked from where it failed; when that
+ *   was the last retry the spec allows, the entry is exhausted, and the notifier hears it;
  * - an entry whose retry is not due yet, or that is not retried automatically, is scheduled
  *   ([ParkedAggregates.schedule]): its next retry, or [ParkedAggregate.NEVER], so the next scans pass it over until
- *   then, or until it is claimed or an operator changes it.
+ *   then, or until an operator changes it. Its worker is told first that it is parked; one whose worker is not here to
+ *   be told stays unscheduled, for the next scan to tell.
  *
  * **Bounds.** A worker runs at most its in-flight bound (`maxInFlight`) of parked entries at once, a retry, a
  * requested retry or a skip each holding one of its retry permits ([SubscriptionWorker.retryPermits]) from before
  * anything is claimed or read until it ends. These are apart from the permits its live entries hold, so a backlog of
  * live entries never keeps a retry from starting, nor a recovery after an outage a live entry from being admitted:
  * a partition holds at most `maxInFlight` live entries and `maxInFlight` parked ones in hand. An entry due when no
- * retry permit is free is left as read, neither claimed nor its request taken, so no retry is spent and no claim
- * runs out while it waits; the next scan starts it once one is. The handler's attempts of both, live or retried, stay
- * under the one [PartitionThrottle], the bound on what runs in the handler at once.
+ * retry permit is free is left as read, neither leased nor its request taken, so no lease or claim runs out while it
+ * waits; the next scan starts it once one is. So is one of a paused partition, until the partition runs again. The
+ * handler's attempts of both, live or retried, stay under the one [PartitionThrottle], the bound on what runs in the
+ * handler at once.
  *
  * An entry whose aggregate has events before it still to be handled ([SubscriptionWorker.hasHandledTo]: an import from
  * 9.x, or a restart below it, whose backlog comes first) is left as read as well, its retry asked for or due: the first
  * scan after they are handled starts it (#10759).
  *
- * Claims, takes and schedules apply only to the entry as read ([ParkedAggregate.revision]), so when an owner
- * hands a partition off while it retries, the next owner neither claims the same retry again nor runs a request twice,
- * and a schedule never covers an operator's change or a repark made since the read: those clear the entry's schedule,
- * so the next scan reads it again. The next owner starts the next retry once its backoff and the last one's claim TTL
- * have passed. A retry the stop cancelled was claimed but did not resolve the
- * entry, which stays parked: a cancelled retry counts. One entry is run at most once at a time on a node.
+ * Leases, claims, takes and schedules apply only to the entry as read ([ParkedAggregate.revision]), and a count only
+ * to the lease it was given, which it takes off. So when an owner hands a partition off while it retries, the next
+ * owner neither runs the same retry again nor a request twice, and a schedule never covers an operator's change or a
+ * repark made since the read: those clear the entry's schedule, so the next scan reads it again. The next owner starts
+ * the next retry once its backoff and the last one's claim TTL have passed.
+ *
+ * **What counts as a retry (#10767).** One whose handler started, or that found a gap or an entry it cannot read, even
+ * when a stop cancels it then. One that failed to read its entries, or that a stop cancelled before, spends none: the
+ * entry is due again when its lease ends. One entry is run at most once at a time on a node.
  */
 internal class ParkedRetries(
     /** The group its notices name, read at each: the runtime's as it is shown ([SubscriptionRuntime.shown]). */
@@ -89,9 +95,9 @@ internal class ParkedRetries(
     /**
      * Reads [subscriptions]' entries due in [partitions] and, in [scope], runs those due here: each one whose worker
      * [workersOf] finds where the source's later entries of it are ([EntrySource.partitionsOf]), which a topic that
-     * gained partitions since may not move, asked once for the entries of a page that run; schedules the others. An
-     * entry's retry spec is its subscription's ([ParkedRetryOptions.specOf]), and its notices are of its
-     * subscription's context.
+     * gained partitions since may not move, asked once for the entries of a page that run and once for those to tell
+     * their workers of, paused ones included; schedules the others. An entry's retry spec is its subscription's
+     * ([ParkedRetryOptions.specOf]), and its notices are of its subscription's context.
      */
     suspend fun scan(
         scope: CoroutineScope,
@@ -113,16 +119,23 @@ internal class ParkedRetries(
                     val (run, rest) = page.partition { runsNow(it, now) }
                     if (run.isNotEmpty()) {
                         run.zip(workersOf(run)).forEach { (entry, worker) ->
-                            worker?.let { dispatch(scope, it, entry) }
+                            // While its partition is paused it would fail the same way, and the ledger may be down.
+                            worker?.takeIf { it.paused == null }?.let { dispatch(scope, it, entry) }
                         }
                     }
-                    val unscheduled = rest.filter { it.nextAttemptAt == null && it.subscription to it.ref !in running }
-                    if (unscheduled.isNotEmpty()) {
-                        unscheduled.zip(workersOf(unscheduled)).forEach { (entry, worker) ->
-                            worker?.parkedExternally(entry, mark)
+                    val (untold, told) = rest.partition {
+                        it.nextAttemptAt == null && it.subscription to it.ref !in running
+                    }
+                    told.forEach { schedule(it) }
+                    if (untold.isNotEmpty()) {
+                        untold.zip(workersOf(untold)).forEach { (entry, worker) ->
+                            // Scheduled, no scan before its retry gives it again: its worker is told first (#10767).
+                            worker?.let {
+                                it.parkedExternally(entry, mark)
+                                schedule(entry)
+                            }
                         }
                     }
-                    rest.forEach { schedule(it) }
                     page
                 }
                 after = page.lastOrNull()?.let(DueCursor::of)
@@ -158,7 +171,7 @@ internal class ParkedRetries(
             return
         }
         if (entry.subscription to entry.ref in running) {
-            // A retry of it runs: the ledger schedules it once that retry has claimed its own.
+            // A retry of it runs, or is about to: a schedule now would take its lease off.
             return
         }
         val at = entry.nextRetryAt(options.specOf(entry)) ?: ParkedAggregate.NEVER
@@ -239,9 +252,13 @@ internal class ParkedRetries(
      * owner's scan claimed it first.
      */
     private suspend fun claim(entry: ParkedAggregate): Boolean {
-        val until = clock.millis() + options.specOf(entry).claimTtl.inWholeMilliseconds
+        val until = leaseEnd(entry)
         return amend(entry) { entries.claimRequest(entry.token.atRevision(it), until) } != null
     }
+
+    /** When a claim on [entry] made now ends: another owner may act on it from then on. */
+    private fun leaseEnd(entry: ParkedAggregate): Long =
+        clock.millis() + options.specOf(entry).claimTtl.inWholeMilliseconds
 
     /**
      * Applies [change] decided on [entry], as read, at the revision the ledger holds it at: what the worker held
@@ -273,20 +290,24 @@ internal class ParkedRetries(
         if (!worker.hasHandledTo(entry)) {
             return
         }
-        val spec = options.specOf(entry)
-        val now = clock.millis()
-        val claimed = amend(entry) { entries.claimRetry(entry.token.atRevision(it), now) }
+        val until = leaseEnd(entry)
+        val leased = amend(entry) { entries.claimRetry(entry.token.atRevision(it), until) }
             ?: return
         logger.info {
-            "Subscription ${entry.subscription} retries ${entry.ref}: retry ${claimed.retries} of ${spec.maxRetries}."
+            "Subscription ${entry.subscription} retries ${entry.ref}: retry ${leased.retries + 1} of " +
+                "${options.specOf(entry).maxRetries}."
         }
-        // Not failed again (resolved, or its partition stopped here), or retries left: nothing to tell.
-        if (worker.retry(entry.ref, acceptGaps = false, parkingId = entry.parkingId) != RetryOutcome.PARKED ||
-            !claimed.exhausted(spec)
-        ) {
+        val outcome = worker.retry(entry.ref, acceptGaps = false, parkingId = entry.parkingId, until = until)
+        if (outcome != RetryOutcome.PARKED) {
+            // Resolved, or not run here: nothing to tell.
             return
         }
+        // Read after the run, which counted the retry only if it got as far as the handler.
         val exhausted = ledger.parked(entry.subscription, entry.ref) ?: return
+        val spec = options.specOf(exhausted)
+        if (!exhausted.exhausted(spec)) {
+            return
+        }
         logger.warn {
             "Subscription ${entry.subscription} spent the ${spec.maxRetries} retries of ${entry.ref}: it waits for " +
                 "an operator."

@@ -88,7 +88,9 @@ class PostgresFailureLedgerTest : FailureLedgerSpec() {
         val ref = AggregateType("ledger", "order").ref("tenant", "last-retry-" + System.nanoTime())
         val entry = ParkedAggregate.of(PROJECTION, ref, 0, 1, "failed", 7)
         ledger.replace(null, entry).assert().isTrue()
-        checkNotNull(ParkedAggregates(ledger).claimRetry(entry.tokenAsRead, 42).afterOrNull)
+        val entries = ParkedAggregates(ledger)
+        entries.claimRetry(entry.tokenAsRead, until = 50).changed.assert().isTrue()
+        checkNotNull(entries.countRetry(entry.token, until = 50, at = 42).afterOrNull)
             .lastRetryAt.assert().isEqualTo(42L)
         PostgresFixture.dataSource.connection.use { connection ->
             connection.prepareStatement("SELECT last_retry_at FROM ledger_last_retry_at WHERE aggregate_id = ?").use {

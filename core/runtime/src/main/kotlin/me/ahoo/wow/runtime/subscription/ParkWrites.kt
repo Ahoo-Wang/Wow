@@ -152,6 +152,16 @@ internal class ParkWrites(
     }
 
     /**
+     * Counts the automatic retry of [parked] leased [until] as started now ([ParkedAggregates.countRetry]): the entry
+     * before and after, or null when it is not this owner's to start any more, since another owner leased or counted
+     * one, an operator changed the entry, or it was resolved or parked anew. Its token names no revision, so what a
+     * worker holds back behind the parking meanwhile ([holds]) does not refuse it. Tried once: a failed write leaves
+     * the entry due when the lease ends, and one that landed though its answer was lost has spent the retry.
+     */
+    suspend fun countRetry(parked: ParkedAggregate, until: Long): Parking.Changed? =
+        entries.countRetry(parked.tokenInPartition, until, clock.millis()) as? Parking.Changed
+
+    /**
      * Parks [parked]'s aggregate again from there, for its reason: this worker holds it back by [parked], and the ledger
      * parks it no more ([holds]), resolved behind the worker (#10760). Mints a fresh `parkingId`, starts automatic
      * retries anew, and drops any request left for the resolved parking. Returns the entry stored; null when another

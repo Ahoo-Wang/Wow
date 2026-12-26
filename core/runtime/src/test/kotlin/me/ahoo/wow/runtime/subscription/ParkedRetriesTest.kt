@@ -13,7 +13,17 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import io.mockk.Runs
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
@@ -25,12 +35,16 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.runtime.timer.TestClock
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.token
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -77,7 +91,12 @@ class ParkedRetriesTest {
     /** The reads of the due entries the runtimes' scans made: each scan reads them at least once. */
     private val scans = AtomicInteger()
 
-    private fun runtime(spec: ParkedRetrySpec = this.spec, ledger: FailureLedger = this.ledger) = SubscriptionRuntime(
+    private fun runtime(
+        spec: ParkedRetrySpec = this.spec,
+        ledger: FailureLedger = this.ledger,
+        log: EventLog = this.log,
+        checkpoints: CheckpointStore = this.checkpoints,
+    ) = SubscriptionRuntime(
         testGroup("group"),
         log,
         checkpoints,
@@ -284,7 +303,7 @@ class ParkedRetriesTest {
 
         val second = runtime()
         second.start(setOf(xPartition))
-        // The retry claimed by the former owner counts: the next one is due its backoff after it started.
+        // The retry the former owner started counts: the next one is due its backoff after it started.
         clock.advance(1.seconds)
         attemptedAfterScans(2)
         parked()!!.retries.assert().isEqualTo(1)
@@ -295,6 +314,175 @@ class ParkedRetriesTest {
         second.stop()
         first.stop()
     }
+
+    /** One retry, whose lease lasts longer than its backoff, so a wait for one is told from a wait for the other. */
+    private val once = spec.copyWith(maxRetries = 1, claimTtl = 5.seconds)
+
+    /** [log], whose reads of an aggregate's entries, a retry's, [beforeRead] comes before. */
+    private inner class ReadLog(private val beforeRead: suspend () -> Unit) : EventLog by log {
+        override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
+            log.readEntries(ref, fromVersion, toVersion).onStart { beforeRead() }
+    }
+
+    /** x's retry is leased from now on and spent none: it is due again when the lease ends. */
+    private suspend fun leasedAndUnspent() {
+        val leased = parked()!!
+        leased.retries.assert().isEqualTo(0)
+        leased.lastRetryAt.assert().isNull()
+        leased.nextAttemptAt.assert().isEqualTo(clock.millis() + once.claimTtl.inWholeMilliseconds)
+    }
+
+    /** Parks x on a runtime of [once] whose first retry cannot read the log, and advances to the end of its lease. */
+    private suspend fun retryThatCannotRead(): SubscriptionRuntime {
+        val reads = AtomicInteger()
+        val runtime = runtime(
+            once,
+            log = ReadLog {
+                if (reads.incrementAndGet() == 1) throw StorageUnavailableException("The log is unavailable.")
+            },
+        )
+        parkX(runtime)
+        eventually { notices.size == 1 }
+        attemptedAfterScans(1)
+        clock.advance(1.seconds)
+        eventually { reads.get() == 1 }
+        // Neither tried again before the lease ends, nor told as exhausted.
+        attemptedAfterScans(1)
+        reads.get().assert().isEqualTo(1)
+        leasedAndUnspent()
+        notices.map { it.kind }.assert().containsExactly(ParkedNotice.Kind.PARKED)
+        clock.advance(once.claimTtl)
+        return runtime
+    }
+
+    @Test
+    fun `#10767 a retry that cannot read its entries spends none, and runs once its lease ends`(): Unit = runBlocking {
+        failures.set(1)
+        val runtime = retryThatCannotRead()
+        eventually { parked() == null }
+        runtime.stop()
+        attempts.get().assert().isEqualTo(2)
+        handled.versionsOf("x").assert().containsExactly(1, 2)
+        notices.map { it.kind }.assert().containsExactly(ParkedNotice.Kind.PARKED)
+    }
+
+    @Test
+    fun `#10767 an entry is exhausted by the retry its handler failed, not by one that read no entry`(): Unit =
+        runBlocking {
+            val runtime = retryThatCannotRead()
+            eventually { notices.size == 2 }
+            attemptedAfterScans(2)
+            runtime.stop()
+            notices.map { it.kind }.assert()
+                .containsExactly(ParkedNotice.Kind.PARKED, ParkedNotice.Kind.EXHAUSTED)
+            notices.last().entry.retries.assert().isEqualTo(1)
+            parked()!!.retries.assert().isEqualTo(1)
+        }
+
+    @Test
+    fun `#10767 a stop between a retry's lease and its handler spends no retry`(): Unit = runBlocking {
+        failures.set(1)
+        val reading = CompletableDeferred<Unit>()
+        val first = runtime(
+            once,
+            log = ReadLog {
+                reading.complete(Unit)
+                awaitCancellation()
+            },
+        )
+        parkX(first)
+        attemptedAfterScans(1)
+        clock.advance(1.seconds)
+        withTimeout(10.seconds) { reading.await() }
+        first.stop()
+        leasedAndUnspent()
+
+        // The next owner waits for the lease alone, and has the one retry the spec allows.
+        val second = runtime(once)
+        second.start(all)
+        attemptedAfterScans(1)
+        clock.advance(once.claimTtl)
+        eventually { parked() == null }
+        second.stop()
+        attempts.get().assert().isEqualTo(2)
+        notices.map { it.kind }.assert().containsExactly(ParkedNotice.Kind.PARKED)
+    }
+
+    @Test
+    fun `#10767 of two owners that leased one retry after the other, one runs the handler`(): Unit = runBlocking {
+        failures.set(1)
+        val leasing = spec.copyWith(claimTtl = 5.seconds)
+        val armed = AtomicBoolean()
+        val leased = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        // The former owner stalls right after its lease lands, past the lease's end.
+        val stalling = object : FailureLedger by ledger {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
+                ledger.replace(before, after).also {
+                    if (armed.compareAndSet(true, false)) {
+                        leased.complete(Unit)
+                        release.await()
+                    }
+                }
+        }
+        val former = runtime(leasing, ledger = stalling)
+        parkX(former)
+        // Scheduled: its next write is the lease.
+        attemptedAfterScans(1)
+        armed.set(true)
+        clock.advance(1.seconds)
+        withTimeout(10.seconds) { leased.await() }
+
+        gate.set(CompletableDeferred())
+        val next = runtime(leasing, checkpoints = InMemoryCheckpointStore())
+        next.start(all)
+        attemptedAfterScans(1)
+        clock.advance(leasing.claimTtl)
+        eventually { waiting.get() }
+        parked()!!.let {
+            it.retries.assert().isEqualTo(1)
+            it.nextAttemptAt.assert().isNull()
+        }
+
+        // The former owner goes on while the next one's handler runs: it runs nothing, and its scans, done with the
+        // entry, schedule what follows the retry the next one counted.
+        release.complete(Unit)
+        eventually { parked()?.nextAttemptAt != null }
+        attempts.get().assert().isEqualTo(2)
+        parked()!!.retries.assert().isEqualTo(1)
+        former.stop()
+
+        checkNotNull(gate.getAndSet(null)).complete(Unit)
+        eventually { parked() == null }
+        next.stop()
+        attempts.get().assert().isEqualTo(2)
+        handled.versionsOf("x").count { it == 2 }.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `#10767 an entry whose worker is not here stays unscheduled, for the next scan to tell its worker`(): Unit =
+        runBlocking {
+            val id = SubscriptionId("shop", NAME)
+            val retries =
+                ParkedRetries({ testGroup("group") }, ledger, ParkedRetryOptions(spec), clock, ParkedNotifier.NONE)
+            val entry = ParkedAggregate.of(id, cart("x"), 0, 2, "parked by another node", clock.millis())
+            ParkedAggregates(ledger).park(entry).changed.assert().isTrue()
+            val told = CopyOnWriteArrayList<ParkedAggregate>()
+            val worker = mockk<SubscriptionWorker> {
+                every { parkedExternally(capture(told), any()) } just Runs
+            }
+            val scope = CoroutineScope(SupervisorJob())
+            try {
+                retries.scan(scope, listOf(id), all) { entries -> entries.map { null } }
+                parked().assert().isEqualTo(entry)
+
+                retries.scan(scope, listOf(id), all) { entries -> entries.map { worker } }
+                told.assert().containsExactly(entry)
+                parked()!!.nextAttemptAt.assert().isEqualTo(clock.millis() + 1_000)
+            } finally {
+                scope.cancel()
+            }
+        }
 
     /**
      * A ledger whose next scan that finds entries due, once [armed], lets an operator change each of them right after

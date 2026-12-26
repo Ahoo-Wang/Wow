@@ -296,7 +296,8 @@ class LateSharedMemberTakeoverTest {
         runtime.start(setOf(0))
         passed(runtime, 6L)
 
-        clock.advance(1.hours)
+        // Its first backoff, from when it was taken over: a millisecond after the member's failure, on this clock.
+        clock.advance(1.hours + 1.milliseconds)
         eventually(BOUND) { ledger.parked(sharedId, refs[1]) == null }
 
         handled.assert().containsExactly(2L, 6L)
@@ -324,13 +325,45 @@ class LateSharedMemberTakeoverTest {
             val refs = appendOrders()
             checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 5L)))
             // The park under the shared name was written; the resolve under onC's was not.
-            park(parking(sharedId, refs[1]))
+            val standing = parking(sharedId, refs[1])
+            park(standing)
             park(parking(onCId, refs[1]))
 
             runtime().start(setOf(0))
 
             ledger.list(sharedId).map { it.ref to it.fromVersion }.assert().containsExactly(refs[1] to 1)
+            ledger.parked(sharedId, refs[1])!!.parkingId.assert().isEqualTo(standing.parkingId)
             ledger.list(onCId).assert().isEmpty()
+        }
+
+    @Test
+    fun `#11187 an entry adopted again once the shared one was resolved is another parking, made later`(): Unit =
+        runBlocking {
+            val ref = orderType.ref("t-1", "o-1")
+            // The member's node parked it by a clock ahead of this one's.
+            val member = parking(onCId, ref, failedAt = clock.millis() + 50)
+            park(member)
+            val former = FormerMemberEntries({ group }, LogSource(log), watched, clock)
+            beforeMemberResolve.set { error("The ledger is unavailable.") }
+            former.adoptQuietly(shared(), listOf(0)) { null }
+
+            // Adopted, the member's entry left where it is.
+            val first = ledger.parked(sharedId, ref)!!
+            first.parkingId.assert().isNotEqualTo(member.parkingId)
+            first.failedAt.assert().isEqualTo(member.failedAt + 1)
+            ledger.parked(onCId, ref).assert().isEqualTo(member)
+
+            // The shared subscription resolves its own before the next scan adopts the member's again.
+            ParkedAggregates(ledger).resolve(first.token).changed.assert().isTrue()
+            clock.advance(1.seconds)
+            former.adopt(shared(), listOf(0)).assert().isEqualTo(mapOf(ON_C to 1))
+
+            // The ops context, which recorded the first as resolved, takes neither its id nor an earlier time.
+            val again = ledger.parked(sharedId, ref)!!
+            listOf(member.parkingId, first.parkingId).assert().doesNotContain(again.parkingId)
+            again.failedAt.assert().isEqualTo(clock.millis()).isGreaterThan(first.failedAt)
+            again.fromVersion.assert().isEqualTo(1)
+            ledger.parked(onCId, ref).assert().isNull()
         }
 
     @Test
@@ -416,9 +449,11 @@ class LateSharedMemberTakeoverTest {
         runtime.start(setOf(0))
         held.within()
 
-        // o-2 is parked under onC's name, its retry due at once: the scan cannot run it, and tells the worker.
+        // o-2 is parked under onC's name: the scan that takes it tells the worker. Its retry, due its backoff after
+        // that, no scan can run.
         park(dueParking(onCId, refs[1]))
         eventually(BOUND) { ledger.parked(onCId, refs[1]) == null }
+        clock.advance(1.hours + 1.milliseconds)
         log.append(orderStream(refs[1], 2))
         passed(runtime, 6L)
 
@@ -457,7 +492,7 @@ class LateSharedMemberTakeoverTest {
         val refs = (1..FailureLedger.DEFAULT_PAGE + 1).map { orderType.ref("t-1", "p-$it") }
         refs.forEach { park(parking(onCId, it)) }
 
-        val adopted = FormerMemberEntries({ group }, LogSource(log), ledger).adopt(shared(), listOf(0))
+        val adopted = FormerMemberEntries({ group }, LogSource(log), ledger, clock).adopt(shared(), listOf(0))
 
         adopted.assert().isEqualTo(mapOf(ON_C to refs.size))
         refs.filter { ledger.parked(sharedId, it) == null }.assert().isEmpty()
@@ -469,7 +504,7 @@ class LateSharedMemberTakeoverTest {
         park(parking(onCId, orderType.ref("t-1", "o-1")))
         refusingMemberReads.set(true)
 
-        FormerMemberEntries({ group }, LogSource(log), watched).adopt(shared(), emptyList()).assert().isEmpty()
+        FormerMemberEntries({ group }, LogSource(log), watched, clock).adopt(shared(), emptyList()).assert().isEmpty()
         ledger.list(sharedId).assert().isEmpty()
     }
 
@@ -489,7 +524,7 @@ class LateSharedMemberTakeoverTest {
         }
 
         val thrown = runCatching {
-            FormerMemberEntries({ group }, LogSource(log), stopping).adoptQuietly(shared(), listOf(0)) { null }
+            FormerMemberEntries({ group }, LogSource(log), stopping, clock).adoptQuietly(shared(), listOf(0)) { null }
         }
 
         thrown.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
@@ -526,7 +561,7 @@ class LateSharedMemberTakeoverTest {
         val merged = CompletableDeferred<Unit>()
         beforeSharedResolve.set {
             park(parking(onCId, refs[1], fromVersion = 1, failedAt = sameTime))
-            FormerMemberEntries({ group }, LogSource(log), ledger).adopt(shared(), listOf(0))
+            FormerMemberEntries({ group }, LogSource(log), ledger, clock).adopt(shared(), listOf(0))
             merged.complete(Unit)
         }
 
@@ -617,7 +652,7 @@ class LateSharedMemberTakeoverTest {
             ),
         )
 
-        val adopted = FormerMemberEntries({ group }, LogSource(log), ledger).adopt(shared(), listOf(0))
+        val adopted = FormerMemberEntries({ group }, LogSource(log), ledger, clock).adopt(shared(), listOf(0))
 
         adopted.assert().isEqualTo(mapOf(ON_C to 1))
         ledger.parked(onCId, refs[1]).assert().isNull()
@@ -647,7 +682,7 @@ class LateSharedMemberTakeoverTest {
                     retrySpec = customSpec,
                 ),
             )
-            FormerMemberEntries({ group }, LogSource(log), ledger).adopt(shared(), listOf(0))
+            FormerMemberEntries({ group }, LogSource(log), ledger, clock).adopt(shared(), listOf(0))
             val standing = ledger.parked(sharedId, refs[1])!!
             standing.fromVersion.assert().isEqualTo(1)
             standing.request.assert().isEqualTo(LedgerRequest.RETRY)
@@ -663,7 +698,7 @@ class LateSharedMemberTakeoverTest {
                     nextAttemptAt = until,
                 ),
             )
-            FormerMemberEntries({ group }, LogSource(log), ledger).adopt(shared(), listOf(0))
+            FormerMemberEntries({ group }, LogSource(log), ledger, clock).adopt(shared(), listOf(0))
             val withUnknown = ledger.parked(sharedId, refs[2])!!
             withUnknown.request.assert().isNull()
             withUnknown.unknownRequest.assert().isEqualTo("later-op")
@@ -690,7 +725,7 @@ class LateSharedMemberTakeoverTest {
             )
             park(conflicting)
 
-            FormerMemberEntries({ group }, LogSource(log), ledger).adopt(shared(), listOf(0))
+            FormerMemberEntries({ group }, LogSource(log), ledger, clock).adopt(shared(), listOf(0))
             val standing = ledger.parked(sharedId, refs[1])!!
             standing.request.assert().isEqualTo(LedgerRequest.RETRY)
             standing.recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
