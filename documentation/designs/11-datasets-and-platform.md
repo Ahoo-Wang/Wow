@@ -71,7 +71,7 @@ flowchart LR
 
 ### 节点照信目录发布的保护，不验签名
 
-目录算好各列保护并附声明式策略，节点照用不再查源表；代码策略仅标归属，无策略时问属主服务，问不到拒查（见[10](10-data-access.md)）。发布仅给平台角色；目录与远端宿主共用 `DatasetPublicationCodec`，读不懂的保护不减着用，读不懂的发布不回退旧版，整表不可用。
+目录算好保护并附声明式策略，节点照用不再查源表；代码策略仅标归属，无策略时问属主服务（见[10](10-data-access.md)）。发布仅给平台角色；目录与远端宿主共用 `DatasetPublicationCodec`，无级或数组元素上的敏感、`redact` 配保留位按保护不可读扣留，带类型发布先编过模式再换版，解不出的指标告警略过，读不懂的发布不回退旧版。
 
 - 没取：非对称签名（配宿主者本受信，反多一对待轮换密钥）
 - 守住：`DatasetPublicationCodecTest` `CatalogDatasetPublicationsRefusalTest` `HostDatasetCatalogProtectionTest` `DatasetPublicationWatcherTest` `DatasetPublicationsServerTest`

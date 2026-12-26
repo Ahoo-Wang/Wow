@@ -543,6 +543,52 @@ class DatasetRedactMaskTest {
         error.message!!.assert().contains("redacted")
     }
 
+    @Test
+    fun `dataset file and publication codecs agree on mask rules and refuse nested sensitive blocks`() {
+        fun parseField(fieldJson: String) = QueryDataset.parse(
+            payroll,
+            """
+            {
+              "identity":"id","scope":{"tenant":"tenant_id"},"storage":{"table":"t"},"lineage":"none",
+              "fields":{
+                "id":{"types":["string"],"nullable":false},
+                "tenant_id":{"types":["string"],"nullable":false},
+                "s":$fieldJson
+              }
+            }
+            """.trimIndent(),
+        )
+        listOf(
+            """{"kind":"array","items":{"types":["string"],"sensitive":{"level":"confidential"}}}""",
+            """{"kind":"object","properties":{"a":{"types":["string"],"sensitive":{"level":"confidential"}}}}""",
+            """{"kind":"object","values":{"types":["string"],"sensitive":{"level":"confidential"}}}""",
+        ).forEach { nested -> assertThrows<IllegalArgumentException> { parseField(nested) } }
+
+        val keepJson = """{"types":["string"],"sensitive":{"level":"display","keepPrefix":1,"keepSuffix":2}}"""
+        val fileKeep = parseField(keepJson).declaration.fields.getValue(QueryField("s")).maskRule
+        val fileRedact = parseField("""{"types":["string"],"sensitive":{"level":"confidential","redact":true}}""")
+            .declaration.fields.getValue(QueryField("s")).maskRule
+        fun pubRule(sensitivity: CatalogDatasetPublications.Sensitivity) = CatalogDatasetPublications.toQueryDataset(
+            CatalogDatasetPublications.Descriptor(
+                name = "hr.payroll",
+                context = "hr",
+                dataset = "payroll",
+                scope = CatalogDatasetPublications.Scope(tenant = "tenant_id"),
+                storage = CatalogDatasetPublications.Storage("clickhouse", "t"),
+                schema = CatalogDatasetPublications.Schema(
+                    mapOf(
+                        "tenant_id" to CatalogDatasetPublications.Field(types = listOf("string")),
+                        "s" to CatalogDatasetPublications.Field(types = listOf("string"), sensitive = sensitivity),
+                    ),
+                ),
+            ),
+        ).declaration.fields.getValue(QueryField("s")).maskRule
+        pubRule(CatalogDatasetPublications.Sensitivity("display", keepPrefix = 1, keepSuffix = 2))
+            .assert().isEqualTo(fileKeep)
+        pubRule(CatalogDatasetPublications.Sensitivity("confidential", redact = true))
+            .assert().isEqualTo(fileRedact)
+    }
+
     private suspend fun rejected(code: String, block: suspend () -> Unit) {
         val error = runCatching { block() }.exceptionOrNull()
         (error as QueryError).violations.first().code.assert().isEqualTo(code)

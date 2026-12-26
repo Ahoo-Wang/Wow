@@ -15,6 +15,10 @@
 
 package me.ahoo.wow.query.dataset
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregationMetric
@@ -27,6 +31,7 @@ import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Semantic
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Storage
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 
 /**
  * Contract tests for [DatasetPublicationCodec]: percentile quantile decimal scaling, unknown time-unit withholding,
@@ -58,7 +63,11 @@ class DatasetPublicationCodecTest {
                 Metric(name = "p999", metric = "percentile", field = "amount", quantile = 0.999),
             ),
         )
-        val servable = DatasetPublicationCodec.decode(descriptor) as DatasetPublicationCodec.Decoded.Servable
+        val decoded = DatasetPublicationCodec.decode(descriptor)
+        check(decoded is DatasetPublicationCodec.Decoded.Servable) {
+            "Expected Servable, got Withheld: ${(decoded as DatasetPublicationCodec.Decoded.Withheld).reason}"
+        }
+        val servable = decoded
         servable.skippedKpis.assert().isEmpty()
         val percentiles = servable.dataset.metrics.associate {
             it.name to (it.metric as AggregationMetric.Percentile).percentile
@@ -230,7 +239,11 @@ class DatasetPublicationCodecTest {
             unavailable = " ",
             storage = Storage(backend = " ", table = "wow_datasets.t", deduplicate = " "),
         )
-        val servable = DatasetPublicationCodec.decode(descriptor) as DatasetPublicationCodec.Decoded.Servable
+        val decoded = DatasetPublicationCodec.decode(descriptor)
+        check(decoded is DatasetPublicationCodec.Decoded.Servable) {
+            "Expected Servable, got Withheld: ${(decoded as DatasetPublicationCodec.Decoded.Withheld).reason}"
+        }
+        val servable = decoded
         servable.dataset.identity.assert().isNull()
         servable.dataset.eventTime.assert().isNull()
         servable.dataset.description.assert().isNull()
@@ -265,10 +278,237 @@ class DatasetPublicationCodecTest {
                 ),
             ),
         )
-        val servable = DatasetPublicationCodec.decode(descriptor) as DatasetPublicationCodec.Decoded.Servable
+        val decoded = DatasetPublicationCodec.decode(descriptor)
+        check(decoded is DatasetPublicationCodec.Decoded.Servable) {
+            "Expected Servable, got Withheld: ${(decoded as DatasetPublicationCodec.Decoded.Withheld).reason}"
+        }
+        val servable = decoded
         servable.dataset.scope.accessSources.map { it.role to it.mode }.assert().containsExactly(
             DatasetAccessSourceRole.LEFT to DatasetJoinAccessMode.MASK_COLUMNS,
             DatasetAccessSourceRole.INNER to DatasetJoinAccessMode.RESTRICT,
         )
+    }
+
+    @Test
+    fun `uncompilable typed schema is withheld before serving while untyped and unavailable publications stay servable`() {
+        val uncompilable = listOf(
+            "masked integer without redact" to baseDescriptor(
+                fields = mapOf(
+                    "tenant_id" to Field(types = listOf("string")),
+                    "salary" to Field(
+                        types = listOf("integer"),
+                        sensitive = CatalogDatasetPublications.Sensitivity("confidential", keepSuffix = 2),
+                    ),
+                ),
+            ),
+            "array without items" to baseDescriptor(
+                fields = mapOf(
+                    "tenant_id" to Field(types = listOf("string")),
+                    "tags" to Field(kind = "array"),
+                ),
+            ),
+            "scalar without types" to baseDescriptor(
+                fields = mapOf(
+                    "tenant_id" to Field(types = listOf("string")),
+                    "label" to Field(kind = "scalar"),
+                ),
+            ),
+            "money semantic on string" to baseDescriptor(
+                fields = mapOf(
+                    "tenant_id" to Field(types = listOf("string")),
+                    "amount" to Field(types = listOf("string"), semantic = Semantic("MONEY", currency = "USD")),
+                ),
+            ),
+            "conflicting scalar and nested path" to baseDescriptor(
+                fields = mapOf(
+                    "tenant_id" to Field(types = listOf("string")),
+                    "a" to Field(types = listOf("string")),
+                    "a.b" to Field(types = listOf("string")),
+                ),
+            ),
+            "typed publication with untyped masked field" to baseDescriptor(
+                fields = mapOf(
+                    "tenant_id" to Field(types = listOf("string")),
+                    "secret" to Field(sensitive = CatalogDatasetPublications.Sensitivity("confidential")),
+                ),
+            ),
+        )
+        uncompilable.forEach { (label, descriptor) ->
+            val decoded = DatasetPublicationCodec.decode(descriptor)
+            val withheld = decoded as DatasetPublicationCodec.Decoded.Withheld
+            withheld.protection.assert().describedAs(label).isFalse()
+        }
+
+        // Fully untyped publication (no field states kind, types, or items) stays servable.
+        val untyped = baseDescriptor(
+            fields = mapOf(
+                "tenant_id" to Field(),
+                "phone" to Field(sensitive = CatalogDatasetPublications.Sensitivity("confidential")),
+            ),
+        )
+        (DatasetPublicationCodec.decode(untyped) is DatasetPublicationCodec.Decoded.Servable).assert().isTrue()
+
+        // Unavailable publication preserves its unavailable reason rather than turning into an unreadable refusal.
+        val unavailable = uncompilable.first().second.copy(unavailable = "needs revision")
+        val decodedUnavailable = DatasetPublicationCodec.decode(unavailable) as DatasetPublicationCodec.Decoded.Servable
+        decodedUnavailable.dataset.unavailable.assert().isEqualTo("needs revision")
+    }
+
+    private fun kpiCheckFields(): Map<String, Field> = mapOf(
+        "tenant_id" to Field(types = listOf("string")),
+        "status" to Field(types = listOf("string")),
+        "count_val" to Field(types = listOf("integer")),
+        "amount" to Field(types = listOf("decimal")),
+        "created_date" to Field(types = listOf("string"), semantic = Semantic("TEMPORAL_DATE")),
+        "created_epoch" to Field(types = listOf("integer"), semantic = Semantic("TEMPORAL_EPOCH")),
+        "tags" to Field(kind = "array", items = Field(types = listOf("string"))),
+        "phone" to Field(types = listOf("string"), sensitive = CatalogDatasetPublications.Sensitivity("confidential")),
+        "display_code" to Field(types = listOf("string"), sensitive = CatalogDatasetPublications.Sensitivity("display")),
+        "untyped_metric" to Field(),
+    )
+
+    private fun captureWarnings(block: () -> Unit): List<ILoggingEvent> {
+        val logger = LoggerFactory.getLogger(DatasetPublicationCodec::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        return try {
+            block()
+            synchronized(appender) { appender.list.toList() }.filter { it.level.isGreaterOrEqual(Level.WARN) }
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+    }
+
+    @Test
+    fun `unrunnable KPIs are skipped with WARN while runnable KPIs are kept in publication order`() {
+        val filterOf = CatalogDatasetPublications::MetricFilter
+        val descriptor = baseDescriptor(
+            fields = kpiCheckFields(),
+            metrics = listOf(
+                Metric(name = "missing_field", metric = "sum", field = "no_such_col"),
+                Metric(name = "sum_string", metric = "sum", field = "status"),
+                Metric(name = "min_date", metric = "min", field = "created_date"),
+                Metric(name = "protected_count", metric = "distinct_count", field = "phone"),
+                Metric(name = "str_on_int", metric = "count", filter = filterOf("count_val", "1", emptyList())),
+                Metric(name = "bad_date", metric = "count", filter = filterOf("created_date", "bad", emptyList())),
+                Metric(name = "array_filter", metric = "count", filter = filterOf("tags", "vip", emptyList())),
+                Metric(
+                    name = "both_value_and_values",
+                    metric = "count",
+                    filter = filterOf("status", "PAID", listOf("SHIPPED")),
+                ),
+                Metric(name = "sum_untyped", metric = "sum", field = "untyped_metric"),
+                Metric(name = "dc_decimal", metric = "distinct_count", field = "amount"),
+                Metric(name = "dc_date", metric = "distinct_count", field = "created_date"),
+                Metric(name = "dc_array", metric = "distinct_count", field = "tags"),
+                Metric(name = "min_epoch", metric = "min", field = "created_epoch"),
+                Metric(name = "display_filter", metric = "count", filter = filterOf("display_code", "A1", emptyList())),
+            ),
+        )
+        lateinit var decoded: DatasetPublicationCodec.Decoded
+        val warnings = captureWarnings { decoded = DatasetPublicationCodec.decode(descriptor) }
+        val servable = decoded as DatasetPublicationCodec.Decoded.Servable
+        servable.skippedKpis.assert().containsExactly(
+            "missing_field",
+            "sum_string",
+            "min_date",
+            "protected_count",
+            "str_on_int",
+            "bad_date",
+            "array_filter",
+            "both_value_and_values",
+        )
+        warnings.assert().hasSize(8)
+        servable.dataset.metrics.map { it.name }.assert().containsExactly(
+            "sum_untyped",
+            "dc_decimal",
+            "dc_date",
+            "dc_array",
+            "min_epoch",
+            "display_filter",
+        )
+    }
+
+    @Test
+    fun `redact decodes to QueryMask REDACT across string, integer, and decimal fields`() {
+        val descriptor = baseDescriptor(
+            fields = mapOf(
+                "tenant_id" to Field(types = listOf("string")),
+                "ssn" to Field(
+                    types = listOf("string"),
+                    sensitive = CatalogDatasetPublications.Sensitivity("confidential", redact = true),
+                ),
+                "salary" to Field(
+                    types = listOf("integer"),
+                    sensitive = CatalogDatasetPublications.Sensitivity("confidential", redact = true),
+                ),
+                "bonus" to Field(
+                    types = listOf("decimal"),
+                    sensitive = CatalogDatasetPublications.Sensitivity("confidential", redact = true),
+                ),
+            ),
+        )
+        val fromJson = DatasetPublicationCodec.decode(
+            WowJson.mapper.writeValueAsBytes(descriptor),
+        ) as DatasetPublicationCodec.Decoded.Servable
+        listOf("ssn", "salary", "bonus").forEach { col ->
+            val rule = (
+                fromJson.dataset.declaration.fields.getValue(me.ahoo.wow.api.query.QueryField(col)).maskRule
+                    as me.ahoo.wow.query.schema.DeclarationValue.Set
+                ).value
+            rule.mask.assert().describedAs(col).isEqualTo(me.ahoo.wow.query.schema.QueryMask.REDACT)
+        }
+    }
+
+    @Test
+    fun `MetricFilter preserves integer, decimal, and boolean operand types and withholds non-scalar operands`() {
+        val raw = """
+            {
+              "name":"shop.orders","context":"shop","dataset":"orders",
+              "scope":{"tenant":"tenant_id"},
+              "storage":{"backend":"clickhouse","table":"wow_datasets.orders"},
+              "schema":{"fields":{
+                "tenant_id":{"types":["string"]},
+                "tier":{"types":["integer"]},
+                "rate":{"types":["decimal"]},
+                "paid":{"types":["boolean"]},
+                "amount":{"types":["decimal"]}
+              }},
+              "metrics":[
+                {"name":"tier_one","metric":"count","filter":{"field":"tier","value":1}},
+                {"name":"tiers","metric":"count","filter":{"field":"tier","values":[1,2]}},
+                {"name":"exact_rate","metric":"sum","field":"amount","filter":{"field":"rate","value":1.5}},
+                {"name":"paid_only","metric":"count","filter":{"field":"paid","value":true}}
+              ]
+            }
+        """.trimIndent().toByteArray()
+        val servable = DatasetPublicationCodec.decode(raw) as DatasetPublicationCodec.Decoded.Servable
+        servable.skippedKpis.assert().isEmpty()
+        val filters = servable.dataset.metrics.associate { it.name to it.metric.filter }
+        (filters.getValue("tier_one") as me.ahoo.wow.api.query.EqualFilter).value.assert().isEqualTo(1)
+        (filters.getValue("tiers") as me.ahoo.wow.api.query.InFilter).values.assert().containsExactly(1, 2)
+        (filters.getValue("exact_rate") as me.ahoo.wow.api.query.EqualFilter).value.assert()
+            .isEqualTo(java.math.BigDecimal("1.5"))
+        (filters.getValue("paid_only") as me.ahoo.wow.api.query.EqualFilter).value.assert().isEqualTo(true)
+
+        listOf(
+            """{"field":"tier","value":{"nested":1}}""",
+            """{"field":"tier","value":[1,2]}""",
+            """{"field":"tier","values":[{"nested":1}]}""",
+            """{"field":"tier","values":[1,null]}""",
+        ).forEach { badFilter ->
+            val badRaw = """
+                {
+                  "name":"shop.orders","context":"shop","dataset":"orders",
+                  "scope":{"tenant":"tenant_id"},
+                  "storage":{"backend":"clickhouse","table":"wow_datasets.orders"},
+                  "schema":{"fields":{"tenant_id":{"types":["string"]},"tier":{"types":["integer"]}}},
+                  "metrics":[{"name":"bad","metric":"count","filter":$badFilter}]
+                }
+            """.trimIndent().toByteArray()
+            val withheld = DatasetPublicationCodec.decode(badRaw) as DatasetPublicationCodec.Decoded.Withheld
+            withheld.protection.assert().describedAs(badFilter).isFalse()
+        }
     }
 }

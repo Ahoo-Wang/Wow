@@ -262,4 +262,28 @@ class CatalogFeedPublicationsTest {
         envelopeError.message.assert().doesNotContain(envelopeMarker).contains("tools.jackson.")
         envelopeError.cause.assert().isNull()
     }
+
+    @Test
+    fun `non-string status values isolate only that publication as unread without failing the feed`() {
+        val badStatuses = listOf(
+            "num" to "123",
+            "flag" to "true",
+            "obj" to "{}",
+            "arr" to "[]",
+            "nil" to "null",
+        ).map { (dataset, statusJson) ->
+            """{"name":"shop.$dataset","context":"shop","dataset":"$dataset","status":$statusJson,"catalogVersion":"bad"}"""
+        }
+        val retiredBroken = """{"name":"shop.gone","context":"shop","dataset":"gone","status":"RETIRED","catalogVersion":"bad"}"""
+        val json = feedJson(
+            500L,
+            datasetsJson = (listOf(descriptorJson("orders", 1), retiredBroken) + badStatuses).joinToString(","),
+        )
+        val read = CatalogFeedReading.read(json.toByteArray())
+        read.feed.datasets.map { it.dataset to it.status }.assert().containsExactly(
+            "orders" to CatalogDatasetPublications.STATUS_PUBLISHED,
+            "gone" to CatalogDatasetPublications.STATUS_RETIRED,
+        )
+        read.unread.map { it.name.name }.assert().containsExactly("num", "flag", "obj", "arr", "nil")
+    }
 }

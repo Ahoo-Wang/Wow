@@ -109,6 +109,7 @@ object CatalogDatasetPublications {
         val level: String? = null,
         val keepPrefix: Int = 0,
         val keepSuffix: Int = 0,
+        val redact: Boolean = false,
     )
 
     @InternalWowApi
@@ -148,9 +149,22 @@ object CatalogDatasetPublications {
     @InternalWowApi
     data class MetricFilter(
         val field: String = "",
-        val value: String? = null,
-        val values: List<String> = emptyList(),
-    )
+        val value: Any? = null,
+        val values: List<Any> = emptyList(),
+    ) {
+        init {
+            value?.let { requireScalar(it, "value") }
+            values.forEach { requireScalar(it, "values") }
+        }
+
+        private companion object {
+            private fun requireScalar(operand: Any, slot: String) {
+                require(operand is String || operand is Number || operand is Boolean) {
+                    "MetricFilter [$slot] operand must be a string, number, or boolean, got [${operand.javaClass.simpleName}]."
+                }
+            }
+        }
+    }
 
     @InternalWowApi
     data class Metric(

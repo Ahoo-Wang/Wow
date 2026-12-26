@@ -72,7 +72,7 @@ internal object CatalogFeedReading {
             when (val read = descriptorOf(publication)) {
                 is CatalogDatasetPublications.Descriptor -> readable += read
                 // A retirement is taken whatever else it holds: the name leaves the node.
-                else -> if (publication.get("status")?.stringValue() == CatalogDatasetPublications.STATUS_RETIRED) {
+                else -> if (publication.text("status") == CatalogDatasetPublications.STATUS_RETIRED) {
                     readable += CatalogDatasetPublications.Descriptor(
                         "${name.context}.${name.name}",
                         name.context,
@@ -89,12 +89,12 @@ internal object CatalogFeedReading {
 
     /** The dataset [publication] names: its context and its dataset, each a string that is not blank. */
     private fun nameOf(publication: JsonNode): AggregateType? {
-        fun part(field: String): String? =
-            publication.get(field)?.takeIf { it.isString }?.stringValue()?.takeIf(String::isNotBlank)
-        val context = part("context") ?: return null
-        val dataset = part("dataset") ?: return null
+        val context = publication.text("context")?.takeIf(String::isNotBlank) ?: return null
+        val dataset = publication.text("dataset")?.takeIf(String::isNotBlank) ?: return null
         return AggregateType(context, dataset)
     }
+
+    private fun JsonNode.text(field: String): String? = get(field)?.takeIf { it.isString }?.stringValue()
 
     /** [publication] as a descriptor, or why it is none. */
     private fun descriptorOf(publication: JsonNode): Any = try {

@@ -147,7 +147,85 @@ class CatalogDatasetPublicationsRefusalTest {
     fun `a field of a sensitivity level this node does not know is served confidential, not unmasked`() {
         (ruleOf(Sensitivity(level = "sealed")) as DeclarationValue.Set<MaskRule>).value.level.assert()
             .isEqualTo(CONFIDENTIAL)
-        (ruleOf(Sensitivity(level = "")) is DeclarationValue.Set<*>).assert().isFalse()
+    }
+
+    @Test
+    fun `a sensitive block without a level is refused as unreadable protection`() {
+        listOf(
+            Sensitivity(level = null),
+            Sensitivity(level = ""),
+            Sensitivity(level = "   "),
+            Sensitivity(level = null, keepSuffix = 4),
+            Sensitivity(),
+        ).forEach { bad ->
+            val decoded = DatasetPublicationCodec.decode(descriptor(sensitivity = bad))
+            val withheld = decoded as DatasetPublicationCodec.Decoded.Withheld
+            withheld.protection.assert().describedAs("sensitivity=$bad").isTrue()
+            (withheld.cause is UnreadableProtectionException).assert().isTrue()
+        }
+        val rawEmpty = """
+            {
+              "name":"analytics.orders","context":"analytics","dataset":"orders",
+              "schema":{"fields":{"tenant_id":{"types":["string"]},"phone":{"types":["string"],"sensitive":{}}}},
+              "scope":{"tenant":"tenant_id"},
+              "storage":{"backend":"clickhouse","table":"wow_datasets.orders"}
+            }
+        """.trimIndent().toByteArray()
+        val rawDecoded = DatasetPublicationCodec.decode(rawEmpty) as DatasetPublicationCodec.Decoded.Withheld
+        rawDecoded.protection.assert().isTrue()
+        // An absent or null sensitive block stays unprotected.
+        (
+            CatalogDatasetPublications.toQueryDataset(descriptor(sensitivity = null))
+                .declaration.fields.getValue(QueryField("phone")).maskRule is DeclarationValue.Set<*>
+            ).assert().isFalse()
+    }
+
+    @Test
+    fun `sensitivity declared on nested array items is refused as unreadable protection`() {
+        val oneLevel = descriptor().copy(
+            schema = CatalogDatasetPublications.Schema(
+                mapOf(
+                    "tenant_id" to Field(types = listOf("string")),
+                    "phones" to Field(
+                        kind = "array",
+                        items = Field(types = listOf("string"), sensitive = Sensitivity("confidential")),
+                    ),
+                ),
+            ),
+        )
+        val twoLevels = descriptor().copy(
+            schema = CatalogDatasetPublications.Schema(
+                mapOf(
+                    "tenant_id" to Field(types = listOf("string")),
+                    "matrix" to Field(
+                        kind = "array",
+                        items = Field(
+                            kind = "array",
+                            items = Field(types = listOf("string"), sensitive = Sensitivity("display")),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        listOf(oneLevel, twoLevels).forEach { nested ->
+            val decoded = DatasetPublicationCodec.decode(nested) as DatasetPublicationCodec.Decoded.Withheld
+            decoded.protection.assert().isTrue()
+            (decoded.cause is UnreadableProtectionException).assert().isTrue()
+        }
+    }
+
+    @Test
+    fun `redact combined with a non-zero keep length is refused as unreadable protection`() {
+        listOf(
+            Sensitivity("confidential", keepPrefix = 2, redact = true),
+            Sensitivity("confidential", keepSuffix = 4, redact = true),
+            Sensitivity("confidential", keepPrefix = -1, redact = true),
+        ).forEach { invalid ->
+            val decoded = DatasetPublicationCodec.decode(descriptor(sensitivity = invalid))
+            val withheld = decoded as DatasetPublicationCodec.Decoded.Withheld
+            withheld.protection.assert().describedAs("sensitivity=$invalid").isTrue()
+            (withheld.cause is UnreadableProtectionException).assert().isTrue()
+        }
     }
 
     @Test
