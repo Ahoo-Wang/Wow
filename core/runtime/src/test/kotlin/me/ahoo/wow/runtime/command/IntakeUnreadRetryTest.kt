@@ -241,7 +241,7 @@ class IntakeUnreadRetryTest : CommandIntakeFixtures() {
         }
 
     @Test
-    fun `a record with a caller, or none of its server's making, has nothing looked up and throws when replyTo is set`():
+    fun `a record with a caller, or none of its server's making, has nothing looked up and settles at ACCEPTED`():
         Unit = runBlocking {
         val intake = intake()
         intake.execute(derived(), null)
@@ -254,23 +254,23 @@ class IntakeUnreadRetryTest : CommandIntakeFixtures() {
             derived(caller = alice),
             derived(relayed = true),
         ).forEach { wire ->
-            runCatching { intake.execute(wire.unreadable(), null) }.exceptionOrNull()
-                .assert().isInstanceOf(UnprovenRefusalException::class.java)
-            runCatching { intake.execute(wire.copyWith(type = "stock.item.Book"), null) }.exceptionOrNull()
-                .assert().isInstanceOf(UnprovenRefusalException::class.java)
+            intake.execute(wire.unreadable(), null)
+            refusal().code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            intake.execute(wire.copyWith(type = "stock.item.Book"), null)
+            refusal().code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
         }
         // A record with neither causation nor replyTo is not server-owned: refused at ACCEPTED with zero lookups.
         val unmarked = derived(causation = null).copyWith(replyTo = null)
         intake.execute(unmarked.unreadable(), null)
         intake.execute(unmarked.copyWith(type = "stock.item.Book"), null)
-        // Unknown aggregate type throws UnprovenRefusalException with no lookup.
+        // Server-owned unknown aggregate type throws UnprovenRefusalException with no lookup.
         val unknownAgg = derived(ref = me.ahoo.wow.api.aggregate.AggregateType(STOCK, "ghost").ref(TENANT, "g-1"))
         runCatching { intake.execute(unknownAgg, null) }.exceptionOrNull()
             .assert().isInstanceOf(UnprovenRefusalException::class.java)
         // Relayed records with no caller do not look up via ServiceCommandAdmission.admit either.
         val fixed = intake(tenants = TenantPolicy.fixed(mapOf(ITEM to "one")))
-        runCatching { fixed.execute(derived(relayed = true).copyWith(actingTenant = "other"), null) }.exceptionOrNull()
-            .assert().isInstanceOf(UnprovenRefusalException::class.java)
+        fixed.execute(derived(relayed = true).copyWith(actingTenant = "other"), null)
+        refusal().code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         // No log holds a stream under such an id (NUL or lone surrogate): proven refused without touching the store.
         listOf("r-\u0000", "r-\uD800").forEach { badId ->
             intake.execute(derived(badId).unreadable(), null)

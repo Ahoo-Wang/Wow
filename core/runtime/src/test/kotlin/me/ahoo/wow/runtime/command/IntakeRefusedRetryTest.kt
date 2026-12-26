@@ -37,7 +37,6 @@ import me.ahoo.wow.runtime.admission.CommandPermits
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.RefusingLater
-import me.ahoo.wow.runtime.admission.UnprovenRefusalException
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
@@ -235,9 +234,9 @@ class IntakeRefusedRetryTest : CommandIntakeFixtures() {
 
         allows = false
         answered { called("alice", it) }.code.assert().isEqualTo(DENIAL.code)
-        // With replyTo set, an unproven ACCEPTED refusal throws instead of sending a rejection receipt (#11059).
-        runCatching { intake.execute(called("alice", "r-1", replyTo = reply), null) }.exceptionOrNull()
-            .assert().isInstanceOf(UnprovenRefusalException::class.java)
+        // Even with replyTo set, a relayed caller refusal stays at ACCEPTED and settles with its rejection receipt.
+        intake.execute(called("alice", "r-1", replyTo = reply), null)
+        refusal().code.assert().isEqualTo(DENIAL.code)
         allows = true
         answered { called("alice", it, roles = listOf(PLATFORM_ADMIN)) }
             .code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)

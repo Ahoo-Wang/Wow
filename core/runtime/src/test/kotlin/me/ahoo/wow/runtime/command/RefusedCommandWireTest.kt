@@ -31,7 +31,6 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.LoggedEvents
-import me.ahoo.wow.runtime.admission.UnprovenRefusalException
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.binding.AddItems
 import me.ahoo.wow.runtime.binding.CART
@@ -162,18 +161,14 @@ class RefusedCommandWireTest {
     fun `a caller its own type refuses is refused as malformed, a rule neither the codec nor admission states`(): Unit =
         runBlocking {
             // The caller's subject is blank: Caller's own rule, which nothing on the intake's path restates.
-            val badCaller = wire.copyWith(caller = CallerWire(tenantId = TENANT, subject = " "))
-            // With replyTo set, an unproven ACCEPTED refusal throws rather than sending a final rejection receipt.
-            runCatching { intake.execute(badCaller, wait) }.exceptionOrNull()
-                .assert().isInstanceOf(UnprovenRefusalException::class.java)
-            receipts().assert().isEmpty()
-            // Without replyTo (as caller records travel), it is refused cleanly at ACCEPTED to its wait.
-            intake.execute(badCaller.copyWith(replyTo = null), wait)
+            intake.execute(wire.copyWith(caller = CallerWire(tenantId = TENANT, subject = " ")), wait)
                 .assert().isEqualTo(HandledEntry.UNRECORDED)
 
             val error = signalled.single().result.error!!
             error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
             error.message.assert().isEqualTo("A caller's subject, when present, is not blank.")
+            CommandMessages.rejectedOf(EnvelopeCodec.decode(receipts().single().value)).error.code.assert()
+                .isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
             log.findByRequestId(command.ref, command.requestId).assert().isNull()
         }
 

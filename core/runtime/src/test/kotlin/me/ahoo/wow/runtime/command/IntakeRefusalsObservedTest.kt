@@ -200,9 +200,10 @@ class IntakeRefusalsObservedTest : CommandIntakeFixtures() {
             observedOf { intake.execute(it.copyWith(replyTo = null), null) }.assert().isEqualTo(expected)
             // With a live wait and no receipt: still observed once.
             observedOf { intake.execute(it.copyWith(replyTo = null), wait) }.assert().isEqualTo(expected)
-            // With replyTo set, refusals proven in the lane (or voided / blank-id / ledger) settle and are observed;
-            // unproven ACCEPTED refusals throw UnprovenRefusalException and are not observed.
-            val unproven = setOf("denied", "unknown aggregate type", "no aggregate named")
+            // With replyTo set, server-owned refusals proven in the lane (or voided / blank-id / ledger) and
+            // caller/relayed refusals (which stay at ACCEPTED by design) settle and are observed; unproven
+            // server-owned ACCEPTED refusals throw UnprovenRefusalException and are not observed.
+            val unproven = setOf("unknown aggregate type", "no aggregate named")
             refusals.forEach { (name, refusal) ->
                 refused.clear()
                 val withReply = refusal.first.copyWith(replyTo = refusal.first.replyTo ?: reply)

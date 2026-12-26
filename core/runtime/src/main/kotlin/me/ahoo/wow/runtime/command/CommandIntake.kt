@@ -137,11 +137,11 @@ import kotlin.time.Duration.Companion.seconds
  *    A skip drops the receipt: the sender's saga never hears of the command.
  *
  * An aggregate type or command type the context does not know is the sender's mistake, or a contract the sender has
- * and this service does not yet: for a caller's request without `replyTo`, it is settled at `ACCEPTED` as
- * [FrameworkCodes.COMMAND_UNHANDLED]; for a server-owned command of an aggregate type served here, the refusal is
- * routed into the aggregate's lane via [RefusalProofs] (#11185, #11059), and any refusal left unproven at `ACCEPTED`
- * on a server-owned or `replyTo`-carrying record throws [UnprovenRefusalException] to retry and park rather than
- * settling or sending a final rejection receipt. A caller's request a relaying node marked as one
+ * and this service does not yet: for a caller's request (relayed or carrying a caller), refusals stay at `ACCEPTED`
+ * and settle there; for a server-owned command (`!relayed && caller == null`, carrying `causation` or `replyTo`) of an
+ * aggregate type served here, the refusal is routed into the aggregate's lane via [RefusalProofs] (#11185, #11059),
+ * and any refusal left unproven at `ACCEPTED` on a server-owned record throws [UnprovenRefusalException] to retry and
+ * park rather than settling or sending a final rejection receipt. A caller's request a relaying node marked as one
  * ([CommandWire.relayed]) for an internal command (`@InternalCommand`) is decided from its command type before
  * anything else (#7676). A marked one is then held to the service's platform roles (#7786), a command that carries a
  * caller admitted by this node's tenant policy and reserved targets, as its port admits that caller, and a marked one
@@ -373,10 +373,11 @@ class CommandIntake internal constructor(
     private fun unhandled(message: String) = ErrorInfo(FrameworkCodes.COMMAND_UNHANDLED, message)
 
     /**
-     * Refuses [wire] with [error] at `ACCEPTED` when it is a caller record without `replyTo`, a permanently voided
-     * request, or a record with a blank id or request id. For any other server-owned or `replyTo`-carrying record,
-     * throws [UnprovenRefusalException] so the subscription retries and parks rather than sending a final rejection
-     * receipt or settling an unproven refusal (#11185, #11059).
+     * Refuses [wire] with [error] at `ACCEPTED` when it is not server-owned (e.g. a caller's or relayed request), a
+     * permanently voided request, or a record with a blank id or request id. For any other server-owned record
+     * (`!relayed && caller == null && (causation != null || replyTo != null)`), throws [UnprovenRefusalException] so
+     * the subscription retries and parks rather than sending a final rejection receipt or settling an unproven refusal
+     * (#11185, #11059).
      */
     private suspend fun refuse(
         wire: CommandWire,
@@ -385,13 +386,14 @@ class CommandIntake internal constructor(
         error: ErrorInfo,
         cause: Throwable? = null,
     ): HandledEntry {
-        // A refusal left at ACCEPTED is unproven: never send a final rejection receipt or settle a server-owned
-        // command silently, except when its request is permanently voided (final at any hop), its id is blank, or its
-        // requestId is blank (no command with a blank requestId can ever commit).
+        // A server-owned refusal left at ACCEPTED is unproven: never send a final rejection receipt or settle it
+        // silently, except when its request is permanently voided (final at any hop), its id is blank, or its
+        // requestId is blank (no command with a blank requestId can ever commit). Caller/relayed refusals stay at
+        // ACCEPTED by design and settle here.
         val unproven = error.code != FrameworkCodes.COMMAND_REQUEST_VOIDED &&
             wire.id.isNotBlank() &&
             wire.requestId.isNotBlank() &&
-            (wire.replyTo != null || wire.isServerOwn)
+            wire.isServerOwn
         if (unproven) {
             throw UnprovenRefusalException(error.code)
         }

@@ -62,9 +62,6 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
         /** Refused and settled: its receipt is sent to its saga, the lane going on. */
         REFUSED,
 
-        /** Refused at ACCEPTED with replyTo set: parked as unproven without sending a final rejection receipt. */
-        UNPROVEN,
-
         /** Decided, as any command. */
         ACCEPTED,
     }
@@ -99,7 +96,7 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
             assertPartitionReadOn(ref)
             assertAnswered(field.command, ref, wire.id, logged) { wire.id in stock.decided }
         }
-        if (field.command != Answer.PARKED && field.command != Answer.UNPROVEN) {
+        if (field.command != Answer.PARKED) {
             // Its lane goes on: the aggregate's next command is decided.
             val next = reserve("c-next", 1, item = ref.id)
             eventually { next.id in stock.decided }
@@ -258,16 +255,9 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
 
             Answer.REFUSED -> eventually { id in receiptIds() }
 
-            Answer.UNPROVEN -> {
-                eventually { ledger.parked(INTAKE, lane) != null }
-                ledger.parked(INTAKE, lane)!!.reason.assert().contains("UnprovenRefusalException")
-                receiptIds().assert().isEmpty()
-                decided().assert().isFalse()
-            }
-
             Answer.ACCEPTED -> eventually { decided() }
         }
-        if (answer != Answer.PARKED && answer != Answer.UNPROVEN) {
+        if (answer != Answer.PARKED) {
             (ledger.parked(INTAKE, lane) != null).assert().isFalse()
             decided().assert().isEqualTo(answer == Answer.ACCEPTED)
         }
@@ -329,7 +319,6 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
         private val P = Answer.PARKED
         private val S = Answer.SETTLED
         private val R = Answer.REFUSED
-        private val U = Answer.UNPROVEN
         private val A = Answer.ACCEPTED
 
         /**
@@ -364,8 +353,8 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
             Field("replyTo.subscription", "\"\"", P, P),
             Field("replyTo.version", "0", P, P),
             Field("replyTo.ref.id", "\"\"", P, P),
-            Field("caller", """{"tenantId": " "}""", U, R),
-            Field("caller", """{"tenantId": "t", "subject": " "}""", U, R),
+            Field("caller", """{"tenantId": " "}""", R, R),
+            Field("caller", """{"tenantId": "t", "subject": " "}""", R, R),
             Field("actingTenant", "\"\"", A, R),
             Field("target.tenantId", "\"\"", P, P),
             Field("relayed", "\"not a boolean\"", P, P),
