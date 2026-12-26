@@ -35,7 +35,7 @@ On the wire (`Wow-Wait` header, JSON `hop.stage`, and TypeScript `WaitPlan`), st
 On public routes, a command with no explicit wait header automatically waits for **`snapshot`**. When the HTTP response returns, the aggregate's snapshot already reflects the commit—so the very next list or detail query sees your own write with zero client-side polling, except when queries read a replica or a cached count ([Reading Your Own Writes](./read-models#reading-your-own-writes)).
 
 - **Clear trade-offs**: Waiting for `snapshot` adds one fast local subscription hop after the log append. If the snapshot subscription lags past the timeout, the response reports `wow.wait.timeout` **along with `committed`**, so the caller knows the fact was safely persisted. If snapshots are disabled on an aggregate, the default falls back to `committed`.
-- **Secondary query stores**: When snapshot queries read an Elasticsearch copy instead of the primary store, wait for `queryable` so reloaded lists include the write.
+- **Secondary query stores**: When snapshot queries read an Elasticsearch copy instead of the primary store, wait for `queryable` so reloaded lists include the write (on Elasticsearch, set `refresh: wait-for` as well, since its default `refresh: none` lags until the next index refresh: [Elasticsearch](../operate/elasticsearch#reading-your-own-write)).
 - **Service-to-service boundary**: Commands sent between services over Kafka or the internal port (service mode) default to `committed` and stop at commit—callers that immediately read state pass the returned version as a minimum version ([Reading your own writes](./read-models#reading-your-own-writes)).
 
 ## Waiting for a Chain {#waiting-for-a-chain}

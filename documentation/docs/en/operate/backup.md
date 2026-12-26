@@ -65,8 +65,8 @@ Follow this exact sequence when restoring a service's primary database:
 4. **Recreate published state topics before starting nodes** (whenever the restore may have lost commits and other services read this service's published streams).
    - Wait until every service that reads the published state topics has read them to the end and has nothing parked from them: a parked entry of a deleted topic can only be skipped.
    - Delete **only** those published state topics and create them again with the same number of partitions—**and no others**: the command topic holds commands that the intake reads again. The reading services follow the recreated topics by themselves ([Reading other contexts' streams](./kafka#reading-other-contexts-streams), *Recreated topics and incarnations*).
-   - *What stays with the owners:* a downstream read model that holds a lost version refuses new commits at equal or lower versions until it is rebuilt; a saga's command to another context for a reused aggregate version carries the lost commit's request id and is answered as a repeat.
-   - *The cost:* nothing publishes the earlier records again, so a read model rebuilt from the topic starts after the restore.
+   - *What stays with the owners:* tell the owners of downstream contexts that read these streams: a downstream read model that holds a lost version refuses new commits at equal or lower versions until it is rebuilt; a saga sending the same command to the same target for a reused aggregate version carries the lost commit's request id and is answered as a repeat.
+   - *The cost:* while the publisher's checkpoint stays intact, nothing publishes the earlier records again, so a read model rebuilt from the topic starts after the restore.
 5. **Start the nodes.** Subscriptions resume from restored checkpoints, timers fire, and parked aggregates remain visible in the failure ledger.
 6. **Rebuild external derived stores and clear local L2 caches.** Any external read model, search index, or warehouse that reflects commits absent from the restored log is ahead of the log — rebuild it per [Recover a read model](#recover-a-read-model). Clear the local L2 cache on every reader node (and any restored-service node that was already running when Redis keys were cleared) by restarting it or calling CoCache's local-clear endpoint ([After a restore](../guide/extensions/cocache#after-a-restore)).
 
@@ -82,9 +82,11 @@ Wow guards against this automatically: nodes refuse to start, log an `ERROR` nam
 To recover (with **every node of the service stopped**):
 
 1. **Prefer a consistent restore:** Restore the log and checkpoints together from one consistent database backup, then follow [Restore a database](#restore-a-database) from step 3 onward.
-2. **If no matching checkpoint backup exists:** Export the checkpoints first, then delete **only** each checkpoint listed in the error ([how, and how to verify it worked](./kafka#move-or-drop-a-checkpoint-by-hand)). Each affected subscription then starts on that partition like a new subscription: projections read from the beginning, while self-log sagas and reactors continue from the end (having already handled the restored history). Then follow [Restore a database](#restore-a-database) from step 3 onward. Substitute `<group>` with the group name from the error without the leading `<service>/`:
+2. **If no matching checkpoint backup exists:** Export the checkpoints first, then delete **only** each checkpoint listed in the error ([how, and how to verify it worked](./kafka#move-or-drop-a-checkpoint-by-hand)). Each affected subscription then starts on that partition like a new subscription: projections read from the beginning, while self-log sagas and reactors continue from the end (having already handled the restored history). Deleting a listed `wow.transport-sink.<aggregate>` checkpoint causes the publisher to republish that partition from the beginning (on a recreated topic, downstream `JOIN` sagas and reactors read from the beginning too, so configure them to start at the end or suppress replay if earlier side effects must not re-run). Substitute `<group>` with the group name from the error without the leading `<service>/`:
    - **PostgreSQL:** `DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group = '<group>' AND incarnation = '' AND subscription = '<subscription>' AND partition = <partition>`.
    - **MongoDB:** `db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: "<group>", incarnation: "", subscription: "<subscription>", partition: <partition> })`.
+
+   Then follow [Restore a database](#restore-a-database) from step 3 onward.
 
 ## Test the restore {#test-the-restore}
 
