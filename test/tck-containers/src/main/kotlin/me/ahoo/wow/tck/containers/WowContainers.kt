@@ -36,19 +36,21 @@ import java.time.Duration
  * container that is not started, for a test that owns its lifecycle: one that stops it, or configures it first.
  *
  * The images are fields, not constants: a caller reads the tag this jar carries, so a patch that bumps one reaches
- * callers compiled against an earlier one.
+ * callers compiled against an earlier one. The PostgreSQL, MongoDB, and Kafka image tags can be overridden via
+ * `-Dwow-test.postgres.image=...`, `-Dwow-test.mongo.image=...`, and `-Dwow-test.kafka.image=...` (forwarded to every
+ * `integrationTest` task in the root build) to run the suites against older supported server versions.
  */
 @Suppress("MayBeConst") // a constant would be inlined into its callers
 object WowContainers {
     @JvmField
-    val POSTGRES_IMAGE: String = "postgres:17-alpine"
+    val POSTGRES_IMAGE: String = imageOverride(POSTGRES_IMAGE_PROPERTY, "postgres:17-alpine")
 
     /** The MongoDB image. */
     @JvmField
-    val MONGO_IMAGE: String = "mongo:8.0.38"
+    val MONGO_IMAGE: String = imageOverride(MONGO_IMAGE_PROPERTY, "mongo:8.0.38")
 
     @JvmField
-    val KAFKA_IMAGE: String = "confluentinc/cp-kafka:7.4.0"
+    val KAFKA_IMAGE: String = imageOverride(KAFKA_IMAGE_PROPERTY, "confluentinc/cp-kafka:7.4.0")
 
     @JvmField
     val CLICKHOUSE_IMAGE: String = "clickhouse/clickhouse-server:25.3.14.14-alpine"
@@ -119,11 +121,17 @@ object WowContainers {
     /** The system property naming a MongoDB cluster for [mongoUrl]. */
     const val MONGO_URL = "wow-test.mongo.url"
 
+    private const val POSTGRES_IMAGE_PROPERTY = "wow-test.postgres.image"
+    private const val MONGO_IMAGE_PROPERTY = "wow-test.mongo.image"
+    private const val KAFKA_IMAGE_PROPERTY = "wow-test.kafka.image"
     private const val ELASTICSEARCH_PORT = 9200
     private const val KAFKA_STARTUP_ATTEMPTS = 3
     private const val MONGO_RS_STARTUP_ATTEMPTS = 3
     private const val MONGO_RS_NAME = "rs0"
     private const val MAX_CAPTURED_LOG_CHARS = 16_384
+
+    internal fun imageOverride(property: String, default: String): String =
+        System.getProperty(property)?.trim()?.takeIf(String::isNotEmpty) ?: default
 
     internal fun nonDirectReplicaSetUrl(configured: String?): String? =
         configured?.takeIf { it.isNotBlank() && "replicaSet=" in it && "directConnection=true" !in it }

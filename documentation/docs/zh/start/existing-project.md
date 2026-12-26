@@ -15,7 +15,7 @@ outline: deep
 
 - 构建需 **JDK 21+**；生产环境推荐 **JDK 25**（[JDK 说明](../operate/kubernetes#the-jdk)）。
 - **Gradle 9** 与 **Kotlin JVM 2.3+**（领域模型使用 Kotlin 编写）。
-- 服务端使用 **Spring Boot 4**（WebFlux），领域代码中涉及 JSON 序列化时使用 **Jackson 3**（`tools.jackson`）。
+- 服务端使用 **Spring Boot 4.2+**（WebFlux），领域代码中涉及 JSON 序列化时使用 **Jackson 3**（`tools.jackson`；见[最低支持环境](../operate/upgrades#minimum-supported-environment)）。
 
 ## 方式一：在已有 Spring Boot 服务中渐进引入 Wow {#option-1-adopt-wow-inside-an-existing-spring-boot-service}
 

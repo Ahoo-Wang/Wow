@@ -178,6 +178,21 @@ configurations.matching { it.isCanBeResolved && !it.isCanBeConsumed && it.name !
 
 升级前请运行 `checkWowManifest`：它会将 Java 创建者新增的基本类型标为破坏性必填字段。保持向后兼容的做法是提高事件 `@Revision` 并用 `@Upgrade` 填充默认值（[演进事件](../guide/event-evolution#raise-the-revision)），或在事件/命令中改用装箱类型（`Integer`）或可空类型。已停放的定时器可由运维跳过，或部署兼容类后重试（[停放的聚合](../guide/failures#parked-aggregates)）。
 
+## 最低支持环境 {#minimum-supported-environment}
+
+在 10.x 内，次版本（`10.Y.0`）不抬高对运行环境的最低要求——涵盖各数据库及其客户端、JDK、Kotlin 与 Spring Boot——**自 10.0.0 起仅有一项例外**：上游已停止发布安全修复的版本，可在次版本中停止支持，且至少提前一个次版本在发布说明中告知。
+
+| 组件 | 10.0.0 最低版本 | 测试版本 |
+| --- | --- | --- |
+| **PostgreSQL** | 15+（[PostgreSQL](./postgresql#connect-a-service)） | PostgreSQL 15 与 17 |
+| **MongoDB** | 7.0+（[MongoDB](./mongodb#connect-a-service)） | MongoDB 7.0 与 8.0 |
+| **Apache Kafka** | 3.4+（[Kafka](./kafka#when-a-service-needs-kafka)） | Confluent Platform 7.4（Apache Kafka 3.4） |
+| **Elasticsearch** | 9.5+（`9.x`；[Elasticsearch](./elasticsearch)） | Elasticsearch 9.5.6 |
+| **ClickHouse** | 25.3+（搭配由 Wow 管理的 ClickHouse `client-v2`；[ClickHouse](./clickhouse#connect-a-service)） | ClickHouse 25.3 |
+| **JDK** | 构建与运行 JDK 21+；生产推荐 JDK 25（[JDK](./kubernetes#the-jdk)） | JDK 21 与 JDK 25 |
+| **Kotlin** | 2.3+ | Kotlin 2.3 与 2.4 |
+| **Spring Boot** | 4.2+（及其管理的各后端客户端） | Spring Boot 4.2 |
+
 ## 主版本 {#a-major-version}
 
 新的主版本可能引入不兼容的存储格式与线上协议，不同主版本节点不能并行运行。主版本升级需在切换前或切换期间执行配套迁移，例如从 9.x 迁移到 V10（[从 9.x 迁移](../migrate/)）。

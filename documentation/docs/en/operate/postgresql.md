@@ -10,7 +10,7 @@ On PostgreSQL, **one database holds everything a service needs**—its event log
 
 ## Connect a service
 
-The server must be PostgreSQL 12 or later (Wow is tested against PostgreSQL 17): the query side relies on SQL/JSON path functions (`jsonb_path_query_first`), time-zone `date_trunc`, window functions and `percentile_disc`.
+The server must be PostgreSQL 15 or later (Wow is tested against PostgreSQL 15 and 17): the query side relies on SQL/JSON path functions (`jsonb_path_query_first`), time-zone `date_trunc`, window functions and `percentile_disc`, and Wow probes the server version once at startup, logging a warning without refusing startup if it is older than 15 ([Minimum supported environment](./upgrades#minimum-supported-environment)).
 
 Put `wow-postgres` and HikariCP on the class path and set `spring.datasource.url`, with `spring.datasource.username` and `spring.datasource.password`: the host makes a pooled `DataSource` of them and chooses PostgreSQL. HikariCP's own settings go under `spring.datasource.hikari.*`, such as `maximum-pool-size`. The pool opens at the first connection. Without the URL the host connects to no database.
 
@@ -121,7 +121,7 @@ ALTER SYSTEM SET wal_compression = 'lz4';
 SELECT pg_reload_conf();
 ```
 
-Size `max_wal_size` to hold at least one full `checkpoint_timeout` window of peak WAL (typically 8 GB to 16 GB on high-throughput services), with `checkpoint_completion_target = 0.9` (PostgreSQL's default since 14) so dirty buffers flush smoothly across the interval. `wal_compression = lz4` requires PostgreSQL 15 or later built with LZ4 support (use `pglz` on PostgreSQL 12–14).
+Size `max_wal_size` to hold at least one full `checkpoint_timeout` window of peak WAL (typically 8 GB to 16 GB on high-throughput services), with `checkpoint_completion_target = 0.9` (PostgreSQL's default since 14) so dirty buffers flush smoothly across the interval. `wal_compression = lz4` requires a PostgreSQL build with LZ4 support (use `pglz` if LZ4 is not built in).
 
 **Wow's bounds inside its transactions.** Each transaction a store opens starts with one batch of `SET LOCAL`, sent with its first statement in the same round trip (a first statement that batches rows sends it on its own first), and derived from the connection's timeout (`wow.postgres.operation-timeout`, 30 seconds by default), with no setting of its own:
 

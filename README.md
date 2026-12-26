@@ -215,10 +215,12 @@ Seven [Agent Skills](skills) (`wow-develop`, `wow-operate`, `wow-client`, `wow-d
 
 | Component | Version |
 | --- | --- |
-| Java | 21+ to build (JDK 25 recommended in production) |
-| Kotlin | 2.4.21 |
+| Java | 21+ to build and run (JDK 25 recommended in production) |
+| Kotlin | 2.3+ (built with 2.4.21) |
 | KSP | 2.3.14 |
-| Spring Boot | 4.2.1 |
+| Spring Boot | 4.2+ (4.2.1) |
+
+See [Minimum supported environment](https://wow.ahoo.me/operate/upgrades#minimum-supported-environment) for database server minimums and the 10.x minor-release policy.
 
 ## Migrating from 9.x
 

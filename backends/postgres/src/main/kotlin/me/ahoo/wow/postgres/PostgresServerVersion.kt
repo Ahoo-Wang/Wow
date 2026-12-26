@@ -19,20 +19,20 @@ import javax.sql.DataSource
 
 /**
  * Probes the PostgreSQL server version once at startup and warns once when it is below the documented minimum
- * (`documentation/docs/en/operate/postgresql.md`: PostgreSQL 12 or later).
+ * (`documentation/docs/en/operate/postgresql.md`: PostgreSQL 15 or later).
  *
  * The probe is read-only (`SELECT current_setting('server_version')`) and never refuses startup: connection,
  * permission, or format failures are logged at `DEBUG` and ignored.
  */
 internal object PostgresServerVersion {
     /** Documented minimum PostgreSQL major version (`documentation/docs/en/operate/postgresql.md`). */
-    const val MIN_MAJOR: Int = 12
+    const val MIN_MAJOR: Int = 15
 
     /** Documented minimum PostgreSQL minor version (`documentation/docs/en/operate/postgresql.md`). */
     const val MIN_MINOR: Int = 0
 
     /** Human-readable minimum version string shown in startup warnings. */
-    const val MIN_VERSION: String = "12"
+    const val MIN_VERSION: String = "15"
 
     /** Read-only query returning PostgreSQL's `server_version` parameter (e.g. `17.0 (Debian ...)`). */
     const val VERSION_QUERY: String = "SELECT current_setting('server_version')"

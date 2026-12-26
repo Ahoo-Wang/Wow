@@ -178,6 +178,21 @@ On both Jackson 3.1 and 3.2, Wow rejects any JSON payload that omits — or pass
 
 Run `checkWowManifest` before upgrading: it flags any newly added Java creator primitive as a breaking required field. To stay backward-compatible, either bump the event `@Revision` with an `@Upgrade` supplying the default ([Evolve Events](../guide/event-evolution#raise-the-revision)) or use a boxed (`Integer`) / nullable type. For already-parked timers, either skip them or deploy a compatible class and retry ([Parked aggregates](../guide/failures#parked-aggregates)).
 
+## Minimum supported environment {#minimum-supported-environment}
+
+Within 10.x, a minor release (`10.Y.0`) does not require upgrading your environment — covering the databases and their clients, the JDK, Kotlin, and Spring Boot — with **one exemption declared from 10.0.0**: a version whose upstream no longer publishes security fixes may be dropped in a minor release, announced in the release notes at least one minor release before.
+
+| Component | 10.0.0 minimum | Tested against |
+| --- | --- | --- |
+| **PostgreSQL** | 15+ ([PostgreSQL](./postgresql#connect-a-service)) | PostgreSQL 15 and 17 |
+| **MongoDB** | 7.0+ ([MongoDB](./mongodb#connect-a-service)) | MongoDB 7.0 and 8.0 |
+| **Apache Kafka** | 3.4+ ([Kafka](./kafka#when-a-service-needs-kafka)) | Confluent Platform 7.4 (Apache Kafka 3.4) |
+| **Elasticsearch** | 9.5+ (`9.x`; [Elasticsearch](./elasticsearch)) | Elasticsearch 9.5.6 |
+| **ClickHouse** | 25.3+ (with ClickHouse `client-v2` managed by Wow; [ClickHouse](./clickhouse#connect-a-service)) | ClickHouse 25.3 |
+| **JDK** | JDK 21+ to build and run; JDK 25 recommended in production ([The JDK](./kubernetes#the-jdk)) | JDK 21 and JDK 25 |
+| **Kotlin** | 2.3+ | Kotlin 2.3 and 2.4 |
+| **Spring Boot** | 4.2+ (and its managed backend clients) | Spring Boot 4.2 |
+
 ## A major version {#a-major-version}
 
 A new major version may introduce incompatible stored formats and wire protocols. Nodes of different major versions do not run side by side; major upgrades ship with an explicit migration run before or during cut-over, as V10 does for 9.x ([Migrating from 9.x](../migrate/)).

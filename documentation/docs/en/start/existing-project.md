@@ -15,7 +15,7 @@ The [Quickstart](./quickstart) puts everything into one Gradle module. In real t
 
 - **JDK 21+** to build; **JDK 25** recommended in production ([The JDK](../operate/kubernetes#the-jdk)).
 - **Gradle 9** and **Kotlin JVM 2.3+** (domain models are written in Kotlin).
-- **Spring Boot 4** (WebFlux) for the server, and **Jackson 3** (`tools.jackson`) in domain code that touches JSON.
+- **Spring Boot 4.2+** (WebFlux) for the server, and **Jackson 3** (`tools.jackson`) in domain code that touches JSON ([Minimum supported environment](../operate/upgrades#minimum-supported-environment)).
 
 ## Option 1: Adopt Wow inside an existing Spring Boot service
 

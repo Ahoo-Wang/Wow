@@ -88,31 +88,31 @@ class PostgresServerVersionTest {
     }
 
     @Test
-    fun `isSupported checks documented minimum PostgreSQL 12`() {
-        PostgresServerVersion.isSupported(PostgresServerVersion.Parsed(11, 22)).assert().isFalse()
-        PostgresServerVersion.isSupported(PostgresServerVersion.Parsed(9, 6)).assert().isFalse()
-        PostgresServerVersion.isSupported(PostgresServerVersion.Parsed(12, 0)).assert().isTrue()
-        PostgresServerVersion.isSupported(PostgresServerVersion.Parsed(12, 1)).assert().isTrue()
+    fun `isSupported checks documented minimum PostgreSQL 15`() {
+        PostgresServerVersion.isSupported(PostgresServerVersion.Parsed(14, 13)).assert().isFalse()
+        PostgresServerVersion.isSupported(PostgresServerVersion.Parsed(12, 0)).assert().isFalse()
+        PostgresServerVersion.isSupported(PostgresServerVersion.Parsed(15, 0)).assert().isTrue()
+        PostgresServerVersion.isSupported(PostgresServerVersion.Parsed(15, 1)).assert().isTrue()
         PostgresServerVersion.isSupported(PostgresServerVersion.Parsed(17, 0)).assert().isTrue()
     }
 
     @Test
     fun `check warns below minimum, logs debug at or above minimum, and degrades gracefully on errors`() {
         val belowEvents = captureLogs {
-            PostgresServerVersion.check("primary") { "11.22 (Debian 11.22-1)" }
+            PostgresServerVersion.check("primary") { "14.13 (Debian 14.13-1)" }
         }
         val warnings = belowEvents.filter { it.level == Level.WARN }
         warnings.size.assert().isEqualTo(1)
         warnings.single().formattedMessage.assert()
             .contains("PostgreSQL")
             .contains("primary")
-            .contains("11.22 (Debian 11.22-1)")
-            .contains("12")
+            .contains("14.13 (Debian 14.13-1)")
+            .contains("15")
 
         val supportedEvents = captureLogs {
             PostgresServerVersion.check("primary") { "17.0 (Debian 17.0-1.pgdg120+1)" }
-            PostgresServerVersion.check("primary") { "12.0" }
-            PostgresServerVersion.check("primary") { "12rc1" }
+            PostgresServerVersion.check("primary") { "15.0" }
+            PostgresServerVersion.check("primary") { "15rc1" }
         }
         supportedEvents.filter { it.level == Level.WARN }.assert().isEmpty()
         supportedEvents.count { it.level == Level.DEBUG && "supported version" in it.formattedMessage }
@@ -129,7 +129,7 @@ class PostgresServerVersionTest {
 
     @Test
     fun `checkOnce and PostgresStore createSchemas probe at most once per store`() {
-        val (dataSource, statement) = mockVersionDataSource("11.19")
+        val (dataSource, statement) = mockVersionDataSource("14.12")
         val guard = AtomicBoolean(false)
         val events = captureLogs {
             PostgresServerVersion.checkOnce(guard, dataSource, "primary")
@@ -142,7 +142,7 @@ class PostgresServerVersionTest {
         PostgresServerVersion.readVersion(emptyDs).assert().isNull()
 
         // Through PostgresStore with ddl=NONE, opening multiple ports and running createSchemas probes once.
-        val (storeDs, storeStmt) = mockVersionDataSource("11.18")
+        val (storeDs, storeStmt) = mockVersionDataSource("14.11")
         val store = PostgresStore(StoreConfig("main", "postgres", ddl = Ddl.NONE), storeDs)
         store.checkpoints
         store.leases
@@ -152,7 +152,7 @@ class PostgresServerVersionTest {
         store.timers("shop", 4)
         val storeEvents = captureLogs { store.createSchemas() }
         storeEvents.filter { it.level == Level.WARN }.size.assert().isEqualTo(1)
-        storeEvents.single { it.level == Level.WARN }.formattedMessage.assert().contains("main").contains("11.18")
+        storeEvents.single { it.level == Level.WARN }.formattedMessage.assert().contains("main").contains("14.11")
         verify(exactly = 1) { storeStmt.executeQuery(PostgresServerVersion.VERSION_QUERY) }
     }
 }

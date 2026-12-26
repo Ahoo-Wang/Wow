@@ -23,7 +23,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Probes the Kafka broker version once at startup and returns a warning once when it is below the documented minimum
- * (`documentation/docs/en/operate/kafka.md`: Apache Kafka 2.8 or later, for KIP-516 topic IDs).
+ * (`documentation/docs/en/operate/kafka.md`: Apache Kafka 3.4 or later).
  *
  * The probe uses read-only cluster metadata (`describeFeatures`, falling back to broker config
  * `inter.broker.protocol.version`) and never refuses startup: connection, timeout, permission, or format failures are
@@ -31,13 +31,13 @@ import kotlin.time.Duration.Companion.seconds
  */
 internal object KafkaServerVersion {
     /** Documented minimum Apache Kafka major version (`documentation/docs/en/operate/kafka.md`). */
-    const val MIN_MAJOR: Int = 2
+    const val MIN_MAJOR: Int = 3
 
     /** Documented minimum Apache Kafka minor version (`documentation/docs/en/operate/kafka.md`). */
-    const val MIN_MINOR: Int = 8
+    const val MIN_MINOR: Int = 4
 
     /** Human-readable minimum version string shown in startup warnings. */
-    const val MIN_VERSION: String = "2.8"
+    const val MIN_VERSION: String = "3.4"
 
     /** Cluster feature reporting the finalized KRaft metadata version (KIP-778, Kafka 3.0+). */
     const val METADATA_VERSION_FEATURE: String = "metadata.version"
@@ -85,7 +85,7 @@ internal object KafkaServerVersion {
     /** Formats the startup warning for an unsupported Kafka broker version. */
     fun warningMessage(detected: String): String =
         "Kafka broker reports version $detected, which is below the minimum supported version $MIN_VERSION: " +
-            "brokers older than $MIN_VERSION lack KIP-516 topic IDs for tracking recreated topic incarnations."
+            "Wow is tested against Apache Kafka $MIN_VERSION and later; older brokers are not tested."
 
     /** Probes the broker version at most once per [checked] guard, returning a warning string if below [MIN_VERSION]. */
     suspend fun checkOnce(

@@ -258,8 +258,8 @@ class PostgresQueryBackend internal constructor(
 
         /**
          * Whether [expression] (a `numeric` SQL expression) holds `NaN`, `+Infinity`, or `-Infinity`.
-         * Uses `(x - x = 'NaN'::numeric)` so it works from PostgreSQL 12 (`'Infinity'::numeric` was added in 14)
-         * without overflowing large finite decimals like `1e400` through `float8` and keeping `NULL` as `NULL`.
+         * Uses `(x - x = 'NaN'::numeric)` so it detects all non-finite `numeric` values without overflowing large
+         * finite decimals like `1e400` through `float8`, while keeping `NULL` as `NULL`.
          */
         fun nonFiniteNumericSql(expression: String): String = "(($expression) - ($expression) = 'NaN'::numeric)"
 

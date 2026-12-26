@@ -725,6 +725,11 @@ configure(libraryProjects) {
 
 configure(integrationTestProjects) {
     registerJvmTestLayer(WowTestLayer.INTEGRATION, includeInCheck = false)
+    tasks.named<Test>("integrationTest") {
+        listOf("wow-test.postgres.image", "wow-test.mongo.image", "wow-test.kafka.image").forEach { key ->
+            providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
+        }
+    }
 }
 
 // Plain old Kotlin objects whose equals/hashCode/toString are generated at compile time without data-class copy or
@@ -1389,10 +1394,11 @@ tasks.register("publicationConsumerCheck") {
     val gradlew = rootDir.resolve("gradlew").path
     val apis = publicationProjects.filter { it.pluginManager.hasPlugin("me.ahoo.wow.api") }.map { it.artifactName() }
     val group = project.group.toString()
+    val consumerKotlin = providers.gradleProperty("wow.consumer.kotlin").orElse(libs.versions.kotlin.asProvider()).get()
     val properties = listOf(
         "-Pwow.consumer.repository=${publicationCheckRepository.get().asFile.toURI()}",
         "-Pwow.consumer.version=$version",
-        "-Pwow.consumer.kotlin=${libs.versions.kotlin.asProvider().get()}",
+        "-Pwow.consumer.kotlin=$consumerKotlin",
     )
     inputs.dir(fixture).withPropertyName("fixture")
     doLast {

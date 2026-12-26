@@ -28,10 +28,9 @@ internal fun exactAverage(value: String, sumFilter: String, countFilter: String)
  * The `numeric` [expression] with the trailing zeros of its fraction dropped, as `trim_scale` does: `2.500` reads
  * `2.5`, `3.000` reads `3`, and a value with no fraction (`100`), `NULL`, `NaN` and the infinities are unchanged.
  *
- * `trim_scale` exists from PostgreSQL 13, and the module's minimum is 12 ([me.ahoo.wow.postgres.PostgresServerVersion]),
- * so this drops them in the value's text, which PostgreSQL writes without an exponent, and reads the text back:
- * both are exact. The `E''` replacement reads the same whatever `standard_conforming_strings` is. The expression is
- * written once, so the parameters bound in it stay in order.
+ * Drops trailing fractional zeros in the value's text (which PostgreSQL writes without an exponent) and casts back:
+ * both steps are exact and match PostgreSQL's `trim_scale`. The `E''` replacement reads the same whatever
+ * `standard_conforming_strings` is, and the expression is written once so bound parameters stay in order.
  */
 internal fun trimScale(expression: String): String =
     "regexp_replace(($expression)::text, '([.][0-9]*[1-9])0+$|[.]0+$', E'\\\\1')::numeric"

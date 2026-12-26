@@ -48,6 +48,21 @@ class WowContainersTest {
     }
 
     @Test
+    fun `imageOverride should fall back to default when unset or blank and trim configured values`() {
+        val property = "wow-test.unit.image.override"
+        System.clearProperty(property)
+        try {
+            WowContainers.imageOverride(property, "postgres:17-alpine").assert().isEqualTo("postgres:17-alpine")
+            System.setProperty(property, "   ")
+            WowContainers.imageOverride(property, "postgres:17-alpine").assert().isEqualTo("postgres:17-alpine")
+            System.setProperty(property, " postgres:15-alpine ")
+            WowContainers.imageOverride(property, "postgres:17-alpine").assert().isEqualTo("postgres:15-alpine")
+        } finally {
+            System.clearProperty(property)
+        }
+    }
+
+    @Test
     fun `newKafka should configure startup retries for transient exit 126`() {
         val kafka = WowContainers.newKafka()
         val field = GenericContainer::class.java.getDeclaredField("startupAttempts")

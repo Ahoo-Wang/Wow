@@ -104,28 +104,28 @@ class KafkaServerVersionTest {
     }
 
     @Test
-    fun `isSupported checks documented minimum Kafka 2_8`() {
-        KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(1, 1)).assert().isFalse()
-        KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(2, 7)).assert().isFalse()
-        KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(2, 8)).assert().isTrue()
-        KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(2, 9)).assert().isTrue()
-        KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(3, 0)).assert().isTrue()
+    fun `isSupported checks documented minimum Kafka 3_4`() {
+        KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(2, 8)).assert().isFalse()
+        KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(3, 0)).assert().isFalse()
+        KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(3, 3)).assert().isFalse()
         KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(3, 4)).assert().isTrue()
+        KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(3, 5)).assert().isTrue()
         KafkaServerVersion.isSupported(KafkaServerVersion.Parsed(4, 0)).assert().isTrue()
     }
 
     @Test
     fun `check warns below minimum, returns null for supported or degraded reads, and rethrows cancellation`() {
         runBlocking {
-            val warning = KafkaServerVersion.check { "2.7-IV2" }
+            val warning = KafkaServerVersion.check { "3.3-IV3" }
             warning.assert().isNotNull()
-            checkNotNull(warning).assert().contains("Kafka").contains("2.7-IV2").contains("2.8")
+            checkNotNull(warning).assert().contains("Kafka").contains("3.3-IV3").contains("3.4")
+                .contains("older brokers are not tested")
         }
 
         val supportedEvents = captureLogs {
-            KafkaServerVersion.check { "2.8" }.assert().isNull()
-            KafkaServerVersion.check { "2.8-IV1" }.assert().isNull()
             KafkaServerVersion.check { "3.4" }.assert().isNull()
+            KafkaServerVersion.check { "3.4-IV0" }.assert().isNull()
+            KafkaServerVersion.check { "4.0+" }.assert().isNull()
         }
         supportedEvents.count { it.level == Level.DEBUG && "supported version" in it.formattedMessage }
             .assert().isEqualTo(3)
@@ -240,7 +240,7 @@ class KafkaServerVersionTest {
     fun `KafkaTopicTransport warnings probes broker version once and warns even in development`(): Unit = runBlocking {
         val provider = KafkaTransportProvider()
         val admin = mockk<KafkaTopicAdmin>(relaxed = true) {
-            coEvery { brokerVersion() } returns "2.6-IV0"
+            coEvery { brokerVersion() } returns "3.3-IV0"
         }
         val config = TransportConfig.of(
             name = KafkaTransportProvider.TYPE,
@@ -256,7 +256,7 @@ class KafkaServerVersionTest {
         )
         val first = transport.warnings(emptySet(), emptySet(), emptySet())
         first.size.assert().isEqualTo(1)
-        first.single().assert().contains("2.6-IV0").contains("2.8")
+        first.single().assert().contains("3.3-IV0").contains("3.4")
 
         // Second call does not re-probe or repeat the version warning.
         val second = transport.warnings(emptySet(), emptySet(), emptySet())
@@ -265,7 +265,7 @@ class KafkaServerVersionTest {
         transport.close()
 
         val guard = AtomicBoolean(false)
-        KafkaServerVersion.checkOnce(guard) { "2.7" }.assert().isNotNull()
-        KafkaServerVersion.checkOnce(guard) { "2.6" }.assert().isNull()
+        KafkaServerVersion.checkOnce(guard) { "3.3" }.assert().isNotNull()
+        KafkaServerVersion.checkOnce(guard) { "3.2" }.assert().isNull()
     }
 }

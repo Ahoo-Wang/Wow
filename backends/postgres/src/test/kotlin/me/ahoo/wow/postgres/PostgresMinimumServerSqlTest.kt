@@ -18,21 +18,21 @@ import org.junit.jupiter.api.Test
 import java.io.File
 
 /**
- * The module's SQL runs on its stated minimum, PostgreSQL [PostgresServerVersion.MIN_MAJOR] (12), while every container
- * test runs a later server: no source line outside a comment names a function or a clause PostgreSQL added after 12
- * (#9795: `trim_scale`, from 13, failed every exact `AVG` on 12).
+ * The module's SQL runs on its stated minimum, PostgreSQL [PostgresServerVersion.MIN_MAJOR] (15), while the default
+ * container image runs a later server: no source line outside a comment names a function or a clause PostgreSQL added
+ * after 15 (#9795, #10341).
  */
 class PostgresMinimumServerSqlTest {
     @Test
-    fun `no source line names SQL newer than PostgreSQL 12`() {
-        PostgresServerVersion.MIN_MAJOR.assert().isEqualTo(12)
+    fun `no source line names SQL newer than PostgreSQL 15`() {
+        PostgresServerVersion.MIN_MAJOR.assert().isEqualTo(15)
         val sources = File("src/main/kotlin").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
         sources.assert().isNotEmpty
         val found = sources.flatMap { file ->
             file.readLines().mapIndexedNotNull { index, line ->
                 val code = line.trimStart()
                 if (code.startsWith("*") || code.startsWith("/*") || code.startsWith("//")) return@mapIndexedNotNull null
-                val newer = NEWER_THAN_12.firstOrNull { it.containsMatchIn(code) }
+                val newer = NEWER_THAN_15.firstOrNull { it.containsMatchIn(code) }
                 newer?.let { "${file.path}:${index + 1}: ${it.pattern}" }
             }
         }
@@ -41,19 +41,13 @@ class PostgresMinimumServerSqlTest {
 
     private companion object {
         /**
-         * Functions, clauses and settings added in PostgreSQL 13 to 18 that a store or query backend could emit: a list,
-         * so a newer catalog column or `jsonb` subscripting is the reviewer's to catch.
+         * Functions, clauses and settings added in PostgreSQL 16 to 18 that a store or query backend could emit: a
+         * fast unit guard complementing on-demand full runs on PostgreSQL 15
+         * (`./gradlew :postgres:integrationTest -Dwow-test.postgres.image=postgres:15-alpine`). A SQL word list cannot
+         * catch system-catalog column or runtime behavior differences (such as `pg_database.daticulocale` vs
+         * `datlocale`), which require the live PostgreSQL 15 integration suite.
          */
-        val NEWER_THAN_12 = listOf(
-            // 13
-            "trim_scale", "min_scale", "gcd", "lcm", "WITH\\s+TIES", "gen_random_uuid", "jsonb_set_lax",
-            "jsonb_path_exists_tz", "jsonb_path_match_tz", "jsonb_path_query_tz", "jsonb_path_query_array_tz",
-            "jsonb_path_query_first_tz", "pg_current_xact_id", "pg_xact_status", "pg_current_snapshot",
-            // 14
-            "trim_array", "date_bin", "string_to_table", "bit_count", "range_agg", "unistr", "idle_session_timeout",
-            "Infinity'::numeric",
-            // 15
-            "regexp_count", "regexp_instr", "regexp_like", "regexp_substr", "MERGE\\s+INTO", "NULLS\\s+NOT\\s+DISTINCT",
+        val NEWER_THAN_15 = listOf(
             // 16
             "any_value", "random_normal", "array_sample", "array_shuffle", "pg_input_is_valid", "IS\\s+JSON",
             "json_array", "json_arrayagg", "json_objectagg",
