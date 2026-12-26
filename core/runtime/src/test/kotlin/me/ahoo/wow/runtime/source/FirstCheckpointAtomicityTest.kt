@@ -227,7 +227,8 @@ class FirstCheckpointAtomicityTest : TopicSubscriptionsFixtures() {
     /**
      * A store that goes down in the middle of the first save of first checkpoints that [failWhen] names, and stays
      * down for first checkpoints until [down] is cleared: [saveAll] has stored one of them by then, the one
-     * [storedFirst] picks, as its contract allows; [begin] none. Checkpoints that exist are saved all the while.
+     * [storedFirst] picks, as its contract allows; [begin] none. Checkpoints that exist are saved all the while, and so
+     * are the counts of the partitions reached, which are no first checkpoint of a partition.
      */
     private class HalfWayCheckpoints(
         private val failWhen: (List<Checkpoint>) -> Boolean = { it.size > 1 },
@@ -256,7 +257,8 @@ class FirstCheckpointAtomicityTest : TopicSubscriptionsFixtures() {
         }
 
         override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> {
-            if (down && failWhen(checkpoints)) {
+            val counts = group.group.name.startsWith("topic-partitions:")
+            if (down && !counts && failWhen(checkpoints)) {
                 fail()
             }
             return store.begin(group, checkpoints)

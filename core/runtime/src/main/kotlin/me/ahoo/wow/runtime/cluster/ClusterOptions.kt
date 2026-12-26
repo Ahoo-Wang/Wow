@@ -27,15 +27,24 @@ import kotlin.time.Duration.Companion.seconds
  * partitions of the context's log, and command routing and every subscription of the context share their owners.
  *
  * The names a node gives its groups, each within its service: `<context>` for a context's log, `<context>#<store>`
- * for its log in another store, `topic:<topic>` for a topic ([topicGroup]), `intake:<context>` for the checkpoints of
- * the context's command intake ([intakeGroup]), and its maintenance's own, which add `#<what>` to the context's
- * (`#access-walk/<aggregate>`, `#snapshot-rebuild/<store>/<aggregate>`). Its memberships narrower than the service's
- * are named the same way, a member record's membership within the service, not a group
+ * for its log in another store, `topic:<topic>` for a topic ([topicGroup]), `topic-partitions:<topic>` for the number
+ * of partitions each subscription of the topic has reached ([topicPartitionsGroup]), `intake:<context>` for the
+ * checkpoints of the context's command intake ([intakeGroup]), and its maintenance's own, which add `#<what>` to the
+ * context's (`#access-walk/<aggregate>`, `#snapshot-rebuild/<store>/<aggregate>`). Its memberships narrower than the
+ * service's are named the same way, a member record's membership within the service, not a group
  * ([me.ahoo.wow.spi.subscription.Member.membership]): `<context>#access`, `<context>#snapshot/<aggregate>@<revision>`.
  * A name is compared for equality only, never parsed.
  */
 @InternalWowApi
 fun topicGroup(service: String, topic: String): LeaseGroup = LeaseGroup.of(service, "topic:$topic")
+
+/**
+ * The group in which each of [service]'s subscriptions of [topic] keeps how many of its partitions it has reached,
+ * `topic-partitions:<topic>` within the service: apart from the topic's own group ([topicGroup]), whose checkpoints
+ * are offsets of the topic. It holds checkpoints alone, never a lease.
+ */
+internal fun topicPartitionsGroup(service: String, topic: String): LeaseGroup =
+    LeaseGroup.of(service, "topic-partitions:$topic")
 
 /**
  * The group [context]'s command intake keeps its checkpoints and the incarnations of its command topic in,

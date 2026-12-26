@@ -23,6 +23,7 @@ import me.ahoo.wow.kafka.KafkaOptions
 import me.ahoo.wow.kafka.KafkaPartitionedSource
 import me.ahoo.wow.kafka.KafkaTopicAdmin
 import me.ahoo.wow.kafka.KafkaTopicProducer
+import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
@@ -118,8 +119,9 @@ class KafkaSourcedSubscriptionTest {
         topic: String,
         partitionRefreshInterval: Duration = Duration.INFINITE,
         admin: KafkaTopicAdmin? = null,
+        from: StartFrom = StartFrom.BEGINNING,
     ): TopicSubscriptions {
-        val board = Subscription(BOARD, SubscriptionFilter(ORDER.context)) { entry ->
+        val board = Subscription(BOARD, SubscriptionFilter(ORDER.context), from) { entry ->
             failing[entry.ref]?.let { from ->
                 check(entry.version < from) { "${entry.ref}@${entry.version} fails" }
             }
@@ -263,6 +265,31 @@ class KafkaSourcedSubscriptionTest {
         delay(100)
         // What was read before the partitions were added is not handled again.
         handled.size.assert().isEqualTo(refs.size + 1)
+    }
+
+    @Test
+    fun `partitions added while no node ran should be read from their beginning by a subscription that starts at the end`():
+        Unit = runBlocking {
+        // #10999
+        val topic = newTopic(2)
+        val history = ORDER.ref("t", "o-history")
+        publish(topic, record(history, 1), partitions = 2)
+        val before = start("node-1", topic, admin = topicAdmin, from = StartFrom.END)
+        val group = CheckpointGroup.of(topicGroup(SERVICE, topic), checkNotNull(topicAdmin.topicId(topic)))
+        eventually { checkpoints.list(group).size == 2 }
+        before.stop()
+
+        admin.createPartitions(mapOf(topic to NewPartitions.increaseTo(PARTITIONS))).all().get()
+        val added = (2 until PARTITIONS).map { partition ->
+            generateSequence(0) { it + 1 }.map { ORDER.ref("t", "o-added-$it") }
+                .first { Partitioner.partitionOf(it, PARTITIONS) == partition }
+        }
+        publish(topic, *added.map { record(it, 1) }.toTypedArray())
+        // The broker may still tell the old number of partitions as the node starts: its refresh reads them again.
+        start("node-1", topic, 200.milliseconds, topicAdmin, StartFrom.END)
+
+        eventually { added.all { versionsOf(it) == listOf(1) } }
+        versionsOf(history).assert().isEmpty()
     }
 
     /** Under the default policy, `fail`: a first read of a trimmed topic is no gap, a loss after a checkpoint is one. */
