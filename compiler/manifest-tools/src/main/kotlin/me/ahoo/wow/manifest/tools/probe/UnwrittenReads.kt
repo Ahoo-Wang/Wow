@@ -14,6 +14,11 @@
 package me.ahoo.wow.manifest.tools.probe
 
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.tools.model.WrittenModel
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
+import me.ahoo.wow.manifest.tools.model.attempt
+import me.ahoo.wow.manifest.tools.model.readKindOf
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
@@ -27,7 +32,7 @@ import tools.jackson.databind.util.NameTransformer
 import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.IdentityHashMap
-import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
+import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
  * The build's check that a payload's class reads only what its writer writes (#7684, #7702, #7850): a value the class

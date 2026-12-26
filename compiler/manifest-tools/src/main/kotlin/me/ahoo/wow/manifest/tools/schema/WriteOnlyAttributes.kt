@@ -16,8 +16,8 @@ package me.ahoo.wow.manifest.tools.schema
 import me.ahoo.wow.api.annotation.Access
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.tools.probe.JacksonReads
-import me.ahoo.wow.manifest.tools.probe.WrittenShapes
+import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.introspect.AnnotatedMethod
 import java.lang.reflect.Field
@@ -44,7 +44,7 @@ import kotlin.reflect.jvm.javaMethod
  * compile time a member marked write-only, on itself or on a declaration it overrides, as the source holds the marks,
  * which Jackson's view of the compiled class may have dropped (a value class's mangled getter, a synthetic method, an
  * ignored property). Here the answer is Jackson's for the state's class, as Wow's JSON reads and writes it
- * ([JacksonReads], the class's `@JsonIgnoreProperties` and `@JsonIncludeProperties` taken), whatever the marks.
+ * ([DescribedClass], the class's `@JsonIgnoreProperties` and `@JsonIncludeProperties` taken), whatever the marks.
  *
  * A member's properties are Jackson's, by the member's compiled accessors ([Described.propertiesOf]): of a property,
  * the one Jackson's naming makes its getter the getter of and the one of its field's name; of a function, the one it
@@ -157,11 +157,11 @@ internal object WriteOnlyAttributes {
 
     /** What Wow's JSON reads and writes of [type], as Jackson's descriptions of it say. */
     private class Described(type: Class<*>) {
-        private val reading = JacksonReads.reading(type)
-        private val writing = JacksonReads.writing(type)
+        private val described = DescribedClass(type)
+        private val classInfo = described.writing.classInfo
         private val config = WowJson.mapper.serializationConfig()
         private val introspector = config.annotationIntrospector
-        private val naming = config.accessorNaming.forPOJO(config, writing.classInfo)
+        private val naming = config.accessorNaming.forPOJO(config, classInfo)
 
         /**
          * Why [member] is a write-only value: Wow's JSON reads one of its properties and writes none of them; null
@@ -169,8 +169,8 @@ internal object WriteOnlyAttributes {
          */
         fun writeOnly(member: Member): String? {
             val properties = propertiesOf(member)
-            if (properties.any { JacksonReads.writes(writing, it) }) return null
-            val read = properties.filter { JacksonReads.reads(reading, it) }.ifEmpty { return null }
+            if (properties.any(described::writes)) return null
+            val read = properties.filter(described::reads).ifEmpty { return null }
             return "which Wow's JSON reads as ${read.joinToString(" and ")} and writes under none of its names " +
                 "(${properties.joinToString(", ")})"
         }
@@ -182,7 +182,9 @@ internal object WriteOnlyAttributes {
          */
         fun propertiesOf(member: Member): Set<String> {
             val getter = member.method
-                ?.let { method -> writing.classInfo.memberMethods().firstOrNull { it.name == method.name && it.parameterCount == 0 } }
+                ?.let { method ->
+                    classInfo.memberMethods().firstOrNull { it.name == method.name && it.parameterCount == 0 }
+                }
                 ?.let(::getterName)
             return setOfNotNull(getter, member.field?.name)
         }

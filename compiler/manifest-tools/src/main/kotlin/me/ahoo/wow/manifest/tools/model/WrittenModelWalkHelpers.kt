@@ -11,13 +11,12 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.manifest.tools.probe
+package me.ahoo.wow.manifest.tools.model
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.wow.manifest.ContractShapes.Shape
-import me.ahoo.wow.manifest.tools.schema.ValueClassTypes
 import me.ahoo.wow.manifest.tools.schema.WireTypes
 import tools.jackson.databind.AnnotationIntrospector
 import tools.jackson.databind.BeanProperty
@@ -37,7 +36,7 @@ import tools.jackson.databind.ser.bean.BeanSerializerBase
 import tools.jackson.databind.ser.jackson.JsonValueSerializer
 import tools.jackson.databind.ser.std.StdConvertingSerializer
 import java.io.StringWriter
-import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
+import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /** Stateless inspection and shape-classification helpers for [WrittenModelWalk]. */
 internal object WrittenModelWalkHelpers {
@@ -70,13 +69,27 @@ internal object WrittenModelWalkHelpers {
             Node.Scalar(type, serializer.javaClass.name)
         } else {
             // The JVM holds a property of a value class as what that holds: its type is the one held.
-            Node.Declared(type, "its converter $converter", held = type.takeIf { VALUE_CLASS_BOXED.matches(converter) })
+            Node.Declared(
+                type,
+                "its converter $converter",
+                held = type.takeIf { VALUE_CLASS_BOXED.matches(converter) },
+                by = Node.DeclaredBy.CONVERTER,
+            )
         }
     }
 
     /** A value written by a serializer of an application's or a module's own, Wow's of a value class among them. */
-    fun declaredOf(writing: SerializationContext, type: JavaType, serializer: ValueSerializer<*>): Node =
-        Node.Declared(type, "its own serializer ${serializer.javaClass.name}", heldBy(writing, type, serializer))
+    fun declaredOf(writing: SerializationContext, type: JavaType, serializer: ValueSerializer<*>): Node.Declared =
+        Node.Declared(
+            type,
+            "its own serializer ${serializer.javaClass.name}",
+            heldBy(writing, type, serializer),
+            by = when {
+                isValueClassWriter(serializer) -> Node.DeclaredBy.VALUE_CLASS
+                writesMember(serializer) -> Node.DeclaredBy.VALUE_FUNCTION
+                else -> Node.DeclaredBy.OWN
+            },
+        )
 
     /**
      * What [serializer] writes in place of a [type]: of a value class what that holds, by Wow's own, or what its

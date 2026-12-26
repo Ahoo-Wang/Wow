@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.manifest.tools.schema
+package me.ahoo.wow.manifest.tools.model
 
 import tools.jackson.databind.introspect.AnnotatedParameter
 import java.lang.reflect.Constructor

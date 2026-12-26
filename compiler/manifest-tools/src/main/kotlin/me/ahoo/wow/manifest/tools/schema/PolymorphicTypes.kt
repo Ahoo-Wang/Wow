@@ -22,7 +22,8 @@ import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.SchemaGenerationContext
 import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
 import com.github.victools.jsonschema.generator.SchemaKeyword
-import me.ahoo.wow.manifest.tools.probe.WrittenTypes
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenPlaces
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.node.ArrayNode
@@ -299,7 +300,7 @@ internal object PolymorphicTypes {
     }
 
     /**
-     * The subtypes Wow's JSON writes a value of [type] as, that a walk of what it writes visits ([WrittenTypes]): a
+     * The subtypes Wow's JSON writes a value of [type] as, that a walk of what it writes visits ([WrittenPlaces]): a
      * Kotlin or Java sealed type's subclasses, and those its `@JsonSubTypes` lists.
      */
     fun subtypesOf(type: Class<*>): List<Class<*>> {
@@ -340,10 +341,10 @@ internal object PolymorphicTypes {
             "or CLASS"
 
     /**
-     * Why the property of [step], one that declares a type id itself ([WrittenTypes.Step.typeId]), cannot be described:
+     * Why the property of [step], one that declares a type id itself ([WrittenPlaces.Step.typeId]), cannot be described:
      * the generator describes it as its declared type alone, unless it lists its subtypes or its type is a final class.
      */
-    private fun propertyProblemOf(step: WrittenTypes.Step): String? {
+    private fun propertyProblemOf(step: WrittenPlaces.Step): String? {
         val typeId = step.typeId?.takeIf { it.use != JsonTypeInfo.Id.NONE } ?: return null
         if (isUnnamed(typeId)) return unnamedOf(typeId)
         if (step.listsSubtypes || isFinal(step.type)) return null
@@ -406,8 +407,12 @@ internal object PolymorphicTypes {
      * JSON writes of them, each named by its path and the class; a class or a property whose schema the module
      * declares ([declared], the keys of `wow { schemaOverrides }`) is not looked into.
      */
-    fun problems(roots: Collection<Class<*>>, declared: Set<String>): List<String> = buildList {
-        val walk = WrittenTypes { step ->
+    fun problems(
+        roots: Collection<Class<*>>,
+        declared: Set<String>,
+        models: WrittenModels,
+    ): List<String> = buildList {
+        val walk = WrittenPlaces(models) { step ->
             (step.type.name in declared || step.property in declared).also { skipped ->
                 if (!skipped) {
                     (propertyProblemOf(step) ?: problemOf(step.type))?.let {

@@ -11,8 +11,10 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.manifest.tools.schema
+package me.ahoo.wow.manifest.tools.model
 
+import me.ahoo.wow.manifest.tools.schema.PolymorphicTypes
+import me.ahoo.wow.manifest.tools.schema.UnreadValueClasses
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.type.TypeFactory

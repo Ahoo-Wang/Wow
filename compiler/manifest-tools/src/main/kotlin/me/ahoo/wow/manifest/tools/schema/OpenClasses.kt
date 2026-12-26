@@ -15,7 +15,7 @@ package me.ahoo.wow.manifest.tools.schema
 
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility
-import me.ahoo.wow.manifest.tools.probe.WrittenProperties
+import me.ahoo.wow.manifest.tools.model.DeclaredProperties
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.annotation.JsonAppend
 import tools.jackson.databind.introspect.AnnotatedField
@@ -33,7 +33,7 @@ import java.lang.reflect.Method
  * `ManifestSchemaReader` of `wow-query`, and [SchemaCompatibility]), so a class that stops being open breaks inputs
  * and stored records, and one that becomes open breaks output readers.
  *
- * The property whose place the any-getter's entries take in what Wow's JSON writes ([WrittenProperties.anyGetterPlace]),
+ * The property whose place the any-getter's entries take in what Wow's JSON writes ([DeclaredProperties.anyGetterPlace]),
  * a key it never writes, is no property of the schema ([isAnyGetterPlace], #7761), and a query mark on it or on the
  * any-getter fails the generation ([marked]): the entries are under keys the schema does not declare, so no read would
  * mask them and no query would name them by the mark. For the same reason a sensitive value among the values of the
@@ -65,7 +65,7 @@ internal object OpenClasses {
      * its properties and the schema says nothing yet of other properties: a value schema already there (a map's, a
      * declared one) stays. Fails on a query mark on the any-getter ([marked]). Wow's writer is asked here where the
      * any-getter's entries go ([anyGetterPlace]) only of a class that has one; the generator's check of the computed
-     * properties asks it of every class that has a getter ([WrittenProperties.names]).
+     * properties asks it of every class that has a getter ([DeclaredProperties.names]).
      */
     fun describe(attributes: ObjectNode, type: Class<*>, description: BeanDescription, anyGetterPlace: () -> String?) {
         val anyGetter = description.findAnyGetter()

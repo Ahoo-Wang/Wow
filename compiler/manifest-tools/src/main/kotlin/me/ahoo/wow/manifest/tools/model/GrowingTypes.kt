@@ -11,10 +11,8 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.manifest.tools.probe
+package me.ahoo.wow.manifest.tools.model
 
-import me.ahoo.wow.manifest.tools.schema.ValueClassJson
-import me.ahoo.wow.manifest.tools.schema.ValueClassTypes
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.DatabindContext
 import tools.jackson.databind.DeserializationContext

@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.schema
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import me.ahoo.wow.api.query.annotation.QueryIndex
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier

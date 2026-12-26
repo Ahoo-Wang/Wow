@@ -39,7 +39,7 @@ outline: deep
 
 - **必填**：缺省该字段会导致反序列化失败的创建器参数，包括无默认值的不可空 Kotlin 参数、Java 基本类型、被 Java 创建器转发给 Kotlin 构造函数的不可空属性，以及标有 `required = true` 的参数。
 - **可选引用类型**：Kotlin 创建器接收的引用类型（`Optional<X>`、`AtomicReference<X>`、`OptionalInt` 等 Jackson 引用类型）即便标注了 `required = true` 也非必填——缺失时读为空引用，写出时总写为 `null`。不可空 Kotlin 构造函数参数接收的 Java 引用永不为 `null`。
-- **非创建器属性**：仅在 JSON 存在该字段时赋值，因此非必填（包括子类固定传给父类的构造参数，如 `class Sub : Base("x")`）；但类体中的不可空 Kotlin 属性（`var name: String = ""`）除外，因为 Wow 总会写出它。
+- **非创建器属性**：仅在 JSON 存在该字段时赋值，因此非必填（包括子类固定传给父类的构造参数，如 `class Sub : Base("x")`）；但类体中的不可空 Kotlin 属性（`var name: String = ""`）除外，因为 Wow 总会写出它；若该属性或其类上的 `@JsonInclude` 会省略某些值（只写属性则看命令体是否省略），它仍非必填。
 - 字段或 setter 上的 `required = true` 不生效；Jackson 仅对创建器参数生效。
 
 ## 往返序列化校验 {#round-trip-serialization-checks}

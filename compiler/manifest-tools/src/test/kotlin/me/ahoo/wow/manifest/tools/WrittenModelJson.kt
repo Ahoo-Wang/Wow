@@ -14,8 +14,8 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.ContractShapes.Shape
-import me.ahoo.wow.manifest.tools.probe.WrittenModel
-import me.ahoo.wow.manifest.tools.probe.WrittenNode
+import me.ahoo.wow.manifest.tools.model.WrittenModel
+import me.ahoo.wow.manifest.tools.model.WrittenNode
 import tools.jackson.databind.JsonNode
 
 /**

@@ -34,8 +34,8 @@ import me.ahoo.wow.manifest.tools.compat.Baseline
 import me.ahoo.wow.manifest.tools.compat.BaselineDifferences
 import me.ahoo.wow.manifest.tools.compat.BaselineGate
 import me.ahoo.wow.manifest.tools.compat.SchemaReferences
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.UnprobedClasses
-import me.ahoo.wow.manifest.tools.probe.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.RevealedDisplays
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.SchemaOverrideResources

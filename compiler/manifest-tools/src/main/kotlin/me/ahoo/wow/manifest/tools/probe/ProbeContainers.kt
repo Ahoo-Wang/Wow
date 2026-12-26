@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools.probe
 
+import me.ahoo.wow.manifest.tools.model.attempt
 import tools.jackson.databind.JavaType
 import java.lang.reflect.Modifier
 import java.util.ArrayDeque

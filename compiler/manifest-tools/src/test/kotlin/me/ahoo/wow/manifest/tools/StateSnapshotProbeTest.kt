@@ -20,10 +20,10 @@ import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.StateSnapshotProbe
 import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers
 import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers.Why
-import me.ahoo.wow.manifest.tools.probe.WrittenModels
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.type.TypeBindings

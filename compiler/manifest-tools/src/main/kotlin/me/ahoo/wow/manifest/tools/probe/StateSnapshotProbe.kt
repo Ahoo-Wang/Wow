@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.manifest.tools.probe
 
+import me.ahoo.wow.manifest.tools.model.WrittenHierarchies
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
+import me.ahoo.wow.manifest.tools.model.attempt
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.type.TypeBindings

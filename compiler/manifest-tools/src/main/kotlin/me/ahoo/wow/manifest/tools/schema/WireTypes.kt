@@ -19,7 +19,8 @@ import com.github.victools.jsonschema.generator.CustomPropertyDefinitionProvider
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.impl.module.SimpleTypeModule
 import me.ahoo.wow.manifest.tools.codegen.StateViewSources
-import me.ahoo.wow.manifest.tools.probe.WrittenShapes
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 

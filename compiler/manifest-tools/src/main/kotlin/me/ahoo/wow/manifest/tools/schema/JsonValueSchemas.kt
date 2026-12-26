@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools.schema
 
+import me.ahoo.wow.manifest.tools.model.ValueMember
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode

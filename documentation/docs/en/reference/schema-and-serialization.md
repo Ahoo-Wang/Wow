@@ -39,7 +39,7 @@ Requiredness follows the creator Jackson uses to deserialize the class: a Kotlin
 
 - **Required:** a creator parameter whose absence causes Wow's JSON to refuse the body — a non-null Kotlin parameter without a default, a Java primitive, a Kotlin non-null property forwarded by a Java creator, or a parameter with `required = true`.
 - **Optional references:** a reference type accepted by a Kotlin creator (`Optional<X>`, `AtomicReference<X>`, `OptionalInt`, or any Jackson reference type) is not required, even if marked `required = true`: Wow reads absence as empty, though it always writes empty as `null`. A Java reference taken by a non-null Kotlin constructor parameter is never `null`.
-- **Non-creator properties:** set only when present in JSON, so not required (including superclass constructor parameters fixed by a subclass, e.g. `class Sub : Base("x")`), **except** a non-null Kotlin class-body property (`var name: String = ""`), which Wow always writes.
+- **Non-creator properties:** set only when present in JSON, so not required (including superclass constructor parameters fixed by a subclass, e.g. `class Sub : Base("x")`), **except** a non-null Kotlin class-body property (`var name: String = ""`), which Wow always writes — unless `@JsonInclude` on it or on its class leaves some values out, a write-only property's out of a command's body.
 - `required = true` on a field or setter has no effect; Jackson honors it on creator parameters only.
 
 ## Round-trip serialization checks

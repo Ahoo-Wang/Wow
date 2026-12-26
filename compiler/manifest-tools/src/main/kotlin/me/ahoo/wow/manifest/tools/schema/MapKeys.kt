@@ -16,7 +16,9 @@ import com.fasterxml.jackson.annotation.JsonKey
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.SchemaGenerationContext
 import me.ahoo.wow.api.query.annotation.Sensitive
-import me.ahoo.wow.manifest.tools.probe.WrittenShapes
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
+import me.ahoo.wow.manifest.tools.model.ValueMember
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueSerializer

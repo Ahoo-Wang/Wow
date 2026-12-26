@@ -11,12 +11,10 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.manifest.tools.probe
+package me.ahoo.wow.manifest.tools.model
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.query.annotation.Sensitive
-import me.ahoo.wow.manifest.tools.schema.KotlinCreators
-import me.ahoo.wow.manifest.tools.schema.KotlinMembers
 import me.ahoo.wow.manifest.tools.schema.Requiredness
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.BeanProperty
@@ -44,7 +42,7 @@ import java.lang.reflect.Method
 import kotlin.reflect.KMutableProperty
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.javaSetter
-import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
+import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /*
  * How a property's own annotations and the mapper's configuration make Jackson write or read the property's value at

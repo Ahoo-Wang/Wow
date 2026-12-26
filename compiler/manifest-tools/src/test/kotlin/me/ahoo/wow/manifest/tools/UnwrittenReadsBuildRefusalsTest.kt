@@ -21,9 +21,9 @@ import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.tools.model.WrittenModel
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.UnwrittenReads
-import me.ahoo.wow.manifest.tools.probe.WrittenModel
-import me.ahoo.wow.manifest.tools.probe.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
@@ -33,7 +33,6 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
-import tools.jackson.databind.DatabindException
 import tools.jackson.databind.json.JsonMapper
 
 /**
@@ -89,6 +88,7 @@ class UnwrittenReadsBuildRefusalsTest {
             WmChain::class.java,
             WmDeep::class.java,
             GtThroughArray::class.java,
+            UpGrowArray::class.java,
         ).forEach { type ->
             assertThrows<IllegalStateException> { onSmallStack(type) { complete(command = type) } }
             assertThrows<IllegalStateException> { onSmallStack(type) { complete(event = type) } }
@@ -97,13 +97,6 @@ class UnwrittenReadsBuildRefusalsTest {
             assertThrows<StackOverflowError> { onSmallStack(type) { complete(command = type) } }
             assertThrows<StackOverflowError> { onSmallStack(type) { complete(event = type) } }
         }
-        val grow = UpGrowArray::class.java
-        val commandError = runCatching { onSmallStack(grow) { complete(command = grow) } }.exceptionOrNull()
-        (commandError is DatabindException || commandError is StackOverflowError).assert()
-            .describedAs("UpGrowArray command: $commandError").isTrue()
-        val eventError = runCatching { onSmallStack(grow) { complete(event = grow) } }.exceptionOrNull()
-        (eventError is DatabindException || eventError is StackOverflowError).assert()
-            .describedAs("UpGrowArray event: $eventError").isTrue()
     }
 
     companion object {

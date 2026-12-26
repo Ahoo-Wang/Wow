@@ -17,7 +17,8 @@ import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
-import me.ahoo.wow.manifest.tools.probe.WrittenTypes
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenPlaces
 import me.ahoo.wow.manifest.tools.schema.PolymorphicTypes
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
@@ -163,8 +164,8 @@ class PolymorphicTypesTest {
 
     @Test
     fun `each property a walk meets should be named by the class that declares it`() {
-        val steps = mutableListOf<WrittenTypes.Step>()
-        WrittenTypes { step ->
+        val steps = mutableListOf<WrittenPlaces.Step>()
+        WrittenPlaces(WrittenModels()) { step ->
             steps += step
             false
         }.walk(Appended::class.java)

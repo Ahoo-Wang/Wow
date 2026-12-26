@@ -17,9 +17,14 @@ import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.github.victools.jsonschema.generator.FieldScope
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SchemaDialect
+import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.WrittenModel
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
+import me.ahoo.wow.manifest.tools.model.isSensitiveClass
 import me.ahoo.wow.spi.json.StateJson
 import java.util.IdentityHashMap
-import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
+import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
  * Independent consistency check between [WrittenModel] (what Jackson's serializers actually write) and the generated
@@ -52,10 +57,9 @@ internal object WrittenSchemaParity {
      * module does not drop.
      */
     fun excludedByJackson(field: FieldScope): Boolean {
-        val target = field.declarationDetails.schemaTargetType.erasedType
+        val target = DescribedClass(field.declarationDetails.schemaTargetType.erasedType)
         val name = field.declaredName
-        return !JacksonReads.writes(JacksonReads.writing(target), name) &&
-            !JacksonReads.reads(JacksonReads.reading(target), name)
+        return !target.writes(name) && !target.reads(name)
     }
 
     /** Fails if any root in [roots] diverges from its schema in [defs], skipping [declared] overrides. */

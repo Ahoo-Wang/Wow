@@ -16,11 +16,14 @@ package me.ahoo.wow.manifest.tools.probe
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.schemaClassName
+import me.ahoo.wow.manifest.tools.model.WrittenModel
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.manifest.tools.schema.PolymorphicTypes
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.introspect.AnnotatedMember
 import java.util.IdentityHashMap
-import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
+import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
  * Type-id parity checks shared between [WrittenSchemaParity] (states, events, commands, responses) and the

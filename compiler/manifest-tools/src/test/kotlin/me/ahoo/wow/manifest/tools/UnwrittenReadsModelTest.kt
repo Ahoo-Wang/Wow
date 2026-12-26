@@ -17,14 +17,14 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelMainRows.NOTHING
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelMainRows.ROOTS
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelMainRows.SAME
+import me.ahoo.wow.manifest.tools.model.WrittenModel
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenNode
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.manifest.tools.probe.UnwrittenReads
 import me.ahoo.wow.manifest.tools.probe.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.probe.UnwrittenReads.Writer.COMMAND_BODY
 import me.ahoo.wow.manifest.tools.probe.UnwrittenReads.Writer.WOW_JSON
-import me.ahoo.wow.manifest.tools.probe.WrittenModel
-import me.ahoo.wow.manifest.tools.probe.WrittenModels
-import me.ahoo.wow.manifest.tools.probe.WrittenNode
-import me.ahoo.wow.manifest.tools.probe.WrittenShapes
 import me.ahoo.wow.manifest.tools.schema.NestedUnwrapping
 import me.ahoo.wow.manifest.tools.schema.StoredQueryTypes
 import me.ahoo.wow.spi.json.CommandBodyJson
@@ -38,7 +38,7 @@ import tools.jackson.databind.json.JsonMapper
 /**
  * [UnwrittenReads] on the model ([WrittenModel]) answers as `main` did, before it moved onto it: each row is a fixture's
  * answer on a writer, `main`'s recorded from `main`'s code (its walk of the format visitor, its deserialization
- * descriptions and `JacksonReads.reads`) before that code went, and the answer now where it differs. The fixtures are
+ * descriptions and the names they read) before that code went, and the answer now where it differs. The fixtures are
  * the contract shapes inventory's ([ContractShapeFixtures]), [WrittenModelTest]'s, [UnwrittenReadsTest]'s, `UnwrittenReadsModelFixtures.kt`'s
  * (each a place the walk keeps `main`'s answer on purpose), and each fixture of another test on which the two answers
  * differed in a comparison over every class of this module's tests.

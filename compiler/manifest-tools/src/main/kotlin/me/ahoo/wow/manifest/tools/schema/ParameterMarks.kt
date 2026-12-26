@@ -15,8 +15,9 @@ package me.ahoo.wow.manifest.tools.schema
 
 import com.fasterxml.jackson.annotation.JacksonAnnotation
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
-import me.ahoo.wow.manifest.tools.probe.WrittenTypes
-import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenPlaces
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import java.lang.reflect.Constructor
@@ -40,12 +41,12 @@ internal object ParameterMarks {
     private const val MARKER = "kotlin.jvm.internal.DefaultConstructorMarker"
 
     /**
-     * Where the classes [roots] reach, as Wow's JSON writes them ([WrittenTypes]), carry an annotation Jackson does not
+     * Where the classes [roots] reach, as Wow's JSON writes them ([WrittenPlaces]), carry an annotation Jackson does not
      * read: each class, the parameter and the annotation.
      */
-    fun problems(roots: Collection<Class<*>>): List<String> = buildList {
+    fun problems(roots: Collection<Class<*>>, models: WrittenModels): List<String> = buildList {
         val seen = HashSet<Class<*>>()
-        val walk = WrittenTypes { step ->
+        val walk = WrittenPlaces(models) { step ->
             if (seen.add(step.type)) addAll(lost(step.type))
             false
         }
@@ -69,13 +70,7 @@ internal object ParameterMarks {
         val twins = type.declaredConstructors
             .filter { it.isSynthetic && it.parameterTypes.lastOrNull()?.name == MARKER }
         if (twins.isEmpty()) return emptyList()
-        val config = WowJson.mapper.deserializationConfig()
-        val introspector = config.classIntrospectorInstance()
-        val javaType = config.constructType(type)
-        val properties = introspector.introspectForDeserialization(
-            javaType,
-            introspector.introspectClassAnnotations(javaType),
-        ).findProperties()
+        val properties = DescribedClass(type).readProperties
         return twins.flatMap { twin ->
             val read = readOf(type, twin) ?: return@flatMap emptyList()
             twin.parameterAnnotations.dropLast(1).withIndex().flatMap { (index, annotations) ->

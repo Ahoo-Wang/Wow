@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.manifest.tools.schema
 
-import me.ahoo.wow.manifest.tools.probe.WrittenTypes
+import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenPlaces
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.util.NameTransformer
@@ -30,13 +32,13 @@ import tools.jackson.databind.util.NameTransformer
  * route's request is read, by the names its schema gives, and is described so.
  *
  * Each member is read as Jackson serializes it ([NameTransformer] of its merged annotations, `@get:`, `@field:` and a
- * constructor parameter's alike), through what Wow's state mapper writes of the payloads ([WrittenTypes]).
+ * constructor parameter's alike), through what Wow's state mapper writes of the payloads ([WrittenPlaces]).
  */
 internal object NestedUnwrapping {
     /** Where the classes [roots] write such a member, each by its path, the member and the member its type unwraps. */
-    fun problems(roots: Collection<Class<*>>): List<String> = buildList {
+    fun problems(roots: Collection<Class<*>>, models: WrittenModels): List<String> = buildList {
         val seen = HashSet<Class<*>>()
-        val walk = WrittenTypes { step ->
+        val walk = WrittenPlaces(models) { step ->
             inspect(step.type, step.path, seen) { add(it) }
             false
         }
@@ -68,13 +70,7 @@ internal object NestedUnwrapping {
     /** The members of [type] Wow's JSON writes unwrapped, each with its prefix and suffix as one transformer. */
     private fun unwrapped(type: Class<*>): List<Pair<BeanPropertyDefinition, NameTransformer>> {
         val config = StateJson.mapper.serializationConfig()
-        val javaType = StateJson.mapper.constructType(type)
-        val introspector = config.classIntrospectorInstance()
-        val description = introspector.introspectForSerialization(
-            javaType,
-            introspector.introspectClassAnnotations(javaType),
-        )
-        return description.findProperties().mapNotNull { property ->
+        return DescribedClass(type, StateJson.mapper).writtenProperties.mapNotNull { property ->
             val accessor = property.accessor ?: return@mapNotNull null
             config.annotationIntrospector.findUnwrappingNameTransformer(config, accessor)?.let { property to it }
         }

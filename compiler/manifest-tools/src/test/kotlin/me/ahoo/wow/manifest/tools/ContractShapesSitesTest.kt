@@ -16,7 +16,7 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.compiler.model.symbol.JacksonAnnotationKinds
 import me.ahoo.wow.compiler.model.symbol.JacksonLeafTypes
-import me.ahoo.wow.manifest.tools.probe.WrittenShapes
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import org.junit.jupiter.api.Test
 
 /**
@@ -29,7 +29,7 @@ class ContractShapesSitesTest {
     fun `the Manifest tools' package lists are the lists their nine sites spelled out`() {
         // QueryKeywords, MapKeys, TypeArguments, WireTypes, WriteOnlyAttributes, WriteOnlyMarks, SchemaOverrides.
         WrittenShapes.PLATFORM_PACKAGES.assert().containsExactly("java.", "javax.", "kotlin.")
-        // WrittenTypes, UnwrittenReads.
+        // WrittenPlaces, UnwrittenReads.
         WrittenShapes.UNWALKED_PACKAGES.assert().containsExactly("java.", "javax.", "kotlin.", "tools.jackson.")
         // SchemaOverrides.
         WrittenShapes.JACKSON_2_TREE.assert().isEqualTo("com.fasterxml.jackson.databind.JsonNode")

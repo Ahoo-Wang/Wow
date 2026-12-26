@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools.probe
 
+import me.ahoo.wow.manifest.tools.model.attempt
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
 import kotlin.reflect.full.primaryConstructor

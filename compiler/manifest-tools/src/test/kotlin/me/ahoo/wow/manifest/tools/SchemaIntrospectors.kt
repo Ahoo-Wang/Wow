@@ -13,7 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
-import me.ahoo.wow.manifest.tools.probe.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 
 /**

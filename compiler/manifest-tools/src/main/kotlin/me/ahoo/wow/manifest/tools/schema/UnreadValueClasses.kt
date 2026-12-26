@@ -14,12 +14,14 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.ValueClassJson
+import me.ahoo.wow.manifest.tools.model.ValueClassTypes
+import me.ahoo.wow.manifest.tools.model.ValueClassTypes.InPlace
+import me.ahoo.wow.manifest.tools.model.WrittenModel
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenNode
 import me.ahoo.wow.manifest.tools.probe.GrowingWalk
-import me.ahoo.wow.manifest.tools.probe.JacksonReads
-import me.ahoo.wow.manifest.tools.probe.WrittenModel
-import me.ahoo.wow.manifest.tools.probe.WrittenModels
-import me.ahoo.wow.manifest.tools.probe.WrittenNode
-import me.ahoo.wow.manifest.tools.schema.ValueClassTypes.InPlace
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JavaType
@@ -172,10 +174,10 @@ internal class UnreadValueClasses private constructor(
      */
     private fun walkAnyValues(owner: WrittenNode.Object, use: Use) {
         val getter = owner.open?.anyGetter?.let {
-            JacksonReads.writing(owner.type.rawClass, StateJson.mapper).findAnyGetter()
+            DescribedClass(owner.type.rawClass, StateJson.mapper).writing.findAnyGetter()
         }
         val setter = owner.anySetter?.takeIf { owner.readsProperties }
-            ?.let { JacksonReads.reading(it, reader).findAnySetterAccessor() }
+            ?.let { DescribedClass(it, reader).reading.findAnySetterAccessor() }
             ?.takeUnless { ValueClassJson.isReaderOfContent(it.getAnnotation(JsonDeserialize::class.java)) }
         val written = getter?.let { held.valuesOf(it, owner.type) }
         val read = setter?.let { held.valuesReadBy(it, owner.type) }

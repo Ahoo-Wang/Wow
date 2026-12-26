@@ -11,10 +11,8 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.manifest.tools.probe
+package me.ahoo.wow.manifest.tools.model
 
-import me.ahoo.wow.manifest.tools.schema.ValueClassJson
-import me.ahoo.wow.manifest.tools.schema.ValueClassTypes
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.ValueSerializer
@@ -22,7 +20,7 @@ import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.deser.SettableBeanProperty
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.ser.std.StdConvertingSerializer
-import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
+import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
  * Second-phase walk queue for the held value of each `@JvmInline value class` that Wow's JSON writes as what it holds
@@ -46,6 +44,9 @@ internal class HeldValues(
     private val nodes = mutableListOf<Node?>()
     private val refs = HashMap<Place, Int>()
     private val queue = mutableListOf<Pair<Int, () -> Node>>()
+
+    /** How many of [queue] are walked. */
+    private var walked = 0
 
     /** Whether Jackson writes [valueClass] via Wow's `ValueClasses$Writer` (as what it holds, never custom JSON). */
     fun isWrittenAsHeld(valueClass: Class<*>): Boolean =
@@ -97,13 +98,41 @@ internal class HeldValues(
         return ref
     }
 
-    /** Walks all queued held places (including any newly queued during phase two) and returns their nodes by index. */
-    fun walked(): List<Node> {
-        var index = 0
-        while (index < queue.size) {
-            val (ref, walk) = queue[index++]
+    /** Walks the held places queued and not yet walked, including any newly queued during phase two. */
+    fun walkQueued() {
+        while (walked < queue.size) {
+            val (ref, walk) = queue[walked++]
             nodes[ref] = walk()
         }
-        return nodes.requireNoNulls()
     }
+
+    /** The held node of the index [ref], once walked ([walkQueued]). */
+    fun nodeAt(ref: Int): Node = checkNotNull(nodes[ref])
+}
+
+/**
+ * The values a walk meets that are no place of the model's own ([Node.Later]): what a declared value is written as, a
+ * value of an any-getter or an any-setter. Each is walked when it is first asked for, so a model costs no more by them,
+ * and fails on none, unless a user asks.
+ */
+internal class LaterValues {
+    /** A value of [type], by the [serializer] the writer already has for it, null for the one it finds. */
+    private data class Value(val type: JavaType, val serializer: ValueSerializer<*>?)
+
+    private val refs = HashMap<Value, Int>()
+    private val walks = mutableListOf<() -> Node>()
+    private val nodes = HashMap<Int, Node>()
+
+    /** The value of [type] written by [serializer], which [walk] walks when it is first asked for. */
+    fun of(type: JavaType, serializer: ValueSerializer<*>?, walk: () -> Node): Node.Later =
+        Node.Later(
+            type,
+            refs.getOrPut(Value(type, serializer)) {
+                walks += walk
+                walks.lastIndex
+            },
+        )
+
+    /** The node of the index [ref], walked at the first call. */
+    fun nodeAt(ref: Int): Node = nodes[ref] ?: walks[ref]().also { nodes[ref] = it }
 }

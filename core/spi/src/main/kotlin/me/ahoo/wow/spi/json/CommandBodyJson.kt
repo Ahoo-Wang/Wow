@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi.json
 
 import com.fasterxml.jackson.annotation.JsonIdentityInfo
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonMerge
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonTypeInfo
@@ -129,6 +130,20 @@ object CommandBodyJson {
         val annotated = config.classIntrospectorInstance().forOperation(config).introspectClassAnnotations(javaType)
         if (context.introspectBeanDescription(javaType, annotated).findAnyGetter() != null) return null
         return serializer.properties().asSequence().map { it.name }.toSet()
+    }
+
+    /**
+     * The values this writer leaves each property of a body of [type] out for (`@JsonInclude`), by the name it writes
+     * the property under: the property's own mark over its class's, as the writer's serializer has merged them. Empty
+     * for a class no bean serializer writes. The Manifest's generation asks it of a write-only property, which no other
+     * writer writes, to say whether a body may leave the property out (#8862).
+     */
+    fun inclusions(type: JavaType): Map<String, JsonInclude.Value> {
+        val serializer = mapper._serializationContext().findValueSerializer(type) as? BeanSerializerBase
+            ?: return emptyMap()
+        val config = mapper.serializationConfig()
+        return serializer.properties().asSequence().filterIsInstance<BeanPropertyWriter>()
+            .associate { it.name to it.findPropertyInclusion(config, it.type.rawClass) }
     }
 
     /** [body] as the JSON text this writer writes. */

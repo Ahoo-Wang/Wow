@@ -19,6 +19,7 @@ import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.Summary
 import me.ahoo.wow.manifest.SchemaDialect
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode

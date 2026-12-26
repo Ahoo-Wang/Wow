@@ -14,10 +14,10 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.tools.probe.DynamicTypingProbe
-import me.ahoo.wow.manifest.tools.probe.WrittenModel
-import me.ahoo.wow.manifest.tools.probe.WrittenNode
-import me.ahoo.wow.manifest.tools.probe.liftsStaticContent
+import me.ahoo.wow.manifest.tools.model.DynamicTypingProbe
+import me.ahoo.wow.manifest.tools.model.WrittenModel
+import me.ahoo.wow.manifest.tools.model.WrittenNode
+import me.ahoo.wow.manifest.tools.model.liftsStaticContent
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows

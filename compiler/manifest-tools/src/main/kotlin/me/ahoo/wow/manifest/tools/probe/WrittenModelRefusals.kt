@@ -14,6 +14,9 @@
 package me.ahoo.wow.manifest.tools.probe
 
 import me.ahoo.wow.manifest.ContractShapes.Shape
+import me.ahoo.wow.manifest.tools.model.WrittenModel
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JavaType
@@ -21,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper
 import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.IdentityHashMap
-import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
+import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
  * The build's closed-world and round-trip refusals over [WrittenModel] (#7850 item 3, #7959):

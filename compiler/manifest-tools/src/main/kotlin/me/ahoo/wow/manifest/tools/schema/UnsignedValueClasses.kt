@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.manifest.tools.schema
 
-import me.ahoo.wow.manifest.tools.probe.WrittenTypes
+import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenPlaces
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.introspect.BeanPropertyDefinition
@@ -39,10 +41,10 @@ import kotlin.reflect.full.primaryConstructor
 internal object UnsignedValueClasses {
     private val UNSIGNED: Set<KClass<*>> = setOf(UInt::class, ULong::class, UShort::class, UByte::class)
 
-    /** The properties of the classes [roots] reach, as Wow's JSON writes them ([WrittenTypes]), so typed. */
-    fun problems(roots: Collection<Class<*>>): List<String> = buildList {
+    /** The properties of the classes [roots] reach, as Wow's JSON writes them ([WrittenPlaces]), so typed. */
+    fun problems(roots: Collection<Class<*>>, models: WrittenModels): List<String> = buildList {
         val seen = HashSet<Class<*>>()
-        val walk = WrittenTypes { step ->
+        val walk = WrittenPlaces(models) { step ->
             if (seen.add(step.type)) addAll(signed(step.type))
             false
         }
@@ -50,8 +52,8 @@ internal object UnsignedValueClasses {
     }.distinct()
 
     /** Fails with [problem] when [problems] finds any of [roots]' properties so typed. */
-    fun refuse(roots: Collection<Class<*>>) {
-        val found = problems(roots)
+    fun refuse(roots: Collection<Class<*>>, models: WrittenModels) {
+        val found = problems(roots, models)
         check(found.isEmpty()) { problem(found) }
     }
 
@@ -137,18 +139,6 @@ internal object UnsignedValueClasses {
      * [type]'s properties as Jackson's descriptions for writing and reading have them: a property only read (write-only,
      * or a creator's parameter alone) is read as wrongly as one written is written.
      */
-    private fun descriptionsOf(type: Class<*>): List<BeanPropertyDefinition> {
-        val mapper = StateJson.mapper
-        val written = mapper.serializationConfig().let { config ->
-            val introspector = config.classIntrospectorInstance()
-            val javaType = config.constructType(type)
-            introspector.introspectForSerialization(javaType, introspector.introspectClassAnnotations(javaType))
-        }
-        val read = mapper.deserializationConfig().let { config ->
-            val introspector = config.classIntrospectorInstance()
-            val javaType = config.constructType(type)
-            introspector.introspectForDeserialization(javaType, introspector.introspectClassAnnotations(javaType))
-        }
-        return written.findProperties() + read.findProperties()
-    }
+    private fun descriptionsOf(type: Class<*>): List<BeanPropertyDefinition> =
+        DescribedClass(type, StateJson.mapper).let { it.writtenProperties + it.readProperties }
 }

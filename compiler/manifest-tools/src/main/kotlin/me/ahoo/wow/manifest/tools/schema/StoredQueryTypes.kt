@@ -13,13 +13,14 @@
 
 package me.ahoo.wow.manifest.tools.schema
 
-import me.ahoo.wow.manifest.tools.probe.WrittenTypes
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenPlaces
 import me.ahoo.wow.spi.json.StateJson
 
 /**
  * The types of Wow's query protocol (the classes of `me.ahoo.wow.api.query`: a filter, a sort, a projection, a field)
  * that a command, an event, a state or a service route holds, anywhere in what Wow's state mapper writes of it
- * ([StateJson.mapper], [WrittenTypes]): its properties, the elements, keys and values of its containers, the type
+ * ([StateJson.mapper], [WrittenPlaces]): its properties, the elements, keys and values of its containers, the type
  * arguments of a platform type, and the subtypes of a sealed or `@JsonSubTypes` type. They are wire types, which
  * evolve with Wow, and Wow's command/state JSON registers no query-protocol codec to read them back, so domain
  * payloads hold types of their own instead.
@@ -33,8 +34,8 @@ internal object StoredQueryTypes {
     }
 
     /** Where [root], a payload class, holds a query type; empty when it holds none. */
-    fun of(root: Class<*>): List<Held> = buildList {
-        WrittenTypes { step ->
+    fun of(root: Class<*>, models: WrittenModels): List<Held> = buildList {
+        WrittenPlaces(models) { step ->
             isQueryType(step.type).also { query -> if (query) add(Held(step.path, step.type)) }
         }.walk(root)
     }

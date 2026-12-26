@@ -27,6 +27,7 @@ import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.StoredQueryTypes
 import org.junit.jupiter.api.Test
@@ -69,17 +70,19 @@ class StoredQueryTypesTest {
 
     @Test
     fun `a query type should be found where an event, state, or command holds it, by its path`() {
-        StoredQueryTypes.of(SortSaved::class.java).map { it.toString() }.assert().containsExactly(
+        val models = WrittenModels()
+        StoredQueryTypes.of(SortSaved::class.java, models).map { it.toString() }.assert().containsExactly(
             "${SortSaved::class.java.name}.sort (${Sort::class.java.name})",
         )
         val state = SharingState::class.java.name
-        StoredQueryTypes.of(SharingState::class.java).map { it.path to it.type }.assert().containsExactlyInAnyOrder(
+        val held = StoredQueryTypes.of(SharingState::class.java, models)
+        held.map { it.path to it.type }.assert().containsExactlyInAnyOrder(
             "$state.scope.projection" to Projection::class.java,
             "$state.filters[]" to FilterExpression::class.java,
             "$state.sorts{}" to Sort::class.java,
             "$state.rule<Filtered>.filter" to FilterExpression::class.java,
         )
-        StoredQueryTypes.of(PlainState::class.java).assert().isEmpty()
+        StoredQueryTypes.of(PlainState::class.java, models).assert().isEmpty()
     }
 
     @Test

@@ -15,7 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.tools.probe.WrittenModel
+import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode

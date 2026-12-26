@@ -17,7 +17,6 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.test.matrix.Cell
-import me.ahoo.wow.test.matrix.KnownDifference
 import me.ahoo.wow.test.matrix.Matrix
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
@@ -31,50 +30,13 @@ import org.junit.jupiter.api.TestFactory
  * which shapes there are, [RefusalCatalog] which the build refuses. The classes are compiled once for the whole class.
  */
 class GeneratedCorpusTest {
-    /**
-     * Each accepted case against each reader of its declaration.
-     *
-     * Three `KOTLIN_BODY` + `NON_EMPTY` + `WRITE_ONLY` cells (`c09`, `c26`, `c36` × `schema`) are listed under #8862:
-     * `Requiredness.isSuppressed` inspects `WrittenModel` under `StateJson.mapper`, which omits `WRITE_ONLY`
-     * properties, so a non-null `KOTLIN_BODY` `WRITE_ONLY` property with `@JsonInclude(NON_EMPTY)` is still emitted
-     * in `required` even though `CommandBodyJson` omits empty values.
-     */
+    /** Each accepted case against each reader of its declaration. */
     @Nested
     inner class Contract {
         private val matrix = Matrix<CorpusCase, CorpusColumn, List<String>>(
             rows = CorpusSelection.selected,
             columns = CorpusColumn.entries,
-            known = listOf(
-                KnownDifference(
-                    row = "corpus.c09 KOTLIN_BODY/NONE/NON_EMPTY/OBJECT/WRAPPER_OBJECT/WRITE_ONLY/FIELD/MAP/CONFIDENTIAL",
-                    column = CorpusColumn.SCHEMA.key,
-                    issue = 8862,
-                    answer = listOf(
-                        "the sparse instance: the schema refuses the command's body: " +
-                            "/part/held: required property 'hiddenValue' not found",
-                        "the sparse instance: the schema refuses the command's body: " +
-                            "/part: required property 'other' not found",
-                    ),
-                ),
-                KnownDifference(
-                    row = "corpus.c26 KOTLIN_BODY/NONE/NON_EMPTY/UNWRAPPED/NONE/WRITE_ONLY/GETTER/SCALAR/DISPLAY",
-                    column = CorpusColumn.SCHEMA.key,
-                    issue = 8862,
-                    answer = listOf(
-                        "the sparse instance: the schema refuses the command's body: " +
-                            ": required property 'hiddenValue' not found",
-                    ),
-                ),
-                KnownDifference(
-                    row = "corpus.c36 KOTLIN_BODY/NONE/NON_EMPTY/ROOT/NONE/WRITE_ONLY/META/LIST/BOTH",
-                    column = CorpusColumn.SCHEMA.key,
-                    issue = 8862,
-                    answer = listOf(
-                        "the sparse instance: the schema refuses the command's body: " +
-                            ": required property 'hiddenValue' not found",
-                    ),
-                ),
-            ),
+            known = emptyList(),
             rule = { row, column, problems ->
                 if (problems.isNotEmpty()) {
                     throw AssertionError(problems.joinToString("\n", prefix = "${row.key} × ${column.key}:\n"))

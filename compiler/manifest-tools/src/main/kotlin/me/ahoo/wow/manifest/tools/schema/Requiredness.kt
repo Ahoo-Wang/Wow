@@ -16,11 +16,13 @@ package me.ahoo.wow.manifest.tools.schema
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.MethodScope
-import me.ahoo.wow.manifest.tools.probe.JacksonReads
-import me.ahoo.wow.manifest.tools.probe.WrittenModels
-import me.ahoo.wow.manifest.tools.probe.WrittenNode
+import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.KotlinCreators
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenNode
+import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
-import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.introspect.AnnotatedParameter
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import java.util.concurrent.ConcurrentHashMap
@@ -54,7 +56,9 @@ import kotlin.reflect.full.primaryConstructor
  *   it is not required: the schema says what a body must hold. One kind is the exception, as #7706 drew it: a non-null
  *   Kotlin property of a class body (`var name: String = ""`) that Jackson does not suppress (`@JsonInclude`). The
  *   class's own code gives it its value, no constructor is offered it, and Wow's JSON always writes it, so the schema
- *   describes it as a writer holds it, required. A property a constructor declares is an input of the class instead,
+ *   describes it as a writer holds it, required. The writer of a write-only one is the mapper that sends a command
+ *   ([CommandBodyJson]): one it may leave out is not required either (#8862), as the shared model says of both
+ *   ([WrittenNode.Property.suppressed]). A property a constructor declares is an input of the class instead,
  *   and where the creator Jackson reads the class through does not take it (a secondary constructor's class,
  *   `Resized.code`; a subclass that passes it to its superclass's constructor, `class Sub : Base("x")`), a body may
  *   leave it out and it is not required, though it is written as always.
@@ -65,9 +69,9 @@ import kotlin.reflect.full.primaryConstructor
  * fail the generation, naming the class and the property: the two would answer by another rule than Wow's JSON's.
  * Each [SchemaIntrospector] has one, so the descriptions it keeps go with that introspector's class loader.
  */
-internal class Requiredness(private val models: WrittenModels = WrittenModels()) {
+internal class Requiredness(private val models: WrittenModels) {
     /** Jackson's description of each class as Wow's JSON reads it, by class. */
-    private val reads = ConcurrentHashMap<Class<*>, BeanDescription>()
+    private val described = ConcurrentHashMap<Class<*>, DescribedClass>()
 
     /** Whether a body may not leave [field] out, as Wow's JSON reads the class being described. */
     fun required(field: FieldScope): Boolean {
@@ -126,20 +130,18 @@ internal class Requiredness(private val models: WrittenModels = WrittenModels())
 
     /** The property Jackson reads [field] as in the class being described, not the one that declares the field. */
     private fun propertyOf(field: FieldScope): BeanPropertyDefinition {
-        val described = field.declarationDetails.schemaTargetType.erasedType
-        return reads.computeIfAbsent(described, JacksonReads::reading).findProperties()
-            .firstOrNull { it.internalName == field.declaredName }
-            ?: error(
-                "Wow's JSON reads no property of ${described.name} for its field ${field.declaredName}, which the " +
-                    "schema describes: whether a body may leave it out cannot be told as Wow's JSON reads it.",
-            )
+        val type = field.declarationDetails.schemaTargetType.erasedType
+        return describedOf(type).readProperty(field.declaredName) ?: error(
+            "Wow's JSON reads no property of ${type.name} for its field ${field.declaredName}, which the " +
+                "schema describes: whether a body may leave it out cannot be told as Wow's JSON reads it.",
+        )
     }
 
     /** The property Wow's JSON reads for [method] in the class being described, matched by wire name; null if none. */
-    private fun readPropertyOf(method: MethodScope): BeanPropertyDefinition? {
-        val described = method.declarationDetails.schemaTargetType.erasedType
-        return JacksonReads.readPropertyByWireName(reads.computeIfAbsent(described, JacksonReads::reading), method.name)
-    }
+    private fun readPropertyOf(method: MethodScope): BeanPropertyDefinition? =
+        describedOf(method.declarationDetails.schemaTargetType.erasedType).readUnder(method.name)
+
+    private fun describedOf(type: Class<*>): DescribedClass = described.computeIfAbsent(type) { DescribedClass(it) }
 
     /**
      * The Kotlin parameter [parameter] is, when the Kotlin module reads the creator it belongs to: a parameter of the
@@ -167,7 +169,10 @@ internal class Requiredness(private val models: WrittenModels = WrittenModels())
         return parameters.none { it.name == field.declaredName }
     }
 
-    /** Whether Wow's JSON may omit [field] when writing its class (`@JsonInclude` other than `ALWAYS`). */
+    /**
+     * Whether Wow's JSON may omit [field] when writing its class (`@JsonInclude` other than `ALWAYS`), a write-only one
+     * when it writes the class as a command's body.
+     */
     private fun isSuppressed(field: FieldScope): Boolean {
         val owner = writtenObjectOf(field.declarationDetails.schemaTargetType.erasedType) ?: return false
         val property = owner.properties.firstOrNull { it.internalName == field.declaredName }

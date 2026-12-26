@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.manifest.tools.probe
+package me.ahoo.wow.manifest.tools.model
 
 import com.fasterxml.jackson.annotation.JsonFormat
 import tools.jackson.databind.BeanProperty

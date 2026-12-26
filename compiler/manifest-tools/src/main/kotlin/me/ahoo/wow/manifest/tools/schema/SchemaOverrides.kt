@@ -25,11 +25,12 @@ import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.SchemaGenerationContext
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.manifest.SchemaWalk
-import me.ahoo.wow.manifest.tools.probe.JacksonReads
-import me.ahoo.wow.manifest.tools.probe.WrittenShapes
+import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
+import me.ahoo.wow.manifest.tools.model.ValueMember
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.spi.json.WowEnums
 import me.ahoo.wow.spi.json.WowJson
-import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueSerializer
@@ -109,8 +110,7 @@ import kotlin.reflect.full.primaryConstructor
 internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val mapper: JsonMapper) {
     private val classes: Map<String, ObjectNode> = declared.filterKeys { PROPERTY !in it }
     private val properties: Map<String, ObjectNode> = declared.filterKeys { PROPERTY in it }
-    private val descriptions = ConcurrentHashMap<Class<*>, BeanDescription>()
-    private val readDescriptions = ConcurrentHashMap<Class<*>, BeanDescription>()
+    private val described = ConcurrentHashMap<Class<*>, DescribedClass>()
     private val referencedKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** Clears `$defs` keys recorded from applied schema overrides before a generation pass. */
@@ -274,9 +274,8 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
                 )
             }
         }
-        val readDescription = readDescriptionOf(declaring)
-        val readProperty = readPropertyOf(readDescription, member) ?: return null
-        if (!JacksonReads.reads(readDescription, readProperty.internalName, mapper)) return null
+        val readProperty = readPropertyOf(declaring, member) ?: return null
+        if (!describedOf(declaring).reads(readProperty.internalName)) return null
         val readMember = readProperty.field ?: readProperty.setter ?: readProperty.mutator ?: return null
         return MemberBinding(
             "${readMember.declaringClass.name}$PROPERTY${readProperty.internalName}",
@@ -439,12 +438,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
 
     /** The property Jackson writes by [member]: a field of [declaring], or the getter of a computed property. */
     private fun propertyOf(declaring: Class<*>, member: MemberScope<*, *>): BeanPropertyDefinition? {
-        val properties = descriptions.computeIfAbsent(declaring) {
-            val config = mapper.serializationConfig()
-            val introspector = config.classIntrospectorInstance()
-            val type = mapper.typeFactory.constructType(it)
-            introspector.introspectForSerialization(type, introspector.introspectClassAnnotations(type))
-        }.findProperties()
+        val properties = describedOf(declaring).writtenProperties
         return if (member is FieldScope) {
             properties.firstOrNull { it.internalName == member.declaredName }
         } else {
@@ -452,12 +446,12 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
         }
     }
 
-    private fun readDescriptionOf(declaring: Class<*>): BeanDescription =
-        readDescriptions.computeIfAbsent(declaring) { JacksonReads.reading(it, mapper) }
+    private fun describedOf(declaring: Class<*>): DescribedClass =
+        described.computeIfAbsent(declaring) { DescribedClass(it, mapper) }
 
     /** The property Jackson reads for [member], used for `WRITE_ONLY` properties that have no writing accessor. */
-    private fun readPropertyOf(description: BeanDescription, member: MemberScope<*, *>): BeanPropertyDefinition? {
-        val properties = description.findProperties()
+    private fun readPropertyOf(declaring: Class<*>, member: MemberScope<*, *>): BeanPropertyDefinition? {
+        val properties = describedOf(declaring).readProperties
         return if (member is FieldScope) {
             properties.firstOrNull { it.internalName == member.declaredName || it.field?.name == member.declaredName }
         } else {

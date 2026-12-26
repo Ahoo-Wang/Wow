@@ -14,8 +14,11 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import com.fasterxml.jackson.annotation.JsonTypeInfo
-import me.ahoo.wow.manifest.tools.probe.JacksonReads
-import me.ahoo.wow.manifest.tools.probe.WrittenNode
+import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.KotlinCreators
+import me.ahoo.wow.manifest.tools.model.ValueClassJson
+import me.ahoo.wow.manifest.tools.model.ValueClassTypes
+import me.ahoo.wow.manifest.tools.model.WrittenNode
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.annotation.JsonSerialize
@@ -23,7 +26,6 @@ import tools.jackson.databind.introspect.AnnotatedField
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.AnnotatedMethod
 import tools.jackson.databind.introspect.AnnotatedParameter
-import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.json.JsonMapper
 import java.lang.reflect.Executable
 import java.lang.reflect.Type
@@ -135,12 +137,11 @@ internal class HeldValueClasses(private val reader: JsonMapper, private val type
     fun by(owner: JavaType, property: WrittenNode.Property): HeldValueClass? {
         val raw = owner.rawClass
         if (!raw.isAnnotationPresent(Metadata::class.java)) return null
-        val read = JacksonReads.reading(raw, reader).findProperties().named(property.internalName)?.primaryMember
+        val read = DescribedClass(raw, reader).readProperty(property.internalName)?.primaryMember
         val reading = read?.takeIf { property.read != null }
         val member = memberOf(raw, property.internalName)
         val declared = valueClassOf(member, reading, owner) ?: return null
-        val written =
-            JacksonReads.writing(raw, StateJson.mapper).findProperties().named(property.internalName)?.primaryMember
+        val written = DescribedClass(raw, StateJson.mapper).writtenProperty(property.internalName)?.primaryMember
         val typeWritten = member?.let { writtenAs(it, owner) }
         val kept = reading?.let { readAs(it, owner) } ?: typeWritten ?: return null
         val isReadUnboxed = kept.rawClass != declared.rawClass && reading !is AnnotatedParameter
@@ -177,9 +178,6 @@ internal class HeldValueClasses(private val reader: JsonMapper, private val type
     private fun typeKept(declared: JavaType, member: JavaType): JavaType =
         if (member.rawClass == declared.rawClass) types.keptBy(member) else types.keptUnboxed(declared)
 
-    private fun List<BeanPropertyDefinition>.named(internalName: String) =
-        firstOrNull { it.internalName == internalName }
-
     private fun memberOf(raw: Class<*>, name: String): KProperty<*>? =
         runCatching { raw.kotlin.memberProperties }.getOrNull().orEmpty().firstOrNull { it.name == name }
 
@@ -210,8 +208,8 @@ internal class HeldValueClasses(private val reader: JsonMapper, private val type
             is WrittenNode.Array, is WrittenNode.Map, is WrittenNode.Reference, is WrittenNode.Declared -> Unit
             else -> return null
         }
-        val definition = JacksonReads.reading(owner, reader).findProperties().named(property.internalName)
-            ?: JacksonReads.writing(owner, StateJson.mapper).findProperties().named(property.internalName)
+        val definition = DescribedClass(owner, reader).readProperty(property.internalName)
+            ?: DescribedClass(owner, StateJson.mapper).writtenProperty(property.internalName)
         return GivenTypeId.of(definition?.primaryMember?.getAnnotation(JsonTypeInfo::class.java))
     }
 }
