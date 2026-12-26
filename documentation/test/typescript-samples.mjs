@@ -67,7 +67,7 @@ export const SOURCES = [
         ...markdown(join(documentation, `docs/${locale}/data`)),
         ...markdown(join(documentation, `docs/${locale}/reference/typescript`)),
     ]),
-    ...['wow-client', 'wow-generator', 'wow-react', 'wow-view-engine', 'wow-view-store'].flatMap((pkg) =>
+    ...['wow-client', 'wow-generator', 'wow-react', 'wow-view-engine', 'wow-view-store', 'wow-ai-tools'].flatMap((pkg) =>
         ['README.md', 'README.zh-CN.md'].map((readme) => join(repository, 'typescript', pkg, readme)),
     ),
     // The view engine's Skills teach by example; their samples compile too.
@@ -87,6 +87,12 @@ const ENTRIES = {
         '@ahoo-wang/wow-view-engine/react-router',
     ],
     'wow-view-store': ['@ahoo-wang/wow-view-store'],
+    'wow-ai-tools': [
+        '@ahoo-wang/wow-ai-tools',
+        '@ahoo-wang/wow-ai-tools/client',
+        '@ahoo-wang/wow-ai-tools/registry',
+        '@ahoo-wang/wow-ai-tools/view',
+    ],
     fetcher: [
         '@ahoo-wang/fetcher',
         '@ahoo-wang/fetcher-decorator',
@@ -101,6 +107,7 @@ function packageOf(page) {
     if (/^skills\/wow-view-/.test(page)) return 'wow-view-engine'
     // The view engine's guides (`typescript/view-engine/*`) document that package.
     if (/(?:^|\/)typescript\/view-engine\/[a-z-]+\.md$/.test(page)) return 'wow-view-engine'
+    if (/(?:^|\/)typescript\/ai-tools\.md$/.test(page)) return 'wow-ai-tools'
     const match = /(?:reference\/typescript\/|^typescript\/)(wow-[a-z-]+)/.exec(page)
     return match && ENTRIES[match[1]] ? match[1] : 'wow-client'
 }

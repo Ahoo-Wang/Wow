@@ -39,6 +39,7 @@ pnpm add @ahoo-wang/fetcher @ahoo-wang/fetcher-eventstream \
 
 ```ts
 import { Fetcher } from '@ahoo-wang/fetcher';
+import type { ToolJsonObject } from '@ahoo-wang/wow-ai-tools';
 import {
   createWowClientTools,
   runWowToolWithApproval,
@@ -64,7 +65,7 @@ export const tools = createWowClientTools({
 
 export async function runTool(
   toolName: string,
-  args: Record<string, unknown>,
+  args: ToolJsonObject,
   conversationId: string,
   signal: AbortSignal,
   confirm: (prompt: unknown) => Promise<boolean>,
@@ -79,8 +80,8 @@ export async function runTool(
       mode: 'review',
       requestApproval: async ({ prompt }) =>
         (await confirm(prompt))
-          ? { approved: true }
-          : { approved: false, reason: 'User declined' },
+          ? 'confirmed'
+          : { outcome: 'declined', reason: 'User declined' },
     },
   );
 }
@@ -89,15 +90,23 @@ export async function runTool(
 ### Browser app with View Engine (lazy-loaded `/view`)
 
 ```tsx
+import type { ReactNode } from 'react';
 import {
   createViewToolRegistry,
   ToolRegistryProvider,
 } from '@ahoo-wang/wow-ai-tools/registry';
+import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import { ViewHost } from '@ahoo-wang/wow-view-engine/ui/workbench';
 
 const registry = createViewToolRegistry();
 
-export function App({ engine, children }) {
+export function App({
+  engine,
+  children,
+}: {
+  engine: ViewEngine;
+  children: ReactNode;
+}) {
   return (
     <ToolRegistryProvider registry={registry}>
       <ViewHost engine={engine}>{children}</ViewHost>
@@ -109,15 +118,31 @@ export function App({ engine, children }) {
 When the assistant drawer opens, lazy-load `composeWowTools` (or `createViewEngineTools`):
 
 ```ts
-const { composeWowTools } = await import('@ahoo-wang/wow-ai-tools/view');
-const tools = composeWowTools({
-  viewEngine: { registry, profile: 'operator' },
-  wowClient: {
-    services: { ordering: { fetcher, allowManifestFetch: false } },
-    defaultService: 'ordering',
-    profile: 'operator',
-  },
-});
+import type { Fetcher } from '@ahoo-wang/fetcher';
+import type { Manifest } from '@ahoo-wang/wow-client';
+import type { ViewToolRegistry } from '@ahoo-wang/wow-ai-tools/registry';
+
+export async function loadTools(
+  registry: ViewToolRegistry,
+  fetcher: Fetcher,
+  trimmedManifest: Manifest,
+) {
+  const { composeWowTools } = await import('@ahoo-wang/wow-ai-tools/view');
+  return composeWowTools({
+    viewEngine: { registry, profile: 'operator' },
+    wowClient: {
+      services: {
+        ordering: {
+          fetcher,
+          manifest: trimmedManifest,
+          allowManifestFetch: false,
+        },
+      },
+      defaultService: 'ordering',
+      profile: 'operator',
+    },
+  });
+}
 ```
 
 ## Writes and Their Tools' Lifetime

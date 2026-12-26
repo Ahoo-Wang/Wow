@@ -14,6 +14,6 @@ description: 各个 Wow TypeScript 包的参考，以及它们的状态与入口
 | `@ahoo-wang/wow-react` | Wow 9.2.0 起在 npm 上 | `@ahoo-wang/wow-react` | [wow-react](./wow-react/) |
 | `@ahoo-wang/wow-view-engine` | Wow 9.2.0 起在 npm 上 | `@ahoo-wang/wow-view-engine`、`/react`、`/spi`、`/ui`、`/testing`、`/react-router` 与样式表；命令行 `wow-view-engine theme-check` | [wow-view-engine](./wow-view-engine/) |
 | `@ahoo-wang/wow-view-store` | Wow 9.2.0 起在 npm 上 | `@ahoo-wang/wow-view-store` | [wow-view-store](./wow-view-store/) |
-| `@ahoo-wang/wow-ai-tools` | Wow 10.0 新增（`@experimental`） | `@ahoo-wang/wow-ai-tools`、`/client`、`/registry`、`/view` | [指南](../../typescript/ai-tools) · [根入口](/reference/typescript/wow-ai-tools/symbols)、[`/client`](/reference/typescript/wow-ai-tools/symbols-client)、[`/registry`](/reference/typescript/wow-ai-tools/symbols-registry)、[`/view`](/reference/typescript/wow-ai-tools/symbols-view)（英文） |
+| `@ahoo-wang/wow-ai-tools` | Wow 10.0.0 起在 npm 上（`@experimental`） | `@ahoo-wang/wow-ai-tools`、`/client`、`/registry`、`/view` | [指南](../../typescript/ai-tools) · [根入口](/reference/typescript/wow-ai-tools/symbols)、[`/client`](/reference/typescript/wow-ai-tools/symbols-client)、[`/registry`](/reference/typescript/wow-ai-tools/symbols-registry)、[`/view`](/reference/typescript/wow-ai-tools/symbols-view)（英文） |
 
-六个包均带 provenance 发布到 npm（其中前五个自 2026-10-03 的 Wow 9.2.0 起发布，`@ahoo-wang/wow-ai-tools` 自 Wow 10.0 起发布）。
+这六个包均带 provenance 发布到 npm。

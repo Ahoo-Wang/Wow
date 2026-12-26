@@ -231,7 +231,7 @@ const RULES = [
     [PACKAGE_DOCS, VIEW_ENGINE_DOCS, DOCS],
   ],
   [
-    /^typescript\/wow-(?:client|generator|view-store)\/README(?:\.zh-CN)?\.md$/,
+    /^typescript\/wow-(?:client|react|generator|view-store|ai-tools)\/README(?:\.zh-CN)?\.md$/,
     [PACKAGE_DOCS, DOCS],
   ],
   // Prose inside a package. No build, story or site reads it; view-engine

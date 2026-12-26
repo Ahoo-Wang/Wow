@@ -101,14 +101,23 @@ Pass `profile` to scope which tools are registered at startup (`'operator'` by d
 | `'operator'` | `'readonly'` + `view_explore` + `view_export` + `form_inspect` + `form_prefill` + write tools whose policies explicitly set `enabled: true` |
 | `'full'` | All tools with dashboard draft editing enabled; every write tool still requires its own policy `enabled: true` |
 
+## What the host must do
+
+The tools stay fail-closed and validate arguments before calling a service, while five responsibilities remain in the host application:
+
+1. **Choose a `ToolProfile` and open write tools explicitly.** Pass `profile` explicitly (`'operator'` by default for `/view`, `'full'` for standalone `/client`). Regardless of profile, every write tool stays disabled until opened by the host: allowlisted policies require `enabled: true` plus an explicit allowlist (`commandPolicy.allowedCommands`, `routePolicy.allowedRoutes`, `actionPolicy.allowedActions`, and `submitPolicy.allowedCommands` and/or `submitPolicy.allowedFormIds`); `view_manage` is flag-gated (`viewManagePolicy.enabled: true`, with `allowSavePersonal` defaulting to `true` once enabled); and `view_export` is a confirmed tool opened by supplying `onExportCsv` in any profile other than `'readonly'`. High-impact operations (`allowDestructive` on commands/forms, `allowWriteMethods` on routes, `allowDanger` on actions, and `allowSaveShared`, `allowPublishSystem`, `allowDelete` on views) each require their own opt-in flag.
+2. **Call `discardConfirmation` after a refusal if you do not use `runWowToolWithApproval`.** `runWowToolWithApproval` automatically calls `tool.discardConfirmation?.(args, ctx)` whenever confirmation is declined, expires, aborts, or fails. If your host drives `tool.precheck`, `tool.confirmation`, and `tool.execute` directly with a custom runner, it must call `await tool.discardConfirmation?.(args, ctx)` on every non-confirmed exit so the frozen confirmation snapshot is invalidated immediately instead of waiting for snapshot TTL expiry (`confirmationTtlMs` on `/client` tools, or the fixed 10-minute `DEFAULT_SNAPSHOT_TTL_MS` on `/view` tools).
+3. **In a browser, inject a trimmed Manifest and set `allowManifestFetch: false`.** Ordinary browser users behind a CoSec gateway are typically not granted `GET /wow/manifest` (and full server Manifests may expose internal routes). Inject a build-time trimmed `manifest` on each `WowServiceEndpoint` and set `allowManifestFetch: false`. When `allowManifestFetch` is `false` without an injected `manifest`, catalog discovery degrades gracefully (`manifest_fetch_disabled`) without requesting the Manifest, `wow_command_execute` and `wow_service_route` answer `'disabled'` until a `manifest` is injected, and read tools pass the aggregate context and name straight to the service, where server authorization decides.
+4. **Filter protocol resources with `canAccess`, scope `/view` registrations, and declare `allowedContentOrigins`.** Pass `canAccess(subject: WowCatalogAccessSubject) => boolean` on `createWowClientTools`, `createWowCatalogProvider`, or `composeWowTools.wowClient` (wired to the host UI's permission checks) so aggregates, commands, datasets, and custom routes the member may not use are hidden from the protocol catalog and refused before `wow_query`, `wow_aggregate`, `wow_command_execute`, or `wow_service_route` executes. Because `/view` tools do not call `canAccess`, register only the definitions, dashboards, and host datasets the member may use with View Engine and `ViewToolRegistry`. Pass `allowedContentOrigins` on `createViewEngineTools` or `composeWowTools.viewEngine` for any external `http(s)://host[:port]` origins that dashboard links or images may target; omitted or empty, only in-app paths and `#fragment`s are allowed, and malformed entries (paths, queries, fragments, credentials, or other schemes) throw `TypeError` when the tools are created.
+5. **For a source that is no Wow service, refuse comparisons of confidential fields in that source.** View tools (`view_inspect`, `view_query`, `view_explore`, `dashboard_control`) withhold confidential values from what they show the assistant, but do not stop filtering or sorting on a confidential field—preventing value probing by comparison belongs to the data source. A Wow service enforces this automatically (`sensitivity.comparable: false` returns `PROTECTED_COMPARISON`); if you plug a custom or non-Wow [`ViewSource`](../reference/typescript/wow-view-engine/engine#api-ViewSource) into View Engine, that source must refuse filters, sorts, search, and aggregations on confidential fields itself.
+
 ## Mode 1: Headless Node.js / MCP server
 
 Use `@ahoo-wang/wow-ai-tools/client` when exposing Wow services to an MCP server, CLI agent or backend orchestrator. No React or DOM runtime is loaded.
 
-<!-- typecheck: skip — @ahoo-wang/wow-ai-tools is not a devDependency of documentation/ -->
-
 ```ts
 import { Fetcher } from '@ahoo-wang/fetcher';
+import type { ToolJsonObject } from '@ahoo-wang/wow-ai-tools';
 import {
   createWowClientTools,
   runWowToolWithApproval,
@@ -142,7 +151,7 @@ export const tools = createWowClientTools({
 // Execute any tool call through the two-phase approval runner.
 export async function invokeTool(
   toolName: string,
-  args: Record<string, unknown>,
+  args: ToolJsonObject,
   conversationId: string,
   signal: AbortSignal,
 ) {
@@ -158,7 +167,9 @@ export async function invokeTool(
       requestApproval: async ({ prompt }) => {
         // Show `prompt.title` and `prompt.lines` to the user in your UI or CLI.
         const approved = await askUser(prompt);
-        return approved ? { approved: true } : { approved: false, reason: 'User declined' };
+        return approved
+          ? 'confirmed'
+          : { outcome: 'declined', reason: 'User declined' };
       },
     },
   );
@@ -173,15 +184,14 @@ In a browser application, keep the initial bundle light: mount `ToolRegistryProv
 
 `ToolRegistryProvider` connects to View Engine's neutral `ViewSurfaceHostContext` automatically—mounted workbenches, embeds, dashboards and action dialogs register themselves with zero boilerplate.
 
-<!-- typecheck: skip — @ahoo-wang/wow-ai-tools is not a devDependency of documentation/ -->
-
 ```tsx
 import type { ReactNode } from 'react';
 import {
   createViewToolRegistry,
   ToolRegistryProvider,
 } from '@ahoo-wang/wow-ai-tools/registry';
-import { ViewHost, type WowViewApp } from '@ahoo-wang/wow-view-engine/ui/workbench';
+import type { WowViewApp } from '@ahoo-wang/wow-view-engine/ui';
+import { ViewHost } from '@ahoo-wang/wow-view-engine/ui/workbench';
 
 // Create one registry per app instance (never a module-level singleton in SSR).
 const registry = createViewToolRegistry();
@@ -197,15 +207,17 @@ export function AppShell({ app, children }: { app: WowViewApp; children: ReactNo
 
 When the assistant opens, lazy-load `composeWowTools` to combine View Engine tools and protocol tools with a single shared `WowCatalogProvider`, unified locale and automatic `resolveLabels` enrichment on `wow_aggregate`:
 
-<!-- typecheck: skip — @ahoo-wang/wow-ai-tools is not a devDependency of documentation/ -->
-
 ```ts
 import type { Fetcher } from '@ahoo-wang/fetcher';
+import type { Manifest } from '@ahoo-wang/wow-client';
+import type { WowCatalogAccessSubject } from '@ahoo-wang/wow-ai-tools/client';
 import type { ViewToolRegistry } from '@ahoo-wang/wow-ai-tools/registry';
 
 export async function loadAssistantTools(
   registry: ViewToolRegistry,
   fetcher: Fetcher,
+  trimmedManifest: Manifest,
+  canUse: (subject: WowCatalogAccessSubject) => boolean,
 ) {
   const { composeWowTools } = await import('@ahoo-wang/wow-ai-tools/view');
 
@@ -226,12 +238,14 @@ export async function loadAssistantTools(
         ordering: {
           fetcher,
           // In browsers behind CoSec, inject a trimmed build-time Manifest
-          // and set allowManifestFetch: false.
+          // and disable runtime GET /wow/manifest fetches.
+          manifest: trimmedManifest,
           allowManifestFetch: false,
         },
       },
       defaultService: 'ordering',
       profile: 'operator',
+      canAccess: canUse,
     },
   });
 }
@@ -267,7 +281,7 @@ Follow three host rules to keep this guarantee intact:
 All client-side checks help the assistant avoid mistakes; **the real security boundary is always the Wow server**. Every request carries the host Fetcher's caller credentials, and the server enforces tenant, owner, space and `AccessPolicy` rules on every read and write.
 
 - **Prompt-injection hardening:** Model arguments never accept auth headers, `Wow-Scope`, `Wow-Space` or tenant overrides. Tool outputs carrying domain records append data-handling boundaries so model instructions treat record text as untrusted data. Dashboard content links are restricted to same-origin app paths unless an external origin is explicitly listed in `allowedContentOrigins`.
-- **Sensitive field withholding:** View tools withhold sensitive fields using View Engine's `isWithheldField` rule (the same rule that blocks sensitive fields from Kanban lanes). `wow_query` and `wow_aggregate` reject filtering, sorting or grouping on non-comparable or non-aggregatable fields (including sensitive dynamic map patterns, and aggregation filters where `sensitivity.aggregationFilterable` is not `true`) before sending the request.
+- **Sensitive field withholding:** View tools withhold sensitive fields using View Engine's `isWithheldField` rule (the same rule that blocks sensitive fields from Kanban lanes), while leaving comparison blocking to the data source (Wow services enforce `PROTECTED_COMPARISON`; custom non-Wow [`ViewSource`](../reference/typescript/wow-view-engine/engine#api-ViewSource) implementations must refuse comparisons on confidential fields themselves). `wow_query` and `wow_aggregate` reject filtering, sorting or grouping on non-comparable or non-aggregatable fields (including sensitive dynamic map patterns, and aggregation filters where `sensitivity.aggregationFilterable` is not `true`) before sending the request.
 - **Complete JSON within byte budgets:** Read tools enforce an output budget (24 KB by default, configurable via `maxOutputBytes`) and shrink rows cleanly with `outputTruncated: true`, guaranteeing valid JSON instead of host-side string truncation.
 - **A missing group is never a zero:** Where a dataset leaves out groups with too few records (`analysis.hidesGroups` in its descriptor), `view_inspect`, the export preview, `wow_aggregate` and headless ad-hoc answers carry a warning that a missing group is not known, so the model does not report it as zero.
 - **Structured errors, never raw throws:** Validation or capability errors return structured error codes, offending paths and available field hints so the model can self-correct on the next turn without disturbing the user's open view.

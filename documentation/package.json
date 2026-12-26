@@ -30,6 +30,7 @@
     "@ahoo-wang/fetcher-eventstream": "catalog:",
     "@ahoo-wang/fetcher-openapi": "catalog:",
     "@ahoo-wang/fetcher-storage": "catalog:",
+    "@ahoo-wang/wow-ai-tools": "workspace:*",
     "@ahoo-wang/wow-client": "workspace:*",
     "@ahoo-wang/wow-generator": "workspace:*",
     "@ahoo-wang/wow-react": "workspace:*",

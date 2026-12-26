@@ -366,6 +366,9 @@ importers:
       '@ahoo-wang/fetcher-storage':
         specifier: 'catalog:'
         version: 8.0.0(@ahoo-wang/fetcher-eventbus@8.0.0)
+      '@ahoo-wang/wow-ai-tools':
+        specifier: workspace:*
+        version: link:../typescript/wow-ai-tools
       '@ahoo-wang/wow-client':
         specifier: workspace:*
         version: link:../typescript/wow-client

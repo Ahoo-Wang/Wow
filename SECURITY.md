@@ -39,6 +39,7 @@ Reports about Wow source code and official release artifacts are in scope. The o
   - [`@ahoo-wang/wow-generator`](https://www.npmjs.com/package/@ahoo-wang/wow-generator)
   - [`@ahoo-wang/wow-view-engine`](https://www.npmjs.com/package/@ahoo-wang/wow-view-engine)
   - [`@ahoo-wang/wow-view-store`](https://www.npmjs.com/package/@ahoo-wang/wow-view-store)
+  - [`@ahoo-wang/wow-ai-tools`](https://www.npmjs.com/package/@ahoo-wang/wow-ai-tools)
 - the official container images (`wow-ops-server`, `wow-view-store-server`, `wow-analytics-catalog-server`, and `wow-migrate-data`);
 - the official `wow-service` Helm chart (`deploy/helm/wow-service`).
 
