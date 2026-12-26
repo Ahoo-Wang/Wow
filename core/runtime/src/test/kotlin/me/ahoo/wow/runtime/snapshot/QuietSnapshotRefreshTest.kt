@@ -27,6 +27,7 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.EventCodec
@@ -49,6 +50,7 @@ import me.ahoo.wow.manifest.SnapshotManifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.runtime.StateCacheOptions
+import me.ahoo.wow.runtime.access.AccessStamping
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.LIFECYCLE_BODIES
@@ -67,6 +69,8 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.SnapshotLoaded.Outcome
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
@@ -162,7 +166,9 @@ class QuietSnapshotRefreshTest {
             history(control, afterModel())
             fingerprintOf(ref).assert().isNotEqualTo(fingerprintOf(control))
             val node = startNode("after", afterModel())
+            fingerprintOf(ref).assert().isNotEqualTo(fingerprintOf(control))
             val fitting = streamsReadBy(node, control)
+            fitting.assert().isEqualTo(1)
 
             // First load: discards the old snapshot, replays the whole history, has the snapshot written again.
             streamsReadBy(node, ref).assert().isGreaterThanOrEqualTo(HISTORY)
@@ -273,7 +279,7 @@ class QuietSnapshotRefreshTest {
             stateCache = StateCacheOptions(capacity = 0),
         )
         val node = ServiceNode(
-            "shop-service",
+            SERVICE,
             name,
             "$name.internal:9090",
             listOf(model),
@@ -286,7 +292,25 @@ class QuietSnapshotRefreshTest {
         nodes += node
         channel.bind(node.address, node.forwardHandler)
         node.start()
+        awaitCaughtUp()
         return node
+    }
+
+    /**
+     * Waits until built-in subscriptions (`wow.snapshot`, `wow.access`) finish scanning the pre-seeded log so their
+     * startup `kernel.streamAt` / log reads cannot run concurrently with [streamsReadBy] measurements.
+     */
+    private suspend fun awaitCaughtUp() {
+        val group = CheckpointGroup(LeaseGroup(SERVICE, TALLY.context))
+        val subscriptions = listOf(SystemSubscriptions.SNAPSHOT, AccessStamping.NAME)
+        eventually {
+            (0 until log.partitions).all { partition ->
+                val head = log.head(partition) ?: return@all true
+                subscriptions.all { sub ->
+                    (checkpoints.loadCheckpoint(group, sub, partition)?.position ?: 0L) >= head
+                }
+            }
+        }
     }
 
     private fun beforeModel(): AggregateModel<TallyBefore> = aggregate(TALLY.context, TALLY.name) {
@@ -356,6 +380,7 @@ class QuietSnapshotRefreshTest {
     }
 
     private companion object {
+        const val SERVICE = "shop-service"
         val TALLY = AggregateType("shop", "tally")
         const val ADDED = "shop.tally.Added"
         const val TENANT = "t"
