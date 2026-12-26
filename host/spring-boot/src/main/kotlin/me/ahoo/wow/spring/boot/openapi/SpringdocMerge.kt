@@ -70,7 +70,8 @@ internal object SpringdocMerge {
         val routes = paths.flatMap { (path, item) -> item.readOperationsMap().keys.map { route(path, it) } }.toSet()
         val byPosition = LinkedHashMap<String, String>(paths.size * 2)
         paths.keys.forEach { path -> byPosition.putIfAbsent(RouteTemplate(path).positionForm, path) }
-        wow.paths.orEmpty().forEach { (path, item) ->
+        val (exactKeys, otherKeys) = wow.paths.orEmpty().entries.partition { it.key in paths }
+        (exactKeys + otherKeys).forEach { (path, item) ->
             val clashes = item.readOperationsMap().keys.filter { route(path, it) in routes }
             if (clashes.isNotEmpty()) {
                 conflicts += clashes.joinToString(", ") { "$it $path is a route of both" }

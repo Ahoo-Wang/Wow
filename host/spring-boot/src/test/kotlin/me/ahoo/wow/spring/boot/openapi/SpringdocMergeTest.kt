@@ -317,6 +317,28 @@ class SpringdocMergeTest {
         besideApp.paths["/shop/entries/{n:[0-9]+}"]!!.get.parameters.single().name.assert().isEqualTo("n")
     }
 
+    @Test
+    fun `exact-key Wow route merges into application path before regex-distinct sibling regardless of order`() {
+        val routes = listOf(
+            "/shop/entries/{code:[a-z]+}" to Operation().operationId("byCode").addParametersItem(pathParam("code")),
+            "/shop/entries/{id}" to Operation().operationId("byId").addParametersItem(pathParam("id")),
+        )
+        listOf(routes, routes.reversed()).forEach { ordered ->
+            val target = springdoc().path(
+                "/shop/entries/{id}",
+                PathItem().post(Operation().operationId("appPost").addParametersItem(pathParam("id"))),
+            )
+            val wowPaths = Paths()
+            ordered.forEach { (path, op) -> wowPaths.addPathItem(path, PathItem().get(op)) }
+            val wowDoc = OpenAPI(SpecVersion.V31).info(Info().title("shop-service").version("1")).paths(wowPaths)
+            SpringdocMerge.merge(target, wowDoc)
+            target.paths.keys.assert().containsExactlyInAnyOrder("/shop/entries/{id}", "/shop/entries/{code:[a-z]+}")
+            target.paths["/shop/entries/{id}"]!!.post.operationId.assert().isEqualTo("appPost")
+            target.paths["/shop/entries/{id}"]!!.get.operationId.assert().isEqualTo("byId")
+            target.paths["/shop/entries/{code:[a-z]+}"]!!.get.operationId.assert().isEqualTo("byCode")
+        }
+    }
+
     private fun pathParam(name: String) =
         io.swagger.v3.oas.models.parameters.Parameter().`in`("path").name(name).required(true)
 

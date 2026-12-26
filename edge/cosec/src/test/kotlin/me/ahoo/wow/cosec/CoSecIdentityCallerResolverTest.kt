@@ -511,24 +511,25 @@ class CoSecIdentityCallerResolverTest {
                 "",
                 "   ",
                 "a\u0000b",
-                "\uD800",
-                "a\uDC00b",
                 "a".repeat(128),
                 "a".repeat(129),
             )
-            fun quote(value: String): String = WowJson.mapper.writeValueAsString(value)
+            // Unpaired UTF-16 surrogates must be encoded as JSON \uXXXX escapes so UTF-8 encoding does not map them to '?'.
+            val quotedCandidates = candidates.map { it to WowJson.mapper.writeValueAsString(it) } + listOf(
+                "unpaired-high-surrogate" to """"\uD800"""",
+                "unpaired-low-surrogate" to """"a\uDC00b"""",
+            )
             fun checkParity(label: String, json: String) {
                 val encoded = encodeJson(json)
                 val cosecAccepted = runCatching { IdentityCodec.decode(encoded) }.isSuccess
                 val resolverAccepted = resolver.parseHeader(encoded) != null
                 resolverAccepted.assert().describedAs("$label ($json)").isEqualTo(cosecAccepted)
             }
-            for (value in candidates) {
-                val q = quote(value)
-                checkParity("tenant=$value", fullPayload(exp, iat, tenant = q))
-                checkParity("sub=$value", fullPayload(exp, iat, sub = q))
-                checkParity("scope.app=$value", fullPayload(exp, iat, scope = """{"app":$q,"space":""}"""))
-                checkParity("scope.space=$value", fullPayload(exp, iat, scope = """{"app":"","space":$q}"""))
+            for ((label, q) in quotedCandidates) {
+                checkParity("tenant=$label", fullPayload(exp, iat, tenant = q))
+                checkParity("sub=$label", fullPayload(exp, iat, sub = q))
+                checkParity("scope.app=$label", fullPayload(exp, iat, scope = """{"app":$q,"space":""}"""))
+                checkParity("scope.space=$label", fullPayload(exp, iat, scope = """{"app":"","space":$q}"""))
             }
         }
 
