@@ -28,17 +28,23 @@ import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem
 import co.elastic.clients.elasticsearch.core.bulk.OperationType
 import co.elastic.clients.elasticsearch.core.mget.MultiGetResponseItem
 import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient
+import co.elastic.clients.elasticsearch.indices.GetIndexRequest
 import co.elastic.clients.elasticsearch.indices.GetMappingRequest
 import co.elastic.clients.elasticsearch.indices.GetMappingResponse
+import co.elastic.clients.util.ObjectBuilder
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.elasticsearch.ElasticsearchBulk
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotRebuildContext
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotTable
@@ -47,6 +53,7 @@ import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.CompletableFuture
+import java.util.function.Function
 
 /**
  * Unit tests for [ElasticsearchSnapshotWriter] and internal refresh isolation: narrow `_source` head reads on `save` /
@@ -229,56 +236,73 @@ class ElasticsearchSnapshotWriterTest {
         staleWritten.path("state").path("secret").stringValue().assert().isEqualTo("keep-me")
     }
 
-    @Test
-    fun `internal writes replace, rewrite, and markStale always use Refresh False even under Refresh WaitFor`(): Unit =
-        runBlocking {
-            val snap = snapshot(order, "o1", version = 1, stateRevision = 1, epoch = 1)
-            val snapDoc = ElasticsearchSnapshotDocuments.document(snap)
-            val snapIndex = names.snapshots("shop", "order")
-            val indexRequests = mutableListOf<IndexRequest<ObjectNode>>()
-            val client = mockk<ElasticsearchAsyncClient> {
-                every { indices() } returns emptyIndices()
-                every { get(any<GetRequest>(), ObjectNode::class.java) } answers {
-                    val req = firstArg<GetRequest>()
-                    val doc = if (req.index() == snapIndex) snapDoc else null
-                    CompletableFuture.completedFuture(
-                        mockk<GetResponse<ObjectNode>> {
-                            every { found() } returns (doc != null)
-                            every { source() } returns doc
-                            every { seqNo() } returns 1L
-                            every { primaryTerm() } returns 1L
-                        },
-                    )
-                }
-                every { index(any<IndexRequest<ObjectNode>>()) } answers {
-                    indexRequests += firstArg<IndexRequest<ObjectNode>>()
-                    CompletableFuture.completedFuture(mockk<IndexResponse>())
-                }
-            }
-            val store = ElasticsearchSnapshotStore(client, names, "shop", ddl = Ddl.NONE, refresh = Refresh.WaitFor)
-
-            store.replace(order, null, SnapshotTable(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
-            store.rewrite(
-                snap.copyWith(epoch = 2, stateRevision = 2),
-                SnapshotTag(version = 1, epoch = 1, schemaFingerprint = "fp", staleVersion = null),
-            ).assert().isTrue()
-            store.markStale(snap.ref).assert().isTrue()
-
-            indexRequests.assert().hasSize(3)
-            indexRequests.map { it.refresh() }.assert().containsExactly(Refresh.False, Refresh.False, Refresh.False)
-
-            // Under explicit Refresh.True (`immediate`), metadata/markStale stay False while rewrite honors True.
-            indexRequests.clear()
-            val immediateStore =
-                ElasticsearchSnapshotStore(client, names, "shop", ddl = Ddl.NONE, refresh = Refresh.True)
-            immediateStore.replace(order, null, SnapshotTable(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
-            immediateStore.rewrite(
-                snap.copyWith(epoch = 2, stateRevision = 2),
-                SnapshotTag(version = 1, epoch = 1, schemaFingerprint = "fp", staleVersion = null),
-            ).assert().isTrue()
-            immediateStore.markStale(snap.ref).assert().isTrue()
-            indexRequests.map { it.refresh() }.assert().containsExactly(Refresh.False, Refresh.True, Refresh.False)
+    private fun missingIndices(): ElasticsearchIndicesAsyncClient {
+        val missing = co.elastic.clients.elasticsearch._types.ElasticsearchException(
+            "es/indices.get",
+            co.elastic.clients.elasticsearch._types.ErrorResponse.of {
+                it.status(404).error(ErrorCause.of { e -> e.type("index_not_found_exception").reason("missing") })
+            },
+        )
+        return mockk {
+            every { getMapping(any<GetMappingRequest>()) } returns CompletableFuture.completedFuture(
+                mockk<GetMappingResponse> { every { mappings() } returns emptyMap() },
+            )
+            every {
+                get(any<Function<GetIndexRequest.Builder, ObjectBuilder<GetIndexRequest>>>())
+            } returns CompletableFuture.failedFuture(missing)
         }
+    }
+
+    @Test
+    fun `internal writes honor Refresh False while live rewrite keeps WaitFor and rebuild rewrite skips WaitFor`():
+        Unit = runBlocking {
+        val snap = snapshot(order, "o1", version = 1, stateRevision = 1, epoch = 1)
+        val snapDoc = ElasticsearchSnapshotDocuments.document(snap)
+        val snapIndex = names.snapshots("shop", "order")
+        val tableDoc = ElasticsearchSnapshotTables.document(null, SnapshotTable(1, fill = SnapshotFill.SUBSCRIPTION))
+        val indexRequests = mutableListOf<IndexRequest<ObjectNode>>()
+        val client = mockk<ElasticsearchAsyncClient> {
+            every { indices() } returns missingIndices()
+            every { get(any<GetRequest>(), ObjectNode::class.java) } answers {
+                val req = firstArg<GetRequest>()
+                val doc = when (req.index()) {
+                    snapIndex -> snapDoc
+                    names.snapshotTables -> tableDoc.takeIf { req.id() == snapIndex }
+                    else -> null
+                }
+                CompletableFuture.completedFuture(
+                    mockk<GetResponse<ObjectNode>> {
+                        every { found() } returns (doc != null)
+                        every { source() } returns doc
+                        every { seqNo() } returns 1L
+                        every { primaryTerm() } returns 1L
+                    },
+                )
+            }
+            every { index(any<IndexRequest<ObjectNode>>()) } answers {
+                indexRequests += firstArg<IndexRequest<ObjectNode>>()
+                CompletableFuture.completedFuture(mockk<IndexResponse>())
+            }
+        }
+        val store = ElasticsearchSnapshotStore(client, names, "shop", ddl = Ddl.NONE, refresh = Refresh.WaitFor)
+        val tag = SnapshotTag(version = 1, epoch = 1, schemaFingerprint = "fp", staleVersion = null)
+        val rewritten = snap.copyWith(epoch = 2, stateRevision = 2)
+        val table = SnapshotTable(1, fill = SnapshotFill.SUBSCRIPTION)
+        store.replace(payment, null, table).assert().isTrue()
+        store.markStale(snap.ref).assert().isTrue()
+        store.rewrite(rewritten, tag).assert().isTrue()
+        withContext(SnapshotRebuildContext) { store.rewrite(rewritten, tag).assert().isTrue() }
+        store.removedUnder("order").assert().isTrue()
+        indexRequests.map { it.refresh() }.assert()
+            .containsExactly(Refresh.False, Refresh.False, Refresh.WaitFor, Refresh.False, Refresh.False)
+
+        indexRequests.clear()
+        val immediate = ElasticsearchSnapshotStore(client, names, "shop", ddl = Ddl.NONE, refresh = Refresh.True)
+        immediate.replace(payment, null, table).assert().isTrue()
+        withContext(SnapshotRebuildContext) { immediate.rewrite(rewritten, tag).assert().isTrue() }
+        immediate.markStale(snap.ref).assert().isTrue()
+        indexRequests.map { it.refresh() }.assert().containsExactly(Refresh.False, Refresh.True, Refresh.False)
+    }
 
     @Test
     fun `saveOne gives up after MAX_ATTEMPTS conflicts and returns early if MarkStale becomes Keep on full reload`():
@@ -375,5 +399,106 @@ class ElasticsearchSnapshotWriterTest {
                 runBlocking { conflictStore.saveAll(listOf(snapshot(order, "o1", version = 1))) }
             }.hasMessageContaining(orderIndex)
                 .hasMessageContaining("${ElasticsearchSnapshotStore.MAX_ATTEMPTS}")
+        }
+
+    @Test
+    fun `multi-index bulk isolates 404 missing alias, 400 refused, and 409 conflict retry per index`(): Unit =
+        runBlocking {
+            val orderIndex = names.snapshots("shop", "order")
+            val paymentIndex = names.snapshots("shop", "payment")
+            val oOk = snapshot(order, "o-ok", 1)
+            val oConflict = snapshot(order, "o-conflict", 1)
+            val pMissing = snapshot(payment, "p-missing", 1)
+            val pBad = snapshot(payment, "p-bad", 1)
+            val conflictId = ElasticsearchNames.documentId(oConflict.ref)
+            val missingId = ElasticsearchNames.documentId(pMissing.ref)
+            val badId = ElasticsearchNames.documentId(pBad.ref)
+            var conflictedOnce = false
+            val bulkRequests = mutableListOf<BulkRequest>()
+            val client = mockk<ElasticsearchAsyncClient> {
+                every { indices() } returns emptyIndices()
+                every { mget(any<MgetRequest>(), ObjectNode::class.java) } answers {
+                    val req = firstArg<MgetRequest>()
+                    val idx = checkNotNull(req.index())
+                    CompletableFuture.completedFuture(
+                        MgetResponse.of<ObjectNode> { it.docs(req.ids().map { id -> mgetItem(idx, id, null) }) },
+                    )
+                }
+                every { bulk(any<BulkRequest>()) } answers {
+                    val req = firstArg<BulkRequest>()
+                    bulkRequests += req
+                    val items = req.operations().map { op ->
+                        val idx = op.create<ObjectNode>().index() ?: checkNotNull(req.index())
+                        val id = checkNotNull(op.create<ObjectNode>().id())
+                        when {
+                            id == conflictId && !conflictedOnce -> {
+                                conflictedOnce = true
+                                bulkItem(idx, id, 409, "version_conflict_engine_exception")
+                            }
+                            id == missingId -> bulkItem(idx, id, 404, "index_not_found_exception")
+                            id == badId -> bulkItem(idx, id, 400, "mapper_parsing_exception")
+                            else -> bulkItem(idx, id, 201)
+                        }
+                    }
+                    CompletableFuture.completedFuture(BulkResponse.of { it.took(1).errors(true).items(items) })
+                }
+            }
+            val store = ElasticsearchSnapshotStore(client, names, "shop", ddl = Ddl.NONE)
+            val outcomes = store.saveAll(listOf(oOk, oConflict, pMissing, pBad))
+
+            outcomes[0].assert().isEqualTo(SnapshotSaveOutcome.Written)
+            outcomes[1].assert().isEqualTo(SnapshotSaveOutcome.Written)
+            (outcomes[2] as SnapshotSaveOutcome.Failed).cause.assert().isInstanceOf(MissingAliasException::class.java)
+            (outcomes[3] as SnapshotSaveOutcome.Failed).cause.assert().isInstanceOf(StorageRefusedException::class.java)
+            bulkRequests.map { it.index() }.assert().containsExactly(null, orderIndex)
+        }
+
+    @Test
+    fun `small maxBulkBytes splits multi-type batch into mixed and single-index chunks and counts index bytes`(): Unit =
+        runBlocking {
+            val orderIndex = names.snapshots("shop", "order")
+            val paymentIndex = names.snapshots("shop", "payment")
+            val o1 = snapshot(order, "o1", 1)
+            val p1 = snapshot(payment, "p1", 1)
+            val p2 = snapshot(payment, "p2", 1)
+            val doc = ElasticsearchSnapshotDocuments.written(o1)
+            val id = ElasticsearchNames.documentId(o1.ref)
+            val withoutIndex = ElasticsearchBulk.entryBytes(doc, id)
+            val withIndex = ElasticsearchBulk.entryBytes(doc, id, orderIndex)
+            withIndex.assert().isGreaterThan(withoutIndex)
+
+            val bulkRequests = mutableListOf<BulkRequest>()
+            val client = mockk<ElasticsearchAsyncClient> {
+                every { indices() } returns emptyIndices()
+                every { mget(any<MgetRequest>(), ObjectNode::class.java) } answers {
+                    val req = firstArg<MgetRequest>()
+                    val idx = checkNotNull(req.index())
+                    CompletableFuture.completedFuture(
+                        MgetResponse.of<ObjectNode> { it.docs(req.ids().map { d -> mgetItem(idx, d, null) }) },
+                    )
+                }
+                every { bulk(any<BulkRequest>()) } answers {
+                    val req = firstArg<BulkRequest>()
+                    bulkRequests += req
+                    val items = req.operations().map { op ->
+                        val idx = op.create<ObjectNode>().index() ?: checkNotNull(req.index())
+                        bulkItem(idx, checkNotNull(op.create<ObjectNode>().id()), 201)
+                    }
+                    CompletableFuture.completedFuture(BulkResponse.of { it.took(1).errors(false).items(items) })
+                }
+            }
+            val store = ElasticsearchSnapshotStore(
+                client,
+                names,
+                "shop",
+                ddl = Ddl.NONE,
+                maxBulkBytes = (withIndex * 2 + 32).toInt(),
+            )
+            store.saveAll(listOf(o1, p1, p2)).assert().containsOnly(SnapshotSaveOutcome.Written)
+            // Chunk 1 holds [o1, p1] (mixed -> bulk.index == null); chunk 2 holds [p2] (single -> bulk.index == payment).
+            bulkRequests.map { it.index() }.assert().containsExactly(null, paymentIndex)
+            bulkRequests[0].operations().map { it.create<ObjectNode>().index() }
+                .assert().containsExactly(orderIndex, paymentIndex)
+            bulkRequests[1].operations().map { it.create<ObjectNode>().index() }.assert().containsExactly(null)
         }
 }

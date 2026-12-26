@@ -28,6 +28,7 @@ import me.ahoo.wow.runtime.access.WalkLease
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.replaying
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
+import me.ahoo.wow.spi.snapshot.SnapshotRebuildContext
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
@@ -255,18 +256,20 @@ internal class SnapshotRebuildLoop(
         val rebuilds = target.rebuilds
         var ended = Rewrite.NO_STREAM
         val work: suspend () -> Unit = {
-            val derived = if (pending.tag.staleVersion == null) {
-                val stored = target.load(ref)
-                replaying(ref) { rederived(kernel, model as AggregateModel<Any>, pending, stored, claim.epoch) }
-            } else {
-                Rederivation.Replay
-            }
-            ended = when (derived) {
-                Rederivation.Skip -> Rewrite.SKIPPED
-                is Rederivation.Derived ->
-                    if (rebuilds.rewrite(derived.record, pending.tag)) Rewrite.WRITTEN else Rewrite.SKIPPED
+            withContext(SnapshotRebuildContext) {
+                val derived = if (pending.tag.staleVersion == null) {
+                    val stored = target.load(ref)
+                    replaying(ref) { rederived(kernel, model as AggregateModel<Any>, pending, stored, claim.epoch) }
+                } else {
+                    Rederivation.Replay
+                }
+                ended = when (derived) {
+                    Rederivation.Skip -> Rewrite.SKIPPED
+                    is Rederivation.Derived ->
+                        if (rebuilds.rewrite(derived.record, pending.tag)) Rewrite.WRITTEN else Rewrite.SKIPPED
 
-                Rederivation.Replay -> replayAndRewrite(target, model, claim, pending)
+                    Rederivation.Replay -> replayAndRewrite(target, model, claim, pending)
+                }
             }
         }
         val storeSkips = skips[store]

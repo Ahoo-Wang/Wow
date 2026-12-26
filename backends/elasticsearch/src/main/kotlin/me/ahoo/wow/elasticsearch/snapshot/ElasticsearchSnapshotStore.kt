@@ -22,6 +22,7 @@ import co.elastic.clients.elasticsearch._types.SortOrder
 import co.elastic.clients.elasticsearch.core.SearchRequest
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -42,6 +43,7 @@ import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotNewest
+import me.ahoo.wow.spi.snapshot.SnapshotRebuildContext
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
@@ -70,8 +72,10 @@ import tools.jackson.databind.node.ObjectNode
  *
  * The claimed state revision of each index is a document of the snapshot table index ([ElasticsearchNames.snapshotTables]),
  * keyed by the snapshot index, guarded the same way and written over the record as read, so that a field a later
- * version added is kept ([ElasticsearchSnapshotTables.document]). Writes become visible to searches as [refresh] says: within the
- * index's refresh interval by default, or, with `wait_for`, once the write returns.
+ * version added is kept ([ElasticsearchSnapshotTables.document]). Snapshot writes become visible to searches as
+ * [refresh] says: within the index's refresh interval by default, or, with `wait_for`, once the write returns.
+ * Internal `wow_snapshot_table` and `markStale` writes never refresh, and background rebuild [rewrite]s running under
+ * [SnapshotRebuildContext] skip `wait_for` (live subscription rewrites keep [refresh]).
  */
 @InternalWowApi
 class ElasticsearchSnapshotStore internal constructor(
@@ -276,9 +280,10 @@ class ElasticsearchSnapshotStore internal constructor(
             if (ElasticsearchSnapshotDocuments.tagOf(stored.source) != before) {
                 return@unlessRemoved false
             }
-            // Rebuild scans explicitly refresh before scanning pending snapshots; never stall rewrites on wait-for,
-            // while still honoring explicit `refresh: immediate`.
-            val rewriteRefresh = if (refresh == Refresh.WaitFor) Refresh.False else refresh
+            // Background rebuild scans explicitly refresh before scanning pending snapshots; skip wait-for stalls only
+            // when called under SnapshotRebuildContext so live subscription mismatch rewrites still honor wait-for.
+            val inBackgroundRebuild = currentCoroutineContext()[SnapshotRebuildContext.Key] != null
+            val rewriteRefresh = if (refresh == Refresh.WaitFor && inBackgroundRebuild) Refresh.False else refresh
             documents.write(
                 index,
                 id,

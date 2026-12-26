@@ -46,6 +46,7 @@ internal object ElasticsearchSnapshotDecisions {
 
     /** The document fields `save` and `saveAll` read first to decide writes without transferring full `_source`. */
     val SAVE_HEAD_FIELDS: List<String> = listOf(
+        AGGREGATE_ID,
         VERSION,
         STATE_REVISION,
         CLAIM_EPOCH,

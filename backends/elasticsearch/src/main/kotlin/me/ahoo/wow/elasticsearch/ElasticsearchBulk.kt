@@ -30,9 +30,9 @@ internal object ElasticsearchBulk {
     const val DEFAULT_MAX_BYTES: Int = 16 * 1024 * 1024
 
     /**
-     * Conservative fixed byte allowance for a `_bulk` item's NDJSON action line (operation kind, `_id` key, optional
-     * `if_seq_no` and `if_primary_term`, braces, quotes, and both trailing newlines), excluding the JSON-encoded `_id`
-     * and document body themselves.
+     * Conservative fixed byte allowance for a `_bulk` item's NDJSON action line (operation kind, optional `_index` key,
+     * `_id` key, optional `if_seq_no` and `if_primary_term`, braces, quotes, and both trailing newlines), excluding the
+     * JSON-encoded `_index`, `_id`, and document body themselves.
      */
     internal const val ACTION_OVERHEAD: Long = 128L
 
