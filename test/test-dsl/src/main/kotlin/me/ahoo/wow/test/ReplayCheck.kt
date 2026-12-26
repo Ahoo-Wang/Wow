@@ -17,16 +17,21 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.EventCodec
 import tools.jackson.databind.JsonNode
+import java.util.Locale
+import java.util.TimeZone
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Whether a state is a function of its events alone, as every node that replays the log rebuilds it: each state a
  * commit left is written as JSON when it commits ([record]), and once the JVM's clock has moved on, the state at that
- * version is rebuilt from what the specification was given, its events or its given state, and the streams since
- * ([replay]), and written again ([verify]). A property or a sourcing function that reads a clock finer than a
- * millisecond, or a random source, makes the two differ every time; one that reads a date, or compares with a
- * deadline, only across its boundary, which a detekt rule catches instead. There is nothing to allow: a state that
- * its events do not determine differs between the nodes that rebuild it.
+ * version is rebuilt under two fixed alternate default time zones and locales (`GMT+14:00` + `tr-TR` and `GMT-11:00` +
+ * `en-US`) from what the specification was given, its events or its given state, and the streams since ([replay]), and
+ * written again ([verify]). Because `GMT+14:00` and `GMT-11:00` are 25 hours apart and `tr-TR` vs `en-US` differ in
+ * both decimal separator and `I`/`i` case folding, a property or sourcing function that reads a clock finer than a
+ * millisecond, a random source, or the JVM's default time zone or locale makes at least one rebuild differ every time;
+ * one that reads a coarse date, or compares with a deadline, only across its boundary, which a detekt purity rule
+ * catches at build time instead. There is nothing to allow: a state that its events do not determine differs between
+ * the nodes that rebuild it.
  *
  * [replay] goes by the events alone, as the log gives them back, and never reads the state from its JSON: the state the
  * commit left was decided on and evolved from one read back so ([AggregateSpec]), and a rebuild that took the same way
@@ -37,7 +42,12 @@ internal class ReplayCheck(
     private val stored: StoredForm,
     private val replay: (Int) -> Any,
 ) {
-    private class Left(val command: String, val version: Int, val state: JsonNode, val writtenAt: Long)
+    private class Left(
+        val command: String,
+        val version: Int,
+        val state: JsonNode,
+        val writtenAt: Long,
+    )
 
     private val left = mutableListOf<Left>()
 
@@ -45,7 +55,12 @@ internal class ReplayCheck(
     fun record(command: Command<*>, outcome: CommandOutcome) {
         if (outcome !is CommandOutcome.Committed) return
         val name = "${command.body.javaClass.simpleName} (${command.id})"
-        left += Left(name, outcome.stream.version, treeOf(outcome.state), System.currentTimeMillis())
+        left += Left(
+            name,
+            outcome.stream.version,
+            treeOf(outcome.state),
+            System.currentTimeMillis(),
+        )
     }
 
     /**
@@ -55,9 +70,9 @@ internal class ReplayCheck(
     private fun treeOf(state: Any): JsonNode = codec.mapper.readTree(stored.of(codec.stateText(state)))
 
     /**
-     * Rebuilds each state [record] wrote, once the clock has moved past the time it was written at, and fails, by
-     * [located], on the first that differs: never on a coroutine's thread, which a wait of up to a millisecond would
-     * hold.
+     * Rebuilds each state [record] wrote, once the clock has moved past the time it was written at, under each
+     * alternate default time zone and locale pair ([ALTERNATE_DEFAULTS]), and fails, by [located], on the first that
+     * differs: never on a coroutine's thread, which a wait of up to a millisecond would hold.
      */
     fun verify(located: (AssertionError, String) -> AssertionError) {
         // The last was written last.
@@ -65,16 +80,58 @@ internal class ReplayCheck(
         val checked = left.toList()
         left.clear()
         awaitTick(written)
-        checked.forEach {
-            val differences = StructuralDiff.of(it.state, treeOf(replay(it.version)))
-            if (differences.isNotEmpty()) {
-                throw located(AssertionError(MESSAGE + StructuralDiff.lines(differences) + "\n" + WAY_OUT), it.command)
+        checked.forEach { entry ->
+            ALTERNATE_DEFAULTS.forEach { (zone, locale) ->
+                val rebuilt = withDefaults(zone, locale) { treeOf(replay(entry.version)) }
+                val differences = StructuralDiff.of(entry.state, rebuilt)
+                if (differences.isNotEmpty()) {
+                    throw located(
+                        AssertionError(MESSAGE + StructuralDiff.lines(differences) + "\n" + WAY_OUT),
+                        entry.command,
+                    )
+                }
             }
         }
     }
 
     internal companion object {
         private val MAX_WAIT = 100.milliseconds
+
+        /**
+         * Serializes [ReplayCheck]'s own JVM-wide default [TimeZone] / [Locale] swaps within a JVM; projects enabling
+         * parallel JUnit execution should additionally annotate specs with `@ResourceLock(Resources.TIME_ZONE)` and
+         * `@ResourceLock(Resources.LOCALE)`.
+         */
+        private val DEFAULTS_LOCK = Any()
+        private val PLUS_FOURTEEN = TimeZone.getTimeZone("GMT+14:00")
+        private val MINUS_ELEVEN = TimeZone.getTimeZone("GMT-11:00")
+        private val TURKISH = Locale.forLanguageTag("tr-TR")
+        internal val ALTERNATE_DEFAULTS: List<Pair<TimeZone, Locale>> = listOf(
+            PLUS_FOURTEEN to TURKISH,
+            MINUS_ELEVEN to Locale.US,
+        )
+
+        /**
+         * Runs [block] while the JVM default [TimeZone] and [Locale] are temporarily set to [zone] and [locale],
+         * restoring the previous defaults (including `DISPLAY` and `FORMAT` locale categories) in `finally` under
+         * [DEFAULTS_LOCK].
+         */
+        internal fun <T> withDefaults(zone: TimeZone, locale: Locale, block: () -> T): T = synchronized(DEFAULTS_LOCK) {
+            val previousZone = TimeZone.getDefault()
+            val previousLocale = Locale.getDefault()
+            val previousDisplay = Locale.getDefault(Locale.Category.DISPLAY)
+            val previousFormat = Locale.getDefault(Locale.Category.FORMAT)
+            TimeZone.setDefault(zone)
+            Locale.setDefault(locale)
+            try {
+                block()
+            } finally {
+                TimeZone.setDefault(previousZone)
+                Locale.setDefault(previousLocale)
+                Locale.setDefault(Locale.Category.DISPLAY, previousDisplay)
+                Locale.setDefault(Locale.Category.FORMAT, previousFormat)
+            }
+        }
 
         /**
          * Waits for the JVM's clock ([wallClock], milliseconds) to move past [millis], spinning: under a millisecond,
@@ -103,8 +160,9 @@ internal class ReplayCheck(
         private const val MESSAGE = "Rebuilt from its log once the clock had moved on, the state is not the one the " +
             "command left (expected the command's, was the rebuilt one's):"
         private const val WAY_OUT = "A state is a function of its events: take the time from the event, its commit " +
-            "or the command's @OccurredAt, not the clock; a random value is made in the command function and carried " +
-            "by the event. A map's keys come back in another order: go by the key, sort them, or keep the order in a " +
-            "list. One mutable object held in two members comes back as two: keep it in one, and its id in the other."
+            "or the command's @OccurredAt, not the clock; pass an explicit ZoneId or Locale rather than the JVM " +
+            "default; a random value is made in the command function and carried by the event. A map's keys come back " +
+            "in another order: go by the key, sort them, or keep the order in a list. One mutable object held in two " +
+            "members comes back as two: keep it in one, and its id in the other."
     }
 }

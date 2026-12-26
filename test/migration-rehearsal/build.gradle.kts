@@ -23,6 +23,12 @@ plugins {
     id("me.ahoo.wow")
 }
 
+// Rehearsal traffic drivers live beside the example domain in this non-published module and legitimately read clocks
+// and random seeds; keep wowDetektPurity active on the domain aggregates and saga under rehearsal/example/.
+tasks.matching { it.name == "wowDetektPurity" }.configureEach {
+    (this as SourceTask).exclude("**/rehearsal/driver/**")
+}
+
 application {
     mainClass.set("me.ahoo.wow.rehearsal.RehearsalServerKt")
 }

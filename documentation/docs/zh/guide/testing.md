@@ -88,7 +88,7 @@ class AccountSpec {
 ::: tip 每次提交自动执行的四项架构不变量校验
 即使不写额外断言，`aggregateSpec` 也会在每次提交后自动拦截以下缺陷：
 1. 命令函数直接修改了 `state`，而非通过返回事件演化状态。
-2. 从已提交事件重算出的状态 JSON 与当前不一致（立即揪出非确定性的 `Instant.now()` 或随机数）。
+2. 在时钟前进以及切换到不同 JVM 默认时区（`GMT+14:00`、`GMT-11:00`）与区域设置（`tr-TR`、`en-US`）后，从已提交事件重算出的状态 JSON 与当前不一致——立即揪出非确定性的 `Instant.now()`、随机数，以及隐式默认时区或区域读取。若构建开启了 JUnit 5 并行执行（`junit.jupiter.execution.parallel.enabled=true`），请为测试类（及其他依赖默认时区/区域的测试）添加 `@ResourceLock(Resources.TIME_ZONE)` 与 `@ResourceLock(Resources.LOCALE)`。
 3. 提交的事件或状态不符合编译期 Manifest Schema，或在未标注路径泄露了 `@Sensitive` 值。
 4. 演化逻辑依赖映射的键序，或在两个状态成员间共享同一个可变对象：事件按 PostgreSQL `jsonb` 的键序保存（[JSON 中的值](../reference/json-values)），每条命令也基于按该顺序读回的状态做决定（因此针对结果的断言会捕获假定写入顺序的命令逻辑）。
 :::

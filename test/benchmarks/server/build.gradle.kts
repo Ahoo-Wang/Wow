@@ -22,6 +22,17 @@ plugins {
     id("me.ahoo.wow")
 }
 
+// Benchmark harness drivers live beside the transfer domain in this non-published module and legitimately measure
+// elapsed time with System.nanoTime() / System.currentTimeMillis(); keep wowDetektPurity active on the domain files.
+tasks.matching { it.name == "wowDetektPurity" }.configureEach {
+    (this as SourceTask).exclude(
+        "**/raw/**",
+        "**/AccessWalkBench.kt",
+        "**/Bench*.kt",
+        "**/ComponentBench.kt",
+    )
+}
+
 application {
     mainClass.set("me.ahoo.wow.benchmark.transfer.TransferServerKt")
 }

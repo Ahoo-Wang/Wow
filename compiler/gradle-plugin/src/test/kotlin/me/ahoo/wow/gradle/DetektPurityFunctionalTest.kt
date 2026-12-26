@@ -16,6 +16,7 @@ package me.ahoo.wow.gradle
 import me.ahoo.test.asserts.assert
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -90,10 +91,6 @@ class DetektPurityFunctionalTest {
                 compilerOptions {
                     jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
                 }
-            }
-
-            tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
-                jvmTarget = "21"
             }
 
             repositories {
@@ -367,5 +364,276 @@ class DetektPurityFunctionalTest {
             "@ServiceRoute",
             "@Suppress(\"ForbiddenMethodCall\")",
         )
+    }
+
+    @Test
+    @Suppress("LongMethod") // End-to-end TestKit verification for #10429.
+    fun `check runs wowDetektPurity for clocks, randoms, zones, and locales without firing unrelated detekt rules`() {
+        // Put a strict unrelated rule (MaxLineLength = 40) in the user's detekt.yml that `wowDetektPurity` must NOT
+        // enforce (only `detekt` / `detektMain` enforce user rules; `detekt` itself is disabled here so we isolate
+        // `wowDetektPurity` in `check`).
+        write(
+            "config/user-detekt.yml",
+            """
+            style:
+              MaxLineLength:
+                active: true
+                maxLineLength: 40
+            """,
+        )
+        writeBuild(
+            extra = """
+            extensions.configure<io.gitlab.arturbosch.detekt.extensions.DetektExtension>("detekt") {
+                config.setFrom(files("config/user-detekt.yml"))
+            }
+            tasks.named("detekt") { enabled = false }
+            """.trimIndent(),
+        )
+
+        // 1. ./gradlew check fails when sourcing reads LocalDate.now().
+        writeDomain(
+            imports = "import java.time.LocalDate",
+            body = "productId = event.productId + LocalDate.now()",
+        )
+        val localDateFailure = runner("check").buildAndFail()
+        localDateFailure.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.FAILED)
+        localDateFailure.output.assert().contains("ForbiddenMethodCall", "LocalDate.now")
+
+        // 2. ./gradlew check catches all newly added forbidden clock, random, default-zone, and default-locale calls
+        //    (including kotlin.time.Clock, kotlin.uuid.Uuid.random, and unseeded shuffle/shuffled overloads).
+        writeDomain(
+            imports = """
+                import java.time.Clock
+                import java.time.MonthDay
+                import java.time.OffsetTime
+                import java.time.ZoneId
+                import java.time.ZoneOffset
+                import java.util.Calendar
+                import java.util.Collections
+                import java.util.Locale
+                import java.util.TimeZone
+                import kotlin.uuid.ExperimentalUuidApi
+                import kotlin.uuid.Uuid
+            """.trimIndent(),
+            body = """
+                val md = MonthDay.now()
+                val ot = OffsetTime.now()
+                val cal = Calendar.getInstance()
+                val clk = Clock.system(ZoneOffset.UTC)
+                val kclk = kotlin.time.Clock.System.now()
+                @OptIn(ExperimentalUuidApi::class)
+                val uid = Uuid.random()
+                val pick = listOf("a", "b").random()
+                val shuf = listOf("a", "b").shuffled()
+                val list = mutableListOf("a", "b")
+                list.shuffle()
+                val seq = sequenceOf("a", "b").shuffled().toList()
+                Collections.shuffle(list)
+                val zone = ZoneId.systemDefault()
+                val tz = TimeZone.getDefault()
+                val loc = Locale.getDefault()
+                productId = "${'$'}{event.productId}-${'$'}md-${'$'}ot-${'$'}{cal.timeInMillis}-${'$'}clk-${'$'}kclk-${'$'}uid-${'$'}pick-${'$'}shuf-${'$'}seq-${'$'}zone-${'$'}tz-${'$'}loc"
+            """.trimIndent(),
+        )
+        val allNewFailures = runner("check").buildAndFail()
+        allNewFailures.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.FAILED)
+        allNewFailures.output.assert().contains(
+            "The method `java.time.MonthDay.now` has been forbidden",
+            "The method `java.time.OffsetTime.now` has been forbidden",
+            "The method `java.util.Calendar.getInstance` has been forbidden",
+            "The method `java.time.Clock.system` has been forbidden",
+            "The method `kotlin.time.Clock.System.now` has been forbidden",
+            "The method `kotlin.uuid.Uuid.Companion.random` has been forbidden",
+            "The method `kotlin.collections.random` has been forbidden",
+            "The method `kotlin.collections.shuffled(kotlin.collections.Iterable)` has been forbidden",
+            "The method `kotlin.collections.shuffle(kotlin.collections.MutableList)` has been forbidden",
+            "The method `kotlin.sequences.shuffled(kotlin.sequences.Sequence)` has been forbidden",
+            "The method `java.util.Collections.shuffle(kotlin.collections.MutableList)` has been forbidden",
+            "The method `java.time.ZoneId.systemDefault` has been forbidden",
+            "The method `java.util.TimeZone.getDefault` has been forbidden",
+            "The method `java.util.Locale.getDefault` has been forbidden",
+        )
+
+        // 3. Pure domain code — including deterministic seeded shuffled(java.util.Random(seed)), an injected
+        //    kotlin.time.Clock parameter type, and long lines violating user-detekt.yml's MaxLineLength=40 — passes
+        //    check and reuses the configuration cache.
+        writeDomain(
+            imports = """
+                import java.util.Collections
+                import java.util.Random
+                import kotlin.time.Clock
+            """.trimIndent(),
+            body = """
+                fun acceptInjectedClock(clock: Clock): Int = clock.hashCode()
+                val deterministic = listOf("a", "b").shuffled(Random(42L)).toMutableList()
+                Collections.shuffle(deterministic, Random(42L))
+                val aVeryLongPureAssignmentExceedingFortyChars = event.productId + deterministic.first() + ::acceptInjectedClock.name
+                productId = aVeryLongPureAssignmentExceedingFortyChars
+            """.trimIndent(),
+        )
+        val pureFirst = runner("check", "--configuration-cache").build()
+        pureFirst.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        val pureSecond = runner("check", "--configuration-cache").build()
+        pureSecond.output.assert().contains("Configuration cache entry reused")
+
+        // 4. Opting out via `wow { detektPurity = false }` skips wowDetektPurity in check.
+        writeBuild(
+            extra = """
+            wow {
+                detektPurity = false
+            }
+            tasks.named("detekt") { enabled = false }
+            """.trimIndent(),
+        )
+        writeDomain(
+            imports = "import java.time.LocalDate",
+            body = "productId = event.productId + LocalDate.now()",
+        )
+        val optedOut = runner("check").build()
+        optedOut.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SKIPPED)
+    }
+
+    @Test
+    @Suppress("LongMethod") // End-to-end split vs single-module me.ahoo.wow.service verification for #10429.
+    fun `wowDetektPurity skips split service modules with no aggregates and enforces single-module services`() {
+        val daemonJdk = File(
+            requireNotNull(System.getProperty("wow-test.jdk.daemon")) {
+                "System property wow-test.jdk.daemon is not set."
+            },
+        )
+        write("settings.gradle.kts", """rootProject.name = "ops-server"""")
+        write(
+            "gradle.properties",
+            """
+            kotlin.compiler.execution.strategy=in-process
+            org.gradle.jvmargs=-Xmx1g
+            org.gradle.java.home=${daemonJdk.invariantSeparatorsPath}
+            """,
+        )
+        write(
+            "build.gradle.kts",
+            """
+            plugins {
+                id("org.jetbrains.kotlin.jvm")
+                id("me.ahoo.wow.service")
+                id("io.gitlab.arturbosch.detekt")
+            }
+
+            java {
+                sourceCompatibility = JavaVersion.VERSION_21
+                targetCompatibility = JavaVersion.VERSION_21
+            }
+
+            kotlin {
+                compilerOptions {
+                    jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+                }
+            }
+
+            repositories {
+                ${FixtureRepositories.central}
+                maven { url = uri("${System.getProperty("wow-test.fixture.repository")}") }
+            }
+
+            dependencies {
+                implementation(files(${classpath("wow-test.fixture.compileClasspath")}))
+                ksp(files(${classpath("wow-test.fixture.processorClasspath")}))
+                wowTools(files(${classpath("wow-test.fixture.toolsClasspath")}))
+            }
+
+            tasks.named("detekt") { enabled = false }
+            tasks.named("checkWowManifest") { enabled = false }
+            """,
+        )
+
+        // 1. Split server module (0 aggregates of its own) using Clock.systemUTC() skips wowDetektPurity cleanly.
+        write(
+            "src/main/kotlin/sample/ServerWiring.kt",
+            """
+            package sample
+
+            import java.time.Clock
+
+            class ServerWiring(val clock: Clock = Clock.systemUTC())
+            """,
+        )
+        val splitResult = runner("check").build()
+        splitResult.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SKIPPED)
+
+        // 2. Adding an @AggregateRoot turns it into a single-module service: wowDetektPurity runs and catches LocalDate.now().
+        File(projectDir, "src/main/kotlin/sample/ServerWiring.kt").delete()
+        writeDomain(
+            imports = "import java.time.LocalDate",
+            body = "productId = event.productId + LocalDate.now()",
+        )
+        val singleModuleFailure = runner("check").buildAndFail()
+        singleModuleFailure.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.FAILED)
+        singleModuleFailure.output.assert().contains("ForbiddenMethodCall", "LocalDate.now")
+    }
+
+    @Test
+    fun `wowDetektPurity works on a module with jvmToolchain newer than Detekt without manual jvmTarget`() {
+        val daemonJdk = File(
+            requireNotNull(System.getProperty("wow-test.jdk.daemon")) {
+                "System property wow-test.jdk.daemon is not set."
+            },
+        )
+        val moduleJdk = System.getProperty("wow-test.jdk.module")?.let(::File)
+        assumeTrue(moduleJdk != null, "The build found no newer module JDK (e.g. JDK 25) for the toolchain check")
+        val moduleVersion = requireNotNull(System.getProperty("wow-test.jdk.module.version")).toInt()
+
+        write("settings.gradle.kts", """rootProject.name = "shop-toolchain"""")
+        write(
+            "gradle.properties",
+            """
+            kotlin.compiler.execution.strategy=in-process
+            org.gradle.jvmargs=-Xmx1g
+            org.gradle.java.home=${daemonJdk.invariantSeparatorsPath}
+            org.gradle.java.installations.auto-detect=false
+            org.gradle.java.installations.auto-download=false
+            org.gradle.java.installations.paths=${daemonJdk.invariantSeparatorsPath},${moduleJdk!!.invariantSeparatorsPath}
+            """,
+        )
+        write(
+            "build.gradle.kts",
+            """
+            plugins {
+                id("org.jetbrains.kotlin.jvm")
+                id("me.ahoo.wow")
+                id("io.gitlab.arturbosch.detekt")
+            }
+
+            kotlin {
+                jvmToolchain($moduleVersion)
+            }
+
+            repositories {
+                ${FixtureRepositories.central}
+                maven { url = uri("${System.getProperty("wow-test.fixture.repository")}") }
+            }
+
+            dependencies {
+                implementation(files(${classpath("wow-test.fixture.compileClasspath")}))
+                ksp(files(${classpath("wow-test.fixture.processorClasspath")}))
+                wowTools(files(${classpath("wow-test.fixture.toolsClasspath")}))
+            }
+
+            tasks.named("detekt") { enabled = false }
+            """,
+        )
+
+        // Pure domain code compiles on JDK 25 and passes wowDetektPurity in check without manual Detekt jvmTarget.
+        writeDomain(body = "productId = event.productId")
+        val pureResult = runner("check").build()
+        pureResult.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+
+        // Impure domain code fails check on wowDetektPurity.
+        writeDomain(
+            imports = "import java.time.LocalDate",
+            body = "productId = event.productId + LocalDate.now()",
+        )
+        val failure = runner("check").buildAndFail()
+        failure.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.FAILED)
+        failure.output.assert().contains("The method `java.time.LocalDate.now` has been forbidden")
     }
 }

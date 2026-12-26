@@ -385,64 +385,9 @@ fun onSourcing(event: OrderPaid, commit: EventStream) {
 
 ### Read no clock
 
-A state must be a pure function of its events: **never read system clocks or random sources** in state properties or sourcing functions. Take time from events or `commit.commitTime`, take IDs from `scope.ids`, and store deadlines rather than computing `isExpired` inside the state.
+A state must be a pure function of its events: **never read system clocks, random sources, or the JVM's default time zone or locale** in state properties or sourcing functions. Take time from events or `commit.commitTime`, take IDs from `scope.ids`, pass an explicit `ZoneId` or `Locale` (such as `ZoneOffset.UTC` or `Locale.ROOT`), and store deadlines rather than computing `isExpired` inside the state.
 
-`aggregateSpec` automatically replays every commit after advancing the JVM clock and fails if serialized state JSON differs. To catch coarse date/time calls (`LocalDate.now()`, etc.) at build time as well, enable detekt's `ForbiddenMethodCall` and `ForbiddenImport` rules (`detektMain` with type resolution):
-
-<details>
-<summary>Detekt configuration to forbid clock and random calls in domain modules</summary>
-
-```yaml
-style:
-  ForbiddenMethodCall:
-    active: true
-    methods:
-      - value: 'java.lang.System.currentTimeMillis'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.lang.System.nanoTime'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.Instant.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.LocalDate.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.LocalDateTime.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.LocalTime.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.OffsetDateTime.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.ZonedDateTime.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.YearMonth.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.Year.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.Clock.systemUTC'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.Clock.systemDefaultZone'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'kotlin.time.Clock.System.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.util.Date.<init>()'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.util.UUID.randomUUID'
-        reason: 'A state reads no random source: the event carries the value.'
-      - value: 'kotlin.uuid.Uuid.Companion.random'
-        reason: 'A state reads no random source: the event carries the value.'
-      - value: 'java.lang.Math.random'
-        reason: 'A state reads no random source: the event carries the value.'
-      - value: 'java.util.Random.<init>()'
-        reason: 'A state reads no random source: the event carries the value.'
-      - value: 'java.util.concurrent.ThreadLocalRandom.current'
-        reason: 'A state reads no random source: the event carries the value.'
-  ForbiddenImport:
-    active: true
-    imports:
-      - value: 'kotlin.random.Random'
-        reason: 'A state reads no random source: the event carries the value.'
-```
-
-</details>
+`aggregateSpec` automatically replays every commit after advancing the JVM clock and under another default time zone and locale, failing if the serialized state JSON differs. When the Detekt Gradle plugin (`io.gitlab.arturbosch.detekt`) is applied, `me.ahoo.wow` (and single-module `me.ahoo.wow.service` builds that declare aggregates) automatically runs Wow's purity rules in `check` via `wowDetektPurity` (`wow { detektPurity = true }` by default; set `detektPurity = false` to opt out) to refuse clock, random, default-zone, and default-locale calls at build time — annotate non-aggregate adapters such as `@ServiceRoute` locally with `@Suppress("ForbiddenMethodCall")` or `@file:Suppress("ForbiddenImport")`.
 
 ## Run code after every command
 
