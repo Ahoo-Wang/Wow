@@ -93,7 +93,14 @@ class MongoQueryPartsTest {
                 """{"${'$'}or": [{"aggregate_id": {"${'$'}lt": "a"}}, {"aggregate_id": null}]}]}]}""",
         )
         MongoKeyset.after(sort, listOf(null, null)).toBsonDocument().toJson().assert().isEqualTo(
-            """{"${'$'}or": [{"state.name": {"${'$'}ne": null}}, {"${'$'}and": [{"state.name": null}, {"_id": {"${'$'}in": []}}]}]}""",
+            """{"state.name": {"${'$'}ne": null}}""",
+        )
+        val allDesc = listOf(
+            Sort(QueryField("state.name"), Sort.Direction.DESC),
+            Sort(QueryField("aggregate_id"), Sort.Direction.DESC),
+        )
+        MongoKeyset.after(allDesc, listOf(null, null)).toBsonDocument().toJson().assert().isEqualTo(
+            """{"_id": {"${'$'}in": []}}""",
         )
         assertThrownBy<IllegalArgumentException> { MongoKeyset.after(sort, listOf("n")) }
         assertThrownBy<IllegalArgumentException> { MongoKeyset.checked(sort, listOf("n")) }

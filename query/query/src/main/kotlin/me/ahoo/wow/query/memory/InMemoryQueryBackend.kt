@@ -39,6 +39,7 @@ import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.backend.RecordProjection
 import me.ahoo.wow.query.backend.orderOf
 import me.ahoo.wow.query.backend.toQueryRecord
+import me.ahoo.wow.query.dataset.DatasetSchemaBinding
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.AggregationSupport
@@ -309,7 +310,7 @@ internal object InMemoryReferenceStorageAdapter :
  */
 internal fun inMemoryDatasetStorageAdapter(dataset: QueryDataset): QueryStorageAdapter = InMemoryStorageAdapter(
     InMemoryStorageAdapter.DATASET_SUPPORT,
-    masked = InMemoryDatasetSources.maskedColumnsOf(dataset).mapTo(hashSetOf()) {
+    masked = DatasetSchemaBinding.maskedColumnsOf(dataset).mapTo(hashSetOf()) {
         QueryPathTemplate.fromField(QueryField(it))
     },
 )

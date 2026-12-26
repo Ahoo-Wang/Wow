@@ -61,6 +61,7 @@ import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.query.backend.PageWindows
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
@@ -166,12 +167,11 @@ internal class QueryResolver(
             query.pagination,
             query.total,
         )
-        schema.storage.paging.maxOffsetWindow?.let { max ->
-            val window = query.pagination.index.toLong() * query.pagination.size
-            requireValid(window <= max) {
-                QueryViolation.SizeOutOfRange("Storage", "page window", window, null, max.toLong(), PAGINATION)
-            }
-        }
+        PageWindows.requirePageWindow(
+            query.pagination.index,
+            query.pagination.size,
+            schema.storage.paging.maxOffsetWindow,
+        )
         return paged
     }
 

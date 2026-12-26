@@ -41,6 +41,7 @@ import me.ahoo.wow.query.backend.CursorPositionCodec
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.KeysetPlan
 import me.ahoo.wow.query.backend.PageWindow
+import me.ahoo.wow.query.backend.PageWindows
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.dataset.DatasetFloatPlan
@@ -199,7 +200,7 @@ internal class PostgresDatasetQueryBackend(
     }
 
     override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage {
-        if (window is PageWindow.Offset) DatasetFloatPlan.requireOffsetWindow(window, options.maxOffsetWindow)
+        if (window is PageWindow.Offset) PageWindows.requireOffsetWindow(window, options.maxOffsetWindow)
         val table = table()
         val select = Select(query, table)
         return when (window) {
