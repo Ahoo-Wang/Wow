@@ -288,13 +288,32 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
         // A command of the partition that replies elsewhere is decided, and its receipt sent.
         topics.create(ELSEWHERE)
         val elsewhere = Command("c-elsewhere", "r-c-elsewhere", neighbourOf(items.first()), Reserve(AVAILABLE + 1))
-        sender.send(elsewhere, replyTo = ReplyTo.of("elsewhere", "Elsewhere.on", ORDER.ref(TENANT, "e-1"), 1))
+        sender.send(elsewhere, replyTo = ReplyTo.of("elsewhere", "Elsewhere.on", ORDER.ref(TENANT, "e-1"), 1, 0))
         eventually { topics.messages(ELSEWHERE).size == 1 }
         elsewhere.id.assert().isIn(stock.decided)
         val end = end(items.first())
         eventually { checkpoint(node, items.first()) == end }
         rejections.assert().isEmpty()
     }
+
+    @Test
+    fun `a receipt whose topic lacks its partition should be parked saying so, and sent there once it has it`(): Unit =
+        runBlocking {
+            topics.create(ELSEWHERE, 1)
+            val node = stockNode(producer = broker, admin = broker).also { it.start() }
+            val item = ITEM.ref(TENANT, "i-few")
+            val replyTo = ReplyTo.of("elsewhere", "Elsewhere.on", ORDER.ref(TENANT, "e-2"), 1, partition = 3)
+            sender.send(Command("c-few", "r-c-few", item, Reserve(AVAILABLE + 1)), replyTo = replyTo)
+            eventually { ledger.parked(INTAKE, item) != null }
+            ledger.parked(INTAKE, item)!!.reason.assert()
+                .contains("receipts topic '$ELSEWHERE' has too few partitions 1 while the receipt goes to partition 3")
+            topics.messages(ELSEWHERE).assert().isEmpty()
+            // The operator adds the partitions its context's log has, and retries: the receipt lands where it names.
+            topics.grow(ELSEWHERE, 4)
+            node.context(STOCK).intake!!.retry(CommandIntake.NAME, item).assert().isEqualTo(RetryOutcome.RESOLVED)
+            topics.messages(ELSEWHERE).assert().hasSize(1)
+            topics.offsets(ELSEWHERE, 3).end.assert().isEqualTo(1L)
+        }
 
     @Test
     fun `a receipt whose topic takes no writes should be parked saying so, and taken by the automatic retries once it does`():

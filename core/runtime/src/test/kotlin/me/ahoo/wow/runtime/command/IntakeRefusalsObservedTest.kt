@@ -59,7 +59,6 @@ import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.id.IdGenerators
-import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -146,7 +145,7 @@ class IntakeRefusalsObservedTest : CommandIntakeFixtures() {
         val target = Ledger.targetOf(STOCK, Ledger.parkedId(STOCK_SERVICE, STOCK, CommandIntake.NAME, parked))
         return wire(Ledger.RETRY_PARKED, target, RetryParked.of(CommandIntake.NAME, parked)).copyWith(
             causation = Causation("root", "root"),
-            replyTo = ReplyTo(source, "OpsSaga.onParked", ORDER.ref(TENANT, "entry-1"), 1),
+            replyTo = ReplyTo(source, "OpsSaga.onParked", ORDER.ref(TENANT, "entry-1"), 1, partition = 0),
         )
     }
 
@@ -197,7 +196,7 @@ class IntakeRefusalsObservedTest : CommandIntakeFixtures() {
                 listOf(Hop.committed(STOCK)),
                 System.currentTimeMillis() + 60_000,
             )
-            val reply = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1)
+            val reply = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, partition = 0)
             val expected = refusals.mapValues { (_, refusal) -> listOf(refusal.second) }
 
             // Nobody waits and no receipt is asked for: every refusal settles and is observed once.
@@ -282,7 +281,7 @@ class IntakeRefusalsObservedTest : CommandIntakeFixtures() {
             listOf(Hop.committed(STOCK)),
             System.currentTimeMillis() + 60_000,
         )
-        val reply = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1)
+        val reply = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, partition = 0)
         val first = wire().copyWith(replyTo = reply)
         val sameType = wire(requestId = "r-2").copyWith(id = "c-2", replyTo = reply)
         val blankId = wire("stock.item.Unknown").copyWith(id = " ", replyTo = null)
@@ -329,7 +328,7 @@ class IntakeRefusalsObservedTest : CommandIntakeFixtures() {
     fun `a refusal whose receipt cannot be sent yet is observed only once it is settled`(): Unit = runBlocking {
         val intake = intake(FlakyProducer(failures = 2))
         val unknown = wire("stock.item.Unknown")
-            .copyWith(replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1))
+            .copyWith(replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, partition = 0))
         repeat(2) {
             runCatching { intake.execute(unknown, null) }.exceptionOrNull().assert()
                 .isInstanceOf(TransportUnavailableException::class.java)
@@ -345,7 +344,7 @@ class IntakeRefusalsObservedTest : CommandIntakeFixtures() {
         val broken = reserve("c-broken", BREAKING, item = "i-broken")
         eventually { stockBackends.backends(STOCK).ledger.parked(INTAKE, broken.ref) != null }
         val unknown = wire("stock.item.Unknown")
-        topics.send(COMMANDS, CommandMessages.command(unknown, Partitioner.partitionOf(unknown.ref, PARTITIONS)))
+        topics.send(COMMANDS, CommandMessages.command(unknown, PARTITIONS))
         val later = reserve("c-later", 1, item = "i-1")
         eventually { later.id in stock.decided }
         eventually { checkpoint(node, unknown.ref) >= 2L }

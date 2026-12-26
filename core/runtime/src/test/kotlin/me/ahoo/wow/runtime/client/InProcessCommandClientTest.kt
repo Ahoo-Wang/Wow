@@ -407,7 +407,7 @@ class InProcessCommandClientTest {
 
     @Test
     fun `a peer's command goes through its command topic`(): Unit = runBlocking {
-        val topics = InMemoryTopics(2).also { it.create(PREFIX + "wow.stock.commands", 4) }
+        val topics = InMemoryTopics(4)
         val channel = LoopbackClusterChannel()
         val nodes = CopyOnWriteArrayList<ServiceNode>()
         val signals = SignalSender { to: Origin, signal: WaitSignal, _ ->

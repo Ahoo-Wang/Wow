@@ -130,7 +130,7 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             // D408: the key is the ref's own text, its '/' escaped, so it reads back as this aggregate and no other.
             start("node-1")
             val slashed = ORDER.ref("a/b", "o-1")
-            topics.send(ORDER_TOPIC, TopicMessage.of(slashed.toString(), BAD.toByteArray()))
+            topics.send(ORDER_TOPIC, TopicMessage.of(slashed.toString(), BAD.toByteArray(), partition = 0))
             eventually { ledger.parked(BOARD_ID, slashed) != null }
             ledger.parked(BOARD_ID, ORDER.ref("a", "b/o-1")).assert().isNull()
         }
@@ -183,7 +183,9 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             start("node-1")
             topics.publish(orderRecord(parkedId, 1))
             eventually { handled.versionsOf(parkedId) == listOf(1) }
-            val envelope = WowJson.mapper.readTree(EnvelopeCodec.message(orderRecord(parkedId, 2)).value) as ObjectNode
+            val envelope = WowJson.mapper.readTree(
+                EnvelopeCodec.placed(orderRecord(parkedId, 2), 1).value
+            ) as ObjectNode
             val event = envelope.path("payload").path("events").path(0) as ObjectNode
             event.set("payload", event.remove("body"))
             val written = WowJson.mapper.writeValueAsBytes(envelope)
@@ -314,34 +316,30 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
         runBlocking {
             val partition = partitionOf("o-1")
             val ids = idsIn(partition, 4)
-            val binaryId = ids[0]
-            val tombstoneId = ids[1]
-            val futureKindId = ids[2]
+            val (binaryId, tombstoneId, futureKindId) = ids
             val healthyId = ids[3]
             start("node-1")
-            topics.send(
-                ORDER_TOPIC,
-                listOf(
-                    TopicMessage.of(
-                        order(binaryId).toString(),
-                        byteArrayOf(0x01, 0x02, 0x03),
-                        headers = mapOf(EnvelopeHeaders.FORMAT to "2", EnvelopeHeaders.KIND to "state-event"),
-                        partition = partition,
-                    ),
-                    TopicMessage.of(
-                        order(tombstoneId).toString(),
-                        ByteArray(0),
-                        headers = mapOf(EnvelopeHeaders.FORMAT to "2"),
-                        partition = partition,
-                    ),
-                    TopicMessage.of(
-                        order(futureKindId).toString(),
-                        "not-json".toByteArray(),
-                        headers = mapOf(EnvelopeHeaders.FORMAT to "1", EnvelopeHeaders.KIND to "future-event"),
-                        partition = partition,
-                    ),
+            val incompatible = listOf(
+                TopicMessage.of(
+                    order(binaryId).toString(),
+                    byteArrayOf(0x01, 0x02, 0x03),
+                    partition,
+                    mapOf(EnvelopeHeaders.FORMAT to "2", EnvelopeHeaders.KIND to "state-event"),
+                ),
+                TopicMessage.of(
+                    order(tombstoneId).toString(),
+                    ByteArray(0),
+                    partition,
+                    mapOf(EnvelopeHeaders.FORMAT to "2"),
+                ),
+                TopicMessage.of(
+                    order(futureKindId).toString(),
+                    "not-json".toByteArray(),
+                    partition,
+                    mapOf(EnvelopeHeaders.FORMAT to "1", EnvelopeHeaders.KIND to "future-event"),
                 ),
             )
+            topics.send(ORDER_TOPIC, incompatible)
             topics.publish(orderRecord(healthyId, 1))
             // All three incompatible aggregates park individually without pausing the partition; healthyId runs cleanly.
             eventually { handled.versionsOf(healthyId) == listOf(1) }

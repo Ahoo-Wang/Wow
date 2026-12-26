@@ -139,7 +139,7 @@ class DerivingParkTest {
             options = fastNodeOptions(),
             subscriptions = SubscriptionBindings(mapOf(SALES to listOf(projection, saga))),
             contracts = ContractDirectory(salesManifest(), listOf(peer(stockManifest()))),
-            topics = SourceTopics(InMemoryTopics(2), PREFIX, InMemoryTopics(2)),
+            topics = SourceTopics(InMemoryTopics(4), PREFIX, InMemoryTopics(4)),
         ).also {
             nodes += it
             it.start()

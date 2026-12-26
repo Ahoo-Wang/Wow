@@ -79,7 +79,7 @@ import kotlin.time.Duration.Companion.seconds
  * on the stock context's command topic, as the ops context sends it, retries the item there and is published resolved.
  */
 class LedgerNodeTest {
-    private val topics = InMemoryTopics(2).also {
+    private val topics = InMemoryTopics(PARTITIONS).also {
         it.create(COMMANDS, PARTITIONS)
         it.create(OPS_COMMANDS, 2)
         it.create(RECEIPTS, 1)
@@ -125,7 +125,7 @@ class LedgerNodeTest {
             body = ClusterCodec.mapper.valueToTree(body),
             causation = Causation("root-$operator", "$entry@2"),
             operator = Operator(operator, TENANT),
-            replyTo = ReplyTo(source, "OpsSaga.onParked", entry, 2),
+            replyTo = ReplyTo(source, "OpsSaga.onParked", entry, 2, partition = 0),
         )
         sender.send(wire)
     }
@@ -185,7 +185,7 @@ class LedgerNodeTest {
     fun `a node that publishes its ledger takes the ledger's commands from its topic, though it takes no other`(): Unit =
         runBlocking {
             // Finding F19: without general command intake, the operators' actions would never arrive.
-            val broker = InMemoryTopics(2).also {
+            val broker = InMemoryTopics(PARTITIONS).also {
                 it.create(COMMANDS, PARTITIONS)
                 it.create(OPS_COMMANDS, 2)
                 it.create(RECEIPTS, 1)
@@ -227,7 +227,8 @@ class LedgerNodeTest {
                             "sales",
                             "OpsSaga.onParked",
                             AggregateType("sales", "parked").ref(TENANT, "e"),
-                            2
+                            2,
+                            partition = 0,
                         ),
                     )
                     to.send(wire)
@@ -250,7 +251,7 @@ class LedgerNodeTest {
     fun `a node whose command topic has another count runs without the ledger's commands, and starts`(): Unit =
         runBlocking {
             // The topic was made before, by someone else: the node does not refuse to start for what it did not need.
-            val broker = InMemoryTopics(2).also {
+            val broker = InMemoryTopics(PARTITIONS).also {
                 it.create(COMMANDS, 1)
                 it.create(OPS_COMMANDS, 2)
                 it.create(RECEIPTS, 1)
@@ -298,7 +299,7 @@ class LedgerNodeTest {
     fun `an automatic publishing opens once the ops command topic exists, and stays shut without an admin to ask`(): Unit =
         runBlocking {
             // Decision D312: the ops service creates its command topic, so it existing means ops is deployed.
-            val broker = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
+            val broker = InMemoryTopics(PARTITIONS).also { it.create(COMMANDS, PARTITIONS) }
             val publishing = LedgerPublishing(interval = 20.milliseconds, automatic = true)
             val automatic = fastNodeOptions().copyWith(ledger = publishing)
             fun nodeOver(topics: SourceTopics) = ServiceNode(
@@ -337,7 +338,7 @@ class LedgerNodeTest {
     @Test
     fun `a start cancelled while checking its ledger topic should rethrow cancellation without warning`(): Unit =
         runBlocking {
-            val broker = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
+            val broker = InMemoryTopics(PARTITIONS).also { it.create(COMMANDS, PARTITIONS) }
             val asked = CompletableDeferred<Unit>()
             val source = object : PartitionedSource by broker {
                 override suspend fun partitions(topic: String): List<Int> {

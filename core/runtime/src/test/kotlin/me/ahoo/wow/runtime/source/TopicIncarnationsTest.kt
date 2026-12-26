@@ -70,7 +70,7 @@ class TopicIncarnationsTest {
     private val incarnations = TopicIncarnations(TOPIC, BASE, checkpoints)
 
     private suspend fun write(count: Int) =
-        topics.send(TOPIC, (0 until count).map { TopicMessage.of("k-$it", byteArrayOf(it.toByte()), emptyMap(), 0) })
+        topics.send(TOPIC, (0 until count).map { TopicMessage.of("k-$it", byteArrayOf(it.toByte()), 0) })
 
     @Test
     fun `a read of the new incarnation, shorter than the checkpoint, is refused by name and not as an offset gap`(): Unit =
@@ -160,7 +160,7 @@ class TopicIncarnationsTest {
     fun `a guarded source reads another topic, and its own incarnation's offsets, as the source does`():
         Unit = runBlocking {
         topics.create(OTHER, 1)
-        topics.send(OTHER, listOf(TopicMessage.of("k", byteArrayOf(1), emptyMap(), 0)))
+        topics.send(OTHER, listOf(TopicMessage.of("k", byteArrayOf(1), 0)))
         val guarded = incarnations.guarded(told, A)
         guarded.offsets(TOPIC, 0).end.assert().isEqualTo(0L)
         // The topic is another incarnation now: a read of another topic of the source is not its concern.
@@ -285,15 +285,13 @@ class TopicIncarnationsTest {
         )
         val unnamed = ofA.copyWith(fromIncarnation = null)
         val entries = TopicEntries(TOPIC, told, 1, incarnation = B)
-        val receipts = MessageEntries.receipts(TOPIC, told, 1, incarnation = B)
+        val receipts = MessageEntries.receipts(TOPIC, told, 1, logPartitions = 1, incarnation = B)
         listOf(ofA, unnamed).forEach { parked ->
             entries.ofAnotherIncarnation(parked).assert().isTrue()
             assertThrownBy<UnrecoverableException> { runBlocking { entries.retryEntries(parked) } }
                 .hasMessageContaining("earlier incarnation of topic $TOPIC").hasMessageContaining(B)
             assertThrownBy<UnrecoverableException> { runBlocking { receipts.retryEntries(parked) } }
         }
-        // Where it is parked: its position is not read again in the new incarnation.
-        entries.partitionsOf(listOf(ofA.copyWith(partition = 7))).assert().containsExactly(7)
         entries.ofAnotherIncarnation(ofA.copyWith(fromIncarnation = B)).assert().isFalse()
         TopicEntries(TOPIC, told, 1).ofAnotherIncarnation(unnamed).assert().isFalse()
     }

@@ -106,7 +106,7 @@ class BlockedRelaySendTest {
         override val topic: String = TOPIC
 
         override suspend fun send(command: Command<*>, wait: WaitContext?) =
-            producer.send(TOPIC, TopicMessage.of(command.id, ByteArray(0)))
+            producer.send(TOPIC, TopicMessage.of(command.id, ByteArray(0), partition = 0))
     }
 
     private val peer = peerOf(blocked)

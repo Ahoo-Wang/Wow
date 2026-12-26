@@ -82,9 +82,9 @@ class SoakStack(private val config: SoakConfig, private val log: (String) -> Uni
                 listOf(
                     NewTopic("wow.eshop-ordering.commands", config.partitions, 1),
                     NewTopic("wow.eshop-inventory.commands", config.partitions, 1),
-                    NewTopic("wow.eshop-basket.receipts", 1, 1),
-                    NewTopic("wow.eshop-ordering.receipts", 1, 1),
-                    NewTopic("wow.eshop-payment.receipts", 1, 1),
+                    NewTopic("wow.eshop-basket.receipts", config.partitions, 1),
+                    NewTopic("wow.eshop-ordering.receipts", config.partitions, 1),
+                    NewTopic("wow.eshop-payment.receipts", config.partitions, 1),
                     NewTopic("wow.eshop-basket.basket.state", config.partitions, 1),
                     NewTopic("wow.eshop-ordering.order.state", config.partitions, 1),
                     NewTopic("wow.eshop-inventory.stock.state", config.partitions, 1),

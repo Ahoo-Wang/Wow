@@ -485,8 +485,6 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
             return if (visible) current.partitions(topic) else emptyList()
         }
 
-        override suspend fun partitionOf(topic: String, key: String): Int = current.partitionOf(topic, key)
-
         override suspend fun offsets(topic: String, partition: Int): PartitionOffsets = current.offsets(
             topic,
             partition

@@ -119,19 +119,19 @@ class LedgerBlankIdTest : CommandIntakeFixtures() {
             ref = Ledger.targetOf(STOCK, Ledger.parkedId(STOCK_SERVICE, STOCK, CommandIntake.NAME, parked)),
             body = ClusterCodec.mapper.valueToTree(RetryParked.of(CommandIntake.NAME, parked)),
             causation = Causation("root-$id", "$entry@2"),
-            replyTo = ReplyTo(source, "OpsSaga.onParked", entry, 2),
+            replyTo = ReplyTo(source, "OpsSaga.onParked", entry, 2, partition = 0),
         )
     }
 
     /** Sends [wire]'s record, its payload edited by [edit], as a producer that writes the topic would. */
     private suspend fun send(wire: CommandWire, edit: (ObjectNode) -> Unit = {}) {
         val at = Partitioner.partitionOf(wire.ref, PARTITIONS)
-        val message = CommandMessages.command(wire, at)
+        val message = CommandMessages.command(wire, PARTITIONS)
         val tree = ClusterCodec.mapper.readTree(message.value) as ObjectNode
         edit(tree["payload"] as ObjectNode)
         topics.send(
             COMMANDS,
-            TopicMessage.of(message.key, ClusterCodec.mapper.writeValueAsBytes(tree), message.headers, at)
+            TopicMessage.of(message.key, ClusterCodec.mapper.writeValueAsBytes(tree), at, message.headers)
         )
     }
 }

@@ -88,7 +88,7 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
                 causation = Causation("root", "cause"),
                 operator = Operator("alice", TENANT),
             ),
-            ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-field"), 1),
+            ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-field"), 1, partition = 0),
         )
         val logged = LoggedEvents.of<CommandIntake>()
         logged.use {
@@ -137,7 +137,7 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
             val wire = ClusterCodec.wire(
                 "stock.item.Reserve",
                 Command("c-reply-ops", "r-reply-ops", ref, Reserve(1)),
-                ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-reply-ops"), 1),
+                ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-reply-ops"), 1, partition = 0),
             )
             send(wire, Field("replyTo.version", "0", Answer.PARKED, Answer.PARKED))
             val held = reserve("c-held-reply", 1, item = ref.id)
@@ -198,7 +198,7 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
             val wire = ClusterCodec.wire(
                 "stock.item.Reserve",
                 Command("c-ledger-only", "r-ledger-only", ref, Reserve(1)),
-                ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-ledger-only"), 1),
+                ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-ledger-only"), 1, partition = 0),
             )
             send(wire, Field("replyTo.version", "0", Answer.PARKED, Answer.PARKED))
             val ledger = stockBackends.backends(STOCK).ledger
@@ -284,14 +284,14 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
             body = ClusterCodec.mapper.valueToTree(RetryParked.of(CommandIntake.NAME, parked)),
             causation = Causation("root-$id", "$entry@2"),
             operator = Operator("alice", TENANT),
-            replyTo = ReplyTo(source, "OpsSaga.onParked", entry, 2),
+            replyTo = ReplyTo(source, "OpsSaga.onParked", entry, 2, partition = 0),
         )
     }
 
     /** Sends [wire]'s record with [field] written into its payload, keyed and partitioned by its lane. */
     private suspend fun send(wire: CommandWire, field: Field? = null) {
         val at = Partitioner.partitionOf(wire.ref, PARTITIONS)
-        val message = CommandMessages.command(wire, at)
+        val message = CommandMessages.command(wire, PARTITIONS)
         val tree = ClusterCodec.mapper.readTree(message.value) as ObjectNode
         field?.let {
             written(
@@ -302,7 +302,7 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
         }
         topics.send(
             COMMANDS,
-            TopicMessage.of(message.key, ClusterCodec.mapper.writeValueAsBytes(tree), message.headers, at)
+            TopicMessage.of(message.key, ClusterCodec.mapper.writeValueAsBytes(tree), at, message.headers)
         )
     }
 

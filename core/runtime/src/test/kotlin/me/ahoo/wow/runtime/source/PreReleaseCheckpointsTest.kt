@@ -110,11 +110,11 @@ class PreReleaseCheckpointsTest : TopicSubscriptionsFixtures() {
             // what it handled, reads a record of the pre-release's spelling (an event's data as `payload`) again.
             handledBeforeUpgrade(CheckpointGroup.of(base, INCARNATION))
             val partition = partitionOf("o-0")
-            val envelope = WowJson.mapper.readTree(EnvelopeCodec.message(orderRecord("o-0", 2)).value) as ObjectNode
+            val envelope = WowJson.mapper.readTree(EnvelopeCodec.placed(orderRecord("o-0", 2), 1).value) as ObjectNode
             val event = envelope.path("payload").path("events").path(0) as ObjectNode
             event.set("payload", event.remove("body"))
             val written = WowJson.mapper.writeValueAsBytes(envelope)
-            topics.send(ORDER_TOPIC, TopicMessage.of(order("o-0").toString(), written))
+            topics.send(ORDER_TOPIC, TopicMessage.of(order("o-0").toString(), written, partition))
             val other = (HANDLED until HANDLED + 100).map { "o-$it" }.first { partitionOf(it) == partition }
             topics.publish(orderRecord(other, 1))
 

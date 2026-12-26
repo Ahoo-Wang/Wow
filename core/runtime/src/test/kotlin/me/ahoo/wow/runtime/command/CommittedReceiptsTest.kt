@@ -58,7 +58,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * a command whose saga has no `@OnCommitted` handler asks for none; a rejection still comes back as before.
  */
 class CommittedReceiptsTest {
-    private val topics = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
+    private val topics = InMemoryTopics(PARTITIONS).also { it.create(COMMANDS, PARTITIONS) }
     private val channel = LoopbackClusterChannel()
     private val nodes = CopyOnWriteArrayList<ServiceNode>()
     private val stock = StockItems()
@@ -141,7 +141,7 @@ class CommittedReceiptsTest {
     private fun receipts(): List<Any> =
         topics.messages(RECEIPTS).map { CommandMessages.receiptOf(EnvelopeCodec.decode(it.value)) }
 
-    private val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-r"), 1, committed = true)
+    private val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-r"), 1, 0, committed = true)
 
     private suspend fun send(command: Command<*>, reply: ReplyTo? = replyTo) =
         CommandSender(ContractDirectory(stockManifest()), SourceTopics(topics, PREFIX, topics))
@@ -171,10 +171,11 @@ class CommittedReceiptsTest {
             commits.single().assert().isEqualTo(committed)
             rejections.assert().isEmpty()
             // A copy of the receipt is dropped by its command id.
-            topics.send(RECEIPTS, receipt.let { TopicMessage.of(it.key!!, it.value, it.headers) })
+            val partition = wire.replyTo!!.partition
+            topics.send(RECEIPTS, TopicMessage.of(receipt.key!!, receipt.value, partition, receipt.headers))
             val group = CheckpointGroup.of(sales.topicSubscriptions.getValue(RECEIPTS).group)
             eventually {
-                (0 until 2).sumOf {
+                (0 until PARTITIONS).sumOf {
                     salesBackends.backends(SALES).checkpoints.loadCheckpoint(group, Receipts.nameOf(SALES), it)?.position ?: 0L
                 } == 2L
             }

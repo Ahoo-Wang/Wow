@@ -542,6 +542,7 @@ class SagaCallBindingTest {
                     shop.coordinator,
                     admission = admissionOf(),
                 ),
+                partitions = 1,
                 context = SHOP,
                 signal = { _, result -> signals += result },
                 commandTypes = shop.commandTypes,

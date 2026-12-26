@@ -71,7 +71,7 @@ import kotlin.time.Duration.Companion.seconds
  * - The sink reads a wait's deadline by the node's clock, not the system's.
  */
 class PublishedWaitTest {
-    private val topics = InMemoryTopics(2).also { it.create(ORDERS, PARTITIONS) }
+    private val topics = InMemoryTopics(PARTITIONS).also { it.create(ORDERS, PARTITIONS) }
     private val channel = LoopbackClusterChannel()
     private val nodes = CopyOnWriteArrayList<ServiceNode>()
     private val boarded = CopyOnWriteArrayList<StateEvent<OrderView>>()

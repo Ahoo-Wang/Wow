@@ -76,7 +76,7 @@ class TopicStartTest {
     @Test
     fun `records it cannot decode are passed over, so a partition of nothing else starts at its end`(): Unit =
         runBlocking {
-            repeat(3) { topics.send(ORDER_TOPIC, listOf(TopicMessage.of("not a ref", UNDECODABLE.toByteArray()))) }
+            repeat(3) { topics.send(ORDER_TOPIC, listOf(TopicMessage.of("not a ref", UNDECODABLE.toByteArray(), 0))) }
             at(0).assert().isEqualTo(3L)
             topics.publish(orderRecord("o-1", 2))
             at(0).assert().isEqualTo(3L)

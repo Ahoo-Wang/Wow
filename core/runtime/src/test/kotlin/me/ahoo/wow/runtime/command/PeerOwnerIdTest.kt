@@ -76,7 +76,7 @@ class PeerOwnerIdTest {
     data class BasketOpened(val note: String)
     data class ItemPut(val sku: String)
 
-    private val topics = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
+    private val topics = InMemoryTopics(PARTITIONS).also { it.create(COMMANDS, PARTITIONS) }
     private val channel = LoopbackClusterChannel()
     private val nodes = CopyOnWriteArrayList<ServiceNode>()
     private val stockBackends = InMemoryBackends(PARTITIONS)
@@ -248,17 +248,16 @@ class PeerOwnerIdTest {
         runBlocking {
             // #6594: answered as the intake answers its other malformed commands, a rejection receipt.
             val (stock, _) = started()
-            val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-n"), 1)
+            val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-n"), 1, partition = 0)
             val named = Command("c-s", "r-c-s", BASKET.ref(TENANT, "a/b"), PutItem("apple"))
             val owned = Command("c-o", "r-c-o", BASKET.unassigned(TENANT), PutItem("apple"))
                 .copyWith(scope = Scope("a;b"))
-            val lanes = listOf(named to named.ref, owned to BASKET.ref(TENANT, "(none):r-c-o"))
-            lanes.forEach { (it, lane) ->
+            listOf(named, owned).forEach {
                 topics.send(
                     COMMANDS,
                     CommandMessages.command(
                         ClusterCodec.wire("stock.basket.PutItem", it, replyTo),
-                        Partitioner.partitionOf(lane, PARTITIONS),
+                        PARTITIONS,
                     ),
                 )
             }
@@ -293,7 +292,7 @@ class PeerOwnerIdTest {
             COMMANDS,
             CommandMessages.command(
                 ClusterCodec.wire("stock.basket.PutItem", unowned),
-                Partitioner.partitionOf(lane, PARTITIONS),
+                PARTITIONS,
                 wait,
             ),
         )
@@ -307,12 +306,12 @@ class PeerOwnerIdTest {
 
         val sagaUnowned = Command("c-n-saga", "r-c-n-saga", BASKET.unassigned(TENANT), PutItem("apple"))
         val sagaLane = BASKET.ref(TENANT, "(none):r-c-n-saga")
-        val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-n"), 1)
+        val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-n"), 1, partition = 0)
         topics.send(
             COMMANDS,
             CommandMessages.command(
                 ClusterCodec.wire("stock.basket.PutItem", sagaUnowned, replyTo),
-                Partitioner.partitionOf(sagaLane, PARTITIONS),
+                PARTITIONS,
             ),
         )
         eventually { ledger.parked(INTAKE, sagaLane) != null }

@@ -184,7 +184,7 @@ class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
      */
     private class Recreatable : PartitionedSource {
         @Volatile
-        var current = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
+        var current = InMemoryTopics(PARTITIONS).also { it.create(COMMANDS, PARTITIONS) }
             private set
 
         @Volatile
@@ -196,7 +196,7 @@ class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
         private var recreatedAt = 0
 
         fun recreate(next: String) {
-            current = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
+            current = InMemoryTopics(PARTITIONS).also { it.create(COMMANDS, PARTITIONS) }
             incarnation = next
             recreatedAt = asked.get()
         }
@@ -207,8 +207,6 @@ class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
         override suspend fun incarnation(topic: String): String = incarnation.also { asked.incrementAndGet() }
 
         override suspend fun partitions(topic: String): List<Int> = current.partitions(topic)
-
-        override suspend fun partitionOf(topic: String, key: String): Int = current.partitionOf(topic, key)
 
         override suspend fun offsets(topic: String, partition: Int): PartitionOffsets =
             current.offsets(topic, partition)

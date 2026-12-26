@@ -173,7 +173,7 @@ class TopicInstantStartTest {
         runBlocking {
             searchable.complete(Unit)
             publish(3)
-            topics.send(ORDER_TOPIC, listOf(TopicMessage.of("k-bad", "not-json".toByteArray())))
+            topics.send(ORDER_TOPIC, listOf(TopicMessage.of("k-bad", "not-json".toByteArray(), partition = 0)))
             publish(1)
             topics.retain(ORDER_TOPIC, 0, 3)
             val entries = TopicEntries(ORDER_TOPIC, source, 1, observer)

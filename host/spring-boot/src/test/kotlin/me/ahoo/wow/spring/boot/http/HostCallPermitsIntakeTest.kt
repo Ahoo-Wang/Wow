@@ -32,7 +32,6 @@ import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.command.CommandMessages
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.wait.SignalSender
-import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import me.ahoo.wow.spring.boot.BANK
@@ -84,8 +83,8 @@ class HostCallPermitsIntakeTest {
                 val command = Command(id, id, ref, body, scope = Scope(id), caller = caller)
                 val wire = ClusterCodec.wire(type, command, relayed = false)
                 val wait = WaitContext("w-$id", origin, hops, System.currentTimeMillis() + 30_000)
-                val partition = Partitioner.partitionOf(ref, topics.partitions(names.commandsOf(BANK)).size)
-                topics.send(names.commandsOf(BANK), CommandMessages.command(wire, partition, wait))
+                val partitions = topics.partitions(names.commandsOf(BANK)).size
+                topics.send(names.commandsOf(BANK), CommandMessages.command(wire, partitions, wait))
             }
 
             val sales = Caller.ofService("sales-service", "acme")

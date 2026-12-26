@@ -22,6 +22,7 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
@@ -119,14 +120,14 @@ class EnvelopeCodecTest {
     @Test
     fun `an imported commit should carry the mark, which a commit of V10 leaves out of the payload`() {
         val imported = record().copyWith(transport = null, imported = true)
-        listOf(EnvelopeCodec.encode(EnvelopeCodec.stateEvent(imported)), EnvelopeCodec.message(imported).value)
+        listOf(EnvelopeCodec.encode(EnvelopeCodec.stateEvent(imported)), EnvelopeCodec.placed(imported, 1).value)
             .forEach { bytes ->
                 tree(String(bytes))["payload"]["imported"].booleanValue().assert().isTrue()
                 EnvelopeCodec.stateEventOf(bytes).assert().isEqualTo(imported)
             }
         val made = record().copyWith(transport = null)
-        tree(String(EnvelopeCodec.message(made).value))["payload"].has("imported").assert().isFalse()
-        EnvelopeCodec.stateEventOf(EnvelopeCodec.message(made).value).imported.assert().isFalse()
+        tree(String(EnvelopeCodec.placed(made, 1).value))["payload"].has("imported").assert().isFalse()
+        EnvelopeCodec.stateEventOf(EnvelopeCodec.placed(made, 1).value).imported.assert().isFalse()
     }
 
     @Test
@@ -177,7 +178,7 @@ class EnvelopeCodecTest {
 
     @Test
     fun `an envelope of any format or kind should be one, and another producer's value not`() {
-        EnvelopeCodec.isEnvelope(EnvelopeCodec.message(record()).value).assert().isTrue()
+        EnvelopeCodec.isEnvelope(EnvelopeCodec.placed(record(), 1).value).assert().isTrue()
         EnvelopeCodec.isEnvelope("""{"format":2,"kind":"state-event","payload":{}}""".toByteArray()).assert().isTrue()
         EnvelopeCodec.isEnvelope("""{"format":1,"kind":"snapshot"}""".toByteArray()).assert().isTrue()
         // A 9.x state event: its event stream with the state, and no format.
@@ -197,19 +198,37 @@ class EnvelopeCodecTest {
 
     @Test
     fun `a message should be keyed by the aggregate ref and repeat the envelope in its headers`() {
-        val message = EnvelopeCodec.message(record())
+        val message = EnvelopeCodec.placed(record(), 8)
         message.key.assert().isEqualTo("shop.order/t1/o-1")
+        message.partition.assert().isEqualTo(Partitioner.partitionOf(record().ref, 8))
+        // A state event names its log's partition count, for a reader of another log (#6783).
         message.headers.assert().isEqualTo(
-            mapOf("wow-format" to "1", "wow-kind" to "state-event", "wow-type" to "shop.order"),
+            mapOf(
+                "wow-format" to "1",
+                "wow-kind" to "state-event",
+                "wow-type" to "shop.order",
+                "wow-partitions" to "8",
+            ),
         )
-        // The topic sink adds the log's partition count under this name (#6783).
-        EnvelopeHeaders.PARTITIONS.assert().isEqualTo("wow-partitions")
         EnvelopeCodec.stateEventOf(message.value).version.assert().isEqualTo(2)
     }
 
     @Test
+    fun `an envelope placed by its lane should be keyed by it and name no partition count`() {
+        val lane = record().ref
+        val envelope = Envelope(EnvelopeKind.COMMAND, "c-1", "shop.order.Place", tree("""{"a":1}"""))
+        val message = EnvelopeCodec.placed(lane, envelope, 8)
+        message.key.assert().isEqualTo("shop.order/t1/o-1")
+        message.partition.assert().isEqualTo(Partitioner.partitionOf(lane, 8))
+        message.headers.assert().isEqualTo(EnvelopeCodec.headers(envelope))
+            .doesNotContainKey(EnvelopeHeaders.PARTITIONS)
+        EnvelopeCodec.decode(message.value).assert().isEqualTo(envelope)
+        assertThrows<IllegalArgumentException> { EnvelopeCodec.placed(lane, envelope, 3) }
+    }
+
+    @Test
     fun `a message should be written byte for byte as its envelope through the JSON tree`() {
-        // D269: message(record) writes the record at once; the wire must not change from the envelope's tree.
+        // D269: placed(record, partitions) writes the record at once; the wire must not change from the envelope's tree.
         val bare = record(state = null).let {
             StateEventRecord(
                 ref = it.ref,
@@ -231,10 +250,10 @@ class EnvelopeCodecTest {
             ),
         )
         listOf(record(), record(state = null), bare, texts).forEach { record ->
-            val message = EnvelopeCodec.message(record)
+            val message = EnvelopeCodec.placed(record, 1)
             val envelope = EnvelopeCodec.stateEvent(record)
             String(message.value).assert().isEqualTo(String(EnvelopeCodec.encode(envelope)))
-            message.headers.assert().isEqualTo(EnvelopeCodec.headers(envelope))
+            message.headers.assert().isEqualTo(EnvelopeCodec.headers(envelope) + (EnvelopeHeaders.PARTITIONS to "1"))
             message.key.assert().isEqualTo(record.ref.toString())
         }
     }
@@ -363,7 +382,7 @@ class EnvelopeCodecTest {
         val retired = record().copyWith(events = emptyList())
         val read = EnvelopeCodec.stateEventOf(EnvelopeCodec.encode(EnvelopeCodec.stateEvent(retired)))
         read.assert().isEqualTo(retired)
-        tree(String(EnvelopeCodec.message(retired).value))["payload"]["events"].size().assert().isZero()
+        tree(String(EnvelopeCodec.placed(retired, 1).value))["payload"]["events"].size().assert().isZero()
     }
 
     /** [record] with one event per entry of [indexes], at that stored position. */
@@ -375,7 +394,7 @@ class EnvelopeCodecTest {
     fun `stored positions should travel with their events through the wire`() {
         listOf(listOf(null, 2), listOf(1, 3), listOf(0, 1)).forEach { indexes ->
             val record = recordAt(indexes)
-            val message = EnvelopeCodec.message(record)
+            val message = EnvelopeCodec.placed(record, 1)
             String(message.value).assert()
                 .isEqualTo(String(EnvelopeCodec.encode(EnvelopeCodec.stateEvent(record))))
             val read = EnvelopeCodec.stateEventOf(message.value)

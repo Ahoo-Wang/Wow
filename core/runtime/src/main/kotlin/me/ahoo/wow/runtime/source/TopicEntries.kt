@@ -172,7 +172,7 @@ internal class TopicEntries(
 
     /**
      * None: a record names its partition (`wow-partitions`), which no ref alone gives, since the topic's partitions need
-     * not be its publisher's log's. A parked aggregate's later records are where it was read ([EntrySource.partitionOf]).
+     * not be its publisher's log's. A parked aggregate's later ones are where it was read ([ParkedAggregate.partition]).
      */
     override suspend fun partitionOf(ref: AggregateRef): Int? = null
 

@@ -54,16 +54,28 @@ import kotlin.time.Duration.Companion.milliseconds
 /**
  * #7456's rule in a cluster of two nodes (#8834): an unhandled cross-context rejection parks its source aggregate under
  * the deriving saga subscription on whichever node reads the receipt, and no retry's resolve or repark, on that node or
- * another, erases that park. The receipts topic has a lease group of its own, so the node that reads a receipt need not
- * be the one that retries the source aggregate: `sales-1` holds the order's log partition and retries it; the
- * receipts partition is `sales-1`'s too (the control) or `sales-2`'s.
+ * another, erases that park. The receipts topic has a lease group of its own, so where it has more partitions than the
+ * log, the node that reads a receipt need not be the one that retries the source aggregate: `sales-1` holds the order's
+ * log partition and retries it; the receipts partition is `sales-1`'s too (the control) or the [other] node's.
  *
  * Each row holds the retry's walk open on version 2 while the reservation version 1 derived again is rejected, and
  * lets it go on only once that rejection is in the ledger, then waits for the retry's own resolve to return.
  */
 class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
     private val inner get() = salesBackends.backends(SALES).ledger
-    private val names = listOf("sales-1", "sales-2")
+
+    /**
+     * The node beside `sales-1`: the first name with which one of the log partitions `sales-1` holds is that node's
+     * among the [RECEIPTS_PARTITIONS], and one is not. A receipt lies in its order's log partition, so over as many
+     * partitions as the log's one node would hold both.
+     */
+    private val other = generateSequence(2) { it + 1 }.map { "sales-$it" }.first { name ->
+        val pair = listOf("sales-1", name)
+        val elsewhere = Hrw.partitionsOf("sales-1", pair, PARTITIONS)
+            .map { Hrw.owner(it, pair, RECEIPTS_PARTITIONS) == name }
+        true in elsewhere && false in elsewhere
+    }
+    private val names = listOf("sales-1", other)
 
     /** Completed once the retry's resolve check runs after [releaseV2], holding the removed entry or null. */
     @Volatile
@@ -163,14 +175,12 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
     }
 
     /** An order whose log partition `sales-1` holds, and whose receipts partition the other node holds, or `sales-1`. */
-    private suspend fun orderOf(receiptsElsewhere: Boolean): AggregateRef {
-        val receiptsPartitions = topics.partitions(RECEIPTS).size
-        return generateSequence(0) { it + 1 }.map { ORDER.ref(TENANT, "o-$it") }.first { ref ->
-            Hrw.owner(Partitioner.partitionOf(ref, PARTITIONS), names, PARTITIONS) == "sales-1" &&
-                (Hrw.owner(topics.partitionOf(RECEIPTS, ref.toString()), names, receiptsPartitions) != "sales-1") ==
-                receiptsElsewhere
+    private fun orderOf(receiptsElsewhere: Boolean): AggregateRef =
+        generateSequence(0) { it + 1 }.map { ORDER.ref(TENANT, "o-$it") }.first { ref ->
+            val partition = Partitioner.partitionOf(ref, PARTITIONS)
+            Hrw.owner(partition, names, PARTITIONS) == "sales-1" &&
+                (Hrw.owner(partition, names, RECEIPTS_PARTITIONS) == other) == receiptsElsewhere
         }
-    }
 
     private suspend fun parked(order: AggregateRef): ParkedAggregate? = inner.parked(SAGA_SUBSCRIPTION, order)
 
@@ -182,7 +192,7 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
         receiptsElsewhere: Boolean,
         spec: ParkedRetrySpec,
     ): Pair<AggregateRef, ServiceNode> {
-        topics.create(RECEIPTS, PARTITIONS)
+        topics.create(RECEIPTS, RECEIPTS_PARTITIONS)
         stockNode().start()
         names.forEach { salesNode(it, spec).start() }
         awaitStable()
@@ -302,19 +312,19 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
     @Test
     fun `a park written by another node holds later commits back immediately without waiting for the parked scan`():
         Unit = runBlocking {
-        topics.create(RECEIPTS, PARTITIONS)
+        topics.create(RECEIPTS, RECEIPTS_PARTITIONS)
         stockNode().start()
         // A one-hour scan interval guarantees ParkedRetries.scan never fires during this test.
         names.forEach { salesNode(it, OPERATOR_ONLY, scanInterval = 1.hours).start() }
         awaitStable()
         val order = orderOf(receiptsElsewhere = true)
         val holder = nodes.first { it.node == "sales-1" }
-        val receiver = nodes.first { it.node == "sales-2" }
+        val receiver = nodes.first { it.node == other }
         val logPartition = Partitioner.partitionOf(order, PARTITIONS)
-        val receiptPartition = topics.partitionOf(RECEIPTS, order.toString())
+        val receiptPartition = Partitioner.partitionOf(order, PARTITIONS)
 
         holder.place(order.id, AVAILABLE + 1)
-        // Wait until the receipts subscription on sales-2 finishes handling the rejection (including notifying sales-1).
+        // Wait until the receipts subscription on the other node finishes handling the rejection (including notifying sales-1).
         eventually {
             parked(order) != null &&
                 receiver.topicSubscriptions[RECEIPTS]?.runtime?.positions()
@@ -337,7 +347,7 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
         handled.filter { it.first == order }.map { it.second }.assert().containsExactly(1)
 
         // Satisfy the stock prerequisite before retrying so the replayed reservation commits instead of triggering a
-        // fresh cross-node rejection on sales-2 that races sales-1's resolve (#9540).
+        // fresh cross-node rejection on the other node that races sales-1's resolve (#9540).
         stock.available = AVAILABLE + 1
         // Retrying on the holder runs version 1 and version 2 in order: [1, 1, 2].
         holder.parked.retry(SAGA_SUBSCRIPTION, order).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
@@ -350,16 +360,16 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
     @Test
     fun `an unreachable log holder degrades gracefully to the ledger write without failing the receipt`(): Unit =
         runBlocking {
-            topics.create(RECEIPTS, PARTITIONS)
+            topics.create(RECEIPTS, RECEIPTS_PARTITIONS)
             stockNode().start()
             names.forEach { salesNode(it, OPERATOR_ONLY, scanInterval = 1.hours).start() }
             awaitStable()
             val order = orderOf(receiptsElsewhere = true)
             val holder = nodes.first { it.node == "sales-1" }
-            val receiver = nodes.first { it.node == "sales-2" }
-            val receiptPartition = topics.partitionOf(RECEIPTS, order.toString())
+            val receiver = nodes.first { it.node == other }
+            val receiptPartition = Partitioner.partitionOf(order, PARTITIONS)
 
-            // Make sales-1 unreachable over the cluster channel before the rejection arrives on sales-2.
+            // Make sales-1 unreachable over the cluster channel before the rejection arrives on the other node.
             channel.unbind(holder.address)
             holder.place(order.id, AVAILABLE + 1)
 
@@ -373,6 +383,9 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
 
     private companion object {
         val SAGA_SUBSCRIPTION = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
+
+        /** More than the log's, so that the two are shared out among the nodes differently. */
+        const val RECEIPTS_PARTITIONS = 2 * PARTITIONS
 
         /** No automatic retry: an operator's alone. */
         val OPERATOR_ONLY = ParkedRetrySpec(maxRetries = 0, initialBackoff = 20.milliseconds, claimTtl = Duration.ZERO)

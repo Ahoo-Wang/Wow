@@ -53,7 +53,7 @@ wow:
 | `wow.<context>.commands` | 其他上下文的 Saga 和定时器；对经 Kafka 路由的聚合类型，还有本上下文自己的节点；只要它发布失败台账，还有 ops 对其台账的操作（`wow.ledger.*`） | 本上下文 |
 | `wow.<context>.receipts` | 其他上下文，在它们拒绝本上下文的 Saga 发出的命令、或提交了 Saga 要求回执的命令时。只要上下文的某个 Saga 可能向另一个上下文发送命令，上下文就有这个主题：它有 `@OnRejected` 或 `@OnCommitted` 处理函数，或者它派生或定时的命令类不是本上下文任何聚合自己决策的命令（`@Sends`，否则看返回类型）。生命周期命令和定时命令也算：每个聚合都决策它们，它们可能发往任何上下文的聚合。只有上下文有这个主题时，命令才在 `replyTo` 里带上它。主题由记录指明，所以谁能写那些上下文的命令主题，谁就能让它们往这里写回执（[限制命令主题](security#restrict-the-command-topics)） | 本上下文的 Saga |
 
-上下文的节点把它所接收命令的回执写到每条命令记录指明的上下文（`replyTo`）的回执主题，所以它们需要在每个给它发命令的上下文的回执主题上拥有 `Write` 权限，其他的都不需要（[限制命令主题](security#restrict-the-command-topics)）。代理仍在应答节点、而节点写不了某条回执时（主题缺失、拒绝该节点写入，或某个分区不接受写入），只有那条命令失败：先重试，再停放在接收处的订阅 `wow.commands` 下（只接收台账操作的节点是 `wow.ledger.commands`），原因写明该主题，以及节点的管理端是否认为它缺失。该聚合在主题上的后续命令排在它后面等待，分区里的其他聚合继续处理，无论有多少聚合这样失败。主题的某个分区一时不接受写入（没有 leader、同步副本少于它的 `min.insync.replicas`，或写入超时），在节点看来就像被拒绝：节点以前会暂停直到它重新接受写入，现在则停放回复到那里的命令。创建该主题、授予写权限，或等它的分区重新接受写入，然后重试这条命令；它的自动重试（`wow.subscription.parked.*`：默认 10 次，第一次在 3 分钟后，此后每次间隔加倍）会在主题能接收回执后处理它（[订阅停放了聚合](troubleshooting#a-subscription-parks-aggregates)）。代理完全不应答节点时，则是分区暂停，不停放任何东西，直到代理恢复。
+上下文的节点把它所接收命令的回执写到每条命令记录指明的上下文（`replyTo`）的回执主题，所以它们需要在每个给它发命令的上下文的回执主题上拥有 `Write` 权限，其他的都不需要（[限制命令主题](security#restrict-the-command-topics)）。代理仍在应答节点、而节点写不了某条回执时（主题缺失、没有回执要去的那个分区、拒绝该节点写入，或某个分区不接受写入），只有那条命令失败：先重试，再停放在接收处的订阅 `wow.commands` 下（只接收台账操作的节点是 `wow.ledger.commands`），原因写明该主题，以及节点的管理端是否认为它缺失或分区太少。该聚合在主题上的后续命令排在它后面等待，分区里的其他聚合继续处理，无论有多少聚合这样失败。主题的某个分区一时不接受写入（没有 leader、同步副本少于它的 `min.insync.replicas`，或写入超时），在节点看来就像被拒绝：节点以前会暂停直到它重新接受写入，现在则停放回复到那里的命令。创建该主题、补上缺少的分区、授予写权限，或等它的分区重新接受写入，然后重试这条命令；它的自动重试（`wow.subscription.parked.*`：默认 10 次，第一次在 3 分钟后，此后每次间隔加倍）会在主题能接收回执后处理它（[订阅停放了聚合](troubleshooting#a-subscription-parks-aggregates)）。代理完全不应答节点时，则是分区暂停，不停放任何东西，直到代理恢复。
 
 聚合默认会被发布；它也可以不发布、发布时不带状态，或者指定另一个主题。`wow.kafka.topics.prefix` 在每个主题名前加一个前缀，例如 `staging.`，写入和读取两侧都加。每条记录都是以聚合为键的信封，所以一个聚合的记录保持顺序（[线上协议](../reference/protocols#kafka-envelope)）。
 
@@ -73,9 +73,11 @@ wow:
   - **放置：** 每条记录都发往它的聚合在日志中的分区，与命令相同，并在 `wow-partitions` 头中注明（[Kafka 信封](../reference/protocols#kafka-envelope)）。发布的节点在启动时检查分区数，无论 `wow.kafka.ddl` 怎么设，主题缺失或分区更少时都拒绝启动。
   - **扩容：** 服务运行时可以增加分区，不会移动任何聚合：新加的分区保持为空，所以不带来并行度。一个发布的流按其上下文日志的分区数（`wow.log.partitions`）读取。
   - **没有该头的记录**不说明放置：读取的节点把它的聚合作为无法解码的停放，该分区继续前进（[失败处理](../guide/failures)）。头中给出的分区与所在分区不同的记录照常处理，读取的节点遇到时每个分区警告一次。
-- **回执主题**可以有任意数量的分区，按键的哈希放置，服务运行时也可以增加分区。
+- **回执主题的分区数至少与它所属上下文的日志相同**，即由其 Saga 读取它的那个上下文的日志。
+  - **放置：** 每条回执都发往它的命令在 `replyTo.partition` 中指明的分区（[主题上的命令](../reference/protocols#commands-on-a-topic)）：Saga 自己的日志分给它所处理的那次提交所属聚合的分区，所以一个聚合的回执留在同一个分区里，并保持顺序。接收命令的上下文照此写入，不按键的哈希放置。Saga 可能向另一个上下文发送命令的节点在启动时检查分区数，无论 `wow.kafka.ddl` 怎么设，主题缺失或分区更少时都拒绝启动。
+  - **扩容：** 服务运行时可以增加分区，不会移动任何回执：新加的分区保持为空。
 
-对这两类主题，读取的节点每隔 `wow.kafka.topics.partition-refresh-interval`（30 秒）查找新分区，并从开头读取它们，不需要重启。在按键的哈希放置记录的回执主题上，扩容时已被订阅停放的聚合之后无法再重试：它较早的记录在原来的分区，后续记录在新分区。新分区的属主会扣住这些后续记录，并把该条目标为只能跳过（`skipOnly`）：它不再被重试，运维人员也不能重试，原因中写明两个分区。请在增加分区之前处理完这些停放的条目，或者预期在处理完它们较早的记录之后跳过它们（[失败处理](../guide/failures)）。停放在状态主题上的聚合，无论主题增加了多少分区，都在读到它的分区重试。
+对状态主题和回执主题，读取的节点每隔 `wow.kafka.topics.partition-refresh-interval`（30 秒）查找新分区，并从开头读取它们，不需要重启。停放在这两类主题上的聚合，无论主题增加了多少分区，都在读到它的分区重试（[失败处理](../guide/failures)）。
 
 ### 发布速率 {#publish-rate}
 
@@ -90,8 +92,8 @@ wow:
 | `ddl` | 启动时 |
 | --- | --- |
 | `auto`（默认） | 节点先用日志的分区数、`wow.kafka.topics.replication-factor`、`wow.kafka.topics.min-insync-replicas` 和 `wow.kafka.topics.configs.*` 创建缺失的主题，然后校验。它从不修改已存在的主题。`wow.kafka.topics.configs.*` 会应用到 `auto` 创建的每一个主题（命令主题、回执主题与状态主题一并适用），因此包含 `compact` 的 `cleanup.policy` 会被拒绝（日志压缩会在不产生缺口的情况下丢弃同一个键更早的记录，破坏命令、回执、状态事件的连续交付与停放重试）。`min-insync-replicas` 小于 1 或高于 `replication-factor` 会拒绝启动：每一次等待全部副本的写入都会失败。在开发模式之外，把 `replication-factor` 或 `min-insync-replicas` 设得低于 2 同样会拒绝启动，除非显式开启 `wow.kafka.topics.allow-single-replica: true`。 |
-| `validate` | 只要它的某个主题缺失，或者命令主题的分区数与日志不完全相同，节点就不启动。消息会列出每个这样的主题。以 `wow.ops.publish.enabled: true` 发布失败台账的服务，即使没有其他上下文调用它，也需要自己的命令主题，用于 ops 的 `wow.ledger.*` 操作；而在发布为 `auto`（默认）且节点不接收命令时，`validate` 不把该命令主题列入必需项，缺失时改为发出警告并在没有台账命令的情况下运行（检查它是否存在仍需对该主题的 `DESCRIBE` 权限，否则可设 `wow.ops.publish.enabled: false`）。它还会检查类路径上每个带有契约且会决策命令的对端上下文的命令主题——因为网关可能把请求转发给其中任意一个，而不只限于本节点主动发送的目标——且从不创建这些主题；当它的某个 Saga 可能向另一个上下文发送命令时（见上面的主题表），无论 Saga 是否处理这些命令的拒绝，它还需要自己的回执主题：没有处理函数接收的拒绝会停放 Saga 的聚合（[编写 Saga](../guide/sagas#handle-a-rejection)）。它不检查本上下文要写的回执主题：那些是给它发命令的上下文的主题，它的契约并不列出它们。 |
-| `none` | 节点不创建也不校验它的主题：主题由别人管理。但接收某个上下文命令的节点，在该命令主题缺失或分区数与日志不同时仍拒绝启动。 |
+| `validate` | 只要它的某个主题缺失、命令主题的分区数与日志不完全相同，或者回执主题或某个已发布状态主题的分区比日志少，节点就不启动。消息会列出每个这样的主题。以 `wow.ops.publish.enabled: true` 发布失败台账的服务，即使没有其他上下文调用它，也需要自己的命令主题，用于 ops 的 `wow.ledger.*` 操作；而在发布为 `auto`（默认）且节点不接收命令时，`validate` 不把该命令主题列入必需项，缺失时改为发出警告并在没有台账命令的情况下运行（检查它是否存在仍需对该主题的 `DESCRIBE` 权限，否则可设 `wow.ops.publish.enabled: false`）。它还会检查类路径上每个带有契约且会决策命令的对端上下文的命令主题——因为网关可能把请求转发给其中任意一个，而不只限于本节点主动发送的目标——且从不创建这些主题；当它的某个 Saga 可能向另一个上下文发送命令时（见上面的主题表），无论 Saga 是否处理这些命令的拒绝，它还需要自己的回执主题：没有处理函数接收的拒绝会停放 Saga 的聚合（[编写 Saga](../guide/sagas#handle-a-rejection)）。它不检查本上下文要写的回执主题：那些是给它发命令的上下文的主题，它的契约并不列出它们。 |
+| `none` | 节点不创建也不校验它的主题：主题由别人管理。但接收某个上下文命令的节点，在该命令主题缺失或分区数与日志不同时仍拒绝启动；发布状态主题的节点，或 Saga 可能向另一个上下文发送命令的节点，在该状态主题或自己的回执主题缺失或分区比日志少时也拒绝启动。 |
 
 开发和测试用 `auto`。生产环境中自己创建主题，并设置 `wow.ddl: validate`（或只设 `wow.kafka.ddl`），它在首次启动时就能发现缺失的主题。对 eShop 的 ordering 上下文：
 
@@ -101,7 +103,7 @@ kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.r
 kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.order.state --partitions 64 --replication-factor 3 --config min.insync.replicas=2
 ```
 
-节点从不因为读取或写入主题而顺带创建它：消费者设置了 `allow.auto.create.topics=false`，而 Kafka 生产者在首次写入某个主题前会通过 `describeTopics` 确认该主题已存在（若 broker 随后报告主题不存在或发送超时，会重新确认），主题缺失时直接失败而不是让 broker 自动创建。但其他外部客户端仍可能触发：开启 `auto.create.topics.enable`（Kafka 的默认值）时，任何触及不存在主题的客户端都会按 broker 的 `num.partitions` 创建它。在开发模式之外，节点启动时还会检查 broker 的 `auto.create.topics.enable`（需要集群上的 `DESCRIBE_CONFIGS` 权限；被拒时仅记一条 `WARN` 而不阻断启动），若为开启则发出警告。拥有命令主题或已发布状态主题的服务遇到分区数不符会拒绝启动（若分区数不是合法的 Wow 2 的幂，报错会提示可能来自 `num.partitions`），只接收台账命令的服务则在没有台账命令的情况下运行并发出警告，而读取其他上下文已发布事件流的对端服务也会拒绝加入分区数不是合法 Wow 2 的幂的主题（保持加入中、节点未就绪，直到主题被扩容或重建为合法分区数）。请在 broker 上关闭它（`auto.create.topics.enable=false`），让 Wow 创建自己的主题（`ddl: auto`）或检查它们（`validate`）。与缺失的主题被等待不同，节点启动时 broker 的名字无法解析会让它停下：节点退出，指出这些主机和 `wow.kafka.bootstrap-servers`，由它的编排器重启它。注意 Apache Kafka 客户端自身仍会在启动时以 `INFO` 原样记录 `bootstrap.servers`（`ProducerConfig values:`、`ConsumerConfig values:`、`AdminClientConfig values:`），并在某一项 DNS 解析失败时以 `WARN` 记录该条目（`Couldn't resolve server … from bootstrap.servers`）；这些日志来自 `kafka-clients` 而非 Wow，因此切勿在 `wow.kafka.bootstrap-servers` 中放入凭据或用户信息（认证设置应通过 `wow.kafka.properties.*` 传入）。
+节点从不因为读取或写入主题而顺带创建它：消费者设置了 `allow.auto.create.topics=false`，而 Kafka 生产者在首次写入某个主题前会通过 `describeTopics` 确认该主题已存在（若 broker 随后报告主题不存在或发送超时，会重新确认），主题缺失时直接失败而不是让 broker 自动创建。但其他外部客户端仍可能触发：开启 `auto.create.topics.enable`（Kafka 的默认值）时，任何触及不存在主题的客户端都会按 broker 的 `num.partitions` 创建它。在开发模式之外，节点启动时还会检查 broker 的 `auto.create.topics.enable`（需要集群上的 `DESCRIBE_CONFIGS` 权限；被拒时仅记一条 `WARN` 而不阻断启动），若为开启则发出警告。拥有命令主题、回执主题或已发布状态主题的服务遇到分区数不符会拒绝启动（若分区数不是合法的 Wow 2 的幂，报错会提示可能来自 `num.partitions`），只接收台账命令的服务则在没有台账命令的情况下运行并发出警告，而读取其他上下文已发布事件流的对端服务也会拒绝加入分区数不是合法 Wow 2 的幂的主题（保持加入中、节点未就绪，直到主题被扩容或重建为合法分区数）。请在 broker 上关闭它（`auto.create.topics.enable=false`），让 Wow 创建自己的主题（`ddl: auto`）或检查它们（`validate`）。与缺失的主题被等待不同，节点启动时 broker 的名字无法解析会让它停下：节点退出，指出这些主机和 `wow.kafka.bootstrap-servers`，由它的编排器重启它。注意 Apache Kafka 客户端自身仍会在启动时以 `INFO` 原样记录 `bootstrap.servers`（`ProducerConfig values:`、`ConsumerConfig values:`、`AdminClientConfig values:`），并在某一项 DNS 解析失败时以 `WARN` 记录该条目（`Couldn't resolve server … from bootstrap.servers`）；这些日志来自 `kafka-clients` 而非 Wow，因此切勿在 `wow.kafka.bootstrap-servers` 中放入凭据或用户信息（认证设置应通过 `wow.kafka.properties.*` 传入）。
 
 ## 持久性 {#durability}
 
@@ -216,6 +218,6 @@ broker 当时没有给出主题 id 时保存的检查点不带代：即分组 `t
 
 ## 客户端设置 {#client-settings}
 
-`wow.kafka.properties.*` 把设置原样传给每个生产者和消费者，例如 `security.protocol` 和 SASL 设置、`client.id`、`linger.ms` 或 `batch.size`。除非由 `wow.kafka.properties.batch.size` 显式覆盖，Wow 将生产者的 `batch.size` 默认设为 `65536`（64 KiB，高于 Kafka 默认的 16 KiB），使批量的传输 Sink 写入能高效打包进 broker 分区批次。少数设置归 Wow 所有、不能覆盖，因为传输的保证建立在它们之上：`acks=all` 的幂等生产者、不使用消费组并固定经典消费者协议（`group.protocol=classic`，移除 `group.id` 与 `group.remote.assignor`）且不提交（`enable.auto.commit=false`）、不自行重置偏移量（`auto.offset.reset=none`）、只读已提交记录（`isolation.level=read_committed`，避免执行外部事务生产者已中止事务中的记录），以及读取时不创建主题（`allow.auto.create.topics=false`）。在 `wow.kafka.properties.*` 中设置 `partitioner.class`、`partitioner.ignore.keys=true` 或 `transactional.id` 会在启动时被拒绝，因为 Wow 依赖 Kafka 默认的按键分区器且不运行 Kafka 事务。
+`wow.kafka.properties.*` 把设置原样传给每个生产者和消费者，例如 `security.protocol` 和 SASL 设置、`client.id`、`linger.ms` 或 `batch.size`。除非由 `wow.kafka.properties.batch.size` 显式覆盖，Wow 将生产者的 `batch.size` 默认设为 `65536`（64 KiB，高于 Kafka 默认的 16 KiB），使批量的传输 Sink 写入能高效打包进 broker 分区批次。少数设置归 Wow 所有、不能覆盖，因为传输的保证建立在它们之上：`acks=all` 的幂等生产者、不使用消费组并固定经典消费者协议（`group.protocol=classic`，移除 `group.id` 与 `group.remote.assignor`）且不提交（`enable.auto.commit=false`）、不自行重置偏移量（`auto.offset.reset=none`）、只读已提交记录（`isolation.level=read_committed`，避免执行外部事务生产者已中止事务中的记录），以及读取时不创建主题（`allow.auto.create.topics=false`）。在 `wow.kafka.properties.*` 中设置 `partitioner.class`、`partitioner.ignore.keys=true` 或 `transactional.id` 会在启动时被拒绝：Wow 按日志分区器为每条记录显式指定分区（客户端分区器设置不会生效，因此直接拒绝而非静默忽略），且不运行 Kafka 事务。
 
 `wow.kafka.*` 只接受 Kafka 传输声明的设置（[配置项](../reference/configuration)列出了它们），以及 `properties` 和 `topics.configs` 下的任意键；其他键会使启动失败，并指出该键。`topics.prefix`、`command-intake.enabled`、`ddl` 和 `topics.partition-refresh-interval` 是每个主题传输都有的设置，因此社区传输在它自己的类型下同样接受它们。

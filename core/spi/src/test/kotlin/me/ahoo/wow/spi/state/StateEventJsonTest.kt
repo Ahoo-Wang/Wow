@@ -76,7 +76,7 @@ class StateEventJsonTest {
         val tree = WowJson.mapper.readTree(text)
         val raw = record(StateEventPayload.ofText("shop.order.Placed", 1, text), PublishedState.ofText(1, "f", text))
         val trees = record(StateEventPayload("shop.order.Placed", 1, tree), PublishedState(1, "f", tree))
-        return String(EnvelopeCodec.message(raw).value) to String(EnvelopeCodec.message(trees).value)
+        return String(EnvelopeCodec.placed(raw, 1).value) to String(EnvelopeCodec.placed(trees, 1).value)
     }
 
     private fun deep(levels: Int): Any = (1..levels).fold<Int, Any>(mapOf("leaf" to listOf(1, "a", null))) { inner, _ ->

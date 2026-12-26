@@ -40,7 +40,7 @@ class TopicGrowthOrderTest : TopicSubscriptionsFixtures() {
         runBlocking {
             val topic = "wow.sales.moving.state"
             topics.create(topic, 2)
-            // A key the in-memory partitioner (as Kafka's default one) maps to another partition among four than two,
+            // A key whose plain hash would land in another partition among four than two,
             // which a sink placing by the key's hash would move.
             val moving = generateSequence(0) { it + 1 }.map { "m-$it" }.first {
                 val hash = order(it).toString().hashCode()

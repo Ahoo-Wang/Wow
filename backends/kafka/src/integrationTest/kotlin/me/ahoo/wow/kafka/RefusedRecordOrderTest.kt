@@ -39,10 +39,10 @@ import kotlin.time.Duration.Companion.seconds
 class RefusedRecordOrderTest {
     private val key = "shop.order/t/o-1"
 
-    private fun message(text: String) = TopicMessage.of(key, text.toByteArray())
+    private fun message(text: String) = TopicMessage.of(key, text.toByteArray(), 0)
 
     /** A message of [size] random bytes, which no compression makes smaller. */
-    private fun sized(size: Int) = TopicMessage.of(key, Random(size).nextBytes(size))
+    private fun sized(size: Int) = TopicMessage.of(key, Random(size).nextBytes(size), 0)
 
     private suspend fun valuesOf(topic: String): List<String> {
         val count = source.offsets(topic, 0).end.toInt()

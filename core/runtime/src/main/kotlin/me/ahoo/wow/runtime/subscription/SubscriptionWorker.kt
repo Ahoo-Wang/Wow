@@ -336,8 +336,8 @@ internal class SubscriptionWorker(
     /**
      * Whether everything of [parked]'s aggregate before the entry it is parked from was taken here, so that a retry
      * may start ([WorkerParkCoordinator.retry]): the source was read up to that entry, or holds none
-     * ([EntrySource.sequenceOf]). One that can only be skipped, or lies in a partition its key left or in another
-     * incarnation of the topic, waits for nothing: its retry is refused at once.
+     * ([EntrySource.sequenceOf]). One that can only be skipped, or lies in another partition than this worker's or in
+     * another incarnation of the topic, waits for nothing: its retry is refused at once.
      */
     suspend fun hasReadTo(parked: ParkedAggregate): Boolean {
         if (parked.skipOnly || parked.partition != partition || source.ofAnotherIncarnation(parked)) return true

@@ -52,7 +52,6 @@ import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.wait.SignalSender
-import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.AfterEach
@@ -214,14 +213,13 @@ class IntakeServicePermitsTest {
             relayed = relayed
         )
         val wire = if (malformedBody) raw.copyWith(body = JsonNodeFactory.instance.objectNode()) else raw
-        val partition = Partitioner.partitionOf(ref, PARTITIONS)
         val wait = WaitContext(
             "w-$id",
             Origin("desk-service", "desk-1"),
             listOf(Hop.committed(STOCK)),
             System.currentTimeMillis() + 60_000,
         )
-        topics.send(COMMANDS, CommandMessages.command(wire, partition, wait))
+        topics.send(COMMANDS, CommandMessages.command(wire, PARTITIONS, wait))
     }
 
     private fun receipts() = rejected.toList()

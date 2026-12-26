@@ -137,7 +137,7 @@ class LedgerCommandsTest {
         scope = Scope.NONE,
         causation = causation,
         operator = operator,
-        replyTo = source?.let { ReplyTo(it, "ParkedOperationSaga.onParkedChanged", PARKED_ENTRY, 2) },
+        replyTo = source?.let { ReplyTo(it, "ParkedOperationSaga.onParkedChanged", PARKED_ENTRY, 2, partition = 0) },
     )
 
     private fun wire(command: LedgerCommand, source: String?, causation: Causation? = CAUSATION): CommandWire = wire(

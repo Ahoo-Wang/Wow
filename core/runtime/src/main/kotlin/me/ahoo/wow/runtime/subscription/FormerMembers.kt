@@ -14,7 +14,6 @@
 package me.ahoo.wow.runtime.subscription
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.ledger.DueCursor
@@ -37,7 +36,6 @@ import java.time.Clock
 internal class FormerMemberEntries(
     /** The group operator-facing messages name it by. */
     private val shown: () -> CheckpointGroup,
-    private val source: EntrySource,
     private val ledger: FailureLedger,
     private val clock: Clock,
 ) {
@@ -84,15 +82,8 @@ internal class FormerMemberEntries(
             var after: DueCursor? = null
             do {
                 val page = ledger.due(memberId, partitions, ParkedAggregate.NEVER, after)
-                // On a source whose partitions grow, re-home moved entries to their current partition (#8962).
-                val targets: Map<AggregateRef, Int> = if (source.partitionsGrow) {
-                    val own = page.filterNot { source.ofAnotherIncarnation(it) }
-                    own.zip(source.partitionsOf(own)).associate { (entry, now) -> entry.ref to now }
-                } else {
-                    emptyMap()
-                }
                 page.forEach { entry ->
-                    if (adoptEntry(subscription, memberId, entry, targets[entry.ref] ?: entry.partition, workerOf)) {
+                    if (adoptEntry(subscription, memberId, entry, workerOf)) {
                         count++
                     }
                 }
@@ -116,24 +107,14 @@ internal class FormerMemberEntries(
         subscription: Subscription,
         memberId: SubscriptionId,
         entry: ParkedAggregate,
-        targetPartition: Int,
         workerOf: (partition: Int) -> SubscriptionWorker?,
     ): Boolean {
-        val moved = targetPartition != entry.partition
-        val worker = workerOf(targetPartition)
+        val worker = workerOf(entry.partition)
         if (worker?.retrying(entry.ref) != null) {
             return false
         }
-        val adoptedEntry = (if (moved) rehomed(checkNotNull(source.topic), entry, targetPartition) else entry)
-            .takenOverBy(subscription.id, clock)
-        entries.adopt(adoptedEntry)
+        entries.adopt(entry.takenOverBy(subscription.id, clock))
         entries.resolve(entry.tokenInPartition)
-        if (moved) {
-            logger.warn {
-                "${subscription.name} re-homes adopted ${entry.ref} to partition $targetPartition: " +
-                    adoptedEntry.reason
-            }
-        }
         if (worker != null) {
             // The worker's marks fence its park by the read: one it resolved since is not parked again (#9781).
             worker.marks.reading { mark ->

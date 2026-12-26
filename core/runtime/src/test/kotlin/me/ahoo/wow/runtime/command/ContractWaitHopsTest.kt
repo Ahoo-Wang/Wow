@@ -58,7 +58,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * saga from the sales contract; the `@OnRejected` handler alone, which no wait can follow, has none.
  */
 class ContractWaitHopsTest {
-    private val topics = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
+    private val topics = InMemoryTopics(PARTITIONS).also { it.create(COMMANDS, PARTITIONS) }
     private val channel = LoopbackClusterChannel()
     private lateinit var node: ServiceNode
 

@@ -45,7 +45,6 @@ import org.apache.kafka.common.KafkaException
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.errors.InterruptException
 import org.apache.kafka.common.errors.WakeupException
-import org.apache.kafka.common.utils.Utils
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
@@ -59,7 +58,6 @@ import kotlin.time.toJavaDuration
  *   each other and end when they are cancelled: a topic that does not answer holds up no other's. Without an [admin],
  *   [partitions] and [offsets] fall back to one consumer of their own ([consumers] makes it on the first call), one
  *   call at a time, interrupted when the caller is cancelled so the lock is freed at once.
- * - [partitionOf] is the producer's default partitioner: murmur2 of the key over the partition count.
  * - [read] of a partition the source does not read yet joins the topic's shared consumer ([SharedTopicConsumer]): the
  *   tails of every partition of a topic this node owns go through one consumer, assigned those partitions by hand.
  *   A second read of a partition already joined, such as a subscription catching up, and a bounded
@@ -133,16 +131,6 @@ class KafkaPartitionedSource(
             return List(admin.partitions(setOf(topic))[topic] ?: 0) { it }
         }
         return metadata { consumer -> consumer.partitionsFor(topic).map { it.partition() }.sorted() }
-    }
-
-    /**
-     * The partition the producer's default partitioner puts a message keyed [key] in: murmur2 of the key's UTF-8
-     * bytes over the topic's partition count, as [KafkaTopicProducer] sends with no partition of its own.
-     */
-    override suspend fun partitionOf(topic: String, key: String): Int {
-        val count = partitions(topic).size
-        check(count > 0) { "Topic $topic has no partitions." }
-        return Utils.toPositive(Utils.murmur2(key.toByteArray(Charsets.UTF_8))) % count
     }
 
     override suspend fun offsets(topic: String, partition: Int): PartitionOffsets {

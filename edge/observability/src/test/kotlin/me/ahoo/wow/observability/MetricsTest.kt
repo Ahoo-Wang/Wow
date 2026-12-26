@@ -89,7 +89,7 @@ class MetricsTest {
     fun `a produce should be a producer span, and close what it wraps`(): Unit = runBlocking {
         val topics = InMemoryTopics(1)
         val producer = TracingTopicProducer(topics, telemetry.sdk)
-        producer.send("orders", TopicMessage.of("o-1", "{}".toByteArray()))
+        producer.send("orders", TopicMessage.of("o-1", "{}".toByteArray(), 0))
         val publish = telemetry.single("send orders")
         publish.kind.assert().isEqualTo(SpanKind.PRODUCER)
         publish.attr(WowAttributes.MESSAGING_SYSTEM).assert().isEqualTo(OtelObserver.MEMORY_SYSTEM)
@@ -111,14 +111,14 @@ class MetricsTest {
                 topics,
                 telemetry.sdk,
                 "kafka"
-            ).send("orders", TopicMessage.of("o-1", "{}".toByteArray()))
+            ).send("orders", TopicMessage.of("o-1", "{}".toByteArray(), 0))
         }
         val leaving = object : TopicProducer {
             override suspend fun send(topic: String, messages: List<TopicMessage>) =
                 throw CancellationException("The sender left.")
         }
         val cancelled = TracingTopicProducer(leaving, telemetry.sdk)
-        assertThrows<CancellationException> { cancelled.send("orders", TopicMessage.of("o-1", "{}".toByteArray())) }
+        assertThrows<CancellationException> { cancelled.send("orders", TopicMessage.of("o-1", "{}".toByteArray(), 0)) }
         // A producer that holds nothing to close is closed as a no-op.
         cancelled.close()
         val (failed, left) = telemetry.named("send orders")

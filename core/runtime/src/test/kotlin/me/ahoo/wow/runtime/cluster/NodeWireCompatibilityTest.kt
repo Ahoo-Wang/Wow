@@ -111,6 +111,7 @@ class NodeWireCompatibilityTest {
               "subscription": "OrderSaga.onPlaced",
               "ref": {"type": {"context": "sales", "name": "order"}, "tenantId": "t1", "id": "o-1"},
               "version": 1,
+              "partition": 2,
               "committed": true,
               "futureReply": 2
             },

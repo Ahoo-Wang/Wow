@@ -129,7 +129,7 @@ class MalformedScheduleHeadersTest {
         intake.execute(ClusterCodec.wire(jobs, enable), null)
         log.findByRequestId(ref, "r-enable").committed()!!.version.assert().isEqualTo(1)
         val tickSlot = ScheduleContext("timer-1", ScheduleJobs.TICK_KEY, 1, NOW)
-        val replyTo = ReplyTo("sales", "OrderSaga.onOrderPlaced", CART.ref(TENANT, "order-1"), 1)
+        val replyTo = ReplyTo("sales", "OrderSaga.onOrderPlaced", CART.ref(TENANT, "order-1"), 1, partition = 0)
         malformed.forEachIndexed { index, header ->
             val tick = Command("c-tick-$index", "r-tick-$index", ref, TickJob())
             val wire = ClusterCodec.wire(ScheduleJobs.TICK_JOB, tick, replyTo)

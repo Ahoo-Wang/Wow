@@ -44,8 +44,8 @@ import java.time.Clock
  * back that went from the ledger behind the worker ([putBack]), which wait for no pause to end.
  *
  * Each is fenced by a [ParkingToken] naming the partition and `parkingId` the retry read the entry with
- * ([ParkedAggregates.repark], [ParkedAggregates.resolve]): an entry re-homed meanwhile to the partition its
- * aggregate's key maps to now is no longer this retry's, and nothing of it is written over nor resolved. A parking
+ * ([ParkedAggregates.repark], [ParkedAggregates.resolve]): an entry parked in another partition meanwhile is no longer
+ * this retry's, and nothing of it is written over nor resolved. A parking
  * another writer made while the retry ran (a cross-context rejection read on another node, #8834) carries another
  * `parkingId` and stands, neither written over nor resolved, and the aggregate stays parked by it.
  *
@@ -350,8 +350,8 @@ internal class ParkWrites(
     /**
      * Moves [parked]'s position in the ledger to [next] after an earlier entry in the retry ended unrecorded, so a
      * crash before resolve never replays the unrecorded entry behind [next] (#7816). Keeps [parked]'s `parkingId`,
-     * reason, and failure time; writes no new record when the entry is already gone, re-homed, or parked anew by
-     * another writer.
+     * reason, and failure time; writes no new record when the entry is already gone, or parked anew or in another
+     * partition by another writer.
      */
     suspend fun advance(parked: ParkedAggregate, next: SourcedEntry): ParkedAggregate =
         parked.copyWith(
@@ -380,9 +380,9 @@ internal class ParkWrites(
 
     /**
      * Resolves [parked]'s entry after a retry handled every parked stream it read in its partition; null when it is
-     * resolved, or was resolved meanwhile, by a skip. Otherwise the entry that still parks the aggregate: one re-homed
-     * to another partition meanwhile, its entries there never handled by this retry, or one another writer parked it
-     * by while the retry ran (#8834); either stands. So does the parking itself when it is no longer at [revision], the
+     * resolved, or was resolved meanwhile, by a skip. Otherwise the entry that still parks the aggregate: one another
+     * writer parked it by while the retry ran (#8834), or one in another partition, its entries there never handled by
+     * this retry; either stands. So does the parking itself when it is no longer at [revision], the
      * one read before the source was last read (null for any): an entry may be held back behind it since ([holds]).
      * [removed] is told the entry the ledger removed, as it held it, when it removed one. Retried until the ledger
      * answers: a retry that ended with the write's failure would handle everything again.

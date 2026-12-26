@@ -177,14 +177,14 @@ class SubscriptionRuntime internal constructor(
     private val orphanCheckpoints = GroupOrphans(shown, ledger, directory)
 
     /** Takes the entries parked under a shared subscription's former member names over, at a start and a scan. */
-    private val formerMembers = FormerMemberEntries(shown, source, ledger, clock)
+    private val formerMembers = FormerMemberEntries(shown, ledger, clock)
 
     /** Where each subscription starts in a partition, and the partition's cut-over. */
     private val workerStarts =
         WorkerStarts(group, shown, source, checkpoints, options, formerMembers, cutover, earlierReaders, startSearches)
 
     /** The scan of the parked entries, every [ParkedRetryOptions.scanInterval]. */
-    private val parkedScan = ParkedScan(source, retries, formerMembers, directory)
+    private val parkedScan = ParkedScan(retries, formerMembers, directory)
 
     /** How the workers' checkpoints are saved: every tick, at once when a held lane asks, and on a stop. */
     private val flush = CheckpointFlush(group, shown, checkpoints, options.checkpointInterval, covering)
@@ -248,7 +248,7 @@ class SubscriptionRuntime internal constructor(
         partitions.forEach(source::requirePartition)
         val root = SupervisorJob()
         val scope = CoroutineScope(context + root + fatals.contextOf(Component.SUBSCRIPTION, shown().display))
-        val run = Running(root, scope, ParkedAtStart(source, ledger, scope, clock), ReadOutages({ shown().display }))
+        val run = Running(root, scope, ParkedAtStart(source, ledger, scope), ReadOutages({ shown().display }))
         var started = false
         try {
             // Before the checkpoints: a crash between the two reads then costs one restart, and hides no loss.
@@ -561,19 +561,19 @@ class SubscriptionRuntime internal constructor(
     fun stalled(now: Long = System.nanoTime()): List<StalledPartition> =
         running?.workers?.values?.let { stalls.of(it, now) }.orEmpty()
 
-    internal suspend fun runsPartitionOf(entry: ParkedAggregate): Boolean =
-        running?.workers?.containsKey(entry.subscription.name to source.partitionOf(entry)) == true
+    internal fun runsPartitionOf(entry: ParkedAggregate): Boolean =
+        running?.workers?.containsKey(entry.subscription.name to entry.partition) == true
 
     /**
-     * Where an operator's action on [subscription]'s [ref] runs: the worker where its parked entry's later entries are
-     * ([EntrySource.partitionOf]), else its ref's; [Place.NotParked] for an aggregate not parked that the source places
-     * only by its records (a state topic), which has nothing to act on; null when this runtime does not run that
-     * partition here (now).
+     * Where an operator's action on [subscription]'s [ref] runs: the worker of the partition it is parked in
+     * ([ParkedAggregate.partition]), else its ref's ([EntrySource.partitionOf]); [Place.NotParked] for an aggregate not
+     * parked that the source places only by its records (a state topic), which has nothing to act on; null when this
+     * runtime does not run that partition here (now).
      */
     private suspend fun placeOf(subscription: String, ref: AggregateRef): Place? {
         val workers = running?.workers ?: return null
         val parked = directory[subscription]?.let { ledger.parked(it.id, ref) }
-        val partition = parked?.let { source.partitionOf(it) } ?: source.partitionOf(ref) ?: return Place.NotParked
+        val partition = parked?.partition ?: source.partitionOf(ref) ?: return Place.NotParked
         return workers[subscription to partition]?.let(Place::Run)
     }
 

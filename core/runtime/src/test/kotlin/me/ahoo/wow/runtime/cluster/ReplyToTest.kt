@@ -26,7 +26,7 @@ import tools.jackson.databind.node.ObjectNode
 /** #8133, D521 ①: a reply that cannot name its execution does not exist, refused where it is read. */
 class ReplyToTest {
     private val order = AggregateType("sales", "order").ref("t", "o-1")
-    private val replyTo = ReplyTo("sales", "OrderSaga.onOrderPlaced", order, 1)
+    private val replyTo = ReplyTo("sales", "OrderSaga.onOrderPlaced", order, 1, partition = 3)
 
     @Test
     fun `a reply its execution refuses is refused where it is built, by the execution's own rules`() {
@@ -43,6 +43,8 @@ class ReplyToTest {
             .hasMessage("A reply names its context.")
         assertThrownBy<IllegalArgumentException> { replyTo.copyWith(subscription = "") }
             .hasMessage("A reply names its subscription.")
+        assertThrownBy<IllegalArgumentException> { replyTo.copyWith(partition = -1) }
+            .hasMessage("A reply's partition is never negative: -1.")
     }
 
     @Test
@@ -50,32 +52,59 @@ class ReplyToTest {
         val json = ClusterCodec.mapper.writeValueAsString(replyTo.copyWith(committed = true))
         json.assert().isEqualTo(
             """{"context":"sales","subscription":"OrderSaga.onOrderPlaced","ref":{"type":{"context":"sales",""" +
-                """"name":"order"},"tenantId":"t","id":"o-1"},"version":1,"committed":true}""",
+                """"name":"order"},"tenantId":"t","id":"o-1"},"version":1,"partition":3,"committed":true}""",
         )
         ClusterCodec.mapper.readValue(json, ReplyTo::class.java).assert().isEqualTo(replyTo.copyWith(committed = true))
         replyTo.executionId().assert().isEqualTo(ExecutionId.of("sales", "OrderSaga.onOrderPlaced", order, 1))
-        replyTo.assert().isEqualTo(ReplyTo("sales", "OrderSaga.onOrderPlaced", order, 1))
-        replyTo.hashCode().assert().isEqualTo(ReplyTo("sales", "OrderSaga.onOrderPlaced", order, 1).hashCode())
+        val same = ReplyTo("sales", "OrderSaga.onOrderPlaced", order, 1, partition = 3)
+        replyTo.assert().isEqualTo(same)
+        replyTo.hashCode().assert().isEqualTo(same.hashCode())
+        replyTo.copyWith(partition = 0).assert().isNotEqualTo(replyTo)
+    }
+
+    private val wire = CommandWire(
+        type = "stock.item.Reserve",
+        id = "c-1",
+        requestId = "r-1",
+        ref = AggregateType("stock", "item").ref("t", "i-1"),
+        body = ClusterCodec.mapper.readTree("""{"quantity": 1}"""),
+        replyTo = replyTo,
+    )
+
+    /** Decodes the forward of [wire] with its reply edited by [edit]. */
+    private fun forwarded(edit: ObjectNode.() -> Unit): ForwardCommand {
+        val forward = ClusterCodec.mapper.readTree(ClusterCodec.encode(ForwardCommand(command = wire, deadline = 1L)))
+        ((forward["command"] as ObjectNode)["replyTo"] as ObjectNode).edit()
+        return ClusterCodec.decodeCommand(ClusterCodec.mapper.writeValueAsBytes(forward))
+    }
+
+    /** Decodes the command record of [wire] with its reply edited by [edit], as the topic's intake does. */
+    private fun recorded(edit: ObjectNode.() -> Unit): CommandWire {
+        val record = ClusterCodec.mapper.readTree(CommandMessages.command(wire, 1).value)
+        ((record["payload"] as ObjectNode)["replyTo"] as ObjectNode).edit()
+        return CommandMessages.commandOf(EnvelopeCodec.decode(ClusterCodec.mapper.writeValueAsBytes(record)))
     }
 
     /** The decode of a forward and of a command record throw what their readers classify as malformed. */
     @Test
     fun `a forward or a command record whose reply names no execution does not decode`() {
-        val wire = CommandWire(
-            type = "stock.item.Reserve",
-            id = "c-1",
-            requestId = "r-1",
-            ref = AggregateType("stock", "item").ref("t", "i-1"),
-            body = ClusterCodec.mapper.readTree("""{"quantity": 1}"""),
-            replyTo = replyTo,
-        )
-        val forward = ClusterCodec.mapper.readTree(ClusterCodec.encode(ForwardCommand(command = wire, deadline = 1L)))
-        ((forward["command"] as ObjectNode)["replyTo"] as ObjectNode).put("version", 0)
-        assertThrownBy<JacksonException> { ClusterCodec.decodeCommand(ClusterCodec.mapper.writeValueAsBytes(forward)) }
+        assertThrownBy<JacksonException> { forwarded { put("version", 0) } }
+        assertThrownBy<JacksonException> { recorded { put("context", "sales.x") } }
+    }
 
-        val record = ClusterCodec.mapper.readTree(CommandMessages.command(wire, 0).value)
-        ((record["payload"] as ObjectNode)["replyTo"] as ObjectNode).put("context", "sales.x")
-        val envelope = EnvelopeCodec.decode(ClusterCodec.mapper.writeValueAsBytes(record))
-        assertThrownBy<JacksonException> { CommandMessages.commandOf(envelope) }
+    /** Only the sender knows its log's partition count: a reply without a partition is refused, never read as 0. */
+    @Test
+    fun `a forward or a command record whose reply names no partition, or a negative one, does not decode`() {
+        // The control: unedited, both read the partition the reply names.
+        forwarded { }.command.replyTo!!.partition.assert().isEqualTo(3)
+        recorded { }.replyTo!!.partition.assert().isEqualTo(3)
+        listOf<ObjectNode.() -> Unit>(
+            { remove("partition") },
+            { putNull("partition") },
+            { put("partition", -1) },
+        ).forEach { edit ->
+            assertThrownBy<JacksonException> { forwarded(edit) }
+            assertThrownBy<JacksonException> { recorded(edit) }
+        }
     }
 }

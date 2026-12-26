@@ -36,12 +36,13 @@ data class TopicRequirement(val topic: String, val partitions: Int, val count: C
     /** The counts of partitions a topic may have. Cases may be added in a minor release. */
     @InternalWowApi
     enum class Count {
-        /** Any count: a receipts topic, or a peer's command topic this node only sends to. */
+        /** Any count: a peer's command topic this node only sends to, or one that takes a ledger's commands alone. */
         ANY,
 
         /**
-         * At least [partitions], the log's: a published stream's topic, each aggregate's records in the partition the
-         * log gives it ([me.ahoo.wow.runtime.sink.TopicSink]), so partitions added later stay empty.
+         * At least [partitions], the log's: a published stream's topic ([me.ahoo.wow.runtime.sink.TopicSink]) and a
+         * receipts topic ([me.ahoo.wow.runtime.cluster.ReplyTo.partition]), each aggregate's records in the partition
+         * the log gives it, so partitions added later stay empty.
          */
         AT_LEAST,
 
@@ -114,17 +115,18 @@ internal object NodeTopics {
     }
 
     /**
-     * Fails unless the topic of each published stream in [requirements] has at least its log's partitions in
-     * [topics], whatever the topic DDL says, as a command topic of another count stops the node: the topic sink sends
-     * each record to the partition the log gives its aggregate ([me.ahoo.wow.runtime.sink.TopicSink]), so a topic with
-     * fewer has no partition for some aggregates. The counts are read through the admin when there is one, which
-     * creates no topic it is asked about.
+     * Fails unless each topic in [requirements] whose records are placed by the context's log, a published stream's or
+     * the receipts topic, has at least that log's partitions in [topics], whatever the topic DDL says, as a command
+     * topic of another count stops the node: each record goes to the partition the log gives its aggregate, sent by the
+     * topic sink ([me.ahoo.wow.runtime.sink.TopicSink]) or by the target of a saga's command
+     * ([me.ahoo.wow.runtime.cluster.ReplyTo.partition]), so a topic with fewer has no partition for some aggregates.
+     * The counts are read through the admin when there is one, which creates no topic it is asked about.
      */
-    suspend fun checkPublished(requirements: List<TopicRequirement>, topics: SourceTopics) {
-        val published = requirements.filter { it.count == TopicRequirement.Count.AT_LEAST }
-        if (published.isEmpty()) return
-        val counts = topics.admin?.partitions(published.mapTo(LinkedHashSet()) { it.topic })
-        published.forEach { requirement ->
+    suspend fun checkPlaced(requirements: List<TopicRequirement>, topics: SourceTopics) {
+        val placed = requirements.filter { it.count == TopicRequirement.Count.AT_LEAST }
+        if (placed.isEmpty()) return
+        val counts = topics.admin?.partitions(placed.mapTo(LinkedHashSet()) { it.topic })
+        placed.forEach { requirement ->
             val count = counts?.get(requirement.topic) ?: counts?.let { 0 }
                 ?: topics.source.partitions(requirement.topic).size
             check(count >= requirement.partitions) {

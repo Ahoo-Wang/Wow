@@ -58,7 +58,7 @@ internal class ParkedSkipRun(
                 ?: ledger.parked(subscription.id, ref)?.token?.inPartition(partition)
             val result = if (token != null) entries.resolve(token) else Parking.Absent
             removed = result.removedOrNull
-            // In this partition and of the named parking (#8949): an entry re-homed or parked anew stays parked. So does
+            // In this partition and of the named parking (#8949): one parked anew, or in another, stays parked. So does
             // one found gone, resolved behind this worker: what it held back is not discarded, but replayed (#10760).
             // Unless an earlier skip of it went unanswered (#10877): that one took it off.
             resolved = removed != null ||

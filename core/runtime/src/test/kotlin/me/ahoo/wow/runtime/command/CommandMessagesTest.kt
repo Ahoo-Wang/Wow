@@ -87,7 +87,7 @@ class CommandMessagesTest {
 
     @Test
     fun `a command should travel in its envelope with its wait context and the reply it asks for`() {
-        val replyTo = ReplyTo.of(SALES, execution)
+        val replyTo = ReplyTo.of(SALES, execution, 6)
         val wire = ClusterCodec.wire(
             "stock.item.Reserve",
             Command(
@@ -100,8 +100,8 @@ class CommandMessagesTest {
             ),
             replyTo,
         )
-        val message = CommandMessages.command(wire, 3, wait)
-        message.partition.assert().isEqualTo(3)
+        val message = CommandMessages.command(wire, PARTITIONS, wait)
+        message.partition.assert().isEqualTo(Partitioner.partitionOf(ref, PARTITIONS))
         message.key.assert().isEqualTo(ref.toString())
         message.headers[EnvelopeHeaders.KIND].assert().isEqualTo("command")
         message.headers[EnvelopeHeaders.TYPE].assert().isEqualTo("stock.item.Reserve")
@@ -115,17 +115,17 @@ class CommandMessagesTest {
         read.replyTo!!.executionId().assert().isEqualTo(execution)
         assertThrows<IllegalArgumentException> { CommandMessages.rejectedOf(envelope) }
         // Without a reply, the field is absent from what older readers see as an unknown field.
-        CommandMessages.commandOf(EnvelopeCodec.decode(CommandMessages.command(wire.copyWith(replyTo = null), 0).value))
+        CommandMessages.commandOf(EnvelopeCodec.decode(CommandMessages.command(wire.copyWith(replyTo = null), 1).value))
             .replyTo.assert().isNull()
         // The trace it is sent in goes with it (decision D174), without a wait context or with one; neither, nothing.
         val trace = mapOf("traceparent" to "00-1-2-01")
-        EnvelopeCodec.decode(CommandMessages.command(wire, 0, trace = trace).value).transport.assert()
+        EnvelopeCodec.decode(CommandMessages.command(wire, 1, trace = trace).value).transport.assert()
             .isEqualTo(Transport(trace = trace))
-        EnvelopeCodec.decode(CommandMessages.command(wire, 0, wait, trace).value).transport.assert()
+        EnvelopeCodec.decode(CommandMessages.command(wire, 1, wait, trace).value).transport.assert()
             .isEqualTo(Transport(wait, trace = trace))
-        EnvelopeCodec.decode(CommandMessages.command(wire, 0).value).transport.assert().isNull()
+        EnvelopeCodec.decode(CommandMessages.command(wire, 1).value).transport.assert().isNull()
         // A creation whose id admission chose keeps its mark on the topic (#8545).
-        val marked = CommandMessages.command(wire.copyWith(assigned = true), 0)
+        val marked = CommandMessages.command(wire.copyWith(assigned = true), 1)
         CommandMessages.commandOf(EnvelopeCodec.decode(marked.value)).assigned.assert().isTrue()
     }
 
@@ -143,9 +143,10 @@ class CommandMessagesTest {
             mapOf(RequestFacts.APP_ID to "console"),
             version = 7,
         )
-        val message = CommandMessages.receipt(rejected)
+        // The partition the reply names, as it is: the receiver never computes one.
+        val message = CommandMessages.receipt(rejected, 6)
         message.key.assert().isEqualTo(execution.ref.toString())
-        message.partition.assert().isNull()
+        message.partition.assert().isEqualTo(6)
         val envelope = EnvelopeCodec.decode(message.value)
         envelope.kind.assert().isEqualTo(EnvelopeKind.COMMAND_RECEIPT)
         envelope.id.assert().isEqualTo("c-1")
@@ -154,7 +155,7 @@ class CommandMessagesTest {
         envelope.transport.assert().isNull()
         // The trace of the rejected command's execution goes back with its receipt (decision D174).
         val trace = mapOf("traceparent" to "00-1-2-01")
-        EnvelopeCodec.decode(CommandMessages.receipt(rejected, trace).value).transport.assert()
+        EnvelopeCodec.decode(CommandMessages.receipt(rejected, 0, trace).value).transport.assert()
             .isEqualTo(Transport(trace = trace))
     }
 
@@ -189,8 +190,9 @@ class CommandMessagesTest {
     @Test
     fun `a success receipt should carry the aggregate, its version and the command's result, and no state`() {
         val committed = committed()
-        val message = CommandMessages.receipt(committed)
+        val message = CommandMessages.receipt(committed, 6)
         message.key.assert().isEqualTo(execution.ref.toString())
+        message.partition.assert().isEqualTo(6)
         val envelope = EnvelopeCodec.decode(message.value)
         envelope.kind.assert().isEqualTo(EnvelopeKind.COMMAND_RECEIPT)
         envelope.id.assert().isEqualTo("c-1")
@@ -202,7 +204,7 @@ class CommandMessagesTest {
         envelope.transport.assert().isNull()
         // It goes on in the trace the command was executed in (decision D174).
         val trace = mapOf("traceparent" to "00-1-2-01")
-        EnvelopeCodec.decode(CommandMessages.receipt(committed, trace).value).transport.assert()
+        EnvelopeCodec.decode(CommandMessages.receipt(committed, 0, trace).value).transport.assert()
             .isEqualTo(Transport(trace = trace))
         val rejection = EnvelopeCodec.decode(
             CommandMessages.receipt(
@@ -214,13 +216,14 @@ class CommandMessagesTest {
                     Causation("a", "b"),
                     execution
                 ),
+                0,
             ).value,
         )
         (CommandMessages.receiptOf(rejection) as CommandReceipt.Rejected<*>).commandId.assert().isEqualTo("c-2")
         val command = EnvelopeCodec.decode(
             CommandMessages.command(
                 ClusterCodec.wire("stock.item.Reserve", Command("c", "c", ref, Reserve(1))),
-                0
+                1
             ).value,
         )
         assertThrows<IllegalArgumentException> { CommandMessages.committedOf(command) }
@@ -229,7 +232,7 @@ class CommandMessagesTest {
 
     @Test
     fun `a receipt written before decision D232 carries no request facts`() {
-        listOf(CommandMessages.receipt(committed()), CommandMessages.receipt(committed().toRejected())).forEach {
+        listOf(CommandMessages.receipt(committed(), 0), CommandMessages.receipt(committed().toRejected(), 0)).forEach {
             val envelope = EnvelopeCodec.decode(it.value)
             (envelope.payload as tools.jackson.databind.node.ObjectNode).remove("headers")
             when (val receipt = CommandMessages.receiptOf(envelope)) {
@@ -252,11 +255,11 @@ class CommandMessagesTest {
 
     @Test
     fun `a reply should ask for the success receipt only when it says so, false for an older writer`() {
-        val asking = ReplyTo.of(SALES, execution, committed = true)
+        val asking = ReplyTo.of(SALES, execution, 3, committed = true)
         asking.committed.assert().isTrue()
-        ReplyTo.of(SALES, execution).committed.assert().isFalse()
+        ReplyTo.of(SALES, execution, 3).committed.assert().isFalse()
         val wire = ClusterCodec.wire("stock.item.Reserve", Command("c-1", "r-1", ref, Reserve(1)), asking)
-        CommandMessages.commandOf(EnvelopeCodec.decode(CommandMessages.command(wire, 0).value)).replyTo
+        CommandMessages.commandOf(EnvelopeCodec.decode(CommandMessages.command(wire, 1).value)).replyTo
             .assert().isEqualTo(asking)
         // A reply written before decision D192 has no flag: it asks for the receipt of a rejection only.
         val tree = ClusterCodec.mapper.valueToTree<tools.jackson.databind.node.ObjectNode>(asking)
@@ -278,8 +281,8 @@ class CommandMessagesTest {
                 Causation("a", "b"),
                 execution
             )
-            topics.send(RECEIPTS, listOf(CommandMessages.receipt(committed()), CommandMessages.receipt(rejected)))
-            val entries = MessageEntries.receipts(RECEIPTS, topics, 1)
+            topics.send(RECEIPTS, listOf(CommandMessages.receipt(committed(), 0), CommandMessages.receipt(rejected, 0)))
+            val entries = MessageEntries.receipts(RECEIPTS, topics, 1, logPartitions = 1)
                 .tail(0, me.ahoo.wow.spi.transport.ReadPosition.First.of()).take(2).toList()
             entries.map { it.message }.assert().containsExactly(committed(), rejected)
             entries.forEach {
@@ -385,7 +388,7 @@ class CommandMessagesTest {
                 Command(id, id, ref, Reserve(1))
             )
         }
-        topics.send(COMMANDS, listOf("a", "b", "c").map { CommandMessages.command(wire(it), partition) })
+        topics.send(COMMANDS, listOf("a", "b", "c").map { CommandMessages.command(wire(it), PARTITIONS) })
         entries.partitionOf(ref).assert().isEqualTo(partition)
         entries.checkpointOf(SubscriptionStart.End, partition).assert().isEqualTo(3L)
         entries.checkpointOf(SubscriptionStart.Beginning, partition).assert().isEqualTo(0L)
@@ -409,9 +412,9 @@ class CommandMessagesTest {
     }
 
     @Test
-    fun `a retry should not resolve an aggregate whose parked message moved to another partition`(): Unit =
+    fun `a retry should not resolve an aggregate whose parked message another producer misplaced`(): Unit =
         runBlocking {
-            // #5481: the entry records the partition it parked in; the key maps to another now. What lies at the
+            // #5481: the entry records the partition it parked in; the log's partitioner gives another. What lies at the
             // parked offset there, nothing or the aggregate's own later message, is never taken for the parked one.
             val entries = MessageEntries.commands(COMMANDS, topics, PARTITIONS)
             val partition = Partitioner.partitionOf(ref, PARTITIONS)
@@ -419,12 +422,13 @@ class CommandMessagesTest {
             val wire = { id: String, of: me.ahoo.wow.api.aggregate.AggregateRef ->
                 ClusterCodec.wire("stock.item.Reserve", Command(id, id, of, Reserve(1)))
             }
-            topics.send(COMMANDS, CommandMessages.command(wire("parked", ref), before))
+            val placed = CommandMessages.command(wire("parked", ref), PARTITIONS)
+            topics.send(COMMANDS, TopicMessage.of(placed.key, placed.value, before, placed.headers))
             assertThrows<UnrecoverableException> { runBlocking { entries.retryEntries(parked(0, before)).toList() } }
-                .message.assert().contains("$COMMANDS gained partitions", "partition $before from offset 0")
-            topics.send(COMMANDS, CommandMessages.command(wire("later", ref), partition))
+                .message.assert().contains("offset 0 of partition $before of $COMMANDS is misplaced")
+            topics.send(COMMANDS, CommandMessages.command(wire("later", ref), PARTITIONS))
             assertThrows<UnrecoverableException> { runBlocking { entries.retryEntries(parked(0, before)).toList() } }
-            // Parked where the key maps, the re-scan goes on.
+            // Parked where the log's partitioner places it, the re-scan goes on.
             entries.retryEntries(parked(0, partition)).toList().map { (it.message as CommandWire).id }
                 .assert().containsExactly("later")
         }
@@ -573,33 +577,33 @@ class CommandMessagesTest {
         val rejected = committed.toRejected()
 
         // Explicit outcome discriminator works for committed and rejected.
-        val explicitCommitted = receiptWith(CommandMessages.receipt(committed).value) { put("outcome", "committed") }
+        val explicitCommitted = receiptWith(CommandMessages.receipt(committed, 0).value) { put("outcome", "committed") }
         CommandMessages.receiptOf(explicitCommitted).assert().isEqualTo(committed)
-        val explicitRejected = receiptWith(CommandMessages.receipt(rejected).value) { put("outcome", "rejected") }
+        val explicitRejected = receiptWith(CommandMessages.receipt(rejected, 0).value) { put("outcome", "rejected") }
         CommandMessages.receiptOf(explicitRejected).assert().isEqualTo(rejected)
 
         // Unknown future outcome (even if carrying an error field) is refused rather than misread as Rejected.
-        val unknownOutcome = receiptWith(CommandMessages.receipt(rejected).value) { put("outcome", "accepted") }
+        val unknownOutcome = receiptWith(CommandMessages.receipt(rejected, 0).value) { put("outcome", "accepted") }
         assertThrows<IllegalArgumentException> { CommandMessages.receiptOf(unknownOutcome) }
             .message.assert().contains("Unknown receipt outcome accepted")
 
         // Non-string outcome is refused.
-        val nullOutcome = receiptWith(CommandMessages.receipt(rejected).value) { putNull("outcome") }
+        val nullOutcome = receiptWith(CommandMessages.receipt(rejected, 0).value) { putNull("outcome") }
         assertThrows<IllegalArgumentException> { CommandMessages.receiptOf(nullOutcome) }
 
         // Rejected payload with "result": null (without explicit outcome) still reads as Rejected, not Committed.
-        val rejectedWithNullResult = receiptWith(CommandMessages.receipt(rejected).value) { putNull("result") }
+        val rejectedWithNullResult = receiptWith(CommandMessages.receipt(rejected, 0).value) { putNull("result") }
         CommandMessages.receiptOf(rejectedWithNullResult).assert().isEqualTo(rejected)
 
         // Committed receipt with higher CommandResult.format is refused with UnknownFormatException,
         // even when the higher format changes the shape of result.
-        val futureResultFormat = receiptWith(CommandMessages.receipt(committed).value) {
+        val futureResultFormat = receiptWith(CommandMessages.receipt(committed, 0).value) {
             (get("result") as tools.jackson.databind.node.ObjectNode).put("format", CommandResult.FORMAT + 1)
         }
         assertThrows<UnknownFormatException> { CommandMessages.committedOf(futureResultFormat) }
             .message.assert().contains("format ${CommandResult.FORMAT + 1}")
         assertThrows<UnknownFormatException> { CommandMessages.receiptOf(futureResultFormat) }
-        val reshapedFutureResult = receiptWith(CommandMessages.receipt(committed).value) {
+        val reshapedFutureResult = receiptWith(CommandMessages.receipt(committed, 0).value) {
             putObject("result").put("format", CommandResult.FORMAT + 1).put("changed", true)
         }
         assertThrows<UnknownFormatException> { CommandMessages.committedOf(reshapedFutureResult) }
@@ -611,8 +615,8 @@ class CommandMessagesTest {
         runBlocking {
             val committed = committed("c-ok")
             val rejected = committed.toRejected()
-            val unknownOutcome = receiptWith(CommandMessages.receipt(rejected).value) { put("outcome", "accepted") }
-            val futureResultFormat = receiptWith(CommandMessages.receipt(committed).value) {
+            val unknownOutcome = receiptWith(CommandMessages.receipt(rejected, 0).value) { put("outcome", "accepted") }
+            val futureResultFormat = receiptWith(CommandMessages.receipt(committed, 0).value) {
                 (get("result") as tools.jackson.databind.node.ObjectNode).put("format", CommandResult.FORMAT + 1)
             }
             val compatReceipts = PREFIX + "wow.sales.receipts.compat"
@@ -620,16 +624,17 @@ class CommandMessagesTest {
             topics.send(
                 compatReceipts,
                 listOf(
-                    EnvelopeCodec.message(execution.ref.toString(), unknownOutcome),
-                    EnvelopeCodec.message(execution.ref.toString(), futureResultFormat),
+                    EnvelopeCodec.placed(execution.ref, unknownOutcome, 1),
+                    EnvelopeCodec.placed(execution.ref, futureResultFormat, 1),
                     TopicMessage.of(
                         execution.ref.toString(),
                         byteArrayOf(0x00, 0x01),
+                        partition = 0,
                         headers = mapOf(EnvelopeHeaders.FORMAT to "2", EnvelopeHeaders.KIND to "command-receipt"),
                     ),
                 ),
             )
-            val entries = MessageEntries.receipts(compatReceipts, topics, 1)
+            val entries = MessageEntries.receipts(compatReceipts, topics, 1, logPartitions = 1)
                 .tail(0, me.ahoo.wow.spi.transport.ReadPosition.First.of()).take(3).toList()
             entries.forEach { entry ->
                 UndecodableMessage.isUndecodable(entry).assert().isTrue()
@@ -637,15 +642,15 @@ class CommandMessagesTest {
             }
 
             // Missing result, omitted result.format, and string-encoded higher result.format are handled cleanly.
-            val missingResult = receiptWith(CommandMessages.receipt(committed()).value) { remove("result") }
+            val missingResult = receiptWith(CommandMessages.receipt(committed(), 0).value) { remove("result") }
             assertThrows<Exception> { CommandMessages.committedOf(missingResult) }
 
-            val omittedFormat = receiptWith(CommandMessages.receipt(committed()).value) {
+            val omittedFormat = receiptWith(CommandMessages.receipt(committed(), 0).value) {
                 (get("result") as tools.jackson.databind.node.ObjectNode).remove("format")
             }
             CommandMessages.committedOf(omittedFormat).result.format.assert().isEqualTo(CommandResult.FORMAT)
 
-            val stringHigherFormat = receiptWith(CommandMessages.receipt(committed()).value) {
+            val stringHigherFormat = receiptWith(CommandMessages.receipt(committed(), 0).value) {
                 (get("result") as tools.jackson.databind.node.ObjectNode).put("format", "2")
             }
             assertThrows<tools.jackson.core.JacksonException> {

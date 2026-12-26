@@ -12,7 +12,7 @@
   },
   "command_message" : {
     "key" : "bank.account/t1/alice",
-    "partition" : 5,
+    "partition" : 0,
     "headers" : {
       "wow-format" : "1",
       "wow-kind" : "command",
@@ -67,6 +67,7 @@
             "id" : "tr-9"
           },
           "version" : 1,
+          "partition" : 3,
           "committed" : true
         },
         "caller" : {
@@ -117,7 +118,7 @@
   },
   "committed_receipt_message" : {
     "key" : "bank.transfer/t1/tr-9",
-    "partition" : null,
+    "partition" : 3,
     "headers" : {
       "wow-format" : "1",
       "wow-kind" : "command-receipt",
@@ -236,7 +237,7 @@
   },
   "rejected_receipt_message" : {
     "key" : "bank.transfer/t1/tr-9",
-    "partition" : null,
+    "partition" : 3,
     "headers" : {
       "wow-format" : "1",
       "wow-kind" : "command-receipt",

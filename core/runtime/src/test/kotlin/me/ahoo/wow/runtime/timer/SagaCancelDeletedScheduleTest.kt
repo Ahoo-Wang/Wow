@@ -298,7 +298,7 @@ class SagaCancelDeletedScheduleTest {
         runBlocking {
             val topics = InMemoryTopics(2).also {
                 it.create(STOCK_COMMANDS, STOCK_PARTITIONS)
-                it.create(SHOP_RECEIPTS, 2)
+                it.create(SHOP_RECEIPTS, SHOP_PARTITIONS)
             }
             val stock = StockItems()
             val stockNode = stockNode(topics, stock).also { it.start() }
@@ -386,6 +386,9 @@ class SagaCancelDeletedScheduleTest {
     private companion object {
         const val PREFIX = "test."
         const val STOCK_PARTITIONS = 4
+
+        /** The partitions of the shop's log, [TimedBackends]' default. */
+        const val SHOP_PARTITIONS = 4
         const val STOCK_COMMANDS = PREFIX + "wow.stock.commands"
         const val SHOP_RECEIPTS = PREFIX + "wow.shop.receipts"
     }

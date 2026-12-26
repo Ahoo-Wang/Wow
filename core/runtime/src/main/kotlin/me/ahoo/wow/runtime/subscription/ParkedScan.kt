@@ -23,7 +23,6 @@ import me.ahoo.wow.runtime.health.RoundFailures
  * not hold back the rest of the scan, and any failure is thrown at the end for the loop's report.
  */
 internal class ParkedScan(
-    private val source: EntrySource,
     private val retries: ParkedRetries,
     private val formerMembers: FormerMemberEntries,
     /** The registered subscriptions by name. */
@@ -43,9 +42,7 @@ internal class ParkedScan(
         // A paused partition's worker as well: it is told what is parked, and retries nothing ([ParkedRetries]).
         failures.attempt("scan parked retries") {
             retries.scan(run.scope, directory.values.map { it.id }.sorted(), reading) { entries ->
-                entries.zip(source.partitionsOf(entries)) { entry, partition ->
-                    run.workers[entry.subscription.name to partition]
-                }
+                entries.map { entry -> run.workers[entry.subscription.name to entry.partition] }
             }
         }
         // A parking whose ledger entry was resolved behind its worker is replayed ([SubscriptionWorker]).

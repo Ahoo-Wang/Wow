@@ -91,7 +91,7 @@ class TopicBeginningsWaitTest {
     private fun entriesOf(read: Read): EntrySource = when (read) {
         Read.STREAM -> TopicEntries(TOPIC, source, 1, observer)
         Read.COMMANDS -> MessageEntries.commands(TOPIC, source, 1, observer)
-        Read.RECEIPTS -> MessageEntries.receipts(TOPIC, source, 1, observer)
+        Read.RECEIPTS -> MessageEntries.receipts(TOPIC, source, 1, 1, observer)
     }
 
     private suspend fun send(read: Read, count: Int) {
@@ -105,7 +105,7 @@ class TopicBeginningsWaitTest {
         return when (read) {
             Read.STREAM -> EnvelopeCodec.placed(orderRecord(id, 1), 1)
             Read.COMMANDS ->
-                CommandMessages.command(ClusterCodec.wire("stock.item.Reserve", Command(id, id, item, Reserve(1))), 0)
+                CommandMessages.command(ClusterCodec.wire("stock.item.Reserve", Command(id, id, item, Reserve(1))), 1)
             Read.RECEIPTS -> CommandMessages.receipt(
                 CommandReceipt.Rejected<Any>(
                     id,
@@ -115,6 +115,7 @@ class TopicBeginningsWaitTest {
                     Causation("a", "b"),
                     ExecutionId(ORDER.context, "OrderSaga.onOrderPlaced", order(id), 1),
                 ),
+                0,
             )
         }
     }

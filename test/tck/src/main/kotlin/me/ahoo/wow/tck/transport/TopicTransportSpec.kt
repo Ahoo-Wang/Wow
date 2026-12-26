@@ -40,6 +40,7 @@ import me.ahoo.wow.spi.transport.TopicProducer
 import me.ahoo.wow.spi.transport.TopicTransportOptions
 import me.ahoo.wow.spi.transport.TransportConfig
 import me.ahoo.wow.spi.transport.TransportProvider
+import me.ahoo.wow.spi.transport.TransportUnavailableException
 import me.ahoo.wow.spi.transport.TruncatedPartitionException
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -138,8 +139,12 @@ abstract class TopicTransportSpec {
         reader: PartitionedSource = source,
     ): List<SourceSignal> = withTimeout(readTimeout) { reader.read(topic, partition, from).take(count).toList() }
 
-    private fun message(key: String, value: String, headers: Map<String, String> = emptyMap()) =
-        TopicMessage.of(key, value.toByteArray(), headers)
+    private fun message(
+        key: String,
+        value: String,
+        headers: Map<String, String> = emptyMap(),
+        partition: Int = 0,
+    ) = TopicMessage.of(key, value.toByteArray(), partition, headers)
 
     private val SourceMessage.text: String get() = String(value)
 
@@ -150,19 +155,19 @@ abstract class TopicTransportSpec {
     }
 
     @Test
-    fun `the messages of a key should be read back from one partition in the order sent`(): Unit = runBlocking {
+    fun `the messages of a key should be read back from their partition in the order sent`(): Unit = runBlocking {
         val topic = newTopic(3)
         val headers = mapOf("wow-kind" to "state-event", "wow-type" to "shop.order")
-        producer.send(topic, (0 until 5).map { message("order-a", "a-$it", headers) })
-        producer.send(topic, message("order-b", "b-0"))
-        producer.send(topic, message("order-a", "a-5", headers))
+        producer.send(topic, (0 until 5).map { message("order-a", "a-$it", headers, partition = 1) })
+        producer.send(topic, message("order-b", "b-0", partition = 2))
+        producer.send(topic, message("order-a", "a-5", headers, partition = 1))
         val read = source.partitions(topic).flatMap { partition ->
             val end = source.offsets(topic, partition).end
             read(topic, partition, ReadPosition.First.of(), end.toInt()).map { partition to it }
         }
         read.size.assert().isEqualTo(7)
         val ofA = read.filter { it.second.key == "order-a" }
-        ofA.map { it.first }.toSet().assert().hasSize(1)
+        ofA.map { it.first }.toSet().assert().containsExactly(1)
         ofA.map { it.second.text }.assert().containsExactly("a-0", "a-1", "a-2", "a-3", "a-4", "a-5")
         ofA.map { it.second.offset }.assert().isSortedAccordingTo(Comparator.naturalOrder())
         ofA.forEach { it.second.headers.assert().isEqualTo(headers) }
@@ -170,25 +175,30 @@ abstract class TopicTransportSpec {
     }
 
     @Test
-    fun `a key's partition should be the one its messages land in`(): Unit = runBlocking {
+    fun `a message should go to exactly the partition it names, whatever its key`(): Unit = runBlocking {
         val topic = newTopic(3)
-        val keys = (0 until 12).map { "order-$it" }
-        producer.send(topic, keys.map { message(it, it) })
-        val landed = source.partitions(topic).flatMap { partition ->
-            val end = source.offsets(topic, partition).end
-            read(topic, partition, ReadPosition.First.of(), end.toInt()).map { it.key to partition }
-        }.toMap()
-        keys.forEach { key -> source.partitionOf(topic, key).assert().isEqualTo(landed.getValue(key)) }
-    }
-
-    @Test
-    fun `a message naming its partition should land in it whatever its key`(): Unit = runBlocking {
-        val topic = newTopic(3)
-        producer.send(topic, (0 until 3).map { TopicMessage.of("same-key", "p-$it".toByteArray(), partition = it) })
+        producer.send(topic, (0 until 3).map { message("same-key", "p-$it", partition = it) })
         (0 until 3).forEach { partition ->
+            source.offsets(topic, partition).end.assert().isEqualTo(1L)
             read(topic, partition, ReadPosition.First.of(), 1).single().text.assert().isEqualTo("p-$partition")
         }
     }
+
+    @Test
+    fun `a message naming a partition the topic lacks should fail as unavailable, and be written nowhere`(): Unit =
+        runBlocking {
+            val topicPartitions = 2
+            val topic = newTopic(topicPartitions)
+            for (partition in listOf(topicPartitions, topicPartitions + 5)) {
+                assertThrows<TransportUnavailableException> {
+                    runBlocking { producer.send(topic, message("k", "lost", partition = partition)) }
+                }
+            }
+            (0 until topicPartitions).forEach { source.offsets(topic, it).end.assert().isEqualTo(0L) }
+            // The topic's own partitions take messages as before.
+            producer.send(topic, message("k", "kept", partition = topicPartitions - 1))
+            read(topic, topicPartitions - 1, ReadPosition.First.of(), 1).single().text.assert().isEqualTo("kept")
+        }
 
     @Test
     fun `a bounded read should complete after the messages before its bound`(): Unit = runBlocking {

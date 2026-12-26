@@ -171,7 +171,8 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
                 signals = signals,
                 notifier = notifiers,
                 entries = { source, partitions, incarnation ->
-                    MessageEntries.receipts(topic, source, partitions, observer, incarnation)
+                    val logPartitions = context.backends.log.partitions
+                    MessageEntries.receipts(topic, source, partitions, logPartitions, observer, incarnation)
                 },
                 partitionRefreshInterval = sources.partitionRefreshInterval,
                 observer = observer,
@@ -239,8 +240,8 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
                 requirements += TopicRequirement(
                     receipts,
                     partitions,
-                    TopicRequirement.Count.ANY,
-                    "the receipts topic of context ${context.context}",
+                    TopicRequirement.Count.AT_LEAST,
+                    "the receipts topic of context ${context.context}, with at least as many partitions as its log",
                 )
             }
             if (sources.producer != null) {

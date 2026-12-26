@@ -487,7 +487,7 @@ class ScheduledCommandsTest {
 
     @Test
     fun `a timer to another context goes through its command topic`(): Unit = runBlocking {
-        val topics = InMemoryTopics(2).also { it.create(STOCK_COMMANDS, STOCK_PARTITIONS) }
+        val topics = InMemoryTopics(STOCK_PARTITIONS).also { it.create(STOCK_COMMANDS, STOCK_PARTITIONS) }
         val stock = StockItems()
         ServiceNode(
             "stock-service",

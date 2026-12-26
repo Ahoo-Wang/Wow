@@ -411,11 +411,11 @@ prom() {
     jq -r '.data.result[0].value[1] // empty'
 }
 
-# Operate › Upgrades' step 3: every state topic with fewer partitions than the log's (WOW_LOG_PARTITIONS, 64 in deploy/)
-# given that many, nothing being published; the receipts topics take any count. Each topic's count is logged before.
+# Operate › Upgrades' step 3: every state and receipts topic with fewer partitions than the log's (WOW_LOG_PARTITIONS, 64
+# in deploy/) given that many, nothing being published. Each topic's count is logged before.
 topics() {
   local partitions=64 topic count
-  for topic in $(k exec kafka-0 -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list | grep -E '^wow\..*\.state$'); do
+  for topic in $(k exec kafka-0 -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list | grep -E '^wow\..*\.(state|receipts)$'); do
     count=$(k exec kafka-0 -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic "$topic" |
       sed -n 's/.*PartitionCount: *\([0-9]*\).*/\1/p' | head -1)
     if [ "$count" -lt "$partitions" ]; then

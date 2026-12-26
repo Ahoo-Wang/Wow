@@ -63,6 +63,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -578,7 +579,7 @@ class SourcedNodeTest {
         // A ledger entry with no offset to re-scan from cannot be retried.
         assertThrows<IllegalStateException> {
             runBlocking {
-                val partition = topics.partitionOf(TOPIC, order("o-1").toString())
+                val partition = Partitioner.partitionOf(order("o-1"), 2)
                 val unpositioned = ParkedAggregate.of(
                     SubscriptionId(BANK, "Board.onOrder"),
                     order("o-1"),
@@ -641,8 +642,8 @@ class SourcedNodeTest {
             val shifted = TopicMessage.of(
                 message.key,
                 WowJson.mapper.writeValueAsBytes(tree),
-                message.headers,
                 message.partition,
+                message.headers,
             )
             topics.send(TOPIC, listOf(shifted))
             eventually { seen.size == 1 }

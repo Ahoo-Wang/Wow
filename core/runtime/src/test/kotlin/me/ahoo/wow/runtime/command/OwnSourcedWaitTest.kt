@@ -59,7 +59,7 @@ import kotlin.time.Duration.Companion.seconds
  * The node knows the projection from its own Manifest, as the sales node knows it from the stock's contract.
  */
 class OwnSourcedWaitTest {
-    private val topics = InMemoryTopics(2).also {
+    private val topics = InMemoryTopics(PARTITIONS).also {
         it.create(ORDERS, PARTITIONS)
         it.create(SALES_COMMANDS, PARTITIONS)
     }

@@ -57,7 +57,7 @@ class KafkaOptionRefusalTest {
             KafkaOptions("localhost:9092", mapOf("partitioner.ignore.keys" to "true"))
         }
 
-        // Explicitly setting partitioner.ignore.keys=false keeps default key-based partitioning.
+        // Explicitly setting partitioner.ignore.keys=false is accepted (not enabled).
         KafkaTransportProvider.options(config("properties.partitioner.ignore.keys" to "false"))
             .properties["partitioner.ignore.keys"].assert().isEqualTo("false")
     }

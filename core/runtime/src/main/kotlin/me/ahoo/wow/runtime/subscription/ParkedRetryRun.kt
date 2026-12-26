@@ -272,8 +272,8 @@ internal class ParkedRetryRun(
      */
     private fun finishResolved(pass: Pass, retried: RetryWalk.Retried?): Long? {
         val ref = pass.ref
-        // In the partition read, and the parking it ran from: an entry re-homed meanwhile stays parked, its entries
-        // there unhandled here, and so does one another writer parked the aggregate by while it ran (#8834).
+        // In the partition read, and the parking it ran from: an entry parked in another partition meanwhile stays
+        // parked, its entries there unhandled here, and so does one another writer parked it by while it ran (#8834).
         pass.standing?.let {
             restoreParked(ref, pass.item, it.inPartitionOf(pass.parked))
             pass.item.result.complete(RetryOutcome.PARKED)
@@ -384,7 +384,7 @@ internal class ParkedRetryRun(
             ordinal == read && stored.partition == parked.partition && stored.parkingId != parked.parkingId
     }
 
-    /** This entry when it stands in [parked]'s partition (parked anew by another writer); [parked] when re-homed. */
+    /** This entry when it stands in [parked]'s partition (parked anew by another writer); [parked] when in another. */
     private fun ParkedAggregate.inPartitionOf(parked: ParkedAggregate): ParkedAggregate =
         if (partition == parked.partition) this else parked
 

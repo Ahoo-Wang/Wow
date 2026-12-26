@@ -55,7 +55,7 @@ import kotlin.time.Duration.Companion.seconds
  * caller's request. [PeerCommandsTest] holds the relay itself.
  */
 class RelayedCallerAdmissionTest {
-    private val topics = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
+    private val topics = InMemoryTopics(PARTITIONS).also { it.create(COMMANDS, PARTITIONS) }
     private val channel = LoopbackClusterChannel()
     private val nodes = CopyOnWriteArrayList<ServiceNode>()
     private val stock = StockItems().apply { broken = false }

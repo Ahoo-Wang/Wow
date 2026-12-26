@@ -186,10 +186,12 @@ class CommandIntakeTest : CommandIntakeFixtures() {
         receipt.key.assert().isEqualTo(ORDER.ref(TENANT, "o-2").toString())
         rejections.single().commandId.assert().isEqualTo(rejected.commandId)
         // A copy of the receipt is dropped by its command id.
-        topics.send(RECEIPTS, receipt.let { TopicMessage.of(it.key!!, it.value, it.headers) })
+        val partition = Partitioner.partitionOf(ORDER.ref(TENANT, "o-2"), PARTITIONS)
+        topics.offsets(RECEIPTS, partition).end.assert().isEqualTo(1L)
+        topics.send(RECEIPTS, TopicMessage.of(receipt.key!!, receipt.value, partition, receipt.headers))
         val group = CheckpointGroup.of(sales.topicSubscriptions.getValue(RECEIPTS).group)
         eventually {
-            (0 until 2).sumOf {
+            (0 until PARTITIONS).sumOf {
                 salesBackends.backends(SALES).checkpoints.loadCheckpoint(group, Receipts.nameOf(SALES), it)?.position ?: 0L
             } == 2L
         }

@@ -29,7 +29,7 @@ import me.ahoo.wow.runtime.subscription.UndecodableMessage
 import me.ahoo.wow.runtime.subscription.UnrecoverableException
 import me.ahoo.wow.runtime.subscription.requireHeld
 import me.ahoo.wow.runtime.subscription.requireIncarnationOf
-import me.ahoo.wow.runtime.subscription.requireUnmoved
+import me.ahoo.wow.runtime.subscription.requirePlaced
 import me.ahoo.wow.runtime.subscription.topicRetryEntries
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventRecord
@@ -72,10 +72,9 @@ internal class MessageEntries private constructor(
     private val source: PartitionedSource,
     private val partitions: Int,
     private val kind: EnvelopeKind,
-    private val partitioner: suspend (AggregateRef) -> Int,
+    /** The partition count of the log each aggregate's messages are placed by, which [partitions] may be more than. */
+    private val logPartitions: Int,
     private val observer: Observer,
-    /** Whether [partitioner] is the broker's, which maps a key elsewhere once the topic gains partitions. */
-    override val partitionsGrow: Boolean,
     /** The incarnation of [topic] its subscriptions read, recorded with each park; none if its source tells none. */
     private val incarnationOf: () -> String? = { null },
     private val decode: (Envelope) -> Decoded,
@@ -142,7 +141,7 @@ internal class MessageEntries private constructor(
     override suspend fun offsetsOf(partitions: Collection<Int>): Map<Int, PartitionOffsets> =
         source.offsets(topic, partitions)
 
-    override suspend fun partitionOf(ref: AggregateRef): Int = partitioner(ref)
+    override suspend fun partitionOf(ref: AggregateRef): Int = Partitioner.partitionOf(ref, logPartitions)
 
     override fun sourcePosition(entry: SourcedEntry): Long = entry.position.sequence - 1
 
@@ -155,7 +154,7 @@ internal class MessageEntries private constructor(
         requireIncarnationOf(parked)
         val ref = parked.ref
         val partition = partitionOf(ref)
-        requireUnmoved(topic, parked, partition)
+        requirePlaced(topic, parked, partition)
         val fromPosition = parked.fromPosition
             ?: throw UnrecoverableException("Its ledger entry records no offset of $topic to re-scan from.")
         val offsets = source.offsets(topic, partition)
@@ -248,9 +247,8 @@ internal class MessageEntries private constructor(
             source,
             partitions,
             EnvelopeKind.COMMAND,
-            { Partitioner.partitionOf(it, partitions) },
+            logPartitions = partitions,
             observer,
-            partitionsGrow = false,
             incarnationOf = incarnation,
         ) { envelope ->
             val wire = CommandMessages.commandOf(envelope)
@@ -259,14 +257,16 @@ internal class MessageEntries private constructor(
         }
 
         /**
-         * The receipts topic [topic] with [partitions] partitions: a receipt, of a rejection or
-         * of a commit, runs in the lane of the aggregate whose commit the saga handled, in the partition its key maps
-         * to on the broker.
+         * The receipts topic [topic] with [partitions] partitions, of a context whose log has [logPartitions]: a receipt,
+         * of a rejection or of a commit, runs in the lane of the aggregate whose commit the saga handled, in the
+         * partition the log's partitioner gives that aggregate, which the command's `replyTo` named. The partitions the
+         * topic has past the log's stay empty.
          */
         fun receipts(
             topic: String,
             source: PartitionedSource,
             partitions: Int,
+            logPartitions: Int,
             observer: Observer = Observer.NONE,
             incarnation: String? = null,
         ): MessageEntries = MessageEntries(
@@ -274,9 +274,8 @@ internal class MessageEntries private constructor(
             source,
             partitions,
             EnvelopeKind.COMMAND_RECEIPT,
-            { source.partitionOf(topic, it.toString()) },
+            logPartitions,
             observer,
-            partitionsGrow = true,
             incarnationOf = { incarnation },
         ) { envelope ->
             when (val receipt = CommandMessages.receiptOf(envelope)) {

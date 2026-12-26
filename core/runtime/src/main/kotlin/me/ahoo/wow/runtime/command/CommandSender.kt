@@ -22,6 +22,7 @@ import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.node.NodeTopics
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.log.Partitioner
@@ -44,7 +45,9 @@ import java.util.concurrent.ConcurrentHashMap
  *   log's [Partitioner] gives the aggregate among the topic's partitions, which the target keeps equal to its log's,
  *   so the owner of the aggregate's log partition reads it; a creation that names no aggregate goes
  *   by its request instead ([CommandMessages.laneOf]), and the intake that reads it forwards it to the
- *   owner of the id it assigns. The partition count is read once per topic; a topic without partitions fails the send.
+ *   owner of the id it assigns. The partition count is read once per topic; a topic without partitions, or with a count
+ *   no log has ([Partitioner.isValidPartitions]), so no command topic its context reads, fails the send, and its count
+ *   is read again at the next.
  * - **Durable ACCEPTED**: [send] returns once the broker has acknowledged the message; it throws when
  *   it has not, and the caller retries with the same command, which the target does not decide twice.
  * - **Trace**: the message carries the trace the sender runs in, which the target's intake continues.
@@ -86,12 +89,7 @@ class CommandSender(private val contracts: ContractDirectory, private val topics
                 topic,
                 batch.map { (command, replyTo) ->
                     val wire = ClusterCodec.wire(typeOf(command), command, replyTo, actingTenant)
-                    CommandMessages.command(
-                        wire,
-                        Partitioner.partitionOf(CommandMessages.laneOf(wire), count),
-                        wait,
-                        trace,
-                    )
+                    CommandMessages.command(wire, count, wait, trace)
                 },
             )
         }
@@ -103,15 +101,8 @@ class CommandSender(private val contracts: ContractDirectory, private val topics
      */
     suspend fun send(wire: CommandWire, wait: WaitContext? = null) {
         val topic = topics.commandsOf(wire.ref.type.context)
-        producer.send(
-            topic,
-            CommandMessages.command(
-                wire,
-                Partitioner.partitionOf(CommandMessages.laneOf(wire), partitionsOf(topic)),
-                wait,
-                currentCoroutineContext().trace,
-            ),
-        )
+        val trace = currentCoroutineContext().trace
+        producer.send(topic, CommandMessages.command(wire, partitionsOf(topic), wait, trace))
     }
 
     /** Where the id of an aggregate of [type] comes from, as its contract says; null for a type of no contract. */
@@ -155,12 +146,7 @@ class CommandSender(private val contracts: ContractDirectory, private val topics
         trace: Map<String, String>,
     ): TopicMessage {
         val wire = ClusterCodec.wire(commandType, command, replyTo, actingTenant)
-        return CommandMessages.command(
-            wire,
-            Partitioner.partitionOf(CommandMessages.laneOf(wire), partitionCount),
-            wait = null,
-            trace = trace,
-        )
+        return CommandMessages.command(wire, partitionCount, wait = null, trace = trace)
     }
 
     /** Publishes already-encoded [messages] to [topic] and waits for broker acknowledgment. */
@@ -171,6 +157,10 @@ class CommandSender(private val contracts: ContractDirectory, private val topics
     private suspend fun partitionsOf(topic: String): Int = partitions[topic] ?: topics.source.partitions(topic).size
         .also { count ->
             check(count > 0) { "Topic $topic has no partitions: its context creates it with its log's." }
+            check(Partitioner.isValidPartitions(count)) {
+                "Topic $topic has $count partitions, which no log has (a power of two up to ${Partitioner.SLOTS})" +
+                    "${NodeTopics.autoCreateHint(count)}: its context creates it with its log's."
+            }
             partitions[topic] = count
         }
 }

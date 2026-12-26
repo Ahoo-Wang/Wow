@@ -54,12 +54,12 @@ import java.util.concurrent.CopyOnWriteArrayList
  * receipts' rejections and cancellations recorded: what the command intake's tests share, each test with its own.
  */
 abstract class CommandIntakeFixtures {
-    protected val topics = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
+    protected val topics = InMemoryTopics(PARTITIONS).also { it.create(COMMANDS, PARTITIONS) }
     protected val channel = LoopbackClusterChannel()
     protected val nodes = CopyOnWriteArrayList<ServiceNode>()
     protected val stock = StockItems()
     protected val stockBackends = InMemoryBackends(PARTITIONS)
-    protected val salesBackends = InMemoryBackends(PARTITIONS)
+    protected open val salesBackends = InMemoryBackends(PARTITIONS)
     protected val cancelled = CopyOnWriteArrayList<String>()
     protected val rejections = CopyOnWriteArrayList<CommandReceipt.Rejected<*>>()
 

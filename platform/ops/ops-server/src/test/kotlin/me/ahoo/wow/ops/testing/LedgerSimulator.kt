@@ -102,7 +102,7 @@ class LedgerSimulator(manifest: Manifest, private val topics: InMemoryTopics) {
             operator = command.operator,
             scope = command.scope,
         )
-        topics.send("wow.${replyTo.context}.receipts", CommandMessages.receipt(rejected))
+        topics.send("wow.${replyTo.context}.receipts", CommandMessages.receipt(rejected, replyTo.partition))
     }
 
     /** The ledger's system commands the ops saga sent to [context]'s command topic, in their order per partition. */

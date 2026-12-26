@@ -120,7 +120,7 @@
     }
   }, {
     "topic" : "wow.shop.commands",
-    "partition" : null,
+    "partition" : 5,
     "key" : "shop.order/t1/ord-1",
     "headers" : {
       "wow-format" : "1",
@@ -157,7 +157,7 @@
     }
   }, {
     "topic" : "wow.shop.receipts",
-    "partition" : null,
+    "partition" : 5,
     "key" : "shop.order/t1/ord-1",
     "headers" : {
       "wow-format" : "1",

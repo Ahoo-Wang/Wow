@@ -132,7 +132,7 @@ class IntakeIncarnationTest {
         intake.resolve().assert().isEqualTo(A)
         intake.guarded.read(TOPIC, 0, ReadPosition.First.of(), 0).toList().assert().isEmpty()
         // The new incarnation holds a command at the offset read: a read placed in it would end with it.
-        topics.send(TOPIC, listOf(TopicMessage.of("k", byteArrayOf(1), emptyMap(), 0)))
+        topics.send(TOPIC, listOf(TopicMessage.of("k", byteArrayOf(1), 0)))
         told.incarnation = B
         assertThrownBy<TopicIncarnationException> {
             runBlocking { intake.guarded.read(TOPIC, 0, ReadPosition.First.of(), 1).toList() }

@@ -311,7 +311,7 @@ class HopProvenRefusalsTest {
             val wire = ClusterCodec.wire(
                 "stock.item.Reserve",
                 Command("c-intake-1", "r-call-1", item.ref("acme", id), Reserve(1), causation = root),
-                ReplyTo("sales", "OrderSaga.onOrderPlaced", orderRef, 1, committed = true),
+                ReplyTo("sales", "OrderSaga.onOrderPlaced", orderRef, 1, partition = 0, committed = true),
                 actingTenant = "acme",
             )
             val handled = async(Dispatchers.Default) { intake.execute(wire, null) }

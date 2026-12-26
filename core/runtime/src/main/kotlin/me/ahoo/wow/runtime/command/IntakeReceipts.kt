@@ -54,7 +54,8 @@ internal class IntakeReceipts(private val context: String, private val topics: S
             headers = RequestFacts.propagatedOf(wire.headers),
         )
         // The receipt goes on in the trace the command was executed in.
-        sendReceipt(wire, replyTo.context, CommandMessages.receipt(receipt, currentCoroutineContext().trace, wait))
+        val trace = currentCoroutineContext().trace
+        sendReceipt(wire, replyTo.context, CommandMessages.receipt(receipt, replyTo.partition, trace, wait))
     }
 
     /** Sends the receipt of [wire]'s rejection with [error] on [ref] to where it says, and waits for the broker. */
@@ -84,7 +85,8 @@ internal class IntakeReceipts(private val context: String, private val topics: S
             version = version,
         )
         // The receipt goes on in the trace the command was executed in.
-        sendReceipt(wire, replyTo.context, CommandMessages.receipt(receipt, currentCoroutineContext().trace, wait))
+        val trace = currentCoroutineContext().trace
+        sendReceipt(wire, replyTo.context, CommandMessages.receipt(receipt, replyTo.partition, trace, wait))
     }
 
     /**
@@ -94,10 +96,11 @@ internal class IntakeReceipts(private val context: String, private val topics: S
      *
      * - when it does not, the node's transport is out, which every command would meet: the failure is thrown as it is,
      *   and the partition pauses until the broker is back, parking nothing;
-     * - when it does, the topic is missing, refuses the node's writes, or has a partition that takes no writes (no
-     *   leader, too few replicas in sync, a write that timed out), which only the commands that reply there meet
-     *   (#7804): an [UndeliverableReceiptException], that command's own failure, retried and then parked with a reason
-     *   naming the topic, while the partition's other aggregates go on, however many of them fail so.
+     * - when it does, the topic is missing, has too few partitions for the one the record names, refuses the node's
+     *   writes, or has a partition that takes no writes (no leader, too few replicas in sync, a write that timed out),
+     *   which only the commands that reply there meet (#7804): an [UndeliverableReceiptException], that command's own
+     *   failure, retried and then parked with a reason naming the topic, while the partition's other aggregates go on,
+     *   however many of them fail so.
      *
      * A receipt the transport refuses for good (a record past the broker's size, a topic name it does not take) parks
      * the command at once, as any [me.ahoo.wow.spi.transport.TransportRefusedException] does.
@@ -107,25 +110,29 @@ internal class IntakeReceipts(private val context: String, private val topics: S
         try {
             producer.send(topic, receipt)
         } catch (unavailable: TransportUnavailableException) {
-            throw undeliverable(wire, topic, unavailable)
+            throw undeliverable(wire, topic, receipt.partition, unavailable)
         }
     }
 
     /**
-     * What the failed send of [wire]'s receipt to [topic] ([unavailable]) is, by asking the node's admin
+     * What the failed send of [wire]'s receipt to [partition] of [topic] ([unavailable]) is, by asking the node's admin
      * ([SourceTopics.admin]): the send's failure as it is, an outage, when the admin does not describe the intake's own
      * command topic, which the node reads, or the node has none; else an [UndeliverableReceiptException], [topic]
-     * [missing][UndeliverableReceiptException.missing] when the admin describes it as absent.
+     * [missing][UndeliverableReceiptException.missing] when the admin describes it as absent, or of
+     * [too few partitions][UndeliverableReceiptException.tooFew] when it describes it as without [partition].
      */
     private suspend fun undeliverable(
         wire: CommandWire,
         topic: String,
+        partition: Int,
         unavailable: TransportUnavailableException,
     ): Exception {
         val admin = topics.admin ?: return unavailable
         described(admin, topics.commandsOf(context)) ?: return unavailable
-        val missing = described(admin, topic)?.containsKey(topic) == false
-        return UndeliverableReceiptException(topic, wire.id, missing, unavailable)
+        val found = described(admin, topic)
+        val missing = found?.containsKey(topic) == false
+        val tooFew = found?.get(topic)?.takeIf { it <= partition }?.let { TooFewPartitions(it, partition) }
+        return UndeliverableReceiptException(topic, wire.id, missing, unavailable, tooFew)
     }
 
     /**

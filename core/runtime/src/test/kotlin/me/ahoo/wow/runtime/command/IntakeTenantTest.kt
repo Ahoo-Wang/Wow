@@ -72,7 +72,7 @@ class IntakeTenantTest {
     private fun wire(id: String, tenant: String, acting: String? = null) = ClusterCodec.wire(
         "shop.cart.AddItems",
         Command(id, id, CART.ref(tenant, "alice"), AddItems(listOf("apple"))),
-        ReplyTo("sales", "OrderSaga.onOrderPlaced", CART.ref(tenant, "order-1"), 1),
+        ReplyTo("sales", "OrderSaga.onOrderPlaced", CART.ref(tenant, "order-1"), 1, partition = 0),
         actingTenant = acting,
     )
 

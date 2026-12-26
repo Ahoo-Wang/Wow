@@ -80,7 +80,7 @@ class UnhandledCommandsTest {
     private fun wire(causation: Causation? = null): CommandWire = ClusterCodec.wire(
         "shop.cart.AddItemsV2",
         Command("c-1", "r-1", CART.ref(TENANT, "alice"), AddItems(listOf("apple")), causation = causation),
-        ReplyTo("sales", "OrderSaga.onOrderPlaced", CART.ref(TENANT, "order-1"), 1),
+        ReplyTo("sales", "OrderSaga.onOrderPlaced", CART.ref(TENANT, "order-1"), 1, partition = 0),
     )
 
     private fun wait(vararg remaining: Hop, deadline: Long = NOW + 1_000) =

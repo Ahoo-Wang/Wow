@@ -101,9 +101,10 @@ class KafkaTopicAdmin(
     }
 
     /**
-     * Whether [topic] exists on the broker, checked via `describeTopics` so the broker never auto-creates it.
+     * How many partitions [topic] has, null when it does not exist: read via `describeTopics`, so the broker never
+     * auto-creates it.
      */
-    internal suspend fun exists(topic: String): Boolean = topic in partitions(setOf(topic))
+    internal suspend fun partitionCount(topic: String): Int? = partitions(setOf(topic))[topic]
 
     /**
      * Whether any broker in the cluster has `auto.create.topics.enable=true`. Requires `DESCRIBE_CONFIGS` on the

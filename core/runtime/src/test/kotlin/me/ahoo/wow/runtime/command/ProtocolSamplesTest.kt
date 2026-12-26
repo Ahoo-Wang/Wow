@@ -101,7 +101,7 @@ class ProtocolSamplesTest {
             headers = mapOf(RequestFacts.APP_ID to "teller-app"),
             operator = operator,
         )
-        check("state-event", EnvelopeCodec.message(record).value)
+        check("state-event", EnvelopeCodec.placed(record, 1).value)
     }
 
     @Test
@@ -120,7 +120,7 @@ class ProtocolSamplesTest {
             headers = mapOf(RequestFacts.APP_ID to "teller-app") + EventStreamRecord.rejectionHeaders(rejection),
             operator = operator,
         )
-        check("rejection-state-event", EnvelopeCodec.message(record).value)
+        check("rejection-state-event", EnvelopeCodec.placed(record, 1).value)
     }
 
     @Test
@@ -141,9 +141,9 @@ class ProtocolSamplesTest {
                 causation = Causation("c-1", "bank.transfer/t1/tr-9@1"),
                 operator = operator,
             ),
-            ReplyTo.of("bank", execution),
+            ReplyTo.of("bank", execution, partition = 3),
         )
-        check("command", CommandMessages.command(wire, 5, wait).value)
+        check("command", CommandMessages.command(wire, 8, wait).value)
     }
 
     @Test
@@ -155,9 +155,9 @@ class ProtocolSamplesTest {
         val wire = ClusterCodec.wire(
             Schedules.SET_SCHEDULE,
             Command("c-4", "wow:9fd7e051-be7d-3cc1-a1df-16ac100c3306", ref, set, operator = operator),
-            ReplyTo.of("bank", execution),
+            ReplyTo.of("bank", execution, partition = 3),
         )
-        val sent = String(CommandMessages.command(wire, 5, wait).value)
+        val sent = String(CommandMessages.command(wire, 8, wait).value)
         sent.assert().contains(
             """"body":{"key":"expire","rule":{"type":"after","millis":60000},"commandType":"bank.account.Close",""" +
                 """"command":{"reason":"expired","fee":2.50}}""",
@@ -177,7 +177,7 @@ class ProtocolSamplesTest {
             Scope("u-42"),
             version = 4,
         )
-        check("command-receipt", CommandMessages.receipt(rejected).value)
+        check("command-receipt", CommandMessages.receipt(rejected, 3).value)
     }
 
     @Test

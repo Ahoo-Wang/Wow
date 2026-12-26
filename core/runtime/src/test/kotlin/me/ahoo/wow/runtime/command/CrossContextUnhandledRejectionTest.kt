@@ -27,6 +27,7 @@ import me.ahoo.wow.kernel.CommittedBinding
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.runtime.binding.UnreadReceiptsException
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import org.junit.jupiter.api.Test
@@ -159,7 +160,7 @@ class CrossContextUnhandledRejectionTest : CommandIntakeFixtures() {
                 causation = Causation("root", "o-gone@1"),
                 executionId = ExecutionId(SALES, "RemovedSaga.onOrderPlaced", order, 1),
             )
-            topics.send(RECEIPTS, CommandMessages.receipt(rejected))
+            topics.send(RECEIPTS, CommandMessages.receipt(rejected, Partitioner.partitionOf(order, PARTITIONS)))
             eventually { ledger.parked(RECEIPTS_SUBSCRIPTION, order) != null }
             val parked = ledger.parked(RECEIPTS_SUBSCRIPTION, order)!!
             parked.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)

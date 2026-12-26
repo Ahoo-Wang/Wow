@@ -79,8 +79,8 @@ class KafkaFrozenWireGuardTest {
         )
         runBlocking {
             topicProducer.send("wow.shop.order", stateMessage)
-            topicProducer.send("wow.shop.commands", EnvelopeCodec.message(ref.toString(), commandEnvelope))
-            topicProducer.send("wow.shop.receipts", EnvelopeCodec.message(ref.toString(), receiptEnvelope))
+            topicProducer.send("wow.shop.commands", EnvelopeCodec.placed(ref, commandEnvelope, 8))
+            topicProducer.send("wow.shop.receipts", EnvelopeCodec.placed(ref, receiptEnvelope, 8))
         }
 
         val sent = mockProducer.history()

@@ -374,7 +374,7 @@ class HopProvenRefusalsCoverageTest {
             assertThrows<UnprovenRefusalException> { runBlocking { intake.execute(unknownAgg, null) } }
 
             // Blank id on record with replyTo settles without throwing UnprovenRefusalException.
-            val blankId = unknownAgg.copyWith(id = " ", replyTo = ReplyTo("sales", "S", item.ref("acme", "o-1"), 1))
+            val blankId = unknownAgg.copyWith(id = " ", replyTo = ReplyTo("sales", "S", item.ref("acme", "o-1"), 1, 0))
             intake.execute(blankId, null)
 
             // InheritedWaits.call with known answer and non-null wait context.

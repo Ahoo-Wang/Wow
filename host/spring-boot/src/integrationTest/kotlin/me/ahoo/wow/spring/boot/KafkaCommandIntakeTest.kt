@@ -133,7 +133,7 @@ class KafkaCommandIntakeTest {
         admin.createVisible(
             options,
             NewTopic(PREFIX + "wow.stock.commands", PARTITIONS, 1.toShort()),
-            NewTopic(PREFIX + "wow.sales.receipts", 2, 1.toShort())
+            NewTopic(PREFIX + "wow.sales.receipts", PARTITIONS, 1.toShort())
         )
     }
 
@@ -254,7 +254,7 @@ class KafkaCommandIntakeTest {
             admin.createVisible(
                 options,
                 NewTopic(prefix + "wow.stock.commands", PARTITIONS, 1.toShort()),
-                NewTopic(prefix + "wow.sales.receipts", 2, 1.toShort())
+                NewTopic(prefix + "wow.sales.receipts", PARTITIONS, 1.toShort())
             )
             // The first stock node never saves a checkpoint: it crashes after each receipt, before the save.
             val stockBackends = InMemoryContexts()
@@ -278,7 +278,7 @@ class KafkaCommandIntakeTest {
             node(STOCK_SERVICE, stockModel(), stockManifest(), topics(prefix, intake = true), backends = stockBackends)
                 .start()
             KafkaPartitionedSource.create(options).use { source ->
-                eventually { (0 until 2).sumOf { source.offsets(prefix + "wow.sales.receipts", it).end } == 2L }
+                eventually { (0 until PARTITIONS).sumOf { source.offsets(prefix + "wow.sales.receipts", it).end } == 2L }
             }
             delay(500.milliseconds)
             reservations.assert().containsExactly("o-3")
@@ -290,7 +290,11 @@ class KafkaCommandIntakeTest {
     fun `a command of the other service from code that is no saga should go through its command topic (M-1)`(): Unit =
         runBlocking {
             val prefix = "peer."
-            admin.createVisible(options, NewTopic(prefix + "wow.stock.commands", PARTITIONS, 1.toShort()))
+            admin.createVisible(
+                options,
+                NewTopic(prefix + "wow.stock.commands", PARTITIONS, 1.toShort()),
+                NewTopic(prefix + "wow.sales.receipts", PARTITIONS, 1.toShort()),
+            )
             stockNode(topics(prefix, intake = true)).also { it.start() }
             val sales = salesNode(topics(prefix)).also { it.start() }
             val accepted = sales.gateway.execute(reserve("m-1", 1, WaitPlan.ACCEPTED))

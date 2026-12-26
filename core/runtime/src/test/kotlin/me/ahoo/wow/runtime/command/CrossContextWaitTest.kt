@@ -77,7 +77,7 @@ import kotlin.time.TimeSource
  * - a signal the origin never gets costs the wait its deadline, never more.
  */
 class CrossContextWaitTest {
-    private val topics = InMemoryTopics(2).also {
+    private val topics = InMemoryTopics(PARTITIONS).also {
         it.create(COMMANDS, PARTITIONS)
         it.create(ORDERS, PARTITIONS)
     }

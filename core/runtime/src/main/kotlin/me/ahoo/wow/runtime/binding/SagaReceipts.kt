@@ -37,6 +37,7 @@ import me.ahoo.wow.runtime.command.ReceiptHandler
 import me.ahoo.wow.runtime.wait.subscriptionFunction
 import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.id.IdGenerators
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
 
@@ -75,6 +76,8 @@ import java.time.Clock
 internal class SagaReceipts(
     sagas: Collection<ProcessorBinding<*>>,
     private val derived: DerivedCommands,
+    /** The partition count of the sagas' own log, which places the receipts of their commands ([ReplyTo.partition]). */
+    private val partitions: Int,
     /** The ids the handlers take: the node's generators. */
     private val ids: Ids = IdGenerators.DEFAULT,
     /** The sagas' context, whose hops [signal] signals. */
@@ -123,12 +126,32 @@ internal class SagaReceipts(
     }
 
     /**
-     * Where the receipt of the rejection of a command the receipt handler [handler] derived goes, when it goes to
+     * Where the receipts of a command the saga [handler] derived in the execution [executionOf] gives it go, when
+     * another context rejects or commits it: back to the saga, always for its rejection, which goes to the saga's
+     * `@OnRejected` handler of the command's class or parks the saga's aggregate when it has none, as a rejection
+     * within the context does; for its commit only when the saga has an `@OnCommitted` handler for that class.
+     */
+    fun replyTo(
+        handler: ProcessorBinding<*>,
+        executionOf: (Command<*>) -> ExecutionId,
+    ): (Command<*>) -> ReplyTo? = { command ->
+        replyTo(executionOf(command), committed = handler.committedHandlerOf(command.body.javaClass) != null)
+    }
+
+    /**
+     * Where the receipt of the rejection of a command a receipt handler derived goes, when it goes to
      * another context: back to this context, under the handler's own [execution], which names no saga's `@OnEvent`
      * handler, so the receipt is handed to no handler ([rejected]). Its commit asks for no receipt: a receipt handler's
      * command of the context hands its commit to no `@OnCommitted` handler either.
      */
-    private fun replyTo(execution: ExecutionId): (Command<*>) -> ReplyTo? = { ReplyTo.of(execution.context, execution) }
+    private fun replyTo(execution: ExecutionId): (Command<*>) -> ReplyTo? = { replyTo(execution, committed = false) }
+
+    /**
+     * The reply to [execution], in the partition the sagas' own log gives its aggregate: every reply is built here, so
+     * the receipts of one aggregate are in one partition, the one its receipts subscription looks for them in.
+     */
+    private fun replyTo(execution: ExecutionId, committed: Boolean): ReplyTo =
+        ReplyTo.of(execution.context, execution, Partitioner.partitionOf(execution.ref, partitions), committed)
 
     /** The execution of the receipt handler [handler] for a receipt of [execution]'s command: as its context names it. */
     private fun executionOf(handler: String, execution: ExecutionId): ExecutionId =

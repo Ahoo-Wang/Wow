@@ -96,7 +96,8 @@ class CommandIntakeCheckpointTest : CommandIntakeFixtures() {
                     SALES,
                     "OrderSaga.onOrderPlaced",
                     ORDER.ref(TENANT, "o"),
-                    1
+                    1,
+                    partition = 0,
                 )
             )
         eventually { "c-r" in stock.decided }

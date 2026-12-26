@@ -94,7 +94,7 @@ class RefusedCommandWireTest {
     private val wire: CommandWire = ClusterCodec.wire(
         "shop.cart.AddItems",
         command,
-        ReplyTo("sales", "OrderSaga.onOrderPlaced", CART.ref(TENANT, "order-1"), 1),
+        ReplyTo("sales", "OrderSaga.onOrderPlaced", CART.ref(TENANT, "order-1"), 1, partition = 0),
     )
     private val wait = WaitContext("w-1", origin, listOf(Hop.committed(SHOP)), NOW + 1_000)
 

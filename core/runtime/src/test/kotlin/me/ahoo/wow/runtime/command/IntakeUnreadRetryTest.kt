@@ -105,7 +105,7 @@ class IntakeUnreadRetryTest : CommandIntakeFixtures() {
     ): CommandWire = ClusterCodec.wire(
         "stock.item.Reserve",
         Command("c-$requestId", requestId, ref, Reserve(quantity), causation = causation, caller = caller),
-        ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, committed = true),
+        ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, 0, committed = true),
         actingTenant = TENANT,
         relayed = relayed,
     )
@@ -203,7 +203,7 @@ class IntakeUnreadRetryTest : CommandIntakeFixtures() {
             val renamedWire = ClusterCodec.wire(
                 "stock.item.Hold",
                 Command("c-r-ren", "r-ren", ITEM.ref(TENANT, "i-1"), Hold(1), causation = Causation("root", "root")),
-                ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, committed = true),
+                ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, 0, committed = true),
                 actingTenant = TENANT,
             )
             intake(later(alias = true)).execute(renamedWire, null)

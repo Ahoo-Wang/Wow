@@ -59,8 +59,8 @@ internal class StateEventEnvelopeEncoder(private val partitions: Int) {
         return TopicMessage.of(
             refKey,
             value,
-            meta.headers,
             Partitioner.partitionOf(ref, partitions),
+            meta.headers,
         )
     }
 

@@ -146,7 +146,7 @@ class IntakeRecreatedParkingTest {
 
     /** The command [id] on item `i-1`, as the intake reads it from the topic. */
     private fun message(id: String) =
-        CommandMessages.command(ClusterCodec.wire("stock.item.Reserve", Command(id, id, ref, Reserve(1))), partition)
+        CommandMessages.command(ClusterCodec.wire("stock.item.Reserve", Command(id, id, ref, Reserve(1))), PARTITIONS)
 
     /** Another writer's parking of item `i-1` in incarnation B, from version 1 and the topic's first offset. */
     private fun elsewhere() =

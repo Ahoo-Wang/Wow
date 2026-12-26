@@ -33,6 +33,7 @@ import me.ahoo.wow.spi.transport.SourceSignal
 import me.ahoo.wow.spi.transport.TopicAdmin
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
+import me.ahoo.wow.spi.transport.TransportUnavailableException
 import me.ahoo.wow.spi.transport.TruncatedPartitionException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -42,9 +43,9 @@ import kotlin.concurrent.withLock
 /**
  * Topics in memory, a [TopicProducer] and a [PartitionedSource] at once, for tests and samples, as the other
  * in-memory backends: a topic is [create]d, or created with [partitions] partitions when it is first written or read;
- * a message goes to the partition it names, else to the one its key's hash picks ([partitionOf]), and every partition
- * keeps what it was sent, from offset 0, up to its last [retention] messages, until [retain] drops its oldest messages
- * as a broker's retention would.
+ * a message goes to the partition it names, and a send naming one the topic lacks fails as unavailable, writing nothing.
+ * Every partition keeps what it was sent, from offset 0, up to its last [retention] messages, until [retain] drops its
+ * oldest messages as a broker's retention would.
  *
  * Resumed reads behind the earliest retained offset follow [offsetGap] ([OffsetGapPolicy.FAIL] by default, matching
  * Kafka): [OffsetGapPolicy.FAIL] ends the read with [OffsetGapException], while [OffsetGapPolicy.EARLIEST] emits a
@@ -99,7 +100,7 @@ class InMemoryTopics @InternalWowApi constructor(
         failure?.let { throw it }
         val target = topicOf(topic)
         val kept = retention
-        if (target.append(messages, kept) && target.dropping.compareAndSet(false, true)) {
+        if (target.append(topic, messages, kept) && target.dropping.compareAndSet(false, true)) {
             logger.warn {
                 "The in-memory topic $topic holds $kept messages in a partition, the most it keeps: it drops the " +
                     "oldest from now on, as a broker's retention would."
@@ -108,13 +109,6 @@ class InMemoryTopics @InternalWowApi constructor(
     }
 
     override suspend fun partitions(topic: String): List<Int> = (0 until topicOf(topic).size).toList()
-
-    /**
-     * The partition of [key] in [topic]: its `String.hashCode`, not the log's hash ([me.ahoo.wow.spi.log.Partitioner]),
-     * just as Kafka's default murmur2 partitioner differs from the log's.
-     */
-    override suspend fun partitionOf(topic: String, key: String): Int =
-        Math.floorMod(key.hashCode(), topicOf(topic).size)
 
     @WowSpi
     override suspend fun offsets(topic: String, partition: Int): PartitionOffsets = topicOf(topic).offsets(partition)
@@ -311,13 +305,20 @@ class InMemoryTopics @InternalWowApi constructor(
             }
         }
 
-        /** Appends [messages], each partition keeping its last [retention]; whether it dropped any. */
-        fun append(messages: List<TopicMessage>, retention: Int): Boolean = lock.withLock {
+        /**
+         * Appends [messages] to the partitions of [topic] they name, each keeping its last [retention]; whether it
+         * dropped any. Appends none of them when one names a partition the topic lacks.
+         */
+        fun append(topic: String, messages: List<TopicMessage>, retention: Int): Boolean = lock.withLock {
+            messages.firstOrNull { it.partition !in partitions.indices }?.let { misplaced ->
+                throw TransportUnavailableException(
+                    "The in-memory topic $topic has ${partitions.size} partitions, so none numbered " +
+                        "${misplaced.partition}, which the message keyed ${misplaced.key} names.",
+                )
+            }
             var dropped = false
             messages.forEach { message ->
-                val index = message.partition?.also(::requirePartition)
-                    ?: Math.floorMod(message.key.hashCode(), partitions.size)
-                val part = partitions[index]
+                val part = partitions[message.partition]
                 val offset = part.end
                 part.records.addLast(SourceMessage.of(offset, message.key, message.headers, message.value, part.epoch))
                 part.end = offset + 1

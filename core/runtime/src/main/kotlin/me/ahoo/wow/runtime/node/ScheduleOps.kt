@@ -442,7 +442,6 @@ class ScheduleOps internal constructor(
         val (kept, filtered) = filterCommands(rawCommands.map(derived::addressed), context, effectiveTenant, scope)
         if (kept.isEmpty()) return InstanceOutcome(TriggerStatus.NO_WORK, filteredOut = filtered)
         return dispatchDerivedCommands(
-            context,
             binding,
             execution.executionId,
             effectiveTenant,
@@ -460,6 +459,7 @@ class ScheduleOps internal constructor(
     ): SagaReceipts = SagaReceipts(
         listOf(binding),
         derived,
+        context.backends.log.partitions,
         context.ids,
         context.context,
         context.coordinator::signal,
@@ -512,7 +512,6 @@ class ScheduleOps internal constructor(
 
     @Suppress("LongParameterList")
     private suspend fun dispatchDerivedCommands(
-        context: ContextNode,
         binding: ProcessorBinding<*>,
         executionId: me.ahoo.wow.api.subscribe.ExecutionId,
         effectiveTenant: String,
@@ -524,7 +523,7 @@ class ScheduleOps internal constructor(
         val executed = derived.executeDetailed(
             kept,
             effectiveTenant,
-            SubscriptionBindings.replyTo(binding, context.context, executionId),
+            receipts.replyTo(binding) { executionId },
         )
         val hookFailures = runReceiptHooks(binding, executionId, executed, receipts, classification)
         val firstFailure = executed.commands.firstOrNull { it.status == CommandOutcomeStatus.FAILED }
