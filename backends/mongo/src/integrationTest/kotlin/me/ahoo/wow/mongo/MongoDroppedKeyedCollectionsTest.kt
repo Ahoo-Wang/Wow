@@ -153,7 +153,7 @@ class MongoDroppedKeyedCollectionsTest {
             .assert().describedAs("indexes of $name").contains(key)
     }
 
-    private fun parked(fromVersion: Int) = ParkedAggregate(
+    private fun parked(fromVersion: Int) = ParkedAggregate.of(
         SubscriptionId("none", "projection"),
         AggregateType("none", MongoNoneFixtures.ORDER).ref("t", "a"),
         0,

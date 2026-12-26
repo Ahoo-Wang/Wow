@@ -14,17 +14,22 @@
 package me.ahoo.wow.runtime.subscription
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
+import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkAttempt
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.Parking
-import me.ahoo.wow.spi.ledger.placedAs
+import me.ahoo.wow.spi.ledger.ParkingToken
+import me.ahoo.wow.spi.ledger.token
+import me.ahoo.wow.spi.ledger.tokenInPartition
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.time.Clock
@@ -37,14 +42,14 @@ import java.time.Clock
  * resolution ([resolve]), that the worker holds an entry back ([holds]), and, from the partition's lanes, a parking put
  * back that went from the ledger behind the worker ([putBack]), which wait for no pause to end.
  *
- * Each is fenced by the partition the retry read the entry in ([ParkedAggregates.repark], [ParkedAggregates.resolve]): an
- * entry re-homed meanwhile to the partition its aggregate's key maps to now is no longer this retry's, and nothing of
- * it is written over nor resolved. Each also names the parking the retry ran from, by its failure time: a parking
- * another writer made while the retry ran (a cross-context rejection read on another node, #8834) stands, neither
- * written over nor resolved, and the aggregate stays parked by it.
+ * Each is fenced by a [ParkingToken] naming the partition and `parkingId` the retry read the entry with
+ * ([ParkedAggregates.repark], [ParkedAggregates.resolve]): an entry re-homed meanwhile to the partition its
+ * aggregate's key maps to now is no longer this retry's, and nothing of it is written over nor resolved. A parking
+ * another writer made while the retry ran (a cross-context rejection read on another node, #8834) carries another
+ * `parkingId` and stands, neither written over nor resolved, and the aggregate stays parked by it.
  *
- * A write that threw may have been applied, its answer lost. Tried again, it finds its own work done: a parking gone is
- * resolved, and the entry it wrote ([isOf]) is this worker's, not another writer's (#10877, #10879).
+ * A write that threw may have been applied, its answer lost. Tried again, [ParkAttempt] recognizes the writer's own
+ * earlier `parkingId` without inspecting wall-clock timestamps (#10877, #10879, #10958).
  */
 internal class ParkWrites(
     private val subscription: SubscriptionId,
@@ -81,14 +86,14 @@ internal class ParkWrites(
         val stream = sourced.stream
         val kind = classOf(failure)
         val unrecoverable = isUnrecoverable(failure, kind)
-        val entry = ParkedAggregate(
-            subscription,
-            stream.ref,
-            partition,
-            fromVersion,
-            classification.reasonOf(failure),
-            clock.millis(),
-            fromPosition,
+        val template = ParkedAggregate.of(
+            subscription = subscription,
+            ref = stream.ref,
+            partition = partition,
+            fromVersion = fromVersion,
+            reason = classification.reasonOf(failure),
+            failedAt = clock.millis(),
+            fromPosition = fromPosition,
             // As 9.x records its RecoverableType: an unrecoverable failure is not retried automatically either.
             recoverable = if (unrecoverable) Recoverable.UNRECOVERABLE else Recoverable.UNKNOWN,
             fromIncarnation = source.incarnation,
@@ -121,13 +126,17 @@ internal class ParkWrites(
         // left to end the pause, this wait does, at its bound (#10762); the write is then retried until it is stored.
         pause.awaitRunning()
         replaceEarlierIncarnation(stream.ref)
-        val tries = ParkTries(clock, entry.failedAt)
+        val attempt = ParkAttempt()
         var stored: ParkedAggregate?
         do {
-            stored = retryForever(readRetry, { "park ${stream.ref} for $subscription" }) { parks(entry, tries) }
+            stored = retryForever(readRetry, { "park ${stream.ref} for $subscription" }) {
+                attempt.run { id ->
+                    entries.park(template.copyWith(parkingId = id, failedAt = attempt.nextFailedAt(clock.millis())))
+                }.afterOrNull
+            }
             // Unchanged, another parking holds the failed entry back, unless it was resolved since: then it parks anew.
         } while (stored == null && !holds(stream.ref))
-        return (stored ?: entry) to (stored != null)
+        return (stored ?: template) to (stored != null)
     }
 
     /**
@@ -144,16 +153,15 @@ internal class ParkWrites(
 
     /**
      * Parks [parked]'s aggregate again from there, for its reason: this worker holds it back by [parked], and the ledger
-     * parks it no more ([holds]), resolved behind the worker (#10760). At a failure time of its own, later than the one
-     * resolved: whoever reads both takes an earlier one for a late record of that. Its automatic retries start anew, and
-     * a request left for the one resolved went with it. Returns the entry stored; null when another writer's parks the
-     * aggregate by now.
+     * parks it no more ([holds]), resolved behind the worker (#10760). Mints a fresh `parkingId`, starts automatic
+     * retries anew, and drops any request left for the resolved parking. Returns the entry stored; null when another
+     * writer's parks the aggregate by now.
      *
      * Retried until it is stored; or tried [once], its failure thrown, for a caller that a stop of the partition does
      * not cancel, and that must not go on writing for it.
      */
     suspend fun putBack(parked: ParkedAggregate, once: Boolean = false): ParkedAggregate? {
-        val entry = parked.copyWith(
+        val template = parked.copyWith(
             failedAt = maxOf(clock.millis(), parked.failedAt + 1),
             retries = 0,
             lastRetryAt = null,
@@ -162,11 +170,27 @@ internal class ParkWrites(
             nextAttemptAt = null,
             revision = 0,
         )
-        val tries = ParkTries(clock, entry.failedAt)
         val stored = if (once) {
-            ledger.parkOnce(entry)
+            val entry = template.copyWith(parkingId = GlobalIdGenerator.UUID_V7.next())
+            try {
+                entries.park(entry).afterOrNull
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Whatever the write threw, check whether our parkingId landed.
+                failure: Exception,
+            ) {
+                runCatching { ledger.parked(entry.subscription, entry.ref)?.takeIf { it.parkingId == entry.parkingId } }
+                    .getOrNull() ?: throw failure
+            }
         } else {
-            retryForever(readRetry, { "park ${entry.ref} again for $subscription" }) { parks(entry, tries) }
+            val attempt = ParkAttempt()
+            retryForever(readRetry, { "park ${template.ref} again for $subscription" }) {
+                attempt.run { id ->
+                    val at = attempt.nextFailedAt(maxOf(clock.millis(), parked.failedAt + 1))
+                    entries.park(template.copyWith(parkingId = id, failedAt = at))
+                }.afterOrNull
+            }
         } ?: return null
         workerLogger.warn {
             "Subscription ${subscription.name} in partition $partition has no ledger entry of ${stored.ref} any more, " +
@@ -192,7 +216,7 @@ internal class ParkWrites(
             ledger.parked(subscription, ref)
         }?.takeIf { source.ofAnotherIncarnation(it) } ?: return
         retryForever(readRetry, { "resolve the earlier incarnation's entry of $ref for $subscription" }) {
-            entries.resolve(subscription, ref, earlier.partition, earlier.failedAt)
+            entries.resolve(earlier.tokenInPartition)
         }
         workerLogger.warn {
             "Subscription $subscription parks $ref again, in incarnation ${source.incarnation} of ${source.name}: " +
@@ -203,15 +227,13 @@ internal class ParkWrites(
 
     /**
      * Records in the ledger that a retry failed again at [sourced], from where the aggregate is now parked, at
-     * [fromVersion] and, in a topic, [fromPosition], while it is parked in partition [from], the one the retry read
-     * it in, by the parking that failed at [parking]; returns the entry that parks the aggregate now, and whether it is
-     * this one, or the one another writer parked it by meanwhile ([standing]).
+     * [fromVersion] and, in a topic, [fromPosition], while it still matches [target]; returns the entry that parks the
+     * aggregate now, and whether it is this one, or the one another writer parked it by meanwhile ([standing]).
      */
     suspend fun repark(
         sourced: SourcedEntry,
         failure: Throwable,
-        from: Int,
-        parking: Long,
+        target: ParkingToken,
         fromVersion: Int,
         fromPosition: Long?,
     ): Pair<ParkedAggregate, Boolean> {
@@ -227,27 +249,28 @@ internal class ParkWrites(
             }
         }
         val unrecoverable = isUnrecoverable(failure, classOf(failure))
-        val entry = ParkedAggregate(
-            subscription,
-            stream.ref,
-            partition,
-            fromVersion,
-            classification.reasonOf(failure),
-            clock.millis(),
-            fromPosition,
+        val entry = ParkedAggregate.of(
+            subscription = subscription,
+            ref = stream.ref,
+            partition = partition,
+            fromVersion = fromVersion,
+            reason = classification.reasonOf(failure),
+            failedAt = clock.millis(),
+            fromPosition = fromPosition,
             fromIncarnation = source.incarnation,
         )
-        val standing = standing(entry, from, parking)
-        if (!unrecoverable || standing !== entry) {
-            return standing to (standing === entry)
+        val standing = standing(entry, target)
+        val own = standing.parkingId == entry.parkingId
+        if (!unrecoverable || !own) {
+            return standing to own
         }
         // A repark keeps the entry's recoverability ([ParkedAggregates.repark]); a failure no retry changes is marked as a
-        // park marks it, so the parked retries leave it to an operator (#9784). Fenced by this repark's failure time:
+        // park marks it, so the parked retries leave it to an operator (#9784). Fenced by this repark's parkingId:
         // a parking another writer made since is left as it is.
         val marked = retryForever(readRetry, { "mark ${entry.ref} unrecoverable for $subscription" }) {
-            entries.markRecoverable(subscription, entry.ref, Recoverable.UNRECOVERABLE, entry.failedAt).afterOrNull
+            entries.markRecoverable(standing.token, Recoverable.UNRECOVERABLE).afterOrNull
         }
-        return (marked ?: entry) to true
+        return (marked ?: standing) to true
     }
 
     /**
@@ -264,45 +287,51 @@ internal class ParkWrites(
 
     /**
      * Moves [parked]'s position in the ledger to [next] after an earlier entry in the retry ended unrecorded, so a
-     * crash before resolve never replays the unrecorded entry behind [next] (#7816). Keeps [parked]'s reason and
-     * failure time; writes no new record when the entry is already gone, re-homed, or parked anew by another writer
-     * (which then parks it from where that writer did, and the retry's later writes, naming [parked]'s failure time,
-     * leave it standing).
+     * crash before resolve never replays the unrecorded entry behind [next] (#7816). Keeps [parked]'s `parkingId`,
+     * reason, and failure time; writes no new record when the entry is already gone, re-homed, or parked anew by
+     * another writer.
      */
     suspend fun advance(parked: ParkedAggregate, next: SourcedEntry): ParkedAggregate =
         parked.copyWith(
             fromVersion = next.stream.version,
             fromPosition = source.sourcePosition(next),
-        ).also { standing(it, parked.partition, parked.failedAt) }
+        ).also { standing(it, parked.tokenInPartition) }
 
     /**
      * Records in the ledger that [parked]'s aggregate can no longer be retried, only skipped: the source does not
-     * hold what it is parked from any more ([gone]). Its reason is [gone]'s message as it is, not a failure's reason
-     * (`FailureReasons`): Wow writes that message from positions alone, so it holds no value ([UnrecoverableException]).
+     * hold what it is parked from any more ([gone]). Mints a new `parkingId` so any standing operator retry request is
+     * cleared. Its reason is [gone]'s message as it is, not a failure's reason (`FailureReasons`): Wow writes that
+     * message from positions alone, so it holds no value ([UnrecoverableException]).
      */
     suspend fun unrecoverable(parked: ParkedAggregate, gone: UnrecoverableException): ParkedAggregate {
         logger.error {
             "Subscription $subscription cannot retry ${parked.ref}: ${gone.message} It can only be skipped."
         }
-        val skipOnly = parked.copyWith(reason = gone.message.orEmpty(), failedAt = clock.millis(), skipOnly = true)
-        return standing(skipOnly, parked.partition, parked.failedAt)
+        val skipOnly = parked.copyWith(
+            parkingId = GlobalIdGenerator.UUID_V7.next(),
+            reason = gone.message.orEmpty(),
+            failedAt = clock.millis(),
+            skipOnly = true,
+        )
+        return standing(skipOnly, parked.tokenInPartition)
     }
 
     /**
      * Resolves [parked]'s entry after a retry handled every parked stream it read in its partition; null when it is
      * resolved, or was resolved meanwhile, by a skip. Otherwise the entry that still parks the aggregate: one re-homed
      * to another partition meanwhile, its entries there never handled by this retry, or one another writer parked it
-     * by while the retry ran, at another failure time (#8834); either stands. So does the parking itself when it is no
-     * longer at [revision], the one read before the source was last read (null for any): an entry may be held back
-     * behind it since ([holds]). [removed] is told the entry the ledger removed, as it held it, when it removed one.
-     * Retried until the ledger answers: a retry that ended with the write's failure would handle everything again.
+     * by while the retry ran (#8834); either stands. So does the parking itself when it is no longer at [revision], the
+     * one read before the source was last read (null for any): an entry may be held back behind it since ([holds]).
+     * [removed] is told the entry the ledger removed, as it held it, when it removed one. Retried until the ledger
+     * answers: a retry that ended with the write's failure would handle everything again.
      */
     suspend fun resolve(
         parked: ParkedAggregate,
         revision: Long?,
         removed: (ParkedAggregate) -> Unit,
     ): ParkedAggregate? = retryForever(readRetry, { "resolve ${parked.ref} for $subscription" }) {
-        when (val outcome = entries.resolve(subscription, parked.ref, parked.partition, parked.failedAt, revision)) {
+        val token = parked.tokenInPartition.let { if (revision != null) it.atRevision(revision) else it }
+        when (val outcome = entries.resolve(token)) {
             is Parking.Changed -> {
                 outcome.removedOrNull?.let(removed)
                 null
@@ -313,65 +342,26 @@ internal class ParkWrites(
     }
 
     /**
-     * Writes [entry] in place of the parking that failed at [parking] in partition [from]; returns [entry], or, when
-     * the ledger holds another parking of the aggregate in [from] (parked anew by another writer meanwhile), that one.
+     * Writes [entry] in place of [target]; returns [entry], or, when the ledger holds another parking of the aggregate
+     * in [target]'s partition (parked anew by another writer meanwhile), that one.
      */
-    private suspend fun standing(entry: ParkedAggregate, from: Int, parking: Long): ParkedAggregate {
+    private suspend fun standing(entry: ParkedAggregate, target: ParkingToken): ParkedAggregate {
         pause.awaitRunning()
         return retryForever(readRetry, { "repark ${entry.ref} for $subscription" }) {
-            when (val outcome = entries.repark(entry, from, parking)) {
-                is Parking.Changed, Parking.Absent -> entry
-                is Parking.Refused -> outcome.held.takeIf { it.partition == from && !it.isOf(entry) } ?: entry
+            when (val outcome = entries.repark(target, entry)) {
+                is Parking.Changed -> outcome.after ?: entry
+                Parking.Absent -> entry
+                is Parking.Refused ->
+                    outcome.held.takeIf { it.partition == target.partition && it.parkingId != entry.parkingId } ?: entry
             }
         }
     }
-
-    /** Parks [entry]'s aggregate across lost answers and concurrent resolutions: the stored entry if parked by it. */
-    private suspend fun parks(entry: ParkedAggregate, tries: ParkTries): ParkedAggregate? =
-        tries.park(entries) { entry.copyWith(failedAt = it) }.afterOrNull
 
     private companion object {
         /** Named as before the rename, so that the lines a retry writes keep their log category. */
         private val logger = KotlinLogging.logger("me.ahoo.wow.runtime.subscription.RetryWrites")
     }
 }
-
-/**
- * Parks [entry]'s aggregate in one attempt, its failure thrown, unless the ledger parks the aggregate by [entry] all
- * the same, the attempt's answer lost: then returns the stored entry too.
- */
-@Suppress("TooGenericExceptionCaught") // Whatever the write threw, the ledger says whether it was applied.
-private suspend fun FailureLedger.parkOnce(entry: ParkedAggregate): ParkedAggregate? = try {
-    val initial = entry.copyWith(revision = 0)
-    if (replace(null, initial)) {
-        initial
-    } else {
-        val current = parked(entry.subscription, entry.ref)
-        when {
-            current == null -> null
-            current.isOf(entry) -> current
-            current.fromVersion <= entry.fromVersion -> null
-            else -> {
-                val bumped = if (entry.failedAt == current.failedAt) {
-                    entry.copyWith(failedAt = current.failedAt + 1)
-                } else {
-                    entry
-                }
-                val next = current.placedAs(bumped)
-                if (replace(current, next)) next else null
-            }
-        }
-    }
-} catch (failure: Exception) {
-    runCatching { parked(entry.subscription, entry.ref)?.takeIf { it.isOf(entry) } }.getOrNull() ?: throw failure
-}
-
-/**
- * Whether this, read from the ledger, is [entry] as its writer wrote it: of its failure time, which tells parkings
- * apart, its version and its reason.
- */
-internal fun ParkedAggregate.isOf(entry: ParkedAggregate): Boolean =
-    failedAt == entry.failedAt && fromVersion == entry.fromVersion && reason == entry.reason
 
 /** The worker's: the park's warning is logged as it was. */
 private val workerLogger = KotlinLogging.logger(SubscriptionWorker::class.java.name)

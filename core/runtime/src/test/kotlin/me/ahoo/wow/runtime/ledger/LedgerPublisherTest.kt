@@ -43,6 +43,7 @@ import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -158,7 +159,7 @@ class LedgerPublisherTest {
 
             // An entry its source no longer holds is published so, by the field: never retried, only skipped.
             val parked = checkNotNull(ledger.parked(SubscriptionId("shop", NAME), cart("x1")))
-            ParkedAggregates(ledger).repark(parked.copyWith(reason = "gone", skipOnly = true)).changed
+            ParkedAggregates(ledger).repark(parked.token, parked.copyWith(reason = "gone", skipOnly = true)).changed
                 .assert().isTrue()
             publisher.scan()
             ClusterCodec.mapper.treeToValue(sent.last().record, LedgerEntry::class.java).let {
@@ -175,13 +176,17 @@ class LedgerPublisherTest {
         runBlocking {
             parkAll("x1")
             val parked = checkNotNull(ledger.parked(ID, cart("x1")))
-            ParkedAggregates(ledger).request(ID, cart("x1"), LedgerRequest.SKIP, parked.failedAt)
+            ParkedAggregates(ledger).request(parked.token, LedgerRequest.SKIP)
             publisher.scan()
             ClusterCodec.mapper.treeToValue(sent.last().record, LedgerEntry::class.java).request
                 .assert().isEqualTo("skip")
 
             // The skip was asked of that parking: the one a failed retry makes is another, which nobody looked at.
-            ParkedAggregates(ledger).repark(parked.copyWith(reason = "failed again", failedAt = parked.failedAt + 1))
+            ParkedAggregates(ledger)
+                .repark(
+                    parked.token,
+                    parked.copyWith(parkingId = "park-new", reason = "failed again", failedAt = parked.failedAt + 1)
+                )
                 .changed.assert().isTrue()
             publisher.scan()
             ClusterCodec.mapper.treeToValue(sent.last().record, LedgerEntry::class.java).let {
@@ -196,7 +201,7 @@ class LedgerPublisherTest {
         runBlocking {
             parkAll("x1")
             val parked = checkNotNull(ledger.parked(ID, cart("x1")))
-            ParkedAggregates(ledger).resolveAnywhere(ID, cart("x1")).removedOrNull.assert().isNotNull()
+            ParkedAggregates(ledger).resolve(parked.token).removedOrNull.assert().isNotNull()
             ParkedAggregates(ledger).park(parked.copyWith(request = null, unknownRequest = "later-request")).changed
                 .assert().isTrue()
             publisher.scan()
@@ -353,19 +358,22 @@ class LedgerPublisherTest {
             val (publisher, attempts) = failingOnce()
             parkAll("x1")
             publisher.scan()
-            val failedAt = ledger.parked(SubscriptionId("shop", NAME), cart("x1"))!!.failedAt
+            val parked = checkNotNull(ledger.parked(SubscriptionId("shop", NAME), cart("x1")))
+            val failedAt = parked.failedAt
+            val parkingId = parked.parkingId
             ops.skip(ID, cart("x1"), failedAt)
-            publisher.resolved(ID, cart("x1"), LedgerResolution.SKIPPED, failedAt)
+            publisher.resolved(ID, cart("x1"), LedgerResolution.SKIPPED, failedAt, parkingId)
             resolutions().assert().isEmpty()
             repeat(3) { publisher.scan() }
             attempts.get().assert().isEqualTo(2L)
             val record = ClusterCodec.mapper.treeToValue(resolutions().single().record, LedgerResolution::class.java)
             record.outcome.assert().isEqualTo(LedgerResolution.SKIPPED)
             record.failedAt.assert().isEqualTo(failedAt)
+            record.parkingId.assert().isEqualTo(parkingId)
             // The same request as the one that failed: the ops aggregate takes it once, whichever arrives.
             resolutions().single().requestId.assert().isEqualTo(
                 LedgerPublisher(SERVICE, LedgerPublishing(), ops, { sent += it }, clock).let {
-                    it.resolved(ID, cart("x1"), LedgerResolution.SKIPPED, failedAt)
+                    it.resolved(ID, cart("x1"), LedgerResolution.SKIPPED, failedAt, parkingId)
                     sent.last().requestId
                 },
             )

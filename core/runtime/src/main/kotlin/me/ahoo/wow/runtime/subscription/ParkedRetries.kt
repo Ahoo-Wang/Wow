@@ -27,6 +27,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.Parking
 import me.ahoo.wow.spi.ledger.scheduled
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.time.Clock
@@ -214,14 +215,14 @@ internal class ParkedRetries(
         // Its resolve settles the request, naming the parking read (#8949, #8988). A retry of it running here, or the
         // partition stopped here, leaves the skip to a scan once the claim lapses: of this owner, or of the next.
         if (claim(entry)) {
-            worker.skip(entry.ref, entry.failedAt)
+            worker.skip(entry.ref, entry.parkingId)
         }
     }
 
     private suspend fun retryOnRequest(worker: SubscriptionWorker, entry: ParkedAggregate) {
         if (entry.skipOnly) {
             // What it asks can never run: the request is refused, taken off as read.
-            amend(entry) { entries.takeRequest(entry.subscription, entry.ref, it, entry.failedAt) }
+            amend(entry) { entries.takeRequest(entry.token.atRevision(it)) }
             return
         }
         if (worker.hasHandledTo(entry) && claim(entry)) {
@@ -229,7 +230,7 @@ internal class ParkedRetries(
             // An operator's retry, asked of this owner through the ledger: it accepts a gap and names the parking read
             // (#8996). Its resolve or repark settles the request; the partition stopped here leaves it to the next
             // owner once the claim lapses.
-            worker.retry(entry.ref, acceptGaps = true, failedAt = entry.failedAt)
+            worker.retry(entry.ref, acceptGaps = true, parkingId = entry.parkingId)
         }
     }
 
@@ -239,7 +240,7 @@ internal class ParkedRetries(
      */
     private suspend fun claim(entry: ParkedAggregate): Boolean {
         val until = clock.millis() + options.specOf(entry).claimTtl.inWholeMilliseconds
-        return amend(entry) { entries.claimRequest(entry.subscription, entry.ref, it, until, entry.failedAt) } != null
+        return amend(entry) { entries.claimRequest(entry.token.atRevision(it), until) } != null
     }
 
     /**
@@ -274,13 +275,13 @@ internal class ParkedRetries(
         }
         val spec = options.specOf(entry)
         val now = clock.millis()
-        val claimed = amend(entry) { entries.claimRetry(entry.subscription, entry.ref, it, now, entry.failedAt) }
+        val claimed = amend(entry) { entries.claimRetry(entry.token.atRevision(it), now) }
             ?: return
         logger.info {
             "Subscription ${entry.subscription} retries ${entry.ref}: retry ${claimed.retries} of ${spec.maxRetries}."
         }
         // Not failed again (resolved, or its partition stopped here), or retries left: nothing to tell.
-        if (worker.retry(entry.ref, acceptGaps = false, failedAt = entry.failedAt) != RetryOutcome.PARKED ||
+        if (worker.retry(entry.ref, acceptGaps = false, parkingId = entry.parkingId) != RetryOutcome.PARKED ||
             !claimed.exhausted(spec)
         ) {
             return

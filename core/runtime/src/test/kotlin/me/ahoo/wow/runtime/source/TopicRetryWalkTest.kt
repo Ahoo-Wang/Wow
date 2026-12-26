@@ -92,7 +92,10 @@ class TopicRetryWalkTest : TopicSubscriptionsFixtures() {
             failing = null
             // Retention dropped where it is parked; then its entry is resolved behind its worker.
             topics.retain(ORDER_TOPIC, partitionOf("o-1"), 1)
-            me.ahoo.wow.spi.ledger.ParkedAggregates(ledger).resolveAnywhere(BOARD_ID, order("o-1"))
+            val standing = checkNotNull(ledger.parked(BOARD_ID, order("o-1")))
+            me.ahoo.wow.spi.ledger.ParkedAggregates(ledger).resolve(
+                me.ahoo.wow.spi.ledger.ParkingToken(BOARD_ID, order("o-1"), standing.parkingId),
+            )
             // o-1 v2 held back: parked again with v1, which the replay cannot read. Nobody knows whether it was handled.
             topics.publish(orderRecord("o-1", 2))
             eventually { ledger.parked(BOARD_ID, order("o-1"))?.skipOnly == true }

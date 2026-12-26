@@ -47,11 +47,10 @@ import kotlin.time.Duration.Companion.milliseconds
  * partitions and one answering a tenant's listing.
  *
  * Every write is one autocommitted statement, whatever the autocommit default of the [dataSource]'s pool: [replace]
- * inserts if absent, deletes under the four-field guard `(partition, failed_at, from_version, revision)`, or updates
- * only the columns that changed between `before` and `after` under that same guard; [hold] increments `revision` alone
- * in one HOT-eligible update. A table of another format, or without a format record, is refused ([PostgresFormat]):
- * nothing is converted. Key columns use the "C" collation, so [list] orders by code point on every database, whatever
- * its default collation.
+ * inserts if absent, deletes under the two-field guard `(parking_id, revision)`, or updates only the columns that
+ * changed between `before` and `after` under that same guard; [hold] increments `revision` alone in one HOT-eligible
+ * update. A table of another format, or without a format record, is refused ([PostgresFormat]): nothing is converted.
+ * Key columns use the "C" collation, so [list] orders by code point on every database, whatever its default collation.
  *
  * JDBC calls run on [dispatcher], virtual threads by default (JDK 21).
  */
@@ -156,6 +155,7 @@ class PostgresFailureLedger(
         }
 
         fun appendPlacement(before: ParkedAggregate, after: ParkedAggregate) {
+            if (before.parkingId != after.parkingId) column("parking_id") { setString(it, after.parkingId) }
             if (before.partition != after.partition) column("partition") { setInt(it, after.partition) }
             if (before.fromVersion != after.fromVersion) column("from_version") { setInt(it, after.fromVersion) }
             if (before.reason != after.reason) column("reason") { setString(it, after.reason) }
@@ -366,13 +366,14 @@ class PostgresFailureLedger(
 
     /** Binds where [entry] is parked and why to the [PLACE_COLUMNS] parameters from [first]. */
     private fun PreparedStatement.setPlace(first: Int, entry: ParkedAggregate) {
-        setInt(first, entry.partition)
-        setInt(first + 1, entry.fromVersion)
-        setString(first + 2, entry.reason)
-        setLong(first + 3, entry.failedAt)
-        setNullableLong(first + 4, entry.fromPosition)
-        setBoolean(first + 5, entry.skipOnly)
-        setString(first + 6, entry.fromIncarnation)
+        setString(first, entry.parkingId)
+        setInt(first + 1, entry.partition)
+        setInt(first + 2, entry.fromVersion)
+        setString(first + 3, entry.reason)
+        setLong(first + 4, entry.failedAt)
+        setNullableLong(first + 5, entry.fromPosition)
+        setBoolean(first + 6, entry.skipOnly)
+        setString(first + 7, entry.fromIncarnation)
     }
 
     /** Binds [entry]'s retry state to the [RETRY_STATE_COLUMNS] parameters from [first]. */
@@ -385,12 +386,10 @@ class PostgresFailureLedger(
         setNullableLong(first + 4 + SPEC_COLUMNS, entry.nextAttemptAt)
     }
 
-    /** Binds the four guard columns (partition, failed_at, from_version, revision) from [first]. */
+    /** Binds the two guard columns (`parking_id`, `revision`) from [first]. */
     private fun PreparedStatement.setGuard(first: Int, before: ParkedAggregate) {
-        setInt(first, before.partition)
-        setLong(first + 1, before.failedAt)
-        setInt(first + 2, before.fromVersion)
-        setLong(first + 3, before.revision)
+        setString(first, before.parkingId)
+        setLong(first + 1, before.revision)
     }
 
     /**
@@ -430,8 +429,11 @@ class PostgresFailureLedger(
         const val KEY_COLUMNS = 7
         const val SPEC_COLUMNS = 3
 
-        /** Where an entry is parked and why: its partition, from version, reason, time, position, skip-only, incarnation. */
-        const val PLACE_COLUMNS = 7
+        /**
+         * Where an entry is parked and why: its parking id, partition, from version, reason, time, position,
+         * skip-only, incarnation.
+         */
+        const val PLACE_COLUMNS = 8
 
         /** Its retry state: the retries, the last one's start, the spec's columns, the mark, the request, the next. */
         const val RETRY_STATE_COLUMNS = 5 + SPEC_COLUMNS
@@ -482,6 +484,7 @@ class PostgresFailureLedger(
                 subscription = SubscriptionId(row.getString("subscription_context"), row.getString("subscription")),
                 ref = AggregateType(row.getString("context"), row.getString("aggregate"))
                     .ref(row.getString("tenant_id"), row.getString("aggregate_id")),
+                parkingId = row.getString("parking_id"),
                 partition = row.getInt("partition"),
                 fromVersion = row.getInt("from_version"),
                 reason = row.getString("reason"),

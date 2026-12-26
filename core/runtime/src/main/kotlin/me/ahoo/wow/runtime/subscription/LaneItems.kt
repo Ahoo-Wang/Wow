@@ -49,18 +49,18 @@ internal sealed interface LaneItem {
     /**
      * A retry of [parked]; [acceptGaps] for an operator's, which goes on past a version the source did not deliver; a
      * [replay] of a parking whose ledger entry went behind the worker, which put it back, as it is queued or as it runs
-     * ([ParkedRetryRun]); [failedAt] when it names the parking to retry (#8996).
+     * ([ParkedRetryRun]); [parkingId] when it names the parking to retry (#8996).
      */
     class Retry(
         val parked: ParkedAggregate,
         override val result: CompletableDeferred<RetryOutcome>,
         val acceptGaps: Boolean,
         var replay: Boolean = false,
-        val failedAt: Long? = null,
+        val parkingId: String? = null,
     ) : Action
 
-    /** A skip of the parking at [failedAt] ([ParkedSkipRun]), or of whichever is there when null. */
-    class Skip(override val result: CompletableDeferred<Boolean>, val failedAt: Long? = null) : Action
+    /** A skip of the parking [parkingId] ([ParkedSkipRun]), or of whichever is there when null. */
+    class Skip(override val result: CompletableDeferred<Boolean>, val parkingId: String? = null) : Action
 }
 
 /**

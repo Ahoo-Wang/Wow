@@ -20,6 +20,7 @@ import me.ahoo.wow.migrate.example.NineXCompensationExample
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -246,9 +247,8 @@ internal class MigrateDataCompareTest : MigrateDataFixtures() {
         run("compare", "--config", config.toString()).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         printed.assert().contains("9.x compensation compared: 3 unresolved executions, 0 differ, 2 not imported")
             .contains("and every unresolved 9.x execution imported is parked; nothing imported was released")
-        ParkedAggregates(
-            ledger
-        ).resolveAnywhere(SubscriptionId(NineXExample.CONTEXT, NineXCompensationExample.CART_SAGA), ref)
+        val cartSub = SubscriptionId(NineXExample.CONTEXT, NineXCompensationExample.CART_SAGA)
+        ParkedAggregates(ledger).resolve(ledger.parked(cartSub, ref)!!.token)
         run("compare", "--config", config.toString()).assert().isEqualTo(MigrateData.DIFFERS)
         printed.assert().contains("DIFFERS 9.x execution 0VYC0mp1nA0001")
             .contains("Comparison done: 1 unresolved 9.x executions are not parked in V10, and 0 imported entries")

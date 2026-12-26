@@ -126,11 +126,20 @@ class SnapshotRewriteSkipsTest {
         leases,
         listOf(LogProgress(GROUP, log, InMemoryCheckpointStore(), ledger)),
         SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
-        skips = with ?: skipsOf(Work.SNAPSHOT_REWRITE).takeIf { skips },
+        skips = (with ?: skipsOf(Work.SNAPSHOT_REWRITE).takeIf { skips })
+            ?.let { mapOf(SnapshotTargets.DEFAULT_STORE to it) }
+            .orEmpty(),
     )
 
-    private fun skipsOf(work: Work) =
-        MaintenanceSkips(CONTEXT, work, { SkipLedger(ledger, 2) }, FailureClassification.DEFAULT, observer)
+    private fun skipsOf(work: Work, subscriptionName: String = MaintenanceSkips.subscriptionOf(work)) =
+        MaintenanceSkips(
+            CONTEXT,
+            work,
+            { SkipLedger(ledger, 2) },
+            FailureClassification.DEFAULT,
+            observer,
+            subscriptionName = subscriptionName,
+        )
 
     /** The snapshots of `a`, `b` and `c`, committed and stored at revision 1; `b`'s history holds a [POISON]. */
     private suspend fun stored(store: SnapshotStore): List<AggregateRef> = listOf("a" to 1, "b" to POISON, "c" to 2)
@@ -278,7 +287,7 @@ class SnapshotRewriteSkipsTest {
             maintenance.prepare()
             maintenance.maintain()
 
-            checkNotNull(maintenance.skips).skip(b).assert().isTrue()
+            checkNotNull(maintenance.skips[SnapshotTargets.DEFAULT_STORE]).skip(b).assert().isTrue()
 
             (ledger.parked(parked, b) != null).assert().isFalse()
             store.load(b)!!.stateRevision.assert().isEqualTo(1)
@@ -363,6 +372,61 @@ class SnapshotRewriteSkipsTest {
     )
 
     @Test
+    fun `primary store rebuild success does not delete another store's snapshot rewrite skip`(): Unit = runBlocking {
+        val mainStore = InMemorySnapshotStore()
+        val searchStore = Faulty().apply { failure = me.ahoo.wow.spi.StorageRefusedException("bad doc") }
+        val targets = SnapshotTargets(
+            default = "main",
+            stores = mapOf("search" to searchStore, "main" to mainStore),
+            placements = mapOf(type to SnapshotPlacement(store = "main", copy = "search")),
+        )
+        val (_, b, _) = stored(mainStore)
+        searchStore.save(codec.snapshotOf(model(1), b, Counter(), 1, Scope.NONE, 0, 0))
+        val skipsByStore = mapOf(
+            "main" to skipsOf(Work.SNAPSHOT_REWRITE, MaintenanceSkips.snapshotRewriteOf("main", "main")),
+            "search" to skipsOf(Work.SNAPSHOT_REWRITE, MaintenanceSkips.snapshotRewriteOf("search", "main")),
+        )
+        val maintenance = SnapshotMaintenance(
+            CONTEXT,
+            GROUP,
+            "node",
+            listOf(model(2)),
+            targets,
+            kernel,
+            codec,
+            log,
+            leases,
+            listOf(LogProgress(GROUP, log, InMemoryCheckpointStore(), ledger)),
+            SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
+            skips = skipsByStore,
+        )
+        maintenance.membership.heartbeat()
+        maintenance.prepare()
+        searchStore.memory.table(type)!!.let { searchStore.memory.replace(type, it, it.filled()) }
+        mainStore.table(type)!!.let { mainStore.replace(type, it, it.filled()) }
+
+        maintenance.maintain()
+
+        mainStore.load(b)!!.stateRevision.assert().isEqualTo(2)
+        searchStore.load(b)!!.stateRevision.assert().isEqualTo(1)
+        val searchSub = SubscriptionId(CONTEXT, "${MaintenanceSkips.SNAPSHOT_REWRITE}:search")
+        ledger.parked(searchSub, b).assert().isNotNull()
+        ledger.parked(parked, b).assert().isNull()
+
+        // Operator retry of the named store resolves its skip entry once the store recovers.
+        searchStore.failure = null
+        maintenance.retry(b, store = "search").assert().isTrue()
+        searchStore.load(b)!!.stateRevision.assert().isEqualTo(2)
+        ledger.parked(searchSub, b).assert().isNull()
+
+        // rebuildRequested also parks failing target independently while succeeding target resolves cleanly.
+        searchStore.failure = me.ahoo.wow.spi.StorageRefusedException("still bad")
+        maintenance.rebuildSubscription.handle(SubscribedEntry(rebuildRequest("b"), null, emptyList()))
+        ledger.parked(searchSub, b).assert().isNotNull()
+        ledger.parked(parked, b).assert().isNull()
+    }
+
+    @Test
     fun `a rebuild without skips should stop at a snapshot whose history does not replay, as it did`(): Unit =
         runBlocking {
             val store = InMemorySnapshotStore()
@@ -373,6 +437,68 @@ class SnapshotRewriteSkipsTest {
             assertThrows<UnreplayableHistoryException> { runBlocking { maintenance.maintain() } }
 
             store.table(type)!!.rebuilding.assert().isTrue()
+        }
+
+    @Test
+    fun `replayOnce memoizes non-fatal failures but propagates cancellation and fatal errors without memoizing`(): Unit =
+        runBlocking {
+            val store = InMemorySnapshotStore()
+            val ref = type.ref("tenant", "replay-once")
+            val counter = java.util.concurrent.atomic.AtomicInteger()
+            var nextThrowable: Throwable? = IllegalStateException("non-fatal")
+            val throwingLog = object : me.ahoo.wow.spi.log.EventLog by log {
+                override fun read(
+                    ref: AggregateRef,
+                    fromVersion: Int,
+                    toVersion: Int,
+                ): kotlinx.coroutines.flow.Flow<EventStreamRecord> = kotlinx.coroutines.flow.flow {
+                    counter.incrementAndGet()
+                    nextThrowable?.let { throw it }
+                }
+            }
+            val m = model(2)
+            val rebuild = SnapshotTargetRebuild(
+                targets = SnapshotTargets.single(store),
+                records = RebuiltSnapshots(
+                    me.ahoo.wow.kernel.Kernel(throwingLog, codec),
+                    codec,
+                    throwingLog,
+                ),
+                membership = me.ahoo.wow.runtime.access.ModelMembership(
+                    GROUP,
+                    "node",
+                    listOf(m),
+                    leases,
+                    2.hours,
+                ),
+                epochs = me.ahoo.wow.runtime.access.ClaimEpochs(),
+                tables = java.util.concurrent.ConcurrentHashMap(),
+                matchesModel = { _, _ -> true },
+            )
+
+            // Non-fatal failure is memoized so sibling targets do not replay again.
+            val nonFatal = rebuild.replayOnce(m, ref)
+            assertThrows<IllegalStateException> { runBlocking { nonFatal() } }
+            assertThrows<IllegalStateException> { runBlocking { nonFatal() } }
+            counter.get().assert().isEqualTo(1)
+
+            // CancellationException propagates without memoizing.
+            counter.set(0)
+            nextThrowable = kotlinx.coroutines.CancellationException("cancelled")
+            val cancelled = rebuild.replayOnce(m, ref)
+            assertThrows<kotlinx.coroutines.CancellationException> { runBlocking { cancelled() } }
+            nextThrowable = null
+            cancelled().assert().isNull()
+            counter.get().assert().isEqualTo(2)
+
+            // Fatal errors propagate without memoizing.
+            counter.set(0)
+            nextThrowable = OutOfMemoryError("fatal")
+            val fatal = rebuild.replayOnce(m, ref)
+            assertThrows<OutOfMemoryError> { runBlocking { fatal() } }
+            nextThrowable = null
+            fatal().assert().isNull()
+            counter.get().assert().isEqualTo(2)
         }
 
     private companion object {

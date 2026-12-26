@@ -226,21 +226,21 @@ class TimerRunner(
     suspend fun retry(target: AggregateRef): Int = operatorActions.retryFor(target, null)!!
 
     /**
-     * Like [retry], fenced to the parking at [failedAt] when given (#8996): returns null when the target's entry is
-     * not that parking (resolved since, or resolved and parked again).
+     * Like [retry], fenced to [parkingId] when given (#8996): returns null when the target's entry is not that parking
+     * (resolved since, or resolved and parked again).
      */
-    internal suspend fun retry(target: AggregateRef, failedAt: Long?): Int? = operatorActions.retryFor(target, failedAt)
+    internal suspend fun retry(target: AggregateRef, parkingId: String?): Int? =
+        operatorActions.retryFor(target, parkingId)
 
     /**
      * Cancels the PARKED timers of [target] with the outcome `SKIPPED` and resolves its ledger entry: an operator's
-     * skip. One that names the parking at [failedAt] reads the PARKED timers before checking the ledger entry, settles
-     * only those loaded rows (whose `dueAt` records their parking time, #8949), and resolves the ledger entry
-     * conditionally on [failedAt], so a concurrent retry and re-park never has its new parking cancelled or resolved
-     * (#7422, #8949).
+     * skip. One that names [parkingId] reads the PARKED timers before checking the ledger entry, settles only those
+     * loaded rows (whose `dueAt` records their parking time, #8949), and resolves the ledger entry conditionally on
+     * [parkingId], so a concurrent retry and re-park never has its new parking cancelled or resolved (#7422, #8949).
      *
-     * @return how many timers were skipped; null when the entry is not the parking at [failedAt].
+     * @return how many timers were skipped; null when the entry is not [parkingId].
      */
-    suspend fun skip(target: AggregateRef, failedAt: Long? = null): Int? = operatorActions.skip(target, failedAt)
+    suspend fun skip(target: AggregateRef, parkingId: String? = null): Int? = operatorActions.skip(target, parkingId)
 
     /** Takes [due], the timers the loop just read, into the wheel of each partition, but those being sent. */
     internal fun load(due: List<Timer>) {

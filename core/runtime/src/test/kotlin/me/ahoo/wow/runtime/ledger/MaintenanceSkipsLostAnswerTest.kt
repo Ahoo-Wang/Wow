@@ -245,10 +245,10 @@ class MaintenanceSkipsLostAnswerTest {
         val f = Fixture(fixedClock)
         val sameReason = "It failed: ${StorageRefusedException::class.java.name}"
         ParkedAggregates(f.ledger.inner).park(
-            ParkedAggregate(parked, refStanding, 0, 1, "by-other", fixedClock.millis() - 50),
+            ParkedAggregate.of(parked, refStanding, 0, 1, "by-other", fixedClock.millis() - 50),
         )
         ParkedAggregates(f.ledger.inner).park(
-            ParkedAggregate(parked, refSameMs, 0, 1, sameReason, fixedClock.millis()),
+            ParkedAggregate.of(parked, refSameMs, 0, 1, sameReason, fixedClock.millis()),
         )
         LoggedEvents.of<MaintenanceSkips>().use { logs ->
             f.skips.attempt(refStanding) { throw StorageRefusedException("bad") }.assert().isFalse()
@@ -266,7 +266,7 @@ class MaintenanceSkipsLostAnswerTest {
                 runBlocking { f.skips.attempt(refAfterRefusal) { throw StorageRefusedException("bad") } }
             }
             ParkedAggregates(f.ledger.inner).park(
-                ParkedAggregate(parked, refAfterRefusal, 0, 1, "by-other-later", fixedClock.millis() + 50),
+                ParkedAggregate.of(parked, refAfterRefusal, 0, 1, "by-other-later", fixedClock.millis() + 50),
             )
             f.skips.refresh()
             f.skips.attempt(refAfterRefusal) { throw StorageRefusedException("bad") }.assert().isFalse()
@@ -277,7 +277,7 @@ class MaintenanceSkipsLostAnswerTest {
     }
 
     @Test
-    fun `resolved after an outage with fixed clock re-parks at a strictly later failedAt and tells once`(): Unit =
+    fun `resolved after an outage with fixed clock re-parks with a distinct parkingId and tells once`(): Unit =
         runBlocking {
             val ref = type.ref("tenant", "resolved-during-outage")
             val f = Fixture(fixedClock)
@@ -296,7 +296,8 @@ class MaintenanceSkipsLostAnswerTest {
                 f.skips.refresh()
                 f.skips.attempt(ref) { throw StorageRefusedException("bad") }.assert().isFalse()
                 val reParked = f.ledger.inner.parked(parked, ref)!!
-                (reParked.failedAt > original.failedAt).assert().isTrue()
+                reParked.parkingId.assert().isNotEqualTo(original.parkingId)
+                reParked.failedAt.assert().isGreaterThan(original.failedAt)
                 f.skippedCount().assert().isEqualTo(1)
                 warnCount(logs, ref).assert().isEqualTo(1)
             }

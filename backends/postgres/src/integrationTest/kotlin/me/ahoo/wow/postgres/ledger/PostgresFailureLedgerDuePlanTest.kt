@@ -147,8 +147,8 @@ class PostgresFailureLedgerDuePlanTest {
 
     private fun seedTable() = connection { connection ->
         val sql = "INSERT INTO \"$table\" (service, subscription_context, subscription, context, aggregate, " +
-            "tenant_id, aggregate_id, partition, from_version, reason, failed_at, next_attempt_at) " +
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'failed', 1, ?)"
+            "tenant_id, aggregate_id, parking_id, partition, from_version, reason, failed_at, next_attempt_at) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'failed', 1, ?)"
         connection.autoCommit = false
         try {
             connection.prepareStatement(sql).use { insert ->
@@ -166,11 +166,12 @@ class PostgresFailureLedgerDuePlanTest {
                     insert.setString(5, TYPE.name)
                     insert.setString(6, "tenant-${index % TENANTS}")
                     insert.setString(7, id)
-                    insert.setInt(8, Math.floorMod(id.hashCode(), PARTITIONS))
+                    insert.setString(8, "park-$index")
+                    insert.setInt(9, Math.floorMod(id.hashCode(), PARTITIONS))
                     if (nextAttemptAt == null) {
-                        insert.setNull(9, java.sql.Types.BIGINT)
+                        insert.setNull(10, java.sql.Types.BIGINT)
                     } else {
-                        insert.setLong(9, nextAttemptAt)
+                        insert.setLong(10, nextAttemptAt)
                     }
                     insert.addBatch()
                 }

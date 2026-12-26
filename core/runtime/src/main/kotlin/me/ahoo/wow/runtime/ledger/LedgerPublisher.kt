@@ -204,19 +204,25 @@ class LedgerPublisher internal constructor(
         if (open) lock.withLock { publishParked(view, answering) }
     }
 
-    /** Publishes that [subscription] no longer parks [ref], since [outcome]; [failedAt] the parking's, when known. */
+    /** Publishes that [subscription] no longer parks [ref], since [outcome]; [failedAt] and [parkingId] when known. */
     @InternalWowApi
     suspend fun resolved(
         subscription: SubscriptionId,
         ref: AggregateRef,
         outcome: String,
         failedAt: Long? = null,
+        parkingId: String? = null,
     ) {
         if (!open) return
         lock.withLock {
             val key = ParkedKey(subscription, ref)
             val known = published.remove(key)?.record
-            publishResolved(key, failedAt ?: known?.failedAt, outcome)
+            publishResolved(
+                key,
+                failedAt ?: known?.failedAt,
+                parkingId ?: known?.parkingId?.takeIf { it.isNotEmpty() },
+                outcome,
+            )
         }
     }
 
@@ -281,7 +287,12 @@ class LedgerPublisher internal constructor(
             val current = parked.get(key.subscription, key.ref)
             when {
                 current == null -> {
-                    publishResolved(key, observed.record.failedAt, LedgerResolution.RESOLVED)
+                    publishResolved(
+                        key,
+                        observed.record.failedAt,
+                        observed.record.parkingId.takeIf { it.isNotEmpty() },
+                        LedgerResolution.RESOLVED,
+                    )
                     published.remove(key)
                 }
                 observed.pendingAnswer != null || observed.sentAt == null -> {
@@ -412,6 +423,7 @@ class LedgerPublisher internal constructor(
             status = WireNames.of(view.status),
             nextRetryAt = view.nextRetryAt,
             recordedAt = now,
+            parkingId = entry.parkingId,
         )
     }
 
@@ -442,7 +454,7 @@ class LedgerPublisher internal constructor(
         return Math.floorDiv(now + phase, period) != Math.floorDiv(sentAt + phase, period)
     }
 
-    private suspend fun publishResolved(key: ParkedKey, failedAt: Long?, outcome: String) {
+    private suspend fun publishResolved(key: ParkedKey, failedAt: Long?, parkingId: String?, outcome: String) {
         val record = LedgerResolution(
             service = service,
             context = key.subscription.context,
@@ -451,9 +463,10 @@ class LedgerPublisher internal constructor(
             failedAt = failedAt,
             outcome = outcome,
             resolvedAt = clock.millis(),
+            parkingId = parkingId,
         )
-        // A parking is resolved once; its failure time tells it from the next one of the same aggregate.
-        val requestId = digest(key, "resolved:${failedAt ?: record.resolvedAt}", 0)
+        // A parking is resolved once; its parkingId (or failure time fallback) tells it from the next one.
+        val requestId = digest(key, "resolved:${parkingId ?: failedAt ?: record.resolvedAt}", 0)
         unsent.remove(key)
         if (!trySend(key, Ledger.RECORD_RESOLVED, mapOf(Ledger.RESOLUTION to record), requestId)) {
             // The entry is gone from the ledger and from [published]: only this keeps the resolution to send again.

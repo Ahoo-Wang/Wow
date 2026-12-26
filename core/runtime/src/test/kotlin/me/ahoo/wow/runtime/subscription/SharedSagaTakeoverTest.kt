@@ -89,13 +89,13 @@ class SharedSagaTakeoverTest {
             val sharedId = SubscriptionId(sales, "OrderSaga.stock")
             ParkedAggregates(
                 ledger
-            ).park(ParkedAggregate(memberAId, refs[0], 0, fromVersion = 1, reason = "A fail", failedAt = 100L))
+            ).park(ParkedAggregate.of(memberAId, refs[0], 0, fromVersion = 1, reason = "A fail", failedAt = 100L))
             ParkedAggregates(
                 ledger
-            ).park(ParkedAggregate(memberBId, refs[0], 0, fromVersion = 2, reason = "B fail", failedAt = 200L))
+            ).park(ParkedAggregate.of(memberBId, refs[0], 0, fromVersion = 2, reason = "B fail", failedAt = 200L))
             ParkedAggregates(
                 ledger
-            ).park(ParkedAggregate(memberBId, refs[1], 0, fromVersion = 1, reason = "B fail 2", failedAt = 300L))
+            ).park(ParkedAggregate.of(memberBId, refs[1], 0, fromVersion = 1, reason = "B fail 2", failedAt = 300L))
 
             val handled = CopyOnWriteArrayList<Long>()
             val shared = Subscription.saga(

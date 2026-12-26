@@ -30,6 +30,8 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.Parking
+import me.ahoo.wow.spi.ledger.ParkingToken
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -47,6 +49,9 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  * parked; otherwise they leave a request on the entry ([LedgerRequest]), which the owner takes on a scan of the parked
  * entries, and answer [Outcome.REQUESTED]. Marking an entry
  * and applying a spec write the ledger directly: the owner reads them on its next scan.
+ *
+ * Operator-facing methods accept an optional wall-clock `failedAt` fence (from the HTTP/ops boundary) and translate it
+ * once into the entry's exact [ParkingToken] / `parkingId` before invoking internal runners or [ParkedAggregates].
  */
 @InternalWowApi
 class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
@@ -141,12 +146,13 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         if (failedAt != null && entry.failedAt != failedAt) {
             return Outcome.STALE
         }
+        val fenced = failedAt != null
         val runtime = scope.runner()?.takeIf { it.acts(subscription.name, ref) }
-            ?: return request(scope, subscription, ref, LedgerRequest.RETRY, failedAt)
-        return when (runtime.retry(subscription.name, ref, failedAt)) {
+            ?: return request(scope, entry, LedgerRequest.RETRY, fenced)
+        return when (runtime.retry(subscription.name, ref, entry.parkingId.takeIf { fenced })) {
             // The partition stopped here since it was asked, or is not read up to the parked entry yet: a scan of its
             // owner retries it once it is.
-            RetryOutcome.NOT_HERE -> request(scope, subscription, ref, LedgerRequest.RETRY, failedAt)
+            RetryOutcome.NOT_HERE -> request(scope, entry, LedgerRequest.RETRY, fenced)
             RetryOutcome.RESOLVED -> Outcome.RESOLVED
             RetryOutcome.STALE -> Outcome.STALE
             RetryOutcome.NOT_PARKED -> Outcome.NOT_PARKED
@@ -171,14 +177,14 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
             return Outcome.STALE
         }
         val runtime = scope.runner()?.takeIf { it.acts(subscription.name, ref) }
-            ?: return request(scope, subscription, ref, LedgerRequest.SKIP, failedAt)
-        if (runtime.skip(subscription.name, ref, failedAt)) {
+            ?: return request(scope, entry, LedgerRequest.SKIP, fenced = true)
+        if (runtime.skip(subscription.name, ref, entry.parkingId)) {
             return Outcome.RESOLVED
         }
         // A retry of it runs, or the partition stopped here since it was asked: the owner skips it on its next scan,
         // unless a retry resolved it, or failed again, which parks it anew and clears this request, made for the
-        // parking it replaces. Parked at another time since (#7412), the request is refused as stale.
-        return request(scope, subscription, ref, LedgerRequest.SKIP, failedAt)
+        // parking it replaces. Replaced meanwhile (#7412), the request is refused as stale.
+        return request(scope, entry, LedgerRequest.SKIP, fenced = true)
     }
 
     /**
@@ -199,7 +205,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
 
     /**
      * Marks [subscription]'s parked [ref] [recoverable]: only the parking at [failedAt] ([ParkedAggregate.failedAt],
-     * as the operator saw it), checked in the ledger's write, or whichever is there when null. Null when nothing was
+     * as the operator saw it), translated to its [ParkingToken], or whichever is there when null. Null when nothing was
      * marked: [missed] says whether the aggregate is not parked or parked at another time.
      */
     suspend fun markRecoverable(
@@ -208,11 +214,13 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         recoverable: Recoverable,
         failedAt: Long? = null,
     ): ParkedView? {
-        val (scope, _) = locate(subscription, ref) ?: return null
-        return ParkedAggregates(scope.ledger)
-            .markRecoverable(subscription, ref, recoverable, failedAt)
-            .afterOrNull
-            ?.let(scope::view)
+        val (scope, entry) = locate(subscription, ref) ?: return null
+        if (failedAt != null && entry.failedAt != failedAt) {
+            return null
+        }
+        return amend(scope, entry, fenced = failedAt != null) { entries, token ->
+            entries.markRecoverable(token, recoverable)
+        }.afterOrNull?.let(scope::view)
     }
 
     /**
@@ -225,11 +233,13 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         spec: ParkedRetrySpec?,
         failedAt: Long? = null,
     ): ParkedView? {
-        val (scope, _) = locate(subscription, ref) ?: return null
-        return ParkedAggregates(scope.ledger)
-            .applyRetrySpec(subscription, ref, spec, failedAt)
-            .afterOrNull
-            ?.let(scope::view)
+        val (scope, entry) = locate(subscription, ref) ?: return null
+        if (failedAt != null && entry.failedAt != failedAt) {
+            return null
+        }
+        return amend(scope, entry, fenced = failedAt != null) { entries, token ->
+            entries.applyRetrySpec(token, spec)
+        }.afterOrNull?.let(scope::view)
     }
 
     /**
@@ -241,21 +251,38 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         return if (failedAt != null && held.failedAt != failedAt) Outcome.STALE else Outcome.NOT_PARKED
     }
 
-    /** Leaves [request] for the parking at [failedAt], checked in the ledger's write, or whichever is there when null. */
+    /** Leaves [request] for [entry]'s parking, strictly fenced to [entry]'s token when [fenced]. */
     private suspend fun request(
         scope: Scope,
-        subscription: SubscriptionId,
-        ref: AggregateRef,
+        entry: ParkedAggregate,
         request: LedgerRequest,
-        failedAt: Long?,
-    ): Outcome = when (val outcome = ParkedAggregates(scope.ledger).request(subscription, ref, request, failedAt)) {
+        fenced: Boolean,
+    ): Outcome = when (amend(scope, entry, fenced) { entries, token -> entries.request(token, request) }) {
         is Parking.Changed -> Outcome.REQUESTED
         Parking.Absent -> Outcome.NOT_PARKED
-        is Parking.Refused -> if (failedAt != null && outcome.held.failedAt != failedAt) {
-            Outcome.STALE
-        } else {
-            Outcome.NOT_PARKED
+        is Parking.Refused -> if (fenced) Outcome.STALE else Outcome.NOT_PARKED
+    }
+
+    /**
+     * Applies [op] to [entry]'s token; when unfenced (`failedAt == null`) and [op] loses to a concurrent replacement,
+     * follows the replacement up to [MAX_UNNAMED_RETRIES] times.
+     */
+    private suspend fun amend(
+        scope: Scope,
+        entry: ParkedAggregate,
+        fenced: Boolean,
+        op: suspend (ParkedAggregates, ParkingToken) -> Parking,
+    ): Parking {
+        val entries = ParkedAggregates(scope.ledger)
+        var current = entry
+        repeat(MAX_UNNAMED_RETRIES) {
+            val outcome = op(entries, current.token)
+            if (fenced || outcome !is Parking.Refused) {
+                return outcome
+            }
+            current = outcome.held
         }
+        return Parking.Refused(current)
     }
 
     /**
@@ -290,8 +317,8 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         NOT_PARKED,
 
         /**
-         * Refused: the entry was parked at another time than the action named, resolved and parked again since, so
-         * acting on it would act on a failure nobody looked at.
+         * Refused: the entry was parked anew since the operator read it, so acting on it would act on a failure
+         * nobody looked at.
          */
         STALE,
     }
@@ -299,7 +326,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
     /**
      * What acts on a scope's entries on this node: whether it [runs] an entry's partition, and so publishes the entry;
      * whether it [acts] on one at once rather than leaving a request to the owner; and how it
-     * [retry]s or [skip]s one, true when the entry is resolved.
+     * [retry]s or [skip]s one, fenced by `parkingId`.
      */
     internal interface Runner {
         suspend fun runs(subscription: String, ref: AggregateRef): Boolean
@@ -308,9 +335,9 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
 
         suspend fun acts(subscription: String, ref: AggregateRef): Boolean = runs(subscription, ref)
 
-        suspend fun retry(subscription: String, ref: AggregateRef, failedAt: Long? = null): RetryOutcome
+        suspend fun retry(subscription: String, ref: AggregateRef, parkingId: String? = null): RetryOutcome
 
-        suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long): Boolean
+        suspend fun skip(subscription: String, ref: AggregateRef, parkingId: String): Boolean
     }
 
     /**
@@ -360,20 +387,20 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
                     override suspend fun retry(
                         subscription: String,
                         ref: AggregateRef,
-                        failedAt: Long?,
-                    ): RetryOutcome = if (timers.retry(ref, failedAt) != null) {
+                        parkingId: String?,
+                    ): RetryOutcome = if (timers.retry(ref, parkingId) != null) {
                         RetryOutcome.RESOLVED
                     } else {
                         val held = timers.ledger.parked(timers.parkedSubscription, ref)
-                        if (held != null && failedAt != null && held.failedAt != failedAt) {
+                        if (held != null && parkingId != null && held.parkingId != parkingId) {
                             RetryOutcome.STALE
                         } else {
                             RetryOutcome.NOT_PARKED
                         }
                     }
 
-                    override suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long): Boolean =
-                        timers.skip(ref, failedAt) != null
+                    override suspend fun skip(subscription: String, ref: AggregateRef, parkingId: String): Boolean =
+                        timers.skip(ref, parkingId) != null
                 }
                 return Scope(
                     group,
@@ -395,7 +422,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
             fun of(
                 group: LogGroupNode,
                 skips: MaintenanceSkips,
-                retry: suspend (AggregateRef, Long?) -> RetryOutcome,
+                retry: suspend (AggregateRef, String?) -> RetryOutcome,
             ): Scope {
                 val ids = setOf(skips.subscription)
                 val runtime = group.subscriptions
@@ -408,11 +435,11 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
                     override suspend fun retry(
                         subscription: String,
                         ref: AggregateRef,
-                        failedAt: Long?,
-                    ): RetryOutcome = retry(ref, failedAt)
+                        parkingId: String?,
+                    ): RetryOutcome = retry(ref, parkingId)
 
-                    override suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long): Boolean =
-                        skips.skip(ref, failedAt)
+                    override suspend fun skip(subscription: String, ref: AggregateRef, parkingId: String): Boolean =
+                        skips.skip(ref, parkingId)
                 }
                 return Scope(
                     runtime.group,
@@ -441,11 +468,11 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
                     override suspend fun retry(
                         subscription: String,
                         ref: AggregateRef,
-                        failedAt: Long?,
+                        parkingId: String?,
                     ): RetryOutcome = RetryOutcome.PARKED
 
-                    override suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long): Boolean =
-                        accepted.skip(ref, failedAt)
+                    override suspend fun skip(subscription: String, ref: AggregateRef, parkingId: String): Boolean =
+                        accepted.skip(ref, parkingId)
                 }
                 return Scope(
                     runtime.group,
@@ -463,11 +490,11 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
 
                 override suspend fun runs(entry: ParkedAggregate): Boolean = runtime.runsPartitionOf(entry)
 
-                override suspend fun retry(subscription: String, ref: AggregateRef, failedAt: Long?): RetryOutcome =
-                    runtime.retry(subscription, ref, failedAt)
+                override suspend fun retry(subscription: String, ref: AggregateRef, parkingId: String?): RetryOutcome =
+                    runtime.retry(subscription, ref, parkingId)
 
-                override suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long): Boolean =
-                    runtime.skip(subscription, ref, failedAt)
+                override suspend fun skip(subscription: String, ref: AggregateRef, parkingId: String): Boolean =
+                    runtime.skip(subscription, ref, parkingId)
             }
 
             /**
@@ -493,6 +520,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
     companion object {
         const val DEFAULT_LIMIT: Int = 100
         const val MAX_LIMIT: Int = 1_000
+        private const val MAX_UNNAMED_RETRIES: Int = 8
 
         /**
          * The entries of [runtimes]' subscriptions, and the parked timers of [timers], each runner with the runtime of
@@ -530,64 +558,5 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
             }
             return one.hasNext().compareTo(other.hasNext())
         }
-    }
-}
-
-/** A subscription whose entries park, by the checkpoint [group] it runs in and its [name]. */
-@InternalWowApi
-data class ParkedSubscription(val group: CheckpointGroup, val name: String) : Comparable<ParkedSubscription> {
-    override fun compareTo(other: ParkedSubscription): Int =
-        GROUP_ORDER.compare(group, other.group).takeIf { it != 0 } ?: name.compareTo(other.name)
-}
-
-/** The order of checkpoint groups an operator reads them in: by service, then name, then incarnation. */
-internal val GROUP_ORDER: Comparator<CheckpointGroup> =
-    compareBy<CheckpointGroup>({ it.group.service }, { it.group.name }, { it.incarnation })
-
-/** Where a listing of parked entries stands: an entry of [subscription] parking [ref]. */
-@InternalWowApi
-data class ParkedKey(val subscription: SubscriptionId, val ref: AggregateRef)
-
-/** One page of [ParkedOps.list]: its [entries], and the key the [next] page starts after (null at the end). */
-@InternalWowApi
-data class ParkedPage(val entries: List<ParkedView>, val next: ParkedKey?)
-
-/**
- * A parked [entry] as an operator sees it, with the [spec] it is retried by and the checkpoint [group] it runs in: its
- * service, its name and the incarnation of the topic it reads.
- */
-@InternalWowApi
-data class ParkedView(val entry: ParkedAggregate, val spec: ParkedRetrySpec, val group: CheckpointGroup) {
-    /** The subscription that parked the entry. */
-    val id: SubscriptionId get() = entry.subscription
-
-    /** The context the entry's subscription belongs to, whose command topic takes the entry's ledger commands. */
-    val context: String get() = entry.subscription.context
-
-    /** When the next automatic retry is due (epoch milliseconds), null when there is none. */
-    val nextRetryAt: Long? get() = entry.nextRetryAt(spec)
-
-    val status: Status
-        get() = when {
-            entry.skipOnly || entry.recoverable == Recoverable.UNRECOVERABLE -> Status.UNRECOVERABLE
-            entry.exhausted(spec) -> Status.EXHAUSTED
-            else -> Status.SCHEDULED
-        }
-
-    /** Whether an entry is retried automatically. */
-    @InternalWowApi
-    enum class Status {
-        /** Retried automatically, at [nextRetryAt]. */
-        SCHEDULED,
-
-        /** Its spec's retries are spent (9.x: not retryable): it waits for an operator. */
-        EXHAUSTED,
-
-        /**
-         * Not retried automatically: an operator marked it so, or it is `skipOnly` (its source no longer holds what it
-         * is parked from, or it records failed detached `accepted` commands under `wow.commands.accepted`), so it can
-         * only be skipped.
-         */
-        UNRECOVERABLE,
     }
 }

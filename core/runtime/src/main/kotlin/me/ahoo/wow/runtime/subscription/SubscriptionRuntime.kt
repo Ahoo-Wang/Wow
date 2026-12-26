@@ -432,18 +432,18 @@ class SubscriptionRuntime internal constructor(
     /**
      * Handles [subscription]'s parked aggregate [ref] again from its parked version, then resolves its ledger
      * entry; the aggregate's new entries are handled after it, in version order (see [SubscriptionWorker.retry]).
-     * When [failedAt] is given, only the parking at that time is retried ([RetryOutcome.STALE] when the entry stands
-     * at another time, #8996).
+     * When [parkingId] is given, only that parking is retried ([RetryOutcome.STALE] when the entry stands under
+     * another `parkingId`, #8996).
      *
      * @return what it came to; [RetryOutcome.NOT_HERE] when the runtime does not run the aggregate's partition here
      * (now), or has not read it up to the parked version: its owner retries it on a request, once it has.
      */
-    suspend fun retry(subscription: String, ref: AggregateRef, failedAt: Long? = null): RetryOutcome {
+    suspend fun retry(subscription: String, ref: AggregateRef, parkingId: String? = null): RetryOutcome {
         // An operator's retry: on a state topic, it accepts a version the topic did not deliver and goes on past it.
         return when (val place = placeOf(subscription, ref)) {
             null -> RetryOutcome.NOT_HERE
             Place.NotParked -> RetryOutcome.NOT_PARKED
-            is Place.Run -> place.worker.retry(ref, acceptGaps = true, failedAt = failedAt)
+            is Place.Run -> place.worker.retry(ref, acceptGaps = true, parkingId = parkingId)
         }
     }
 
@@ -454,10 +454,10 @@ class SubscriptionRuntime internal constructor(
      * @return true when the aggregate was parked; false when it was not, a retry of it is running, or the runtime
      * does not run its partition here (now): its owner skips it on a request, never resolved behind the owner's back.
      */
-    suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long? = null): Boolean {
+    suspend fun skip(subscription: String, ref: AggregateRef, parkingId: String? = null): Boolean {
         requireNotNull(subscriptions[subscription]) { "No subscription $subscription in group ${group.display}." }
         val place = placeOf(subscription, ref) as? Place.Run ?: return false
-        return place.worker.skip(ref, failedAt)
+        return place.worker.skip(ref, parkingId)
     }
 
     /** The subscriptions registered, by their contexts and names, read from any thread. */

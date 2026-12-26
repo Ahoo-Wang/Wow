@@ -48,10 +48,11 @@ class LedgerRecordsTest {
         retrySpec = LedgerRetrySpec(3, "PT1M", "PT2M"),
         status = "scheduled",
         recordedAt = 2,
+        parkingId = "park-1",
     )
 
     private fun resolution(outcome: String = LedgerResolution.RETRIED) =
-        LedgerResolution.of("sales-service", "sales", "OrderSaga.onPlaced", aggregate, 1, outcome, 3)
+        LedgerResolution.of("sales-service", "sales", "OrderSaga.onPlaced", aggregate, 1, outcome, 3, "park-1")
 
     @Test
     fun `an entry is a value, copied by Wow's own copy`() {
@@ -82,7 +83,7 @@ class LedgerRecordsTest {
         valueSemantics(resolution(), resolution(), resolution(LedgerResolution.SKIPPED))
         resolution().toString().assert().isEqualTo(
             "LedgerResolution(service=sales-service, context=sales, subscription=OrderSaga.onPlaced, " +
-                "aggregate=$aggregate, failedAt=1, outcome=retried, resolvedAt=3)",
+                "aggregate=$aggregate, failedAt=1, outcome=retried, resolvedAt=3, parkingId=park-1)",
         )
         LedgerResolution.of("s", "c", "p", aggregate, null, LedgerResolution.NOT_PARKED, 2).failedAt.assert().isNull()
         LedgerResolution("s", "c", "p", aggregate, outcome = "skipped", resolvedAt = 2)
@@ -127,14 +128,16 @@ class LedgerRecordsTest {
         assertThrownBy<IllegalArgumentException> { DueCursor.of(-1, null, ref) }
     }
 
-    private fun parked(fromVersion: Int, failedAt: Long = 100L) = ParkedAggregate(
-        subscription = SubscriptionId.of("sales", "OrderSaga.shared"),
-        ref = ref,
-        partition = 0,
-        fromVersion = fromVersion,
-        reason = "fail-$fromVersion",
-        failedAt = failedAt,
-    )
+    private fun parked(fromVersion: Int, failedAt: Long = 100L, parkingId: String = "park-$fromVersion") =
+        ParkedAggregate(
+            subscription = SubscriptionId.of("sales", "OrderSaga.shared"),
+            ref = ref,
+            parkingId = parkingId,
+            partition = 0,
+            fromVersion = fromVersion,
+            reason = "fail-$fromVersion",
+            failedAt = failedAt,
+        )
 
     @Test
     fun `asAdopted clears automatic schedules and keeps claim TTLs for known and unknown requests (#8961)`() {

@@ -84,6 +84,7 @@ class PostgresFailureLedgerTablesTest {
             every { getString("aggregate") } returns "order"
             every { getString("tenant_id") } returns "t"
             every { getString("aggregate_id") } returns "o-1"
+            every { getString("parking_id") } returns "park-1"
             every { getInt("partition") } returns 0
             every { getInt("from_version") } returns 2
             every { getString("reason") } returns "boom"
@@ -121,12 +122,13 @@ class PostgresFailureLedgerTablesTest {
     }
 
     @Test
-    fun `replace diffs columns under four-field guard and hold updates revision alone`(): Unit = runBlocking {
+    fun `replace diffs columns under two-field guard and hold updates revision alone`(): Unit = runBlocking {
         val subscription = SubscriptionId("shop", "projection")
         val ref = AggregateType("shop", "order").ref("t", "o-1")
         val base = ParkedAggregate(
             subscription = subscription,
             ref = ref,
+            parkingId = "park-1",
             partition = 2,
             fromVersion = 3,
             reason = "boom",
@@ -155,17 +157,17 @@ class PostgresFailureLedgerTablesTest {
         captureSql { it.replace(base, base.copyWith(nextAttemptAt = 999L, revision = 5L)) }.let { (sql, stmt) ->
             sql.assert()
                 .contains("SET next_attempt_at = ?, revision = ?")
-                .contains("AND partition = ? AND failed_at = ? AND from_version = ? AND revision = ?")
+                .contains("AND parking_id = ? AND revision = ?")
                 .doesNotContain("retry_max_retries", "recoverable", "request", "reason")
             verify { stmt.setLong(1, 999L) }
             verify { stmt.setLong(2, 5L) }
         }
 
-        // Delete uses the four-field guard.
+        // Delete uses the two-field guard.
         captureSql { it.replace(base, null) }.let { (sql, _) ->
             sql.assert()
                 .startsWith("DELETE FROM")
-                .contains("AND partition = ? AND failed_at = ? AND from_version = ? AND revision = ?")
+                .contains("AND parking_id = ? AND revision = ?")
         }
 
         // Hold is a single HOT-eligible revision increment with no guard beyond the key.

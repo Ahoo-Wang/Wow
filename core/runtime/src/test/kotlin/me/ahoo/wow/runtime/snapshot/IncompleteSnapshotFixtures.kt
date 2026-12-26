@@ -167,11 +167,13 @@ abstract class IncompleteSnapshotFixtures {
             leases,
             listOf(LogProgress(GROUP, log, InMemoryCheckpointStore(), ledger)),
             options,
-            skips = MaintenanceSkips(
-                TYPE.context,
-                Work.SNAPSHOT_REWRITE,
-                { SkipLedger(ledger, 2) },
-                FailureClassification.DEFAULT,
+            skips = mapOf(
+                SnapshotTargets.DEFAULT_STORE to MaintenanceSkips(
+                    TYPE.context,
+                    Work.SNAPSHOT_REWRITE,
+                    { SkipLedger(ledger, 2) },
+                    FailureClassification.DEFAULT,
+                ),
             ),
             time = time,
         )

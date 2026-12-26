@@ -274,6 +274,29 @@ class AcceptedCommandsNodeTest {
                 node.parked.skip(sub, cmd.ref, view.entry.failedAt - 1).assert().isEqualTo(ParkedOps.Outcome.STALE)
                 node.parked.skip(sub, cmd.ref, view.entry.failedAt).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
                 ledger.parked(sub, cmd.ref).assert().isNull()
+
+                // A second detached command merged in the same millisecond advances failedAt so a stale skip is refused.
+                val fixedClock = java.time.Clock.fixed(
+                    java.time.Instant.ofEpochMilli(1_700_000_000_000L),
+                    java.time.ZoneOffset.UTC,
+                )
+                val accepted = AcceptedCommands("bank", { SkipLedger(ledger, 2) }, clock = fixedClock)
+                val first = bankCommand("same-ms-1", aggregateId = "acct-same-ms")
+                val second = bankCommand("same-ms-2", aggregateId = "acct-same-ms")
+                accepted.run(bankModel, first) {
+                    failedBankSettlement(first, FrameworkCodes.COMMAND_UNDECLARED_EVENT)
+                }
+                val firstEntry = ledger.parked(sub, first.ref)!!
+                accepted.run(bankModel, second) {
+                    failedBankSettlement(second, FrameworkCodes.COMMAND_UNDECLARED_EVENT)
+                }
+                val merged = ledger.parked(sub, first.ref)!!
+                merged.parkingId.assert().isNotEqualTo(firstEntry.parkingId)
+                merged.failedAt.assert().isEqualTo(firstEntry.failedAt + 1)
+                node.parked.skip(sub, first.ref, firstEntry.failedAt).assert().isEqualTo(ParkedOps.Outcome.STALE)
+                ledger.parked(sub, first.ref)!!.reason.assert().contains("same-ms-2")
+                node.parked.skip(sub, first.ref, merged.failedAt).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+                ledger.parked(sub, first.ref).assert().isNull()
             } finally {
                 node.stop()
             }

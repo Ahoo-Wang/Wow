@@ -83,6 +83,7 @@ export interface ParkedEntry {
   fromVersion: number;
   lastRetryAt?: string | null;
   nextRetryAt?: string | null;
+  parkingId?: string;
   reason: string;
   recordedAt: string;
   recoverable?: string;
@@ -112,6 +113,7 @@ export interface ParkedRecorded {
 export interface ParkedResolved {
   failedAt?: string | null;
   outcome: string;
+  parkingId?: string | null;
   resolvedAt: string;
 }
 
@@ -127,6 +129,7 @@ export interface ParkedState {
   lastRetryAt?: string | null;
   nextRetryAt?: string | null;
   outcome?: string | null;
+  parkingId?: string | null;
   reason: string;
   recordedAt: string;
   recoverable: string;

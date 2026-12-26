@@ -35,6 +35,7 @@ internal class PostgresFailureLedgerTables(val name: String) {
             aggregate text COLLATE "C" NOT NULL,
             tenant_id text COLLATE "C" NOT NULL,
             aggregate_id text COLLATE "C" NOT NULL,
+            parking_id text COLLATE "C" NOT NULL,
             partition integer NOT NULL,
             from_version integer NOT NULL,
             reason text NOT NULL,
@@ -60,17 +61,17 @@ internal class PostgresFailureLedgerTables(val name: String) {
         "CREATE INDEX IF NOT EXISTS \"$tenantIndex\" ON $table ($SUBSCRIPTION_COLUMNS, $TENANT_ORDER)",
     )
 
-    /** Inserts a new parked entry if absent: key (7), place (7), retry state (8), revision (1). */
+    /** Inserts a new parked entry if absent: key (7), place (8), retry state (8), revision (1). */
     val insert = """
         INSERT INTO $table ($KEY, $PLACE, $RETRY_STATE, revision)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT ($KEY) DO NOTHING
     """.trimIndent()
 
-    /** Deletes a parked entry while its four guard fields still match: key (7), guard (4). */
+    /** Deletes a parked entry while its two guard fields still match: key (7), guard (2). */
     val delete = "DELETE FROM $table WHERE $MATCH AND $GUARD"
 
-    /** Updates only the changed columns of a parked entry while its four guard fields still match. */
+    /** Updates only the changed columns of a parked entry while its two guard fields still match. */
     fun update(assignments: List<String>): String =
         "UPDATE $table SET ${assignments.joinToString(", ")} WHERE $MATCH AND $GUARD"
 
@@ -200,10 +201,11 @@ internal class PostgresFailureLedgerTables(val name: String) {
         """.trimIndent()
 
         /**
-         * Where an entry is parked and why: its partition, from version, reason, time, position, `skip_only`, and the
-         * incarnation of the topic its position is of.
+         * Where an entry is parked and why: its parking id, partition, from version, reason, time, position,
+         * `skip_only`, and the incarnation of the topic its position is of.
          */
-        private const val PLACE = "partition, from_version, reason, failed_at, from_position, skip_only, from_incarnation"
+        private const val PLACE =
+            "parking_id, partition, from_version, reason, failed_at, from_position, skip_only, from_incarnation"
         private const val RETRY_STATE = "retries, last_retry_at, retry_max_retries, retry_initial_backoff_millis, " +
             "retry_claim_ttl_millis, recoverable, request, next_attempt_at"
 
@@ -219,6 +221,6 @@ internal class PostgresFailureLedgerTables(val name: String) {
         private const val OF_SUBSCRIPTION = "service = ? AND subscription_context = ? AND subscription = ?"
         private const val MATCH = "$OF_SUBSCRIPTION AND context = ? AND aggregate = ? AND tenant_id = ? AND " +
             "aggregate_id = ?"
-        private const val GUARD = "partition = ? AND failed_at = ? AND from_version = ? AND revision = ?"
+        private const val GUARD = "parking_id = ? AND revision = ?"
     }
 }

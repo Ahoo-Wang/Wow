@@ -507,7 +507,9 @@ class InferredPauseBoundTest {
             val runtime = runtime(projection)
             appender.append("p")
             // Failed a second ago: its automatic retry is due after 3 minutes, past the 2 the clock moves.
-            ParkedAggregates(ledger).park(ParkedAggregate(id, cart("p"), 0, 1, "p was broken", clock.millis() - 1_000))
+            ParkedAggregates(
+                ledger
+            ).park(ParkedAggregate.of(id, cart("p"), 0, 1, "p was broken", clock.millis() - 1_000))
             runtime.start(setOf(0))
             try {
                 // The partition is read past p's entry, which its parking holds back: a retry may start.

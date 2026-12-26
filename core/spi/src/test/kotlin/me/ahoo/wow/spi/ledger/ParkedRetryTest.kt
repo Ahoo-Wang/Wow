@@ -28,7 +28,7 @@ import kotlin.time.Duration.Companion.seconds
 class ParkedRetryTest {
     private val spec = ParkedRetrySpec(maxRetries = 3, initialBackoff = 10.seconds, claimTtl = 30.seconds)
     private val entry =
-        ParkedAggregate(
+        ParkedAggregate.of(
             SubscriptionId("shop", "sub"),
             AggregateType("shop", "cart").ref("t", "x"),
             0,
@@ -131,7 +131,7 @@ class ParkedRetryTest {
     @Test
     fun `an entry placed as another keeps its retry state, at the next revision and unscheduled`() {
         val state = entry.copyWith(retries = 2, nextAttemptAt = ParkedAggregate.NEVER, revision = 4)
-        val moved = ParkedAggregate(entry.subscription, entry.ref, 3, 6, "moved", FAILED_AT + 1, 60, retries = 9)
+        val moved = ParkedAggregate.of(entry.subscription, entry.ref, 3, 6, "moved", FAILED_AT + 1, 60, retries = 9)
         state.placedAs(moved).assert().isEqualTo(
             moved.copyWith(retries = 2, nextAttemptAt = null, revision = 5),
         )
@@ -156,6 +156,7 @@ class ParkedRetryTest {
             entry.failedAt,
             request = request,
             unknownRequest = unknownRequest,
+            parkingId = entry.parkingId,
         )
         of(request = null).assert().isEqualTo(withUnknown)
         assertThrownBy<IllegalArgumentException> { of(LedgerRequest.RETRY) }
@@ -175,10 +176,10 @@ class ParkedRetryTest {
             it.unknownRequest.assert().isNull()
         }
 
-        // Same parking failure time keeps the unknown request; a new failure time clears it.
+        // Same parkingId keeps the unknown request; a new parkingId clears it even at equal failedAt.
         withUnknown.placedAs(entry.copyWith(partition = 1, failedAt = FAILED_AT))
             .unknownRequest.assert().isEqualTo("later-request")
-        withUnknown.placedAs(entry.copyWith(partition = 1, failedAt = FAILED_AT + 1))
+        withUnknown.placedAs(entry.copyWith(parkingId = "park-new", partition = 1, failedAt = FAILED_AT))
             .unknownRequest.assert().isNull()
     }
 

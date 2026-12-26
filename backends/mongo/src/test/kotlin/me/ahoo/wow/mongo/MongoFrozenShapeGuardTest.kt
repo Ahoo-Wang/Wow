@@ -659,6 +659,7 @@ class MongoFrozenShapeGuardTest {
                 ParkedAggregate(
                     subscription = SubscriptionId("shop", "order.projector"),
                     ref = ORDER_TYPE.ref("t1", "ord-1"),
+                    parkingId = "019a0000-0000-7000-8000-000000000001",
                     partition = 2,
                     fromVersion = 5,
                     reason = "downstream timeout",

@@ -574,7 +574,7 @@ class SourcedNodeTest {
         assertThrows<IllegalStateException> {
             runBlocking {
                 val partition = topics.partitionOf(TOPIC, order("o-1").toString())
-                val unpositioned = ParkedAggregate(
+                val unpositioned = ParkedAggregate.of(
                     SubscriptionId(BANK, "Board.onOrder"),
                     order("o-1"),
                     partition,

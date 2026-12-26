@@ -179,7 +179,10 @@ class MongoFailureLedgerDuePlanTest {
             seedCollection(database, ledger, collection)
             val otherService = MongoFailureLedger(MongoLogFixture.client, DATABASE, service = "other")
             runBlocking {
-                otherService.replace(null, ParkedAggregate(subscriptions.first(), TYPE.ref("t", "o"), 0, 1, "boom", 1))
+                otherService.replace(
+                    null,
+                    ParkedAggregate.of(subscriptions.first(), TYPE.ref("t", "o"), 0, 1, "boom", 1)
+                )
             }
 
             // Populated collection: DISTINCT_SCAN jumps over all 10,000 entries of SUBSCRIPTION with 0 docsExamined!
@@ -211,7 +214,7 @@ class MongoFailureLedgerDuePlanTest {
             Indexes.ascending("service", "subscription_context", "subscription", "partition", "next_attempt_at"),
             IndexOptions().name("custom_due"),
         )
-        val first = ParkedAggregate(SUBSCRIPTION, TYPE.ref("tenant", "template"), 0, 1, "failed", 1)
+        val first = ParkedAggregate.of(SUBSCRIPTION, TYPE.ref("tenant", "template"), 0, 1, "failed", 1)
         runBlocking { ledger.replace(null, first) }
         val template = checkNotNull(collection.find().first()).apply { remove("_id") }
         collection.deleteMany(Document())

@@ -147,7 +147,7 @@ class AcceptedCommandsTest {
     )
 
     @Test
-    fun `two lost commands of one aggregate merge by repark with strictly later failedAt and skip fencing`(): Unit =
+    fun `two lost commands of one aggregate merge by repark with a new parkingId and skip fencing`(): Unit =
         runBlocking {
             val ledger = InMemoryFailureLedger()
             val accepted = AcceptedCommands("vault", { SkipLedger(ledger, 4) }, options = fastOptions())
@@ -173,7 +173,7 @@ class AcceptedCommandsTest {
                 failedSettlement(second, FrameworkCodes.COMMAND_UNKNOWN, IllegalStateException("peer-secret"))
             }
             val parked2 = ledger.parked(sub, first.ref)!!
-            parked2.failedAt.assert().isGreaterThan(parked1.failedAt)
+            parked2.parkingId.assert().isNotEqualTo(parked1.parkingId)
             parked2.skipOnly.assert().isTrue()
             parked2.reason.assert()
                 .contains("cmd-1")
@@ -182,9 +182,9 @@ class AcceptedCommandsTest {
                 .doesNotContain("SECRET-TWO")
                 .doesNotContain("peer-secret")
 
-            accepted.skip(first.ref, parked1.failedAt).assert().isFalse()
+            accepted.skip(first.ref, parked1.parkingId).assert().isFalse()
             ledger.parked(sub, first.ref).assert().isNotNull()
-            accepted.skip(first.ref, parked2.failedAt).assert().isTrue()
+            accepted.skip(first.ref, parked2.parkingId).assert().isTrue()
             ledger.parked(sub, first.ref).assert().isNull()
         }
 
@@ -301,7 +301,7 @@ class AcceptedCommandsTest {
             val sub = SubscriptionId("vault", AcceptedCommands.SUBSCRIPTION)
             val targetRef = ref("v-lost-ans")
             ParkedAggregates(backing).park(
-                ParkedAggregate(
+                ParkedAggregate.of(
                     subscription = sub,
                     ref = targetRef,
                     partition = 0,
@@ -339,7 +339,7 @@ class AcceptedCommandsTest {
 
             val noLedger = AcceptedCommands("vault", { null }, options = fastOptions())
             noLedger.run(model, cmd) { failedSettlement(cmd, FrameworkCodes.COMMAND_UNDECLARED_EVENT) }
-            noLedger.skip(targetRef, 100L).assert().isFalse()
+            noLedger.skip(targetRef, "park-1").assert().isFalse()
 
             val alwaysDown = object : FailureLedger by InMemoryFailureLedger() {
                 override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
@@ -438,7 +438,7 @@ class AcceptedCommandsTest {
 
         val casBacking = InMemoryFailureLedger()
         val casRef = ref("v-cas-fail")
-        ParkedAggregates(casBacking).park(ParkedAggregate(sub, casRef, 0, 1, "existing", 10L, skipOnly = true))
+        ParkedAggregates(casBacking).park(ParkedAggregate.of(sub, casRef, 0, 1, "existing", 10L, skipOnly = true))
         val failingCas = object : FailureLedger by casBacking {
             override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean = false
         }
@@ -481,16 +481,15 @@ class AcceptedCommandsTest {
     }
 
     @Test
-    fun `competing reparks under fixed clock preserve CAS fence, advance failedAt, and never undercount`(): Unit =
+    fun `competing reparks under fixed clock preserve CAS fence, mint fresh parkingIds, and never undercount`(): Unit =
         runBlocking {
             val backing = InMemoryFailureLedger()
             val sub = SubscriptionId("vault", AcceptedCommands.SUBSCRIPTION)
             val targetRef = ref("v-compete")
             val initialFailedAt = 1_000L
             val baseReason = "x".repeat(AcceptedCommands.MAX_REASON - 12) + "; and 1 more"
-            ParkedAggregates(backing).park(
-                ParkedAggregate(sub, targetRef, 0, 1, baseReason, initialFailedAt, skipOnly = true),
-            )
+            val initial = ParkedAggregate.of(sub, targetRef, 0, 1, baseReason, initialFailedAt, skipOnly = true)
+            ParkedAggregates(backing).park(initial)
 
             val arrived = AtomicInteger()
             val bothReady = CompletableDeferred<Unit>()
@@ -498,8 +497,8 @@ class AcceptedCommandsTest {
             val barrierLedger = object : FailureLedger by backing {
                 override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
                     if (before != null && after != null) {
-                        // CAS fence must always pass the standing entry and advance failedAt and revision.
-                        after.failedAt.assert().isGreaterThan(before.failedAt)
+                        // CAS fence must always pass the standing entry and mint a fresh parkingId + advance revision.
+                        after.parkingId.assert().isNotEqualTo(before.parkingId)
                         after.revision.assert().isEqualTo(before.revision + 1)
                         if (reparkCalls.incrementAndGet() <= 2) {
                             if (arrived.incrementAndGet() == 2) bothReady.complete(Unit)
@@ -528,7 +527,8 @@ class AcceptedCommandsTest {
             ).awaitAll()
             val stored = backing.parked(sub, targetRef)!!
             stored.reason.assert().endsWith("; and 3 more")
-            stored.failedAt.assert().isEqualTo(initialFailedAt + 2L)
+            stored.failedAt.assert().isEqualTo(initialFailedAt + 2)
+            stored.parkingId.assert().isNotEqualTo(initial.parkingId)
             reparkCalls.get().assert().isGreaterThanOrEqualTo(3)
         }
 

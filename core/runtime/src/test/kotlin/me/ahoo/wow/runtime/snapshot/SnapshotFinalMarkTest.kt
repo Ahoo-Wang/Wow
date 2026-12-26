@@ -151,7 +151,7 @@ class SnapshotFinalMarkTest {
             Work.SNAPSHOT_REWRITE,
             { SkipLedger(ledger, 2) },
             FailureClassification.DEFAULT,
-        ).takeIf { skips },
+        ).takeIf { skips }?.let { mapOf(SnapshotTargets.DEFAULT_STORE to it) }.orEmpty(),
     )
 
     private suspend fun stored(store: SnapshotStore, id: String, amount: Int, revision: Int, epoch: Int = 0): AggregateRef {
@@ -248,7 +248,7 @@ class SnapshotFinalMarkTest {
 
     private suspend fun parkedElsewhere(ref: AggregateRef) {
         val subscription = SubscriptionId(CONTEXT, MaintenanceSkips.SNAPSHOT_REWRITE)
-        ParkedAggregates(ledger).park(ParkedAggregate(subscription, ref, 0, 1, "skipped", 1))
+        ParkedAggregates(ledger).park(ParkedAggregate.of(subscription, ref, 0, 1, "skipped", 1))
     }
 
     @Test

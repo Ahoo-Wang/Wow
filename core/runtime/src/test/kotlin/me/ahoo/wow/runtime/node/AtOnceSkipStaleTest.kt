@@ -41,6 +41,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
@@ -250,7 +251,7 @@ class AtOnceSkipStaleTest {
         runBlocking {
             val runtime = started()
             // Another writer parks x at F1 from version 1, which this worker does not hold: x1 then runs in the lane.
-            val f1 = ParkedAggregate(ID, cart("x"), Partitioner.partitionOf(cart("x"), 2), 1, "elsewhere", now.get())
+            val f1 = ParkedAggregate.of(ID, cart("x"), Partitioner.partitionOf(cart("x"), 2), 1, "elsewhere", now.get())
             ParkedAggregates(inner).park(f1)
             val failing = CompletableDeferred<Unit>()
             val fail = CompletableDeferred<Unit>()
@@ -294,8 +295,8 @@ class AtOnceSkipStaleTest {
             val partition = entry()!!.partition
 
             beforeResolve = {
-                ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
-                ParkedAggregates(inner).park(ParkedAggregate(ID, cart("x"), partition, 2, "newer", f1 + 1_000))
+                ParkedAggregates(inner).resolve(inner.parked(ID, cart("x"))!!.token)
+                ParkedAggregates(inner).park(ParkedAggregate.of(ID, cart("x"), partition, 2, "newer", f1 + 1_000))
             }
 
             ParkedOps.of(listOf(runtime)).skip(ID, cart("x"), f1).assert().isEqualTo(ParkedOps.Outcome.STALE)
@@ -344,18 +345,19 @@ class AtOnceSkipStaleTest {
             val runtime = started()
             appender.append("x")
             eventually { entry() != null }
-            val f1 = entry()!!.failedAt
-            val partition = entry()!!.partition
+            val f1Entry = entry()!!
+            val f1 = f1Entry.failedAt
+            val partition = f1Entry.partition
 
             // Hold right after ParkedRetryRun.currentEntry reads F1 (read #0 = placeOf, #1 = worker.retry, #2 = currentEntry).
             failOn.set(0)
             holdAt.set(2)
-            val retrying = async { runtime.retry(NAME, cart("x"), f1) }
+            val retrying = async { runtime.retry(NAME, cart("x"), f1Entry.parkingId) }
             withTimeout(10.seconds) { readHeld.await() }
 
             // While the retry is running against F1, F1 is replaced by F2 in the ledger.
-            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
-            ParkedAggregates(inner).park(ParkedAggregate(ID, cart("x"), partition, 1, "newer", f1 + 500))
+            ParkedAggregates(inner).resolve(f1Entry.token)
+            ParkedAggregates(inner).park(ParkedAggregate.of(ID, cart("x"), partition, 1, "newer", f1 + 500))
 
             proceed.complete(Unit)
             // writes.resolve(F1) refuses to delete F2, leaving F2 standing and answering PARKED.
@@ -370,7 +372,7 @@ class AtOnceSkipStaleTest {
             val partition = Partitioner.partitionOf(cart("x"), 2)
 
             // Park F1 externally in the ledger only (worker does not know it's parked yet), then hold x1 in the lane.
-            val f1Entry = ParkedAggregate(ID, cart("x"), partition, 1, "external", now.get())
+            val f1Entry = ParkedAggregate.of(ID, cart("x"), partition, 1, "external", now.get())
             ParkedAggregates(inner).park(f1Entry)
             val inLane = CompletableDeferred<Unit>()
             val releaseLane = CompletableDeferred<Unit>()
@@ -390,7 +392,7 @@ class AtOnceSkipStaleTest {
             val retrying = async(start = CoroutineStart.UNDISPATCHED) { ops.retry(ID, cart("x"), f1Entry.failedAt) }
             xReads.get().assert().isEqualTo(readsBeforeQueue + 4)
             hidden = true
-            runtime.retry(NAME, cart("x"), failedAt = -1L).assert().isEqualTo(RetryOutcome.STALE)
+            runtime.retry(NAME, cart("x"), parkingId = "stale-id").assert().isEqualTo(RetryOutcome.STALE)
             hidden = false
 
             // An unnamed retry arriving now joins the queued retry at result.await(); it must never receive STALE.
@@ -399,8 +401,8 @@ class AtOnceSkipStaleTest {
 
             // Replace F1 with F2 in the ledger before the lane moves to the queued retry.
             val f2FailedAt = f1Entry.failedAt + 1_000
-            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
-            ParkedAggregates(inner).park(ParkedAggregate(ID, cart("x"), partition, 1, "newer", f2FailedAt))
+            ParkedAggregates(inner).resolve(f1Entry.token)
+            ParkedAggregates(inner).park(ParkedAggregate.of(ID, cart("x"), partition, 1, "newer", f2FailedAt))
 
             // A valid fenced retry naming the standing F2 while R1(F1) is still active answers PARKED, not STALE.
             ops.retry(ID, cart("x"), f2FailedAt).assert().isEqualTo(ParkedOps.Outcome.PARKED)
@@ -424,7 +426,7 @@ class AtOnceSkipStaleTest {
         val runtime = started()
         val partition = Partitioner.partitionOf(cart("x"), 2)
 
-        val f1Entry = ParkedAggregate(ID, cart("x"), partition, 1, "external", now.get())
+        val f1Entry = ParkedAggregate.of(ID, cart("x"), partition, 1, "external", now.get())
         ParkedAggregates(inner).park(f1Entry)
         val inLane = CompletableDeferred<Unit>()
         val releaseLane = CompletableDeferred<Unit>()
@@ -441,10 +443,10 @@ class AtOnceSkipStaleTest {
         val retryingGone = async(start = CoroutineStart.UNDISPATCHED) { ops.retry(ID, cart("x"), f1Entry.failedAt) }
         xReads.get().assert().isEqualTo(readsBeforeQueue + 4)
         hidden = true
-        runtime.retry(NAME, cart("x"), failedAt = -1L).assert().isEqualTo(RetryOutcome.STALE)
+        runtime.retry(NAME, cart("x"), parkingId = "stale-id").assert().isEqualTo(RetryOutcome.STALE)
         hidden = false
 
-        ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+        ParkedAggregates(inner).resolve(f1Entry.token)
         val readsBeforeRun = xReads.get()
         // Release x1 without failing so it does not re-park in the ledger before our queued retry runs.
         failOn.set(0)

@@ -469,6 +469,97 @@ class ParkedSpec {
         }
     }
 
+    @Test
+    fun `parkingId reopens resolved entries on newer failure or later recordedAt while ignoring stale records`() {
+        val first = entry("parkingId" to "park-1", "failedAt" to 100, "recordedAt" to 110)
+        val sameMsNew = entry("parkingId" to "park-2", "failedAt" to 100, "recordedAt" to 401)
+        parkedSpec {
+            given(ParkedRecorded(first))
+            whenCommand(RecordResolved(resolution(failedAt = 100, parkingId = "park-1", resolvedAt = 400))) {
+                expectEvents(ParkedResolved(ParkedResolution.RETRIED, 100, 400, "park-1"))
+                expectState {
+                    resolved.assert().isTrue()
+                    parkingId.assert().isEqualTo("park-1")
+                }
+            }
+            // Late record of the resolved parking is ignored even with a later recordedAt.
+            whenCommand(RecordParked(entry("parkingId" to "park-1", "failedAt" to 100, "recordedAt" to 600))) {
+                expectUnchanged()
+            }
+            // Late record of an earlier parking recorded at or before resolvedAt is ignored.
+            whenCommand(RecordParked(entry("parkingId" to "park-0", "failedAt" to 95, "recordedAt" to 400))) {
+                expectUnchanged()
+            }
+            // Equal-failedAt record with recordedAt <= resolvedAt does not reopen.
+            whenCommand(RecordParked(entry("parkingId" to "park-tie", "failedAt" to 100, "recordedAt" to 400))) {
+                expectUnchanged()
+            }
+            // New parking at equal failedAt reopens when recorded strictly after resolvedAt.
+            whenCommand(RecordParked(sameMsNew)) {
+                expectEvents(ParkedRecorded(sameMsNew))
+                expectState {
+                    resolved.assert().isFalse()
+                    parkingId.assert().isEqualTo("park-2")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `fresh lower-clock or later-failedAt parkingId reopens a resolved entry`() {
+        val first = entry("parkingId" to "park-2", "failedAt" to 100, "recordedAt" to 401)
+        val earlierClockNew = entry("parkingId" to "park-3", "failedAt" to 90, "recordedAt" to 501)
+        val reopenedAfter = entry("parkingId" to "park-4", "failedAt" to 91, "recordedAt" to 600)
+        parkedSpec {
+            given(ParkedRecorded(first), ParkedResolved(ParkedResolution.RETRIED, 100, 500, "park-2"))
+            // Fresh parking from a slower clock reopens once recorded strictly after resolvedAt (ops-console.md).
+            whenCommand(RecordParked(earlierClockNew)) {
+                expectEvents(ParkedRecorded(earlierClockNew))
+                expectState {
+                    resolved.assert().isFalse()
+                    parkingId.assert().isEqualTo("park-3")
+                    failedAt.assert().isEqualTo(90L)
+                }
+            }
+            whenCommand(RecordResolved(resolution(failedAt = 90, parkingId = "park-3", resolvedAt = 600))) {
+                expectEvents(ParkedResolved(ParkedResolution.RETRIED, 90, 600, "park-3"))
+            }
+            // New parking with strictly later failedAt reopens even when recordedAt == resolvedAt.
+            whenCommand(RecordParked(reopenedAfter)) {
+                expectEvents(ParkedRecorded(reopenedAfter))
+                expectState {
+                    resolved.assert().isFalse()
+                    parkingId.assert().isEqualTo("park-4")
+                    failedAt.assert().isEqualTo(91L)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `stale resolutions with a different parkingId do not resolve a standing newer parking`() {
+        val standing = entry("parkingId" to "park-2", "failedAt" to 200, "recordedAt" to 400)
+        parkedSpec {
+            given(ParkedRecorded(standing))
+            // Equal failedAt and resolvedAt <= recordedAt does not resolve standing park-2.
+            whenCommand(RecordResolved(resolution(failedAt = 200, parkingId = "park-1", resolvedAt = 400))) {
+                expectUnchanged()
+            }
+            // Earlier failedAt does not resolve standing park-2 even when resolvedAt > recordedAt.
+            whenCommand(RecordResolved(resolution(failedAt = 100, parkingId = "park-1", resolvedAt = 490))) {
+                expectUnchanged()
+            }
+            // Missing failedAt with a different parkingId is also rejected as stale.
+            whenCommand(RecordResolved(resolution(failedAt = null, parkingId = "park-1", resolvedAt = 490))) {
+                expectUnchanged()
+            }
+            // Resolution naming park-2 resolves it.
+            whenCommand(RecordResolved(resolution(failedAt = 200, parkingId = "park-2", resolvedAt = 500))) {
+                expectEvents(ParkedResolved(ParkedResolution.RETRIED, 200, 500, "park-2"))
+            }
+        }
+    }
+
     companion object {
         const val SUBSCRIPTION = "PaymentGatewaySaga.onPaymentRequested"
         val AGGREGATE = EntryAggregate("eshop-payment", "payment", "(0)", "alice-1")
@@ -499,7 +590,12 @@ class ParkedSpec {
             WowJson.mapper.convertValue(ENTRY_FIELDS + changes, ParkedEntry::class.java)
 
         val ENTRY = entry()
-        fun resolution(failedAt: Long? = 100, outcome: String = ParkedResolution.RETRIED): ParkedResolution =
+        fun resolution(
+            failedAt: Long? = 100,
+            outcome: String = ParkedResolution.RETRIED,
+            parkingId: String? = null,
+            resolvedAt: Long = 400,
+        ): ParkedResolution =
             ParkedResolution(
                 service = "eshop-payment-service",
                 context = "eshop-payment",
@@ -507,7 +603,8 @@ class ParkedSpec {
                 aggregate = AGGREGATE,
                 failedAt = failedAt,
                 outcome = outcome,
-                resolvedAt = 400,
+                resolvedAt = resolvedAt,
+                parkingId = parkingId,
             )
 
         val RESOLUTION = resolution()

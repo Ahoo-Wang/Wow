@@ -262,11 +262,11 @@ internal class ParkStates(
     fun running(
         ref: AggregateRef,
         hasLedgerEntry: Boolean = false,
-        failedAt: Long? = null,
+        parkingId: String? = null,
     ): Deferred<RetryOutcome>? = when (val state = states[ref]) {
         is State.Retrying -> when {
             !state.joinable && hasLedgerEntry -> null
-            failedAt != null && state.failedAt != null && state.failedAt != failedAt ->
+            parkingId != null && state.parkingId != null && state.parkingId != parkingId ->
                 if (hasLedgerEntry) PARKED else STALE
             else -> state.result
         }
@@ -294,7 +294,7 @@ internal class ParkStates(
         ref: AggregateRef,
         result: CompletableDeferred<RetryOutcome>,
         fromOrdinal: Long? = null,
-        failedAt: Long? = null,
+        parkingId: String? = null,
     ) {
         val before = states[ref]
         val current = before?.fromOrdinal
@@ -302,7 +302,7 @@ internal class ParkStates(
             current != null && fromOrdinal != null -> minOf(current, fromOrdinal)
             else -> current ?: fromOrdinal
         }
-        states[ref] = State.Retrying(result, heldFrom, before as? State.Parked, failedAt)
+        states[ref] = State.Retrying(result, heldFrom, before as? State.Parked, parkingId)
     }
 
     /**
@@ -350,7 +350,7 @@ internal class ParkStates(
     ) {
         val state = states[ref] as? State.Retrying ?: return
         if (state.result !== result) return
-        val parked = state.parked?.takeIf { unchanged && it.entry.failedAt == entry.failedAt }
+        val parked = state.parked?.takeIf { unchanged && it.entry.parkingId == entry.parkingId }
         states[ref] = State.Parked(ordinal, entry, parked?.putBack == true, parked?.skip)
     }
 
@@ -457,7 +457,7 @@ internal class ParkStates(
             val result: CompletableDeferred<RetryOutcome>,
             var heldInLaneFrom: Long?,
             override var parked: Parked?,
-            val failedAt: Long? = null,
+            val parkingId: String? = null,
             var joinable: Boolean = true,
             var handledFrom: Long? = null,
             var handledThrough: Long? = null,

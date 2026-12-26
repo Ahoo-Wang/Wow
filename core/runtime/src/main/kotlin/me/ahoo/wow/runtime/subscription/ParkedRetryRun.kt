@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.runtime.subscription.AggregateLanes.Lane
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.tokenInPartition
 
 /**
  * The retry of a parked aggregate in its lane, which [SubscriptionWorker.retry] queues there: it streams the
@@ -129,13 +130,13 @@ internal class ParkedRetryRun(
         private var owing = false
 
         /**
-         * [parked], by the failure time the ledger holds it at: another once it went from there behind this worker,
+         * [parked], by the `parkingId` the ledger holds it at: another once it went from there behind this worker,
          * which put it back ([WorkerParkCoordinator.putBack]) at its first revision. What the retry writes names it.
          */
         suspend fun named(): ParkedAggregate {
             val again = synchronized(lock) { parking.putBackOf(ref, item.result) }?.await()
-            if (again != null && again.failedAt != parked.failedAt) {
-                parked = parked.copyWith(failedAt = again.failedAt)
+            if (again != null && again.parkingId != parked.parkingId) {
+                parked = parked.copyWith(parkingId = again.parkingId, failedAt = again.failedAt)
                 revision = 0
             }
             return parked
@@ -148,7 +149,7 @@ internal class ParkedRetryRun(
          */
         suspend fun resolved(): Boolean {
             val left = writes.resolve(named(), revision) { removed = it }
-            if (left != null && left.partition == parked.partition && left.failedAt == parked.failedAt) {
+            if (left != null && left.partition == parked.partition && left.parkingId == parked.parkingId) {
                 revision = left.revision
                 return false
             }
@@ -230,7 +231,7 @@ internal class ParkedRetryRun(
 
     /**
      * Confirms the entry [pass] is about to run from before invoking the handler, null when it runs nothing. When its
-     * item names a parking ([LaneItem.Retry.failedAt]), a disappeared or replaced entry finishes the item with
+     * item names a parking ([LaneItem.Retry.parkingId]), a disappeared or replaced entry finishes the item with
      * [RetryOutcome.NOT_PARKED] or [RetryOutcome.STALE] (#8996). An unnamed run picks up any newer parking landed while
      * it waited in the lane (#8834). A disappeared entry this worker held entries back by is put back first, named or
      * not, as one found gone a read earlier is (#10760), unless a skip of it that went unanswered took it (#10877).
@@ -238,7 +239,7 @@ internal class ParkedRetryRun(
     private suspend fun currentEntry(pass: Pass): ParkedAggregate? {
         val ref = pass.ref
         val item = pass.item
-        var named = item.failedAt
+        var named = item.parkingId
         var current = ledger.parked(subscription.id, ref)
         if (current == null) {
             val ended = synchronized(lock) {
@@ -258,7 +259,7 @@ internal class ParkedRetryRun(
             item.replay = true
         }
         while (current == null) current = writes.putBack(item.parked) ?: ledger.parked(subscription.id, ref)
-        if (named != null && current.failedAt != named) {
+        if (named != null && current.parkingId != named) {
             restoreParked(ref, item, current.inPartitionOf(item.parked))
             item.result.complete(RetryOutcome.STALE)
             return null
@@ -299,7 +300,7 @@ internal class ParkedRetryRun(
         }
         // Its position is the lowest unhandled offset across a state topic's buffered window (#8230).
         val (reparked, changed) =
-            writes.repark(stopped.entry, stopped.failure, parked.partition, parked.failedAt, from, stopped.position)
+            writes.repark(stopped.entry, stopped.failure, parked.tokenInPartition, from, stopped.position)
         restoreParked(ref, item, reparked)
         item.result.complete(RetryOutcome.PARKED)
         if (item.replay && changed) {
@@ -311,13 +312,13 @@ internal class ParkedRetryRun(
 
     /**
      * Whether [stored], read as the run starts, is a parking made since [parked] was read: from a lower entry, or in its
-     * place at another failure time. Its rejections read before now are of what this run handles again.
+     * place with another `parkingId`. Its rejections read before now are of what this run handles again.
      */
     private fun parkedSince(stored: ParkedAggregate, parked: ParkedAggregate): Boolean {
         val ordinal = source.ordinalOf(stored)
         val read = source.ordinalOf(parked)
         return ordinal < read ||
-            ordinal == read && stored.partition == parked.partition && stored.failedAt != parked.failedAt
+            ordinal == read && stored.partition == parked.partition && stored.parkingId != parked.parkingId
     }
 
     /** This entry when it stands in [parked]'s partition (parked anew by another writer); [parked] when re-homed. */

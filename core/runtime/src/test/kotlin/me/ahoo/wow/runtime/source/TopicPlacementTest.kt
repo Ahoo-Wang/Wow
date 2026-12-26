@@ -181,7 +181,7 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
             // Parked where its key does not map: the broker's hash of its key places nothing on a state topic.
             val ref = order("r-1")
             val read = 1 - topics.partitionOf(topic, ref.toString())
-            val parked = ParkedAggregate(BOARD_ID, ref, read, 1, "failed", 0, fromPosition = 7)
+            val parked = ParkedAggregate.of(BOARD_ID, ref, read, 1, "failed", 0, fromPosition = 7)
             TopicEntries(topic, topics, LOG).partitionOf(parked).assert().isEqualTo(read)
         }
 
@@ -214,7 +214,7 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
             val ref = order("e-1")
             ParkedAggregates(
                 ledger
-            ).park(ParkedAggregate(BOARD_ID, ref, Partitioner.partitionOf(ref, LOG), 1, "failed", 0, 7))
+            ).park(ParkedAggregate.of(BOARD_ID, ref, Partitioner.partitionOf(ref, LOG), 1, "failed", 0, 7))
             // Routed where its later entries are, then retried: refused there, since nothing holds what it parked at.
             eventually { ledger.parked(BOARD_ID, ref)?.skipOnly == true }
         }

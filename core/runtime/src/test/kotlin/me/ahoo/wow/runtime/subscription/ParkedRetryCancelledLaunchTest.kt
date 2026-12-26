@@ -69,7 +69,7 @@ class ParkedRetryCancelledLaunchTest {
     }
 
     private suspend fun requestRetry() {
-        ParkedAggregates(ledger).park(ParkedAggregate(id, ref, 0, 1, "failed", 0, request = LedgerRequest.RETRY))
+        ParkedAggregates(ledger).park(ParkedAggregate.of(id, ref, 0, 1, "failed", 0, request = LedgerRequest.RETRY))
     }
 
     private suspend fun scan(scope: CoroutineScope, worker: SubscriptionWorker) {

@@ -69,9 +69,11 @@ class LedgerEntry @InternalWowApi constructor(
     val status: String,
     val nextRetryAt: Long? = null,
     val recordedAt: Long,
+    val parkingId: String = "",
 ) {
     /** This LedgerEntry with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
+    @Suppress("LongParameterList")
     fun copyWith(
         service: String = this.service,
         context: String = this.context,
@@ -90,6 +92,7 @@ class LedgerEntry @InternalWowApi constructor(
         status: String = this.status,
         nextRetryAt: Long? = this.nextRetryAt,
         recordedAt: Long = this.recordedAt,
+        parkingId: String = this.parkingId,
     ): LedgerEntry = LedgerEntry(
         service,
         context,
@@ -108,6 +111,7 @@ class LedgerEntry @InternalWowApi constructor(
         status,
         nextRetryAt,
         recordedAt,
+        parkingId,
     )
 
     @InternalWowApi
@@ -163,6 +167,7 @@ class LedgerResolution @InternalWowApi constructor(
     val failedAt: Long? = null,
     val outcome: String,
     val resolvedAt: Long,
+    val parkingId: String? = null,
 ) {
     @InternalWowApi
     companion object {
@@ -172,10 +177,11 @@ class LedgerResolution @InternalWowApi constructor(
         const val NOT_PARKED: String = "not-parked"
 
         /**
-         * [subscription] of [service] in [context] no longer parks [aggregate], as of [resolvedAt]: the parking that
-         * failed at [failedAt] (null when unknown) came to [outcome].
+         * [subscription] of [service] in [context] no longer parks [aggregate], as of [resolvedAt]: the parking
+         * [parkingId] that failed at [failedAt] (null when unknown) came to [outcome].
          */
         @JvmStatic
+        @JvmOverloads
         fun of(
             service: String,
             context: String,
@@ -184,7 +190,9 @@ class LedgerResolution @InternalWowApi constructor(
             failedAt: Long?,
             outcome: String,
             resolvedAt: Long,
-        ): LedgerResolution = LedgerResolution(service, context, subscription, aggregate, failedAt, outcome, resolvedAt)
+            parkingId: String? = null,
+        ): LedgerResolution =
+            LedgerResolution(service, context, subscription, aggregate, failedAt, outcome, resolvedAt, parkingId)
     }
 }
 

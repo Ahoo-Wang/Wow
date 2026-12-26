@@ -144,17 +144,17 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
      * up to that version ([SubscriptionWorker.hasReadTo]) it starts nothing: what comes before it is still to be
      * handled, and would come after what the retry handled, to be dropped as a copy (#10759).
      */
-    suspend fun retry(ref: AggregateRef, acceptGaps: Boolean, failedAt: Long? = null): RetryOutcome {
+    suspend fun retry(ref: AggregateRef, acceptGaps: Boolean, parkingId: String? = null): RetryOutcome {
         // A read that finds no entry acts on the parking held before it alone, never on a park landed after it: that
         // parking was resolved behind this worker, and is retried once it is put back.
         val before = synchronized(worker) { worker.parking.heldOf(ref) }
-            ?.takeIf { failedAt == null || it.entry.failedAt == failedAt }
+            ?.takeIf { parkingId == null || it.entry.parkingId == parkingId }
         var entry = worker.ledger.parked(worker.subscription.id, ref)
-        var named = failedAt
+        var named = parkingId
         if (entry == null && before != null) {
             val again = putBack(before, once = true)
             entry = worker.ledger.parked(worker.subscription.id, ref)
-            if (named != null && again != null) named = again.failedAt
+            if (named != null && again != null) named = again.parkingId
         }
         val hasRead = entry == null || worker.hasReadTo(entry)
         return if (hasRead) retry(ref, entry, acceptGaps, named) else RetryOutcome.NOT_HERE
@@ -165,43 +165,43 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         ref: AggregateRef,
         entry: ParkedAggregate?,
         acceptGaps: Boolean,
-        failedAt: Long?,
+        parkingId: String?,
     ): RetryOutcome {
         var dispatchAction: Any? = null
         val result = synchronized(worker) {
             if (worker.abandoned) return RetryOutcome.NOT_HERE
-            if (failedAt != null && entry != null && entry.failedAt != failedAt) {
+            if (parkingId != null && entry != null && entry.parkingId != parkingId) {
                 return RetryOutcome.STALE
             }
-            worker.parking.running(ref, hasLedgerEntry = entry != null, failedAt = failedAt) ?: run {
+            worker.parking.running(ref, hasLedgerEntry = entry != null, parkingId = parkingId) ?: run {
                 if (entry == null) return RetryOutcome.NOT_PARKED
                 if (entry.skipOnly) {
                     return RetryOutcome.PARKED
                 }
-                val (queuedResult, action) = queueRetryLocked(ref, entry, acceptGaps, failedAt)
+                val (queuedResult, action) = queueRetryLocked(ref, entry, acceptGaps, parkingId)
                 dispatchAction = action
                 queuedResult
             }
         }
         worker.queued.dispatch(dispatchAction)
-        return awaitRetryOutcome(result, failedAt)
+        return awaitRetryOutcome(result, parkingId)
     }
 
     private fun queueRetryLocked(
         ref: AggregateRef,
         entry: ParkedAggregate,
         acceptGaps: Boolean,
-        failedAt: Long?,
+        parkingId: String?,
         replay: Boolean = false,
     ): Pair<CompletableDeferred<RetryOutcome>, Any?> {
-        val item = LaneItem.Retry(entry, CompletableDeferred(), acceptGaps, replay, failedAt)
-        worker.parking.retrying(ref, item.result, worker.source.ordinalOf(entry), entry.failedAt)
+        val item = LaneItem.Retry(entry, CompletableDeferred(), acceptGaps, replay, parkingId)
+        worker.parking.retrying(ref, item.result, worker.source.ordinalOf(entry), entry.parkingId)
         return item.result to worker.enqueueLocked(ref, item, first = true)
     }
 
-    private suspend fun awaitRetryOutcome(result: Deferred<RetryOutcome>, failedAt: Long?): RetryOutcome {
+    private suspend fun awaitRetryOutcome(result: Deferred<RetryOutcome>, parkingId: String?): RetryOutcome {
         val outcome = result.await()
-        return if (failedAt == null && outcome == RetryOutcome.STALE) RetryOutcome.PARKED else outcome
+        return if (parkingId == null && outcome == RetryOutcome.STALE) RetryOutcome.PARKED else outcome
     }
 
     /**
@@ -254,7 +254,7 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         val (result, dispatchAction) = synchronized(worker) {
             // Retried or skipped meanwhile, as an operator asked, it is not replayed.
             if (worker.abandoned || worker.parking.heldOf(ref)?.state !== held.state) return null
-            queueRetryLocked(ref, held.entry, acceptGaps = false, failedAt = held.entry.failedAt, replay = true)
+            queueRetryLocked(ref, held.entry, acceptGaps = false, parkingId = held.entry.parkingId, replay = true)
         }
         worker.queued.dispatch(dispatchAction)
         return result
@@ -319,14 +319,14 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
     }
 
     /** Resolves [ref]'s ledger entry without handling what was skipped. */
-    suspend fun skip(ref: AggregateRef, failedAt: Long? = null): Boolean {
+    suspend fun skip(ref: AggregateRef, parkingId: String? = null): Boolean {
         var dispatchAction: Any? = null
         val result = synchronized(worker) {
             if (worker.abandoned) return false
             if (!worker.parking.skipping(ref)) {
                 return false
             }
-            val item = LaneItem.Skip(CompletableDeferred(), failedAt)
+            val item = LaneItem.Skip(CompletableDeferred(), parkingId)
             dispatchAction = worker.enqueueLocked(ref, item, first = true)
             item.result
         }

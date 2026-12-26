@@ -27,6 +27,8 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.token
+import me.ahoo.wow.spi.ledger.tokenAsRead
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.tck.ledger.FailureLedgerSpec
 import org.bson.Document
@@ -81,14 +83,16 @@ class MongoFailureLedgerTest : FailureLedgerSpec() {
         val billing = ledger("ledger_shared", service = "billing")
         val subscription = SubscriptionId("shared", "projection-" + System.nanoTime())
         val ref = AggregateType("shared", "order").ref("t", "a")
-        orders.replace(null, ParkedAggregate(subscription, ref, 0, 3, "boom", 7)).assert().isTrue()
+        val ordersEntry = ParkedAggregate.of(subscription, ref, 0, 3, "boom", 7)
+        val billingEntry = ParkedAggregate.of(subscription, ref, 0, 5, "other", 8)
+        orders.replace(null, ordersEntry).assert().isTrue()
         billing.parked(subscription, ref).assert().isNull()
         billing.list(subscription).assert().isEmpty()
-        ParkedAggregates(billing).resolveAnywhere(subscription, ref).removedOrNull.assert().isNull()
-        billing.replace(null, ParkedAggregate(subscription, ref, 0, 5, "other", 8)).assert().isTrue()
+        ParkedAggregates(billing).resolve(ordersEntry.token).removedOrNull.assert().isNull()
+        billing.replace(null, billingEntry).assert().isTrue()
         orders.parked(subscription, ref)!!.fromVersion.assert().isEqualTo(3)
         orders.list(subscription, after = AggregateType("shared", "a").ref("t", "a")).size.assert().isEqualTo(1)
-        ParkedAggregates(orders).resolveAnywhere(subscription, ref).removedOrNull!!.reason.assert().isEqualTo("boom")
+        ParkedAggregates(orders).resolve(ordersEntry.token).removedOrNull!!.reason.assert().isEqualTo("boom")
         billing.parked(subscription, ref)!!.reason.assert().isEqualTo("other")
     }
 
@@ -105,8 +109,9 @@ class MongoFailureLedgerTest : FailureLedgerSpec() {
         val ledger = ledger("ledger_last_retry_at")
         val subscription = SubscriptionId("ledger", "last-retry-" + System.nanoTime())
         val ref = AggregateType("ledger", "order").ref("tenant", "a")
-        ledger.replace(null, ParkedAggregate(subscription, ref, 0, 1, "failed", 7)).assert().isTrue()
-        ParkedAggregates(ledger).claimRetry(subscription, ref, 0, 42).afterOrNull!!.lastRetryAt.assert().isEqualTo(42L)
+        val entry = ParkedAggregate.of(subscription, ref, 0, 1, "failed", 7)
+        ledger.replace(null, entry).assert().isTrue()
+        ParkedAggregates(ledger).claimRetry(entry.tokenAsRead, 42).afterOrNull!!.lastRetryAt.assert().isEqualTo(42L)
         val stored = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
             .getCollection("ledger_last_retry_at")
             .find(Document("subscription", subscription.name))
@@ -122,7 +127,8 @@ class MongoFailureLedgerTest : FailureLedgerSpec() {
             val ledger = ledger(collection)
             val subscription = SubscriptionId("ledger", "later-" + System.nanoTime())
             val ref = AggregateType("ledger", "order").ref("t", "later")
-            ledger.replace(null, ParkedAggregate(subscription, ref, 0, 3, "boom", 7)).assert().isTrue()
+            val entry = ParkedAggregate.of(subscription, ref, 0, 3, "boom", 7)
+            ledger.replace(null, entry).assert().isTrue()
             val stored = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(collection)
             stored.updateMany(
                 Filters.eq("subscription", subscription.name),
@@ -144,7 +150,7 @@ class MongoFailureLedgerTest : FailureLedgerSpec() {
             MongoFailureLedger.unknown.warn("request", "later-request").assert().isFalse()
 
             // Updating an unrelated field via replace keeps both unrecognized wire values intact.
-            ParkedAggregates(ledger).applyRetrySpec(subscription, ref, null).afterOrNull.assert().isNotNull()
+            ParkedAggregates(ledger).applyRetrySpec(entry.token, null).afterOrNull.assert().isNotNull()
             val document = stored.find(Filters.eq("subscription", subscription.name)).single()
             document.getString("recoverable").assert().isEqualTo("later-mark")
             document.getString("request").assert().isEqualTo("later-request")
@@ -158,18 +164,16 @@ class MongoFailureLedgerTest : FailureLedgerSpec() {
         val entries = ParkedAggregates(ledger)
         val subscription = SubscriptionId("ledger", "later-spec-" + System.nanoTime())
         val ref = AggregateType("ledger", "order").ref("t", "spec")
-        ledger.replace(
-            null,
-            ParkedAggregate(
-                subscription,
-                ref,
-                0,
-                3,
-                "boom",
-                7,
-                retrySpec = ParkedRetrySpec(3, 1.seconds, 5.seconds),
-            ),
-        ).assert().isTrue()
+        val entry = ParkedAggregate.of(
+            subscription,
+            ref,
+            0,
+            3,
+            "boom",
+            7,
+            retrySpec = ParkedRetrySpec(3, 1.seconds, 5.seconds),
+        )
+        ledger.replace(null, entry).assert().isTrue()
         val stored = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(collection)
         stored.updateOne(
             Filters.eq("subscription", subscription.name),
@@ -183,13 +187,13 @@ class MongoFailureLedgerTest : FailureLedgerSpec() {
             .getLong("max_backoff_millis").assert().isEqualTo(60_000L)
 
         // Replace with unchanged retrySpec skips rewriting retry_spec: extra sub-field survives.
-        entries.schedule(subscription, ref, 1L, 999L).afterOrNull.assert().isNotNull()
+        entries.schedule(entry.token.atRevision(1L), 999L).afterOrNull.assert().isNotNull()
         stored.find(Filters.eq("subscription", subscription.name)).single()
             .get("retry_spec", Document::class.java)
             .getLong("max_backoff_millis").assert().isEqualTo(60_000L)
 
         // Updating known retry_spec fields keeps unrecognized sub-fields intact via dotted updates.
-        entries.applyRetrySpec(subscription, ref, ParkedRetrySpec(5, 2.seconds, 10.seconds)).afterOrNull.assert()
+        entries.applyRetrySpec(entry.token, ParkedRetrySpec(5, 2.seconds, 10.seconds)).afterOrNull.assert()
             .isNotNull()
         val updated = stored.find(Filters.eq("subscription", subscription.name)).single()
             .get("retry_spec", Document::class.java)
@@ -199,7 +203,7 @@ class MongoFailureLedgerTest : FailureLedgerSpec() {
         updated.getLong("max_backoff_millis").assert().isEqualTo(60_000L)
 
         // Explicitly clearing retry_spec still sets it to null.
-        entries.applyRetrySpec(subscription, ref, null).afterOrNull.assert().isNotNull()
+        entries.applyRetrySpec(entry.token, null).afterOrNull.assert().isNotNull()
         stored.find(Filters.eq("subscription", subscription.name)).single().get("retry_spec").assert().isNull()
     }
 
@@ -211,7 +215,7 @@ class MongoFailureLedgerTest : FailureLedgerSpec() {
         val type = AggregateType("ledger", "order")
         val emoji = type.ref("tenant", "😀")
         val last = type.ref("tenant", "￿")
-        listOf(emoji, last).forEach { ledger.replace(null, ParkedAggregate(subscription, it, 0, 1, "failed", 0)) }
+        listOf(emoji, last).forEach { ledger.replace(null, ParkedAggregate.of(subscription, it, 0, 1, "failed", 0)) }
         ledger.list(subscription).map { it.ref }.assert().isEqualTo(listOf(last, emoji))
         ledger.list(subscription, after = last).map { it.ref }.assert().isEqualTo(listOf(emoji))
     }

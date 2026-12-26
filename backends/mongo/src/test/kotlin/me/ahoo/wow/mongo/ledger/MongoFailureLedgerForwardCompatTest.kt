@@ -77,6 +77,7 @@ class MongoFailureLedgerForwardCompatTest {
         .append(MongoFailureLedger.AGGREGATE_NAME, ref.type.name)
         .append(MongoFailureLedger.TENANT_ID, ref.tenantId)
         .append(MongoFailureLedger.AGGREGATE_ID, ref.id)
+        .append(MongoFailureLedger.PARKING_ID, "park-1")
         .append(MongoFailureLedger.PARTITION, 0)
         .append(MongoFailureLedger.FROM_VERSION, 2)
         .append(MongoFailureLedger.REASON, "boom")
@@ -123,9 +124,7 @@ class MongoFailureLedgerForwardCompatTest {
             val scheduled = read.copyWith(nextAttemptAt = 500L, revision = 2L)
             store.replace(read, scheduled).assert().isTrue()
             filter.captured.toBsonDocument().toJson().assert()
-                .contains(""""partition": 0""")
-                .contains(""""failed_at": 100""")
-                .contains(""""from_version": 2""")
+                .contains(""""parking_id": "park-1"""")
                 .contains(""""revision": 1""")
             update.captured.toBsonDocument().toJson().assert()
                 .contains(""""next_attempt_at": 500""")
@@ -191,6 +190,7 @@ class MongoFailureLedgerForwardCompatTest {
         val entry = ParkedAggregate(
             subscription = subscription,
             ref = ref,
+            parkingId = "park-1",
             partition = 0,
             fromVersion = 2,
             reason = "boom",

@@ -555,12 +555,12 @@ class AccessWalking(
         }
 
     /** An operator's retry of [ref], which the walk skipped. */
-    suspend fun retry(ref: AggregateRef): Boolean = retry(ref, failedAt = null) == RetryOutcome.RESOLVED
+    suspend fun retry(ref: AggregateRef): Boolean = retry(ref, parkingId = null) == RetryOutcome.RESOLVED
 
-    internal suspend fun retry(ref: AggregateRef, failedAt: Long?): RetryOutcome {
+    internal suspend fun retry(ref: AggregateRef, parkingId: String?): RetryOutcome {
         val model = models[ref.type] ?: return RetryOutcome.PARKED
         val skips = skips ?: return RetryOutcome.PARKED
-        return skips.retry(ref, failedAt) {
+        return skips.retry(ref, parkingId) {
             afterClaim(ref.type) { walks, claimed ->
                 val epoch = claimed.walk?.takeIf { it.schema == schemas[ref.type] }?.epoch ?: epochs.get(ref.type)
                 stampedLast(claimed, ref) {

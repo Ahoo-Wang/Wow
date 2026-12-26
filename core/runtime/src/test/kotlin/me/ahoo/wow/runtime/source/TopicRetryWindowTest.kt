@@ -297,7 +297,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
             topics.publish(*(6..600).map { orderRecord("o-1", it) }.toTypedArray())
             val startOffset = offsetOf("o-1", 6)
             ParkedAggregates(ledger).park(
-                ParkedAggregate(
+                ParkedAggregate.of(
                     BOARD_ID,
                     order("o-1"),
                     partition,
@@ -323,7 +323,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
             val records = listOf(orderRecord("o-1", 6)) + (8..600).map { orderRecord("o-1", it) }
             topics.publish(*records.toTypedArray())
             ParkedAggregates(ledger).park(
-                ParkedAggregate(
+                ParkedAggregate.of(
                     BOARD_ID,
                     order("o-1"),
                     partition,
@@ -388,7 +388,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
             val partition = partitionOf("o-1")
             topics.publish(orderRecord("o-1", 6), orderRecord("o-1", 5))
             ParkedAggregates(ledger).park(
-                ParkedAggregate(
+                ParkedAggregate.of(
                     BOARD_ID,
                     order("o-1"),
                     partition,
@@ -420,7 +420,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
                 ),
             )
             ParkedAggregates(ledger).park(
-                ParkedAggregate(
+                ParkedAggregate.of(
                     BOARD_ID,
                     order("o-1"),
                     partition,

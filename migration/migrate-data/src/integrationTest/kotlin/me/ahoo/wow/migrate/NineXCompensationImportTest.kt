@@ -184,7 +184,8 @@ class NineXCompensationImportTest {
                         "reporting does not read the log of example; it is not imported",
                 )
                 .contains("UNRESOLVED 9.x execution 0VYC0mp1nA0007")
-            ledger.parked(orderCreated, ref).assert().isEqualTo(
+            val created = checkNotNull(ledger.parked(orderCreated, ref))
+            created.assert().isEqualTo(
                 ParkedAggregate.of(
                     orderCreated,
                     ref,
@@ -196,6 +197,7 @@ class NineXCompensationImportTest {
                     lastRetryAt = FAILED_AT + 180_000,
                     retrySpec = ParkedRetrySpec.of(5, 60.seconds, 30.seconds),
                     recoverable = Recoverable.RECOVERABLE,
+                    parkingId = created.parkingId,
                 ),
             )
             checkNotNull(ledger.parked(cartSaga, ref)).reason.assert().isEqualTo(

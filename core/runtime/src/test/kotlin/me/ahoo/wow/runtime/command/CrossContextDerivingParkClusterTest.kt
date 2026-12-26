@@ -40,6 +40,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -263,9 +264,9 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
                 holdV2.set(true)
                 resolved = CompletableDeferred()
                 val retried = ParkedRetrySpec(maxRetries = 1, initialBackoff = 1.milliseconds, claimTtl = Duration.ZERO)
-                ParkedAggregates(inner).applyRetrySpec(SAGA_SUBSCRIPTION, order, retried, first.failedAt)
+                ParkedAggregates(inner).applyRetrySpec(first.token, retried)
                 v2Entered.await()
-                eventually { parked(order)?.failedAt?.let { it > first.failedAt } == true }
+                eventually { parked(order)?.parkingId?.let { it != first.parkingId } == true }
                 releaseV2.complete(Unit)
 
                 resolved!!.await().assert().isNull()
@@ -283,8 +284,8 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
         resolved = CompletableDeferred()
         val anew = parkedAnew.get()
         // Resolved by hand: the holder still holds version 2 back, and replays the parking, put back, from version 1.
-        ParkedAggregates(inner).resolveAnywhere(SAGA_SUBSCRIPTION, order).removedOrNull!!.failedAt
-            .assert().isEqualTo(first.failedAt)
+        ParkedAggregates(inner).resolve(first.token).removedOrNull!!.parkingId
+            .assert().isEqualTo(first.parkingId)
         v2Entered.await()
         eventually { parkedAnew.get() > anew }
         releaseV2.complete(Unit)

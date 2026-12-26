@@ -22,6 +22,7 @@ import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -201,12 +202,11 @@ internal class MigrateDataImportTest : MigrateDataFixtures() {
         val orderState = SubscriptionId(NineXExample.CONTEXT, NineXCompensationExample.ORDER_STATE)
         val ref = NineXExample.orderModel.type.ref(NineXCompensationExample.TENANT, NineXCompensationExample.ORDER_ID)
         val entries = ParkedAggregates(ledger)
-        entries.markRecoverable(orderState, ref, Recoverable.RECOVERABLE).afterOrNull.assert().isNotNull()
+        entries.markRecoverable(ledger.parked(orderState, ref)!!.token, Recoverable.RECOVERABLE).afterOrNull!!
 
         output.reset()
         run("import", "--config", compensating.toString(), "--restart").assert().isEqualTo(MigrateData.FAILED)
-        printed.assert().contains("Refusing to overwrite V10 failure ledger marks")
-            .contains("--overwrite-compensation")
+        printed.assert().contains("Refusing to overwrite V10 failure ledger marks").contains("--overwrite-compensation")
         ledger.parked(orderState, ref)!!.recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
 
         output.reset()
@@ -219,7 +219,7 @@ internal class MigrateDataImportTest : MigrateDataFixtures() {
         ledger.parked(orderState, ref)!!.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
 
         // Also works with --restart --overwrite-compensation.
-        entries.markRecoverable(orderState, ref, Recoverable.RECOVERABLE).afterOrNull.assert().isNotNull()
+        entries.markRecoverable(ledger.parked(orderState, ref)!!.token, Recoverable.RECOVERABLE).afterOrNull!!
         run("import", "--config", compensating.toString(), "--restart", "--overwrite-compensation")
             .assert().describedAs(printed).isEqualTo(MigrateData.OK)
         ledger.parked(orderState, ref)!!.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)

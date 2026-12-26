@@ -240,7 +240,7 @@ class SnapshotBackfillTest {
             val partition = Partitioner.partitionOf(parked, PARTITIONS)
             ParkedAggregates(
                 ledger
-            ).park(ParkedAggregate(backfillId, parked, partition, 1, "IllegalStateException", 0L))
+            ).park(ParkedAggregate.of(backfillId, parked, partition, 1, "IllegalStateException", 0L))
             checkpointed(backfill) { runBlocking { head(it) } }
             node.maintain()
             memory.table(type)!!.backfilled.assert().describedAs("marked with $parked parked").isFalse()
@@ -252,7 +252,9 @@ class SnapshotBackfillTest {
             val decoded = running.subscription.decoder.decode(entry.stream, entry.position, entry.decodedTransport)
             running.subscription.handle(decoded)
             memory.load(parked).assert().isNotNull()
-            me.ahoo.wow.spi.ledger.ParkedAggregates(ledger).resolve(backfillId, parked, partition)
+            val stored = checkNotNull(ledger.parked(backfillId, parked))
+            me.ahoo.wow.spi.ledger.ParkedAggregates(ledger)
+                .resolve(me.ahoo.wow.spi.ledger.ParkingToken(backfillId, parked, stored.parkingId, partition))
             node.maintain()
             memory.table(type)!!.backfilled.assert().isTrue()
         }

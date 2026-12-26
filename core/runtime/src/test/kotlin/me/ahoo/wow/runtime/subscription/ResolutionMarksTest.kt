@@ -23,8 +23,12 @@ class ResolutionMarksTest {
     private val id = SubscriptionId("shop", "marked")
     private val marks = ResolutionMarks()
 
-    private fun parking(id: String, failedAt: Long = 10, fromVersion: Int = 2) =
-        ParkedAggregate(this.id, cart(id), 0, fromVersion, "failed", failedAt)
+    private fun parking(
+        id: String,
+        failedAt: Long = 10,
+        fromVersion: Int = 2,
+        parkingId: String = "park-$id-$failedAt",
+    ) = ParkedAggregate.of(this.id, cart(id), 0, fromVersion, "failed", failedAt, parkingId = parkingId)
 
     @Test
     fun `a resolution after a read's mark fences a park from it, one before does not`() {
@@ -39,23 +43,33 @@ class ResolutionMarksTest {
     }
 
     @Test
-    fun `a resolution of a known parking fences that parking alone, whatever the clocks of later ones say`() {
+    fun `a resolution of a known parking fences that parking alone, even in the same millisecond`() {
         marks.reading { mark ->
-            marks.resolved(id, cart("x"), parking("x", failedAt = 10, fromVersion = 2))
+            marks.resolved(id, cart("x"), parking("x", failedAt = 10, fromVersion = 2, parkingId = "p-1"))
             // The parking resolved, and as it stood before its retry moved it past an unrecorded entry.
-            marks.resolvedSince(parking("x", failedAt = 10, fromVersion = 2), mark).assert().isTrue()
-            marks.resolvedSince(parking("x", failedAt = 10, fromVersion = 1), mark).assert().isTrue()
-            // Parked after it: by a node whose clock is behind, in the same millisecond at a later version, or later.
-            marks.resolvedSince(parking("x", failedAt = 9, fromVersion = 3), mark).assert().isFalse()
-            marks.resolvedSince(parking("x", failedAt = 10, fromVersion = 3), mark).assert().isFalse()
-            marks.resolvedSince(parking("x", failedAt = 11, fromVersion = 1), mark).assert().isFalse()
+            marks.resolvedSince(parking("x", failedAt = 10, fromVersion = 2, parkingId = "p-1"), mark).assert().isTrue()
+            marks.resolvedSince(parking("x", failedAt = 10, fromVersion = 1, parkingId = "p-1"), mark).assert().isTrue()
+            // Parked after it with a new parkingId: even in the same millisecond at the same or earlier version!
+            marks.resolvedSince(
+                parking("x", failedAt = 10, fromVersion = 1, parkingId = "p-2"),
+                mark
+            ).assert().isFalse()
+            marks.resolvedSince(parking("x", failedAt = 9, fromVersion = 3, parkingId = "p-3"), mark).assert().isFalse()
+            marks.resolvedSince(
+                parking("x", failedAt = 10, fromVersion = 3, parkingId = "p-1"),
+                mark
+            ).assert().isFalse()
+            marks.resolvedSince(
+                parking("x", failedAt = 11, fromVersion = 1, parkingId = "p-4"),
+                mark
+            ).assert().isFalse()
             // Every resolution recorded since the mark fences its own parking.
-            marks.resolved(id, cart("x"), parking("x", failedAt = 20, fromVersion = 4))
-            marks.resolvedSince(parking("x", failedAt = 10, fromVersion = 2), mark).assert().isTrue()
-            marks.resolvedSince(parking("x", failedAt = 20, fromVersion = 4), mark).assert().isTrue()
+            marks.resolved(id, cart("x"), parking("x", failedAt = 20, fromVersion = 4, parkingId = "p-5"))
+            marks.resolvedSince(parking("x", failedAt = 10, fromVersion = 2, parkingId = "p-1"), mark).assert().isTrue()
+            marks.resolvedSince(parking("x", failedAt = 20, fromVersion = 4, parkingId = "p-5"), mark).assert().isTrue()
             // A resolution of an unknown parking fences every one.
             marks.resolved(id, cart("x"))
-            marks.resolvedSince(parking("x", failedAt = 99, fromVersion = 9), mark).assert().isTrue()
+            marks.resolvedSince(parking("x", failedAt = 99, fromVersion = 9, parkingId = "p-6"), mark).assert().isTrue()
         }
     }
 

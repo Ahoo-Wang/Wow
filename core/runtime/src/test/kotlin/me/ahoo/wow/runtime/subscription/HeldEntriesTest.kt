@@ -40,6 +40,8 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.token
+import me.ahoo.wow.spi.ledger.tokenAsRead
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.Transport
@@ -124,7 +126,7 @@ class HeldEntriesTest {
 
     /** Takes `x`'s parking off behind the worker, as an owner before that handled what it had read of it does. */
     private suspend fun resolvedElsewhere() =
-        ParkedAggregates(inner).resolveAnywhere(ID, cart("x")).removedOrNull.assert().isNotNull()
+        ParkedAggregates(inner).resolve(checkNotNull(parked()).token).removedOrNull.assert().isNotNull()
 
     /** The log as a node that stalled reads it: its tail ends at [through], while a retry reads on from the store. */
     private fun stalledAt(through: Long): EventLog = object : EventLog by log {
@@ -176,13 +178,14 @@ class HeldEntriesTest {
         first.start(setOf(0))
         eventually { parked() != null }
         passed(first)
-        val gone = checkNotNull(ParkedAggregates(inner).resolveAnywhere(ID, cart("x")).removedOrNull)
+        val gone = checkNotNull(ParkedAggregates(inner).resolve(checkNotNull(parked()).token).removedOrNull)
         appender.append("x")
         passed(first)
 
-        // From where it was, for its reason, and later than the one resolved, which ops would else take it for.
+        // From where it was, for its reason, with a new parkingId and later failedAt, which ops would else take it for.
         parked()!!.let {
-            it.assert().isEqualTo(gone.copyWith(failedAt = it.failedAt, revision = 0))
+            it.assert().isEqualTo(gone.copyWith(parkingId = it.parkingId, failedAt = it.failedAt, revision = 0))
+            it.parkingId.assert().isNotEqualTo(gone.parkingId)
             it.failedAt.assert().isGreaterThan(gone.failedAt)
         }
         first.stop()
@@ -199,7 +202,7 @@ class HeldEntriesTest {
     fun `a parking put back starts its retries anew, without what was asked of the one resolved`(): Unit =
         runBlocking {
             val spec = ParkedRetrySpec(maxRetries = 3)
-            val before = ParkedAggregate(
+            val before = ParkedAggregate.of(
                 ID,
                 cart("x"),
                 0,
@@ -220,10 +223,14 @@ class HeldEntriesTest {
             appender.append("x")
             passed(runtime)
 
-            // By a clock behind the one that parked it, too, it failed later.
-            parked().assert().isEqualTo(
+            // By a clock behind the one that parked it, too, it gets a fresh parkingId and strictly later failedAt.
+            val reparked = checkNotNull(parked())
+            reparked.parkingId.assert().isNotEqualTo(before.parkingId)
+            reparked.failedAt.assert().isEqualTo(before.failedAt + 1)
+            reparked.assert().isEqualTo(
                 before.copyWith(
-                    failedAt = before.failedAt + 1,
+                    parkingId = reparked.parkingId,
+                    failedAt = reparked.failedAt,
                     retries = 0,
                     lastRetryAt = null,
                     request = null,
@@ -505,10 +512,9 @@ class HeldEntriesTest {
             runtime.start(setOf(0))
             entered.await()
             // Another owner parked x1 as well, unknown to this worker, whose run of x1 goes on: the retry waits for it.
-            ParkedAggregates(inner).park(
-                ParkedAggregate(ID, cart("x"), 0, fromVersion = 1, reason = "elsewhere", failedAt = 1L),
-            )
-            val retrying = async { runtime.retry(NAME, cart("x"), failedAt = 1L) }
+            val elsewhere = ParkedAggregate.of(ID, cart("x"), 0, fromVersion = 1, reason = "elsewhere", failedAt = 1L)
+            ParkedAggregates(inner).park(elsewhere)
+            val retrying = async { runtime.retry(NAME, cart("x"), parkingId = elsewhere.parkingId) }
             // Queued once there is one to wait for.
             eventually {
                 launch(start = CoroutineStart.UNDISPATCHED) { runtime.awaitRetry(NAME, 0, cart("x")) }.isActive
@@ -533,12 +539,12 @@ class HeldEntriesTest {
             runtime.start(setOf(0))
             passed(runtime)
             // Another owner parked x1, and a retry of it read the source before x2 came.
-            val read = ParkedAggregate(ID, cart("x"), 0, fromVersion = 1, reason = "elsewhere", failedAt = 1L)
+            val read = ParkedAggregate.of(ID, cart("x"), 0, fromVersion = 1, reason = "elsewhere", failedAt = 1L)
             ParkedAggregates(inner).park(read)
             appender.append("x")
             passed(runtime)
 
-            ParkedAggregates(inner).resolve(ID, cart("x"), 0, read.failedAt, read.revision).removedOrNull
+            ParkedAggregates(inner).resolve(read.tokenAsRead).removedOrNull
                 .assert().isNull()
             parked()!!.fromVersion.assert().isEqualTo(1)
         }
@@ -552,7 +558,7 @@ class HeldEntriesTest {
             runtime.start(setOf(0))
             passed(runtime)
             ParkedAggregates(inner).park(
-                ParkedAggregate(ID, cart("x"), 0, fromVersion = 1, reason = "elsewhere", failedAt = 1L),
+                ParkedAggregate.of(ID, cart("x"), 0, fromVersion = 1, reason = "elsewhere", failedAt = 1L),
             )
             afterPark.set { changed ->
                 changed.assert().isFalse()
@@ -584,46 +590,74 @@ class HeldEntriesTest {
     }
 
     @Test
-    fun `#10958 a park whose earlier parking or lost write was resolved records a later failure time`(): Unit =
+    fun `#10958 a park whose earlier parking or lost write was resolved records a fresh parkingId`(): Unit =
         runBlocking {
-            // 1) Another writer's parking ahead of the clock is resolved before hold: re-parked strictly after it.
+            // 1) Another writer's parking ahead of the clock is resolved before hold: re-parked with a fresh parkingId.
             failing += 2
             val first = runtime(recording(Handled()))
             appender.append("x")
             first.start(setOf(0))
             passed(first)
             val ahead = System.currentTimeMillis() + 1.hours.inWholeMilliseconds
-            ParkedAggregates(inner).park(
-                ParkedAggregate(ID, cart("x"), 0, fromVersion = 1, reason = "ahead", failedAt = ahead),
-            )
+            val aheadEntry = ParkedAggregate.of(ID, cart("x"), 0, fromVersion = 1, reason = "ahead", failedAt = ahead)
+            ParkedAggregates(inner).park(aheadEntry)
             beforeHold.set { resolvedElsewhere() }
             appender.append("x")
             passed(first)
             parked()!!.let {
                 it.fromVersion.assert().isEqualTo(2)
+                it.parkingId.assert().isNotEqualTo(aheadEntry.parkingId)
                 it.failedAt.assert().isEqualTo(ahead + 1)
             }
             first.stop()
 
-            // 2) A park whose answer is lost and whose entry is resolved meanwhile re-parks strictly later.
-            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+            // 2) A park whose answer is lost and whose entry is resolved meanwhile re-parks with a fresh parkingId.
+            resolvedElsewhere()
             failing.clear()
             failing += 3
             val second = runtime(recording(Handled()))
             second.start(setOf(0))
-            var firstFailedAt: Long? = null
+            var firstParked: ParkedAggregate? = null
             afterPark.set { changed ->
                 changed.assert().isTrue()
-                firstFailedAt = checkNotNull(ParkedAggregates(inner).resolveAnywhere(ID, cart("x")).removedOrNull)
-                    .failedAt
+                firstParked = checkNotNull(
+                    ParkedAggregates(inner).resolve(checkNotNull(parked()).token).removedOrNull,
+                )
                 error("The connection broke before the answer.")
             }
             appender.append("x")
             passed(second)
             parked()!!.let {
                 it.fromVersion.assert().isEqualTo(3)
-                it.failedAt.assert().isGreaterThan(checkNotNull(firstFailedAt))
+                it.parkingId.assert().isNotEqualTo(checkNotNull(firstParked).parkingId)
+                it.failedAt.assert().isGreaterThan(checkNotNull(firstParked).failedAt)
             }
+        }
+
+    @Test
+    fun `a failed retry reparking an ahead-of-clock entry retains the bumped failedAt for later putBack`(): Unit =
+        runBlocking {
+            failing += 1
+            appender.append("x")
+            val ahead = System.currentTimeMillis() + 1.hours.inWholeMilliseconds
+            val aheadEntry = ParkedAggregate.of(ID, cart("x"), 0, fromVersion = 1, reason = "ahead", failedAt = ahead)
+            ParkedAggregates(inner).park(aheadEntry)
+            val runtime = runtime(recording(Handled()))
+            runtime.start(setOf(0))
+            passed(runtime)
+
+            // Failed retry reparks via ParkWrites.standing; worker must retain the ledger-bumped failedAt (ahead + 1).
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.PARKED)
+            val reparked = checkNotNull(parked())
+            reparked.failedAt.assert().isEqualTo(ahead + 1)
+
+            // Resolve elsewhere, then append v2 so putBack runs using the worker's retained standing entry.
+            resolvedElsewhere()
+            appender.append("x")
+            passed(runtime)
+            val putBack = checkNotNull(parked())
+            putBack.parkingId.assert().isNotEqualTo(reparked.parkingId)
+            putBack.failedAt.assert().isEqualTo(ahead + 2)
         }
 
     private companion object {

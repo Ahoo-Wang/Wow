@@ -121,7 +121,7 @@ class PlainValuesTest {
             SnapshotPlacement("a"),
             "SnapshotPlacement("
         )
-        val entry = ParkedAggregate(SubscriptionId("shop", "s"), ref, 0, 1, "failed", 1L)
+        val entry = ParkedAggregate.of(SubscriptionId("shop", "s"), ref, 0, 1, "failed", 1L)
         val notice = ParkedNotice.of(ParkedNotice.Kind.PARKED, testGroup("g"), entry, ParkedRetrySpec(), 1L)
         checks(
             notice,

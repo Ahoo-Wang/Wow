@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -143,7 +144,8 @@ class ParkedAmendmentFenceTest {
             withTimeout(10.seconds) { scheduling.await() }
             ParkedAggregates(
                 stored
-            ).resolveAnywhere(subscriptionId, ref, f1.failedAt).removedOrNull.assert().isNotNull()
+            ).resolve(checkNotNull(stored.parked(subscriptionId, ref)).token)
+                .removedOrNull.assert().isNotNull()
             clock.advance(50.milliseconds)
             ParkedAggregates(stored).park(entry(ref, 2, "transient F2", clock.millis())).changed.assert().isTrue()
 
@@ -189,7 +191,8 @@ class ParkedAmendmentFenceTest {
             withTimeout(10.seconds) { claiming.await() }
             ParkedAggregates(
                 stored
-            ).resolveAnywhere(subscriptionId, ref, f1.failedAt).removedOrNull.assert().isNotNull()
+            ).resolve(checkNotNull(stored.parked(subscriptionId, ref)).token)
+                .removedOrNull.assert().isNotNull()
             clock.advance(50.milliseconds)
             ParkedAggregates(stored).park(
                 entry(ref, 2, "unrecoverable F2", clock.millis(), recoverable = Recoverable.UNRECOVERABLE),
@@ -230,7 +233,8 @@ class ParkedAmendmentFenceTest {
             withTimeout(10.seconds) { taking.await() }
             ParkedAggregates(
                 stored
-            ).resolveAnywhere(subscriptionId, ref, f1.failedAt).removedOrNull.assert().isNotNull()
+            ).resolve(checkNotNull(stored.parked(subscriptionId, ref)).token)
+                .removedOrNull.assert().isNotNull()
             clock.advance(50.milliseconds)
             ParkedAggregates(stored).park(
                 entry(ref, 2, "retryable F2", clock.millis(), request = LedgerRequest.RETRY),
@@ -271,7 +275,8 @@ class ParkedAmendmentFenceTest {
             withTimeout(10.seconds) { claiming.await() }
             ParkedAggregates(
                 stored
-            ).resolveAnywhere(subscriptionId, ref, f1.failedAt).removedOrNull.assert().isNotNull()
+            ).resolve(checkNotNull(stored.parked(subscriptionId, ref)).token)
+                .removedOrNull.assert().isNotNull()
             clock.advance(50.milliseconds)
             ParkedAggregates(stored).park(
                 entry(ref, 2, "unrecoverable F2", clock.millis(), recoverable = Recoverable.UNRECOVERABLE),
@@ -319,7 +324,9 @@ class ParkedAmendmentFenceTest {
             try {
                 runtime.start(setOf(0))
                 withTimeout(10.seconds) { claimed.await() }
-                ParkedAggregates(stored).resolveAnywhere(subscriptionId, ref, f1.failedAt).removedOrNull
+                ParkedAggregates(stored).resolve(
+                    checkNotNull(stored.parked(subscriptionId, ref)).token,
+                ).removedOrNull
                     .assert().isNotNull()
                 clock.advance(50.milliseconds)
                 ParkedAggregates(stored).park(

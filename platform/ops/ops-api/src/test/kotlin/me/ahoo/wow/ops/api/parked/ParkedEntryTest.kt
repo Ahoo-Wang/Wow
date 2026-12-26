@@ -52,6 +52,7 @@ class ParkedEntryTest {
         one.recoverable.assert().isEqualTo(ParkedEntry.UNKNOWN)
         one.request.assert().isNull()
         one.nextRetryAt.assert().isNull()
+        one.parkingId.assert().isEqualTo("")
 
         val methods = ParkedEntry::class.java.declaredMethods.map { it.name }.toSet()
         methods.none { it == "copy" || it.startsWith("component") }.assert().isTrue()

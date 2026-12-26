@@ -36,6 +36,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicBoolean
@@ -107,8 +108,11 @@ class ParkedOpsTest {
             SubscriptionRuntime(testGroup("group"), log, InMemoryCheckpointStore(), racy, listOf(subscription), options)
         val ops = ParkedOps { listOf(ParkedOps.Scope.of(runtime)) }
         val ref = cart("x1")
-        ParkedAggregates(inner).park(ParkedAggregate(ID, ref, 0, 1, "broken", FIRST))
-        racing = { ParkedAggregates(inner).repark(ParkedAggregate(ID, ref, 0, 1, "failed again", FIRST + 1)) }
+        val first = ParkedAggregate.of(ID, ref, 0, 1, "broken", FIRST)
+        ParkedAggregates(inner).park(first)
+        racing = {
+            ParkedAggregates(inner).repark(first.token, ParkedAggregate.of(ID, ref, 0, 1, "failed again", FIRST + 1))
+        }
 
         ops.skip(ID, ref, FIRST).assert().isEqualTo(ParkedOps.Outcome.STALE)
 
@@ -120,7 +124,7 @@ class ParkedOpsTest {
         Unit = runBlocking {
         val ref = cart("x1")
         ops.missed(ID, ref, FIRST).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
-        ParkedAggregates(ledger).park(ParkedAggregate(ID, ref, 0, 1, "broken", FIRST))
+        ParkedAggregates(ledger).park(ParkedAggregate.of(ID, ref, 0, 1, "broken", FIRST))
         ops.missed(ID, ref, FIRST + 1).assert().isEqualTo(ParkedOps.Outcome.STALE)
         ops.missed(ID, ref, FIRST).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
         ops.missed(ID, ref, null).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
@@ -153,7 +157,7 @@ class ParkedOpsTest {
         ops.applyRetrySpec(ID, cart("x1"), null)!!.spec.assert().isEqualTo(spec)
         ops.markRecoverable(ID, cart("absent"), Recoverable.RECOVERABLE).assert().isNull()
         ops.applyRetrySpec(ID, cart("absent"), none).assert().isNull()
-        ParkedAggregates(ledger).park(ParkedAggregate(ID, cart("gone"), 0, 1, "gone", 0, skipOnly = true))
+        ParkedAggregates(ledger).park(ParkedAggregate.of(ID, cart("gone"), 0, 1, "gone", 0, skipOnly = true))
         ops.get(ID, cart("gone"))!!.status.assert().isEqualTo(ParkedView.Status.UNRECOVERABLE)
     }
 
@@ -205,10 +209,10 @@ class ParkedOpsTest {
         val item = stockType.ref("t", "i")
         ParkedAggregates(
             shop
-        ).park(ParkedAggregate(SubscriptionId("shop", "wow.snapshot"), item, 0, 1, "in the shop's", 0))
+        ).park(ParkedAggregate.of(SubscriptionId("shop", "wow.snapshot"), item, 0, 1, "in the shop's", 0))
         ParkedAggregates(
             stock
-        ).park(ParkedAggregate(SubscriptionId("stock", "wow.snapshot"), item, 0, 1, "in the stock's", 0))
+        ).park(ParkedAggregate.of(SubscriptionId("stock", "wow.snapshot"), item, 0, 1, "in the stock's", 0))
         val both = ParkedOps { listOf(ParkedOps.Scope.of(shopRuntime), ParkedOps.Scope.of(stockRuntime)) }
         val shopSnapshot = SubscriptionId("shop", "wow.snapshot")
         val stockSnapshot = SubscriptionId("stock", "wow.snapshot")
@@ -238,11 +242,11 @@ class ParkedOpsTest {
             3
         ) {
             ParkedAggregates(shop).park(
-                ParkedAggregate(SubscriptionId("shop", "wow.snapshot"), CART.ref("t", "c-$it"), 0, 1, "failed", 0),
+                ParkedAggregate.of(SubscriptionId("shop", "wow.snapshot"), CART.ref("t", "c-$it"), 0, 1, "failed", 0),
             )
         }
         ParkedAggregates(stock).park(
-            ParkedAggregate(
+            ParkedAggregate.of(
                 SubscriptionId("stock", "wow.snapshot"),
                 AggregateType("stock", "item").ref("t", "i"),
                 0,
@@ -263,9 +267,88 @@ class ParkedOpsTest {
         assertThrownBy<IllegalArgumentException> { runBlocking { both.count(shopSnapshot, 0) } }
     }
 
+    @Test
+    fun `unfenced ops follow concurrent replacements while fenced skip rejects same-ms reparks`(): Unit = runBlocking {
+        val inner = InMemoryFailureLedger()
+        val ref = cart("amend-race")
+        val first = ParkedAggregate.of(ID, ref, 0, 1, "first", FIRST)
+        val second = ParkedAggregate.of(ID, ref, 0, 1, "second", FIRST)
+        val third = ParkedAggregate.of(ID, ref, 0, 1, "third", FIRST)
+        val fourth = ParkedAggregate.of(ID, ref, 0, 1, "fourth", FIRST)
+        var onWrite: (suspend () -> Unit)? = null
+        val racy = object : FailureLedger by inner {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                onWrite?.also { onWrite = null }?.invoke()
+                return inner.replace(before, after)
+            }
+        }
+        val runtime =
+            SubscriptionRuntime(testGroup("group"), log, InMemoryCheckpointStore(), racy, listOf(subscription), options)
+        val ops = ParkedOps { listOf(ParkedOps.Scope.of(runtime)) }
+
+        // 1) markRecoverable racing F1 -> F2 lands on F2.
+        ParkedAggregates(inner).park(first)
+        onWrite = { ParkedAggregates(inner).repark(first.token, second) }
+        val marked = ops.markRecoverable(ID, ref, Recoverable.UNRECOVERABLE)!!
+        marked.entry.parkingId.assert().isEqualTo(second.parkingId)
+        marked.entry.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+        marked.entry.failedAt.assert().isEqualTo(FIRST + 1)
+
+        // 2) Same-ms repark advanced failedAt, so a stale fenced skip at FIRST is rejected.
+        ops.skip(ID, ref, FIRST).assert().isEqualTo(ParkedOps.Outcome.STALE)
+
+        // 3) applyRetrySpec racing F2 -> F3 lands on F3.
+        val customSpec = ParkedRetrySpec(maxRetries = 5)
+        onWrite = { ParkedAggregates(inner).repark(second.token, third) }
+        val applied = ops.applyRetrySpec(ID, ref, customSpec)!!
+        applied.entry.parkingId.assert().isEqualTo(third.parkingId)
+        applied.entry.retrySpec.assert().isEqualTo(customSpec)
+
+        // 4) Unfenced retry request racing F3 -> F4 lands on F4.
+        onWrite = { ParkedAggregates(inner).repark(third.token, fourth) }
+        ops.retry(ID, ref).assert().isEqualTo(ParkedOps.Outcome.REQUESTED)
+        inner.parked(ID, ref)!!.let {
+            it.parkingId.assert().isEqualTo(fourth.parkingId)
+            it.request.assert().isEqualTo(LedgerRequest.RETRY)
+        }
+
+        // 5) Unfenced markRecoverable/retry racing a concurrent resolve returns null / NOT_PARKED.
+        onWrite = { ParkedAggregates(inner).resolve(fourth.token) }
+        ops.markRecoverable(ID, ref, Recoverable.RECOVERABLE).assert().isNull()
+        ops.retry(ID, ref).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+    }
+
+    @Test
+    fun `unfenced ops return null or NOT_PARKED when continuous replacement exhausts retries`(): Unit = runBlocking {
+        val inner = InMemoryFailureLedger()
+        val ref = cart("amend-churn")
+        ParkedAggregates(inner).park(ParkedAggregate.of(ID, ref, 0, 1, "initial", FIRST))
+        var counter = 0
+        val churn = object : FailureLedger by inner {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                if (before != null && after != null) {
+                    val next = ParkedAggregate.of(ID, ref, 0, 1, "churn-${++counter}", FIRST)
+                    ParkedAggregates(inner).repark(before.token, next)
+                }
+                return inner.replace(before, after)
+            }
+        }
+        val churnRuntime = SubscriptionRuntime(
+            testGroup("group"),
+            log,
+            InMemoryCheckpointStore(),
+            churn,
+            listOf(subscription),
+            options,
+        )
+        val churnOps = ParkedOps { listOf(ParkedOps.Scope.of(churnRuntime)) }
+        churnOps.markRecoverable(ID, ref, Recoverable.RECOVERABLE).assert().isNull()
+        churnOps.retry(ID, ref).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+    }
+
     private suspend fun park(id: String, subscription: SubscriptionId = ID) {
         ParkedAggregates(ledger).park(
-            ParkedAggregate(subscription, CART.ref("t", id), 0, 1, "$id failed", 1_700_000_000_000L),
+            ParkedAggregate.of(subscription, CART.ref("t", id), 0, 1, "$id failed", 1_700_000_000_000L),
         )
     }
 

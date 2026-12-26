@@ -31,6 +31,9 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.Parking
+import me.ahoo.wow.spi.ledger.token
+import me.ahoo.wow.spi.ledger.tokenAsRead
+import me.ahoo.wow.spi.ledger.tokenInPartition
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
@@ -72,77 +75,85 @@ abstract class FailureLedgerSpec {
         reason: String = "failed at $fromVersion",
         subscription: SubscriptionId = this.subscription,
         partition: Int = 0,
-    ) = ParkedAggregate(subscription, ref, partition, fromVersion, reason, FAILED_AT + fromVersion)
+        parkingId: String = "park-${ref.id}-$fromVersion",
+    ) = ParkedAggregate.of(
+        subscription = subscription,
+        ref = ref,
+        partition = partition,
+        fromVersion = fromVersion,
+        reason = reason,
+        failedAt = FAILED_AT + fromVersion,
+        parkingId = parkingId,
+    )
 
     @Test
-    fun `replace inserts if absent, rejects invalid inputs, and guards update and delete on all four fields`(): Unit =
-        runBlocking {
-            val first = entry(ref("a"), 3, reason = "boom: ü \" é").copyWith(
-                fromPosition = 42L,
-                fromIncarnation = "inc-1",
-                retries = 1,
-                lastRetryAt = FAILED_AT + 10,
-                retrySpec = SPEC,
-                recoverable = Recoverable.RECOVERABLE,
-                request = LedgerRequest.RETRY,
-                nextAttemptAt = FAILED_AT + 100,
-                revision = 2,
-            )
-            assertThrownBy<IllegalArgumentException> { runBlocking { ledger.replace(null, null) } }
-            ledger.replace(first, first.copyWith(revision = 3)).assert().isFalse()
-            ledger.replace(first, null).assert().isFalse()
-            ledger.replace(null, first).assert().isTrue()
-            ledger.replace(null, first.copyWith(reason = "dup")).assert().isFalse()
-            ledger.parked(subscription, ref("a")).assert().isEqualTo(first)
+    fun `replace inserts if absent, rejects invalid inputs, and guards update and delete on parkingId and revision`():
+        Unit = runBlocking {
+        val first = entry(ref("a"), 3, reason = "boom: ü \" é").copyWith(
+            fromPosition = 42L,
+            fromIncarnation = "inc-1",
+            retries = 1,
+            lastRetryAt = FAILED_AT + 10,
+            retrySpec = SPEC,
+            recoverable = Recoverable.RECOVERABLE,
+            request = LedgerRequest.RETRY,
+            nextAttemptAt = FAILED_AT + 100,
+            revision = 2,
+        )
+        assertThrownBy<IllegalArgumentException> { runBlocking { ledger.replace(null, null) } }
+        ledger.replace(first, first.copyWith(revision = 3)).assert().isFalse()
+        ledger.replace(first, null).assert().isFalse()
+        ledger.replace(null, first).assert().isTrue()
+        ledger.replace(null, first.copyWith(reason = "dup")).assert().isFalse()
+        ledger.parked(subscription, ref("a")).assert().isEqualTo(first)
 
-            // Key mutation is refused before touching storage.
-            assertThrownBy<IllegalArgumentException> {
-                runBlocking { ledger.replace(first, first.copyWith(subscription = another)) }
-            }
-            assertThrownBy<IllegalArgumentException> {
-                runBlocking { ledger.replace(first, first.copyWith(ref = ref("b"))) }
-            }
-
-            // Every single one of the four guard fields (partition, failedAt, fromVersion, revision) must match.
-            val mismatched = listOf(
-                "partition" to first.copyWith(partition = first.partition + 1),
-                "failedAt" to first.copyWith(failedAt = first.failedAt + 1),
-                "fromVersion" to first.copyWith(fromVersion = first.fromVersion + 1),
-                "revision" to first.copyWith(revision = first.revision + 1),
-            )
-            mismatched.forEach { (field, wrong) ->
-                ledger.replace(wrong, first.copyWith(reason = "bad-$field", revision = first.revision + 1))
-                    .assert().describedAs("update mismatch on $field").isFalse()
-                ledger.replace(wrong, null)
-                    .assert().describedAs("delete mismatch on $field").isFalse()
-            }
-            ledger.parked(subscription, ref("a")).assert().isEqualTo(first)
-
-            // Identical row replace succeeds only when the guard matches.
-            ledger.replace(first, first).assert().isTrue()
-
-            // Full replacement including placement columns, clearing nullable fields, and guarded delete.
-            val replaced = first.copyWith(
-                partition = 4,
-                fromVersion = 1,
-                reason = "moved",
-                failedAt = FAILED_AT + 50,
-                fromPosition = null,
-                fromIncarnation = null,
-                skipOnly = true,
-                retrySpec = null,
-                recoverable = Recoverable.UNRECOVERABLE,
-                request = null,
-                nextAttemptAt = null,
-                revision = 3,
-            )
-            ledger.replace(first, replaced).assert().isTrue()
-            ledger.parked(subscription, ref("a")).assert().isEqualTo(replaced)
-            ledger.replace(first, null).assert().isFalse()
-            ledger.replace(replaced, null).assert().isTrue()
-            ledger.parked(subscription, ref("a")).assert().isNull()
-            ledger.replace(replaced, null).assert().isFalse()
+        // Key mutation is refused before touching storage.
+        assertThrownBy<IllegalArgumentException> {
+            runBlocking { ledger.replace(first, first.copyWith(subscription = another)) }
         }
+        assertThrownBy<IllegalArgumentException> {
+            runBlocking { ledger.replace(first, first.copyWith(ref = ref("b"))) }
+        }
+
+        // Both guard fields (parkingId, revision) must match.
+        val mismatched = listOf(
+            "parkingId" to first.copyWith(parkingId = "other-parking-id"),
+            "revision" to first.copyWith(revision = first.revision + 1),
+        )
+        mismatched.forEach { (field, wrong) ->
+            ledger.replace(wrong, first.copyWith(reason = "bad-$field", revision = first.revision + 1))
+                .assert().describedAs("update mismatch on $field").isFalse()
+            ledger.replace(wrong, null)
+                .assert().describedAs("delete mismatch on $field").isFalse()
+        }
+        ledger.parked(subscription, ref("a")).assert().isEqualTo(first)
+
+        // Identical row replace succeeds only when the guard matches.
+        ledger.replace(first, first).assert().isTrue()
+
+        // Full replacement including parkingId and placement columns, clearing nullable fields, and guarded delete.
+        val replaced = first.copyWith(
+            parkingId = "park-a-replaced",
+            partition = 4,
+            fromVersion = 1,
+            reason = "moved",
+            failedAt = FAILED_AT + 50,
+            fromPosition = null,
+            fromIncarnation = null,
+            skipOnly = true,
+            retrySpec = null,
+            recoverable = Recoverable.UNRECOVERABLE,
+            request = null,
+            nextAttemptAt = null,
+            revision = 3,
+        )
+        ledger.replace(first, replaced).assert().isTrue()
+        ledger.parked(subscription, ref("a")).assert().isEqualTo(replaced)
+        ledger.replace(first, null).assert().isFalse()
+        ledger.replace(replaced, null).assert().isTrue()
+        ledger.parked(subscription, ref("a")).assert().isNull()
+        ledger.replace(replaced, null).assert().isFalse()
+    }
 
     @Test
     fun `hold increments revision alone in one write and returns false when absent`(): Unit = runBlocking {
@@ -265,16 +276,24 @@ abstract class FailureLedgerSpec {
 
             val earlier = entry(ref("a"), 2).copyWith(fromPosition = Long.MAX_VALUE)
             entries.park(earlier).changed.assert().isTrue()
-            ledger.parked(subscription, ref("a")).assert().isEqualTo(earlier.at(1))
+            val expectedEarlier = earlier.copyWith(failedAt = parked.failedAt + 1, revision = 1)
+            ledger.parked(subscription, ref("a")).assert().isEqualTo(expectedEarlier)
 
-            val skipOnly = earlier.copyWith(reason = "gone", fromPosition = 0, skipOnly = true)
-            entries.repark(skipOnly).changed.assert().isTrue()
-            ledger.parked(subscription, ref("a")).assert().isEqualTo(skipOnly.at(2))
+            val skipOnly = earlier.copyWith(
+                parkingId = "park-a-skip",
+                reason = "gone",
+                fromPosition = 0,
+                skipOnly = true
+            )
+            entries.repark(earlier.tokenInPartition, skipOnly).changed.assert().isTrue()
+            val expectedSkipOnly = skipOnly.copyWith(failedAt = parked.failedAt + 2, revision = 2)
+            ledger.parked(subscription, ref("a")).assert().isEqualTo(expectedSkipOnly)
 
-            val withoutPosition = earlier.copyWith(fromPosition = null)
-            entries.repark(withoutPosition).changed.assert().isTrue()
-            ledger.parked(subscription, ref("a")).assert().isEqualTo(withoutPosition.at(3))
-            entries.resolveAnywhere(subscription, ref("a")).removedOrNull.assert().isEqualTo(withoutPosition.at(3))
+            val withoutPosition = earlier.copyWith(parkingId = "park-a-nopos", fromPosition = null)
+            entries.repark(skipOnly.tokenInPartition, withoutPosition).changed.assert().isTrue()
+            val expectedWithoutPosition = withoutPosition.copyWith(failedAt = parked.failedAt + 3, revision = 3)
+            ledger.parked(subscription, ref("a")).assert().isEqualTo(expectedWithoutPosition)
+            entries.resolve(withoutPosition.token).removedOrNull.assert().isEqualTo(expectedWithoutPosition)
         }
 
     @Test
@@ -285,31 +304,36 @@ abstract class FailureLedgerSpec {
             }.awaitAll()
         }
         changed.assert().contains(true)
-        ledger.parked(subscription, ref("a"))!!.at(0).assert().isEqualTo(entry(ref("a"), 1))
+        val first = entry(ref("a"), 1)
+        val standing = ledger.parked(subscription, ref("a"))!!
+        standing.failedAt.assert().isGreaterThanOrEqualTo(first.failedAt)
+        standing.copyWith(failedAt = first.failedAt, revision = 0).assert().isEqualTo(first)
     }
 
     @Test
     fun `reparking replaces a parked entry, respects partition fence, and does nothing when absent`(): Unit =
         runBlocking {
-            entries.repark(entry(ref("absent"), 4)).assert().isEqualTo(Parking.Absent)
-            entries.park(entry(ref("a"), 3, partition = 0))
+            val absent = entry(ref("absent"), 4)
+            entries.repark(absent.tokenInPartition, absent).assert().isEqualTo(Parking.Absent)
+            val initial = entry(ref("a"), 3, partition = 0)
+            entries.park(initial)
             entries.park(entry(ref("a"), 3, subscription = another))
-            val rehomed = entry(ref("a"), 3, reason = "moved", partition = 1)
-                .copyWith(fromPosition = null, skipOnly = true)
-            entries.repark(rehomed, from = 0).changed.assert().isTrue()
+            val rehomed = initial.copyWith(reason = "moved", partition = 1, fromPosition = null, skipOnly = true)
+            entries.repark(initial.tokenInPartition, rehomed).changed.assert().isTrue()
             ledger.parked(another, ref("a")).assert().isEqualTo(entry(ref("a"), 3, subscription = another))
             ledger.due(subscription, listOf(1), ParkedAggregate.NEVER).map { it.ref }.assert().containsExactly(ref("a"))
             ledger.due(subscription, listOf(0), ParkedAggregate.NEVER).assert().isEmpty()
 
             // Stale partition fence refuses both repark and resolve.
-            entries.repark(entry(ref("a"), 5, reason = "stale", partition = 0)).changed.assert().isFalse()
-            entries.repark(entry(ref("a"), 5, partition = 2), from = 0).changed.assert().isFalse()
-            entries.resolve(subscription, ref("a"), 0).removedOrNull.assert().isNull()
+            val staleToken = rehomed.token.inPartition(0)
+            entries.repark(staleToken, entry(ref("a"), 5, reason = "stale", partition = 0)).changed.assert().isFalse()
+            entries.repark(staleToken, entry(ref("a"), 5, partition = 2)).changed.assert().isFalse()
+            entries.resolve(staleToken).removedOrNull.assert().isNull()
             ledger.parked(subscription, ref("a")).assert().isEqualTo(rehomed.at(1))
 
-            entries.repark(rehomed.copyWith(reason = "still moved")).changed.assert().isTrue()
-            entries.resolve(subscription, ref("a"), 1).removedOrNull!!.partition.assert().isEqualTo(1)
-            entries.repark(rehomed).assert().isEqualTo(Parking.Absent)
+            entries.repark(rehomed.tokenInPartition, rehomed.copyWith(reason = "still moved")).changed.assert().isTrue()
+            entries.resolve(rehomed.tokenInPartition).removedOrNull!!.partition.assert().isEqualTo(1)
+            entries.repark(rehomed.tokenInPartition, rehomed).assert().isEqualTo(Parking.Absent)
         }
 
     @Test
@@ -413,30 +437,31 @@ abstract class FailureLedgerSpec {
     @Test
     fun `revision increments, stale conditional changes refuse, and concurrent retry claims and specs converge`(): Unit =
         runBlocking {
-            entries.park(entry(ref("a"), 5).copyWith(revision = 9)).changed.assert().isTrue()
-            ledger.parked(subscription, ref("a"))!!.revision.assert().isEqualTo(0L)
-            val scheduled = entries.schedule(subscription, ref("a"), 0, ParkedAggregate.NEVER).afterOrNull!!
+            val parked = entry(ref("a"), 5)
+            entries.park(parked.copyWith(revision = 9)).changed.assert().isTrue()
+            val stored = ledger.parked(subscription, ref("a"))!!
+            stored.revision.assert().isEqualTo(0L)
+            val scheduled = entries.schedule(stored.tokenAsRead, ParkedAggregate.NEVER).afterOrNull!!
             scheduled.revision.assert().isEqualTo(1L)
 
             // Hold bumps revision without unscheduling, refusing stale conditional ops.
             ledger.hold(subscription, ref("a")).assert().isTrue()
             ledger.parked(subscription, ref("a"))!!.nextAttemptAt.assert().isEqualTo(ParkedAggregate.NEVER)
             conditionalChanges(scheduled.revision, FAILED_AT, SPEC).forEach { op ->
-                op.run(entries, subscription, ref("a")).changed.assert().describedAs(op.name).isFalse()
+                op.run(entries, stored.token).changed.assert().describedAs(op.name).isFalse()
             }
 
             // Operator changes unschedule, and concurrent retry specs all land in distinct revisions.
             operatorChanges(SPEC).forEach { op ->
-                op.run(entries, subscription, ref("a")).afterOrNull!!.nextAttemptAt.assert().isNull()
+                op.run(entries, stored.token).afterOrNull!!.nextAttemptAt.assert().isNull()
             }
             val startRev = ledger.parked(subscription, ref("a"))!!.revision
             val specs = coroutineScope {
                 (1..CONCURRENT_PARKS).map { retries ->
                     async(Dispatchers.Default) {
                         entries.applyRetrySpec(
-                            subscription,
-                            ref("a"),
-                            SPEC.copyWith(maxRetries = retries)
+                            stored.token,
+                            SPEC.copyWith(maxRetries = retries),
                         ).afterOrNull!!
                     }
                 }.awaitAll()
@@ -450,7 +475,7 @@ abstract class FailureLedgerSpec {
             val claims = coroutineScope {
                 (1..CONCURRENT_PARKS).map { attempt ->
                     async(Dispatchers.Default) {
-                        entries.claimRetry(subscription, ref("a"), claimRev, FAILED_AT + 100 + attempt).afterOrNull
+                        entries.claimRetry(stored.token.atRevision(claimRev), FAILED_AT + 100 + attempt).afterOrNull
                     }
                 }.awaitAll()
             }.filterNotNull()
@@ -459,10 +484,10 @@ abstract class FailureLedgerSpec {
 
             // Zero retry spec, null clearing, and every Recoverable mark round-trip cleanly.
             val zero = ParkedRetrySpec(0, Duration.ZERO, Duration.ZERO)
-            entries.applyRetrySpec(subscription, ref("a"), zero).afterOrNull!!.retrySpec.assert().isEqualTo(zero)
-            entries.applyRetrySpec(subscription, ref("a"), null).afterOrNull!!.retrySpec.assert().isNull()
+            entries.applyRetrySpec(stored.token, zero).afterOrNull!!.retrySpec.assert().isEqualTo(zero)
+            entries.applyRetrySpec(stored.token, null).afterOrNull!!.retrySpec.assert().isNull()
             Recoverable.entries.forEach { recoverable ->
-                entries.markRecoverable(subscription, ref("a"), recoverable).afterOrNull!!
+                entries.markRecoverable(stored.token, recoverable).afterOrNull!!
                     .recoverable.assert().isEqualTo(recoverable)
             }
         }

@@ -171,7 +171,7 @@ class NodeSubscriptionHealthTest : NodeHealthFixtures() {
             channel.bind(node.address, node.forwardHandler)
             ledgers.forEach { (context, ledger) ->
                 ParkedAggregates(ledger).park(
-                    ParkedAggregate(
+                    ParkedAggregate.of(
                         SubscriptionId(context, "wow.snapshot"),
                         AggregateType(context, "account").ref("t", "a-1"),
                         0,

@@ -46,6 +46,8 @@ class ParkedState {
         private set
     var aggregate: EntryAggregate = EntryAggregate("", "", "", "")
         private set
+    var parkingId: String? = null
+        private set
     var fromVersion: Int = 0
         private set
     var fromPosition: Long? = null
@@ -123,8 +125,8 @@ class ParkedState {
 
     /** Whether [record] says what this state holds already, whenever it was published. */
     fun holds(record: ParkedEntry): Boolean = !resolved && heldFields(record) == listOf(
-        service, context, subscription, aggregate, fromVersion, fromPosition, skipOnly, reason, failedAt, retries,
-        lastRetryAt, retrySpec, recoverable, request, status, nextRetryAt,
+        service, context, subscription, aggregate, parkingId, fromVersion, fromPosition, skipOnly, reason, failedAt,
+        retries, lastRetryAt, retrySpec, recoverable, request, status, nextRetryAt,
     )
 
     /**
@@ -137,8 +139,8 @@ class ParkedState {
     /** The fields of [record] this state keeps, in the order [holds] compares them; it never builds an entry. */
     private fun heldFields(record: ParkedEntry): List<Any?> = with(record) {
         listOf(
-            service, context, subscription, aggregate, fromVersion, fromPosition, skipOnly, reason, failedAt, retries,
-            lastRetryAt, retrySpec, recoverable, request, status, nextRetryAt,
+            service, context, subscription, aggregate, parkingId.takeIf { it.isNotEmpty() }, fromVersion, fromPosition,
+            skipOnly, reason, failedAt, retries, lastRetryAt, retrySpec, recoverable, request, status, nextRetryAt,
         )
     }
 
@@ -148,6 +150,7 @@ class ParkedState {
         context = entry.context
         subscription = entry.subscription
         aggregate = entry.aggregate
+        parkingId = entry.parkingId.takeIf { it.isNotEmpty() }
         fromVersion = entry.fromVersion
         fromPosition = entry.fromPosition
         skipOnly = entry.skipOnly
@@ -167,9 +170,10 @@ class ParkedState {
         requested = null
     }
 
-    /** Resolved; [failedAt] becomes the parking resolved when it is a later one, the bound of the late records. */
+    /** Resolved; [parkingId] and [failedAt] record the latest resolved parking, bounding late records. */
     fun onSourcing(event: ParkedResolved) {
         event.failedAt?.let { failedAt = maxOf(failedAt, it) }
+        event.parkingId?.takeIf { it.isNotEmpty() }?.let { parkingId = it }
         status = ParkedStatus.RESOLVED
         outcome = event.outcome
         resolvedAt = event.resolvedAt

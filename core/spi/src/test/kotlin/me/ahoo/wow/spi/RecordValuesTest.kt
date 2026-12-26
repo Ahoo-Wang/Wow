@@ -27,6 +27,7 @@ import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.ParkingToken
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
@@ -131,6 +132,7 @@ class RecordValuesTest {
         retries = retries,
         retrySpec = ParkedRetrySpec.of(3, 1.seconds, 2.seconds),
         request = LedgerRequest.RETRY,
+        parkingId = "park-1",
     )
 
     private fun stateEvent(version: Int = 1) = StateEventRecord.of(
@@ -268,6 +270,11 @@ class RecordValuesTest {
         valueSemantics({ ParkedRetrySpec.of() }, ParkedRetrySpec.of(maxRetries = 1))
         ParkedRetrySpec.of().copyWith(maxRetries = 1).assert().isEqualTo(ParkedRetrySpec.of(maxRetries = 1))
         valueSemantics({ parked() }, parked().copyWith(revision = 1))
+        valueSemantics({ parked() }, parked().copyWith(parkingId = "park-2"))
+        valueSemantics(
+            { ParkingToken(SubscriptionId("sales", "OrderSaga.onPlaced"), ref, "park-1", 0, 1L) },
+            ParkingToken(SubscriptionId("sales", "OrderSaga.onPlaced"), ref, "park-2", 0, 1L),
+        )
         val group = LeaseGroup.of("", "g")
         valueSemantics({ Lease.of(group, 0, "node-1", 1L, 9L) }, Lease.of(group, 0, "node-1", 2L, 9L))
         Lease.of(
