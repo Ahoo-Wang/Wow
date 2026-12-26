@@ -516,6 +516,50 @@ class QueryRoutesTest {
         none.describe().status.assert().isEqualTo(404)
         none.describe(model = "events").status.assert().isEqualTo(200)
     }
+
+    @Test
+    fun `query failure logs never include exception or failure messages`() {
+        val marker = "SECRET-QUERY-MARKER-619"
+        val logger = org.slf4j.LoggerFactory.getLogger(me.ahoo.wow.http.query.QueryHandler::class.java) as
+            ch.qos.logback.classic.Logger
+        val appender = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>().apply {
+            start()
+        }
+        logger.addAppender(appender)
+        try {
+            val failing = QueryNode(
+                snapshots = {
+                    object : QueryGateway by it {
+                        override suspend fun paged(query: PagedQuery, caller: QueryCaller): PagedList<ObjectNode> =
+                            throw QueryExecutionException("exec-$marker", IllegalStateException("cause-$marker"))
+
+                        override suspend fun listResult(query: ListQuery, caller: QueryCaller): ListResult =
+                            throw QueryExecutionException("no-cause-$marker")
+
+                        override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult =
+                            throw IllegalStateException("unexpected-$marker")
+                    }
+                },
+            )
+            failing.query("""{"kind":"paged","filter":{"op":"match-all"}}""")
+                .assertQueryProblem(500, FrameworkCodes.QUERY_FAILED)
+            failing.query("""{"kind":"list","filter":{"op":"match-all"}}""")
+                .assertQueryProblem(500, FrameworkCodes.QUERY_FAILED)
+            failing.query("""{"kind":"count","filter":{"op":"match-all"}}""")
+                .assertQueryProblem(500, FrameworkCodes.QUERY_FAILED)
+        } finally {
+            logger.detachAppender(appender)
+        }
+        appender.list.isNotEmpty().assert().isTrue()
+        appender.list.forEach { event ->
+            event.formattedMessage.assert().doesNotContain(marker)
+            var proxy = event.throwableProxy
+            while (proxy != null) {
+                proxy.message.orEmpty().assert().doesNotContain(marker)
+                proxy = proxy.cause
+            }
+        }
+    }
 }
 
 /** The violation codes of a problem. */

@@ -21,9 +21,9 @@ import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.api.wire.WaitHeader
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.api.wire.WowStreamEvents
 import me.ahoo.wow.http.ops.OpsPaths
 import me.ahoo.wow.http.problem.Problem
-import me.ahoo.wow.http.query.QueryHandler
 import me.ahoo.wow.http.query.QueryStreams
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.FrameworkErrors
@@ -141,8 +141,8 @@ class HttpReferenceTest {
         hops.forEach { hop -> WaitHeader.parse(hop).hops.assert().hasSize(1) }
 
         val sseTokens = listOf(
-            QueryHandler.ROW,
-            QueryHandler.ERROR,
+            WowStreamEvents.ROW,
+            WowStreamEvents.ERROR,
             QueryStreams.END,
             QueryStreams.COMPLETE,
             QueryStreams.HOLD_EXPIRED,

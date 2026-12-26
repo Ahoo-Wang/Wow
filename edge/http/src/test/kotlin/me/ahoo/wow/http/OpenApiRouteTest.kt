@@ -21,12 +21,13 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.api.wire.WowStreamEvents
 import me.ahoo.wow.http.command.CommandHandler
 import me.ahoo.wow.http.ops.OpsPaths
-import me.ahoo.wow.http.query.QueryHandler
 import me.ahoo.wow.http.query.QueryStreams
 import me.ahoo.wow.http.read.StateHandler
 import me.ahoo.wow.kernel.schedule.ScheduleJob
+import me.ahoo.wow.manifest.PublicRoutes
 import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.copyWith
@@ -266,7 +267,7 @@ class OpenApiRouteTest {
         WowHttpContract.FROM_PARAMETER.assert().isEqualTo(WowPaths.FROM)
         WowHttpContract.TO_PARAMETER.assert().isEqualTo(WowPaths.TO)
         WowHttpContract.LIMIT_PARAMETER.assert().isEqualTo(WowPaths.LIMIT)
-        WowHttpContract.TAG_PARAMETER.assert().isEqualTo("tag")
+        WowHttpContract.TAG_PARAMETER.assert().isEqualTo(PublicRoutes.TAG_PARAM)
         WowHttpContract.REQUEST_ID_HEADER.assert().isEqualTo(WowHeaders.REQUEST_ID)
         WowHttpContract.WAIT_HEADER.assert().isEqualTo(WowHeaders.WAIT)
         WowHttpContract.WAIT_TIMEOUT_HEADER.assert().isEqualTo(WowHeaders.WAIT_TIMEOUT)
@@ -279,13 +280,13 @@ class OpenApiRouteTest {
         WowHttpContract.CACHE_CONTROL_HEADER.assert().isEqualTo(HttpHeaders.CACHE_CONTROL)
         WowHttpContract.CACHE_CONTROL.assert().isEqualTo(EntityTags.CACHE_CONTROL)
         WowHttpContract.REBUILDING_HEADER.assert().isEqualTo(WowHeaders.REBUILDING)
-        WowHttpContract.LAST_EVENT_ID_HEADER.assert().isEqualTo(QueryHandler.LAST_EVENT_ID)
+        WowHttpContract.LAST_EVENT_ID_HEADER.assert().isEqualTo(WowHeaders.LAST_EVENT_ID)
         WowHttpContract.TRACEPARENT_HEADER.assert().isEqualTo(CommandHandler.TRACEPARENT)
         WowHttpContract.MAX_TRACE_LIMIT.assert().isEqualTo(StateHandler.MAX_TRACE_LIMIT)
         WowHttpContract.DEFAULT_TRACE_LIMIT.assert().isEqualTo(StateHandler.DEFAULT_TRACE_LIMIT)
         WowHttpContract.MAX_PARKED_LIST_LIMIT.assert().isEqualTo(ParkedOps.MAX_LIMIT)
-        WowHttpContract.ROW_EVENT.assert().isEqualTo(QueryHandler.ROW)
-        WowHttpContract.ERROR_EVENT.assert().isEqualTo(QueryHandler.ERROR)
+        WowHttpContract.ROW_EVENT.assert().isEqualTo(WowStreamEvents.ROW)
+        WowHttpContract.ERROR_EVENT.assert().isEqualTo(WowStreamEvents.ERROR)
         WowHttpContract.END_EVENT.assert().isEqualTo(QueryStreams.END)
         WowHttpContract.END_REASONS.assert().isEqualTo(
             listOf(

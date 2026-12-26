@@ -81,6 +81,7 @@ class HostDatasetCatalogLkgTest {
             val writer = HostDatasetCatalogSubscriber(
                 QueryDatasets(),
                 options,
+                launch = testCatalogLaunch,
                 client = CatalogFeedClient { CatalogFeedReading.Read(canaryFeed()) },
                 clock = fixedClock,
             )
@@ -98,7 +99,12 @@ class HostDatasetCatalogLkgTest {
             )
             mismatched.forEach { (label, other) ->
                 val coldDatasets = QueryDatasets()
-                val cold = HostDatasetCatalogSubscriber(coldDatasets, other, client = failingClient)
+                val cold = HostDatasetCatalogSubscriber(
+                    coldDatasets,
+                    other,
+                    launch = testCatalogLaunch,
+                    client = failingClient,
+                )
                 cold.initialSync()
                 coldDatasets[AggregateType("shop", "orders")].assert().describedAs(label).isNull()
                 val health = HealthAutoConfiguration.datasetCatalogHealth(cold)
@@ -108,7 +114,12 @@ class HostDatasetCatalogLkgTest {
             }
 
             val sameDatasets = QueryDatasets()
-            val same = HostDatasetCatalogSubscriber(sameDatasets, options, client = failingClient)
+            val same = HostDatasetCatalogSubscriber(
+                sameDatasets,
+                options,
+                launch = testCatalogLaunch,
+                client = failingClient,
+            )
             same.initialSync()
             sameDatasets[AggregateType("shop", "orders")].assert().isNotNull()
             val sameHealth = HealthAutoConfiguration.datasetCatalogHealth(same)
@@ -120,6 +131,7 @@ class HostDatasetCatalogLkgTest {
             val withoutLkg = HostDatasetCatalogSubscriber(
                 QueryDatasets(),
                 options.copy(lkgPath = null),
+                launch = testCatalogLaunch,
                 client = failingClient,
             )
             withoutLkg.initialSync()
@@ -135,6 +147,7 @@ class HostDatasetCatalogLkgTest {
         HostDatasetCatalogSubscriber(
             QueryDatasets(),
             options,
+            launch = testCatalogLaunch,
             client = CatalogFeedClient { CatalogFeedReading.Read(feed) },
             clock = fixedClock,
         ).sync().assert().isEqualTo(1)
@@ -151,6 +164,7 @@ class HostDatasetCatalogLkgTest {
         HostDatasetCatalogSubscriber(
             QueryDatasets(),
             withSecrets,
+            launch = testCatalogLaunch,
             client = CatalogFeedClient { CatalogFeedReading.Read(feed) },
             clock = fixedClock,
         ).sync().assert().isEqualTo(1)
@@ -169,7 +183,12 @@ class HostDatasetCatalogLkgTest {
         logger.addAppender(appender)
         try {
             val renamedDatasets = QueryDatasets()
-            val renamed = HostDatasetCatalogSubscriber(renamedDatasets, options, client = failingClient)
+            val renamed = HostDatasetCatalogSubscriber(
+                renamedDatasets,
+                options,
+                launch = testCatalogLaunch,
+                client = failingClient,
+            )
             renamed.initialSync()
             renamedDatasets[AggregateType("shop", "orders")].assert().isNull()
             val health = HealthAutoConfiguration.datasetCatalogHealth(renamed)
@@ -178,6 +197,28 @@ class HostDatasetCatalogLkgTest {
             appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
                 .any { "stable" in it && "canary" in it }
                 .assert().isTrue()
+        } finally {
+            logger.detachAppender(appender)
+        }
+    }
+
+    @Test
+    fun `corrupt LKG snapshot log records exception class and parse location without echoing payload text`(
+        @TempDir tempDir: Path,
+    ) {
+        val marker = "SECRET-LKG-VALUE-5541"
+        val file = tempDir.resolve("corrupt-lkg.json")
+        Files.writeString(file, """{"channel":"stable","broken": $marker}""")
+        val logger = LoggerFactory.getLogger(DatasetCatalogLkgStore::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            DatasetCatalogLkgStore(file).load().assert().isNull()
+            val warns = appender.list.filter { it.level == Level.WARN }
+            warns.assert().hasSize(1)
+            val event = warns.single()
+            event.formattedMessage.assert().doesNotContain(marker).contains("line 1, column ")
+            event.throwableProxy.assert().isNull()
         } finally {
             logger.detachAppender(appender)
         }

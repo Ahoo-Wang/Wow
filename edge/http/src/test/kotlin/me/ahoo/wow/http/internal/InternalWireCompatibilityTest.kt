@@ -501,12 +501,13 @@ class InternalWireCompatibilityTest {
     fun `HttpClusterChannel treats HTTP 404 as unsent refusal so the sender can execute locally (T3)`(): Unit =
         runBlocking {
             InternalServer(coRouter { GET("/other") { ServerResponse.ok().buildAndAwait() } }).use { older ->
-                val channel = HttpClusterChannel(client, service = SERVICE)
-                val failure = failsWith<ClusterChannelException> {
-                    channel.forward(older.address, forwardCommand("c-404"))
+                HttpClusterChannel.pooled(service = SERVICE).use { channel ->
+                    val failure = failsWith<ClusterChannelException> {
+                        channel.forward(older.address, forwardCommand("c-404"))
+                    }
+                    failure.message.assert().contains("404")
+                    failure.unsent.assert().isTrue()
                 }
-                failure.message.assert().contains("404")
-                failure.unsent.assert().isTrue()
             }
         }
 

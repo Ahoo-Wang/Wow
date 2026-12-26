@@ -22,6 +22,7 @@ import me.ahoo.wow.runtime.node.ParkedView
 import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.spi.truncateUtf16
+import tools.jackson.core.JacksonException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -81,13 +82,17 @@ class WebhookNotifier(
             .build()
         val response = post(request)
         check(response.statusCode() in SUCCESS) {
-            "The webhook answered ${response.statusCode()}: ${response.body().truncateUtf16(MAX_ANSWER)}"
+            "The webhook answered ${response.statusCode()} with a body of ${response.body().length} characters."
         }
         if (format == Format.WECOM) {
-            val code = runCatching { HttpJson.mapper.readTree(response.body())[ERRCODE]?.asInt() }.getOrNull()
-            check(
-                code == null || code == 0
-            ) { "The WeCom robot refused the message: ${response.body().truncateUtf16(MAX_ANSWER)}" }
+            val code = try {
+                HttpJson.mapper.readTree(response.body())[ERRCODE]?.asInt()
+            } catch (_: JacksonException) {
+                null
+            }
+            check(code == null || code == 0) {
+                "The WeCom robot refused the message with errcode $code."
+            }
         }
     }
 
@@ -168,7 +173,6 @@ class WebhookNotifier(
         val DEFAULT_TIMEOUT: Duration = 5.seconds
         private val SUCCESS = 200..299
         private const val ERRCODE = "errcode"
-        private const val MAX_ANSWER = 200
         private const val MAX_REASON = 1_000
         private const val MAX_RESPONSE_BYTES = 64 * 1024
 

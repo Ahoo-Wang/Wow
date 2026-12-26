@@ -140,8 +140,9 @@ class UnaddressedOriginTest {
 
     @Test
     fun `the cluster channel should not dial a member whose address is no host and port`(): Unit = runBlocking {
-        val channel = HttpClusterChannel(service = "basket-service")
-        assertThrownBy<IllegalArgumentException> { runBlocking { channel.connect("${server.address}/x?") } }
-        server.versions.assert().isEmpty()
+        HttpClusterChannel.pooled(service = "basket-service").use { channel ->
+            assertThrownBy<IllegalArgumentException> { runBlocking { channel.connect("${server.address}/x?") } }
+            server.versions.assert().isEmpty()
+        }
     }
 }

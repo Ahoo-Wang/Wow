@@ -121,12 +121,6 @@ object BroadCatchRules {
             AllowedSite(1, "completes every waiting caller's CompletableDeferred exceptionally with the failure"),
         ("edge/client/src/main/kotlin/me/ahoo/wow/client/HttpTransport.kt" to "withRetries") to
             AllowedSite(1, "delegates to OpenOutcome.endedBy which checks Fatals.isFatal and rethrows fatal errors"),
-        ("edge/http/src/main/kotlin/me/ahoo/wow/http/bff/FederatedDatasetBff.kt" to "relay") to
-            AllowedSite(2, "pending edge fatal-guard hardening: BFF upstream relay catches failure before 503"),
-        ("edge/http/src/main/kotlin/me/ahoo/wow/http/internal/ClusterTransport.kt" to "open") to
-            AllowedSite(2, "pending edge fatal-guard unification onto Fatals.fatalIn across cluster transports"),
-        ("edge/http/src/main/kotlin/me/ahoo/wow/http/internal/ClusterTransport.kt" to "post") to
-            AllowedSite(2, "pending edge fatal-guard unification onto Fatals.fatalIn across cluster transports"),
         ("migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/Blocking.kt" to "blockingUse") to
             AllowedSite(1, "attaches close failure via addSuppressed onto the outer failure which is rethrown"),
         ("migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/CheckpointLocks.kt" to "lock") to
@@ -140,12 +134,7 @@ object BroadCatchRules {
     )
 
     /** Untyped `onErrorResume` sites pending fatal-guard hardening or explicitly justified. */
-    val ALLOWED_ON_ERROR_RESUME: Map<Pair<String, String>, AllowedSite> = mapOf(
-        (
-            "platform/console-relay/src/main/kotlin/me/ahoo/wow/platform/console/ConsoleViewStoreRoutes.kt" to
-                "sendUpstream"
-            ) to AllowedSite(1, "pending relay fatal-guard hardening: converts upstream relay error to 502"),
-    )
+    val ALLOWED_ON_ERROR_RESUME: Map<Pair<String, String>, AllowedSite> = emptyMap()
 
     /** Every unguarded broad `catch (…: Throwable)` outside exact [ALLOWED_CATCHES] counts. */
     fun catchViolations(
@@ -512,7 +501,7 @@ object BroadCatchRules {
         }
 
     /** Blanks comments and string/char literals while preserving newlines so line numbers stay exact. */
-    private fun blankCommentsAndStrings(source: String): String {
+    internal fun blankCommentsAndStrings(source: String): String {
         val out = StringBuilder(source.length)
         var i = 0
         while (i < source.length) {

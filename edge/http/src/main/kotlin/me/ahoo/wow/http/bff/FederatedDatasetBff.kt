@@ -48,6 +48,8 @@ import me.ahoo.wow.http.query.DatasetListingSupport
 import me.ahoo.wow.http.query.PeerDatasetListing
 import me.ahoo.wow.http.requestContext
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.PublicRoutes
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.json.WowJson
 import org.reactivestreams.Subscription
 import org.springframework.core.io.buffer.DataBuffer
@@ -103,8 +105,9 @@ class FederatedDatasetBffOptions @JvmOverloads constructor(
         require(upstreams.isNotEmpty()) { "FederatedDatasetBffOptions.upstreams must not be empty." }
         val normalized = LinkedHashMap<String, URI>(upstreams.size)
         upstreams.forEach { (name, uri) ->
-            require(name.isNotBlank() && '/' !in name && name.none(Char::isWhitespace) && name != "." && name != "..") {
-                "Invalid upstream name '$name': must be a non-blank single path segment."
+            require(VALID_UPSTREAM_NAME.matches(name) && name != "." && name != "..") {
+                "Invalid upstream name '$name': must contain only RFC 3986 unreserved characters (A-Za-z0-9._~-) " +
+                    "and not be '.' or '..'."
             }
             require(uri.scheme == "http" || uri.scheme == "https") {
                 "Upstream '$name' must use an http or https URL."
@@ -286,7 +289,7 @@ private class FederatedDatasetBffHandler(
         return relay(upstream, finalSpec)
     }
 
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught", "ThrowsCount")
     private suspend fun relay(upstream: String, spec: WebClient.RequestHeadersSpec<*>): ServerResponse {
         val head = CompletableDeferred<ProxyHead>()
         val chunks = Channel<DataBuffer>(STREAM_BUFFER_CHUNKS, onUndeliveredElement = DataBufferUtils::release)
@@ -302,6 +305,11 @@ private class FederatedDatasetBffHandler(
                 chunks.close(cancelled)
                 throw cancelled
             } catch (failure: Throwable) {
+                Fatals.fatalIn(failure)?.let { fatal ->
+                    head.completeExceptionally(fatal)
+                    chunks.close(fatal)
+                    throw fatal
+                }
                 if (!head.completeExceptionally(failure)) {
                     chunks.close(failure)
                 } else {
@@ -318,6 +326,7 @@ private class FederatedDatasetBffHandler(
         } catch (failure: Throwable) {
             chunks.cancel()
             job.cancel()
+            Fatals.fatalIn(failure)?.let { throw it }
             logger.warn(failure) { "Dataset BFF proxy call to upstream '$upstream' failed." }
             val code = if (isTimeout(failure)) FrameworkCodes.QUERY_TIMEOUT else FrameworkCodes.PEER_UNAVAILABLE
             return statuses.problemOf(code, "Dataset upstream '$upstream' is unavailable.").respond()
@@ -421,6 +430,7 @@ private class FederatedDatasetBffHandler(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
+        Fatals.fatalIn(failure)?.let { throw it }
         refusalOf(failure) ?: Listing.Degraded.also {
             logger.warn(failure) { "Dataset BFF degraded: upstream '$upstream' failed during directory listing." }
         }
@@ -548,7 +558,7 @@ private class WebClientDatasetDirectoryFetcher(private val webClient: WebClient)
 
     private fun encodeTagQuery(tag: String): String {
         val encoded = URLEncoder.encode(tag, Charsets.UTF_8).replace("+", "%20")
-        return "?${DatasetListingSupport.TAG_PARAM}=$encoded"
+        return "?${PublicRoutes.TAG_PARAM}=$encoded"
     }
 }
 
@@ -634,6 +644,7 @@ private const val HEX_RADIX = 16
 private const val HEX_SHIFT = 4
 private const val PERCENT_ESCAPE_LENGTH = 3
 private const val MAX_CAUSE_DEPTH = 16
+private val VALID_UPSTREAM_NAME = Regex("""^[A-Za-z0-9._~-]+$""")
 private val ENCODED_SEPARATORS = listOf("%2f", "%5c", "%3b")
 
 /** The statuses of an upstream that refused the caller: the caller's, not the upstream's failure (#9800). */

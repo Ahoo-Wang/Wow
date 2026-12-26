@@ -16,6 +16,12 @@
 package me.ahoo.wow.spring.boot.query
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.annotation.InternalWowApi
 import java.net.InetSocketAddress
@@ -105,3 +111,13 @@ internal fun testOptions(port: Int, lkgPath: Path): HostDatasetCatalogOptions =
         lkgPath = lkgPath,
         precedence = DatasetPrecedence.FILE_FIRST,
     )
+
+private val TEST_CATALOG_SCOPE = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+internal val testCatalogLaunch: (String, suspend () -> Boolean) -> Job = { _, round ->
+    TEST_CATALOG_SCOPE.launch {
+        while (isActive && round()) {
+            // Next round runs until round returns false or the job is cancelled.
+        }
+    }
+}

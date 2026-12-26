@@ -62,7 +62,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Two nodes of one service in one JVM, each serving its internal port on bare Reactor Netty and reaching the other's
- * through [HttpClusterChannel] and [HttpSignalSender] over h2c: they share an in-memory log and lease
+ * through [HttpClusterChannel.pooled] (HTTP/1.1) and [HttpSignalSender] (h2c): they share an in-memory log and lease
  * store, as nodes share their backend.
  */
 class HttpClusterTest {
@@ -90,7 +90,7 @@ class HttpClusterTest {
             two.projected.assert().containsExactly(id)
             one.registry.size.assert().isEqualTo(0)
             two.sender.dropped.assert().isEqualTo(0)
-            two.server.versions.assert().isNotEmpty().containsOnly("HTTP/2.0")
+            two.server.versions.assert().isNotEmpty().containsOnly("HTTP/1.1")
             one.server.versions.assert().isNotEmpty().containsOnly("HTTP/2.0")
         }
 
@@ -153,22 +153,23 @@ class HttpClusterTest {
             val cluster = cluster(forwardTimeout = 300.milliseconds)
             val (one, two, id) = cluster.forwarded()
             val gate = CompletableDeferred<Unit>().also { two.hold = it }
-            val channel = HttpClusterChannel(InternalHttp.client(), streams = 1)
-            val router = PartitionedRouter(listOf(one.ownership), channel, cluster.options)
-            // The one stream to the owner: a forward it is deciding.
-            val held = async { router.route(one.model, cluster.command(id), null, nowhere) }
-            eventually { two.decided.size == 1 }
+            HttpClusterChannel.pooled(streams = 1).use { channel ->
+                val router = PartitionedRouter(listOf(one.ownership), channel, cluster.options)
+                // The one stream to the owner: a forward it is deciding.
+                val held = async { router.route(one.model, cluster.command(id), null, nowhere) }
+                eventually { two.decided.size == 1 }
 
-            val busy = router.route(one.model, cluster.command(id), null, nowhere)
-            val withdrawn = router.route(one.model, cluster.command(id), one.waitOf(200.milliseconds), nowhere)
+                val busy = router.route(one.model, cluster.command(id), null, nowhere)
+                val withdrawn = router.route(one.model, cluster.command(id), one.waitOf(200.milliseconds), nowhere)
 
-            busy.committed.error!!.code.assert().isEqualTo(ResultCodes.BUSY)
-            withdrawn.committed.error!!.code.assert().isEqualTo(ResultCodes.WAIT_TIMEOUT)
-            gate.complete(Unit)
-            // The owner answered the held forward past its deadline, within the grace: its commit, not unknown.
-            held.await().committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-            two.decided.assert().hasSize(1)
-            one.decided.assert().isEmpty()
+                busy.committed.error!!.code.assert().isEqualTo(ResultCodes.BUSY)
+                withdrawn.committed.error!!.code.assert().isEqualTo(ResultCodes.WAIT_TIMEOUT)
+                gate.complete(Unit)
+                // The owner answered the held forward past its deadline, within the grace: its commit, not unknown.
+                held.await().committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+                two.decided.assert().hasSize(1)
+                one.decided.assert().isEmpty()
+            }
         }
 
     @Test
@@ -178,20 +179,21 @@ class HttpClusterTest {
             val cluster = cluster()
             val (one, two, id) = cluster.forwarded()
             val gate = CompletableDeferred<Unit>().also { two.hold = it }
-            val channel = HttpClusterChannel(InternalHttp.client())
-            val router = PartitionedRouter(listOf(one.ownership), channel, cluster.options)
-            // The aggregate's lane on the owner is taken by a decide that waits for the gate.
-            val held = async { router.route(one.model, cluster.command(id), null, nowhere) }
-            eventually { two.decided.size == 1 }
+            HttpClusterChannel.pooled().use { channel ->
+                val router = PartitionedRouter(listOf(one.ownership), channel, cluster.options)
+                // The aggregate's lane on the owner is taken by a decide that waits for the gate.
+                val held = async { router.route(one.model, cluster.command(id), null, nowhere) }
+                eventually { two.decided.size == 1 }
 
-            val withdrawn = router.route(one.model, cluster.command(id), one.waitOf(300.milliseconds), nowhere)
+                val withdrawn = router.route(one.model, cluster.command(id), one.waitOf(300.milliseconds), nowhere)
 
-            withdrawn.committed.status.assert().isEqualTo(CommandResult.Status.FAILED)
-            withdrawn.committed.error!!.code.assert().isEqualTo(ResultCodes.WAIT_TIMEOUT)
-            gate.complete(Unit)
-            held.await().committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-            two.decided.assert().hasSize(1)
-            one.decided.assert().isEmpty()
+                withdrawn.committed.status.assert().isEqualTo(CommandResult.Status.FAILED)
+                withdrawn.committed.error!!.code.assert().isEqualTo(ResultCodes.WAIT_TIMEOUT)
+                gate.complete(Unit)
+                held.await().committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+                two.decided.assert().hasSize(1)
+                one.decided.assert().isEmpty()
+            }
         }
 
     /** Fails a forward that would run the command here. */
@@ -323,6 +325,7 @@ class HttpNode(val name: String, private val cluster: HttpCluster) {
         cluster.options,
         subscriptions,
     )
+    private val channel = HttpClusterChannel.pooled()
     private val coordinator = WaitCoordinator(
         Executor(kernel),
         registry,
@@ -330,7 +333,7 @@ class HttpNode(val name: String, private val cluster: HttpCluster) {
         signals,
         Origin(SERVICE, name),
         WaitOptions(),
-        router = PartitionedRouter(listOf(ownership), HttpClusterChannel(client), cluster.options),
+        router = PartitionedRouter(listOf(ownership), channel, cluster.options),
     )
 
     suspend fun deposit(
@@ -343,6 +346,7 @@ class HttpNode(val name: String, private val cluster: HttpCluster) {
         hold?.complete(Unit)
         ownership.stop()
         sender.close()
+        channel.close()
         server.close()
     }
 }

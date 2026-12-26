@@ -84,6 +84,7 @@ class HostDatasetCatalogProtectionTest {
         return HostDatasetCatalogSubscriber(
             datasets,
             HostDatasetCatalogOptions(endpoint = "http://catalog", lkgPath = lkg, precedence = precedence),
+            launch = testCatalogLaunch,
             client = CatalogFeedClient { since ->
                 val next = feeds.removeFirstOrNull() ?: throw IOException("unreachable")
                 CatalogFeedReading.Read(
@@ -144,6 +145,7 @@ class HostDatasetCatalogProtectionTest {
         val subscriber = HostDatasetCatalogSubscriber(
             datasets,
             options,
+            launch = testCatalogLaunch,
             client = CatalogFeedClient { since ->
                 val next = feeds.removeFirst()
                 CatalogFeedReading.Read(

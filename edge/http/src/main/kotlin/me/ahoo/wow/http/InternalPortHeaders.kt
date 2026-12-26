@@ -56,7 +56,8 @@ internal object InternalPortHeaders {
  * headers as every other route of the public port does, since the service behind may take them where it is reached, and
  * gives its answers the public port's security headers. Any other header is the relayed service's to read or refuse.
  */
-internal class RelayedRequests(
+@InternalWowApi
+class RelayedRequests(
     private val statuses: ErrorStatuses = ErrorStatuses(Manifest()),
 ) : HandlerFilterFunction<ServerResponse, ServerResponse> {
     override fun filter(request: ServerRequest, next: HandlerFunction<ServerResponse>): Mono<ServerResponse> {

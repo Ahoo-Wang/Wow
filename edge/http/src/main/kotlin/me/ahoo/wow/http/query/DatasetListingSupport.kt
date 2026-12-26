@@ -18,6 +18,7 @@ import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.http.EntityTags
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.manifest.PublicRoutes
 import org.springframework.http.HttpHeaders
 import org.springframework.web.reactive.function.server.ServerRequest
 
@@ -32,25 +33,22 @@ import org.springframework.web.reactive.function.server.ServerRequest
  * Listing response envelopes and `ETag` formats stay owned by each route.
  */
 internal object DatasetListingSupport {
-    /** The sole optional query parameter accepted by dataset listing routes. */
-    const val TAG_PARAM: String = "tag"
-
     /** Validates the optional single non-blank `tag` query parameter of a dataset listing [request]. */
     fun tagParameter(request: ServerRequest, statuses: ErrorStatuses): String? {
         val params = request.queryParams()
-        val unexpected = params.keys.firstOrNull { it != TAG_PARAM }
+        val unexpected = params.keys.firstOrNull { it != PublicRoutes.TAG_PARAM }
         if (unexpected != null) {
             val detail = "'$unexpected' is a query parameter, which this route does not take: " +
-                "only '$TAG_PARAM' is supported."
+                "only '${PublicRoutes.TAG_PARAM}' is supported."
             throw ProblemException(
                 statuses.problemOf(FrameworkCodes.QUERY_INVALID, detail)
                     .copyWith(violations = listOf(Violation(unexpected, FrameworkCodes.QUERY_INVALID, detail))),
             )
         }
-        val values = params[TAG_PARAM] ?: return null
+        val values = params[PublicRoutes.TAG_PARAM] ?: return null
         if (values.size != 1 || values.single().isBlank()) {
-            val detail = "Query parameter '$TAG_PARAM' must be a single non-blank value."
-            val violation = Violation(TAG_PARAM, FrameworkCodes.QUERY_INVALID, detail)
+            val detail = "Query parameter '${PublicRoutes.TAG_PARAM}' must be a single non-blank value."
+            val violation = Violation(PublicRoutes.TAG_PARAM, FrameworkCodes.QUERY_INVALID, detail)
             throw ProblemException(
                 statuses.problemOf(FrameworkCodes.QUERY_INVALID, detail)
                     .copyWith(violations = listOf(violation)),

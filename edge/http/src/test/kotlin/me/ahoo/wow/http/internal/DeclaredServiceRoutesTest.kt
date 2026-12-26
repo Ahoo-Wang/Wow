@@ -64,8 +64,10 @@ class DeclaredServiceRoutesTest {
 
     @Test
     fun `a forward from a node of the same service runs`(): Unit = runBlocking {
-        HttpClusterChannel(client, service = SERVICE).forward(server.address, forwardCommand("c-1"))
-            .result!!.commandId.assert().isEqualTo("c-1")
+        HttpClusterChannel.pooled(service = SERVICE).use { channel ->
+            channel.forward(server.address, forwardCommand("c-1"))
+                .result!!.commandId.assert().isEqualTo("c-1")
+        }
         received.map { it.command.id }.assert().containsExactly("c-1")
     }
 
@@ -91,13 +93,17 @@ class DeclaredServiceRoutesTest {
 
     @Test
     fun `a refused forward is a refusal the sender runs itself (D223)`(): Unit = runBlocking {
-        val failure = failsWith<ClusterChannelException> {
-            HttpClusterChannel(client, service = OTHER).forward(server.address, forwardCommand())
+        HttpClusterChannel.pooled(service = OTHER).use { channel ->
+            val failure = failsWith<ClusterChannelException> {
+                channel.forward(server.address, forwardCommand())
+            }
+            failure.unsent.assert().isTrue()
+            failure.message.assert().contains("403")
         }
-        failure.unsent.assert().isTrue()
-        failure.message.assert().contains("403")
-        failsWith<ClusterChannelException> { HttpClusterChannel(client).forward(server.address, forwardCommand()) }
-            .unsent.assert().isTrue()
+        HttpClusterChannel.pooled().use { channel ->
+            failsWith<ClusterChannelException> { channel.forward(server.address, forwardCommand()) }
+                .unsent.assert().isTrue()
+        }
         received.assert().isEmpty()
     }
 
@@ -158,8 +164,10 @@ class DeclaredServiceRoutesTest {
                 { signals += it }
             ),
         ).use { open ->
-            HttpClusterChannel(client).forward(open.address, forwardCommand("c-9")).result!!.commandId.assert()
-                .isEqualTo("c-9")
+            HttpClusterChannel.pooled().use { channel ->
+                channel.forward(open.address, forwardCommand("c-9")).result!!.commandId.assert()
+                    .isEqualTo("c-9")
+            }
         }
     }
 

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.spring.boot.security
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spring.boot.WowProperties
 import org.springframework.context.annotation.Condition
 import org.springframework.context.annotation.ConditionContext
@@ -27,7 +28,8 @@ import org.springframework.core.type.AnnotatedTypeMetadata
  * host the header is the client's own, which the host did not read: nothing forwards it, unless the operator
  * lists it in `wow.peer.forwarded-headers`.
  */
-internal object IdentityRelaying {
+@InternalWowApi
+object IdentityRelaying {
     private const val HEADER = "CoSec-Identity"
 
     /** `gateway` and `forwarded-identity`, by their [letters]. */
@@ -58,7 +60,7 @@ internal object IdentityRelaying {
     private fun letters(value: String?): String = value.orEmpty().filter(Char::isLetterOrDigit).lowercase()
 
     /** [believesIdentity], as a condition of a bean. */
-    class Believed : Condition {
+    internal class Believed : Condition {
         override fun matches(context: ConditionContext, metadata: AnnotatedTypeMetadata): Boolean =
             believesIdentity(context.environment)
     }

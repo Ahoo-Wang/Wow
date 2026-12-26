@@ -525,9 +525,11 @@ private fun decodeCursor(cursor: String): ParkedKey? {
         emptyList()
     }
     val key = parts.takeIf { it.size == CURSOR_PARTS }?.let { part ->
-        runCatching {
+        try {
             ParkedKey(SubscriptionId(part[0], part[1]), AggregateType(part[2], part[3]).ref(part[4], part[5]))
-        }.getOrNull()
+        } catch (_: IllegalArgumentException) {
+            null
+        }
     }
     return key
 }

@@ -168,6 +168,182 @@ class SpringdocMergeTest {
         WowOpenApiSecurity.NONE.toString().assert().isEqualTo("WowOpenApiSecurity(schemes={})")
     }
 
+    @Test
+    fun `paths matching by position join under the application key and rename inline path parameters`() {
+        val target = springdoc().path(
+            "/a/{x}",
+            PathItem().get(
+                Operation().operationId("appGet").addParametersItem(pathParam("x")),
+            ),
+        )
+        val wowDoc = OpenAPI(SpecVersion.V31)
+            .info(Info().title("shop-service").version("1"))
+            .paths(
+                Paths().addPathItem(
+                    "/a/{y}",
+                    PathItem().post(
+                        Operation().operationId("wowPost")
+                            .addParametersItem(pathParam("y"))
+                            .addParametersItem(
+                                io.swagger.v3.oas.models.parameters.Parameter().`in`("header").name("y"),
+                            ),
+                    ),
+                ),
+            )
+        SpringdocMerge.merge(target, wowDoc)
+        target.paths.keys.assert().containsExactly("/a/{x}")
+        val merged = target.paths["/a/{x}"]!!
+        merged.get.operationId.assert().isEqualTo("appGet")
+        merged.post.operationId.assert().isEqualTo("wowPost")
+        merged.post.parameters.single { it.`in` == "path" }.name.assert().isEqualTo("x")
+        // Non-path parameters with the same name are left untouched.
+        merged.post.parameters.single { it.`in` == "header" }.name.assert().isEqualTo("y")
+    }
+
+    @Test
+    fun `positional path join inlines renamed ref path parameters without mutating components`() {
+        val target = springdoc().path(
+            "/shop/cart/{cartId}/put-item",
+            PathItem().get(
+                Operation().operationId("appCart").addParametersItem(pathParam("cartId")),
+            ),
+        )
+        val wowDoc = OpenAPI(SpecVersion.V31)
+            .info(Info().title("shop-service").version("1"))
+            .components(
+                Components().addParameters(
+                    "id",
+                    pathParam("id").description("Aggregate id").schema(StringSchema()),
+                ),
+            )
+            .paths(
+                Paths().addPathItem(
+                    "/shop/cart/{id}/put-item",
+                    PathItem().post(
+                        Operation().operationId("wowPut").addParametersItem(
+                            io.swagger.v3.oas.models.parameters.Parameter().`$ref`("#/components/parameters/id"),
+                        ),
+                    ),
+                ),
+            )
+        SpringdocMerge.merge(target, wowDoc)
+        target.paths.keys.assert().containsExactly("/shop/cart/{cartId}/put-item")
+        val inlined = target.paths["/shop/cart/{cartId}/put-item"]!!.post.parameters.single()
+        inlined.`$ref`.assert().isNull()
+        inlined.`in`.assert().isEqualTo("path")
+        inlined.name.assert().isEqualTo("cartId")
+        inlined.required.assert().isEqualTo(true)
+        inlined.description.assert().isEqualTo("Aggregate id")
+        // Shared component parameter keeps its original name for other Wow routes.
+        target.components.parameters["id"]!!.name.assert().isEqualTo("id")
+    }
+
+    @Test
+    fun `positional path join merges path-level parameters and leaves non-path or unresolved refs untouched`() {
+        val target = springdoc().path(
+            "/a/{x}/b/{z}",
+            PathItem().get(Operation().operationId("appGet")),
+        )
+        val wowDoc = OpenAPI(SpecVersion.V31)
+            .info(Info().title("shop-service").version("1"))
+            .components(
+                Components()
+                    .addParameters("hdr", io.swagger.v3.oas.models.parameters.Parameter().`in`("header").name("x-hdr"))
+                    .addParameters("first", pathParam("p1")),
+            )
+            .paths(
+                Paths().addPathItem(
+                    "/a/{p1}/b/{z}",
+                    PathItem()
+                        .addParametersItem(
+                            io.swagger.v3.oas.models.parameters.Parameter().`$ref`("#/components/parameters/first"),
+                        )
+                        .addParametersItem(
+                            io.swagger.v3.oas.models.parameters.Parameter().`$ref`("#/components/parameters/hdr"),
+                        )
+                        .addParametersItem(pathParam("z"))
+                        .post(
+                            Operation().operationId("wowPost")
+                                .addParametersItem(pathParam("z"))
+                                .addParametersItem(refParam("#/components/parameters/hdr"))
+                                .addParametersItem(refParam("#/components/parameters/missing"))
+                                .addParametersItem(refParam("external.json#/p")),
+                        ),
+                ),
+            )
+        SpringdocMerge.merge(target, wowDoc)
+        target.paths.keys.assert().containsExactly("/a/{x}/b/{z}")
+        val params = target.paths["/a/{x}/b/{z}"]!!.post.parameters
+        params.count { it.`in` == "path" && it.name == "x" }.assert().isEqualTo(1)
+        params.count { it.`in` == "path" && it.name == "z" }.assert().isEqualTo(1)
+        params.count { it.`$ref` == "#/components/parameters/hdr" }.assert().isEqualTo(1)
+        params.any { it.`$ref` == "#/components/parameters/missing" }.assert().isTrue()
+        params.any { it.`$ref` == "external.json#/p" }.assert().isTrue()
+    }
+
+    @Test
+    fun `regex-distinct Wow routes sharing a position stay on separate keys instead of overwriting each other`() {
+        val wowDoc = OpenAPI(SpecVersion.V31)
+            .info(Info().title("shop-service").version("1"))
+            .paths(
+                Paths()
+                    .addPathItem(
+                        "/shop/entries/{kind:[a-z]+}",
+                        PathItem().get(Operation().operationId("byKind").addParametersItem(pathParam("kind"))),
+                    )
+                    .addPathItem(
+                        "/shop/entries/{n:[0-9]+}",
+                        PathItem().get(Operation().operationId("byNum").addParametersItem(pathParam("n"))),
+                    ),
+            )
+        // Alone: both regex-distinct Wow GETs survive on their own keys.
+        val alone = springdoc()
+        SpringdocMerge.merge(alone, wowDoc)
+        alone.paths.keys.assert().containsExactlyInAnyOrder("/shop/entries/{kind:[a-z]+}", "/shop/entries/{n:[0-9]+}")
+        alone.paths["/shop/entries/{kind:[a-z]+}"]!!.get.operationId.assert().isEqualTo("byKind")
+        alone.paths["/shop/entries/{n:[0-9]+}"]!!.get.operationId.assert().isEqualTo("byNum")
+
+        // Beside an application POST at the same position: first Wow GET joins the app path, second stays distinct.
+        val besideApp = springdoc().path(
+            "/shop/entries/{id}",
+            PathItem().post(Operation().operationId("appPost").addParametersItem(pathParam("id"))),
+        )
+        SpringdocMerge.merge(besideApp, wowDoc)
+        besideApp.paths.keys.assert().containsExactlyInAnyOrder("/shop/entries/{id}", "/shop/entries/{n:[0-9]+}")
+        besideApp.paths["/shop/entries/{id}"]!!.post.operationId.assert().isEqualTo("appPost")
+        besideApp.paths["/shop/entries/{id}"]!!.get.operationId.assert().isEqualTo("byKind")
+        besideApp.paths["/shop/entries/{id}"]!!.get.parameters.single().name.assert().isEqualTo("id")
+        besideApp.paths["/shop/entries/{n:[0-9]+}"]!!.get.operationId.assert().isEqualTo("byNum")
+        besideApp.paths["/shop/entries/{n:[0-9]+}"]!!.get.parameters.single().name.assert().isEqualTo("n")
+    }
+
+    @Test
+    fun `exact-key Wow route merges into application path before regex-distinct sibling regardless of order`() {
+        val routes = listOf(
+            "/shop/entries/{code:[a-z]+}" to Operation().operationId("byCode").addParametersItem(pathParam("code")),
+            "/shop/entries/{id}" to Operation().operationId("byId").addParametersItem(pathParam("id")),
+        )
+        listOf(routes, routes.reversed()).forEach { ordered ->
+            val target = springdoc().path(
+                "/shop/entries/{id}",
+                PathItem().post(Operation().operationId("appPost").addParametersItem(pathParam("id"))),
+            )
+            val wowPaths = Paths()
+            ordered.forEach { (path, op) -> wowPaths.addPathItem(path, PathItem().get(op)) }
+            val wowDoc = OpenAPI(SpecVersion.V31).info(Info().title("shop-service").version("1")).paths(wowPaths)
+            SpringdocMerge.merge(target, wowDoc)
+            target.paths.keys.assert().containsExactlyInAnyOrder("/shop/entries/{id}", "/shop/entries/{code:[a-z]+}")
+            target.paths["/shop/entries/{id}"]!!.post.operationId.assert().isEqualTo("appPost")
+            target.paths["/shop/entries/{id}"]!!.get.operationId.assert().isEqualTo("byId")
+            target.paths["/shop/entries/{code:[a-z]+}"]!!.get.operationId.assert().isEqualTo("byCode")
+        }
+    }
+
+    private fun pathParam(name: String) =
+        io.swagger.v3.oas.models.parameters.Parameter().`in`("path").name(name).required(true)
+
+    private fun refParam(ref: String) = io.swagger.v3.oas.models.parameters.Parameter().`$ref`(ref)
+
     /** springdoc's document of an application without its own OpenAPI bean: its default info. */
     private fun springdoc(): OpenAPI = OpenAPI(SpecVersion.V31).info(Info().title("OpenAPI definition").version("v0"))
 
