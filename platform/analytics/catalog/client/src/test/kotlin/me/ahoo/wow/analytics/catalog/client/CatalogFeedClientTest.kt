@@ -101,6 +101,21 @@ class CatalogFeedClientTest {
             catalog.requestTimeout = Duration.ZERO
         }
         assertThrows<WowConfigurationException> { DatasetCatalogOptions.from(zeroTimeout) }
+
+        listOf("", "  ", "1st", "bad channel").forEach { invalid ->
+            val badChannel = DatasetCatalogProperties().apply {
+                catalog.endpoint = "http://catalog.local"
+                catalog.channel = invalid
+            }
+            assertThrows<WowConfigurationException> { DatasetCatalogOptions.from(badChannel) }
+                .key.assert().describedAs(invalid).isEqualTo("wow.query.dataset.catalog.channel")
+        }
+
+        val trimmedChannel = DatasetCatalogProperties().apply {
+            catalog.endpoint = "http://catalog.local"
+            catalog.channel = " canary-1 "
+        }
+        DatasetCatalogOptions.from(trimmedChannel).channel.assert().isEqualTo("canary-1")
     }
 
     @Test

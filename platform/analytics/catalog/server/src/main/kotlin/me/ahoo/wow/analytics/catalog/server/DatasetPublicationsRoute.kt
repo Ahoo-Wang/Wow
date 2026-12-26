@@ -18,65 +18,59 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.client.PublicationFeed
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
-import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.annotation.RouteMethod
+import me.ahoo.wow.api.annotation.RouteQuery
+import me.ahoo.wow.api.annotation.ServiceRoute
 import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.snapshots
-import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.http.caller.PublicCallers
-import me.ahoo.wow.http.problem.Problem
-import me.ahoo.wow.manifest.FrameworkErrors
-import me.ahoo.wow.spi.json.WowJson
-import org.springframework.http.HttpHeaders
-import org.springframework.http.MediaType
-import org.springframework.web.reactive.function.server.RouterFunction
-import org.springframework.web.reactive.function.server.ServerRequest
-import org.springframework.web.reactive.function.server.ServerResponse
-import org.springframework.web.reactive.function.server.bodyValueAndAwait
-import org.springframework.web.reactive.function.server.coRouter
+import me.ahoo.wow.api.route.RouteCall
+import me.ahoo.wow.kernel.route.MalformedRouteRequestException
 
 /**
- * Incremental HTTP publication feed (`GET /analytics-catalog/publications`):
+ * The incremental publication feed the query nodes poll, a service route of the context:
+ * `GET /analytics-catalog/publications`.
  *
- * - Authenticated by [callers] and restricted to [AnalyticsCatalogRoles.READERS] in the `(platform)` tenant
- *   (because publications carry physical storage bindings across the control-plane → query-node boundary).
- * - Filters by OR-matched `app`, `contexts`, and `tags`, resolves per-dataset version via `appOverrides` >
- *   `channels[channel]` > `channels[stable]` > `current` (when `channels` is empty), and supports incremental `since`
- *   cursor filtering: active matching datasets on full fetch; on incremental fetch (`since` set), retired datasets and
- *   datasets that no longer match or have no version on the channel emit a `RETIRED` withdrawal tombstone carrying
- *   the dataset name alone (no table, schema, or policy).
+ * - [CatalogRouteAuthorizer] keeps it to [AnalyticsCatalogRoles.READERS] of the `(platform)` tenant, because a
+ *   publication carries its storage binding across the control-plane → query-node boundary. The feed itself reads the
+ *   datasets as trusted code does, unbounded.
+ * - It takes the datasets that match `app`, `contexts` or `tags` (any of them; every dataset when none is given), each
+ *   in the version `appOverrides` > `channels[channel]` > `channels[stable]` > `current` (when `channels` is empty)
+ *   names. Without `since` it answers those. With it, it answers what changed since, and a dataset that is retired, no
+ *   longer matches or has no version on the channel is a `RETIRED` withdrawal, which carries the dataset's name alone
+ *   (no table, schema, or policy).
  * - An incremental answer starts [DatasetPublicationWatcher.CLOCK_MARGIN] before `since`, as the node's own watcher
  *   reads: a change's time is its event's, and one of an earlier time may become readable after the cursor moved on. So
  *   the last changes are answered again, and a subscriber applies a publication it has already as no change.
- * - Responds with `Cache-Control: private, no-cache`.
+ * - The edge answers it as any read: `Cache-Control: private, no-cache`, with no `ETag`.
  */
-class DatasetPublicationsRoute(
-    private val queries: () -> NodeQueryApi,
-    private val callers: PublicCallers,
-) {
-    /** Mounts `GET /analytics-catalog/publications`. */
-    fun router(): RouterFunction<ServerResponse> = coRouter {
-        GET(PATH, ::handle)
-    }
+class DatasetPublicationsRoute(private val queries: () -> NodeQueryApi) {
+    /**
+     * The datasets published to query nodes on [channel] (`stable` by default; a letter, then letters, digits, `_` or
+     * `-`) that match [app], or one of the comma-separated non-blank [contexts] or [tags]; every dataset when none of
+     * the three is given. With [since] (`0` or more, the `cursor` of an earlier answer), only what changed since, a
+     * dataset to stop serving as a `RETIRED` withdrawal.
+     */
+    @Suppress("UnusedParameter") // The route's call: its caller is authorized before, nothing of it decides the answer.
+    @ServiceRoute(method = RouteMethod.GET, path = "publications")
+    suspend fun publications(
+        call: RouteCall,
+        @RouteQuery app: String?,
+        @RouteQuery contexts: String?,
+        @RouteQuery tags: String?,
+        @RouteQuery channel: String?,
+        @RouteQuery since: Long?,
+    ): PublicationFeed = loadFeed(
+        FeedQuery(
+            app = appOf(app),
+            contexts = namesOf("contexts", contexts),
+            tags = namesOf("tags", tags),
+            channel = channelOf(channel),
+            since = cursorOf(since),
+        ),
+    )
 
-    internal suspend fun handle(request: ServerRequest): ServerResponse {
-        val caller = callers.callerOf(request)
-        authorize(caller)?.let { return it }
-
-        val query = parseQuery(request) ?: return problem(
-            FrameworkCodes.REQUEST_MALFORMED,
-            "Invalid query parameters: 'channel' must match [A-Za-z][A-Za-z0-9_-]* and 'since' must be a non-negative integer.",
-        )
-
-        val feed = loadFeed(query)
-        val bytes = WowJson.mapper.writeValueAsBytes(feed)
-        return ServerResponse.ok()
-            .header(HttpHeaders.CACHE_CONTROL, CACHE_CONTROL)
-            .contentType(MediaType.APPLICATION_JSON)
-            .bodyValueAndAwait(bytes)
-    }
-
-    internal suspend fun loadFeed(query: FeedQuery): PublicationFeed {
+    private suspend fun loadFeed(query: FeedQuery): PublicationFeed {
         val rows = queries().trusted().unbounded().snapshots<DatasetState>().list(
             listQuery {
                 query.since?.let { since ->
@@ -129,47 +123,7 @@ class DatasetPublicationsRoute(
         )
     }
 
-    private suspend fun authorize(caller: Caller): ServerResponse? {
-        if (caller.roles.none { it in AnalyticsCatalogRoles.READERS }) {
-            return problem(
-                FrameworkCodes.AUTH_FORBIDDEN,
-                "${caller.subject ?: "Caller"} reads no publication: it needs one of ${AnalyticsCatalogRoles.READERS}.",
-            )
-        }
-        return null
-    }
-
-    private fun parseQuery(request: ServerRequest): FeedQuery? {
-        val params = request.queryParams()
-        val app = params.getFirst("app")?.trim()?.takeIf { it.isNotEmpty() }
-        val contexts = parseCsvSet(params["contexts"])
-        val tags = parseCsvSet(params["tags"])
-        val channel = params.getFirst("channel")?.trim()?.takeIf { it.isNotEmpty() }
-            ?: DatasetDistribution.STABLE_CHANNEL
-        if (!CHANNEL_NAME.matches(channel)) return null
-        val sinceRaw = params.getFirst("since")?.trim()?.takeIf { it.isNotEmpty() }
-        val since = if (sinceRaw == null) {
-            null
-        } else {
-            val parsed = sinceRaw.toLongOrNull() ?: return null
-            if (parsed < 0L) return null
-            parsed
-        }
-        return FeedQuery(app = app, contexts = contexts, tags = tags, channel = channel, since = since)
-    }
-
-    private fun parseCsvSet(values: List<String>?): Set<String> =
-        values.orEmpty()
-            .flatMap { it.split(',') }
-            .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
-            .toSet()
-
-    private suspend fun problem(code: String, detail: String): ServerResponse {
-        val error = FrameworkErrors.BY_CODE.getValue(code)
-        return Problem.of(error.status, FrameworkErrors.TITLES.getValue(code), detail, code).respond()
-    }
-
-    internal data class FeedQuery(
+    private data class FeedQuery(
         val app: String?,
         val contexts: Set<String>,
         val tags: Set<String>,
@@ -177,9 +131,45 @@ class DatasetPublicationsRoute(
         val since: Long?,
     )
 
-    companion object {
-        const val PATH: String = "/analytics-catalog/publications"
-        const val CACHE_CONTROL: String = "private, no-cache"
-        private val CHANNEL_NAME = Regex("[A-Za-z][A-Za-z0-9_-]*")
+    private companion object {
+        val CHANNEL_NAME = Regex("[A-Za-z][A-Za-z0-9_-]*")
+
+        fun appOf(value: String?): String? {
+            if (value == null) return null
+            val trimmed = value.trim()
+            if (trimmed.isEmpty()) {
+                throw MalformedRouteRequestException("app", "app must not be blank.")
+            }
+            return trimmed
+        }
+
+        /** The non-blank names a comma-separated query parameter lists, none when it is left out. */
+        fun namesOf(parameter: String, value: String?): Set<String> {
+            if (value == null) return emptySet()
+            val names = value.split(',').map { it.trim() }
+            if (names.any { it.isEmpty() }) {
+                throw MalformedRouteRequestException(
+                    parameter,
+                    "$parameter must be a comma-separated list of non-blank names.",
+                )
+            }
+            return names.toSet()
+        }
+
+        fun channelOf(value: String?): String {
+            if (value == null) return DatasetDistribution.STABLE_CHANNEL
+            val channel = value.trim()
+            if (!CHANNEL_NAME.matches(channel)) {
+                throw MalformedRouteRequestException("channel", "channel must match ${CHANNEL_NAME.pattern}.")
+            }
+            return channel
+        }
+
+        fun cursorOf(value: Long?): Long? {
+            if (value != null && value < 0L) {
+                throw MalformedRouteRequestException("since", "since must be a cursor of the feed, 0 or more.")
+            }
+            return value
+        }
     }
 }

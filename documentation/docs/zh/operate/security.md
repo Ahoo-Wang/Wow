@@ -181,7 +181,7 @@ fun shipping(): CommandAuthorizer = CommandAuthorizer { caller, action ->
 | 不带聚合 ID 的命令路由，例如创建或挂载命令 | `<context>:<command>` | `<aggregate>`：`order` |
 | 一个聚合类型的快照重建 | `<context>:wow.snapshot.RebuildSnapshot` | `snapshot/<aggregate>` |
 | 定时任务的命令 | `<context>:wow.schedule.EnableJob` 及其他任务命令 | `schedule/<job>` |
-| 服务路由 | `<context>:<route>` | `route/<route>` |
+| 服务路由 | `<context>:<route>`：`analytics-catalog:publications` | `route/<route>`：`route/publications` |
 | 查询或状态路由 | `http:<METHOD>` | 它的路径 |
 
 不带聚合 ID 的路由把 ID 留给服务端选择，所以它的 HTTP 请求只作用于聚合类型，而进程内的命令作用于它指向的聚合，在服务端选定 ID 之前作用于 `<aggregate>/(none)`：不带 ID 的创建命令在获得 ID 之前就被授权，所以授权器拒绝的请求不会读写存储。这种命令的策略要同时写出带 ID 和不带 ID 的聚合类型。`http:` 动作上的策略从不覆盖命令路由和服务路由：它们处于各自上下文的命名空间。

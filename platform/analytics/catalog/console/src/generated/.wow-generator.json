@@ -9,13 +9,13 @@
     "analytics-catalog/dataset/queryClient.ts": "67c0cd91be5c0c5417e7f86e2de3f8c66d041cf5f7aa55e2d6b4df9c6069a2f9",
     "analytics-catalog/enums.ts": "9a2345785933095db62a3a408209e644beb040809b93f4094dc77ed924378d6a",
     "analytics-catalog/index.ts": "56d341ecd040265db434cc088428d58ba3f69cd12b6bc0d8c1521588bb4738d2",
-    "analytics-catalog/manifest.ts": "a67f532943d225b538c3eb580123806ab7270785dd3648d8ad5962812869d402",
-    "analytics-catalog/routes.ts": "ee039211e23a7774b114b68d851b25ddde90ffebe6f6e05ca261af8d66abd50b",
+    "analytics-catalog/manifest.ts": "2d0cd691d5b9bc0611fee185944dedeff32f4abfc5fa3aec996a0895e588e7a0",
+    "analytics-catalog/routes.ts": "85ae73ea9253678d93d9f9d03634ed28a8c26446ef7cc5a5b6de2abcc26ac372",
     "analytics-catalog/source/aggregate.ts": "4e767ddd2a606cccdc5fdec75217da6123219a897542c1bcff59b7e2cc062ecc",
     "analytics-catalog/source/commandClient.ts": "2b9fa1e20f2dbf0467e081ec1632b848539f3ac1b4576575d9a85cb3037f6216",
     "analytics-catalog/source/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "analytics-catalog/source/queryClient.ts": "572c9ef845f40a5bc7ebaa5b0aea7dbb52557d614829efeac935cccc0192dfd7",
-    "analytics-catalog/types.ts": "769ff9afa2076b0be3a4b6ff4f5dbf016c9ada094ba893d6338ece7f5918b299",
+    "analytics-catalog/types.ts": "94f3d08d5ad444a163f0f6d39362e4c00008877c134d93ebe9dffb90fe6eb239",
     "index.ts": "8967377c1d9185ff9a38139bfec65c29425ee5689daeeb06d46ab12bfbbce0f0"
   }
 }

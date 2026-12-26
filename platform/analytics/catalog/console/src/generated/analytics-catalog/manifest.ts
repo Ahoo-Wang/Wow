@@ -38,6 +38,7 @@ export const AnalyticsCatalogManifest: RoutingManifest = {
         },
       ],
       routes: [
+        { name: 'publications', route: { method: 'GET', path: '/analytics-catalog/publications' } },
         { name: 'referenceActions', route: { method: 'GET', path: '/analytics-catalog/datasets/{dataset}/reference-actions' } },
         { name: 'sendReferenceAction', route: { method: 'POST', path: '/analytics-catalog/datasets/{dataset}/rows/{field}/{id}/{command}' } },
         { name: 'settings', route: { method: 'GET', path: '/analytics-catalog/settings' } },

@@ -67,9 +67,6 @@ object CallerFunnelRules {
             "operator schedule routes, authenticated via Authenticator.public",
         "edge/http/src/main/kotlin/me/ahoo/wow/http/ops/SubscriptionRoutes.kt" to
             "operator subscription routes on the public port, authenticated via Authenticator.public",
-        "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
-            "DatasetPublicationsRoute.kt" to
-            "analytics catalog publications feed, authenticated via PublicCallers",
         "platform/view-store/view-store-server/src/main/kotlin/me/ahoo/wow/viewstore/server/" +
             "ViewStoreCapabilities.kt" to
             "view store capabilities route, authenticated via PublicCallers",

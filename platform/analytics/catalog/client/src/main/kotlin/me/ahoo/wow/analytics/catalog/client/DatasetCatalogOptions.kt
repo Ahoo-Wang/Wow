@@ -35,6 +35,8 @@ internal data class DatasetCatalogOptions(
     val headers: Map<String, String> = emptyMap(),
 ) {
     companion object {
+        private val CHANNEL_NAME = Regex("[A-Za-z][A-Za-z0-9_-]*")
+
         /** The settings [properties] give, or a [WowConfigurationException] naming the key that cannot be. */
         fun from(properties: DatasetCatalogProperties): DatasetCatalogOptions {
             val catalog = properties.catalog
@@ -45,6 +47,16 @@ internal data class DatasetCatalogOptions(
                     "must not be blank when catalog subscription is enabled",
                     "Set ${DatasetCatalogProperties.CATALOG_PREFIX}.endpoint to the analytics catalog base URL.",
                 )
+            val channel = catalog.channel.trim()
+            if (!CHANNEL_NAME.matches(channel)) {
+                refuse(
+                    "channel",
+                    catalog.channel,
+                    "must match ${CHANNEL_NAME.pattern}",
+                    "Set ${DatasetCatalogProperties.CATALOG_PREFIX}.channel to a channel name " +
+                        "(for example, '${DatasetCatalogProperties.DEFAULT_CHANNEL}').",
+                )
+            }
             requirePositive("poll-interval", catalog.pollInterval)
             requirePositive("request-timeout", catalog.requestTimeout)
             if (catalog.reconcileInterval.isNegative) {
@@ -60,7 +72,7 @@ internal data class DatasetCatalogOptions(
                 app = catalog.app,
                 contexts = catalog.contexts.toList(),
                 tags = catalog.tags.toList(),
-                channel = catalog.channel,
+                channel = channel,
                 pollInterval = catalog.pollInterval,
                 reconcileInterval = catalog.reconcileInterval,
                 requestTimeout = catalog.requestTimeout,

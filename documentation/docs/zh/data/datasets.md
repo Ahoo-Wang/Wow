@@ -137,7 +137,7 @@ flowchart LR
 - **分析师自建 ClickHouse 视图：** 分析目录只检测定义直接引用的来源列与带类型 JSON 子路径，无法感知分析师自建 SQL 视图底层又读取了什么。若因超出声明式定义边界（如 `UNION ALL`）而将自建 SQL 视图登记为 `ANALYST` 源，请把视图建在独立的视图数据库中而非 Sink 库内，以免重建 Sink 库时将其一并删掉；上游表列换类型时需先重建该视图再重新发布数据集（[重建数仓](../operate/clickhouse#rebuild-the-warehouse)）。
 - **关闭监听器：** 设置 `wow.analytics.catalog.watch.enabled: false` 后，目录不再定期巡检数仓元数据，也无法察觉列类型变化。
 - **通道固定自动推进：** 每次来源变化、发布或回滚时都会复核所有通道与应用固定。若某个固定的旧版本视图已在下线后被删，或会削弱当前保护、改变行作用域、引用了类型已变的源列，或因“来源缺失/审核中”以外的原因无法编译（有来源缺失或审核中时，其余来源仍照常比对），固定会自动推进至数据集当前在服版本（历史记录为 `DatasetDistributionConfigured`）。对视图已删的版本执行固定或通道提升会被拒绝，须先执行 `RollbackDataset` 重建其视图。如需重新固定旧定义，请先执行 `RollbackDataset` 按当前保护重新发布，再固定新生成的版本号。10.0.0 之前设置的固定在同样时机及下一次 `PublishDataset` 时校验。
-- **发布流增量撤回：** 在 `/analytics-catalog/publications` 的 `since` 增量轮询中，已下线、不再匹配目标筛选或所请求通道已无版本的数据集均会返回 `RETIRED` 撤回墓碑（仅携带数据集名称，不含表名、模式或访问策略），订阅节点据此立即撤回而无需等待下一次全量对账。
+- **发布流增量撤回：** 在 `GET /analytics-catalog/publications`（目录的一条服务路由，列在 Manifest 与 OpenAPI 文档里）的 `since` 增量轮询中，已下线、不再匹配目标筛选或所请求通道已无版本的数据集均会返回 `RETIRED` 撤回墓碑（仅携带数据集名称，不含表名、模式或访问策略），订阅节点据此立即撤回而无需等待下一次全量对账。
 
 </details>
 
@@ -158,4 +158,4 @@ flowchart LR
 | `analytics.catalog.editor` | 起草与修订来源和数据集，执行发布、回滚与下线 |
 | `analytics.catalog.viewer` | 只读浏览分析目录 |
 
-以上均为平台角色，仅对平台租户 `(platform)` 的调用方生效（[平台角色](../operate/security#platform-roles)）。查询已发布的数据集无需任何目录角色，仅服从服务节点的查询策略。配置项位于 `wow.analytics.catalog.*`（详见 [`platform/analytics/catalog` README](https://github.com/Ahoo-Wang/Wow/tree/main/platform/analytics/catalog)），控制台操作见[分析目录控制台](../operate/analytics-catalog-console)，业务租户消费门户见 [Wow Insights](./insights)，9.x 迁移见[平台服务](../migrate/platform)。
+以上均为平台角色，仅对平台租户 `(platform)` 的调用方生效（[平台角色](../operate/security#platform-roles)）。查询已发布的数据集无需任何目录角色，仅服从服务节点的查询策略。订阅发布流的服务则须持有其中之一（[谁能做什么](../operate/analytics-catalog-console#who-may-do-what)）。配置项位于 `wow.analytics.catalog.*`（详见 [`platform/analytics/catalog` README](https://github.com/Ahoo-Wang/Wow/tree/main/platform/analytics/catalog)），控制台操作见[分析目录控制台](../operate/analytics-catalog-console)，业务租户消费门户见 [Wow Insights](./insights)，9.x 迁移见[平台服务](../migrate/platform)。
