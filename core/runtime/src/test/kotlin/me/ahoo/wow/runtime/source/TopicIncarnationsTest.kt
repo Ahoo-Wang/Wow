@@ -39,7 +39,9 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.SourceSignal
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
 import java.time.Instant
@@ -79,7 +81,9 @@ class TopicIncarnationsTest {
 
             // Bounded: a read placed in the new incarnation finds nothing at its offset, and would wait for it.
             assertThrownBy<TopicIncarnationException> {
-                runBlocking { withTimeout(10.seconds) { guarded.read(TOPIC, 0, 10).toList() } }
+                runBlocking {
+                    withTimeout(10.seconds) { guarded.read(TOPIC, 0, ReadPosition.Resume.of(10)).toList() }
+                }
             }.hasMessageContaining("created again").hasMessageContaining(B).hasMessageContaining(A)
         }
 
@@ -91,8 +95,12 @@ class TopicIncarnationsTest {
             write(15)
 
             // Bounded, so that a read placed in the new incarnation ends with what it read instead of waiting for more.
-            assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 10).take(1).toList() } }
-            assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 10, 12).toList() } }
+            assertThrownBy<TopicIncarnationException> {
+                runBlocking { guarded.read(TOPIC, 0, ReadPosition.Resume.of(10)).take(1).toList() }
+            }
+            assertThrownBy<TopicIncarnationException> {
+                runBlocking { guarded.read(TOPIC, 0, ReadPosition.Resume.of(10), 12).toList() }
+            }
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, 0) } }
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, listOf(0)) } }
         }
@@ -101,7 +109,7 @@ class TopicIncarnationsTest {
     fun `a read placed in its incarnation is checked once, at its placement, and hands the source's messages on as they are`():
         Unit = runBlocking {
         val guarded = incarnations.guarded(told, A)
-        val placed = guarded.read(TOPIC, 0, 0).take(3)
+        val placed = guarded.read(TOPIC, 0, ReadPosition.First.of()).take(3)
         val read = coroutineScope {
             val reading = async { placed.toList() }
             // Placed: the topic's incarnation was asked once.
@@ -116,7 +124,7 @@ class TopicIncarnationsTest {
             withTimeout(10.seconds) { reading.await() }
         }
 
-        read.map { it.offset }.assert().containsExactly(0L, 1L, 2L)
+        read.filterIsInstance<SourceMessage>().map { it.offset }.assert().containsExactly(0L, 1L, 2L)
         // Asked at the placement alone: nothing per message.
         told.asked.get().assert().isEqualTo(1)
     }
@@ -126,10 +134,12 @@ class TopicIncarnationsTest {
         val guarded = incarnations.guarded(told, A)
         write(3)
         guarded.offsets(TOPIC, 0).end.assert().isEqualTo(3L)
-        guarded.read(TOPIC, 0, 0).take(3).toList().size.assert().isEqualTo(3)
+        guarded.read(TOPIC, 0, ReadPosition.First.of()).take(3).toList().size.assert().isEqualTo(3)
 
         told.incarnation = B
-        assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 0).take(3).toList() } }
+        assertThrownBy<TopicIncarnationException> {
+            runBlocking { guarded.read(TOPIC, 0, ReadPosition.First.of()).take(3).toList() }
+        }
         assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, 0) } }
         assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, listOf(0)) } }
         told.asked.get().assert().isEqualTo(5)
@@ -139,10 +149,9 @@ class TopicIncarnationsTest {
     fun `a read of its own incarnation reads as the source does, and a source that tells none is not guarded`(): Unit =
         runBlocking {
             write(3)
-            incarnations.guarded(
-                told,
-                A
-            ).read(TOPIC, 0, 1, 3).toList().map { it.offset }.assert().containsExactly(1L, 2L)
+            incarnations.guarded(told, A)
+                .read(TOPIC, 0, ReadPosition.Resume.of(1), 3).toList()
+                .filterIsInstance<SourceMessage>().map { it.offset }.assert().containsExactly(1L, 2L)
             told.asked.get().assert().isEqualTo(2)
             incarnations.guarded(topics, null).assert().isSameAs(topics)
         }
@@ -158,7 +167,8 @@ class TopicIncarnationsTest {
         told.incarnation = B
         guarded.offsets(OTHER, 0).end.assert().isEqualTo(1L)
         guarded.offsets(OTHER, listOf(0)).getValue(0).end.assert().isEqualTo(1L)
-        guarded.read(OTHER, 0, 0, 1).toList().map { it.offset }.assert().containsExactly(0L)
+        guarded.read(OTHER, 0, ReadPosition.First.of(), 1).toList()
+            .filterIsInstance<SourceMessage>().map { it.offset }.assert().containsExactly(0L)
     }
 
     @Test
@@ -298,19 +308,22 @@ class TopicIncarnationsTest {
                 override suspend fun incarnation(topic: String): String =
                     told.incarnation(topic).also { askedOnce.complete(Unit) }
 
-                override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
-                    var emitted = 0
-                    topics.read(topic, partition, from, until).collect { message ->
-                        emit(message)
-                        emitted++
-                        if (emitted == 1) gate.await()
+                override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+                    flow {
+                        var emitted = 0
+                        topics.read(topic, partition, from, until).collect { message ->
+                            emit(message)
+                            emitted++
+                            if (emitted == 1) gate.await()
+                        }
                     }
-                }
             }
             val guarded = incarnations.guarded(gated, A)
             val result = coroutineScope {
                 val reading = async {
-                    runCatching { withTimeout(10.seconds) { guarded.read(TOPIC, 0, 0, 3).toList() } }
+                    runCatching {
+                        withTimeout(10.seconds) { guarded.read(TOPIC, 0, ReadPosition.First.of(), 3).toList() }
+                    }
                 }
                 withTimeout(10.seconds) { askedOnce.await() }
                 told.incarnation = B
@@ -330,14 +343,17 @@ class TopicIncarnationsTest {
             override suspend fun incarnation(topic: String): String =
                 told.incarnation(topic).also { askedOnce.complete(Unit) }
 
-            override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
-                gate.await()
-            }
+            override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+                flow {
+                    gate.await()
+                }
         }
         val guarded = incarnations.guarded(emptyGated, A)
         val result = coroutineScope {
             val reading = async {
-                runCatching { withTimeout(10.seconds) { guarded.read(TOPIC, 0, 0, 3).toList() } }
+                runCatching {
+                    withTimeout(10.seconds) { guarded.read(TOPIC, 0, ReadPosition.First.of(), 3).toList() }
+                }
             }
             withTimeout(10.seconds) { askedOnce.await() }
             told.incarnation = B
@@ -356,7 +372,9 @@ class TopicIncarnationsTest {
             val guarded = incarnations.guarded(told, A)
 
             // Same incarnation: early termination succeeds and asks before and after reading.
-            guarded.read(TOPIC, 0, 0, 3).firstOrNull { it.offset == 0L }!!.offset.assert().isEqualTo(0L)
+            guarded.read(TOPIC, 0, ReadPosition.First.of(), 3)
+                .firstOrNull { it is SourceMessage && it.offset == 0L }!!.let { it as SourceMessage }
+                .offset.assert().isEqualTo(0L)
             told.asked.get().assert().isEqualTo(2)
 
             // Spanning recreation: even though firstOrNull matches the first record and aborts the flow,
@@ -364,11 +382,12 @@ class TopicIncarnationsTest {
             val gate = CompletableDeferred<Unit>()
             val enteredRead = CompletableDeferred<Unit>()
             val gated = object : PartitionedSource by told {
-                override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
-                    enteredRead.complete(Unit)
-                    gate.await()
-                    topics.read(topic, partition, from, until).collect { emit(it) }
-                }
+                override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+                    flow {
+                        enteredRead.complete(Unit)
+                        gate.await()
+                        topics.read(topic, partition, from, until).collect { emit(it) }
+                    }
             }
             val entries = TopicEntries(TOPIC, incarnations.guarded(gated, A), 1)
             val result = coroutineScope {
@@ -393,13 +412,14 @@ class TopicIncarnationsTest {
         val enteredRead = CompletableDeferred<Unit>()
         val stuck = CompletableDeferred<Unit>()
         val hanging = object : PartitionedSource by told {
-            override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
-                enteredRead.complete(Unit)
-                stuck.await()
-            }
+            override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+                flow {
+                    enteredRead.complete(Unit)
+                    stuck.await()
+                }
         }
         val guarded = incarnations.guarded(hanging, A)
-        val job = launch { guarded.read(TOPIC, 0, 0, 3).toList() }
+        val job = launch { guarded.read(TOPIC, 0, ReadPosition.First.of(), 3).toList() }
         withTimeout(10.seconds) { enteredRead.await() }
         told.asked.get().assert().isEqualTo(1)
         job.cancelAndJoin()
@@ -410,12 +430,15 @@ class TopicIncarnationsTest {
     fun `a bounded read that fails in the source propagates its failure without masking it`(): Unit = runBlocking {
         val boom = IllegalStateException("broker error")
         val failing = object : PartitionedSource by told {
-            override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
-                told.incarnation = B
-                throw boom
-            }
+            override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+                flow {
+                    told.incarnation = B
+                    throw boom
+                }
         }
-        val caught = runCatching { incarnations.guarded(failing, A).read(TOPIC, 0, 0, 3).toList() }.exceptionOrNull()
+        val caught = runCatching {
+            incarnations.guarded(failing, A).read(TOPIC, 0, ReadPosition.First.of(), 3).toList()
+        }.exceptionOrNull()
         caught.assert().isSameAs(boom)
         told.asked.get().assert().isEqualTo(1)
     }

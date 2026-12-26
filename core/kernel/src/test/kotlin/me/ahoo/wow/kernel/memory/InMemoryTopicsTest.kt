@@ -14,12 +14,16 @@
 package me.ahoo.wow.kernel.memory
 
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceGap
 import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
@@ -38,6 +42,44 @@ class InMemoryTopicsTest : TopicTransportSpec() {
 
     override suspend fun newTopic(partitions: Int): String =
         "topic-${created.incrementAndGet()}".also { topics.create(it, partitions) }
+
+    override fun sourceWith(policy: OffsetGapPolicy): PartitionedSource = object : PartitionedSource by topics {
+        override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?) =
+            kotlinx.coroutines.flow.flow {
+                val previous = topics.offsetGap
+                topics.offsetGap = policy
+                try {
+                    topics.read(topic, partition, from, until).collect { emit(it) }
+                } finally {
+                    topics.offsetGap = previous
+                }
+            }
+    }
+
+    override suspend fun retain(topic: String, partition: Int, from: Long): Boolean {
+        topics.retain(topic, partition, from)
+        return true
+    }
+
+    override suspend fun truncate(topic: String, partition: Int, toOffset: Long, newEpoch: Int): Boolean {
+        topics.truncate(topic, partition, toOffset, newEpoch)
+        return true
+    }
+
+    override suspend fun setLeaderEpoch(topic: String, partition: Int, epoch: Int): Boolean {
+        topics.setLeaderEpoch(topic, partition, epoch)
+        return true
+    }
+
+    override suspend fun recreate(topic: String, partitions: Int): Boolean {
+        topics.recreate(topic, partitions)
+        return true
+    }
+
+    override suspend fun advanceEmpty(topic: String, partition: Int, count: Long): Boolean {
+        topics.advanceEmpty(topic, partition, count)
+        return true
+    }
 
     @Test
     fun `a failing broker should acknowledge nothing`(): Unit = runBlocking {
@@ -59,7 +101,9 @@ class InMemoryTopicsTest : TopicTransportSpec() {
         topics.send("t", (0 until 4).map { TopicMessage.of("k", byteArrayOf(it.toByte())) })
         topics.retain("t", 0, 2)
         topics.offsets("t", 0).assert().isEqualTo(PartitionOffsets.of(2, 4))
-        topics.read("t", 0, 0, 4).toList().map { it.offset }.assert().containsExactly(2L, 3L)
+        val signals = topics.read("t", 0, ReadPosition.First.of(0), 4).toList()
+        signals[0].assert().isEqualTo(SourceGap.of(0, 2))
+        signals.filterIsInstance<SourceMessage>().map { it.offset }.assert().containsExactly(2L, 3L)
         topics.send("t", TopicMessage.of("k", byteArrayOf(9)))
         topics.messages("t").map { it.offset }.assert().containsExactly(2L, 3L, 4L)
         topics.retain("t", 0, 10)
@@ -79,8 +123,9 @@ class InMemoryTopicsTest : TopicTransportSpec() {
         (0..1).forEach { partition ->
             val offsets = topics.offsets("t", partition)
             (offsets.end - offsets.start).assert().isEqualTo(100L)
-            // A reader behind the messages kept reads on from the oldest kept.
-            topics.read("t", partition, 0, offsets.end).toList().map { it.offset }.assert()
+            // A first reader behind the messages kept emits a SourceGap and reads on from the oldest kept.
+            topics.read("t", partition, ReadPosition.First.of(0), offsets.end).toList()
+                .filterIsInstance<SourceMessage>().map { it.offset }.assert()
                 .isEqualTo((offsets.start until offsets.end).toList())
         }
         (topics.offsets("t", 0).end + topics.offsets("t", 1).end).assert().isEqualTo(100_000L)
@@ -99,16 +144,20 @@ class InMemoryTopicsTest : TopicTransportSpec() {
     fun `bounded read should handle empty ranges, wait up to until, and complete past retention`(): Unit = runBlocking {
         val topics = InMemoryTopics(1)
         topics.send("t", (0 until 4).map { TopicMessage.of("k", byteArrayOf(it.toByte())) })
-        topics.read("t", 0, 2, 2).toList().assert().isEmpty()
-        topics.read("t", 0, 4, 2).toList().assert().isEmpty()
-        topics.read("t", 0, 1, 3).toList().map { it.offset }.assert().containsExactly(1L, 2L)
+        topics.read("t", 0, ReadPosition.Resume.of(2), 2).toList().assert().isEmpty()
+        topics.read("t", 0, ReadPosition.Resume.of(4), 2).toList().assert().isEmpty()
+        topics.read("t", 0, ReadPosition.Resume.of(1), 3).toList()
+            .filterIsInstance<SourceMessage>().map { it.offset }.assert().containsExactly(1L, 2L)
 
-        val waiting = async { topics.read("t", 0, 3, 6).toList().map { it.offset } }
         topics.send("t", listOf(TopicMessage.of("k", byteArrayOf(4)), TopicMessage.of("k", byteArrayOf(5))))
-        withTimeout(5.seconds) { waiting.await() }.assert().containsExactly(3L, 4L, 5L)
+        val read = async {
+            topics.read("t", 0, ReadPosition.Resume.of(3), 6).toList()
+                .filterIsInstance<SourceMessage>().map { it.offset }
+        }
+        withTimeout(5.seconds) { read.await() }.assert().containsExactly(3L, 4L, 5L)
 
         topics.retain("t", 0, 6)
-        topics.read("t", 0, 0, 6).toList().assert().isEmpty()
+        topics.read("t", 0, ReadPosition.First.of(0), 6).toList().assert().containsExactly(SourceGap.of(0, 6))
     }
 
     @Test

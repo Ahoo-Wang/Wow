@@ -29,7 +29,8 @@ import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceSignal
 
 /**
  * The incarnation of a context's command [topic] its intake reads ([PartitionedSource.incarnation]): a topic deleted
@@ -113,8 +114,8 @@ internal class IntakeIncarnation(
      * touch the broker (#10655).
      */
     val guarded: PartitionedSource = object : PartitionedSource by base {
-        override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> =
-            if (reads()) base.read(topic, partition, from) else flow { awaitCancellation() }
+        override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+            if (reads()) base.read(topic, partition, from, until) else flow { awaitCancellation() }
 
         override suspend fun offsets(topic: String, partition: Int): PartitionOffsets =
             if (reads()) base.offsets(topic, partition) else PartitionOffsets.of(0L, 0L)

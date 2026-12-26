@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.kafka
 
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -26,6 +27,7 @@ import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeHeaders
+import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.tck.ExactJson
 import org.junit.jupiter.api.AfterAll
@@ -57,7 +59,10 @@ class KafkaStateEventTest {
             if (count == 0) {
                 emptyList()
             } else {
-                withTimeout(30.seconds) { source.read(topic, partition, 0).take(count).toList() }
+                withTimeout(30.seconds) {
+                    source.read(topic, partition, ReadPosition.First.of()).filterIsInstance<SourceMessage>().take(count)
+                        .toList()
+                }
                     .map { partition to it }
             }
         }

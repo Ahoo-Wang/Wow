@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -29,7 +30,12 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.transport.OffsetGapException
+import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.spi.transport.PartitionOffsets
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceGap
+import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.clients.consumer.ConsumerRecord
@@ -181,13 +187,15 @@ class KafkaTransportUnitTest {
             mock.schedulePollTask { (2L..4L).forEach { mock.addRecord(record(it, "v$it")) } }
             mock.schedulePollTask { (5L..6L).forEach { mock.addRecord(record(it, "v$it")) } }
             val source = KafkaPartitionedSource({ mock }, pollTimeout = 1.milliseconds)
-            val read = withTimeout(10.seconds) { source.read(topic, 0, 4).take(3).toList() }
+            val read = withTimeout(10.seconds) {
+                source.read(topic, 0, ReadPosition.Resume.of(4)).filterIsInstance<SourceMessage>().take(3).toList()
+            }
             read.map { it.offset }.assert().containsExactly(4L, 5L, 6L)
             read.map { String(it.value) }.assert().containsExactly("v4", "v5", "v6")
             read[0].key.assert().isEqualTo("shop.order/t/o-1")
             read[0].headers.assert().isEqualTo(mapOf("wow-kind" to "state-event"))
             mock.closed().assert().isTrue()
-            assertThrows<IllegalArgumentException> { runBlocking { source.read(topic, 0, -1).toList() } }
+            assertThrows<IllegalArgumentException> { ReadPosition.Resume.of(-1) }
         }
 
     private suspend fun eventually(condition: () -> Boolean) {
@@ -211,12 +219,18 @@ class KafkaTransportUnitTest {
             own.updateBeginningOffsets(mapOf(zero to 0L))
             val made = ArrayDeque(listOf(shared, own))
             val source = KafkaPartitionedSource({ made.removeFirst() }, pollTimeout = 1.milliseconds)
-            val first = async(Dispatchers.Default) { source.read(topic, 0, 0).take(2).toList() }
+            val first = async(Dispatchers.Default) {
+                source.read(topic, 0, ReadPosition.First.of()).filterIsInstance<SourceMessage>().take(2).toList()
+            }
             eventually { shared.assignment() == setOf(zero) }
             // Already joined: its own consumer, from its own offset.
-            val again = async(Dispatchers.Default) { source.read(topic, 0, 5).take(1).toList() }
+            val again = async(Dispatchers.Default) {
+                source.read(topic, 0, ReadPosition.Resume.of(5)).filterIsInstance<SourceMessage>().take(1).toList()
+            }
             eventually { own.assignment() == setOf(zero) }
-            val second = async(Dispatchers.Default) { source.read(topic, 1, 0).take(1).toList() }
+            val second = async(Dispatchers.Default) {
+                source.read(topic, 1, ReadPosition.First.of()).filterIsInstance<SourceMessage>().take(1).toList()
+            }
             eventually { shared.assignment() == setOf(zero, one) }
             // A MockConsumer's end offsets do not follow its records: move them first, as a broker's do. Left behind,
             // they put a reader that has read its records past its partition's end, and when the other reader's leave
@@ -258,9 +272,11 @@ class KafkaTransportUnitTest {
         shared.updateBeginningOffsets(mapOf(zero to 0L, one to 0L))
         val names = ArrayList<String>()
         val source = KafkaPartitionedSource({ name -> shared.also { names += name } }, pollTimeout = 1.milliseconds)
-        val first = async(Dispatchers.Default) { source.read(topic, 0, 0).take(1).toList() }
+        val first = async(Dispatchers.Default) {
+            source.read(topic, 0, ReadPosition.First.of()).filterIsInstance<SourceMessage>().take(1).toList()
+        }
         eventually { shared.assignment() == setOf(zero) }
-        val second = async(Dispatchers.Default) { source.read(topic, 1, 0).toList() }
+        val second = async(Dispatchers.Default) { source.read(topic, 1, ReadPosition.First.of()).toList() }
         eventually { shared.assignment() == setOf(zero, one) }
         second.cancel()
         eventually { shared.assignment() == setOf(zero) }
@@ -304,20 +320,20 @@ class KafkaTransportUnitTest {
                 1.milliseconds,
                 Dispatchers.IO,
             )
-            val last = checkNotNull(shared.join(1, 0))
+            val last = checkNotNull(shared.join(1, ReadPosition.First.of()))
             withTimeout(10.seconds) { runInterruptible(Dispatchers.IO) { entered.await() } }
             // Runs up to its wait for the coroutine to stop, a wait it cannot be cancelled out of.
             val leaving = CoroutineScope(Dispatchers.Default).async(start = CoroutineStart.UNDISPATCHED) {
                 shared.leave(last)
             }
-            val joined = checkNotNull(shared.join(0, 0))
+            val joined = checkNotNull(shared.join(0, ReadPosition.First.of()))
             making.countDown()
 
             withTimeout(10.seconds) { leaving.await() }
             stopping.closed().assert().isTrue()
             eventually { next.assignment() == setOf(zero) }
             next.addRecord(record(0, "a0"))
-            withTimeout(10.seconds) { joined.channel.receive() }.offset.assert().isEqualTo(0L)
+            (withTimeout(10.seconds) { joined.channel.receive() } as SourceMessage).offset.assert().isEqualTo(0L)
             shared.leave(joined)
             next.closed().assert().isTrue()
             // Leaving twice does nothing.
@@ -338,11 +354,11 @@ class KafkaTransportUnitTest {
             val dispatcher = Executor { task -> synchronized(held) { held += task } }.asCoroutineDispatcher()
             val consumers = { synchronized(made) { made.removeFirst() } }
             val shared = SharedTopicConsumer(topic, consumers, 1.milliseconds, dispatcher)
-            val last = checkNotNull(shared.join(1, 0))
+            val last = checkNotNull(shared.join(1, ReadPosition.First.of()))
             val leaving = CoroutineScope(Dispatchers.Default).async(start = CoroutineStart.UNDISPATCHED) {
                 shared.leave(last)
             }
-            val joined = checkNotNull(shared.join(0, 0))
+            val joined = checkNotNull(shared.join(0, ReadPosition.First.of()))
             val (stopped, started) = synchronized(held) { held.toList() }.also { it.size.assert().isEqualTo(2) }
             thread { started.run() }
             eventually { synchronized(made) { made.size == 1 } }
@@ -353,7 +369,7 @@ class KafkaTransportUnitTest {
             first.closed().assert().isFalse()
             eventually { first.assignment() == setOf(TopicPartition(topic, 0)) }
             first.addRecord(record(0, "a0"))
-            withTimeout(10.seconds) { joined.channel.receive() }.offset.assert().isEqualTo(0L)
+            (withTimeout(10.seconds) { joined.channel.receive() } as SourceMessage).offset.assert().isEqualTo(0L)
             shared.leave(joined)
             first.closed().assert().isTrue()
             synchronized(held) { held.size }.assert().isEqualTo(2)
@@ -370,7 +386,9 @@ class KafkaTransportUnitTest {
             val source = KafkaPartitionedSource({ mock }, pollTimeout = 1.milliseconds)
             val gate = CompletableDeferred<Unit>()
             val reading = async(Dispatchers.Default) {
-                runCatching { source.read(topic, 0, 0).collect { gate.await() } }.exceptionOrNull()
+                runCatching {
+                    source.read(topic, 0, ReadPosition.First.of()).collect { gate.await() }
+                }.exceptionOrNull()
             }
             eventually { mock.assignment() == setOf(zero) }
             // More than a channel holds, to a reader that does not take: the rest waits, the partition paused.
@@ -400,9 +418,13 @@ class KafkaTransportUnitTest {
             },
             pollTimeout = 1.milliseconds,
         )
-        val failed = withTimeout(10.seconds) { runCatching { source.read(topic, 0, 0).toList() }.exceptionOrNull() }
+        val failed = withTimeout(10.seconds) {
+            runCatching { source.read(topic, 0, ReadPosition.First.of()).toList() }.exceptionOrNull()
+        }
         failed.assert().isInstanceOf(org.apache.kafka.common.KafkaException::class.java)
-        val reading = async(Dispatchers.Default) { source.read(topic, 0, 0).take(1).toList() }
+        val reading = async(Dispatchers.Default) {
+            source.read(topic, 0, ReadPosition.First.of()).filterIsInstance<SourceMessage>().take(1).toList()
+        }
         eventually { mock.assignment() == setOf(zero) }
         mock.addRecord(record(0, "v0"))
         withTimeout(10.seconds) { reading.await() }.map { it.offset }.assert().containsExactly(0L)
@@ -421,7 +443,9 @@ class KafkaTransportUnitTest {
         runBlocking {
             // Finding A2-11: the consumer reset to the earliest offset on its own and skipped what was deleted.
             val failing = KafkaPartitionedSource({ consumerWith(5, 8, 0) }, 1.milliseconds)
-            val gap = runCatching { withTimeout(10.seconds) { failing.read(topic, 0, 2).toList() } }.exceptionOrNull()
+            val gap = runCatching {
+                withTimeout(10.seconds) { failing.read(topic, 0, ReadPosition.Resume.of(2)).toList() }
+            }.exceptionOrNull()
             (gap as OffsetGapException).offset.assert().isEqualTo(2L)
             gap.start.assert().isEqualTo(5L)
             gap.message.assert().contains("no longer retains offset 2")
@@ -431,11 +455,15 @@ class KafkaTransportUnitTest {
 
             val mock = consumerWith(5, 8, 0)
             val earliest = KafkaPartitionedSource({ mock }, 1.milliseconds, Dispatchers.IO, OffsetGapPolicy.EARLIEST)
-            val reading = async(Dispatchers.Default) { earliest.read(topic, 0, 2).take(2).toList() }
+            val reading = async(Dispatchers.Default) {
+                earliest.read(topic, 0, ReadPosition.Resume.of(2)).take(3).toList()
+            }
             eventually { mock.assignment().isNotEmpty() }
             mock.addRecord(record(5, "v5"))
             mock.addRecord(record(6, "v6"))
-            withTimeout(10.seconds) { reading.await() }.map { it.offset }.assert().containsExactly(5L, 6L)
+            val signals = withTimeout(10.seconds) { reading.await() }
+            signals[0].assert().isEqualTo(SourceGap.of(2L, 5L))
+            signals.filterIsInstance<SourceMessage>().map { it.offset }.assert().containsExactly(5L, 6L)
             earliest.offsetGaps.assert().isEqualTo(1L)
             earliest.close()
         }
@@ -456,9 +484,13 @@ class KafkaTransportUnitTest {
             OffsetGapPolicy.FAIL,
             observer,
         )
-        val tail = runCatching { withTimeout(10.seconds) { source.read(topic, 0, 10).toList() } }.exceptionOrNull()
+        val tail = runCatching {
+            withTimeout(10.seconds) { source.read(topic, 0, ReadPosition.Resume.of(10)).toList() }
+        }.exceptionOrNull()
         (tail as OffsetGapException).message.assert().contains("ends at 3, before offset 10")
-        val bounded = runCatching { withTimeout(10.seconds) { source.read(topic, 0, 10, 20).toList() } }
+        val bounded = runCatching {
+            withTimeout(10.seconds) { source.read(topic, 0, ReadPosition.Resume.of(10), 20).toList() }
+        }
         bounded.exceptionOrNull().assert().isInstanceOf(OffsetGapException::class.java)
         source.offsetGaps.assert().isEqualTo(2L)
         // Each gap is the node's to count: the observability module counts it as wow.subscription.offset.gaps.
@@ -472,8 +504,12 @@ class KafkaTransportUnitTest {
         val mock = consumerWith(0, 0, 0, 1)
         val source = KafkaPartitionedSource({ mock }, pollTimeout = 1.milliseconds)
         val zero = TopicPartition(topic, 0)
-        val failing = async(Dispatchers.Default) { runCatching { source.read(topic, 0, 0).toList() }.exceptionOrNull() }
-        val other = async(Dispatchers.Default) { source.read(topic, 1, 0).take(1).toList() }
+        val failing = async(Dispatchers.Default) {
+            runCatching { source.read(topic, 0, ReadPosition.Resume.of(0)).toList() }.exceptionOrNull()
+        }
+        val other = async(Dispatchers.Default) {
+            source.read(topic, 1, ReadPosition.Resume.of(0)).filterIsInstance<SourceMessage>().take(1).toList()
+        }
         eventually { mock.assignment().size == 2 }
         mock.updateBeginningOffsets(mapOf(zero to 4L))
         mock.updateEndOffsets(mapOf(zero to 6L))
@@ -497,8 +533,9 @@ class KafkaTransportUnitTest {
         }
         mock.schedulePollTask { (4L..5L).forEach { mock.addRecord(record(it, "v$it")) } }
         val source = KafkaPartitionedSource({ mock }, 1.milliseconds, Dispatchers.IO, OffsetGapPolicy.EARLIEST)
-        withTimeout(10.seconds) { source.read(topic, 0, 0, 6).toList() }.map { it.offset }
-            .assert().containsExactly(4L, 5L)
+        val signals = withTimeout(10.seconds) { source.read(topic, 0, ReadPosition.Resume.of(0), 6).toList() }
+        signals[0].assert().isEqualTo(SourceGap.of(0L, 4L))
+        signals.filterIsInstance<SourceMessage>().map { it.offset }.assert().containsExactly(4L, 5L)
         source.offsetGaps.assert().isEqualTo(1L)
         source.close()
     }
@@ -540,8 +577,9 @@ class KafkaTransportUnitTest {
             OffsetGapPolicy.EARLIEST,
         )
         // A tail: it shares the topic's consumer, which joins and leaves wake.
-        withTimeout(10.seconds) { source.read(topic, 0, 0).take(2).toList() }.map { it.offset }
-            .assert().containsExactly(4L, 5L)
+        val signals = withTimeout(10.seconds) { source.read(topic, 0, ReadPosition.Resume.of(0)).take(3).toList() }
+        signals[0].assert().isEqualTo(SourceGap.of(0L, 4L))
+        signals.filterIsInstance<SourceMessage>().map { it.offset }.assert().containsExactly(4L, 5L)
         wakeups.assert().isEqualTo(1)
         made.assert().isEqualTo(1)
         source.offsetGaps.assert().isEqualTo(1L)
@@ -560,9 +598,10 @@ class KafkaTransportUnitTest {
             metadata.updatePartitions(topic, listOf(0, 1, 2).map { PartitionInfo(topic, it, null, null, null) })
             val made = ArrayDeque(listOf(mock, metadata))
             val source = KafkaPartitionedSource({ made.removeFirst() }, pollTimeout = 1.milliseconds)
-            withTimeout(10.seconds) { source.read(topic, 0, 1, 3).toList() }.map { it.offset }
-                .assert().containsExactly(1L, 2L)
-            source.read(topic, 0, 3, 3).toList().assert().isEmpty()
+            withTimeout(10.seconds) {
+                source.read(topic, 0, ReadPosition.Resume.of(1), 3).filterIsInstance<SourceMessage>().toList()
+            }.map { it.offset }.assert().containsExactly(1L, 2L)
+            source.read(topic, 0, ReadPosition.Resume.of(3), 3).toList().assert().isEmpty()
             mock.closed().assert().isTrue()
             val key = "shop.order/t/o-1"
             source.partitionOf(topic, key).assert().isEqualTo(

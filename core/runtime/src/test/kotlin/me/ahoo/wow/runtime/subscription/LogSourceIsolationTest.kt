@@ -83,7 +83,7 @@ class LogSourceIsolationTest {
             log.append(record("b", 1))
 
             val source = LogSource(log)
-            val entries = source.tail(0, null).take(3).toList()
+            val entries = source.tail(0, me.ahoo.wow.spi.transport.ReadPosition.First.of()).take(3).toList()
             UndecodableMessage.isUndecodable(entries[0]).assert().isFalse()
             UndecodableMessage.isUndecodable(entries[1]).assert().isTrue()
             entries[1].stream.ref.assert().isEqualTo(cart("a"))
@@ -229,7 +229,7 @@ class LogSourceIsolationTest {
             }
         }
         assertThrows<StorageUnavailableException> {
-            LogSource(unavailable).tail(0, null).first()
+            LogSource(unavailable).tail(0, me.ahoo.wow.spi.transport.ReadPosition.First.of()).first()
         }
         val timedOut = object : EventLog by log {
             override fun tail(partition: Int, after: Long?): Flow<LogEntry> = flow {
@@ -237,7 +237,7 @@ class LogSourceIsolationTest {
             }
         }
         assertThrows<StorageTimeoutException> {
-            LogSource(timedOut).tail(0, null).first()
+            LogSource(timedOut).tail(0, me.ahoo.wow.spi.transport.ReadPosition.First.of()).first()
         }
 
         fun logWithEntryThrowing(failure: Throwable): EventLog {
@@ -251,13 +251,16 @@ class LogSourceIsolationTest {
             }
         }
         assertThrows<CancellationException> {
-            LogSource(logWithEntryThrowing(CancellationException("stop"))).tail(0, null).first()
+            LogSource(logWithEntryThrowing(CancellationException("stop")))
+                .tail(0, me.ahoo.wow.spi.transport.ReadPosition.First.of()).first()
         }
         assertThrows<StorageUnavailableException> {
-            LogSource(logWithEntryThrowing(StorageUnavailableException("db down"))).tail(0, null).first()
+            LogSource(logWithEntryThrowing(StorageUnavailableException("db down")))
+                .tail(0, me.ahoo.wow.spi.transport.ReadPosition.First.of()).first()
         }
         assertThrows<StorageTimeoutException> {
-            LogSource(logWithEntryThrowing(StorageTimeoutException(Duration.ofSeconds(1)))).tail(0, null).first()
+            LogSource(logWithEntryThrowing(StorageTimeoutException(Duration.ofSeconds(1))))
+                .tail(0, me.ahoo.wow.spi.transport.ReadPosition.First.of()).first()
         }
     }
 }

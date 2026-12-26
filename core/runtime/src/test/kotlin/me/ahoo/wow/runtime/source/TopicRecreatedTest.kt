@@ -18,7 +18,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -37,7 +36,8 @@ import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceSignal
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -500,32 +500,35 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
         @Volatile
         var readsOn = false
 
-        override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = channelFlow {
-            placed.incrementAndGet()
-            var next = from
-            while (true) {
-                val bound = current
-                val tail = launch {
-                    bound.read(topic, partition, next).collect {
-                        send(it)
-                        next = it.offset + 1
-                    }
-                }
-                while (bound === current) {
-                    delay(2)
-                }
-                tail.cancelAndJoin()
-                check(readsOn) { "Topic $topic was deleted." }
-            }
-        }
-
-        override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> =
-            if (from >= until) {
+        override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+            if (until != null && from.offset >= until) {
                 emptyFlow()
             } else {
-                read(topic, partition, from).transformWhile { message ->
-                    if (message.offset < until) emit(message)
-                    message.offset < until - 1
+                channelFlow {
+                    placed.incrementAndGet()
+                    var next = from
+                    while (true) {
+                        val bound = current
+                        val tail = launch {
+                            bound.read(topic, partition, next, until).collect { signal ->
+                                send(signal)
+                                next = ReadPosition.Resume.of(signal.next, signal.leaderEpoch)
+                            }
+                        }
+                        if (until != null) {
+                            tail.join()
+                            return@channelFlow
+                        }
+                        while (bound === current) {
+                            delay(2)
+                        }
+                        tail.cancelAndJoin()
+                        check(readsOn) { "Topic $topic was deleted." }
+                        // Simulate a read that resumes only once the recreated partition holds its offset (#7399).
+                        while (current.offsets(topic, partition).end < next.offset) {
+                            delay(2)
+                        }
+                    }
                 }
             }
     }

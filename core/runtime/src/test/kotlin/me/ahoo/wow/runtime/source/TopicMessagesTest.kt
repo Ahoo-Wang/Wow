@@ -29,7 +29,8 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeHeaders
 import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceSignal
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -77,7 +78,7 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             val partition = partitionOf("o-1")
             topics.send(ORDER_TOPIC, TopicMessage.of("o-1", ByteArray(0), partition = partition))
             val foreign = assertThrows<ForeignTopicRecordException> {
-                TopicEntries(ORDER_TOPIC, topics, PARTITIONS).tail(partition, null).toList()
+                TopicEntries(ORDER_TOPIC, topics, PARTITIONS).tail(partition, ReadPosition.First.of()).toList()
             }
             foreign.offset.assert().isEqualTo(0L)
             foreign.partition.assert().isEqualTo(partition)
@@ -89,7 +90,7 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             val partition = partitionOf("o-1")
             topics.send(ORDER_TOPIC, TopicMessage.of("o-1", NINE_X_STATE_EVENT.toByteArray(), partition = partition))
             val foreign = assertThrows<ForeignTopicRecordException> {
-                TopicEntries(ORDER_TOPIC, topics, PARTITIONS).tail(partition, null).toList()
+                TopicEntries(ORDER_TOPIC, topics, PARTITIONS).tail(partition, ReadPosition.First.of()).toList()
             }
             foreign.offset.assert().isEqualTo(0L)
             foreign.message.assert().contains("Offset 0 of partition $partition of $ORDER_TOPIC")
@@ -99,10 +100,7 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             // A wrong topic is no failure of an aggregate: nothing parks, and the record after it is never reached.
             val reads = AtomicInteger()
             val counting = object : PartitionedSource by topics {
-                override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> =
-                    topics.read(topic, partition, from).also { counted(partition) }
-
-                override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> =
+                override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
                     topics.read(topic, partition, from, until).also { counted(partition) }
 
                 private fun counted(read: Int) {
@@ -370,7 +368,7 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
                         partition = partition,
                     ),
                 )
-                entries.tail(partition, 4L).first()
+                entries.tail(partition, ReadPosition.Resume.of(4L)).first()
             }
             UndecodableMessage.isUndecodable(sameFormatTombstone).assert().isTrue()
             sameFormatTombstone.stream.ref.assert().isEqualTo(order(healthyId))

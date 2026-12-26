@@ -607,13 +607,16 @@ class PublishedSinksTest {
         sink.write(records)
         val placed = (0 until 8).flatMap { partition ->
             val end = grown.offsets("grown", partition).end
-            grown.read("grown", partition, 0, end).toList().map { it.key to partition }
+            grown.read("grown", partition, me.ahoo.wow.spi.transport.ReadPosition.First.of(), end).toList()
+                .filterIsInstance<me.ahoo.wow.spi.transport.SourceMessage>()
+                .map { it.key to partition }
         }
         placed.toSet().assert()
             .isEqualTo(records.map { it.ref.toString() to Partitioner.partitionOf(it.ref, PARTITIONS) }.toSet())
         // Each says so on the wire: the log's count, in the `wow-partitions` header.
         val partition = Partitioner.partitionOf(records.first().ref, PARTITIONS)
-        grown.read("grown", partition, 0, 1).toList().single().headers.assert()
+        grown.read("grown", partition, me.ahoo.wow.spi.transport.ReadPosition.First.of(), 1).toList()
+            .filterIsInstance<me.ahoo.wow.spi.transport.SourceMessage>().single().headers.assert()
             .containsEntry("wow-partitions", "$PARTITIONS").containsEntry("wow-kind", "state-event")
         assertThrows<IllegalArgumentException> { TopicSink(grown, "grown", 3) }
     }

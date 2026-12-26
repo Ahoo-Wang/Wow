@@ -72,7 +72,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class TopicBeginningsWaitTest {
     private val topics = InMemoryTopics(1).also { it.create(TOPIC, 1) }
-    private val source = StoppingAtGaps(topics)
+    private val source = TopicFaultSource(topics)
     private val baseCheckpoints = InMemoryCheckpointStore()
     private var checkpoints: CheckpointStore = baseCheckpoints
     private val observed = CopyOnWriteArrayList<ObservedEvent>()
@@ -447,6 +447,7 @@ class TopicBeginningsWaitTest {
     fun `a partial refresh failure keeps following another owner's ahead checkpoint and preserves refreshed target`():
         Unit = runBlocking {
         val total = SMALL_BACKLOG + 20
+        topics.setLeaderEpoch(TOPIC, 0, 1)
         send(Read.STREAM, total)
         topics.retain(TOPIC, 0, 3)
         val permits = Semaphore(1).also { it.acquire() }

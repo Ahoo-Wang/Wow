@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.source
 
 import ch.qos.logback.classic.Level
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FunctionKind
@@ -332,10 +333,12 @@ class TopicInvalidPartitionsTest : TopicSubscriptionsFixtures() {
 
         override suspend fun partitionOf(topic: String, key: String): Int = current.partitionOf(topic, key)
 
-        override fun read(topic: String, partition: Int, from: Long) = current.read(topic, partition, from)
-
-        override fun read(topic: String, partition: Int, from: Long, until: Long) =
-            current.read(topic, partition, from, until)
+        override fun read(
+            topic: String,
+            partition: Int,
+            from: me.ahoo.wow.spi.transport.ReadPosition,
+            until: Long?,
+        ): Flow<me.ahoo.wow.spi.transport.SourceSignal> = current.read(topic, partition, from, until)
 
         override suspend fun incarnation(topic: String): String = currentIncarnation
     }

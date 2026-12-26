@@ -13,9 +13,12 @@
 
 package me.ahoo.wow.kafka
 
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -33,7 +36,12 @@ class KafkaCompressionTest {
         val compressing = KafkaOptions(KafkaFixture.options.bootstrapServers, mapOf("compression.type" to codec))
         KafkaTopicProducer.create(compressing).use { producer -> producer.send(topic, TopicMessage.of("k", body)) }
         KafkaPartitionedSource.create(KafkaFixture.options).use { source ->
-            val read = source.read(topic, 0, 0, 1).toList().single()
+            val read = source.read(
+                topic,
+                0,
+                ReadPosition.First.of(),
+                1
+            ).filterIsInstance<SourceMessage>().toList().single()
             read.value.assert().isEqualTo(body)
         }
     }

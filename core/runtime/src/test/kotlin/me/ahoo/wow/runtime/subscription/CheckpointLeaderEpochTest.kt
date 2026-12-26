@@ -47,7 +47,9 @@ import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeHeaders
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.SourceSignal
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.JsonNodeFactory
 import java.util.concurrent.CopyOnWriteArrayList
@@ -90,10 +92,9 @@ class CheckpointLeaderEpochTest {
             require(partition == 0) { "Only partition 0." }
         }
 
-        override fun tail(partition: Int, after: Long?): Flow<SourcedEntry> = flow {
-            val from = after ?: 0L
+        override fun tail(partition: Int, from: ReadPosition): Flow<SourcedEntry> = flow {
             for (item in entries()) {
-                if (item.position.sequence > from) {
+                if (item.position.sequence > from.offset) {
                     try {
                         emit(item)
                     } catch (failure: Throwable) {
@@ -106,8 +107,6 @@ class CheckpointLeaderEpochTest {
         }
 
         override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long = 0L
-
-        override suspend fun retainedFrom(start: SubscriptionStart.At, found: Long, partition: Int): Long = found
 
         override suspend fun headOf(partition: Int): Long = entries().maxOfOrNull { it.position.sequence } ?: 0L
 
@@ -327,7 +326,7 @@ class CheckpointLeaderEpochTest {
         )
         val topicSource = singleBatchSource(listOf(stateMsg, badStateMsg))
         val topicEntries = TopicEntries("wow.shop.order.state", topicSource, partitions = 4)
-        val readTopic = topicEntries.tail(0, after = null).toList()
+        val readTopic = topicEntries.tail(0, ReadPosition.First.of()).toList()
         readTopic.map { it.leaderEpoch }.assert().containsExactly(7, 8)
     }
 
@@ -355,7 +354,7 @@ class CheckpointLeaderEpochTest {
         )
         val messageSource = singleBatchSource(listOf(cmdMsg, badCmdMsg))
         val messageEntries = MessageEntries.commands("wow.shop.command", messageSource, partitions = 4)
-        val readCmds = messageEntries.tail(0, after = null).toList()
+        val readCmds = messageEntries.tail(0, ReadPosition.First.of()).toList()
         readCmds.map { it.leaderEpoch }.assert().containsExactly(9, 10)
     }
 
@@ -379,12 +378,8 @@ class CheckpointLeaderEpochTest {
         override suspend fun offsets(topic: String, partition: Int): PartitionOffsets =
             PartitionOffsets.of(0L, messages.size.toLong())
 
-        override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
-            messages.filter { it.offset >= from }.forEach { emit(it) }
-        }
-
-        override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
-            messages.filter { it.offset in from until until }.forEach { emit(it) }
+        override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> = flow {
+            messages.filter { it.offset >= from.offset && (until == null || it.offset < until) }.forEach { emit(it) }
         }
     }
 

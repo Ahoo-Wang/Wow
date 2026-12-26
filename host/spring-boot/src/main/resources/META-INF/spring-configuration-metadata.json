@@ -834,7 +834,7 @@
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider"
   }, {
     "name" : "wow.kafka.offset-gap",
-    "type" : "me.ahoo.wow.kafka.OffsetGapPolicy",
+    "type" : "me.ahoo.wow.spi.transport.OffsetGapPolicy",
     "description" : "What a topic read — of another context's topic or of the node's own command and receipts topics — does when its partition no longer holds the offset to read from because the retention deleted it: fail fails the read, so the subscription or intake stays where it is; earliest reads on from the earliest offset retained, passing over the deleted range so those events or commands are lost to that reader. A partition that ends before the offset (the topic was created again, or truncated) ends the read whatever this says. Either way the gap is logged as an error and counted (wow.subscription.offset.gaps).",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider",
     "defaultValue" : "fail"
@@ -858,7 +858,7 @@
   }, {
     "name" : "wow.kafka.topics.configs",
     "type" : "java.util.Map<java.lang.String,java.lang.String>",
-    "description" : "Other topic configs auto creates every topic with (command, receipts and state topics alike), such as retention.ms; cleanup.policy containing compact is refused because compacting a command or receipts topic drops unread messages without a gap.",
+    "description" : "Other topic configs auto creates every topic with (command, receipts and state topics alike), such as retention.ms; cleanup.policy containing compact is refused because log compaction drops earlier records of a key without a gap.",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider"
   }, {
     "name" : "wow.kafka.topics.min-insync-replicas",

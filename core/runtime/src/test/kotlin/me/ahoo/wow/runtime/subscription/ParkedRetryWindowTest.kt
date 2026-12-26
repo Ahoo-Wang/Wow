@@ -36,7 +36,8 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.VersionPages
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceSignal
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -155,8 +156,10 @@ class ParkedRetryWindowTest {
         val topics = InMemoryTopics(1).also { it.create(COMMANDS, 1) }
         val boundedEmitted = AtomicInteger()
         val countingSource = object : PartitionedSource by topics {
-            override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> =
-                topics.read(topic, partition, from, until).onEach { boundedEmitted.incrementAndGet() }
+            override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+                topics.read(topic, partition, from, until).onEach {
+                    if (until != null) boundedEmitted.incrementAndGet()
+                }
         }
         val entries = MessageEntries.commands(COMMANDS, countingSource, 1)
         val ref = cart("x")

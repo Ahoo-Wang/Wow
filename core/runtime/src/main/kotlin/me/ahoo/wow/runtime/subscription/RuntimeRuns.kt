@@ -19,7 +19,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Semaphore
-import me.ahoo.wow.spi.subscription.Checkpoint
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -96,37 +95,14 @@ internal class PartitionRun(
     )
     val workers = ArrayList<SubscriptionWorker>()
 
-    /**
-     * Workers placed at the beginning by this start, with every checkpoint this start stored or tried to store for
-     * each before the partition opened (#10855). Cleared once the partition reads.
-     */
-    internal val beginnings = FirstCheckpoints()
-
     /** Whether the partition reads: not held back, nor waiting for a catch-up permit. */
     val reading: Boolean get() = runner.reading
 
     /**
-     * Adds [worker] to the partition, recording its beginning checkpoint when this start placed it there, or that it is
-     * yet to find where it starts.
+     * Adds [worker] to the partition, recording whether it is yet to find where it starts.
      */
     fun take(worker: SubscriptionWorker, start: WorkerStart) {
         workers += worker
         worker.saves.locating = start.search != null
-        start.placedAtBeginning?.let { recordBeginning(worker, it) }
-    }
-
-    /** Records [checkpoint] as one this start stored or tried to store for [worker] from the beginning. */
-    fun recordBeginning(worker: SubscriptionWorker, checkpoint: Checkpoint) {
-        if (!reading) {
-            beginnings.record(worker, checkpoint)
-        }
-    }
-
-    /** Snapshot of workers this start placed at the beginning. */
-    fun beginningStarts(): List<SubscriptionWorker> = beginnings.workers()
-
-    /** Clears beginning tracking once the partition has opened and begun reading. */
-    fun clearBeginnings() {
-        beginnings.clear()
     }
 }

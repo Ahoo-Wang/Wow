@@ -15,7 +15,84 @@ package me.ahoo.wow.spi.transport
 
 import kotlinx.coroutines.flow.Flow
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
+
+/**
+ * Where a [PartitionedSource.read] begins in a partition: either a brand-new subscription's first read ([First]) or a
+ * continuation from an already-established checkpoint ([Resume]).
+ *
+ * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
+ */
+@WowSpi
+sealed interface ReadPosition {
+    /** The non-negative partition offset to read from. */
+    val offset: Long
+
+    /**
+     * A subscription's first read of a partition from [offset] (0 by default). History already deleted by retention
+     * before this read reaches it was never the subscription's to read: the source emits a [SourceGap] and continues
+     * from the earliest offset retained without counting an offset-gap error, then treats subsequent offsets as
+     * [Resume].
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
+    @Poko
+    class First @InternalWowApi constructor(override val offset: Long = 0L) : ReadPosition {
+        init {
+            require(offset >= 0L) { "An offset is never negative: $offset." }
+        }
+
+        companion object {
+            /** A [First] position at [offset] (0 by default). */
+            @JvmStatic
+            @JvmOverloads
+            fun of(offset: Long = 0L): First = First(offset)
+        }
+    }
+
+    /**
+     * A resumed read from an already-established [offset], optionally validated against the broker [leaderEpoch] of the
+     * record before [offset] (null when unknown or when the topic reports no incarnation). Retention deletion past
+     * [offset] is governed by [OffsetGapPolicy]; truncation past [offset] or epoch divergence fails with a
+     * [SourceGapException] regardless of policy.
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
+    @Poko
+    class Resume @InternalWowApi constructor(
+        override val offset: Long,
+        val leaderEpoch: Int? = null,
+    ) : ReadPosition {
+        init {
+            require(offset >= 0L) { "An offset is never negative: $offset." }
+            require(leaderEpoch == null || leaderEpoch >= 0) { "A leader epoch is never negative: $leaderEpoch." }
+        }
+
+        companion object {
+            /** A [Resume] position at [offset] with optional [leaderEpoch]. */
+            @JvmStatic
+            @JvmOverloads
+            fun of(offset: Long, leaderEpoch: Int? = null): Resume = Resume(offset, leaderEpoch)
+        }
+    }
+}
+
+/**
+ * One item emitted by [PartitionedSource.read]: either a record ([SourceMessage]), a clean advance past non-message
+ * positions such as aborted transactions or control records ([AdvancedTo]), or a retention-trimmed range
+ * ([SourceGap]). Every signal carries [next], the next partition offset after it, and an optional broker [leaderEpoch].
+ *
+ * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
+ */
+@WowSpi
+sealed interface SourceSignal {
+    /** The next partition offset after this signal. */
+    val next: Long
+
+    /** The broker leader epoch associated with this signal, or null when none is known. */
+    val leaderEpoch: Int?
+}
 
 /**
  * A message read from a partition of a topic at its [offset], with its [key] (null when it has none) and optional
@@ -27,11 +104,14 @@ class SourceMessage @InternalWowApi constructor(
     val key: String?,
     val headers: Map<String, String>,
     val value: ByteArray,
-    val leaderEpoch: Int? = null,
-) {
+    override val leaderEpoch: Int? = null,
+) : SourceSignal {
     init {
+        require(offset >= 0L) { "An offset is never negative: $offset." }
         require(leaderEpoch == null || leaderEpoch >= 0) { "A leader epoch is never negative: $leaderEpoch." }
     }
+
+    override val next: Long get() = offset + 1L
 
     override fun equals(other: Any?): Boolean =
         this === other || other is SourceMessage && offset == other.offset && key == other.key &&
@@ -65,6 +145,58 @@ class SourceMessage @InternalWowApi constructor(
 }
 
 /**
+ * The partition's read position advanced cleanly to [next] without delivering a record (for example past aborted
+ * transactions or control batches): nothing was lost, and the reader may advance its checkpoint to [next] with
+ * [leaderEpoch].
+ *
+ * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+ */
+@WowSpi
+@Poko
+class AdvancedTo @InternalWowApi constructor(
+    override val next: Long,
+    override val leaderEpoch: Int? = null,
+) : SourceSignal {
+    init {
+        require(next >= 0L) { "An offset is never negative: $next." }
+        require(leaderEpoch == null || leaderEpoch >= 0) { "A leader epoch is never negative: $leaderEpoch." }
+    }
+
+    companion object {
+        /** An [AdvancedTo] signal at [next] with optional [leaderEpoch]. */
+        @JvmStatic
+        @JvmOverloads
+        fun of(next: Long, leaderEpoch: Int? = null): AdvancedTo = AdvancedTo(next, leaderEpoch)
+    }
+}
+
+/**
+ * Offsets `[from, next)` were no longer retained by the partition when read (either on a [ReadPosition.First] read or
+ * on a [ReadPosition.Resume] read under [OffsetGapPolicy.EARLIEST]): reading continues from [next]. Carries no leader
+ * epoch because the epoch of offset `next - 1` was not observed.
+ *
+ * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+ */
+@WowSpi
+@Poko
+class SourceGap @InternalWowApi constructor(
+    val from: Long,
+    override val next: Long,
+) : SourceSignal {
+    init {
+        require(from >= 0L && next > from) { "A source gap advances past its start: $from..$next." }
+    }
+
+    override val leaderEpoch: Int? get() = null
+
+    companion object {
+        /** A [SourceGap] covering `[from, next)`. */
+        @JvmStatic
+        fun of(from: Long, next: Long): SourceGap = SourceGap(from, next)
+    }
+}
+
+/**
  * The offsets a partition holds: from [start], the first one still retained, to before [end], the offset the next
  * message written will get. A partition holds nothing when they are equal.
  */
@@ -89,7 +221,7 @@ class PartitionOffsets @InternalWowApi constructor(val start: Long, val end: Lon
 }
 
 /**
- * Reads the partitions of a topic from an offset: the port a Kafka-sourced subscription reads
+ * Reads the partitions of a topic from a [ReadPosition]: the port a topic-sourced subscription or intake reads
  * through. The runtime assigns the partitions to nodes by its own leases and keeps the offsets in its checkpoint
  * store, so a source has no consumer group, commits nothing and keeps no position: each [read] starts where it is
  * told.
@@ -100,10 +232,14 @@ class PartitionOffsets @InternalWowApi constructor(val start: Long, val end: Lon
  *   (`wow-partitions`, [EnvelopeHeaders.PARTITIONS]).
  * - [offsets] are what a partition holds now: where a subscription that starts from the beginning or from the end
  *   starts, and whether an offset is still retained.
- * - [read] emits the messages of one partition with an offset at or after `from`, in offset order. A message that is
- *   no longer retained is skipped, so the first one emitted may be later than `from`; offsets may also have gaps
- *   within a partition. The flow does not complete: after the messages written so far it waits for new ones, until
- *   it is cancelled. Bounded by `until`, it emits those before `until` only and completes once it has passed them.
+ * - [read] emits [SourceSignal]s of one partition from [ReadPosition] in offset order: [SourceMessage] for records,
+ *   [AdvancedTo] when the read position moves past non-record offsets (such as aborted transactions) without loss, and
+ *   [SourceGap] when retention trimmed the start of a [ReadPosition.First] read or a [ReadPosition.Resume] read under
+ *   [OffsetGapPolicy.EARLIEST]. Unbounded (`until == null`), the flow does not complete until cancelled; bounded
+ *   (`until != null`), it emits signals before `until` and completes once the partition reaches `until` (or emits
+ *   nothing and completes immediately when `from.offset >= until`). Any gap that cannot be stepped over (retention under
+ *   [OffsetGapPolicy.FAIL], partition end before `from` or `until`, truncation across a leader change, or leader-epoch
+ *   regression) ends the flow with a [SourceGapException].
  * - [incarnation] tells one creation of a topic from another of the same name.
  */
 @WowSpi
@@ -133,12 +269,10 @@ interface PartitionedSource {
     suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> =
         partitions.associateWith { offsets(topic, it) }
 
-    fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage>
-
     /**
-     * The messages of [partition] from [from] to before [until], then completes, including when the partition ends in
-     * a gap before [until] (such as transaction markers). Emits nothing and completes when [from] is at or past
-     * [until].
+     * Signals of [partition] of [topic] starting at [from] in offset order. When [until] is null, waits for new
+     * records until cancelled; when [until] is non-null, stops once the partition reaches [until] (emitting nothing
+     * when `from.offset >= until`).
      */
-    fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage>
+    fun read(topic: String, partition: Int, from: ReadPosition, until: Long? = null): Flow<SourceSignal>
 }

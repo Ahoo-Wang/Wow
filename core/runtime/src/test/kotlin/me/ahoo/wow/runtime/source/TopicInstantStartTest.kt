@@ -35,7 +35,8 @@ import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.TrimmedStart
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceSignal
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -50,7 +51,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 class TopicInstantStartTest {
     private val topics = InMemoryTopics(1).also { it.create(ORDER_TOPIC, 1) }
-    private val gapless = StoppingAtGaps(topics)
+    private val gapless = TopicFaultSource(topics)
     private val checkpoints = InMemoryCheckpointStore()
     private val observed = CopyOnWriteArrayList<ObservedEvent>()
     private val started = CopyOnWriteArrayList<SubscriptionRuntime>()
@@ -63,8 +64,12 @@ class TopicInstantStartTest {
     /** Completes as the search may read: its reads alone say where they end. */
     private val searchable = CompletableDeferred<Unit>()
     private val source = object : PartitionedSource by gapless {
-        override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> =
-            gapless.read(topic, partition, from, until).onStart { searchable.await() }
+        override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+            if (until != null) {
+                gapless.read(topic, partition, from, until).onStart { searchable.await() }
+            } else {
+                gapless.read(topic, partition, from)
+            }
     }
 
     /** The offsets handled, by subscription: of different aggregates, so in any order. */

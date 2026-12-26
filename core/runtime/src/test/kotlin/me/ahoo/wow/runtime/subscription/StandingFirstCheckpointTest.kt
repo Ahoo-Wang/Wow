@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.PartitionOffsets
+import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -105,8 +106,8 @@ class StandingFirstCheckpointTest {
 
         override fun requirePartition(partition: Int) = require(partition in PARTITIONS)
 
-        override fun tail(partition: Int, after: Long?): Flow<SourcedEntry> = flow {
-            var read = after ?: 0L
+        override fun tail(partition: Int, from: ReadPosition): Flow<SourcedEntry> = flow {
+            var read = from.offset
             while (partition == 0) {
                 val next = feed.firstOrNull { it.position.sequence > read } ?: break
                 try {
@@ -124,8 +125,6 @@ class StandingFirstCheckpointTest {
             if (!told) throw TransportUnavailableException("The partition has no leader.")
             return if (start == SubscriptionStart.Beginning) 0L else headOf(partition)
         }
-
-        override suspend fun retainedFrom(start: SubscriptionStart.At, found: Long, partition: Int): Long = found
 
         override suspend fun headOf(partition: Int): Long =
             if (partition == 0) feed.lastOrNull()?.position?.sequence ?: 0L else 0L

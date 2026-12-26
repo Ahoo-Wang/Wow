@@ -149,7 +149,7 @@ class TopicGrowthTest : TopicSubscriptionsFixtures() {
         // read for the first time (#10336).
         val topic = "wow.sales.trimmed.state"
         topics.create(topic, 2)
-        val stopping = StoppingAtGaps(topics)
+        val stopping = TopicFaultSource(topics)
         val shown = object : PartitionedSource by stopping {
             @Volatile
             var grown = false

@@ -24,43 +24,51 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.AdvancedTo
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceGapException
+import me.ahoo.wow.spi.transport.SourceSignal
 import org.apache.kafka.clients.consumer.CloseOptions
 import org.apache.kafka.clients.consumer.Consumer
 import org.apache.kafka.clients.consumer.ConsumerRecords
+import org.apache.kafka.clients.consumer.LogTruncationException
+import org.apache.kafka.clients.consumer.OffsetAndMetadata
 import org.apache.kafka.clients.consumer.OffsetOutOfRangeException
 import org.apache.kafka.common.KafkaException
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.errors.WakeupException
 import org.slf4j.LoggerFactory
+import java.util.Optional
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 
 /**
  * The tails of one [topic] that a node reads, through one consumer (one consumer per node and topic):
- * each partition [join]s with the offset to read from and gets a channel its messages are put in, in offset order.
+ * each partition [join]s with the [ReadPosition] to read from and gets a channel its [SourceSignal]s are put in, in
+ * offset order.
  *
  * One coroutine owns the consumer, which is not safe for concurrent use: it applies the joins and leaves as a manual
- * `assign()`, seeks each partition that joined, polls, and moves each partition's records into its channel. A join or
- * non-last leave wakes the consumer only while it polls, and the next round applies every change made meanwhile at
- * once so active partitions' placements are not disturbed and partitions joining or leaving as leases settle assign
- * once; the last [leave] wakes the consumer whatever it waits in (just as [close] does), so a hung placement ends
- * immediately and releases the lease hand-over. A partition whose channel is full keeps what did not fit and is paused
- * until it has room, so a slow reader never holds up the others. The coroutine runs while some partition is joined:
- * the last [leave] stops it and closes the consumer. When broker unavailability fails the offset lookups of partitions
- * being placed in a round, only those partitions fail and leave the assignment so already-placed partitions keep
- * reading without re-seeking; when other partitions are already placed, those lookups use a bounded timeout
- * ([PLACEMENT_TIMEOUT]) and a failed placement is followed by a poll turn before draining queued joins so slow
- * lookups cannot starve healthy partitions (#10713). Any other failure closes every joined channel with the failure;
- * their readers read again.
+ * `assign()`, seeks each partition that joined (with its leader epoch when resuming with one), polls, and moves each
+ * partition's signals into its channel. A join or non-last leave wakes the consumer only while it polls, and the next
+ * round applies every change made meanwhile at once so active partitions' placements are not disturbed and partitions
+ * joining or leaving as leases settle assign once; the last [leave] wakes the consumer whatever it waits in (just as
+ * [close] does), so a hung placement ends immediately and releases the lease hand-over. A partition whose channel is
+ * full keeps what did not fit and is paused until it has room, so a slow reader never holds up the others. The
+ * coroutine runs while some partition is joined: the last [leave] stops it and closes the consumer. When broker
+ * unavailability fails the offset lookups of partitions being placed in a round, only those partitions fail and leave
+ * the assignment so already-placed partitions keep reading without re-seeking; when other partitions are already
+ * placed, those lookups use a bounded timeout ([PLACEMENT_TIMEOUT]) and a failed placement is followed by a poll turn
+ * before draining queued joins so slow lookups cannot starve healthy partitions (#10713). Any other failure closes
+ * every joined channel with the failure; their readers read again.
  *
  * A partition that no longer holds the offset its reader is to read from, when it joins or later (the retention
- * deleted what a paused partition had yet to read; the consumers reset no offset on their own), is handled by [gaps]'
- * policy: that reader alone fails with an [OffsetGapException], or reads on from the earliest offset retained. A
- * partition that ends before the offset, and a record at a lower leader epoch than the one before it, end that reader
- * alone, whatever the policy, with an [OffsetGapException] or a [RecreatedTopicException]: the topic was created again
- * while it was read ([OffsetGaps.resolve], [LeaderEpochs]), the rule a read of its own applies too.
+ * deleted what a paused partition had yet to read; the consumers reset no offset on their own), is handled by [gaps]:
+ * a [ReadPosition.First] emits a [me.ahoo.wow.spi.transport.SourceGap] without counting an error, while a
+ * [ReadPosition.Resume] fails with an [me.ahoo.wow.spi.transport.OffsetGapException] or emits a
+ * [me.ahoo.wow.spi.transport.SourceGap] from the earliest offset retained. A partition that ends before the offset,
+ * truncates across a leader change ([LogTruncationException]), or delivers a record at a lower leader epoch than one
+ * already observed ends that reader alone, whatever the policy.
  *
  * Each run of the coroutine is a [Session] of its own: the last [leave] ends the session at once, so a partition that
  * joins right after it starts a new session, with a consumer of its own, instead of reviving the one stopping, which
@@ -85,25 +93,34 @@ internal class SharedTopicConsumer(
     /** Whether it was closed ([close]): a join after that is refused. Guarded by `lock`. */
     private var closed = false
 
-    /** One joined partition: the channel its reader takes from, and the records polled that did not fit yet. */
-    inner class Reader(val partition: Int, from: Long) {
-        val channel = Channel<SourceMessage>(buffer)
-        internal val pending = ArrayDeque<SourceMessage>()
+    /** One joined partition: the channel its reader takes from, and the signals polled that did not fit yet. */
+    inner class Reader(val partition: Int, from: ReadPosition) {
+        val channel = Channel<SourceSignal>(buffer)
+        internal val pending = ArrayDeque<SourceSignal>()
 
         /** The next offset to move into [pending]; what lies before it was taken or is skipped. */
-        internal var next: Long = from
+        internal var next: Long = from.offset
+
+        /** Whether this reader has not yet emitted its first signal from a [ReadPosition.First]. */
+        internal var first: Boolean = from is ReadPosition.First
+
+        /** The leader epoch associated with [next] (null when unknown or after a gap skip). */
+        internal var leaderEpoch: Int? = (from as? ReadPosition.Resume)?.leaderEpoch
 
         /** Whether the consumer was sought to [next] since the partition joined: assigned again, it keeps its place. */
         internal var placed = false
 
         /** The leader epochs of the records moved into [pending]: a lower one is of another topic ([deliver]). */
-        internal val epochs = gaps.epochsOf(topic, partition)
+        internal val epochs = gaps.epochsOf(topic, partition, leaderEpoch)
 
         /** Why the read ends once what [pending] holds is handed on: a record of another incarnation was met. */
         internal var ending: Exception? = null
 
         @Volatile
         internal var left = false
+
+        internal fun currentPosition(): ReadPosition =
+            if (first) ReadPosition.First.of(next) else ReadPosition.Resume.of(next, leaderEpoch)
     }
 
     /**
@@ -124,8 +141,8 @@ internal class SharedTopicConsumer(
         lateinit var job: Job
     }
 
-    /** Joins [partition] from offset [from]; null when it is joined already, so its reader needs a consumer of its own. */
-    fun join(partition: Int, from: Long): Reader? = synchronized(lock) {
+    /** Joins [partition] from [from]; null when it is joined already, so its reader needs a consumer of its own. */
+    fun join(partition: Int, from: ReadPosition): Reader? = synchronized(lock) {
         check(!closed) { "The source of $topic is closed." }
         if (partition in readers) {
             return null
@@ -189,17 +206,23 @@ internal class SharedTopicConsumer(
                         reassigning = true
                         forcePoll = reassign(consumer, assigned, changed)
                         reassigning = false
+                        flushPending(consumer, assigned)
                     }
                     val polled = poll(consumer, session, force = forcePoll)
                     forcePoll = false
-                    deliver(polled, assigned)
+                    deliver(polled, consumer, assigned)
                     flush(consumer, assigned)
                 } catch (_: WakeupException) {
                     // Another join or leave woke the consumer: the next round applies it.
+                } catch (truncated: LogTruncationException) {
+                    forcePoll = false
+                    failTruncated(consumer, assigned, truncated)
                 } catch (outOfRange: OffsetOutOfRangeException) {
                     forcePoll = false
                     if (!placeOutOfRange(consumer, assigned, outOfRange)) {
                         reassigning = true
+                    } else {
+                        flushPending(consumer, assigned)
                     }
                 }
                 if (endedEmpty(session)) {
@@ -268,11 +291,12 @@ internal class SharedTopicConsumer(
     }
 
     /**
-     * Seeks each of [placing] to its next offset, when its partition holds it; otherwise [gaps] decides
-     * ([OffsetGaps.resolve]): the reader reads on from the earliest offset retained, or fails alone and leaves the
-     * assignment, as it does whatever the policy when the partition ends before its offset. When broker unavailability
-     * fails the offset lookup itself, only the [placing] batch fails and leaves the assignment so already-placed
-     * partitions read on without re-seeking; when other partitions are already placed, the lookup uses
+     * Seeks each of [placing] to its next offset (carrying its leader epoch when resuming with one), when its
+     * partition holds it; otherwise [gaps] decides ([OffsetGaps.resolve]): the reader emits a
+     * [me.ahoo.wow.spi.transport.SourceGap] and reads on from the earliest offset retained, or fails alone and leaves
+     * the assignment, as it does whatever the policy when the partition ends before its offset. When broker
+     * unavailability fails the offset lookup itself, only the [placing] batch fails and leaves the assignment so
+     * already-placed partitions read on without re-seeking; when other partitions are already placed, the lookup uses
      * [placementTimeout] so a slow leader cannot block healthy partitions for `default.api.timeout.ms` (#10713).
      * Returns true when [placing] failed due to broker unavailability while other partitions remain assigned.
      */
@@ -312,21 +336,45 @@ internal class SharedTopicConsumer(
         placing.forEach { reader ->
             val partition = TopicPartition(topic, reader.partition)
             try {
-                reader.next = gaps.resolve(
+                val placement = gaps.resolve(
                     topic,
                     reader.partition,
-                    reader.next,
+                    reader.currentPosition(),
                     starts.getValue(partition),
                     ends.getValue(partition),
                 )
-                consumer.seek(partition, reader.next)
+                reader.next = placement.next
+                if (placement.gap != null) {
+                    reader.first = false
+                    reader.leaderEpoch = null
+                    reader.pending += placement.gap
+                }
+                seek(consumer, partition, reader.next, reader.leaderEpoch)
                 reader.placed = true
-            } catch (gap: OffsetGapException) {
+            } catch (gap: SourceGapException) {
                 failed += reader to gap
             }
         }
         fail(consumer, assigned, failed)
         return false
+    }
+
+    /** Fails only the partitions named in [truncated], leaving healthy partitions assigned and untouched. */
+    private fun failTruncated(
+        consumer: Consumer<String, ByteArray>,
+        assigned: HashMap<Int, Reader>,
+        truncated: LogTruncationException,
+    ) {
+        val divergent = truncated.divergentOffsets()
+        val failed = truncated.partitions().mapNotNull { tp ->
+            val reader = assigned[tp.partition()] ?: return@mapNotNull null
+            val divergedAt = divergent[tp]?.offset()
+            reader to gaps.truncated(topic, reader.partition, reader.next, reader.leaderEpoch, divergedAt)
+        }
+        if (failed.isEmpty()) {
+            throw truncated
+        }
+        fail(consumer, assigned, failed)
     }
 
     /** Ends each of [failed]'s readers with its failure, alone: it leaves the assignment, the others read on. */
@@ -399,25 +447,65 @@ internal class SharedTopicConsumer(
     }
 
     /**
-     * Moves each partition's new records into its reader's [Reader.pending]. A record at a lower leader epoch than the
-     * one its reader took before it ends that read as a gap ([LeaderEpochs]) once what it took before is handed on
-     * ([flush]), the record and what follows it not handed on: the topic was created again while it was read, and the
-     * new partition already held the read's offset.
+     * Moves each partition's new records and empty-offset advances ([AdvancedTo]) into its reader's [Reader.pending].
+     * A record or advance at a lower leader epoch than one already observed ends that read as a gap ([LeaderEpochs])
+     * once what it took before is handed on ([flush]), the record and what follows it not handed on.
      */
-    private fun deliver(records: ConsumerRecords<String, ByteArray>, assigned: Map<Int, Reader>) {
+    private fun deliver(
+        records: ConsumerRecords<String, ByteArray>,
+        consumer: Consumer<String, ByteArray>,
+        assigned: Map<Int, Reader>,
+    ) {
+        deliverRecords(records, assigned)
+        deliverAdvances(records.nextOffsets(), consumer, assigned)
+    }
+
+    private fun deliverRecords(records: ConsumerRecords<String, ByteArray>, assigned: Map<Int, Reader>) {
         for (partition in records.partitions()) {
             val reader = assigned[partition.partition()]?.takeIf { it.ending == null } ?: continue
             for (record in records.records(partition)) {
-                if (record.offset() >= reader.next) {
-                    val recreated = reader.epochs.recreatedAt(record)
-                    if (recreated != null) {
-                        reader.ending = recreated
-                        break
-                    }
-                    reader.pending += sourceMessageOf(record)
-                    reader.next = record.offset() + 1
+                if (record.offset() < reader.next) continue
+                val recreated = reader.epochs.recreatedAt(record)
+                if (recreated != null) {
+                    reader.ending = recreated
+                    break
                 }
+                val message = sourceMessageOf(record)
+                reader.pending += message
+                reader.next = record.offset() + 1
+                reader.first = false
+                message.leaderEpoch?.let { reader.leaderEpoch = it }
             }
+        }
+    }
+
+    private fun deliverAdvances(
+        nextOffsets: Map<TopicPartition, OffsetAndMetadata>,
+        consumer: Consumer<String, ByteArray>,
+        assigned: Map<Int, Reader>,
+    ) {
+        for ((partition, reader) in assigned) {
+            if (!reader.placed || reader.ending != null) continue
+            val tp = TopicPartition(topic, partition)
+            val nextMeta = nextOffsets[tp]
+            val advanced = nextMeta?.offset() ?: consumer.position(tp)
+            if (advanced <= reader.next) continue
+            val epoch = nextMeta?.leaderEpoch()?.orElse(null)
+            val recreated = reader.epochs.recreatedAt(advanced - 1, epoch)
+            if (recreated != null) {
+                reader.ending = recreated
+                continue
+            }
+            reader.pending += AdvancedTo.of(advanced, epoch)
+            reader.next = advanced
+            reader.first = false
+            epoch?.let { reader.leaderEpoch = it }
+        }
+    }
+
+    private fun flushPending(consumer: Consumer<String, ByteArray>, assigned: HashMap<Int, Reader>) {
+        if (assigned.values.any { it.pending.isNotEmpty() }) {
+            flush(consumer, assigned)
         }
     }
 
@@ -468,5 +556,19 @@ internal class SharedTopicConsumer(
         const val DEFAULT_BUFFER = 1_024
         val PLACEMENT_TIMEOUT = 5.seconds
         val logger = LoggerFactory.getLogger(SharedTopicConsumer::class.java)
+    }
+}
+
+/** Seeks [consumer] on [partition] to [offset], carrying [leaderEpoch] for KIP-320 truncation detection when known. */
+internal fun seek(
+    consumer: Consumer<String, ByteArray>,
+    partition: TopicPartition,
+    offset: Long,
+    leaderEpoch: Int?,
+) {
+    if (leaderEpoch != null) {
+        consumer.seek(partition, OffsetAndMetadata(offset, Optional.of(leaderEpoch), ""))
+    } else {
+        consumer.seek(partition, offset)
     }
 }

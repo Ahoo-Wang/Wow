@@ -13,11 +13,14 @@
 
 package me.ahoo.wow.kafka
 
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TransportRefusedException
 import org.apache.kafka.common.config.TopicConfig
@@ -46,7 +49,9 @@ class RefusedRecordOrderTest {
         if (count == 0) {
             return emptyList()
         }
-        return withTimeout(30.seconds) { source.read(topic, 0, 0).take(count).toList() }
+        return withTimeout(30.seconds) {
+            source.read(topic, 0, ReadPosition.First.of()).filterIsInstance<SourceMessage>().take(count).toList()
+        }
             .map { it.value.decodeToString() }
     }
 

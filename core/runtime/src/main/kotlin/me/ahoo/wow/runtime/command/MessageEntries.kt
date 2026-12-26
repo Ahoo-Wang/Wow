@@ -15,8 +15,7 @@ package me.ahoo.wow.runtime.command
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flow
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Causation
@@ -31,6 +30,7 @@ import me.ahoo.wow.runtime.subscription.UnrecoverableException
 import me.ahoo.wow.runtime.subscription.requireHeld
 import me.ahoo.wow.runtime.subscription.requireIncarnationOf
 import me.ahoo.wow.runtime.subscription.requireUnmoved
+import me.ahoo.wow.runtime.subscription.topicRetryEntries
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -38,11 +38,14 @@ import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.transport.AdvancedTo
 import me.ahoo.wow.spi.transport.Envelope
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeKind
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceGap
 import me.ahoo.wow.spi.transport.SourceMessage
 
 /**
@@ -97,16 +100,42 @@ internal class MessageEntries private constructor(
     override fun requirePartition(partition: Int) =
         require(partition in 0 until partitions) { "Topic $topic has $partitions partitions." }
 
-    override fun tail(partition: Int, after: Long?): Flow<SourcedEntry> =
-        source.read(topic, partition, after ?: 0L).map { entryOf(partition, it) }
+    override fun tail(partition: Int, from: ReadPosition): Flow<SourcedEntry> = flow {
+        var first = from is ReadPosition.First
+        source.read(topic, partition, positioned(from)).collect { signal ->
+            when (signal) {
+                is SourceMessage -> {
+                    first = false
+                    emit(entryOf(partition, signal))
+                }
+                is AdvancedTo -> {
+                    first = false
+                    if (signal.next > 0L) {
+                        emit(PassedOverMessage.entryOf(LogPosition(partition, signal.next), signal.leaderEpoch))
+                    }
+                }
+                is SourceGap -> {
+                    if (first) {
+                        first = false
+                        beginnings.trimmedTo(partition, signal.next)
+                    }
+                    emit(PassedOverMessage.entryOf(LogPosition(partition, signal.next), null))
+                }
+            }
+        }
+    }
+
+    /** Strips any persisted leader epoch when the source reports no topic incarnation, avoiding broker stalls. */
+    private fun positioned(from: ReadPosition): ReadPosition = when (from) {
+        is ReadPosition.First -> from
+        is ReadPosition.Resume ->
+            if (incarnation != null || from.leaderEpoch == null) from else ReadPosition.Resume.of(from.offset)
+    }
 
     override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long = when (start) {
         SubscriptionStart.End -> source.offsets(topic, partition).end
         else -> beginnings.checkpointIn(partition)
     }
-
-    override suspend fun retainedFrom(start: SubscriptionStart.At, found: Long, partition: Int): Long =
-        maxOf(found, beginnings.checkpointIn(partition))
 
     override suspend fun headOf(partition: Int): Long = source.offsets(topic, partition).end
 
@@ -131,11 +160,16 @@ internal class MessageEntries private constructor(
             ?: throw UnrecoverableException("Its ledger entry records no offset of $topic to re-scan from.")
         val offsets = source.offsets(topic, partition)
         requireHeld(topic, partition, fromPosition, offsets)
-        val key = ref.toString()
-        return source.read(topic, partition, fromPosition, offsets.end)
-            .filter { it.key == key }
-            .map { entryOf(partition, it) }
-            .filter { it.stream.ref == ref }
+        return topicRetryEntries(
+            topic = topic,
+            source = source,
+            partition = partition,
+            parked = parked,
+            fromPosition = fromPosition,
+            end = offsets.end,
+            entryOf = { entryOf(partition, it) },
+            accept = { it.stream.ref == ref },
+        )
     }
 
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? = null

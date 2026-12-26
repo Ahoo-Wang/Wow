@@ -1,0 +1,162 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.kafka
+
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.transport.AdvancedTo
+import me.ahoo.wow.spi.transport.OffsetGapPolicy
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceGap
+import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.TopicMessage
+import org.apache.kafka.clients.CommonClientConfigs
+import org.apache.kafka.clients.admin.RecordsToDelete
+import org.apache.kafka.clients.producer.KafkaProducer
+import org.apache.kafka.clients.producer.ProducerConfig
+import org.apache.kafka.clients.producer.ProducerRecord
+import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.config.TopicConfig
+import org.apache.kafka.common.serialization.ByteArraySerializer
+import org.apache.kafka.common.serialization.StringSerializer
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Real-broker integration tests for [ReadPosition] seeks, aborted-transaction [AdvancedTo] with leader epochs,
+ * `EARLIEST` gap skip + restart safety, and real-broker compaction detection.
+ */
+class KafkaTruncationAndAdvanceTest {
+    @Test
+    fun `aborted Kafka transaction advances reader via AdvancedTo carrying the real leader epoch`(): Unit =
+        runBlocking {
+            val topic = KafkaFixture.newTopic(1, "wow.it.abort")
+            // Produce an aborted transaction (occupies offset 0 + abort marker at offset 1 -> end becomes 2).
+            val txProps = mapOf<String, Any>(
+                CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG to KafkaFixture.options.bootstrapServers,
+                ProducerConfig.TRANSACTIONAL_ID_CONFIG to "wow-it-abort-${System.nanoTime()}",
+                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG to StringSerializer::class.java,
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG to ByteArraySerializer::class.java,
+            )
+            KafkaProducer<String, ByteArray>(txProps).use { tx ->
+                tx.initTransactions()
+                tx.beginTransaction()
+                tx.send(ProducerRecord(topic, 0, "k", "aborted".toByteArray())).get()
+                tx.abortTransaction()
+            }
+            // abortTransaction() returns once the coordinator records PREPARE_ABORT; wait for the async abort marker
+            // to land on partition 0 so LSO advances past offset 0 + the control marker (>= 2).
+            val end = withTimeout(15.seconds) {
+                var observed = admin.offsets(topic, listOf(0)).getValue(0).end
+                while (observed < 2L) {
+                    delay(25.milliseconds)
+                    observed = admin.offsets(topic, listOf(0)).getValue(0).end
+                }
+                observed
+            }
+            (end >= 2L).assert().isTrue()
+
+            KafkaPartitionedSource.create(KafkaFixture.options, OffsetGapPolicy.FAIL, admin = admin).use { source ->
+                // Shared tail path
+                val tailSignal = withTimeout(30.seconds) {
+                    source.read(topic, 0, ReadPosition.First.of(0L)).take(1).toList().single()
+                }
+                val advanced = tailSignal as AdvancedTo
+                advanced.next.assert().isEqualTo(end)
+                advanced.leaderEpoch.assert().isEqualTo(0)
+
+                // Bounded read path also emits AdvancedTo and completes cleanly.
+                val bounded = withTimeout(30.seconds) {
+                    source.read(topic, 0, ReadPosition.Resume.of(0L, leaderEpoch = 0), until = end).toList()
+                }
+                bounded.assert().containsExactly(AdvancedTo.of(end, leaderEpoch = 0))
+            }
+        }
+
+    @Test
+    fun `EARLIEST retention skip emits SourceGap and a subsequent Resume with the new epoch succeeds`(): Unit =
+        runBlocking {
+            val topic = KafkaFixture.newTopic(1, "wow.it.earliest")
+            producer.send(topic, (0 until 5).map { TopicMessage.of("k", "v-$it".toByteArray(), partition = 0) })
+            KafkaFixture.admin.deleteRecords(mapOf(TopicPartition(topic, 0) to RecordsToDelete.beforeOffset(3L)))
+                .all().get()
+
+            KafkaPartitionedSource.create(KafkaFixture.options, OffsetGapPolicy.EARLIEST, admin = admin).use { source ->
+                val signals = withTimeout(30.seconds) {
+                    source.read(topic, 0, ReadPosition.Resume.of(0L, leaderEpoch = 0)).take(3).toList()
+                }
+                signals[0].assert().isEqualTo(SourceGap.of(0L, 3L))
+                val msgs = signals.filterIsInstance<SourceMessage>()
+                msgs.map { it.offset }.assert().containsExactly(3L, 4L)
+                val epoch = checkNotNull(msgs.last().leaderEpoch)
+                source.offsetGaps.assert().isEqualTo(1L)
+
+                // Restarting from the saved offset + epoch reads new records cleanly without false truncation.
+                producer.send(topic, TopicMessage.of("k", "v-5".toByteArray(), partition = 0))
+                val next = withTimeout(30.seconds) {
+                    source.read(topic, 0, ReadPosition.Resume.of(5L, leaderEpoch = epoch))
+                        .filterIsInstance<SourceMessage>().take(1).toList().single()
+                }
+                next.offset.assert().isEqualTo(5L)
+                String(next.value).assert().isEqualTo("v-5")
+            }
+        }
+
+    @Test
+    fun `real broker topic with cleanup policy compact is detected by KafkaTopicAdmin and refused for commands`():
+        Unit = runBlocking {
+        val compactingTopic = KafkaFixture.newTopic(
+            1,
+            "wow.it.compact",
+            configs = mapOf(TopicConfig.CLEANUP_POLICY_CONFIG to TopicConfig.CLEANUP_POLICY_COMPACT),
+        )
+        val deleteTopic = KafkaFixture.newTopic(1, "wow.it.delete")
+
+        val read = admin.durability(setOf(compactingTopic, deleteTopic))
+        read.getValue(compactingTopic).compacting.assert().isTrue()
+        read.getValue(deleteTopic).compacting.assert().isFalse()
+
+        val advisory = admin.durabilityPerTopic(setOf(compactingTopic, deleteTopic))
+        advisory.durability.getValue(compactingTopic).compacting.assert().isTrue()
+        advisory.durability.getValue(deleteTopic).compacting.assert().isFalse()
+
+        val durability = KafkaDurability(1, 1, dev = false, allowSingleReplica = true)
+        assertThrows<WowConfigurationException> {
+            durability.warnings(mapOf(compactingTopic to read.getValue(compactingTopic)))
+        }.message.assert().contains(compactingTopic).contains("compact")
+        durability.advisoryWarnings(mapOf(compactingTopic to advisory.durability.getValue(compactingTopic)))
+            .any { "log compaction" in it }.assert().isTrue()
+    }
+
+    companion object {
+        private val admin by lazy { KafkaTopicAdmin.create(KafkaFixture.options) }
+        private val producer by lazy { KafkaTopicProducer.create(KafkaFixture.options) }
+
+        @JvmStatic
+        @AfterAll
+        fun close() {
+            producer.close()
+            admin.close()
+        }
+    }
+}

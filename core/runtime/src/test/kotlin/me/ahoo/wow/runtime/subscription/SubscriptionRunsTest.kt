@@ -712,8 +712,8 @@ class SubscriptionRunsTest {
     ) : EntrySource by delegate {
         override val repeats: Boolean get() = true
 
-        override fun tail(partition: Int, after: Long?): Flow<SourcedEntry> =
-            delegate.tail(partition, after?.let { it / 2 }).transform {
+        override fun tail(partition: Int, from: me.ahoo.wow.spi.transport.ReadPosition): Flow<SourcedEntry> =
+            delegate.tail(partition, me.ahoo.wow.spi.transport.ReadPosition.Resume.of(from.offset / 2)).transform {
                 emit(at(it, it.position.sequence * 2))
                 if (key(it.stream) in copies) {
                     emit(at(it, it.position.sequence * 2 + 1))

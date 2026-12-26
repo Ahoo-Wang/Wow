@@ -111,9 +111,8 @@ class PortProvidersSpiTest {
 
             override suspend fun offsets(topic: String, partition: Int): PartitionOffsets = PartitionOffsets.of(0, 0)
 
-            override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = emptyFlow()
-
-            override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = emptyFlow()
+            override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+                emptyFlow()
         }
         val transport = object : TopicTransport {
             override val producer: TopicProducer = object : TopicProducer {

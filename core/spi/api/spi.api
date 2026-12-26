@@ -1999,6 +1999,23 @@ public abstract interface class me/ahoo/wow/spi/timer/TimerStore {
 	public abstract fun settle (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class me/ahoo/wow/spi/transport/AdvancedTo : me/ahoo/wow/spi/transport/SourceSignal {
+	public static final field Companion Lme/ahoo/wow/spi/transport/AdvancedTo$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getLeaderEpoch ()Ljava/lang/Integer;
+	public fun getNext ()J
+	public fun hashCode ()I
+	public static final fun of (J)Lme/ahoo/wow/spi/transport/AdvancedTo;
+	public static final fun of (JLjava/lang/Integer;)Lme/ahoo/wow/spi/transport/AdvancedTo;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/transport/AdvancedTo$Companion {
+	public final fun of (J)Lme/ahoo/wow/spi/transport/AdvancedTo;
+	public final fun of (JLjava/lang/Integer;)Lme/ahoo/wow/spi/transport/AdvancedTo;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/transport/AdvancedTo$Companion;JLjava/lang/Integer;ILjava/lang/Object;)Lme/ahoo/wow/spi/transport/AdvancedTo;
+}
+
 public final class me/ahoo/wow/spi/transport/Envelope {
 	public static final field Companion Lme/ahoo/wow/spi/transport/Envelope$Companion;
 	public static final field FORMAT I
@@ -2047,6 +2064,25 @@ public final class me/ahoo/wow/spi/transport/EnvelopeKind$Companion {
 	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/spi/transport/EnvelopeKind;
 }
 
+public final class me/ahoo/wow/spi/transport/OffsetGapException : me/ahoo/wow/spi/transport/SourceGapException {
+	public static final field Companion Lme/ahoo/wow/spi/transport/OffsetGapException$Companion;
+	public final fun getEnd ()J
+	public final fun getStart ()J
+	public static final fun of (Ljava/lang/String;IJJJ)Lme/ahoo/wow/spi/transport/OffsetGapException;
+}
+
+public final class me/ahoo/wow/spi/transport/OffsetGapException$Companion {
+	public final fun of (Ljava/lang/String;IJJJ)Lme/ahoo/wow/spi/transport/OffsetGapException;
+}
+
+public final class me/ahoo/wow/spi/transport/OffsetGapPolicy : java/lang/Enum {
+	public static final field EARLIEST Lme/ahoo/wow/spi/transport/OffsetGapPolicy;
+	public static final field FAIL Lme/ahoo/wow/spi/transport/OffsetGapPolicy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/spi/transport/OffsetGapPolicy;
+	public static fun values ()[Lme/ahoo/wow/spi/transport/OffsetGapPolicy;
+}
+
 public final class me/ahoo/wow/spi/transport/PartitionOffsets {
 	public static final field Companion Lme/ahoo/wow/spi/transport/PartitionOffsets$Companion;
 	public fun equals (Ljava/lang/Object;)Z
@@ -2066,16 +2102,87 @@ public abstract interface class me/ahoo/wow/spi/transport/PartitionedSource {
 	public abstract fun offsets (Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun partitionOf (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun partitions (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun read (Ljava/lang/String;IJ)Lkotlinx/coroutines/flow/Flow;
-	public abstract fun read (Ljava/lang/String;IJJ)Lkotlinx/coroutines/flow/Flow;
+	public abstract fun read (Ljava/lang/String;ILme/ahoo/wow/spi/transport/ReadPosition;Ljava/lang/Long;)Lkotlinx/coroutines/flow/Flow;
+	public static synthetic fun read$default (Lme/ahoo/wow/spi/transport/PartitionedSource;Ljava/lang/String;ILme/ahoo/wow/spi/transport/ReadPosition;Ljava/lang/Long;ILjava/lang/Object;)Lkotlinx/coroutines/flow/Flow;
 }
 
-public final class me/ahoo/wow/spi/transport/SourceMessage {
+public abstract interface class me/ahoo/wow/spi/transport/ReadPosition {
+	public abstract fun getOffset ()J
+}
+
+public final class me/ahoo/wow/spi/transport/ReadPosition$First : me/ahoo/wow/spi/transport/ReadPosition {
+	public static final field Companion Lme/ahoo/wow/spi/transport/ReadPosition$First$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getOffset ()J
+	public fun hashCode ()I
+	public static final fun of ()Lme/ahoo/wow/spi/transport/ReadPosition$First;
+	public static final fun of (J)Lme/ahoo/wow/spi/transport/ReadPosition$First;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/transport/ReadPosition$First$Companion {
+	public final fun of ()Lme/ahoo/wow/spi/transport/ReadPosition$First;
+	public final fun of (J)Lme/ahoo/wow/spi/transport/ReadPosition$First;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/transport/ReadPosition$First$Companion;JILjava/lang/Object;)Lme/ahoo/wow/spi/transport/ReadPosition$First;
+}
+
+public final class me/ahoo/wow/spi/transport/ReadPosition$Resume : me/ahoo/wow/spi/transport/ReadPosition {
+	public static final field Companion Lme/ahoo/wow/spi/transport/ReadPosition$Resume$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLeaderEpoch ()Ljava/lang/Integer;
+	public fun getOffset ()J
+	public fun hashCode ()I
+	public static final fun of (J)Lme/ahoo/wow/spi/transport/ReadPosition$Resume;
+	public static final fun of (JLjava/lang/Integer;)Lme/ahoo/wow/spi/transport/ReadPosition$Resume;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/transport/ReadPosition$Resume$Companion {
+	public final fun of (J)Lme/ahoo/wow/spi/transport/ReadPosition$Resume;
+	public final fun of (JLjava/lang/Integer;)Lme/ahoo/wow/spi/transport/ReadPosition$Resume;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/transport/ReadPosition$Resume$Companion;JLjava/lang/Integer;ILjava/lang/Object;)Lme/ahoo/wow/spi/transport/ReadPosition$Resume;
+}
+
+public final class me/ahoo/wow/spi/transport/RecreatedTopicException : me/ahoo/wow/spi/transport/SourceGapException {
+	public static final field Companion Lme/ahoo/wow/spi/transport/RecreatedTopicException$Companion;
+	public final fun getEpoch ()I
+	public final fun getPrevious ()I
+	public static final fun of (Ljava/lang/String;IJII)Lme/ahoo/wow/spi/transport/RecreatedTopicException;
+}
+
+public final class me/ahoo/wow/spi/transport/RecreatedTopicException$Companion {
+	public final fun of (Ljava/lang/String;IJII)Lme/ahoo/wow/spi/transport/RecreatedTopicException;
+}
+
+public final class me/ahoo/wow/spi/transport/SourceGap : me/ahoo/wow/spi/transport/SourceSignal {
+	public static final field Companion Lme/ahoo/wow/spi/transport/SourceGap$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFrom ()J
+	public fun getLeaderEpoch ()Ljava/lang/Integer;
+	public fun getNext ()J
+	public fun hashCode ()I
+	public static final fun of (JJ)Lme/ahoo/wow/spi/transport/SourceGap;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/transport/SourceGap$Companion {
+	public final fun of (JJ)Lme/ahoo/wow/spi/transport/SourceGap;
+}
+
+public abstract class me/ahoo/wow/spi/transport/SourceGapException : java/lang/IllegalStateException {
+	public synthetic fun <init> (Ljava/lang/String;IJLjava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getOffset ()J
+	public final fun getPartition ()I
+	public final fun getTopic ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/transport/SourceMessage : me/ahoo/wow/spi/transport/SourceSignal {
 	public static final field Companion Lme/ahoo/wow/spi/transport/SourceMessage$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getHeaders ()Ljava/util/Map;
 	public final fun getKey ()Ljava/lang/String;
-	public final fun getLeaderEpoch ()Ljava/lang/Integer;
+	public fun getLeaderEpoch ()Ljava/lang/Integer;
+	public fun getNext ()J
 	public final fun getOffset ()J
 	public final fun getValue ()[B
 	public fun hashCode ()I
@@ -2088,6 +2195,11 @@ public final class me/ahoo/wow/spi/transport/SourceMessage$Companion {
 	public final fun of (JLjava/lang/String;Ljava/util/Map;[B)Lme/ahoo/wow/spi/transport/SourceMessage;
 	public final fun of (JLjava/lang/String;Ljava/util/Map;[BLjava/lang/Integer;)Lme/ahoo/wow/spi/transport/SourceMessage;
 	public static synthetic fun of$default (Lme/ahoo/wow/spi/transport/SourceMessage$Companion;JLjava/lang/String;Ljava/util/Map;[BLjava/lang/Integer;ILjava/lang/Object;)Lme/ahoo/wow/spi/transport/SourceMessage;
+}
+
+public abstract interface class me/ahoo/wow/spi/transport/SourceSignal {
+	public abstract fun getLeaderEpoch ()Ljava/lang/Integer;
+	public abstract fun getNext ()J
 }
 
 public abstract interface class me/ahoo/wow/spi/transport/TopicAdmin {
@@ -2181,6 +2293,22 @@ public final class me/ahoo/wow/spi/transport/TransportRefusedException : java/la
 public final class me/ahoo/wow/spi/transport/TransportUnavailableException : java/lang/RuntimeException {
 	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class me/ahoo/wow/spi/transport/TruncatedPartitionException : me/ahoo/wow/spi/transport/SourceGapException {
+	public static final field Companion Lme/ahoo/wow/spi/transport/TruncatedPartitionException$Companion;
+	public final fun getDivergedAt ()Ljava/lang/Long;
+	public final fun getLeaderEpoch ()Ljava/lang/Integer;
+	public static final fun of (Ljava/lang/String;IJ)Lme/ahoo/wow/spi/transport/TruncatedPartitionException;
+	public static final fun of (Ljava/lang/String;IJLjava/lang/Integer;)Lme/ahoo/wow/spi/transport/TruncatedPartitionException;
+	public static final fun of (Ljava/lang/String;IJLjava/lang/Integer;Ljava/lang/Long;)Lme/ahoo/wow/spi/transport/TruncatedPartitionException;
+}
+
+public final class me/ahoo/wow/spi/transport/TruncatedPartitionException$Companion {
+	public final fun of (Ljava/lang/String;IJ)Lme/ahoo/wow/spi/transport/TruncatedPartitionException;
+	public final fun of (Ljava/lang/String;IJLjava/lang/Integer;)Lme/ahoo/wow/spi/transport/TruncatedPartitionException;
+	public final fun of (Ljava/lang/String;IJLjava/lang/Integer;Ljava/lang/Long;)Lme/ahoo/wow/spi/transport/TruncatedPartitionException;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/transport/TruncatedPartitionException$Companion;Ljava/lang/String;IJLjava/lang/Integer;Ljava/lang/Long;ILjava/lang/Object;)Lme/ahoo/wow/spi/transport/TruncatedPartitionException;
 }
 
 public final class me/ahoo/wow/spi/wait/Origin {

@@ -34,7 +34,8 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceSignal
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
@@ -54,8 +55,12 @@ class TopicRetryStartTest : TopicSubscriptionsFixtures() {
     /** How often it was asked what the partition of `o-1` holds. */
     private val offsetsAsked = AtomicInteger()
     private val gated = object : PartitionedSource by topics {
-        override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> =
-            topics.read(topic, partition, from).onStart { gate.await() }
+        override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+            if (until == null) {
+                topics.read(topic, partition, from).onStart { gate.await() }
+            } else {
+                topics.read(topic, partition, from, until)
+            }
 
         override suspend fun incarnation(topic: String): String? = incarnation
 

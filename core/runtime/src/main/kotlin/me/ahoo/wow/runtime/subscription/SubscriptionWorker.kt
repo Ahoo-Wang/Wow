@@ -34,6 +34,7 @@ import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.transport.ReadPosition
 import java.time.Clock
 import kotlin.random.Random
 
@@ -123,6 +124,8 @@ internal class SubscriptionWorker(
     internal val marks: ResolutionMarks = ResolutionMarks(),
     /** The store's crash-life its partition started in ([PartitionRun.life]): its checkpoints are saved in it alone. */
     val life: String? = null,
+    /** Whether [checkpoint] was freshly placed by this start and has not read any entry yet. */
+    firstRead: Boolean = false,
 ) {
     private val permits = Semaphore(options.maxInFlight)
 
@@ -274,13 +277,17 @@ internal class SubscriptionWorker(
     var abandoned = false
         private set
 
-    /** The sequence of the last entry taken. */
-    @Volatile
-    var cursor: Long = checkpoint
-        private set
+    /** The worker's current offset, leader epoch, and first-read state. Guarded by the monitor. */
+    private val readCursor = ReadCursor(checkpoint, leaderEpoch, firstRead)
 
-    /** The highest broker leader epoch observed at or before [cursor], or null when none. Guarded by the monitor. */
-    private var cursorLeaderEpoch: Int? = leaderEpoch
+    /** The sequence of the last entry taken. */
+    val cursor: Long get() = readCursor.position
+
+    /** The [ReadPosition] this worker reads from next. */
+    fun readPosition(): ReadPosition = synchronized(this) { readCursor.readPosition() }
+
+    /** Marks whether the worker's current position is a freshly placed first read. */
+    fun markFirst(firstRead: Boolean) = synchronized(this) { readCursor.markFirst(firstRead) }
 
     /** The highest sequence such that every entry at or below it is complete. */
     @Volatile
@@ -380,9 +387,8 @@ internal class SubscriptionWorker(
             val epoch = entry.leaderEpoch
             if (epoch != null) {
                 requireLeaderEpochLocked(entry, epoch)
-                cursorLeaderEpoch = epoch
             }
-            cursor = entry.position.sequence
+            readCursor.advance(entry.position.sequence, epoch)
             val answers = if (fastSkipOnly) {
                 val before = watermark
                 watermark = cursor
@@ -442,20 +448,9 @@ internal class SubscriptionWorker(
         return action
     }
 
-    /** Called under the monitor: rejects an entry whose broker leader epoch regressed below `cursorLeaderEpoch`. */
-    private fun requireLeaderEpochLocked(entry: SourcedEntry, entryEpoch: Int) {
-        val knownEpoch = cursorLeaderEpoch ?: return
-        if (entryEpoch < knownEpoch) {
-            throw LeaderEpochRegressionException(
-                group = group,
-                subscription = subscription.name,
-                partition = partition,
-                sequence = entry.position.sequence,
-                epoch = entryEpoch,
-                expected = knownEpoch,
-            )
-        }
-    }
+    /** Called under the monitor: rejects an entry whose broker leader epoch regressed below `readCursor.leaderEpoch`. */
+    private fun requireLeaderEpochLocked(entry: SourcedEntry, entryEpoch: Int) =
+        readCursor.requireNotRegressed(group, subscription.name, partition, entry.position.sequence, entryEpoch)
 
     /** Called under the monitor. */
     internal fun completeLocked(slot: LaneSlot) {

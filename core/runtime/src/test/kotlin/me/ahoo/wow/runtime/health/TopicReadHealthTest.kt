@@ -55,7 +55,6 @@ import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.junit.jupiter.api.Test
@@ -105,10 +104,15 @@ class TopicReadHealthTest : NodeHealthFixtures() {
             }
         }
 
-        override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
+        override fun read(
+            topic: String,
+            partition: Int,
+            from: me.ahoo.wow.spi.transport.ReadPosition,
+            until: Long?,
+        ): Flow<me.ahoo.wow.spi.transport.SourceSignal> = flow {
             refuse(topic)
             begun += topic to partition
-            topics.read(topic, partition, from).collect {
+            topics.read(topic, partition, from, until).collect {
                 refuse(topic)
                 emit(it)
             }

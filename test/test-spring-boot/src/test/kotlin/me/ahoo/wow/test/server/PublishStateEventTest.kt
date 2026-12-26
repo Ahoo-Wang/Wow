@@ -36,6 +36,8 @@ import me.ahoo.wow.spi.transport.Envelope
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeHeaders
 import me.ahoo.wow.spi.transport.EnvelopeKind
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceMessage
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
@@ -72,7 +74,8 @@ class PublishStateEventTest {
 
         val topic = "wow.shipping.parcel.state"
         val expectedPartition = Partitioner.partitionOf(parcelRef, 4)
-        val stored = runBlocking { topics.read(topic, expectedPartition, 0).first() }
+        val stored =
+            runBlocking { topics.read(topic, expectedPartition, ReadPosition.First.of()).first() as SourceMessage }
         stored.key.assert().isEqualTo(parcelRef.toString())
         stored.headers[EnvelopeHeaders.FORMAT].assert().isEqualTo(Envelope.FORMAT.toString())
         stored.headers[EnvelopeHeaders.KIND].assert().isEqualTo(EnvelopeKind.STATE_EVENT.wire)
@@ -104,7 +107,9 @@ class PublishStateEventTest {
 
         topics.publishStateEvent(record, topic = "custom.parcel.state", topicPrefix = "dev.", partitions = 2)
         val expectedPartition = Partitioner.partitionOf(parcelRef, 2)
-        val stored = runBlocking { topics.read("dev.custom.parcel.state", expectedPartition, 0).first() }
+        val stored = runBlocking {
+            topics.read("dev.custom.parcel.state", expectedPartition, ReadPosition.First.of()).first() as SourceMessage
+        }
         stored.headers[EnvelopeHeaders.PARTITIONS].assert().isEqualTo("2")
         EnvelopeCodec.stateEventOf(stored.value).assert().isEqualTo(record)
     }

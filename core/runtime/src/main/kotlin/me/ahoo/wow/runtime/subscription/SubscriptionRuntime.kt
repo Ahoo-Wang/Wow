@@ -613,6 +613,7 @@ class SubscriptionRuntime internal constructor(
             leaderEpoch = start.leaderEpoch,
             marks = marks,
             life = part.life,
+            firstRead = start.firstRead,
         ).also {
             part.take(it, start)
             run.workers[subscription.name to partition] = it

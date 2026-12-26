@@ -21,6 +21,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.FailureClassifier
+import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.Config
@@ -87,7 +88,9 @@ class KafkaFailureClassifierTest {
             every { poll(any<Duration>()) } throws authFailure
         }
         KafkaPartitionedSource({ pollConsumer }, 50.milliseconds, Dispatchers.Unconfined).use { source ->
-            val error = assertThrows<TransportUnavailableException> { source.read("orders", 0, 0L, 5L).toList() }
+            val error = assertThrows<TransportUnavailableException> {
+                source.read("orders", 0, ReadPosition.First.of(), 5L).toList()
+            }
             error.cause.assert().isSameAs(authFailure)
         }
 
@@ -97,7 +100,9 @@ class KafkaFailureClassifierTest {
             every { poll(any<Duration>()) } throws authFailure
         }
         KafkaPartitionedSource({ sharedConsumer }, 50.milliseconds, Dispatchers.Default).use { source ->
-            val error = assertThrows<TransportUnavailableException> { source.read("orders", 0, 0L).toList() }
+            val error = assertThrows<TransportUnavailableException> {
+                source.read("orders", 0, ReadPosition.First.of()).toList()
+            }
             error.message.assert().contains("SaslAuthenticationException")
         }
     }

@@ -95,9 +95,9 @@ class ReadFailuresTest {
             return inner.headOf(partition)
         }
 
-        override fun tail(partition: Int, after: Long?): Flow<SourcedEntry> = flow {
-            check(!gone || after != null) { "The entries of alice are gone." }
-            emitAll(inner.tail(partition, after))
+        override fun tail(partition: Int, from: me.ahoo.wow.spi.transport.ReadPosition): Flow<SourcedEntry> = flow {
+            check(!gone || from.offset > 0L) { "The entries of alice are gone." }
+            emitAll(inner.tail(partition, from))
         }
     }
 
