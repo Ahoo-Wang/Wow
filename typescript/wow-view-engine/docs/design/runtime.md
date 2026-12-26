@@ -411,8 +411,10 @@ export interface ViewSource {
     options?: SourceOptions,
   ): Promise<DescriptorResult>;
 }
+export type ReadFreshness = 'current' | 'rebuilding' | 'behind' | 'unknown';
 export interface SourceOptions {
   readonly signal?: AbortSignal; // 新请求顶替它、视图释放时由引擎中止；手写的源把它交给请求
+  readonly onFreshness?: (freshness: ReadFreshness) => void; // 每次成功查询回调新鲜度；不调用按 unknown 处理，一次视图的多条查询按 behind > rebuilding > unknown > current 合并为 runtime.freshness.* 告警
 }
 
 /** reference 字段的远程候选：搜索分页，与按 id 读名称——编辑器回填，页上的 id 也由它读作名称（D354）。 */

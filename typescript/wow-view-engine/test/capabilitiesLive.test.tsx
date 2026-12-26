@@ -666,7 +666,7 @@ describe('a cursor-paged view (#3502)', () => {
     await nextTask();
     expect(cursor).toHaveBeenLastCalledWith(
       expect.objectContaining({ cursor: 'next' }),
-      { signal: expect.any(AbortSignal) },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
 
     runtime.edit({

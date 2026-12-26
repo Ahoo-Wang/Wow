@@ -2438,6 +2438,9 @@ interface RadarSpec {
 }
 
 // @public
+type ReadFreshness = 'current' | 'rebuilding' | 'behind' | 'unknown';
+
+// @public
 export function readInstant(value: unknown,
 unit?: EpochTimeUnit): DateInstant | undefined;
 
@@ -2974,6 +2977,7 @@ type SortDirectionName = SortDirection;
 
 // @public
 interface SourceOptions {
+    readonly onFreshness?: (freshness: ReadFreshness) => void;
     readonly signal?: AbortSignal;
 }
 

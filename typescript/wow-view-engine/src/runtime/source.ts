@@ -24,13 +24,28 @@ import type { FieldOption, Issue, RecordData } from '../model/index.js';
 import type { AnalysisProjection } from '../analysis/index.js';
 import type { RecordProjection, SummaryRow } from '../record/index.js';
 
-/** What every read of a source takes: the signal that cancels it. */
+/**
+ * How fresh a read answer is, in the same wire vocabulary as
+ * `@ahoo-wang/wow-client`'s `ReadFreshness`.
+ */
+export type ReadFreshness = 'current' | 'rebuilding' | 'behind' | 'unknown';
+
+/**
+ * What every read of a source takes: the signal that cancels it, and an
+ * optional callback that reports how fresh the answer is.
+ */
 export interface SourceOptions {
   /**
    * Aborted when a newer read takes this one's place or the view that asked
    * is disposed; hand it on to the request.
    */
   readonly signal?: AbortSignal;
+  /**
+   * Called once per answered query with the freshness the source reported
+   * (`current`, `rebuilding`, `behind`, or `unknown`). A source that resolves
+   * without calling it is treated as `unknown`.
+   */
+  readonly onFreshness?: (freshness: ReadFreshness) => void;
 }
 
 /**

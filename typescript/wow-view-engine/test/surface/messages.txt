@@ -2263,6 +2263,9 @@ record.summary.duplicate
 record.summary.unsupported
 record.table.invalid
 runtime.dataset.unavailable
+runtime.freshness.behind
+runtime.freshness.rebuilding
+runtime.freshness.unknown
 runtime.kanban.counts-unavailable
 runtime.kanban.lanes-folded
 runtime.kanban.lanes-folded-one

@@ -281,6 +281,7 @@ type  QueryOperation
 type  QueryStatus
 type  RadarData
 type  RadarSpec
+type  ReadFreshness
 type  ReadOptions
 type  RecordAction
 type  RecordActions

@@ -993,8 +993,12 @@ describe('a full board of charts', () => {
     const { engine, runtime } = await boardOf(
       definition(...names.map(name => views[name])),
       {
-        aggregate: (question: object) =>
-          Promise.resolve({
+        aggregate: (
+          question: object,
+          options?: { onFreshness?: (freshness: 'current') => void },
+        ) => {
+          options?.onFreshness?.('current');
+          return Promise.resolve({
             rows: JSON.stringify(question).includes('month')
               ? stages.map((_, at) => ({
                   month: new Date(Date.UTC(2025, 9 + at)).toISOString(),
@@ -1004,7 +1008,8 @@ describe('a full board of charts', () => {
                   warehouse,
                   orders: 123_457 - 10_007 * at,
                 })),
-          }) as never,
+          }) as never;
+        },
       },
       Array.from(
         { length: DEFAULT_RUNTIME_LIMITS.maxDashboardPanels },

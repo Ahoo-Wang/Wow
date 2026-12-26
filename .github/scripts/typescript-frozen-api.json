@@ -245,6 +245,7 @@
       "QueryStatus",
       "RadarData",
       "RadarSpec",
+      "ReadFreshness",
       "ReadOptions",
       "RecordAction",
       "RecordActions",

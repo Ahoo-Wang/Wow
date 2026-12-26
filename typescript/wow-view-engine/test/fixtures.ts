@@ -292,17 +292,20 @@ export const ROWS = [
 /** A `ViewSource` whose three methods are spies with sensible defaults. */
 export function testSource(overrides: Partial<ViewSource> = {}): ViewSource {
   return {
-    paged: vi.fn(() =>
-      Promise.resolve({ total: 2, exact: true, list: [...ROWS] }),
-    ),
-    cursor: vi.fn(() =>
-      Promise.resolve({ nextCursor: 'cursor-2', list: [...ROWS] }),
-    ),
-    aggregate: vi.fn(() =>
-      Promise.resolve({
+    paged: vi.fn((_query, options) => {
+      options?.onFreshness?.('current');
+      return Promise.resolve({ total: 2, exact: true, list: [...ROWS] });
+    }),
+    cursor: vi.fn((_query, options) => {
+      options?.onFreshness?.('current');
+      return Promise.resolve({ nextCursor: 'cursor-2', list: [...ROWS] });
+    }),
+    aggregate: vi.fn((_query, options) => {
+      options?.onFreshness?.('current');
+      return Promise.resolve({
         rows: [{ warehouse: 'CN', orders: 2, amount_sum: 30 }],
-      }),
-    ),
+      });
+    }),
     ...overrides,
   };
 }

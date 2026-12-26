@@ -379,7 +379,7 @@ describe('useRecordTable', () => {
     );
     expect(paged).toHaveBeenLastCalledWith(
       expect.objectContaining({ pagination: { index: 500, size: 20 } }),
-      { signal: expect.any(AbortSignal) },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
 
     // The last reachable page is the last page: Next asks nothing further.

@@ -3140,6 +3140,9 @@ const enCatalogue: {
     'runtime.query.too-many-values': string;
     'runtime.query.too-many-values-one': string;
     'runtime.summary.page-only': string;
+    'runtime.freshness.behind': string;
+    'runtime.freshness.rebuilding': string;
+    'runtime.freshness.unknown': string;
     'runtime.kanban.counts-unavailable': string;
     'runtime.kanban.lanes-folded': string;
     'runtime.kanban.lanes-folded-one': string;
@@ -5018,6 +5021,9 @@ interface RadarSpec {
 }
 
 // @public
+type ReadFreshness = 'current' | 'rebuilding' | 'behind' | 'unknown';
+
+// @public
 interface ReadOptions {
     // (undocumented)
     readonly signal?: AbortSignal;
@@ -5486,6 +5492,7 @@ type SortDirectionName = SortDirection;
 
 // @public
 interface SourceOptions {
+    readonly onFreshness?: (freshness: ReadFreshness) => void;
     readonly signal?: AbortSignal;
 }
 

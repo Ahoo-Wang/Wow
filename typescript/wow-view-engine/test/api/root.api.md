@@ -2896,6 +2896,9 @@ export interface RadarSpec {
 }
 
 // @public
+export type ReadFreshness = 'current' | 'rebuilding' | 'behind' | 'unknown';
+
+// @public
 export interface ReadOptions {
     // (undocumented)
     readonly signal?: AbortSignal;
@@ -3421,6 +3424,7 @@ export type SortDirectionName = SortDirection;
 
 // @public
 export interface SourceOptions {
+    readonly onFreshness?: (freshness: ReadFreshness) => void;
     readonly signal?: AbortSignal;
 }
 

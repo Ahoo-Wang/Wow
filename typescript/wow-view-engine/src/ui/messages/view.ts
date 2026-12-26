@@ -254,6 +254,13 @@ export const viewMessages = {
   // it was asked for. The row says which scope it is; this says why.
   'runtime.summary.page-only':
     'The totals query failed, so the summary adds up only the rows on this page.',
+  // How fresh the source reported the numbers to be (`Wow-Freshness`).
+  'runtime.freshness.behind':
+    'This data is behind recent changes and may not show the latest updates.',
+  'runtime.freshness.rebuilding':
+    'This data is rebuilding; results may be incomplete or out of date until it finishes.',
+  'runtime.freshness.unknown':
+    'Freshness of this data could not be confirmed; results may not be up to date.',
   // The same for a kanban's lanes (D83): the cards stay, the counts go.
   'runtime.kanban.counts-unavailable':
     'The lane counts could not be fetched, so each lane shows only the cards loaded.',

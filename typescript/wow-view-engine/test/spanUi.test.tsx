@@ -605,7 +605,7 @@ describe('a span picked from the table with Shift', () => {
             upperBound: day(3) - 1,
           },
         }),
-        { signal: expect.any(AbortSignal) },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
   });

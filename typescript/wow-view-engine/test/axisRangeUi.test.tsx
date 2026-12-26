@@ -107,10 +107,12 @@ describe('axis range refusal in workbench (#10266)', () => {
     const engine = new ViewEngine({
       resources: resourcesOf([ordersDefinition()], () =>
         testSource({
-          aggregate: () =>
-            Promise.resolve({
+          aggregate: (_query, options) => {
+            options?.onFreshness?.('current');
+            return Promise.resolve({
               rows: [{ warehouse: 'CN', orders: 5, total: 120 }],
-            }),
+            });
+          },
         }),
       ),
       store: new MemoryViewStore({ instances: [instance] }),
@@ -243,10 +245,12 @@ describe('panel look override keeps choices when axis or gauge bounds are refuse
     const engine = new ViewEngine({
       resources: resourcesOf([ordersDefinition(), overviewDefinition()], () =>
         testSource({
-          aggregate: () =>
-            Promise.resolve({
+          aggregate: (_query, options) => {
+            options?.onFreshness?.('current');
+            return Promise.resolve({
               rows: [{ warehouse: 'CN', orders: 5, total: 120 }],
-            }),
+            });
+          },
         }),
       ),
       store: new MemoryViewStore({ instances: [board] }),

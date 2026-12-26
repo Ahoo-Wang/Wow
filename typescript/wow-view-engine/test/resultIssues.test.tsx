@@ -99,11 +99,12 @@ function noAggregate(): ViewSource {
  */
 function grouped(count: number): ViewSource {
   return testSource({
-    aggregate: vi.fn((query: { limit?: number }) =>
-      Promise.resolve({
+    aggregate: vi.fn((query: { limit?: number }, options) => {
+      options?.onFreshness?.('current');
+      return Promise.resolve({
         rows: warehouses(count).slice(0, query.limit ?? count),
-      }),
-    ),
+      });
+    }),
   });
 }
 
@@ -375,11 +376,13 @@ describe('the findings a result carries', () => {
   it('keeps quiet when only the analysis totals query failed', async () => {
     let call = 0;
     const source = testSource({
-      aggregate: vi.fn(() =>
-        (call += 1) === 1
-          ? Promise.resolve({ rows: warehouses(2) })
-          : Promise.reject(new Error('offline')),
-      ),
+      aggregate: vi.fn((_query, options) => {
+        if ((call += 1) === 1) {
+          options?.onFreshness?.('current');
+          return Promise.resolve({ rows: warehouses(2) });
+        }
+        return Promise.reject(new Error('offline'));
+      }),
     });
     const data = await ran(
       analysisConfig({ limit: 100, table: { columns: [], totals: true } }),

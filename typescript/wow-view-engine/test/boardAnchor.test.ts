@@ -355,7 +355,10 @@ describe('a ratio of sums on a board card (D38 on a board)', () => {
   it('runs as a trend card anchored to the day', async () => {
     const clock = testEnvironment();
     const source = testSource({
-      aggregate: vi.fn(() => Promise.resolve({ rows: [] })),
+      aggregate: vi.fn((_query, options) => {
+        options?.onFreshness?.('current');
+        return Promise.resolve({ rows: [] });
+      }),
     });
     const store = new MemoryViewStore();
     const engine = new ViewEngine({

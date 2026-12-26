@@ -369,8 +369,16 @@ describe('the runtime asks for the whole only when a split needs it', () => {
   ) {
     const aggregate = vi
       .fn()
-      .mockResolvedValueOnce({ rows: answer })
-      .mockImplementationOnce(whole);
+      .mockImplementationOnce((_query, options) => {
+        options?.onFreshness?.('current');
+        return Promise.resolve({ rows: answer });
+      })
+      .mockImplementationOnce((_query, options) =>
+        whole().then(result => {
+          options?.onFreshness?.('current');
+          return result;
+        }),
+      );
     const failures: unknown[] = [];
     const runtime = dataViewRuntime({
       id: 'split-1',

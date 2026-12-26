@@ -628,14 +628,15 @@ describe('DashboardViewRuntime child results', () => {
       // One group asked for, so the query asks for two — and two come back,
       // which is the probe row saying there is a second group.
       source: testSource({
-        aggregate: vi.fn(() =>
-          Promise.resolve({
+        aggregate: vi.fn((_query, options) => {
+          options?.onFreshness?.('current');
+          return Promise.resolve({
             rows: [
               { warehouse: 'CN', orders: 2 },
               { warehouse: 'JP', orders: 1 },
             ],
-          }),
-        ),
+          });
+        }),
       }),
     });
     const runtime = await board.open(dashboardConfig({ panels: [panel()] }));

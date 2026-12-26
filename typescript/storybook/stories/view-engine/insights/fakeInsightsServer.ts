@@ -58,7 +58,11 @@ function jsonResponse(
 ): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json', ...headers },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(status === 200 ? { 'Wow-Freshness': 'current' } : {}),
+      ...headers,
+    },
   });
 }
 
