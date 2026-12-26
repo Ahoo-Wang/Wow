@@ -241,7 +241,12 @@ class DatasetReferenceActions(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            logger.warn(failure) { "The Manifest of $context could not be read: its rows offer no actions now." }
+            // No throwable: its messages may quote what the peer answered (#11209).
+            val reason = when (failure) {
+                is WowProblemException -> "${failure.code}, HTTP ${failure.status}"
+                else -> failure.javaClass.name
+            }
+            logger.warn { "The Manifest of $context could not be read ($reason): its rows offer no actions now." }
             null
         }
     }

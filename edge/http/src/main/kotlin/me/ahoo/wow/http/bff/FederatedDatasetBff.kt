@@ -44,13 +44,16 @@ import me.ahoo.wow.http.handingOver
 import me.ahoo.wow.http.inRequestContext
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.http.problem.where
 import me.ahoo.wow.http.query.DatasetListingSupport
 import me.ahoo.wow.http.query.PeerDatasetListing
 import me.ahoo.wow.http.requestContext
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublicRoutes
 import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.redacted
 import org.reactivestreams.Subscription
 import org.springframework.core.io.buffer.DataBuffer
 import org.springframework.core.io.buffer.DataBufferUtils
@@ -73,6 +76,7 @@ import org.springframework.web.reactive.function.server.coRouter
 import reactor.core.publisher.BaseSubscriber
 import reactor.core.publisher.Flux
 import reactor.netty.http.client.HttpClient
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
@@ -327,7 +331,9 @@ private class FederatedDatasetBffHandler(
             chunks.cancel()
             job.cancel()
             Fatals.fatalIn(failure)?.let { throw it }
-            logger.warn(failure) { "Dataset BFF proxy call to upstream '$upstream' failed." }
+            logger.warn(failure.redacted()) {
+                "Dataset BFF proxy call to upstream '$upstream' failed: ${reasonOf(failure)}."
+            }
             val code = if (isTimeout(failure)) FrameworkCodes.QUERY_TIMEOUT else FrameworkCodes.PEER_UNAVAILABLE
             return statuses.problemOf(code, "Dataset upstream '$upstream' is unavailable.").respond()
         }
@@ -432,7 +438,9 @@ private class FederatedDatasetBffHandler(
     } catch (failure: Exception) {
         Fatals.fatalIn(failure)?.let { throw it }
         refusalOf(failure) ?: Listing.Degraded.also {
-            logger.warn(failure) { "Dataset BFF degraded: upstream '$upstream' failed during directory listing." }
+            logger.warn(failure.redacted()) {
+                "Dataset BFF degraded: upstream '$upstream' failed during directory listing: ${reasonOf(failure)}."
+            }
         }
     }
 
@@ -458,6 +466,20 @@ private class FederatedDatasetBffHandler(
     }
 
     private fun isJsonObject(body: ByteArray): Boolean = HttpJson.failures.readRequestTree(body)?.isObject == true
+
+    /**
+     * What a log says of why an upstream [failure] happened, quoting nothing the upstream answered: where its JSON went
+     * wrong, the status and code it answered, else the failure's class.
+     */
+    private fun reasonOf(failure: Throwable): String {
+        val json = causesOf(failure).filterIsInstance<JacksonException>().firstOrNull()
+        return when {
+            json != null -> "${json.javaClass.name}${json.where()}"
+            failure is WebClientResponseException -> "HTTP ${failure.statusCode.value()}"
+            failure is WowProblemException -> "${failure.code}, HTTP ${failure.status}"
+            else -> failure.javaClass.name
+        }
+    }
 
     /**
      * The answer of a directory every upstream that answered refused (#9800): 403 when one forbade the caller, else 401;

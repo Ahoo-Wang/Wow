@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.spring.boot.http
 
+import kotlinx.coroutines.Dispatchers
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.Port
@@ -43,10 +44,12 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.state.StateReads
 import me.ahoo.wow.runtime.wait.OriginResolver
 import me.ahoo.wow.runtime.wait.SignalSender
+import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.WowAutoConfiguration.Companion.INTERNAL_HTTP_CLIENT
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.node.HostFatals
 import me.ahoo.wow.spring.boot.node.InternalServerLifecycle
 import me.ahoo.wow.spring.boot.node.NodeIdentity
 import me.ahoo.wow.spring.boot.node.NodeStandby
@@ -137,6 +140,7 @@ internal class NodeInternalPort {
         identity: NodeIdentity,
         observers: ObjectProvider<Observer>,
         origins: OriginResolver,
+        fatals: HostFatals,
     ): SignalSender = HttpSignalSender(
         client,
         service = identity.service,
@@ -144,6 +148,7 @@ internal class NodeInternalPort {
         options = configured("wow.internal") {
             HttpSignalSenderOptions(queueCapacity = properties.internal.signalQueueCapacity)
         },
+        context = Dispatchers.Default + fatals.contextOf(ObservedEvent.Fatal.Component.NODE, "signals"),
         origins = origins,
     )
 

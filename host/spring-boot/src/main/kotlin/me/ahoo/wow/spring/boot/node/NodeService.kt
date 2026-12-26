@@ -302,6 +302,12 @@ internal class NodeService {
         /** The host's log category: the lines that moved here from [WowAutoConfiguration] keep it. */
         private val logger = KotlinLogging.logger(WowAutoConfiguration::class.java.name)
 
+        /** What the parts built before the node report a fatal error through ([HostFatals]). */
+        @Bean
+        @JvmStatic
+        @InternalWowApi
+        fun wowHostFatals(): HostFatals = HostFatals()
+
         /** The types of the topic transports the node can open: on the classpath, and the application's beans. */
         internal fun transportTypes(
             beanFactory: ConfigurableListableBeanFactory,
