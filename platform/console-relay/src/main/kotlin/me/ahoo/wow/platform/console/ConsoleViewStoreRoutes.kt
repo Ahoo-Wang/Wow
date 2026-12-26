@@ -138,13 +138,8 @@ internal class ViewStoreRelay(
             ?: return problemResponse(HttpStatus.BAD_REQUEST, "Invalid view store path.")
         val source = request.headers().asHttpHeaders()
         refusedHeader(source)?.let { name ->
-            // As the public port of a service answers it: the internal port's are forbidden, any other is a mistake.
-            return if (name.lowercase() in RelayHeaders.INTERNAL_WOW_HEADERS_LOWER) {
-                refusal(FrameworkCodes.AUTH_FORBIDDEN, "$name is taken on the internal port alone.")
-            } else {
-                val detail = "$name is not a header of Wow's that a client sends."
-                refusal(FrameworkCodes.REQUEST_MALFORMED, detail)
-            }
+            // Internal Wow-* headers are refused upstream by RelayedRequests; unknown Wow-* headers are malformed.
+            return refusal(FrameworkCodes.REQUEST_MALFORMED, "$name is not a header of Wow's that a client sends.")
         }
         val method = request.method()
         val spec = webClient

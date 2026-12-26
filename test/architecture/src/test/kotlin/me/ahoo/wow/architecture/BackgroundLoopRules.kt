@@ -139,9 +139,10 @@ object BackgroundLoopRules {
     /** The scopes that neither name the handler nor build on a parent's context, outside [GIVEN], as `file:line`. */
     fun unhandledScopes(
         repositoryRoot: File,
+        listedToo: Boolean = false,
         projects: List<WowProject> = PROJECTS,
     ): List<String> = sources(repositoryRoot, projects).flatMap { (path, code) ->
-        if (path in GIVEN) {
+        if (!listedToo && path in GIVEN) {
             emptyList()
         } else {
             SCOPE.findAll(code).mapNotNull { match ->
@@ -160,7 +161,7 @@ object BackgroundLoopRules {
     /** `CoroutineScope(` made, not a type or a receiver named. */
     private val SCOPE = Regex("""(?<![\w.:])CoroutineScope\(""")
 
-    /** Kotlin main sources across [projects], each by repository-relative path, comments blanked. */
+    /** Kotlin main sources across [projects], each by repository-relative path, comments and string literals blanked. */
     private fun sources(repositoryRoot: File, projects: List<WowProject>): List<Pair<String, String>> =
         projects.flatMap { project ->
             val root = File(File(repositoryRoot, project.dir), "src/main/kotlin")
@@ -170,7 +171,8 @@ object BackgroundLoopRules {
                 root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
             }
         }.sortedBy { it.path }.map { file ->
-            file.relativeTo(repositoryRoot).invariantSeparatorsPath to blankComments(file.readText())
+            file.relativeTo(repositoryRoot).invariantSeparatorsPath to
+                BroadCatchRules.blankCommentsAndStrings(file.readText())
         }
 
     private fun balanced(text: String, openIndex: Int): Int {
@@ -191,11 +193,4 @@ object BackgroundLoopRules {
         }
         return line
     }
-
-    private val BLOCK_COMMENT = Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL)
-    private val LINE_COMMENT = Regex("""(?m)(^|[^:"])//.*$""")
-
-    private fun blankComments(source: String): String =
-        source.replace(BLOCK_COMMENT) { match -> "\n".repeat(match.value.count { it == '\n' }) }
-            .replace(LINE_COMMENT, "$1")
 }

@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -26,6 +27,8 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.VirtualThreads
 import org.springframework.context.SmartLifecycle
 import java.time.Clock
 
@@ -107,14 +110,15 @@ class HostDatasetCatalogSubscriber internal constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            Fatals.fatalIn(failure)?.let { throw it }
             handleColdStartOutage(failure)
         }
     }
 
-    private fun handleColdStartOutage(failure: Exception) {
+    private suspend fun handleColdStartOutage(failure: Exception) {
         degraded = DEGRADED_CATALOG_UNREACHABLE
         val store = lkg
-        val snapshot = store?.load()
+        val snapshot = store?.let { runInterruptible(VirtualThreads.dispatcher) { it.load() } }
         if (snapshot != null && snapshot.channel != options.channel) {
             logger.warn(failure) {
                 "Analytics catalog unreachable at startup; ignoring LKG snapshot [${store.path}] saved for channel " +
@@ -369,20 +373,22 @@ class HostDatasetCatalogSubscriber internal constructor(
     }
 
     @Suppress("TooGenericExceptionCaught") // LKG write failure must not break live serving.
-    private fun persistLkg(now: Long) {
+    private suspend fun persistLkg(now: Long) {
         val store = lkg ?: return
         unsaved = true
+        val snapshot = CatalogDatasetPublications.LkgSnapshot(
+            channel = options.channel,
+            cursor = cursor,
+            savedAt = now,
+            datasets = applied.values.toList(),
+        )
         try {
-            store.save(
-                CatalogDatasetPublications.LkgSnapshot(
-                    channel = options.channel,
-                    cursor = cursor,
-                    savedAt = now,
-                    datasets = applied.values.toList(),
-                ),
-            )
+            runInterruptible(VirtualThreads.dispatcher) { store.save(snapshot) }
             unsaved = false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (failure: Exception) {
+            Fatals.fatalIn(failure)?.let { throw it }
             logger.warn(failure) { "Failed to write dataset catalog LKG snapshot to [${store.path}]." }
         }
     }
@@ -398,6 +404,7 @@ class HostDatasetCatalogSubscriber internal constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            Fatals.fatalIn(failure)?.let { throw it }
             degraded = DEGRADED_CATALOG_UNREACHABLE
             logger.warn(failure) {
                 "Analytics catalog publication sync failed; retrying in ${options.pollInterval}."
@@ -406,6 +413,7 @@ class HostDatasetCatalogSubscriber internal constructor(
     }
 
     override fun start() {
+        if (isRunning) return
         runBlocking { initialSync() }
         job = launch(WORKER) {
             delay(options.pollInterval.toMillis())
@@ -417,7 +425,11 @@ class HostDatasetCatalogSubscriber internal constructor(
     override fun stop() {
         val activeJob = job
         activeJob?.cancel()
-        runCatching { (client as? AutoCloseable)?.close() }
+        try {
+            (client as? AutoCloseable)?.close()
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+            Fatals.fatalIn(failure)?.let { throw it }
+        }
         if (activeJob != null) {
             runBlocking {
                 withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) {

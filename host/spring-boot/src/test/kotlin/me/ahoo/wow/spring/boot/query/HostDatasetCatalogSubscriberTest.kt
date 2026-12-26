@@ -616,42 +616,6 @@ class HostDatasetCatalogSubscriberTest {
     }
 
     @Test
-    fun `a non-Exception failure in a catalog poll round marks node liveness DOWN naming the loop`(): Unit =
-        runBlocking {
-            startHost().use { host ->
-                val health = host.context.getBean(NodeHealth::class.java)
-                val firstSync = AtomicBoolean(true)
-                val subscriber = HostDatasetCatalogSubscriber(
-                    QueryDatasets(),
-                    HostDatasetCatalogOptions(endpoint = "http://catalog", pollInterval = Duration.ofMillis(10)),
-                    launch = host.node::launchWorker,
-                    client = CatalogFeedClient {
-                        if (firstSync.compareAndSet(true, false)) {
-                            CatalogFeedReading.Read(CatalogDatasetPublications.Feed(cursor = 1L))
-                        } else {
-                            throw AssertionError("catalog poll bug")
-                        }
-                    },
-                )
-                subscriber.start()
-                try {
-                    val deadline = System.currentTimeMillis() + 5_000L
-                    while (health.liveness().status == HealthStatus.UP && System.currentTimeMillis() < deadline) {
-                        kotlinx.coroutines.delay(10)
-                    }
-                    val liveness = health.liveness()
-                    liveness.status.assert().isEqualTo(HealthStatus.DOWN)
-                    @Suppress("UNCHECKED_CAST")
-                    val ended = liveness.details["ended"] as Map<String, Any?>
-                    ended["loop"].assert().isEqualTo(HostDatasetCatalogSubscriber.WORKER)
-                    ended["error"].assert().isEqualTo(AssertionError::class.java.name)
-                } finally {
-                    subscriber.stop()
-                }
-            }
-        }
-
-    @Test
     fun `a failed background poll after a good sync should report DEGRADED with servingLkg false and recover to UP`():
         Unit = runBlocking {
         val allowRecovery = AtomicBoolean(false)

@@ -154,12 +154,15 @@ class InternalStreamsTest {
         channel.connect(server.address)
         val held = async { channel.forward(server.address, forwardCommand("held", context = "slow")) }
         eventually { executing.get() == 1 }
+        // While the sole stream is held, a bounded wait expires before release and nothing is sent.
+        withTimeoutOrNull(150.milliseconds) { channel.reserve(server.address) }.assert().isNull()
         val waiting = async {
             failsWith<ClusterChannelException> {
-                channel.forward(server.address, forwardCommand("c-1", deadline = System.currentTimeMillis() + 150))
+                channel.forward(server.address, forwardCommand("c-1", deadline = System.currentTimeMillis() + 100))
             }
         }
-        delay(250)
+        delay(200)
+        waiting.isCompleted.assert().isFalse()
         release.complete(Unit)
         val failure = waiting.await()
         // It never was sent; the router, past the forward's deadline, runs it nowhere (X-34, X-61).
@@ -282,7 +285,7 @@ class InternalStreamsTest {
         }
 
     @Test
-    fun `a stream stays taken past its forward's deadline until the owner answers or the grace ends`(): Unit =
+    fun `a forward past its deadline waits for the grace before failing, and a cancelled forward releases its slot`(): Unit =
         runBlocking {
             val server = server()
             val grace = 400.milliseconds

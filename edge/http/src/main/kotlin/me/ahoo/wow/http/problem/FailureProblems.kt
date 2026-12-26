@@ -209,9 +209,11 @@ class FailureProblems(
      */
     private fun warnMapper(mapper: ProblemMapper, broken: Throwable) {
         val type = mapper.javaClass
-        logger.debug(
-            broken.redacted()
-        ) { "The problem mapper ${type.name} failed; the failure is answered without it." }
+        if (logger.isDebugEnabled()) {
+            logger.debug(
+                broken.redacted()
+            ) { "The problem mapper ${type.name} failed; the failure is answered without it." }
+        }
         val held = mapperWarnings.due(type) ?: return
         val frame = broken.stackTrace.firstOrNull()?.let { " at $it" }.orEmpty()
         val since = if (held > 0) " ($held more since the last warning)" else ""
@@ -250,7 +252,7 @@ class FailureProblems(
         // The level of the status answered, the host's when it configures one.
         if (problem.status >= SERVER_ERROR) {
             logger.warn(failure.redacted()) { "A request failed: answered ${mapped.code} by ${mapper.javaClass.name}." }
-        } else {
+        } else if (logger.isDebugEnabled()) {
             logger.debug(
                 failure.redacted()
             ) { "A request failed: answered ${mapped.code} by ${mapper.javaClass.name}." }

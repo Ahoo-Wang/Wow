@@ -85,7 +85,7 @@ internal interface ClusterTransport : AutoCloseable {
     }
 }
 
-/** A peer's cluster reply exceeded [ClusterTransport.MAX_REPLY_BYTES]; never an [IOException] or unsent failure. */
+/** A peer's cluster reply exceeded [ClusterTransport.MAX_REPLY_BYTES]; never a [java.io.IOException] or unsent failure. */
 internal class ReplyTooLargeException(limit: Int) :
     RuntimeException("The peer's reply exceeded the $limit-byte limit.")
 

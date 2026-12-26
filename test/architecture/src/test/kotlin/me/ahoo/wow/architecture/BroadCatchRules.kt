@@ -501,7 +501,7 @@ object BroadCatchRules {
         }
 
     /** Blanks comments and string/char literals while preserving newlines so line numbers stay exact. */
-    private fun blankCommentsAndStrings(source: String): String {
+    internal fun blankCommentsAndStrings(source: String): String {
         val out = StringBuilder(source.length)
         var i = 0
         while (i < source.length) {

@@ -40,7 +40,13 @@ internal object CatalogFeedReading {
     )
 
     fun read(body: ByteArray): Read {
-        val root = WowJson.mapper.readTree(body)
+        val root = try {
+            WowJson.mapper.readTree(body)
+        } catch (unreadable: JacksonException) {
+            throw IllegalStateException(
+                "The analytics catalog's publication feed could not be read (${parseFailureReason(unreadable)}).",
+            )
+        }
         check(root is ObjectNode) { "The analytics catalog's publication feed is no JSON object." }
         val publications = root.get(DATASETS)
         // A feed whose list is no list says nothing of its datasets: the sync fails, as before, and nothing is removed.
@@ -48,7 +54,13 @@ internal object CatalogFeedReading {
             publications == null || publications.isArray
         ) { "The analytics catalog's feed holds no list of datasets." }
         val envelope = root.deepCopy().apply { remove(DATASETS) }
-        val feed = WowJson.mapper.treeToValue(envelope, CatalogDatasetPublications.Feed::class.java)
+        val feed = try {
+            WowJson.mapper.treeToValue(envelope, CatalogDatasetPublications.Feed::class.java)
+        } catch (unreadable: JacksonException) {
+            throw IllegalStateException(
+                "The analytics catalog's feed envelope could not be read (${parseFailureReason(unreadable)}).",
+            )
+        }
         val readable = ArrayList<CatalogDatasetPublications.Descriptor>()
         val unread = ArrayList<UnreadPublication>()
         publications?.forEach { publication ->
@@ -107,14 +119,14 @@ internal object CatalogFeedReading {
  */
 internal fun parseFailureReason(failure: Throwable): String {
     val name = failure.javaClass.name
-    val location = (failure as? JacksonException)?.location?.takeIf {
-        it.lineNr > 0 || it.columnNr > 0 || it.byteOffset >= 0L || it.charOffset >= 0L
-    } ?: return name
+    val location = (failure as? JacksonException)?.location ?: return name
     val position = when {
         location.lineNr > 0 && location.columnNr > 0 -> "line ${location.lineNr}, column ${location.columnNr}"
         location.lineNr > 0 -> "line ${location.lineNr}"
+        location.columnNr > 0 -> "column ${location.columnNr}"
         location.byteOffset >= 0L -> "byte offset ${location.byteOffset}"
-        else -> "char offset ${location.charOffset}"
+        location.charOffset >= 0L -> "char offset ${location.charOffset}"
+        else -> return name
     }
     return "$name at $position"
 }

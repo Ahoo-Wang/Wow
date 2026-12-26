@@ -232,6 +232,8 @@ class CatalogFeedPublicationsTest {
             .assert().endsWith(" at line 2, column 7").doesNotContain("secret-text")
         parseFailureReason(failure(tools.jackson.core.TokenStreamLocation(unknown, -1L, -1L, 4, -1)))
             .assert().endsWith(" at line 4").doesNotContain("secret-text")
+        parseFailureReason(failure(tools.jackson.core.TokenStreamLocation(unknown, -1L, -1L, -1, 5)))
+            .assert().endsWith(" at column 5").doesNotContain("char offset -1").doesNotContain("secret-text")
         parseFailureReason(failure(tools.jackson.core.TokenStreamLocation(unknown, 42L, -1L, -1, -1)))
             .assert().endsWith(" at byte offset 42").doesNotContain("secret-text")
         parseFailureReason(failure(tools.jackson.core.TokenStreamLocation(unknown, -1L, 19L, -1, -1)))
@@ -242,5 +244,22 @@ class CatalogFeedPublicationsTest {
             .assert().doesNotContain(" at ").doesNotContain("secret-text")
         parseFailureReason(IllegalStateException("secret-text"))
             .assert().isEqualTo(IllegalStateException::class.java.name)
+    }
+
+    @Test
+    fun `malformed feed body and malformed feed envelope throw value-free exceptions without echoing payload text`() {
+        val bodyMarker = "SECRET-FEED-BODY-9021"
+        val bodyError = assertThrows<IllegalStateException> {
+            CatalogFeedReading.read("""{"broken": $bodyMarker}""".toByteArray())
+        }
+        bodyError.message.assert().doesNotContain(bodyMarker).contains("tools.jackson.")
+        bodyError.cause.assert().isNull()
+
+        val envelopeMarker = "SECRET-ENVELOPE-9022"
+        val envelopeError = assertThrows<IllegalStateException> {
+            CatalogFeedReading.read("""{"channel":"stable","cursor":"$envelopeMarker","datasets":[]}""".toByteArray())
+        }
+        envelopeError.message.assert().doesNotContain(envelopeMarker).contains("tools.jackson.")
+        envelopeError.cause.assert().isNull()
     }
 }

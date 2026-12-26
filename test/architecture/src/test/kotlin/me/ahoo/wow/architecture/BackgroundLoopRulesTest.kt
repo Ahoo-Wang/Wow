@@ -37,8 +37,12 @@ class BackgroundLoopRulesTest {
     }
 
     @Test
-    fun `each scope of the runtime should carry the node's handler, or be listed`() {
+    fun `each scope of the runtime, host, and edge should carry the node's handler, or be listed`() {
         BackgroundLoopRules.unhandledScopes(repositoryRoot).assert().isEmpty()
+        val listed = BackgroundLoopRules.GIVEN.keys
+        val found = BackgroundLoopRules.unhandledScopes(repositoryRoot, listedToo = true)
+            .map { it.substringBefore(":") }.toSet()
+        (listed - found).assert().describedAs("Listed GIVEN scopes no longer unhandled").isEmpty()
     }
 
     @Test
@@ -98,6 +102,27 @@ class BackgroundLoopRulesTest {
         }
         BackgroundLoopRules.unboundedLoops(root).assert().containsExactly("$hostFile:7: poll")
         BackgroundLoopRules.unhandledScopes(root).assert().containsExactly("$edgeFile:1", "$hostFile:5")
+    }
+
+    @Test
+    fun `string literals with parentheses or contextOf text should not fool scope or loop scanning`(
+        @TempDir root: File,
+    ) {
+        val file = "host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot/Strings.kt"
+        File(root, file).apply {
+            parentFile.mkdirs()
+            writeText(
+                """
+                class Strings {
+                    val literal = "CoroutineScope(Dispatchers.IO); while (true) {}"
+                    val spoofed = CoroutineScope(Dispatchers.IO + CoroutineName("a) contextOf("))
+                    val valid = CoroutineScope(Dispatchers.IO + CoroutineName("a)b") + fatals.contextOf(NODE, "ok"))
+                }
+                """.trimIndent(),
+            )
+        }
+        BackgroundLoopRules.unboundedLoops(root).assert().isEmpty()
+        BackgroundLoopRules.unhandledScopes(root).assert().containsExactly("$file:3")
     }
 
     private companion object {

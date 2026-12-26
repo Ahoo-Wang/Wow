@@ -414,6 +414,48 @@ class SinkPreparationLifecycleTest {
         }
     }
 
+    @Test
+    fun `a wrapped fatal JVM error in sink resolution or preparation marks node liveness DOWN`(): Unit = runBlocking {
+        // Wrapped fatal during resolution propagates unwrapped out of prepareAll().
+        val resolving = SinkPreparationLifecycle(
+            listOf(
+                SinkPreparationTarget("wow.clickhouse-sink@2.resolve-oom") {
+                    throw IllegalStateException("wrapped", OutOfMemoryError("sink-resolve-oom"))
+                },
+            ),
+            launch = testLaunch,
+        )
+        org.junit.jupiter.api.assertThrows<OutOfMemoryError> { resolving.prepareAll() }
+            .message.assert().isEqualTo("sink-resolve-oom")
+
+        startHost().use { host ->
+            val health = host.context.getBean(NodeHealth::class.java)
+            val lifecycle = SinkPreparationLifecycle(
+                listOf(
+                    SinkPreparationTarget("wow.clickhouse-sink@2.oom") {
+                        object : Sink, PreparableSink {
+                            override suspend fun write(records: List<StateEventRecord>) = Unit
+                            override suspend fun prepare() {
+                                throw IllegalStateException("wrapped", OutOfMemoryError("sink-prep-oom"))
+                            }
+                        }
+                    },
+                ),
+                launch = host.node::launchWorker,
+            )
+            lifecycle.start()
+            try {
+                val deadline = System.currentTimeMillis() + 5_000L
+                while (health.liveness().status == HealthStatus.UP && System.currentTimeMillis() < deadline) {
+                    kotlinx.coroutines.delay(10)
+                }
+                health.liveness().status.assert().isEqualTo(HealthStatus.DOWN)
+            } finally {
+                lifecycle.stop()
+            }
+        }
+    }
+
     private fun recordingPreparableSink(name: String, prepared: MutableList<String>): Sink =
         object : Sink, PreparableSink {
             override suspend fun write(records: List<StateEventRecord>) = Unit

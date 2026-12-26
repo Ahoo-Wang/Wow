@@ -78,11 +78,12 @@ internal object SpringdocMerge {
             }
             val position = RouteTemplate(path).positionForm
             val targetPath = if (paths.containsKey(path)) path else byPosition[position]
-            if (targetPath == null) {
+            val existing = targetPath?.let(paths::get)
+            val canJoin = existing != null && item.readOperationsMap().keys.none { it in existing.readOperationsMap() }
+            if (!canJoin) {
                 paths.addPathItem(path, item)
-                byPosition[position] = path
+                byPosition.putIfAbsent(position, path)
             } else {
-                val existing = paths.getValue(targetPath)
                 val renames = positionalRenames(path, targetPath)
                 val pathLevel = item.parameters.orEmpty()
                 item.readOperationsMap().forEach { (method, operation) ->

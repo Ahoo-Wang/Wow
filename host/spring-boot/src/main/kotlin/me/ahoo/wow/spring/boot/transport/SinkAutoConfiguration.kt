@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runInterruptible
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.manifest.Manifest
@@ -27,6 +28,8 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.sink.PublishedSinks
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.sink.PreparableSink
@@ -338,10 +341,11 @@ internal class SinkPreparationTarget(val name: String, val key: String = name, o
  * Eagerly prepares every [PreparableSink] opened by [SinkAutoConfiguration] when the host starts, so warehouse tables
  * and `wow_catalog` metadata are created/validated and recorded even for idle aggregates that receive no new events.
  *
- * Runs asynchronously in a supervised coroutine cancelled cleanly on [stop]: any target that fails resolution, fails
- * preparation, or reports [PreparableSink.prepared] as `false` is retried with exponential backoff until settled
- * (beside its subscription's preparation gate, which retries before taking entries or saving a checkpoint), and
- * surfaced in node health as `DEGRADED` (never `DOWN`).
+ * Runs asynchronously via the node's background worker launcher (`ServiceNode.launchWorker`), cancelled cleanly on
+ * [stop]: any target that fails resolution, fails preparation, or reports [PreparableSink.prepared] as `false` is
+ * retried with exponential backoff until settled (beside its subscription's preparation gate, which retries before
+ * taking entries or saving a checkpoint), and surfaced in readiness as `DEGRADED`. Fatal JVM errors and uncaught
+ * non-`Exception` errors escape to the node worker launcher and mark node liveness `DOWN`.
  */
 @InternalWowApi
 class SinkPreparationLifecycle internal constructor(
@@ -393,10 +397,10 @@ class SinkPreparationLifecycle internal constructor(
         return states.any { !it.done }
     }
 
-    private fun resolve(state: TargetState): Sink? {
+    private suspend fun resolve(state: TargetState): Sink? {
         state.resolved?.let { return it }
         return try {
-            state.target.sink().also {
+            runInterruptible(VirtualThreads.dispatcher) { state.target.sink() }.also {
                 state.resolved = it
                 state.failure = null
             }
@@ -406,6 +410,7 @@ class SinkPreparationLifecycle internal constructor(
             @Suppress("TooGenericExceptionCaught") // Startup sink resolution degrades gracefully and retries.
             failure: Exception,
         ) {
+            Fatals.fatalIn(failure)?.let { throw it }
             recordFailure(state, failure, "Startup resolution")
             null
         }
@@ -427,6 +432,7 @@ class SinkPreparationLifecycle internal constructor(
             @Suppress("TooGenericExceptionCaught") // Startup sink preparation degrades gracefully and retries.
             failure: Exception,
         ) {
+            Fatals.fatalIn(failure)?.let { throw it }
             recordFailure(state, failure, "Startup preparation")
             state.done = false
         }

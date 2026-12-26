@@ -281,6 +281,42 @@ class SpringdocMergeTest {
         params.any { it.`$ref` == "external.json#/p" }.assert().isTrue()
     }
 
+    @Test
+    fun `regex-distinct Wow routes sharing a position stay on separate keys instead of overwriting each other`() {
+        val wowDoc = OpenAPI(SpecVersion.V31)
+            .info(Info().title("shop-service").version("1"))
+            .paths(
+                Paths()
+                    .addPathItem(
+                        "/shop/entries/{kind:[a-z]+}",
+                        PathItem().get(Operation().operationId("byKind").addParametersItem(pathParam("kind"))),
+                    )
+                    .addPathItem(
+                        "/shop/entries/{n:[0-9]+}",
+                        PathItem().get(Operation().operationId("byNum").addParametersItem(pathParam("n"))),
+                    ),
+            )
+        // Alone: both regex-distinct Wow GETs survive on their own keys.
+        val alone = springdoc()
+        SpringdocMerge.merge(alone, wowDoc)
+        alone.paths.keys.assert().containsExactlyInAnyOrder("/shop/entries/{kind:[a-z]+}", "/shop/entries/{n:[0-9]+}")
+        alone.paths["/shop/entries/{kind:[a-z]+}"]!!.get.operationId.assert().isEqualTo("byKind")
+        alone.paths["/shop/entries/{n:[0-9]+}"]!!.get.operationId.assert().isEqualTo("byNum")
+
+        // Beside an application POST at the same position: first Wow GET joins the app path, second stays distinct.
+        val besideApp = springdoc().path(
+            "/shop/entries/{id}",
+            PathItem().post(Operation().operationId("appPost").addParametersItem(pathParam("id"))),
+        )
+        SpringdocMerge.merge(besideApp, wowDoc)
+        besideApp.paths.keys.assert().containsExactlyInAnyOrder("/shop/entries/{id}", "/shop/entries/{n:[0-9]+}")
+        besideApp.paths["/shop/entries/{id}"]!!.post.operationId.assert().isEqualTo("appPost")
+        besideApp.paths["/shop/entries/{id}"]!!.get.operationId.assert().isEqualTo("byKind")
+        besideApp.paths["/shop/entries/{id}"]!!.get.parameters.single().name.assert().isEqualTo("id")
+        besideApp.paths["/shop/entries/{n:[0-9]+}"]!!.get.operationId.assert().isEqualTo("byNum")
+        besideApp.paths["/shop/entries/{n:[0-9]+}"]!!.get.parameters.single().name.assert().isEqualTo("n")
+    }
+
     private fun pathParam(name: String) =
         io.swagger.v3.oas.models.parameters.Parameter().`in`("path").name(name).required(true)
 

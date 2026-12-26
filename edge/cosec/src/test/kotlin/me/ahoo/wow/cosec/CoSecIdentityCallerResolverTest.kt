@@ -511,6 +511,8 @@ class CoSecIdentityCallerResolverTest {
                 "",
                 "   ",
                 "a\u0000b",
+                "\uD800",
+                "a\uDC00b",
                 "a".repeat(128),
                 "a".repeat(129),
             )
