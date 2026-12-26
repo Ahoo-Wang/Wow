@@ -50,12 +50,13 @@ internal object OverriddenMembers {
      * when it has a non-private, non-static getter of the same name, which the field of that name in a class joins.
      */
     fun of(scope: MemberScope<*, *>): List<OverriddenMember> {
-        val getter = KotlinMembers.getterOf(scope) ?: return emptyList()
+        val getters = KotlinMembers.gettersOf(scope)
+        if (getters.isEmpty()) return emptyList()
         val declaring = scope.declaringType.erasedType
         val described = scope.declaringTypeMembers.allTypesAndOverrides().first().type.erasedType
         return of(
             described,
-            getter,
+            getters,
             (scope as? FieldScope)?.declaredName,
             KotlinMembers.nameOf(scope),
             exclude = declaring,
@@ -75,12 +76,27 @@ internal object OverriddenMembers {
         field: String?,
         name: String,
         exclude: Class<*>? = null,
+    ): List<OverriddenMember> = of(declaring, listOf(getter), field, name, exclude)
+
+    /**
+     * The members that any of [getters] (for example, both a Java record component's canonical accessor and a
+     * JavaBean `getX`/`isX` getter it also declares) override, nearest supertype first.
+     */
+    fun of(
+        declaring: Class<*>,
+        getters: List<Method>,
+        field: String?,
+        name: String,
+        exclude: Class<*>?,
     ): List<OverriddenMember> =
         supertypes(declaring).filter { it != exclude }.mapNotNull { type ->
-            val overridden = kotlinGetterOf(type, name) ?: getterAmong(type.declaredMethods.asList(), getter.name)
-                ?: return@mapNotNull null
+            val overridden = (
+                listOfNotNull(kotlinGetterOf(type, name)) +
+                    getters.mapNotNull { getter -> getterAmong(type.declaredMethods.asList(), getter.name) }
+                ).distinct()
+            if (overridden.isEmpty()) return@mapNotNull null
             val backing = field?.let { runCatching { type.getDeclaredField(it) }.getOrNull() }
-            OverriddenMember(type, name, listOfNotNull(backing, overridden))
+            OverriddenMember(type, name, listOfNotNull(backing) + overridden)
         }
 
     /** The getter of the non-private property [name] that the Kotlin class [type] declares; null when it has none. */

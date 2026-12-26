@@ -166,7 +166,10 @@ internal object MapKeys {
     private fun sensitiveKeyMemberOf(type: Class<*>, sensitive: (Class<*>) -> Boolean): String? {
         val member = keyMemberOf(type) ?: return null
         val property = KotlinMembers.propertyOf(member)
-        val sites = listOfNotNull(member as AnnotatedElement, property?.javaField, property?.javaGetter)
+        val sites = (
+            listOfNotNull(member as AnnotatedElement, property?.javaField, property?.javaGetter) +
+                KotlinMembers.recordComponentElementsOf(member)
+            ).distinct()
         val marked = sites.flatMap { it.annotations.asList() }
             .any { it is Sensitive || it.annotationClass.java.isAnnotationPresent(Sensitive::class.java) }
         return "${type.name}.${member.name}".takeIf { marked || sensitive(valueTypeOf(member)) }

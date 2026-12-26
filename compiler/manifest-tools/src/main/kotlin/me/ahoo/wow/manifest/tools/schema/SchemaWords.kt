@@ -192,7 +192,9 @@ internal object SchemaWords {
      * annotations.
      */
     private fun candidateAnnotations(member: MemberScope<*, *>): Sequence<List<Annotation>> {
-        val getter = getterOf(member) ?: return sequenceOf(ownAnnotations(member, null))
+        val getters = KotlinMembers.gettersOf(member)
+        if (getters.isEmpty()) return sequenceOf(ownAnnotations(member, emptyList()))
+        val getterNames = getters.map { it.name }.distinct()
         val declaring = member.declaringType.erasedType
         val target = member.declarationDetails.schemaTargetType.erasedType
         val propertyName = KotlinMembers.nameOf(member)
@@ -200,56 +202,47 @@ internal object SchemaWords {
         val hierarchy = sequenceOf(target) + OverriddenMembers.supertypes(target).asSequence()
         return hierarchy.map { type ->
             if (type == declaring) {
-                ownAnnotations(member, getter)
+                ownAnnotations(member, getters)
             } else {
-                memberAnnotationsOf(type, getter.name, fieldName, propertyName)
+                memberAnnotationsOf(type, getterNames, fieldName, propertyName)
             }
         }
     }
 
     /**
-     * The getter or Java record component accessor of [member]'s property; null for a field without one.
-     */
-    private fun getterOf(member: MemberScope<*, *>): Method? = when (member) {
-        is FieldScope -> KotlinMembers.getterOf(member)
-            ?: member.declaringType.erasedType.takeIf(Class<*>::isRecord)
-                ?.let { OverriddenMembers.getterAmong(it.declaredMethods.asList(), member.declaredName) }
-
-        else -> KotlinMembers.getterOf(member)
-    }
-
-    /**
      * The annotations of [member]'s property on its declaring class, wherever a language puts one: the Kotlin
-     * property's and its parameter's in the primary constructor ([kotlinAnnotations]), its field's and its getter's.
+     * property's and its parameter's in the primary constructor ([kotlinAnnotations]), its field's and its getters'.
      */
-    private fun ownAnnotations(member: MemberScope<*, *>, getter: Method?): List<Annotation> {
+    private fun ownAnnotations(member: MemberScope<*, *>, getters: List<Method>): List<Annotation> {
         val field = (member as? FieldScope)?.rawMember?.annotations.orEmpty()
         return kotlinAnnotations(member.declaringType.erasedType, KotlinMembers.propertyOf(member)) +
-            field + getter?.annotations.orEmpty()
+            field + getters.flatMap { it.annotations.asList() }
     }
 
     /**
-     * The annotations of the non-private property or getter declared on [type] corresponding to a member with
-     * [getterName], optional [fieldName], and [propertyName]; empty when [type] declares none.
+     * The annotations of the non-private property or getters declared on [type] corresponding to a member with
+     * [getterNames], optional [fieldName], and [propertyName]; empty when [type] declares none.
      */
     private fun memberAnnotationsOf(
         type: Class<*>,
-        getterName: String,
+        getterNames: List<String>,
         fieldName: String?,
         propertyName: String,
     ): List<Annotation> {
-        val property = kotlinPropertyOf(type, propertyName, getterName)
+        val property = getterNames.firstNotNullOfOrNull { kotlinPropertyOf(type, propertyName, it) }
         if (property != null) {
             return kotlinAnnotations(type, property) +
                 property.javaField?.annotations.orEmpty() +
                 property.javaGetter?.annotations.orEmpty()
         }
-        val overridden = OverriddenMembers.getterAmong(type.declaredMethods.asList(), getterName)
-            ?: return emptyList()
+        val overridden = getterNames
+            .mapNotNull { OverriddenMembers.getterAmong(type.declaredMethods.asList(), it) }
+            .distinct()
+        if (overridden.isEmpty()) return emptyList()
         val backing = fieldName?.let { name ->
             type.declaredFields.firstOrNull { it.name == name && !Modifier.isStatic(it.modifiers) }
         }
-        return backing?.annotations.orEmpty().asList() + overridden.annotations.asList()
+        return backing?.annotations.orEmpty().asList() + overridden.flatMap { it.annotations.asList() }
     }
 
     /**

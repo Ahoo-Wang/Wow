@@ -273,7 +273,7 @@ internal object TypeArguments {
 
         /** What annotates [member]: itself, its getter and the constructor's parameter it is declared by. */
         private fun annotationsOf(member: MemberScope<*, *>): List<Annotation> =
-            listOfNotNull(member.rawMember, KotlinMembers.getterOf(member))
+            (listOf(member.rawMember) + KotlinMembers.gettersOf(member)).distinct()
                 .flatMap { (it as AnnotatedElement).annotations.asList() } + MapKeys.parameterAnnotationsOf(member)
 
         private fun element(

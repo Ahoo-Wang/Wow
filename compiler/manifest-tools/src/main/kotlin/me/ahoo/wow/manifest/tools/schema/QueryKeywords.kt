@@ -148,13 +148,8 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
      */
     fun overrideMemberAttributes(attributes: ObjectNode, scope: MemberScope<*, *>) {
         if (scope.isFakeContainerItemScope) return
-        val members: List<AnnotatedElement> = if (scope is FieldScope) {
-            listOfNotNull(scope.rawMember, KotlinMembers.getterOf(scope))
-        } else {
-            listOf((scope as MethodScope).rawMember)
-        }
         val overridden = OverriddenMembers.of(scope)
-        val own = members.flatMap { it.annotations.asList() }
+        val own = ownAnnotations(scope) { it.annotations.asList() }
         val field = "${scope.declaringType.erasedType.name}.${KotlinMembers.nameOf(scope)}"
         val annotations = own + INHERITED.flatMap { kind -> inheritedAnnotations(kind, own, overridden, field) }
         writeSensitive(attributes, scope, own, overridden, field)
@@ -172,9 +167,30 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         writeSemanticType(attributes, annotations, field)
         writeText(attributes, scope, annotations, field)
         // A repeated @QueryIndex is held by its Kotlin-generated container, which getAnnotationsByType unwraps.
-        val indexes = members.flatMap { it.getAnnotationsByType(QueryIndex::class.java).asList() }
+        val indexes = ownAnnotations(scope) { it.getAnnotationsByType(QueryIndex::class.java).asList() }
             .ifEmpty { inherited("@QueryIndex", field, overridden) { it.indexes } }
         collectIndexes(scope, indexes, field)
+    }
+
+    /**
+     * Collects [read] from [scope]'s field and all of its getters ([KotlinMembers.gettersOf]), merging equal
+     * annotations copied by `javac` onto both a Java record component's backing field and its canonical accessor.
+     */
+    private fun <T : Annotation> ownAnnotations(
+        scope: MemberScope<*, *>,
+        read: (AnnotatedElement) -> List<T>,
+    ): List<T> {
+        if (scope !is FieldScope) return read((scope as MethodScope).rawMember)
+        val fieldAnnotations = read(scope.rawMember)
+        val recordAccessor = KotlinMembers.recordAccessorOf(scope.declaringType.erasedType, scope.declaredName)
+        val getters = KotlinMembers.gettersOf(scope)
+        val mergedFieldAndAccessor = if (recordAccessor != null) {
+            KotlinMembers.mergeRecordAnnotations(fieldAnnotations, read(recordAccessor))
+        } else {
+            fieldAnnotations
+        }
+        val extraGetters = getters.filter { it != recordAccessor }.flatMap(read)
+        return mergedFieldAndAccessor + extraGetters
     }
 
     /** What the property declares of [kind], else what the [overridden] members that declare it agree on. */
