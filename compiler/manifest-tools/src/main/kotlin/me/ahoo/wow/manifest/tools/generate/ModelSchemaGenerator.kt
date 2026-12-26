@@ -20,7 +20,7 @@ import me.ahoo.wow.manifest.tools.model.DescribedClass
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.AnyGetterValues
 import me.ahoo.wow.manifest.tools.schema.JsonReading
-import me.ahoo.wow.manifest.tools.schema.LeftOutMember
+import me.ahoo.wow.manifest.tools.schema.LeftOutMembers
 import me.ahoo.wow.manifest.tools.schema.OpenClasses
 import me.ahoo.wow.manifest.tools.schema.PropertyIndex
 import me.ahoo.wow.manifest.tools.schema.SchemaWords
@@ -33,7 +33,7 @@ import tools.jackson.databind.node.ObjectNode
 /**
  * What a run writes schemas from, beside the classes: the walked [models] of what Wow's JSON writes and reads, the
  * schemas the module [declared], by class or property, the [states] whose properties may lead a query index, the
- * unwrapped properties a reader may find [leftOut] ([LeftOutMember], keyed by instantiated [SchemaType] and property),
+ * unwrapped properties a reader may find [leftOut] ([LeftOutMembers], keyed by instantiated [SchemaType] and property),
  * of which a schema requires none, optional [anyGetters] tracking, and [marks] recording untaken `WRITE_ONLY`
  * annotations.
  */
@@ -41,7 +41,7 @@ internal class GenerationInputs(
     val models: WrittenModels,
     val declared: Map<String, ObjectNode>,
     val states: Set<Class<*>>,
-    val leftOut: Set<LeftOutMember>,
+    val leftOut: LeftOutMembers,
     val anyGetters: AnyGetterValues? = null,
     val marks: WriteOnlyMarks = WriteOnlyMarks(),
     val mixIns: WowMixInSchemas = WowMixInSchemas.WOW_JSON,

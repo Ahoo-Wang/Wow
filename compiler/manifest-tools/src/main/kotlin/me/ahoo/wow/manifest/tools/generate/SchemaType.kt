@@ -24,8 +24,6 @@ import java.lang.reflect.ParameterizedType
 import java.lang.reflect.Type
 import java.lang.reflect.TypeVariable
 import java.lang.reflect.WildcardType
-import java.util.Collections
-import java.util.IdentityHashMap
 import kotlin.reflect.KType
 
 /**
@@ -96,7 +94,7 @@ internal object SchemaTypes {
 
     /** Resolves a Jackson [JavaType] and optional Kotlin [kotlinType] into the exact [SchemaType] key. */
     fun fromJavaType(type: JavaType, kotlinType: KType?): SchemaType {
-        val base = resolveJavaType(type, Collections.newSetFromMap(IdentityHashMap()))
+        val base = resolveJavaType(type)
         return marked(base, kotlinType) ?: base
     }
 
@@ -143,10 +141,16 @@ internal object SchemaTypes {
         return type.copy(arguments = arguments).takeIf { it != type }
     }
 
-    /** Marks [argument] nullable when [declared] is nullable and not `Any?` (which already admits null). */
+    /**
+     * Marks [argument] nullable when [declared] is nullable (and not `Any?`), drops nullability on a definitely
+     * non-null `T & Any`, and preserves existing nullability while recursing into nested type arguments.
+     */
     private fun markProjection(argument: SchemaType, declared: KType): SchemaType {
-        val inner = marked(argument, declared) ?: argument
-        return if (declared.isMarkedNullable && !inner.isAny) SchemaType.nullableOf(inner) else inner
+        val bare = argument.value
+        val inner = marked(bare, declared) ?: bare
+        val keepNull = (argument.nullableValue != null || declared.isMarkedNullable) &&
+            !declared.toString().endsWith("& Any")
+        return if (keepNull && !inner.isAny) SchemaType.nullableOf(inner) else inner
     }
 
     private fun bind(given: SchemaType, asked: SchemaType, bound: MutableMap<String, SchemaType>): Boolean {
@@ -154,21 +158,21 @@ internal object SchemaTypes {
             bound[asked.variable] = given
             return true
         }
-        return given.raw == asked.raw && given.arguments.size == asked.arguments.size &&
-            given.arguments.zip(asked.arguments).all { (one, other) -> bind(one, other, bound) }
+        val givenBare = given.value
+        val askedBare = asked.value
+        if (givenBare.component != null && askedBare.component != null) {
+            return bind(givenBare.component, askedBare.component, bound)
+        }
+        return givenBare.raw == askedBare.raw && givenBare.arguments.size == askedBare.arguments.size &&
+            givenBare.arguments.zip(askedBare.arguments).all { (one, other) -> bind(one, other, bound) }
     }
 
-    private fun resolveJavaType(type: JavaType, active: MutableSet<JavaType>): SchemaType {
+    private fun resolveJavaType(type: JavaType): SchemaType {
         val raw = type.rawClass
-        if (type.isArrayType) {
-            return SchemaType(raw, component = resolveJavaType(type.contentType, active))
-        }
+        if (type.isArrayType) return SchemaType(raw, component = resolveJavaType(type.contentType))
         val params = type.bindings.typeParameters
         if (params.isEmpty()) return bounded(raw, emptySet())
-        if (!active.add(type)) return SchemaType(raw)
-        val resolved = SchemaType(raw, params.map { resolveJavaType(it, active) })
-        active.remove(type)
-        return resolved
+        return SchemaType(raw, params.map(::resolveJavaType))
     }
 
     private fun supertypeOf(type: SchemaType, supertype: Class<*>): SchemaType? {
@@ -176,10 +180,8 @@ internal object SchemaTypes {
         if (!supertype.isAssignableFrom(type.raw)) return null
         val bindings = bindingsOf(type)
         val resolved = (type.raw.genericInterfaces.asSequence() + listOfNotNull(type.raw.genericSuperclass))
-            .firstNotNullOfOrNull { supertypeOf(resolve(it, bindings), supertype) }
-            ?: return null
-        val kotlinSuper = KotlinArguments.supertypeOf(type.raw, supertype)
-        return marked(resolved, kotlinSuper) ?: resolved
+            .firstNotNullOf { supertypeOf(resolve(it, bindings), supertype) }
+        return marked(resolved, KotlinArguments.supertypeOf(type.raw, supertype)) ?: resolved
     }
 
     private fun bindingsOf(type: SchemaType): Map<String, SchemaType> =
@@ -208,7 +210,7 @@ internal object SchemaTypes {
             type.actualTypeArguments.map { resolve(it, bindings, within, preferLowerBound) },
         )
         is GenericArrayType -> resolve(type.genericComponentType, bindings, within, preferLowerBound)
-            .let { SchemaType(it.raw.arrayType(), component = it) }
+            .let { SchemaType(it.value.raw.arrayType(), component = it) }
         is WildcardType -> resolve(
             if (preferLowerBound) type.lowerBounds.firstOrNull() ?: type.upperBounds.first() else type.upperBounds.first(),
             bindings,

@@ -31,6 +31,7 @@ import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.manifest.tools.generate.GenerationInputs
 import me.ahoo.wow.manifest.tools.generate.ModelSchemaGenerator
 import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.schema.LeftOutMembers
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.WireTypes
 import me.ahoo.wow.manifest.tools.schema.WowMixInSchemas
@@ -218,7 +219,7 @@ class WowMixInSchemasTest {
         mixIns.subtypeOf(SingleBase.UnlistedBranch::class.java).assert().isNull()
 
         val generator = ModelSchemaGenerator(
-            GenerationInputs(WrittenModels(), emptyMap(), emptySet(), emptySet(), mixIns = mixIns),
+            GenerationInputs(WrittenModels(), emptyMap(), emptySet(), LeftOutMembers.EMPTY, mixIns = mixIns),
             javaClass.classLoader::loadClass,
         )
         val schemas = generator.generate(
@@ -250,7 +251,7 @@ class WowMixInSchemasTest {
         mixIns.subtypeOf(ExistingDiscriminatorBase.Named::class.java).assert().isEqualTo("kind" to "named")
 
         val generator = ModelSchemaGenerator(
-            GenerationInputs(WrittenModels(), emptyMap(), emptySet(), emptySet(), mixIns = mixIns),
+            GenerationInputs(WrittenModels(), emptyMap(), emptySet(), LeftOutMembers.EMPTY, mixIns = mixIns),
             javaClass.classLoader::loadClass,
         )
         val schemas = generator.generate(

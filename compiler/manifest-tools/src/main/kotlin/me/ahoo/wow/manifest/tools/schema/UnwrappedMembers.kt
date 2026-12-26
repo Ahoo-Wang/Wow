@@ -30,6 +30,25 @@ internal data class LeftOutMember(
 )
 
 /**
+ * Unwrapped members that may be null on response-only classes. Matches by exact instantiated [SchemaType] when [owner]
+ * was walked, falling back to raw-class matching (directly nullable members on classes never read by another payload)
+ * when Jackson's walked [tools.jackson.databind.JavaType] and [SchemaTypes] disagree (#10409, #10549).
+ */
+internal class LeftOutMembers(
+    private val exact: Set<LeftOutMember> = emptySet(),
+    private val seen: Set<SchemaType> = emptySet(),
+    private val byRaw: Set<String> = emptySet(),
+) {
+    /** Whether [property] on [owner] must not require its inlined properties. */
+    fun contains(owner: SchemaType, property: String): Boolean =
+        if (owner in seen) LeftOutMember(owner, property) in exact else "${owner.raw.name}#$property" in byRaw
+
+    companion object {
+        val EMPTY = LeftOutMembers()
+    }
+}
+
+/**
  * Helpers for `@JsonUnwrapped` response members and cyclic `@JacksonAnnotationsInside` annotation bundles (#7862,
  * #10409, #10549).
  */
@@ -41,16 +60,26 @@ internal object UnwrappedMembers {
      * that routes' [responses] alone hold. An instantiation one of [others] holds too, a request or a payload, keeps
      * what it is read by.
      */
-    fun leftOutOf(responses: List<Class<*>>, others: List<Class<*>>, models: WrittenModels): Set<LeftOutMember> {
-        val read = others.flatMap { ReachedObjects.writtenIn(models.of(it)) }
-            .mapTo(HashSet()) { SchemaTypes.fromJavaType(it.type, it.kotlinType) }
-        return responses.flatMap { ReachedObjects.writtenIn(models.of(it)) }
-            .flatMapTo(HashSet()) { owner ->
-                val schemaType = SchemaTypes.fromJavaType(owner.type, owner.kotlinType)
-                if (schemaType in read) return@flatMapTo emptyList()
+    fun leftOutOf(responses: List<Class<*>>, others: List<Class<*>>, models: WrittenModels): LeftOutMembers {
+        val readObjects = others.flatMap { ReachedObjects.writtenIn(models.of(it)) }
+        val readTypes = readObjects.mapTo(HashSet()) { SchemaTypes.fromJavaType(it.type, it.kotlinType) }
+        val readRaw = readObjects.mapTo(HashSet()) { it.type.rawClass }
+        val seen = HashSet<SchemaType>(readTypes)
+        val exact = HashSet<LeftOutMember>()
+        val byRaw = HashSet<String>()
+        responses.flatMap { ReachedObjects.writtenIn(models.of(it)) }.forEach { owner ->
+            val schemaType = SchemaTypes.fromJavaType(owner.type, owner.kotlinType)
+            seen += schemaType
+            if (schemaType !in readTypes) {
                 owner.properties.filter { it.written && it.unwrapped?.mayHoldNull == true }
-                    .map { LeftOutMember(schemaType, it.internalName) }
+                    .forEach { exact += LeftOutMember(schemaType, it.internalName) }
             }
+            if (owner.type.rawClass !in readRaw) {
+                owner.properties.filter { it.written && it.unwrapped?.takesNull == true }
+                    .forEach { byRaw += "${owner.type.rawClass.name}#${it.internalName}" }
+            }
+        }
+        return LeftOutMembers(exact, seen, byRaw)
     }
 
     /**

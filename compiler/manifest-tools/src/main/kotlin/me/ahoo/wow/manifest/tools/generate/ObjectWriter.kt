@@ -15,7 +15,6 @@ package me.ahoo.wow.manifest.tools.generate
 
 import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import me.ahoo.wow.manifest.tools.model.ValueMember
-import me.ahoo.wow.manifest.tools.schema.LeftOutMember
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import kotlin.reflect.KClass
@@ -65,7 +64,7 @@ internal class ObjectWriter(private val writer: SchemaWriter, private val member
                 )
             }
             val part = writer.inlined(heldType)
-            if (!idHeld && LeftOutMember(type, member.property) in writer.inputs.leftOut) {
+            if (!idHeld && writer.inputs.leftOut.contains(type, member.property)) {
                 requireNothing(part)
             }
             rename(part, member.prefix, member.suffix, required = !idHeld)

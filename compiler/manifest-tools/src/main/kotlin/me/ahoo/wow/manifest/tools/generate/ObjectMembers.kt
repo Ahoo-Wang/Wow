@@ -195,7 +195,7 @@ internal class ObjectMembers(private val models: WrittenModels) {
     /** Whether Jackson leaves each property of [type] out (`@JsonIgnoreType`). */
     private fun isLeftOut(type: SchemaType): Boolean {
         val config = StateJson.mapper.serializationConfig()
-        return config.annotationIntrospector.isIgnorableType(config, annotated(type.raw)) == true
+        return config.annotationIntrospector.isIgnorableType(config, annotated(type.value.raw)) == true
     }
 
     private fun annotated(raw: Class<*>): AnnotatedClass {

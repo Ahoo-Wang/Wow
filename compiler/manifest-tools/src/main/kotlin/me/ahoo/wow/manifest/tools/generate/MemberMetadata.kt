@@ -83,7 +83,7 @@ internal class MemberMetadata(
             if (current.isMap) keys += SchemaTypes.argumentFor(current, Map::class.java, 0).value.raw
             current = containedIn(current)?.value ?: break
         }
-        return HeldType(type.raw, current.raw, keys)
+        return HeldType(type.value.raw, current.raw, keys)
     }
 
     /** The type of what a value of [type] holds: a container's elements, a map's values, a referent; null for none. */

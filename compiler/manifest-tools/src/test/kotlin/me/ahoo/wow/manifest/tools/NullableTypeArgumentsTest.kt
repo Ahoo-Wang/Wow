@@ -13,9 +13,14 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonIgnoreType
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
+import jakarta.validation.constraints.Size
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.annotation.Sensitive
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
@@ -28,7 +33,9 @@ import me.ahoo.wow.manifest.tools.ValueClassPayloads.ANY_OBJECT
 import me.ahoo.wow.manifest.tools.ValueClassPayloads.outcomeOf
 import me.ahoo.wow.manifest.tools.ValueClassPayloads.readsBack
 import me.ahoo.wow.manifest.tools.ValueClassPayloads.requireReadBack
+import me.ahoo.wow.manifest.tools.generate.SchemaType
 import me.ahoo.wow.manifest.tools.generate.SchemaTypes
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.StateJson
@@ -172,6 +179,74 @@ open class NtPrefixedBase<T>(val sku: String, @get:JsonUnwrapped(prefix = "home_
 class NtPrefixedResponse(val held: NtPrefixedBase<NtHome?>)
 
 class NtRefResponse(val held: NtBase<Optional<NtHome>?>)
+
+/** Inherited, boxed, and sealed-branch `@Sensitive` / `@Size` / `@JsonProperty(defaultValue)` / `@JsonIgnoreType` with nullable args. */
+open class NtSensitiveBase<T>(@field:Sensitive(level = SensitivityLevel.CONFIDENTIAL) val value: T)
+
+class NtPhone(value: String?) : NtSensitiveBase<String?>(value)
+
+data class NtSensitiveBox<T>(@field:Sensitive(level = SensitivityLevel.CONFIDENTIAL) val value: T)
+
+data class NtSensitiveBoxHolder(val box: NtSensitiveBox<String?>)
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+sealed interface NtSensitiveOutcome<out T> {
+    data class Ok<T>(@field:Sensitive(level = SensitivityLevel.CONFIDENTIAL) val value: T) : NtSensitiveOutcome<T>
+
+    data class Failed(val reason: String) : NtSensitiveOutcome<Nothing>
+}
+
+data class NtSensitiveOutcomeHolder(val outcome: NtSensitiveOutcome<String?>)
+
+open class NtSizedTextBase<T>(
+    @field:Size(max = 20)
+    @field:JsonProperty(defaultValue = "anon")
+    val value: T,
+)
+
+class NtSizedPhone(value: String?) : NtSizedTextBase<String?>(value)
+
+open class NtSizedListBase<T>(@field:Size(min = 1, max = 5) val items: T)
+
+class NtSizedList(items: List<String>?) : NtSizedListBase<List<String>?>(items)
+
+@JsonIgnoreType
+class NtIgnored
+
+data class NtIgnoredBox<T>(val keep: String, val hidden: T)
+
+data class NtIgnoredHolder(val box: NtIgnoredBox<NtIgnored?>)
+
+/** Kotlin getter function, bounded wildcard, `T & Any`, nested nullable supertype, `Array<T>`, and list subtype. */
+class NtGetterResponse {
+    fun getHeld(): NtBase<NtHome?> = NtBase("a", null)
+}
+
+data class NtScored<T : Number>(val score: T, @get:JsonUnwrapped val home: NtHome?)
+
+data class NtScoredResponse(val held: NtScored<*>)
+
+data class NtNonNullHeld<T>(val held: NtGenericNullable<T & Any>)
+
+data class NtNonNullHeldResponse(val outer: NtNonNullHeld<String?>)
+
+open class NtOuterSuper<T>(val value: T)
+
+open class NtMidSuper<U>(value: NtBox<U>?) : NtOuterSuper<NtBox<U>?>(value)
+
+class NtLeafSuper(value: NtBox<String?>?) : NtMidSuper<String?>(value)
+
+data class NtArrayOfArg<T>(val items: Array<T>)
+
+data class NtArrayOfArgHolder(val held: NtArrayOfArg<String?>)
+
+class NtTags : ArrayList<String?>()
+
+data class NtTagsHolder(val tags: NtTags)
+
+open class NtSelf<T : NtSelf<T>>
+
+data class NtSelfHolder(val self: NtSelf<*>)
 
 /**
  * An unwrapped member of a type parameter may be null where the type argument it is given may be (#10549): refused in a
@@ -450,6 +525,86 @@ class NullableTypeArgumentsTest {
         val inner = resolved(doubleBox, (outer["properties"] as Map<*, *>)["content"] as Map<*, *>)
         requiredOf(resolved(doubleBox, (inner["properties"] as Map<*, *>)["content"] as Map<*, *>))
             .assert().containsExactly("sku")
+    }
+
+    @Test
+    fun `nullable type arguments preserve sensitive marks, validation bounds, defaults, and ignore-type on non-unwrapped classes`() {
+        val phoneValue = ValueClassPayloads.propertiesOf(NtPhone::class.java)["value"] as Map<*, *>
+        phoneValue["x-wow-sensitive"].assert().isNotNull()
+        (phoneValue["type"] as List<*>).assert().containsExactlyInAnyOrder("string", "null")
+
+        val boxManifest = SchemaIntrospector(javaClass.classLoader)
+            .complete(SchemaIntrospectorFixtures.stateFragment(NtSensitiveBoxHolder::class.java))
+        val boxedValue = propertySchema(boxManifest, NtSensitiveBoxHolder::class.java, "box")
+            .let { (it["properties"] as Map<*, *>)["value"] as Map<*, *> }
+        boxedValue["x-wow-sensitive"].assert().isNotNull()
+        (boxedValue["type"] as List<*>).assert().containsExactlyInAnyOrder("string", "null")
+
+        val outcomeManifest = SchemaIntrospector(javaClass.classLoader)
+            .complete(SchemaIntrospectorFixtures.stateFragment(NtSensitiveOutcomeHolder::class.java))
+        val outcomeProp = propertySchema(outcomeManifest, NtSensitiveOutcomeHolder::class.java, "outcome")
+        (outcomeProp["x-wow-class"] as String).assert().contains("java.lang.String?")
+        val okBranch = (outcomeProp["anyOf"] as List<*>).filterIsInstance<Map<*, *>>()
+            .single { "value" in declaredOf(it, outcomeManifest) }
+        val okValue = propertyIn(okBranch, "value", outcomeManifest)
+        okValue["x-wow-sensitive"].assert().isNotNull()
+        (okValue["type"] as List<*>).assert().containsExactlyInAnyOrder("string", "null")
+
+        val sizedPhone = ValueClassPayloads.propertiesOf(NtSizedPhone::class.java)["value"] as Map<*, *>
+        sizedPhone["maxLength"].assert().isEqualTo(20)
+        sizedPhone["default"].assert().isEqualTo("anon")
+
+        val sizedList = ValueClassPayloads.propertiesOf(NtSizedList::class.java)["items"] as Map<*, *>
+        sizedList["minItems"].assert().isEqualTo(1)
+        sizedList["maxItems"].assert().isEqualTo(5)
+
+        val ignoredManifest = completeRoute(response = NtIgnoredHolder::class.java)
+        val ignoredBox = propertySchema(ignoredManifest, NtIgnoredHolder::class.java, "box")
+        (ignoredBox["properties"] as Map<*, *>).keys.assert().containsExactly("keep")
+
+        val tags = ValueClassPayloads.propertiesOf(NtTagsHolder::class.java)["tags"] as Map<*, *>
+        ((tags["items"] as Map<*, *>)["type"] as List<*>).assert().containsExactlyInAnyOrder("string", "null")
+    }
+
+    @Test
+    fun `response optionality and nested nullability cover getter functions, bounded wildcards, non-null intersections, and arrays`() {
+        val getter = completeRoute(response = NtGetterResponse::class.java)
+        val getterHeld = unwrapNullable(getter, propertySchema(getter, NtGetterResponse::class.java, "held"))
+        declaredOf(getterHeld).assert().containsExactlyInAnyOrder("sku", "street", "zip")
+        requiredOf(getterHeld).assert().containsExactly("sku")
+
+        val scored = completeRoute(response = NtScoredResponse::class.java)
+        val scoredHeld = propertySchema(scored, NtScoredResponse::class.java, "held")
+        declaredOf(scoredHeld).assert().containsExactlyInAnyOrder("score", "street", "zip")
+        requiredOf(scoredHeld).assert().containsExactly("score")
+
+        val nonNull = completeRoute(response = NtNonNullHeldResponse::class.java)
+        val outerProp = resolved(nonNull, propertySchema(nonNull, NtNonNullHeldResponse::class.java, "outer"))
+        val heldProp = resolved(nonNull, (outerProp["properties"] as Map<*, *>)["held"] as Map<*, *>)
+        declaredOf(heldProp).assert().containsExactlyInAnyOrder("tag", "street", "zip")
+        requiredOf(heldProp).assert().containsExactly("tag")
+        propertyIn(heldProp, "tag", nonNull)["type"].assert().isEqualTo("string")
+
+        val leafManifest = SchemaIntrospector(javaClass.classLoader)
+            .complete(SchemaIntrospectorFixtures.stateFragment(NtLeafSuper::class.java))
+        val leafBox = unwrapNullable(leafManifest, propertySchema(leafManifest, NtLeafSuper::class.java, "value"))
+        val leafContent = (leafBox["properties"] as Map<*, *>)["content"] as Map<*, *>
+        (leafContent["type"] as List<*>).assert().containsExactlyInAnyOrder("string", "null")
+
+        val arrayArgManifest = SchemaIntrospector(javaClass.classLoader)
+            .complete(SchemaIntrospectorFixtures.stateFragment(NtArrayOfArgHolder::class.java))
+        val arrayArgItems = propertySchema(arrayArgManifest, NtArrayOfArgHolder::class.java, "held")
+            .let { (it["properties"] as Map<*, *>)["items"] as Map<*, *> }
+        ((arrayArgItems["items"] as Map<*, *>)["type"] as List<*>).assert().containsExactlyInAnyOrder("string", "null")
+
+        val selfField = NtSelfHolder::class.java.getDeclaredField("self")
+        val selfJavaType = StateJson.mapper.typeFactory.constructType(selfField.genericType)
+        SchemaTypes.fromJavaType(selfJavaType, NtSelfHolder::self.returnType).raw.assert().isEqualTo(NtSelf::class.java)
+
+        val nullableHome = SchemaType.nullableOf(SchemaTypes.of(NtHome::class.java))
+        SchemaType.nullableOf(nullableHome).assert().isEqualTo(nullableHome)
+        KotlinMembers.boundTypeOf(JavaNtPassingSub::class.java, NtPassing::class.java.getDeclaredField("held"))
+            .assert().isNotNull()
     }
 
     @Suppress("UNCHECKED_CAST")

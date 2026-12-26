@@ -51,15 +51,16 @@ internal object ValidationBounds {
             value.has(AssertTrue::class.java) -> words.put(SchemaMerging.CONST, true)
             value.has(AssertFalse::class.java) -> words.put(SchemaMerging.CONST, false)
         }
-        if (CharSequence::class.java.isAssignableFrom(value.type.raw)) writeText(words, value)
+        val bare = value.type.value
+        if (CharSequence::class.java.isAssignableFrom(bare.raw)) writeText(words, value)
         writeMinimum(words, value)
         writeMaximum(words, value)
-        if (value.type.isCollection) writeSize(words, value, "minItems", "maxItems")
+        if (bare.isCollection) writeSize(words, value, "minItems", "maxItems")
     }
 
     /** Writes into [words] how many entries [value] holds, when it is a map. */
     fun writeCounts(words: ObjectNode, value: MemberValue) {
-        if (value.type.isMap) writeSize(words, value, "minProperties", "maxProperties")
+        if (value.type.value.isMap) writeSize(words, value, "minProperties", "maxProperties")
     }
 
     private fun writeText(words: ObjectNode, value: MemberValue) {
