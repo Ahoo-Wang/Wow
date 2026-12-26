@@ -210,15 +210,18 @@ class MongoAbandonedBlockTest : MongoLogFixtures() {
         val after = stream("o2", 1, aggregate = order)
         paused.append(after).assert().isInstanceOf(AppendOutcome.Committed::class.java)
 
-        // Force another reservation without the lease (exact = true) to prove block 1..256 is not stripped.
+        // Release and await the held cart insert at sequence 2 BEFORE forcing another reservation: even after every
+        // allocated sequence in block 1..256 has settled, the abandoned block must remain listed on counters.blocks.
+        releaseCart.complete(Unit)
+        cartJob.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
+
         val exact = stream("o3", 1, aggregate = order)
         withContext(ExecutionLease.NOT_HELD) {
             paused.append(exact).assert().isInstanceOf(AppendOutcome.Committed::class.java)
         }
-
-        // Release the held cart insert at sequence 2; it commits and the tail delivers every stream including cart.
-        releaseCart.complete(Unit)
-        cartJob.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        SealNode(MongoLogFixture.client, ctx, "inspector").blocks().any { it.from == 1L }.assert()
+            .describedAs("abandoned block must stay listed after in-flight cart stream settles and next block reserves")
+            .isTrue()
 
         val delivered = tailed(seedLog, 4)
         delivered.map { it.stream.ref.id }.assert()
@@ -234,24 +237,56 @@ class MongoAbandonedBlockTest : MongoLogFixtures() {
         val cart = AggregateType(ctx, "cart")
         MongoLogFixture.log(partitions, ctx, aggregates = listOf("order", "cart"))
 
+        val takenPositions = AtomicInteger()
+        val cutSeals = AtomicInteger()
         val nodes = listOf(
-            MongoEventLog(MongoLogFixture.client, MongoLogFixture.DATABASE, ctx, partitions),
-            MongoEventLog(halfCuttingClient(), MongoLogFixture.DATABASE, ctx, partitions),
-            MongoEventLog(MongoLogFixture.client, MongoLogFixture.DATABASE, ctx, partitions),
+            MongoEventLog(countingTakenClient(takenPositions), MongoLogFixture.DATABASE, ctx, partitions),
+            MongoEventLog(halfCuttingClient(cutSeals), MongoLogFixture.DATABASE, ctx, partitions),
+            MongoEventLog(countingTakenClient(takenPositions), MongoLogFixture.DATABASE, ctx, partitions),
         )
         val committedByPartition = List(partitions) { ArrayList<String>() }
-        runPauseRounds(nodes, order, cart, committedByPartition, Random(seed))
+        runPauseRounds(nodes, order, cart, committedByPartition, cutSeals, seed)
+        (cutSeals.get() > 0).assert()
+            .describedAs("randomized run must cut at least one seal short").isTrue()
+        (takenPositions.get() > 0).assert()
+            .describedAs("randomized run must exercise abandon() on partially sealed blocks").isTrue()
         verifyAllPartitionsDelivered(ctx, partitions, committedByPartition, seed)
     }
 
-    private fun halfCuttingClient() = AtomicInteger().let { cutCounter ->
+    private fun countingTakenClient(takenPositions: AtomicInteger) = faulty(
+        insert = { doc, write ->
+            try {
+                write()
+            } catch (failure: com.mongodb.MongoWriteException) {
+                if (doc.getString(MongoEventLog.GAP) == null && failure.code == DUPLICATE_KEY) {
+                    takenPositions.incrementAndGet()
+                }
+                throw failure
+            }
+        },
+        many = { docs, write ->
+            try {
+                write(docs)
+            } catch (failure: com.mongodb.MongoBulkWriteException) {
+                if (docs.firstOrNull()?.getString(MongoEventLog.GAP) == null &&
+                    failure.writeErrors.any { it.code == DUPLICATE_KEY }
+                ) {
+                    takenPositions.incrementAndGet()
+                }
+                throw failure
+            }
+        },
+    )
+
+    private fun halfCuttingClient(cutSeals: AtomicInteger) = AtomicInteger().let { sealAttempts ->
         faulty(
             many = { documents, write ->
                 val isSeal = documents.size == MongoEventLog.BLOCK.toInt() &&
                     documents.firstOrNull()?.getString(MongoEventLog.GAP) == MongoEventLog.GAP_SEALED
-                if (isSeal && cutCounter.getAndIncrement() % 2 == 0) {
-                    val prefix = 1 + (cutCounter.get() * 17) % (MongoEventLog.BLOCK.toInt() - 2)
-                    write(documents.subList(0, prefix))
+                if (isSeal && sealAttempts.getAndIncrement() % 2 == 0) {
+                    val prefix = 2 + (sealAttempts.get() * 17) % (MongoEventLog.BLOCK.toInt() - 3)
+                    runCatching { write(documents.subList(0, prefix)) }
+                    cutSeals.incrementAndGet()
                     throw MongoSocketReadTimeoutException("random seal cut", ServerAddress(), IOException("cut"))
                 }
                 write(documents)
@@ -264,34 +299,53 @@ class MongoAbandonedBlockTest : MongoLogFixtures() {
         order: AggregateType,
         cart: AggregateType,
         committedByPartition: List<MutableList<String>>,
-        rng: Random,
+        cutSeals: AtomicInteger,
+        seed: Long,
     ) = coroutineScope {
         val partitions = committedByPartition.size
         val sequence = AtomicInteger()
-        repeat(3) { round ->
+        // 4 rounds across 8 partitions: paused nodes revisit partitions after nodes[1] cuts half of seals short,
+        // exercising both single appends and size-2 group appends (MongoLogGroupAppender) on both collections.
+        repeat(4) { round ->
             (0 until partitions).map { partition ->
                 async(Dispatchers.IO) {
-                    val node = nodes[(round + partition) % nodes.size]
-                    val type = if ((round + partition) % 2 == 0) order else cart
-                    val id = idForPartition(type, partition, partitions, sequence)
-                    val stream = stream(id, 1, aggregate = type)
-                    val outcome = if (rng.nextBoolean()) {
-                        node.append(stream)
-                    } else {
-                        node.appendAll(listOf(Append.of(stream))).single()
+                    val rng = Random(seed + round * 31L + partition)
+                    val node = nodes[(partition % 2) * 2]
+                    val type = if (rng.nextBoolean()) cart else order
+                    val batchSize = if (round % 2 == 0) 1 else 2
+                    val streams = List(batchSize) {
+                        stream(idForPartition(type, partition, partitions, sequence), 1, aggregate = type)
                     }
-                    if (outcome is AppendOutcome.Committed) {
-                        synchronized(committedByPartition[outcome.position.partition]) {
-                            committedByPartition[outcome.position.partition] += stream.ref.id
+                    val outcomes = if (streams.size == 1) {
+                        listOf(node.append(streams.single()))
+                    } else {
+                        node.appendAll(streams.map { Append.of(it) })
+                    }
+                    streams.zip(outcomes).forEach { (s, outcome) ->
+                        if (outcome is AppendOutcome.Committed) {
+                            synchronized(committedByPartition[outcome.position.partition]) {
+                                committedByPartition[outcome.position.partition] += s.ref.id
+                            }
                         }
                     }
                 }
             }.awaitAll()
+            // Node 1 appends past open blocks and tails past the stall grace so partial seals land on open blocks.
+            val cutsBefore = cutSeals.get()
             val tailJobs = (0 until partitions).map { partition ->
                 launch(Dispatchers.IO) {
+                    val s = stream(idForPartition(order, partition, partitions, sequence), 1, aggregate = order)
+                    val out = nodes[1].append(s)
+                    if (out is AppendOutcome.Committed) {
+                        synchronized(committedByPartition[out.position.partition]) {
+                            committedByPartition[out.position.partition] += s.ref.id
+                        }
+                    }
                     runCatching {
-                        withTimeout(MongoEventLog.STALL_GRACE.inWholeMilliseconds + 400L) {
-                            nodes[1].tail(partition).take(committedByPartition[partition].size).toList()
+                        withTimeout(MongoEventLog.STALL_GRACE.inWholeMilliseconds * 2) {
+                            nodes[1].tail(partition).collect {
+                                if (cutSeals.get() > cutsBefore) return@collect
+                            }
                         }
                     }
                 }
@@ -335,5 +389,6 @@ class MongoAbandonedBlockTest : MongoLogFixtures() {
 
     private companion object {
         const val PARTIAL_SEAL_END = 100
+        const val DUPLICATE_KEY = 11000
     }
 }

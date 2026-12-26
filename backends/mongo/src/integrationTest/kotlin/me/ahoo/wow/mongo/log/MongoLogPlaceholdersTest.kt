@@ -391,6 +391,44 @@ class MongoLogPlaceholdersTest {
     }
 
     @Test
+    fun `a closing moved elsewhere stops trying later candidates once a partial seal abandons the block`() {
+        val collections = collectionsOn(MongoLogFixture.client)
+        val cart = collections.of(CART)
+        val item = collections.of("item")
+        val order = collections.of(ORDER)
+        // Candidate 1 (cart) holds part of the closing's range; candidate 2 (item) is empty.
+        cart.log.insertMany((2L..PART).map { placeholder(it) })
+
+        val inserts = ArrayList<List<Document>>()
+        val faultyCollections = collectionsOn(ungranted(inserts, refused = setOf(1)))
+        val placeholders = MongoLogPlaceholders(sequencer, faultyCollections)
+        val logged = warningsOf(order) {
+            placeholders.close(closing, deadline = null)
+        }
+
+        verify(exactly = 1) { sequencer.abandon(0, closing.from) }
+        verify(exactly = 0) { sequencer.settle(any<MongoSequencer.Closing>()) }
+        // Candidate 2 (item) must not receive a redundant closing placeholder, and no MOVES/NONE_TOOK warning is logged.
+        item.log.countDocuments().assert().isEqualTo(0L)
+        logged.assert().isEmpty()
+    }
+
+    @Test
+    fun `a seal refused for want of a grant on one collection keeps the block listed until granted`() {
+        val inserts = ArrayList<List<Document>>()
+        val (placeholders, order) = placeholdersOn(ungranted(inserts, refused = setOf(2)))
+        val cartName = MongoNames.of("wow_log", context, CART)
+        val block = MongoSequencer.OpenBlock("paused", 1L, 4L, listOf(order.name, cartName))
+
+        placeholders.seal(0, block)
+
+        verify(exactly = 0) { sequencer.remove(any(), any()) }
+        // Once the grant is given, a subsequent seal covers both collections and removes the block.
+        placeholdersOn().first.seal(0, block)
+        verify(exactly = 1) { sequencer.remove(0, block) }
+    }
+
+    @Test
     fun `a closing whose confirming read fails is not settled`() {
         placeholdersOn().second.log.insertMany((2L..MongoEventLog.BLOCK).map { placeholder(it) })
         val (placeholders, _) = placeholdersOn(

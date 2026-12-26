@@ -15,6 +15,7 @@ package me.ahoo.wow.mongo.log
 
 import com.mongodb.MongoBulkWriteException
 import com.mongodb.MongoClientSettings
+import com.mongodb.MongoException
 import com.mongodb.MongoWriteException
 import com.mongodb.ReadConcern
 import com.mongodb.ReadPreference
@@ -64,7 +65,9 @@ import kotlin.random.Random
 /**
  * Deterministic in-memory simulation over the real [MongoSequencer], [MongoLogPlaceholders], [MongoLogAppender],
  * [MongoLogGroupAppender], [MongoTailReads.finalRun], and [List.sealing] across 2,000 seeds: interleaves partial
- * seals, foreign reservations, hand-offs, overtaken blocks, lost replies, and tails around every store call.
+ * seals, foreign reservations, hand-offs, overtaken blocks, transient write failures (`Resolution.Fill`), and
+ * persistent tail cursors (advancing monotonically across steps so any late stream landing behind an already-advanced
+ * tail is caught).
  */
 class MongoSequencerSimulationTest {
     @Test
@@ -93,6 +96,11 @@ class MongoSequencerSimulationTest {
         private var nextId = 0
         private var interleaving = false
         private var allowPartialSeals = true
+        private var allowTransientFailures = true
+        private var ownTailCursor = 0L
+        private var otherTailCursor = 0L
+        private val ownDelivered = ArrayList<Pair<Long, String>>()
+        private val otherDelivered = ArrayList<Pair<Long, String>>()
 
         private val counterCollection = FakeCounterCollection()
         private val orderCol = FakeLogCollection(orderName)
@@ -129,6 +137,11 @@ class MongoSequencerSimulationTest {
             nextId = 0
             interleaving = false
             allowPartialSeals = true
+            allowTransientFailures = true
+            ownTailCursor = 0L
+            otherTailCursor = 0L
+            ownDelivered.clear()
+            otherDelivered.clear()
             sequencer = MongoSequencer(counterCollection, NODE_A, BLOCK_SIZE, 1)
             placeholders = MongoLogPlaceholders(sequencer, collections)
             val lastSequences = LastSequences(64)
@@ -164,11 +177,14 @@ class MongoSequencerSimulationTest {
                 }
                 checkInvariant("step")
             }
-            // Stop partial seals and verify every tail (start at 0, at first entry, and at a mid entry) reaches the end.
+            // Stop partial seals and transient failures, drain both persistent tails, and verify exact delivery.
             allowPartialSeals = false
+            allowTransientFailures = false
             drain(ownNode = true)
             drain(ownNode = false)
             val expected = committed.sortedBy { it.first }
+            ownDelivered.assert().describedAs("seed=$seed ownTail persistent cursor").isEqualTo(expected)
+            otherDelivered.assert().describedAs("seed=$seed otherTail persistent cursor").isEqualTo(expected)
             val startPoints = listOfNotNull(
                 0L,
                 expected.firstOrNull()?.first?.let { it - 1L },
@@ -282,8 +298,10 @@ class MongoSequencerSimulationTest {
 
         private fun tailStep(ownNode: Boolean): Boolean {
             val snapshotBlocks = listedBlocks.toList()
+            val cursor = if (ownNode) ownTailCursor else otherTailCursor
             val (entries, gaps, notFinal) = scanWindow(snapshotBlocks)
-            val (_, next) = MongoTailReads.finalRun(entries, gaps, last = 0L, limit = 10_000)
+            val (run, next) = MongoTailReads.finalRun(entries, gaps, last = cursor, limit = 10_000)
+            advanceCursor(ownNode, cursor, next - 1, run)
             if (next > counterSequence) return true
             val sealing = next in notFinal
             val holder = snapshotBlocks.holding(next)
@@ -292,6 +310,18 @@ class MongoSequencerSimulationTest {
                 !ownNode && holder != null -> MongoSequencer.Resolution.Seal(holder)
                 else -> sequencer.resolve(0, next, snapshotBlocks)
             }
+            applyResolution(next, resolution)
+            return false
+        }
+
+        private fun advanceCursor(ownNode: Boolean, cursor: Long, through: Long, run: List<LogEntry>) {
+            if (through <= cursor) return
+            val delivered = if (ownNode) ownDelivered else otherDelivered
+            run.forEach { delivered += it.position.sequence to it.stream.ref.id }
+            if (ownNode) ownTailCursor = through else otherTailCursor = through
+        }
+
+        private fun applyResolution(next: Long, resolution: MongoSequencer.Resolution) {
             when (resolution) {
                 MongoSequencer.Resolution.Wait -> Unit
                 is MongoSequencer.Resolution.Close -> placeholders.close(resolution.closing, deadline = null)
@@ -305,7 +335,6 @@ class MongoSequencerSimulationTest {
                 )
                 is MongoSequencer.Resolution.Seal -> placeholders.seal(0, resolution.block)
             }
-            return false
         }
 
         private fun readAllFrom(cursor: Long): List<Pair<Long, String>> {
@@ -364,7 +393,7 @@ class MongoSequencerSimulationTest {
                 update: List<Bson>,
                 options: FindOneAndUpdateOptions,
             ): Document {
-                maybeInterleave()
+                // Never interleave Lane.lock callers reentrantly from inside findOneAndUpdate.
                 val set = (update.single() as Document).get("\$set", Document::class.java)
                 val size = set.get(SEQUENCE, Document::class.java).getList("\$add", Any::class.java)[1] as Long
                 val concat = set.get(MongoSequencer.BLOCKS, Document::class.java)
@@ -422,6 +451,9 @@ class MongoSequencerSimulationTest {
                         ServerAddress(),
                         emptySet(),
                     )
+                }
+                if (allowTransientFailures && random.nextInt(12) == 0) {
+                    throw MongoException("transient write failure")
                 }
                 docs[id] = Document(document)
                 return InsertOneResult.unacknowledged()

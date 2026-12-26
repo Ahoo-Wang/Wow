@@ -40,9 +40,10 @@ import kotlin.time.TimeSource
  * would cost a write of its own: its node's next reservation in the partition takes it out in the same update that
  * adds the new block, and a tail of the partition takes it out a grace after it first read through it, by when a live
  * node has reserved again, once a read went through every sequence of it from before its first ([DoneBlocks]): that
- * is what clears the done blocks of a node that stopped before its next reservation. So **a listed block is open, or
- * done and waiting for its node's next reservation or for a tail.** Both name the block (its node and its first
- * sequence), so either taking it out first leaves the other a no-op, and neither touches a block being added.
+ * is what clears the done blocks of a node that stopped before its next reservation. So **a listed block is open,
+ * abandoned to a seal, or done and waiting for its node's next reservation or for a tail.** Both name the block (its
+ * node and its first sequence), so either taking it out first leaves the other a no-op, and neither touches a block
+ * being added.
  *
  * Until a block is done, the partition's tail can resolve a sequence it waits at ([resolve]): its own unallocated remainder is closed, an
  * allocated sequence whose placeholder could not be written is filled again, another node's block is the log's to seal
@@ -121,9 +122,10 @@ internal class MongoSequencer(
 
     /**
      * [sequence] of [partition], allocated to an append to [collection], could not be written nor filled: [resolve]
-     * fills it again later, in that collection, where the stream would have landed, for [reason]: whether its stream
-     * surely did not land ([MongoEventLog.GAP_FAILED]) or its write is unknown. A sequence left unfilled again keeps
-     * when it was first left ([Resolution.Fill.since]).
+     * fills it again later, in that collection, where the stream would have landed, for [reason] — unless the block is
+     * [abandon]ed first, in which case a tail seals the whole block. [reason] says whether its stream surely did not
+     * land ([MongoEventLog.GAP_FAILED]) or its write is unknown. A sequence left unfilled again keeps when it was first
+     * left ([Resolution.Fill.since]).
      */
     fun unfilled(partition: Int, sequence: Long, collection: String, reason: String) {
         lanes[partition].unfilled(sequence, Unfilled(collection, reason, TimeSource.Monotonic.markNow()))
@@ -322,11 +324,12 @@ internal class MongoSequencer(
 
         /**
          * Taken under the lane's lock, so no reservation of the lane is in flight: a block of [holder]'s that the lane
-         * does not hold was never known to it. A done block it forgot when a reservation took it out after the
-         * counter was read is sealed in vain: each of its sequences is an entry or a placeholder already, and a read
-         * steps over any placeholder the seal adds inside a closed range. A done block it keeps waits: each sequence it
-         * gave is settled, so one the tail found missing was written after its read. A seal's placeholder another
-         * node's seal left in it is sealed by the tail before it asks ([MongoMissingSequences], #7597).
+         * does not hold was never known to it (a lost reservation reply) or was [abandon]ed to a seal. A done block it
+         * forgot when a reservation took it out after the counter was read is sealed in vain: each of its sequences is
+         * an entry or a placeholder already, and a read steps over any placeholder the seal adds inside a closed range.
+         * A done block it keeps waits: each sequence it gave is settled, so one the tail found missing was written
+         * after its read. A seal's placeholder another node's seal left in it is sealed by the tail before it asks
+         * ([MongoMissingSequences], #7597).
          */
         fun resolve(sequence: Long, holder: OpenBlock): Resolution = lock.withLock {
             val block = block(sequence) ?: return if (finished.any { sequence in it.from..it.to }) {

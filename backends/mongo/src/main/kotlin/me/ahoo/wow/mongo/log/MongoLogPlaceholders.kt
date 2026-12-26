@@ -64,8 +64,8 @@ import kotlin.time.TimeSource
  * also takes the position, so a stream that lands late meets a duplicate key. So a placeholder that does not move is
  * left to the tail, which waits at it, as is any placeholder no other collection takes. An append moves none, its
  * round trips staying as they are: it leaves them to the tail, which moves them once its append's timeout has passed
- * since the refusal. A seal, which must reach every collection its block names, keeps the block listed. Each refusal
- * warns, naming the collection and the grant, and none ends a tail.
+ * since the refusal. A seal (including of an abandoned block) must reach every collection its block names, so a missing
+ * insert grant keeps the block listed until granted. Each refusal warns, naming the collection and grant.
  *
  * **Under `ddl: none`** (#7545, #8067) a placeholder goes only into a collection that exists with its unique keys: an
  * insert would create a missing one with the `_id` index alone. A fill's and a group's go into their stream's
@@ -266,6 +266,8 @@ internal class MongoLogPlaceholders(
     fun close(closing: MongoSequencer.Closing, deadline: AppendDeadline?) {
         val collection = collections.named(closing.collection)
         val what = { "the closing of partition ${closing.partition}, sequences ${closing.from}..${closing.to}" }
+        var abandoned = false
+        val write: (AggregateCollection) -> Boolean = { closeIn(it, closing, deadline) { abandoned = true } }
         collections.insertRefusal(collection.name)?.let { refusal ->
             val warn = { kind: String, consequence: () -> String -> unchecked(collection, refusal, kind, consequence) }
             if (deadline != null) {
@@ -274,27 +276,23 @@ internal class MongoLogPlaceholders(
                         "collection that may take it"
                 }
             }
-            return elsewhere(collection, warn, what, {}) { closeIn(it, closing, deadline) }
+            return elsewhere(collection, warn, what, {}, { abandoned }, write)
         }
         try {
             closeIn(collection, closing, deadline)
         } catch (refusal: MongoException) {
-            // Within an append it is left to the tail, which closes the block again after its grace, elsewhere then.
             if (deadline != null) return later(collection, refusal, "the closing of partition ${closing.partition}")
-            elsewhere(
-                collection,
-                { kind, consequence -> refused(collection, refusal, kind, consequence) },
-                what,
-                {},
-            ) { closeIn(it, closing, deadline) }
+            val warn = { kind: String, consequence: () -> String -> refused(collection, refusal, kind, consequence) }
+            elsewhere(collection, warn, what, {}, { abandoned }, write)
         }
     }
 
-    /** [close] in [collection]: returns whether the closing settled there. A refusal for a grant is thrown. */
+    /** [close] in [collection]: returns whether settled; calls [onAbandoned] when a partial seal hands it over. */
     private fun closeIn(
         collection: AggregateCollection,
         closing: MongoSequencer.Closing,
         deadline: AppendDeadline?,
+        onAbandoned: () -> Unit = {},
     ): Boolean {
         val placeholder = placeholder(closing.partition, closing.from, GAP_CLOSED).append(GAP_TO, closing.to)
         try {
@@ -304,8 +302,10 @@ internal class MongoLogPlaceholders(
             if (!failure.isDuplicateKey()) return false
             val held = heldOf(collection, closing, deadline)
             if (!covers(held, closing)) {
-                // Part of the range is already held by a majority: a seal stopped partway; hand the block over to seal.
-                if (held.isNotEmpty()) sequencer.abandon(closing.partition, closing.from)
+                if (held.isNotEmpty()) {
+                    sequencer.abandon(closing.partition, closing.from)
+                    onAbandoned()
+                }
                 return false
             }
         }
@@ -323,9 +323,7 @@ internal class MongoLogPlaceholders(
      * or not held keeps the block listed, so the tail seals it again (#6745).
      */
     fun seal(partition: Int, block: MongoSequencer.OpenBlock) {
-        if (sealCollections(partition, block)) {
-            sequencer.remove(partition, block)
-        }
+        if (sealCollections(partition, block)) sequencer.remove(partition, block)
     }
 
     /**
@@ -426,11 +424,13 @@ internal class MongoLogPlaceholders(
      * tried (#8077). Warns through [warn] only once a candidate settled [what]; calls [refused] and warns when no
      * candidate settled it, leaving it to the tail.
      */
+    @Suppress("LongParameterList")
     private fun elsewhere(
         collection: AggregateCollection,
         warn: (kind: String, consequence: () -> String) -> Unit,
         what: () -> String,
         refused: () -> Unit,
+        stopped: () -> Boolean = { false },
         write: (AggregateCollection) -> Boolean,
     ) {
         for (other in candidates(collection)) {
@@ -439,6 +439,7 @@ internal class MongoLogPlaceholders(
             } catch (_: MongoException) {
                 continue
             }
+            if (stopped()) return
             if (!settled) continue
             warn(MOVES) { "${what()} is sent to ${other.name} instead, which the tails read as well" }
             return
