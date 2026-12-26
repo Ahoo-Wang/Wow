@@ -354,10 +354,9 @@ class ReadFreshnessSampler(
             if (referenceIndex >= 0) {
                 repeat(referenceIndex) { deque.removeFirst() }
                 val reference = deque.first()
-                val next = deque.getOrNull(1)
-                val gap = (now - reference.at > windowNanos + ttlNanos) ||
-                    (next != null && next.at - reference.at > ttlNanos)
-                return HeadWindow(reference.heads, if (gap) next?.heads else null, hasFullWindow = true)
+                val next = deque[1]
+                val gap = next.at - reference.at > ttlNanos
+                return HeadWindow(reference.heads, next.heads.takeIf { gap }, hasFullWindow = true)
             }
             return HeadWindow(deque.first().heads, proofHeads = null, hasFullWindow = false)
         }

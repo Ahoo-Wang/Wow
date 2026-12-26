@@ -73,10 +73,10 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Covers resilience and standby sampling rules of [ReadFreshnessSampler] (#10343):
- * - Hung blocking store expires via sample TTL while healthy groups keep sampling independently (F4).
+ * - Hung blocking store expires via sample TTL while healthy groups keep sampling independently.
  * - Standby nodes refresh snapshot tables read-only per store, isolate store failures, degrade to UNKNOWN on error,
- *   and hand off cleanly on standby activation (F5, F9, F10).
- * - Sampling outage gaps never answer false CURRENT while checkpoints trail post-gap writes (F7).
+ *   and hand off cleanly on standby activation.
+ * - Sampling outage gaps never answer false CURRENT while checkpoints trail post-gap writes.
  */
 class ReadFreshnessSamplerResilienceTest {
     private val cartType = AggregateType(CONTEXT, "cart")
@@ -103,8 +103,8 @@ class ReadFreshnessSamplerResilienceTest {
         val sampler = ReadFreshnessSampler(
             node,
             extraSubscriptions = { type -> if (type == cartType) listOf(CART_SINK) else listOf(SINK_SUB) },
-            interval = 50.milliseconds,
-            readTimeout = 50.milliseconds,
+            interval = 500.milliseconds,
+            readTimeout = 500.milliseconds,
             nanos = clockNanos::get,
         )
         try {
@@ -118,8 +118,8 @@ class ReadFreshnessSamplerResilienceTest {
             sampler.start()
             enteredBlock.await(5, TimeUnit.SECONDS).assert().isTrue()
 
-            // Advance fake clock past TTL (3 * 50ms + 50ms = 200ms): hung group A expires to UNKNOWN while blocked!
-            clockNanos.addAndGet(250.milliseconds.inWholeNanoseconds)
+            // Advance fake clock past TTL (3 * 500ms + 500ms = 2s): hung group A expires to UNKNOWN while blocked!
+            clockNanos.addAndGet(3.seconds.inWholeNanoseconds)
             sampler.subscription(cartType, CART_SINK).assert().isEqualTo(FreshnessSignal.UNKNOWN)
 
             // Healthy group B continues sampling independently and observes a parked order immediately!
@@ -177,6 +177,7 @@ class ReadFreshnessSamplerResilienceTest {
                 // Activating from standby hands table tracking back to active SnapshotMaintenance.
                 failTableRead.set(false)
                 node.activate(by = "ops")
+                node.standby.assert().isFalse()
                 awaitSignal { !node.snapshotStatus.rebuilding(cartType) }
                 sampler.sample()
                 sampler.snapshots(cartType).assert().isEqualTo(FreshnessSignal.CURRENT)
@@ -261,21 +262,34 @@ class ReadFreshnessSamplerResilienceTest {
             // Must NOT answer CURRENT after a sampling gap while checkpoint < post-gap head!
             sampler.subscription(orderType, SINK_SUB).assert().isEqualTo(FreshnessSignal.UNKNOWN)
 
-            // Checkpoint-only failure still records heads (t=330s) without opening a new head gap.
+            // Checkpoint-only failure still records heads (t=330s with seq3) without opening a new head gap.
+            val seq3 = append(log, orderType, "o-3")
             failCheckpoints.set(true)
             clockNanos.addAndGet(30.seconds.inWholeNanoseconds)
             sampler.sample()
             sampler.subscription(orderType, SINK_SUB).assert().isEqualTo(FreshnessSignal.UNKNOWN)
             failCheckpoints.set(false)
 
-            // At t=360s (60s after the t=300s post-gap sample), sink still at seq1 -> LAGGING (`behind`).
+            // At t=360s (60s after t=300s), sink still at seq1 -> LAGGING (`behind`).
             clockNanos.addAndGet(30.seconds.inWholeNanoseconds)
             sampler.sample()
             sampler.subscription(orderType, SINK_SUB).assert().isEqualTo(FreshnessSignal.LAGGING)
 
-            // Catching up to seq2 immediately restores CURRENT.
+            // Catching up to seq2 restores CURRENT at t=370s (seq3 at t=330s is only 40s old; t=330s was recorded,
+            // so there is no gap between t=300s and t=330s -> CURRENT, not UNKNOWN).
             innerCheckpoints.saveAll(group, listOf(Checkpoint.of(SINK_SUB, seq2.first, seq2.second)))
             clockNanos.addAndGet(10.seconds.inWholeNanoseconds)
+            sampler.sample()
+            sampler.subscription(orderType, SINK_SUB).assert().isEqualTo(FreshnessSignal.CURRENT)
+
+            // At t=395s (65s after t=330s), still at seq2 < seq3 -> LAGGING (proves t=330s head was recorded!).
+            clockNanos.addAndGet(25.seconds.inWholeNanoseconds)
+            sampler.sample()
+            sampler.subscription(orderType, SINK_SUB).assert().isEqualTo(FreshnessSignal.LAGGING)
+
+            // Catching up to seq3 restores CURRENT.
+            innerCheckpoints.saveAll(group, listOf(Checkpoint.of(SINK_SUB, seq3.first, seq3.second)))
+            clockNanos.addAndGet(5.seconds.inWholeNanoseconds)
             sampler.sample()
             sampler.subscription(orderType, SINK_SUB).assert().isEqualTo(FreshnessSignal.CURRENT)
         } finally {

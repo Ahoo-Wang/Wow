@@ -60,11 +60,11 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Covers host freshness edge cases (#10343):
- * - Custom application snapshot [QueryBindings] or [EventQueryBackend] fails closed to `unknown` (F2).
+ * - Custom application snapshot [QueryBindings] or [EventQueryBackend] fails closed to `unknown`.
  * - Dataset freshness merges `scope.access.aggregate` and `scope.accessSources`, and respects sole non-ClickHouse
- *   [RoutingDatasetBindings] providers when `storage.backend` is omitted (F3).
+ *   [RoutingDatasetBindings] providers when `storage.backend` is omitted.
  * - Real lag past the lag window answers `behind` and recovers to `current` over HTTP across snapshots, events sink,
- *   and dataset sink, and a parked snapshot aggregate answers `behind` over HTTP (F6).
+ *   and dataset sink, and a parked snapshot aggregate answers `behind` over HTTP.
  */
 class HostReadFreshnessEdgeCasesTest {
     private val account = AggregateType(BANK, "account")
@@ -162,7 +162,7 @@ class HostReadFreshnessEdgeCasesTest {
             val sampler = host.context.getBean(ReadFreshnessSampler::class.java)
             runBlocking { sampler.sample() }
             // Unwrapped application QueryBindings<QueryDataset> (not RoutingDatasetBindings) must fail closed to
-            // unknown instead of falsely inheriting the ClickHouse sink's caught-up current status (F8).
+            // unknown instead of falsely inheriting the ClickHouse sink's caught-up current status.
             assertDatasetFreshness(host, "custom_app_dataset", "unknown")
         }
     }

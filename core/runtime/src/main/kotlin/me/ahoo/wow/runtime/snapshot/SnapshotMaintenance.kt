@@ -169,7 +169,7 @@ class SnapshotMaintenance(
      * leases (a table read may still record the store's guarded `removed` mark as allowed by SPI).
      */
     internal suspend fun refreshTables(store: String) {
-        val types = stored[store] ?: return
+        val types = stored.getValue(store)
         val rebuilds = storeOf(store).rebuilds
         types.forEach { type ->
             val current = rebuilds.table(type)
