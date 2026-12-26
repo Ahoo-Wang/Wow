@@ -26,7 +26,8 @@ The **control plane of Wow's governed analytics platform**. Instead of maintaini
 | Command | Roles | Effect |
 | --- | --- | --- |
 | `DraftSource`, `ReviseSource`, `ReviewSourceSensitivity` | `editor`, `admin` | Draft analyst tables, declare tenant/owner/space/reference columns, and review column sensitivity (Wow tables may only tighten) |
-| `MarkSourceReviewed`, `ApproveSource`, `ApproveSensitivityChange` | `approver`, `admin` | Approve sources and explicit sensitivity-lowering changes (each requires `If-Match`; `ApproveSensitivityChange` requires non-empty `keys`) |
+| `MarkSourceReviewed` | `approver`, `admin` | Mark an initial source sensitivity review complete (requires `If-Match`) |
+| `ApproveSource`, `ApproveSensitivityChange` | `approver` | Approve analyst sources and explicit sensitivity-lowering changes (each requires `If-Match`; `ApproveSensitivityChange` requires non-empty `keys`) |
 | `DraftDataset`, `ReviseDataset`, `PublishDataset`, `RollbackDataset`, `RetireDataset` | `editor`, `admin` | Author, compile, publish, roll back, or retire dataset versions (views dropped 7 d after retirement) |
 | `ConfigureDatasetDistribution`, `PromoteDatasetChannel` | `editor`, `admin` | Pin published dataset versions to channels and applications |
 | `ApproveDatasetPublication`, `RefuseDatasetPublication` | `approver` | Decide gated publications (each requires `If-Match`; required under `require-publication-approval`, or when computing/filtering/joining sensitive columns or `REFERENCE_ONLY` sources) |
