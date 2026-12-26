@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.cluster
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -26,13 +27,14 @@ import kotlin.time.Duration.Companion.seconds
  * service. A bounded context's own group is `LeaseGroup.of(service, context)`: the nodes of the service share the
  * partitions of the context's log, and command routing and every subscription of the context share their owners.
  *
- * The names a node gives its groups, each within its service: `<context>` for a context's log, `<context>#<store>`
- * for its log in another store, `topic:<topic>` for a topic ([topicGroup]), `topic-partitions:<topic>` for the number
- * of partitions each subscription of the topic has reached ([topicPartitionsGroup]), `intake:<context>` for the
- * checkpoints of the context's command intake ([intakeGroup]), and its maintenance's own, which add `#<what>` to the
- * context's (`#access-walk/<aggregate>`, `#snapshot-rebuild/<store>/<aggregate>`). Its memberships narrower than the
- * service's are named the same way, a member record's membership within the service, not a group
- * ([me.ahoo.wow.spi.subscription.Member.membership]): `<context>#access`, `<context>#snapshot/<aggregate>@<revision>`.
+ * The names a node gives its groups, each within its service: `<context>` for a context's log, whose checkpoints each
+ * of its log groups keeps in its own store, `topic:<topic>` for a topic ([topicGroup]), `topic-partitions:<topic>` for
+ * the number of partitions each subscription of the topic has reached ([topicPartitionsGroup]), `intake:<context>` for
+ * the checkpoints of the context's command intake ([intakeGroup]), and its maintenance's own, which add `#<what>` to
+ * the context's (`#access-walk/<aggregate>`, `#snapshot-rebuild/<store>/<aggregate>`). `<context>#<store>` is only the
+ * name a non-default log group is shown as ([shownLogGroup]), never stored. Its memberships narrower than the service's
+ * are named the same way, a member record's membership within the service, not a group
+ * ([me.ahoo.wow.spi.subscription.Member.membership]): `<context>#model`.
  * A name is compared for equality only, never parsed.
  */
 @InternalWowApi
@@ -54,6 +56,15 @@ internal fun topicPartitionsGroup(service: String, topic: String): LeaseGroup =
  */
 @InternalWowApi
 fun intakeGroup(service: String, context: String): LeaseGroup = LeaseGroup.of(service, "intake:$context")
+
+/**
+ * The name operators see for a [context]'s log group on [store]: the context's own for its [default] one, else
+ * `<context>#<store>`; never stored. Every log group keeps its checkpoints under the context's name alone, in its own
+ * store, so a store renamed over the same database keeps its log group's positions (#11118).
+ */
+@InternalWowApi
+fun shownLogGroup(context: LeaseGroup, store: String, default: Boolean): CheckpointGroup =
+    CheckpointGroup.of(if (default) context else LeaseGroup.of(context.service, "${context.name}#$store"))
 
 /**
  * The tuning of partition ownership and the cluster channel on one node.

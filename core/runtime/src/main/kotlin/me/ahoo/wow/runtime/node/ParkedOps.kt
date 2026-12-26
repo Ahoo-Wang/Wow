@@ -343,7 +343,8 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
     /**
      * Where a node's subscriptions keep their entries: the [ledger] of the subscriptions [ids] lists, by their contexts
      * and names, retried by [options], acted on by [runner] when this node has one, [covers] telling whether a
-     * subscription takes a type.
+     * subscription takes a type. [group] is the one shown to operators ([SubscriptionRuntime.shown]), which tells the
+     * log groups of a context apart.
      */
     internal class Scope(
         val group: CheckpointGroup,
@@ -442,7 +443,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
                         skips.skip(ref, parkingId)
                 }
                 return Scope(
-                    runtime.group,
+                    runtime.shown(),
                     { ids },
                     runtime.ledger,
                     ParkedRetryOptions(spec = ParkedRetrySpec(maxRetries = 0)),
@@ -475,7 +476,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
                         accepted.skip(ref, parkingId)
                 }
                 return Scope(
-                    runtime.group,
+                    runtime.shown(),
                     { ids },
                     runtime.ledger,
                     ParkedRetryOptions(spec = ParkedRetrySpec(maxRetries = 0)),
@@ -533,7 +534,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
             timers: Map<TimerRunner, Pair<SubscriptionRuntime, Int>> = emptyMap(),
         ): ParkedOps {
             val scopes = runtimes.map { Scope.of(it) } +
-                timers.map { (runner, group) -> Scope.of(group.first.group, runner, group.second) }
+                timers.map { (runner, group) -> Scope.of(group.first.shown(), runner, group.second) }
             return ParkedOps { scopes }
         }
 

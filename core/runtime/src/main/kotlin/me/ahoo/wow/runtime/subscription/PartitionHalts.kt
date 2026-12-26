@@ -22,9 +22,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 
-/** How a [SubscriptionRuntime] of [group] stops reading partitions, each drained and its checkpoints saved by [flush]. */
+/** How a [SubscriptionRuntime] stops reading partitions, each drained and its checkpoints saved by [flush]. */
 internal class PartitionHalts(
-    private val group: CheckpointGroup,
+    /** The group its messages name ([SubscriptionRuntime.shown]). */
+    private val shown: () -> CheckpointGroup,
     private val options: SubscriptionOptions,
     private val flush: CheckpointFlush,
 ) {
@@ -93,7 +94,7 @@ internal class PartitionHalts(
     }
 
     private fun unsaved(workers: List<SubscriptionWorker>) = logger.info {
-        "Partition ${workers.first().partition} of group ${group.display} stopped without saving its checkpoints: the " +
+        "Partition ${workers.first().partition} of group ${shown().display} stopped without saving its checkpoints: the " +
             "store recovered from a crash since the partition started. Its next start begins at the stored ones."
     }
 
@@ -104,7 +105,7 @@ internal class PartitionHalts(
         }
         workers.filter { it.running.value > 0 }.forEach {
             logger.warn {
-                "Subscription ${it.subscription.name} of group ${group.display} stopped partition ${it.partition} with " +
+                "Subscription ${it.subscription.name} of group ${shown().display} stopped partition ${it.partition} with " +
                     "${it.running.value} handlings still running after ${options.stopTimeout}: they are abandoned, " +
                     "and the next owner handles their entries again from the checkpoint."
             }

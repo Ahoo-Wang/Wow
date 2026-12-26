@@ -29,9 +29,12 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -311,10 +314,10 @@ class CheckpointPastHeadTest {
     }
 
     @Test
-    fun `refusal exception and error log report the shown checkpoint group`(): Unit = runBlocking {
+    fun `a refusal names the shown group and the stored one, whose rows deleted clear it`(): Unit = runBlocking {
         val log = InMemoryEventLog(partitions = 1)
-        val checkpoints = InMemoryCheckpointStore().also { it.saveAll(GROUP, listOf(Checkpoint.of("sub", 0, 5L))) }
-        val shownGroup = testGroup("shown-group")
+        val checkpoints = DeletableCheckpoints().also { it.saveAll(GROUP, listOf(Checkpoint.of("sub", 0, 5L))) }
+        val shownGroup = testGroup("past-head#archive")
         val runtime = SubscriptionRuntime(
             group = GROUP,
             source = LogSource(log),
@@ -326,14 +329,33 @@ class CheckpointPastHeadTest {
         )
         val logs = LoggedEvents.of<SubscriptionRuntime>()
         try {
-            val failure = assertThrownBy<CheckpointPastHeadException> { runBlocking { runtime.start(setOf(0)) } }
-            failure.hasMessageContaining(shownGroup.display)
-            logs.events.filter { it.level == Level.ERROR }.single().formattedMessage.assert()
-                .contains(shownGroup.display)
-                .doesNotContain(GROUP.display)
+            val failure = assertThrows<CheckpointPastHeadException> { runtime.start(setOf(0)) }
+            failure.group.assert().isEqualTo(shownGroup)
+            failure.stored.assert().isEqualTo(GROUP)
+            // The views know the group as the shown one; an operator deletes the rows by the stored one (#11118).
+            val named = "Subscription group ${shownGroup.display} (stored as ${GROUP.display}) has checkpoints past the log"
+            failure.message.assert().contains(named)
+            logs.events.single { it.level == Level.ERROR }.formattedMessage.assert().contains(named)
+
+            checkpoints.delete(shownGroup).assert().isFalse()
+            checkpoints.delete(failure.stored).assert().isTrue()
+            runtime.start(setOf(0))
+            runtime.partitions.assert().containsExactly(0)
         } finally {
             logs.close()
+            runtime.stop()
         }
+    }
+
+    @Test
+    fun `a refusal of a group stored as it is shown names it once`(): Unit = runBlocking {
+        val checkpoints = InMemoryCheckpointStore().also { it.saveAll(GROUP, listOf(Checkpoint.of("sub", 0, 5L))) }
+        val subscriptions = listOf(Subscription("sub", SubscriptionFilter("shop")) {})
+        val runtime = logRuntime(InMemoryEventLog(partitions = 1), checkpoints, subscriptions)
+
+        assertThrows<CheckpointPastHeadException> { runtime.start(setOf(0)) }.message.assert()
+            .contains("Subscription group ${GROUP.display} has checkpoints past the log")
+            .doesNotContain("stored as")
     }
 
     @Test
@@ -379,6 +401,33 @@ class CheckpointPastHeadTest {
         checkpoints: CheckpointStore,
         subscriptions: List<Subscription>,
     ): SubscriptionRuntime = SubscriptionRuntime(GROUP, log, checkpoints, ledger, subscriptions, testOptions())
+
+    /** Checkpoints whose rows of one stored group an operator can delete, as `DELETE ... WHERE lease_group =` does. */
+    private class DeletableCheckpoints : CheckpointStore {
+        private val kept = ConcurrentHashMap<CheckpointGroup, InMemoryCheckpointStore>()
+
+        /** Whether there were rows of [group] to delete. */
+        fun delete(group: CheckpointGroup): Boolean = kept.remove(group) != null
+
+        private fun of(group: CheckpointGroup): CheckpointStore = kept[group] ?: InMemoryCheckpointStore()
+
+        override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? =
+            of(group).loadCheckpoint(group, subscription, partition)
+
+        override suspend fun list(group: CheckpointGroup): List<Checkpoint> = of(group).list(group)
+
+        override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> =
+            kept.filterKeys { it.group == group }.map { (key, store) -> key.incarnation to store.list(key) }.toMap()
+
+        override suspend fun services(group: String): Set<String> =
+            kept.keys.filter { it.group.name == group }.mapTo(HashSet()) { it.group.service }
+
+        override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) =
+            kept.computeIfAbsent(group) { InMemoryCheckpointStore() }.saveAll(group, checkpoints)
+
+        override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> =
+            kept.computeIfAbsent(group) { InMemoryCheckpointStore() }.begin(group, checkpoints)
+    }
 
     private class HeadCountingLog(private val delegate: EventLog) : EventLog by delegate {
         val headCalls = AtomicInteger()

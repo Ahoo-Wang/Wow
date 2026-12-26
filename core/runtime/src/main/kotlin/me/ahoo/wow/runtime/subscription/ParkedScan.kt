@@ -24,7 +24,8 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
  * behind its worker is replayed.
  */
 internal class ParkedScan(
-    private val group: CheckpointGroup,
+    /** The group its messages name ([SubscriptionRuntime.shown]). */
+    private val shown: () -> CheckpointGroup,
     private val source: EntrySource,
     private val retries: ParkedRetries,
     private val formerMembers: FormerMemberEntries,
@@ -54,7 +55,7 @@ internal class ParkedScan(
             throw cancelled
         } catch (failure: Exception) {
             logger.warn(failure) {
-                "Failed to scan the parked entries of group ${group.display}; retrying on the next scan."
+                "Failed to scan the parked entries of group ${shown().display}; retrying on the next scan."
             }
         }
     }

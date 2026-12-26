@@ -82,7 +82,7 @@ description: Wow 服务必须备份什么、改为重建什么，以及怎样恢
 恢复步骤（请先确保**服务全部节点已停止**）：
 
 1. **优先做一致性恢复：** 从同一份一致的数据库备份同时恢复日志与检查点，然后从第 3 步起按[恢复数据库](#restore-a-database)执行。
-2. **若没有配套检查点备份：** 先导出备份现有检查点，再**仅删除**错误日志列出的那些检查点，切勿多删（[操作步骤与生效验证](./kafka#move-or-drop-a-checkpoint-by-hand)）。受影响订阅随后在该分区按新订阅规则起步：投影从头回填，本服务日志的 Saga 与 Reactor 从末尾继续（恢复后的历史已处理过）。若删除了错误中列出的 `wow.transport-sink.<aggregate>` 检查点，发布者会从该分区开头重新发布（重建后的主题上，下游 `JOIN` Saga 与 Reactor 会处理每一条重新发布的记录）；若不希望重放历史，在启动恢复后的服务节点前，为其配置 `wow.subscriptions.[<context>.wow.transport-sink.<aggregate>].start: end`，让已删除的检查点从恢复后的日志头部起步（恢复后日志中尚未发布过的提交将被跳过；检查点保存后移除该配置）。下述语句中的 `<group>` 取错误日志里的分组名并去掉开头的 `<service>/`：
+2. **若没有配套检查点备份：** 先导出备份现有检查点，再**仅删除**错误日志列出的那些检查点，切勿多删（[操作步骤与生效验证](./kafka#move-or-drop-a-checkpoint-by-hand)）。受影响订阅随后在该分区按新订阅规则起步：投影从头回填，本服务日志的 Saga 与 Reactor 从末尾继续（恢复后的历史已处理过）。若删除了错误中列出的 `wow.transport-sink.<aggregate>` 检查点，发布者会从该分区开头重新发布（重建后的主题上，下游 `JOIN` Saga 与 Reactor 会处理每一条重新发布的记录）；若不希望重放历史，在启动恢复后的服务节点前，为其配置 `wow.subscriptions.[<context>.wow.transport-sink.<aggregate>].start: end`，让已删除的检查点从恢复后的日志头部起步（恢复后日志中尚未发布过的提交将被跳过；检查点保存后移除该配置）。下述语句中的 `<group>` 取错误日志里存储所用的分组名，即 `stored as` 之后的那个，没有这一段就取分组名本身，并去掉开头的 `<service>/`；语句要在存放该日志组的存储上执行（错误日志里的 `<context>#<store>` 写明了是哪个存储，只有 `<context>` 则是默认存储）：
    - **PostgreSQL：** `DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group = '<group>' AND incarnation = '' AND subscription = '<subscription>' AND partition = <partition>`。
    - **MongoDB：** `db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: "<group>", incarnation: "", subscription: "<subscription>", partition: <partition> })`。
 

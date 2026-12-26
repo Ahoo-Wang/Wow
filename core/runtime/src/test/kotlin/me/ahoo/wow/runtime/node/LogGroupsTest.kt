@@ -49,15 +49,20 @@ import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.reservation.confirmedBy
 import me.ahoo.wow.runtime.reservation.row
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
+import me.ahoo.wow.runtime.subscription.OrphanCheckpoints
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.timer.TimerOptions
+import me.ahoo.wow.runtime.wait.AcceptedCommands
+import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -291,6 +296,51 @@ class LogGroupsTest {
     }
 
     @Test
+    fun `parked entries and orphan checkpoints are told apart by the groups operators see`(): Unit = runBlocking {
+        // Both groups keep their checkpoints under the context's name (#11118): in the default group's store one orphan
+        // checkpoint and one entry under each name, in the invoices' store another checkpoint and two of each.
+        val stored = CheckpointGroup.of(LeaseGroup.of(SERVICE, CONTEXT))
+        val shown = CheckpointGroup.of(LeaseGroup.of(SERVICE, "$CONTEXT#$INVOICE_STORE"))
+        suspend fun leave(store: MemoryStore, type: AggregateType, orphan: Checkpoint, parked: Int) {
+            store.checkpoints.saveAll(stored, listOf(orphan))
+            for (name in listOf(OLD, TimerOptions.PARKED_SUBSCRIPTION, AcceptedCommands.SUBSCRIPTION)) {
+                repeat(parked) {
+                    val ref = type.ref(TENANT, "left-$it")
+                    val partition = Partitioner.partitionOf(ref, PARTITIONS)
+                    ParkedAggregates(store.ledger)
+                        .park(ParkedAggregate.of(SubscriptionId(CONTEXT, name), ref, partition, 1, "left", 0))
+                }
+            }
+        }
+        val oldOrders = Checkpoint.of(OLD, 0, 5)
+        val oldInvoices = Checkpoint.of(OLD, 1, 7)
+        leave(stores.default, ORDER, oldOrders, parked = 1)
+        leave(stores.invoices, INVOICE, oldInvoices, parked = 2)
+        val node = node("node-1").also { it.start() }
+
+        // As the node lists them, and as a host does that runs the runtimes and the timers without one.
+        val groups = node.context(CONTEXT).logGroups
+        val hosted = ParkedOps.of(
+            groups.map { it.subscriptions },
+            groups.associate { it.timers!!.runner to (it.subscriptions to it.log.partitions) },
+        )
+        for (ops in listOf(node.parked, hosted)) {
+            for (name in listOf(PROJECTOR, TimerOptions.PARKED_SUBSCRIPTION)) {
+                ops.groupedSubscriptions.filter { it.name == name }.map { it.group }.assert()
+                    .containsExactly(stored, shown)
+            }
+            ops.count(ParkedSubscription(stored, TimerOptions.PARKED_SUBSCRIPTION), 10).assert().isEqualTo(1)
+            ops.count(ParkedSubscription(shown, TimerOptions.PARKED_SUBSCRIPTION), 10).assert().isEqualTo(2)
+        }
+        node.parked.count(ParkedSubscription(stored, AcceptedCommands.SUBSCRIPTION), 10).assert().isEqualTo(1)
+        node.parked.count(ParkedSubscription(shown, AcceptedCommands.SUBSCRIPTION), 10).assert().isEqualTo(2)
+        node.subscriptionsView(NodeSampler(node).sample(), maxParked = 10).orphans.assert().containsExactly(
+            OrphanCheckpoints(stored, OLD, listOf(oldOrders), 1),
+            OrphanCheckpoints(shown, OLD, listOf(oldInvoices), 2),
+        )
+    }
+
+    @Test
     fun `a group that holds a type of no model of its context is refused`() {
         val wrong = object : BackendFactory {
             override fun backends(context: String): ContextBackends = stores.backends(context).let {
@@ -305,7 +355,8 @@ class LogGroupsTest {
     fun `the context's backends refuse groups that do not add up`() {
         val base = stores.backends(CONTEXT)
         val group = base.groups.single()
-        assertThrows<IllegalArgumentException> { base.copyWith(groups = listOf(group, group.copyWith(store = "c"))) }
+        val sameTypes = group.copyWith(store = "c", checkpoints = InMemoryCheckpointStore())
+        assertThrows<IllegalArgumentException> { base.copyWith(groups = listOf(group, sameTypes)) }
         val onDefaultStore = group.copyWith(store = DEFAULT_STORE)
         assertThrows<IllegalArgumentException> { base.copyWith(groups = listOf(onDefaultStore)) }
         val otherPartitions = group.copyWith(log = InMemoryEventLog(2))
@@ -378,6 +429,9 @@ class LogGroupsTest {
         const val INVOICE_STORE = "invoices-store"
         const val PROJECTOR = "Projector.onEvent"
         val PROJECTOR_ID = SubscriptionId(CONTEXT, PROJECTOR)
+
+        /** A subscription the context no longer has. */
+        const val OLD = "Old.onEvent"
         const val POISON = "poison"
         const val DUE = "due"
         const val NUMBERS = "number"

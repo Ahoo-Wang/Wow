@@ -123,13 +123,15 @@ class MixedStoresTest {
                     "wow_checkpoint",
                     Filters.and(
                         Filters.eq("service", "bank-service"),
-                        Filters.eq("lease_group", "treasury#mongo"),
+                        // Stored under the context alone in the group's own store (#11118); `#mongo` is shown only.
+                        Filters.eq("lease_group", "treasury"),
                         Filters.eq("incarnation", ""),
                         Filters.eq("subscription", LEDGERBOOK),
                         Filters.gt("position", 0L),
                     ),
                 ) > 0
         }
+        mongoCount("wow_checkpoint", Filters.eq("lease_group", "treasury#mongo")).assert().isZero()
     }
 
     @Test

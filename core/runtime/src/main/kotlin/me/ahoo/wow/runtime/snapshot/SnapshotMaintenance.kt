@@ -143,7 +143,7 @@ class SnapshotMaintenance(
 
     /** The heads the last round read, with that round; null when it read none. */
     @Volatile
-    private var previousHeads: Pair<Long, Map<Pair<LeaseGroup, Int>, Long>>? = null
+    private var previousHeads: Pair<Long, Map<Pair<LogProgress, Int>, Long>>? = null
 
     @Volatile
     private var loop: Job? = null
@@ -459,10 +459,11 @@ class SnapshotMaintenance(
         return filled
     }
 
-    private suspend fun heads(): Map<Pair<LeaseGroup, Int>, Long> = buildMap {
+    /** The heads of each log group's partitions, by its [LogProgress]: the groups share one [LogProgress.group]. */
+    private suspend fun heads(): Map<Pair<LogProgress, Int>, Long> = buildMap {
         progress.forEach { group ->
             group.log.heads((0 until group.log.partitions).toList()).forEach { (partition, head) ->
-                head?.let { put(group.group to partition, it) }
+                head?.let { put(group to partition, it) }
             }
         }
     }

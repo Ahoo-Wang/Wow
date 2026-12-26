@@ -34,6 +34,7 @@ import me.ahoo.wow.runtime.cluster.ForwardEndpoint
 import me.ahoo.wow.runtime.cluster.PartitionOwnership
 import me.ahoo.wow.runtime.cluster.ServiceMembership
 import me.ahoo.wow.runtime.cluster.TopicRouter
+import me.ahoo.wow.runtime.cluster.shownLogGroup
 import me.ahoo.wow.runtime.command.IntakeIncarnation
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.SkipLedger
@@ -213,7 +214,8 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         val builtIns = snapshots.map { it.subscription } + stamping.subscription +
             listOfNotNull(maintenance?.rebuildSubscription, keys?.subscription)
         val logGroups = groups.mapIndexed { index, part ->
-            logGroupOf(context, progress[index].group, part, builtIns, timersOf(context, part, firing))
+            val shown = shownLogGroup(group, part.store, default = index == 0)
+            logGroupOf(context, group, shown, part, builtIns, timersOf(context, part, firing))
         }
         val intake = intakeOf(context, group, backends)
         val partitionJobs = jobsOf(context, models, backends.log.partitions, jobs)
@@ -346,13 +348,14 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
     }
 
     /**
-     * A log group [part] of [context] on this node: the runtime of its subscriptions in [group], the [builtIns] and
-     * its [timers]' `timers` subscription among them, over its log, checkpoints and ledger, which also hold the
-     * cut-over of a migrated context's imported history ([ImportCutover]).
+     * A log group [part] of [context] on this node, [shown] to operators under a name of its own: the runtime of its
+     * subscriptions in [group], the [builtIns] and its [timers]' `timers` subscription among them, over its log,
+     * checkpoints and ledger, which also hold the cut-over of a migrated context's imported history ([ImportCutover]).
      */
     private fun logGroupOf(
         context: String,
         group: LeaseGroup,
+        shown: CheckpointGroup,
         part: GroupParts,
         builtIns: List<Subscription>,
         timers: ContextTimers?,
@@ -374,6 +377,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             startSearches = wiring.startSearches,
             fatals = fatals,
             covering = part.covering,
+            shown = shown,
         )
         return LogGroupNode(part.store, part.types, part.log, runtime, timers)
     }
@@ -429,18 +433,11 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
     )
 
     /**
-     * Where the subscriptions of each of [groups] keep their checkpoints, each in a lease group of [group]'s service:
-     * the default one in [group] itself, as before log groups, each other one in `<context>#<store>`.
+     * Where the subscriptions of each of [groups] keep their checkpoints: under the context's [group] alone, each in its
+     * own store. A store's name, and which one is the default, are configuration, so neither is in the key (#11118).
      */
     private fun progressOf(group: LeaseGroup, groups: List<GroupParts>): List<LogProgress> =
-        groups.mapIndexed { index, part ->
-            LogProgress(
-                if (index == 0) group else LeaseGroup.of(group.service, "${group.name}#${part.store}"),
-                part.log,
-                part.checkpoints,
-                part.ledger,
-            )
-        }
+        groups.map { LogProgress(group, it.log, it.checkpoints, it.ledger) }
 
     /** The kernel of a context over its [log], with its state cache, snapshot and reservation stores and [refreshes]. */
     private fun kernelOf(

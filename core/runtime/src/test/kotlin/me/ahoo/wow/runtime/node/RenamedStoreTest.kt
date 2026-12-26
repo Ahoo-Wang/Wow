@@ -71,12 +71,36 @@ class RenamedStoreTest {
 
     /** The orders on the default store, named [default]; the invoices on a store of their own, named [invoice]. */
     private fun placed(default: String = ORDERS_STORE, invoice: String = INVOICES_STORE) = BackendFactory {
-        backendsOf(orders, default, LogGroupBackends(invoice, setOf(INVOICE), invoices.log, invoices.checkpoints, invoices.ledger, invoices.timers, invoices.reservations))
+        backendsOf(
+            orders,
+            default,
+            LogGroupBackends(
+                invoice,
+                setOf(INVOICE),
+                invoices.log,
+                invoices.checkpoints,
+                invoices.ledger,
+                invoices.timers,
+                invoices.reservations
+            )
+        )
     }
 
     /** The default store swapped: the invoices' store is the default one now, the orders on a store of their own. */
     private fun swapped() = BackendFactory {
-        backendsOf(invoices, INVOICES_STORE, LogGroupBackends(ORDERS_STORE, setOf(ORDER), orders.log, orders.checkpoints, orders.ledger, orders.timers, orders.reservations))
+        backendsOf(
+            invoices,
+            INVOICES_STORE,
+            LogGroupBackends(
+                ORDERS_STORE,
+                setOf(ORDER),
+                orders.log,
+                orders.checkpoints,
+                orders.ledger,
+                orders.timers,
+                orders.reservations
+            )
+        )
     }
 
     private fun backendsOf(default: MemoryStore, store: String, group: LogGroupBackends) = ContextBackends(
@@ -202,6 +226,9 @@ class RenamedStoreTest {
             )
             val node = node("node-1", placed())
             assertThrows<IllegalStateException> { node.start() }.message.assert().contains(ANOTHER_SERVICE)
+                // The group as the views show it, and the one its rows are kept under.
+                .contains("$SERVICE/$CONTEXT#$INVOICES_STORE (stored as $SERVICE/$CONTEXT)")
+                .contains("those of group $CONTEXT under another service's name")
         }
 
     private companion object {

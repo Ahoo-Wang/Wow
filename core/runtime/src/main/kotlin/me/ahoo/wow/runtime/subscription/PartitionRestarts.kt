@@ -25,7 +25,7 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import java.util.TreeSet
 
 /**
- * Starts the partitions of a [SubscriptionRuntime] of [group] again, each from its stored checkpoints, once the store
+ * Starts the partitions of a [SubscriptionRuntime] again, each from its stored checkpoints, once the store
  * refused to save past them ([CheckpointFlush]): the crash-life they started under ended, and with it perhaps snapshots
  * their watermarks are past. Read again from the stored checkpoints, those are written again, with no command and no
  * restart of the node (#10968).
@@ -39,7 +39,8 @@ import java.util.TreeSet
  * off [Running.restarting], asked under [lifecycle] before a start opens anything.
  */
 internal class PartitionRestarts(
-    private val group: CheckpointGroup,
+    /** The group its messages name ([SubscriptionRuntime.shown]). */
+    private val shown: () -> CheckpointGroup,
     private val options: SubscriptionOptions,
     private val lifecycle: Mutex,
     private val halts: PartitionHalts,
@@ -67,7 +68,7 @@ internal class PartitionRestarts(
     }
 
     private fun tell(partitions: List<Int>) = logger.warn {
-        "The store recovered from a crash since partitions $partitions of group ${group.display} started: snapshots " +
+        "The store recovered from a crash since partitions $partitions of group ${shown().display} started: snapshots " +
             "written since may be lost. Their checkpoints past the stored ones are not saved, and the partitions start " +
             "again from those."
     }
@@ -86,7 +87,7 @@ internal class PartitionRestarts(
     private suspend fun startAgain(part: PartitionRun, failures: ReadFailures) {
         val partition = part.partition
         val job = currentCoroutineContext().job
-        val action = { "start partition $partition of group ${group.display} again from its stored checkpoints" }
+        val action = { "start partition $partition of group ${shown().display} again from its stored checkpoints" }
         retryForever(options.readRetry, action, failures::failed) {
             start(partition, part.reads) { it.restarting[partition]?.job === job }
         }
@@ -100,7 +101,7 @@ internal class PartitionRestarts(
             throw cancelled
         } catch (failure: Exception) {
             logger.warn(failure) {
-                "Failed to save the checkpoints of partition ${halting.part.partition} of group ${group.display} as it " +
+                "Failed to save the checkpoints of partition ${halting.part.partition} of group ${shown().display} as it " +
                     "stopped to start again: it starts from the stored ones."
             }
         }

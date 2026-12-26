@@ -309,13 +309,10 @@ internal class HostSinkCheckpoints(
         }
         val logGroup = contextBackends.groups.firstOrNull { type in it.types }
         val checkpoints = logGroup?.checkpoints ?: contextBackends.checkpoints
-        val leaseGroup = if (logGroup == null) {
-            LeaseGroup.of(service, type.context)
-        } else {
-            LeaseGroup.of(service, "${type.context}#${logGroup.store}")
-        }
+        // Each log group keeps its checkpoints under the context's name, in its own store (#11118).
+        val group = CheckpointGroup.of(LeaseGroup.of(service, type.context))
         val subscription = "$processor.${type.name}"
-        return checkpoints.list(CheckpointGroup.of(leaseGroup), subscription).any { it.position > 0L }
+        return checkpoints.list(group, subscription).any { it.position > 0L }
     }
 
     override fun processorOf(type: AggregateType, sinkType: String): String? =

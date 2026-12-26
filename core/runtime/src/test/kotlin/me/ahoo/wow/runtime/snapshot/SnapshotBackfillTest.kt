@@ -31,9 +31,11 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.runtime.subscription.Appender
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -77,7 +79,11 @@ class SnapshotBackfillTest {
     private val primary = SnapshotTargets.single(memory).subscriptionOf(SnapshotTargets.DEFAULT_STORE)
     private val backfill = "$primary#counter"
 
-    private fun maintenance(node: String, store: SnapshotStore = memory) = SnapshotMaintenance(
+    private fun maintenance(
+        node: String,
+        store: SnapshotStore = memory,
+        progress: List<LogProgress> = listOf(LogProgress(GROUP, log, checkpoints, ledger)),
+    ) = SnapshotMaintenance(
         CONTEXT,
         GROUP,
         node,
@@ -87,7 +93,7 @@ class SnapshotBackfillTest {
         codec,
         log,
         leases,
-        listOf(LogProgress(GROUP, log, checkpoints, ledger)),
+        progress,
         SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
     )
 
@@ -178,6 +184,74 @@ class SnapshotBackfillTest {
             memory.table(type)!!.backfilled.assert().isFalse()
             checkpoints.saveAll(CheckpointGroup.of(GROUP), listOf(Checkpoint.of(backfill, 1, head(1))))
             first.maintain()
+            memory.table(type)!!.backfilled.assert().isTrue()
+        }
+
+    /** Another log group of the context: the same checkpoint group, in a log and a checkpoint store of its own. */
+    private fun anotherGroup() =
+        LogProgress(GROUP, InMemoryEventLog(PARTITIONS), InMemoryCheckpointStore(), InMemoryFailureLedger())
+
+    /** The backfill's checkpoint in [group], in every partition at the head [reached] has there. */
+    private suspend fun backfilledTo(group: LogProgress, reached: EventLog) = (0 until PARTITIONS).forEach {
+        val at = checkNotNull(reached.head(it))
+        group.checkpoints.saveAll(group.checkpointGroup, listOf(Checkpoint.of(backfill, it, at)))
+    }
+
+    @Test
+    fun `a backfill over two log groups marks the table only once each group reached the heads of its own log`(): Unit =
+        runBlocking {
+            // Both keep their checkpoints under the context's name, each in its own store (#11118).
+            val long = LogProgress(GROUP, log, checkpoints, ledger)
+            val short = anotherGroup()
+            val appender = Appender(short.log)
+            var id = 0
+            while ((0 until PARTITIONS).any { short.log.head(it) == null }) {
+                appender.append("b-${id++}", type)
+            }
+            while ((0 until PARTITIONS).any { (log.head(it) ?: 0L) <= checkNotNull(short.log.head(it)) }) {
+                commit("a-${id++}")
+            }
+            checkpointed(primary) { runBlocking { head(it) } }
+            val node = maintenance("node-1", progress = listOf(long, short))
+            node.prepare().map { it.name }.assert().containsExactly(backfill)
+            // The first run records the heads of both logs.
+            node.maintain()
+
+            // Each at the short log's heads: the long one's has entries left to read.
+            backfilledTo(long, short.log)
+            backfilledTo(short, short.log)
+            node.maintain()
+            memory.table(type)!!.backfilled.assert().isFalse()
+
+            backfilledTo(long, long.log)
+            node.maintain()
+            memory.table(type)!!.backfilled.assert().isTrue()
+        }
+
+    @Test
+    fun `a log group with fewer entries is held to its own log's heads, never to the other group's`(): Unit =
+        runBlocking {
+            val long = LogProgress(GROUP, log, checkpoints, ledger)
+            val short = anotherGroup()
+            Appender(short.log).append("b-0", type)
+            var id = 0
+            while ((0 until PARTITIONS).any { (log.head(it) ?: 0L) <= 1L }) {
+                commit("a-${id++}")
+            }
+            checkpointed(primary) { runBlocking { head(it) } }
+            val node = maintenance("node-1", progress = listOf(short, long))
+            node.prepare().map { it.name }.assert().containsExactly(backfill)
+            node.maintain()
+
+            // The long log's group is done; the short one's has not read its only entry.
+            backfilledTo(long, long.log)
+            node.maintain()
+            memory.table(type)!!.backfilled.assert().isFalse()
+
+            // Its own head is what it is held to, never the long log's, which it cannot reach.
+            val partition = (0 until PARTITIONS).single { short.log.head(it) != null }
+            short.checkpoints.saveAll(short.checkpointGroup, listOf(Checkpoint.of(backfill, partition, 1L)))
+            node.maintain()
             memory.table(type)!!.backfilled.assert().isTrue()
         }
 

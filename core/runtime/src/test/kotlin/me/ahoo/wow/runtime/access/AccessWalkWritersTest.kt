@@ -705,12 +705,12 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
 
         val docCheckpoints = InMemoryCheckpointStore()
         val memoCheckpoints = InMemoryCheckpointStore()
-        val memoGroup = LeaseGroup.of("service", "office#memo")
         val atHead = Checkpoint.of(AccessStamping.NAME, 0, checkNotNull(memoLog.head(0)))
-        memoCheckpoints.saveAll(CheckpointGroup.of(memoGroup), listOf(atHead))
+        memoCheckpoints.saveAll(CheckpointGroup.of(OFFICE), listOf(atHead))
+        // Two log groups of one context: one checkpoint group, each in its own store (#11118).
         val progressByType = mapOf(
             type to LogProgress(OFFICE, docLog, docCheckpoints, InMemoryFailureLedger()),
-            memoModel.type to LogProgress(memoGroup, memoLog, memoCheckpoints, InMemoryFailureLedger()),
+            memoModel.type to LogProgress(OFFICE, memoLog, memoCheckpoints, InMemoryFailureLedger()),
         )
         val logs = mapOf(type to docLog, memoModel.type to memoLog)
         val walking = AccessWalking(
