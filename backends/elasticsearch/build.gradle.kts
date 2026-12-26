@@ -22,6 +22,10 @@ tasks.named<Test>("integrationTest") {
     val gaE2e = rootProject.file(".github/ga-e2e/backends/elasticsearch.yaml")
     inputs.file(gaE2e).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("gaE2eYaml")
     systemProperty("wow-test.elasticsearch.ga-e2e-yaml", gaE2e.absolutePath)
+    // ElasticsearchFrozenSamplesTest reads gradle.properties to distinguish pre-releases from released minors (#10425).
+    inputs.file(rootProject.file("gradle.properties"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("projectVersion")
 }
 
 // SkillEvalDescriptorsTest holds the descriptors in the view and query Skills' evaluation prompts to the query routes'
