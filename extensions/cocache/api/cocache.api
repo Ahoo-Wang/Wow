@@ -20,7 +20,6 @@ public final class me/ahoo/wow/cocache/StateViewCaches {
 
 public final class me/ahoo/wow/cocache/StateViewCaches$Companion {
 	public final fun nameOf (Lme/ahoo/wow/api/aggregate/AggregateType;)Ljava/lang/String;
-	public final fun specOf (Ljava/lang/Class;Lkotlin/jvm/functions/Function0;)Lme/ahoo/cocache/core/VersionedCacheSpec;
 	public final fun typeOf (Ljava/lang/Class;)Lme/ahoo/wow/api/aggregate/AggregateType;
 }
 

@@ -34,8 +34,9 @@ import me.ahoo.wow.api.schedule.Misfire
  *   Like an `@OnRejected` handler, it reads receipts ([isReceiptHandler]), not state events. A handler of both
  *   receipts, annotated both, has both set.
  * - [start] is where a new subscription starts in the log: what `@OnEvent(start)` declares,
- *   else [SubscriptionStart.defaultFor] its kind and source; the host may configure another. Null on an `@OnRejected`
- *   or `@OnCommitted` handler, which reads no log.
+ *   else the default for its kind and source (`BEGINNING` for a projection, `END` for a reactor or saga on its own
+ *   context's log, `JOIN` for a reactor or saga on another context's stream); the host may configure another. Null on
+ *   an `@OnRejected` or `@OnCommitted` handler, which reads no log.
  * - [schedules] names the commands a saga's handler may schedule, as its `@Sends(schedules)` declares; null when it
  *   declares none, and always for a projection or a reactor.
  * - [retry] is the handler's own in-process retry budget, as its `@Retry` and its processor's declare it:
@@ -173,21 +174,6 @@ enum class SubscriptionStart {
      * context's stream starts so.
      */
     JOIN,
-    ;
-
-    companion object {
-        /**
-         * Where a handler of [kind] starts when it declares nothing: a projection from the [BEGINNING]; a reactor or a
-         * saga from the [END] of its own context's log, and where its service [JOIN]s another context's stream when it
-         * reads one ([peer]).
-         */
-        @InternalWowApi
-        fun defaultFor(kind: SubscriptionKind, peer: Boolean = false): SubscriptionStart = when {
-            kind == SubscriptionKind.PROJECTION -> BEGINNING
-            peer -> JOIN
-            else -> END
-        }
-    }
 }
 
 /**

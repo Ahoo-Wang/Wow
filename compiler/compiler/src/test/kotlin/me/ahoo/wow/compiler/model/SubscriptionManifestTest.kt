@@ -335,12 +335,6 @@ class SubscriptionManifestTest {
                 "Totals.onOrder" to SubscriptionStart.BEGINNING,
             ),
         )
-        // A start left to the handler's kind and source is the Manifest's own default, by the same rule.
-        val declared = setOf("Recent.onOrder", "Replaying.onOrder", "Replaying.onStock")
-        fragment(compilation).contexts.single().subscriptions.filter { it.name !in declared }.forEach {
-            val peer = it.source.context.let { context -> context != null && context != "shop" }
-            it.start.assert().describedAs(it.name).isEqualTo(SubscriptionStart.defaultFor(it.kind, peer))
-        }
         val processors = provider(compilation, result).processors(Dependencies.NONE).associateBy { it.name }
         processors.mapValues { it.value.startIn("shop") }.assert().isEqualTo(
             mapOf(
