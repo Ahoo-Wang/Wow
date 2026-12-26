@@ -17,8 +17,10 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.elasticsearch.query.RewriteMeta
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -27,6 +29,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
 import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.querySchema
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -43,16 +46,24 @@ internal object ElasticsearchFrozenSamplesFixture {
     const val CONTEXT = "shop"
     const val AGGREGATE = "order"
     const val REMOVED_AGGREGATE = "legacy"
+
+    /** Aggregate name exceeding Elasticsearch's 63-char index limit to exercise [ElasticsearchNames.limited] hashing. */
+    const val LONG_NAME_AGGREGATE = "extremely_long_aggregate_name_for_hash_cutting_sample"
     const val FIXED_TIME = 1_760_950_800_000L
     const val INDICES_FILE = "indices.json"
     const val DOCUMENTS_FILE = "documents.json"
     const val BIG_LONG = 9_007_199_254_740_993L
+    const val HIGH_PRECISION_DECIMAL = "12345678901234567.123456789"
+    const val REWRITE_CLAIM = "frozen-claim-10-0-0"
 
     val ORDER_TYPE = AggregateType(CONTEXT, AGGREGATE)
     val REMOVED_TYPE = AggregateType(CONTEXT, REMOVED_AGGREGATE)
+    val LONG_NAME_TYPE = AggregateType(CONTEXT, LONG_NAME_AGGREGATE)
     val ORDER_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-1")
     val DELETED_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-2")
     val MINIMAL_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-min")
+    val EMPTY_TAGS_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-empty-tags")
+    val LONG_NAME_REF: AggregateRef = LONG_NAME_TYPE.ref("t1", "ln-1")
 
     /** Long tenant + id exceeding 512 UTF-8 bytes to exercise bounded Elasticsearch document `_id` hashing. */
     val LONG_REF: AggregateRef = ORDER_TYPE.ref("t".repeat(64), "id-" + "a".repeat(480))
@@ -91,13 +102,27 @@ internal object ElasticsearchFrozenSamplesFixture {
                 "type" to "object",
                 "properties" to mapOf(
                     "item" to mapOf("type" to "string"),
+                    "summary" to mapOf("type" to "string", "x-wow-text" to emptyMap<String, Any>()),
+                    "day" to mapOf("type" to "string", "format" to "date"),
                     "amount" to mapOf("type" to "number"),
+                    "labels" to mapOf("type" to "object", "additionalProperties" to mapOf("type" to "string")),
+                    "lines" to mapOf(
+                        "type" to "array",
+                        "items" to mapOf(
+                            "type" to "object",
+                            "properties" to mapOf(
+                                "sku" to mapOf("type" to "string"),
+                                "qty" to mapOf("type" to "integer", "format" to "int32"),
+                            ),
+                        ),
+                    ),
                 ),
             ),
             "shop.Paid" to mapOf(
                 "type" to "object",
                 "properties" to mapOf(
                     "amount" to mapOf("type" to "number"),
+                    "preciseAmount" to mapOf("type" to "number"),
                     "note" to mapOf("type" to "string"),
                 ),
             ),
@@ -120,13 +145,34 @@ internal object ElasticsearchFrozenSamplesFixture {
         field("access.vip") { types(QueryValueType.BOOLEAN) }
         field("access.nullableAttr") { types(QueryValueType.STRING) }
         field("state.item") { types(QueryValueType.STRING) }
+        field("state.description") {
+            types(QueryValueType.STRING)
+            text()
+        }
+        field("state.day") {
+            types(QueryValueType.STRING)
+            semantic(Temporal.Date)
+        }
         field("state.total") { types(QueryValueType.DECIMAL) }
         field("state.paid") { types(QueryValueType.DECIMAL) }
+        field("state.preciseAmount") { types(QueryValueType.DECIMAL) }
         field("state.note") { types(QueryValueType.STRING) }
+        field("state.labels") { values { types(QueryValueType.STRING) } }
+        field("state.lines") {
+            items {
+                kind(QueryValueKind.OBJECT)
+                property("sku") { types(QueryValueType.STRING) }
+                property("qty") { types(QueryValueType.INTEGER) }
+            }
+        }
         field("state.bigNumber") { types(QueryValueType.INTEGER) }
         field("state.flag") { types(QueryValueType.BOOLEAN) }
         field("state.nothing") { types(QueryValueType.STRING) }
         field("state.items") { items { types(QueryValueType.STRING) } }
+    }
+
+    val LONG_NAME_SCHEMA_DECLARATION: QuerySchemaDeclaration = querySchema {
+        field("state.item") { types(QueryValueType.STRING) }
     }
 
     data class ExpectedElasticsearchSample(
@@ -134,16 +180,22 @@ internal object ElasticsearchFrozenSamplesFixture {
         val activeSnapshot: SnapshotRecord,
         val deletedSnapshot: SnapshotRecord,
         val minimalSnapshot: SnapshotRecord,
+        val emptyTagsSnapshot: SnapshotRecord,
         val longIdSnapshot: SnapshotRecord,
+        val longNameSnapshot: SnapshotRecord,
         val snapshotTable: SnapshotTable,
         val removedSnapshotTable: SnapshotTable,
+        val longNameSnapshotTable: SnapshotTable,
+        val expectedRewriteMeta: RewriteMeta,
         val orderEventStreams: List<StateEventRecord>,
+        val emptyTagsEventStream: StateEventRecord,
         val minimalEventStream: StateEventRecord,
         val longIdEventStream: StateEventRecord,
         val expectedActiveSnapshotQuery: String,
         val expectedMinimalSnapshotQuery: String,
         val expectedOrderEventsQuery: List<String>,
         val expectedMinimalEventQuery: String,
+        val expectedLongIdEventQuery: String,
     )
 
     /**
@@ -160,23 +212,35 @@ internal object ElasticsearchFrozenSamplesFixture {
         activeSnapshot = activeSnapshotLiteral(),
         deletedSnapshot = deletedSnapshotLiteral(),
         minimalSnapshot = minimalSnapshotLiteral(),
+        emptyTagsSnapshot = emptyTagsSnapshotLiteral(),
         longIdSnapshot = longIdSnapshotLiteral(),
+        longNameSnapshot = longNameSnapshotLiteral(),
         snapshotTable = snapshotTableLiteral(),
         removedSnapshotTable = removedSnapshotTableLiteral(),
+        longNameSnapshotTable = longNameSnapshotTableLiteral(),
+        expectedRewriteMeta = RewriteMeta(
+            fields = listOf("state.item"),
+            covers = listOf("state.item"),
+            claim = REWRITE_CLAIM,
+        ),
         orderEventStreams = listOf(eventStreamV1Literal(), eventStreamV2Literal()),
+        emptyTagsEventStream = emptyTagsEventStreamLiteral(),
         minimalEventStream = minimalEventStreamLiteral(),
         longIdEventStream = longIdEventStreamLiteral(),
         expectedActiveSnapshotQuery = EXPECTED_ACTIVE_SNAPSHOT_QUERY_10_0_0,
         expectedMinimalSnapshotQuery = EXPECTED_MINIMAL_SNAPSHOT_QUERY_10_0_0,
         expectedOrderEventsQuery = listOf(EXPECTED_ORDER_EVENT_1_QUERY_10_0_0, EXPECTED_ORDER_EVENT_2_QUERY_10_0_0),
         expectedMinimalEventQuery = EXPECTED_MINIMAL_EVENT_QUERY_10_0_0,
+        expectedLongIdEventQuery = EXPECTED_LONG_ID_EVENT_QUERY_10_0_0,
     )
 
     private fun activeSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
         ref = ORDER_REF,
         version = 2,
         schemaFingerprint = "fp-order-v1",
-        state = """{"item":"Widget","total":19.50,"paid":19.50,"note":"card"}""",
+        state = """{"item":"Widget","description":"Express widget parcel","day":"2025-10-20",""" +
+            """"total":19.50,"paid":19.50,"preciseAmount":$HIGH_PRECISION_DECIMAL,"note":"card",""" +
+            """"labels":{"tier":"gold"},"lines":[{"sku":"SKU-1","qty":2}]}""",
         scope = OWNER_SCOPE,
         access = linkedMapOf(
             "region" to "eu",
@@ -194,6 +258,7 @@ internal object ElasticsearchFrozenSamplesFixture {
         epoch = 3,
         schedules = linkedMapOf(
             "remind" to ScheduleRule.Cron.of("0 0 9 * * *", "UTC", Misfire.CATCH_UP),
+            "daily" to ScheduleRule.Cron.of("0 30 8 * * *", "UTC", Misfire.COALESCE),
             "expire" to ScheduleRule.After.of(60_000L),
             "at-check" to ScheduleRule.At.of(FIXED_TIME + 90_000L),
         ),
@@ -233,6 +298,23 @@ internal object ElasticsearchFrozenSamplesFixture {
         schedules = emptyMap(),
     )
 
+    private fun emptyTagsSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
+        ref = EMPTY_TAGS_REF,
+        version = 1,
+        schemaFingerprint = "fp-order-v1",
+        state = """{"item":"Untagged","total":10.00,"paid":10.00,"note":"empty-tags"}""",
+        scope = OWNER_SCOPE,
+        access = linkedMapOf("region" to "ap", "tags" to emptyList<String>()),
+        firstEventTime = FIXED_TIME + 3_500L,
+        lastEventTime = FIXED_TIME + 3_500L,
+        operator = FIRST_OPERATOR,
+        firstOperator = FIRST_OPERATOR,
+        deleted = false,
+        stateRevision = 2,
+        epoch = 3,
+        schedules = emptyMap(),
+    )
+
     private fun longIdSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
         ref = LONG_REF,
         version = 1,
@@ -247,6 +329,23 @@ internal object ElasticsearchFrozenSamplesFixture {
         deleted = false,
         stateRevision = 2,
         epoch = 3,
+        schedules = emptyMap(),
+    )
+
+    private fun longNameSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
+        ref = LONG_NAME_REF,
+        version = 1,
+        schemaFingerprint = "fp-long-v1",
+        state = """{"item":"HashedName"}""",
+        scope = OWNER_SCOPE,
+        access = emptyMap(),
+        firstEventTime = FIXED_TIME + 4_500L,
+        lastEventTime = FIXED_TIME + 4_500L,
+        operator = FIRST_OPERATOR,
+        firstOperator = FIRST_OPERATOR,
+        deleted = false,
+        stateRevision = 1,
+        epoch = 1,
         schedules = emptyMap(),
     )
 
@@ -274,6 +373,18 @@ internal object ElasticsearchFrozenSamplesFixture {
         marks = 0L,
     )
 
+    private fun longNameSnapshotTableLiteral(): SnapshotTable = SnapshotTable.of(
+        revision = 1,
+        accessSchema = "v1-long",
+        epoch = 1,
+        rebuilding = false,
+        backfilled = true,
+        fill = SnapshotFill.SUBSCRIPTION,
+        removed = false,
+        generation = 1,
+        marks = 0L,
+    )
+
     private fun eventStreamV1Literal(): StateEventRecord = StateEventRecord.of(
         ref = ORDER_REF,
         version = 1,
@@ -282,7 +393,12 @@ internal object ElasticsearchFrozenSamplesFixture {
         commandType = "$CONTEXT.$AGGREGATE.Place",
         commitTime = FIXED_TIME,
         events = listOf(
-            StateEventPayload.ofText("shop.order.Placed", 1, """{"item":"Widget","amount":19.50}"""),
+            StateEventPayload.ofText(
+                "shop.order.Placed",
+                1,
+                """{"item":"Widget","summary":"Express widget parcel","day":"2025-10-20","amount":19.50,""" +
+                    """"labels":{"tier":"gold"},"lines":[{"sku":"SKU-1","qty":2}]}""",
+            ),
         ),
         scope = OWNER_SCOPE,
         operator = FIRST_OPERATOR,
@@ -306,7 +422,11 @@ internal object ElasticsearchFrozenSamplesFixture {
         commandType = "$CONTEXT.$AGGREGATE.Pay",
         commitTime = FIXED_TIME + 1_000L,
         events = listOf(
-            StateEventPayload.ofText("shop.order.Paid", 1, """{"amount":19.50,"note":"card"}"""),
+            StateEventPayload.ofText(
+                "shop.order.Paid",
+                1,
+                """{"amount":19.50,"preciseAmount":$HIGH_PRECISION_DECIMAL,"note":"card"}""",
+            ),
             StateEventPayload.ofText(
                 "wow.schedule.ScheduleSet",
                 1,
@@ -327,6 +447,28 @@ internal object ElasticsearchFrozenSamplesFixture {
             "nullableAttr" to null,
         ),
         accessVersion = 2,
+        accessEpoch = 1,
+    )
+
+    private fun emptyTagsEventStreamLiteral(): StateEventRecord = StateEventRecord.of(
+        ref = EMPTY_TAGS_REF,
+        version = 1,
+        commandId = "cmd-empty-1",
+        requestId = "req-empty-1",
+        commandType = "$CONTEXT.$AGGREGATE.Place",
+        commitTime = FIXED_TIME + 3_500L,
+        events = listOf(
+            StateEventPayload.ofText("shop.order.Placed", 1, """{"item":"Untagged","amount":10.00}"""),
+        ),
+        scope = OWNER_SCOPE,
+        operator = FIRST_OPERATOR,
+        access = linkedMapOf(
+            "owner" to "u-owner",
+            "space" to "sp-1",
+            "region" to "ap",
+            "tags" to emptyList<String>(),
+        ),
+        accessVersion = 1,
         accessEpoch = 1,
     )
 
@@ -384,10 +526,21 @@ private const val EXPECTED_ACTIVE_SNAPSHOT_QUERY_10_0_0 = """
       "firstOperator": {"id": "u-first", "tenantId": "t1", "actedElsewhere": false},
       "schedules": {
         "remind": {"type": "cron", "expression": "0 0 9 * * *", "timeZone": "UTC", "misfire": "catch-up"},
+        "daily": {"type": "cron", "expression": "0 30 8 * * *", "timeZone": "UTC", "misfire": "coalesce"},
         "expire": {"type": "after", "millis": 60000},
         "at-check": {"type": "at", "epochMillis": 1760950890000}
       },
-      "state": {"item": "Widget", "total": 19.50, "paid": 19.50, "note": "card"}
+      "state": {
+        "item": "Widget",
+        "description": "Express widget parcel",
+        "day": "2025-10-20",
+        "total": 19.50,
+        "paid": 19.50,
+        "preciseAmount": 12345678901234567.123456789,
+        "note": "card",
+        "labels": {"tier": "gold"},
+        "lines": [{"sku": "SKU-1", "qty": 2}]
+      }
     }
 """
 
@@ -430,7 +583,20 @@ private const val EXPECTED_ORDER_EVENT_1_QUERY_10_0_0 = """
         "nullableAttr": null
       },
       "operator": {"id": "u-first", "tenantId": "t1", "actedElsewhere": false},
-      "events": [{"name": "shop.order.Placed", "revision": 1, "body": {"item": "Widget", "amount": 19.50}}]
+      "events": [
+        {
+          "name": "shop.order.Placed",
+          "revision": 1,
+          "body": {
+            "item": "Widget",
+            "summary": "Express widget parcel",
+            "day": "2025-10-20",
+            "amount": 19.50,
+            "labels": {"tier": "gold"},
+            "lines": [{"sku": "SKU-1", "qty": 2}]
+          }
+        }
+      ]
     }
 """
 
@@ -456,7 +622,11 @@ private const val EXPECTED_ORDER_EVENT_2_QUERY_10_0_0 = """
       },
       "operator": {"id": "u-op", "tenantId": "t1", "actedElsewhere": true},
       "events": [
-        {"name": "shop.order.Paid", "revision": 1, "body": {"amount": 19.50, "note": "card"}},
+        {
+          "name": "shop.order.Paid",
+          "revision": 1,
+          "body": {"amount": 19.50, "preciseAmount": 12345678901234567.123456789, "note": "card"}
+        },
         {
           "name": "wow.schedule.ScheduleSet",
           "revision": 1,
@@ -492,5 +662,22 @@ private const val EXPECTED_MINIMAL_EVENT_QUERY_10_0_0 = """
           "body": {"bigNumber": 9007199254740993, "flag": true, "nothing": null, "items": ["a", "b"]}
         }
       ]
+    }
+"""
+
+private val EXPECTED_LONG_ID_EVENT_QUERY_10_0_0 = """
+    {
+      "tenantId": "${"t".repeat(64)}",
+      "aggregateId": "id-${"a".repeat(480)}",
+      "version": 1,
+      "commandId": "cmd-long-1",
+      "requestId": "req-long-1",
+      "commandType": "shop.order.Place",
+      "commitTime": 1760950804000,
+      "ownerId": "u-owner",
+      "spaceId": "sp-1",
+      "access": {"owner": "u-owner", "space": "sp-1", "region": "us"},
+      "operator": {"id": "u-first", "tenantId": "t1", "actedElsewhere": false},
+      "events": [{"name": "shop.order.Placed", "revision": 1, "body": {"item": "Bounded", "amount": 5.00}}]
     }
 """

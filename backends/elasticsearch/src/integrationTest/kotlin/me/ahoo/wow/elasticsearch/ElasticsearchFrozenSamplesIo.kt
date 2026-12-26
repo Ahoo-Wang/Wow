@@ -14,6 +14,7 @@
 package me.ahoo.wow.elasticsearch
 
 import co.elastic.clients.transport.rest5_client.low_level.Request
+import co.elastic.clients.transport.rest5_client.low_level.ResponseException
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client
 import me.ahoo.wow.spi.json.WowJson
 import org.apache.hc.core5.http.ContentType
@@ -44,16 +45,38 @@ internal object ElasticsearchFrozenSamplesIo {
     private val PAYLOAD_SUBTREES = setOf("state", "access", "events", "schedules")
     private const val MAX_DOCS = 100
     private const val PREFIX_SUFFIX_LENGTH = 10
+    private const val HTTP_NOT_FOUND = 404
 
     suspend fun <T> withIsolatedPrefix(label: String, block: suspend (String) -> T): T {
         val prefix = "${label}_${UUID.randomUUID().toString().replace("-", "").take(PREFIX_SUFFIX_LENGTH)}"
         return try {
             block(prefix)
         } finally {
-            runCatching {
-                ElasticsearchFixture.restClient.performRequest(Request("DELETE", "/${prefix}_*"))
+            deleteConcreteIndices(ElasticsearchFixture.restClient, prefix)
+        }
+    }
+
+    /** Lists concrete indices under [prefix] and deletes each by exact name (safe with destructive_requires_name). */
+    private fun deleteConcreteIndices(restClient: Rest5Client, prefix: String) {
+        val indices = try {
+            restClient.json("GET", "/${prefix}_*")
+        } catch (failure: ResponseException) {
+            if (failure.response.statusCode == HTTP_NOT_FOUND) return
+            throw failure
+        }
+        indices.properties().map { it.key }.sorted().forEach { concrete ->
+            try {
+                restClient.performRequest(Request("DELETE", "/$concrete"))
+            } catch (failure: ResponseException) {
+                if (failure.response.statusCode != HTTP_NOT_FOUND) throw failure
             }
         }
+    }
+
+    fun getDocumentWithVersion(restClient: Rest5Client, index: String, id: String): Pair<Long, JsonNode> {
+        val doc = restClient.json("GET", "/$index/_doc/$id?realtime=true")
+        check(doc.path("found").asBoolean()) { "Expected document $id in $index" }
+        return doc.path("_version").asLong() to doc.path("_source")
     }
 
     fun dumpIndices(restClient: Rest5Client, prefix: String): ObjectNode {

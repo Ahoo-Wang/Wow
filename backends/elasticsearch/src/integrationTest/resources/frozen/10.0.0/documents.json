@@ -32,7 +32,16 @@
           "revision" : 1,
           "body" : {
             "item" : "Widget",
-            "amount" : 19.50
+            "summary" : "Express widget parcel",
+            "day" : "2025-10-20",
+            "amount" : 19.50,
+            "labels" : {
+              "tier" : "gold"
+            },
+            "lines" : [ {
+              "sku" : "SKU-1",
+              "qty" : 2
+            } ]
           }
         } ],
         "operator" : {
@@ -78,6 +87,7 @@
           "revision" : 1,
           "body" : {
             "amount" : 19.50,
+            "preciseAmount" : 12345678901234567.123456789,
             "note" : "card"
           }
         }, {
@@ -113,6 +123,47 @@
         "space_id" : "sp-1",
         "tenant_id" : "t1",
         "version" : 2
+      }
+    }, {
+      "_id" : "2:t1:ord-empty-tags@1",
+      "_source" : {
+        "access" : {
+          "owner" : "u-owner",
+          "space" : "sp-1",
+          "region" : "ap",
+          "tags" : [ ]
+        },
+        "access_as_of_epoch" : 1,
+        "access_null" : [ ],
+        "access_present" : {
+          "owner" : true,
+          "region" : true,
+          "space" : true,
+          "tags" : true
+        },
+        "access_version" : 1,
+        "aggregate_id" : "ord-empty-tags",
+        "command_id" : "cmd-empty-1",
+        "command_type" : "shop.order.Place",
+        "commit_time" : 1760950803500,
+        "events" : [ {
+          "name" : "shop.order.Placed",
+          "revision" : 1,
+          "body" : {
+            "item" : "Untagged",
+            "amount" : 10.00
+          }
+        } ],
+        "operator" : {
+          "acted_elsewhere" : false,
+          "id" : "u-first",
+          "tenant_id" : "t1"
+        },
+        "owner_id" : "u-owner",
+        "request_id" : "req-empty-1",
+        "space_id" : "sp-1",
+        "tenant_id" : "t1",
+        "version" : 1
       }
     }, {
       "_id" : "2:t1:ord-min@1",
@@ -178,6 +229,39 @@
         "version" : 1
       }
     } ],
+    "wow_snapshot__shop__extremely_long_aggregate_name_for_1e90431a--1" : [ {
+      "_id" : "2:t1:ln-1",
+      "_source" : {
+        "access" : { },
+        "access_null" : [ ],
+        "access_present" : { },
+        "aggregate_id" : "ln-1",
+        "claim_epoch" : 1,
+        "deleted" : false,
+        "first_event_time" : 1760950804500,
+        "first_operator" : {
+          "acted_elsewhere" : false,
+          "id" : "u-first",
+          "tenant_id" : "t1"
+        },
+        "last_event_time" : 1760950804500,
+        "operator" : {
+          "acted_elsewhere" : false,
+          "id" : "u-first",
+          "tenant_id" : "t1"
+        },
+        "owner_id" : "u-owner",
+        "schedules" : [ ],
+        "schema_fingerprint" : "fp-long-v1",
+        "space_id" : "sp-1",
+        "state" : {
+          "item" : "HashedName"
+        },
+        "state_revision" : 1,
+        "tenant_id" : "t1",
+        "version" : 1
+      }
+    } ],
     "wow_snapshot__shop__order--1" : [ {
       "_id" : "2:t1:ord-1",
       "_source" : {
@@ -220,6 +304,14 @@
             "misfire" : "catch-up"
           }
         }, {
+          "key" : "daily",
+          "rule" : {
+            "type" : "cron",
+            "expression" : "0 30 8 * * *",
+            "timeZone" : "UTC",
+            "misfire" : "coalesce"
+          }
+        }, {
           "key" : "expire",
           "rule" : {
             "type" : "after",
@@ -237,9 +329,19 @@
         "stale_version" : 2,
         "state" : {
           "item" : "Widget",
+          "description" : "Express widget parcel",
+          "day" : "2025-10-20",
           "total" : 19.50,
           "paid" : 19.50,
-          "note" : "card"
+          "preciseAmount" : 12345678901234567.123456789,
+          "note" : "card",
+          "labels" : {
+            "tier" : "gold"
+          },
+          "lines" : [ {
+            "sku" : "SKU-1",
+            "qty" : 2
+          } ]
         },
         "state_revision" : 2,
         "tenant_id" : "t1",
@@ -267,6 +369,47 @@
           "total" : 0.00,
           "paid" : 0.00,
           "note" : ""
+        },
+        "state_revision" : 2,
+        "tenant_id" : "t1",
+        "version" : 1
+      }
+    }, {
+      "_id" : "2:t1:ord-empty-tags",
+      "_source" : {
+        "access" : {
+          "region" : "ap",
+          "tags" : [ ]
+        },
+        "access_null" : [ ],
+        "access_present" : {
+          "region" : true,
+          "tags" : true
+        },
+        "aggregate_id" : "ord-empty-tags",
+        "claim_epoch" : 3,
+        "deleted" : false,
+        "first_event_time" : 1760950803500,
+        "first_operator" : {
+          "acted_elsewhere" : false,
+          "id" : "u-first",
+          "tenant_id" : "t1"
+        },
+        "last_event_time" : 1760950803500,
+        "operator" : {
+          "acted_elsewhere" : false,
+          "id" : "u-first",
+          "tenant_id" : "t1"
+        },
+        "owner_id" : "u-owner",
+        "schedules" : [ ],
+        "schema_fingerprint" : "fp-order-v1",
+        "space_id" : "sp-1",
+        "state" : {
+          "item" : "Untagged",
+          "total" : 10.00,
+          "paid" : 10.00,
+          "note" : "empty-tags"
         },
         "state_revision" : 2,
         "tenant_id" : "t1",
@@ -340,6 +483,19 @@
       }
     } ],
     "wow_snapshot_table--1" : [ {
+      "_id" : "wow_snapshot__shop__extremely_long_aggregate_name_for_1e90431a",
+      "_source" : {
+        "access_schema" : "v1-long",
+        "backfilled" : true,
+        "epoch" : 1,
+        "fill" : "subscription",
+        "generation" : 1,
+        "marks" : 0,
+        "rebuilding" : false,
+        "removed" : false,
+        "revision" : 1
+      }
+    }, {
       "_id" : "wow_snapshot__shop__legacy",
       "_source" : {
         "access_schema" : "v1-schema",
