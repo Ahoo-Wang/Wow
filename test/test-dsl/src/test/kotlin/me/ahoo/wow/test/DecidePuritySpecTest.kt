@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test
 class DecidePuritySpecTest {
     data class Fund(val amount: Int)
     data class Spend(val amount: Int)
+    class Inspect
     data class Funded(val amount: Int)
     data class Spent(val amount: Int)
 
@@ -103,6 +104,39 @@ class DecidePuritySpecTest {
             aggregateSpec(sneaky) { whenCommand(Fund(3)) { expectEvents(Funded(3)) } }
         }.exceptionOrNull()
         generateSequence(failure) { it.cause }.mapNotNull { it.message }.joinToString(" | ")
+            .assert().contains("changed the state")
+    }
+
+    @Test
+    fun `an after hook that changes the state should fail the spec`() {
+        val withMutatingAfter = aggregate<Wallet>("bank", "wallet") {
+            initial { Wallet(it.id) }
+            decide<Fund>(Creation.REQUIRED) { _, body -> Decision.events(Funded(body.amount)) }
+            decide<Spend> { _, body -> Decision.events(Spent(body.amount)) }
+            decide<Inspect> { _, _ -> Decision.NoOp }
+            after { state, _ ->
+                // The defect under test: an after hook changes the state directly instead of emitting an event.
+                state.balance += 1
+                emptyList()
+            }
+            evolve<Funded> { balance += it.amount }
+            evolve<Spent> { balance -= it.amount }
+        }
+        val onCreation = runCatching {
+            aggregateSpec(withMutatingAfter) { whenCommand(Fund(3)) { expectEvents(Funded(3)) } }
+        }.exceptionOrNull()
+        onCreation.assert().isNotNull()
+        generateSequence(onCreation) { it.cause }.mapNotNull { it.message }.joinToString(" | ")
+            .assert().contains("changed the state")
+
+        val onUnchanged = runCatching {
+            aggregateSpec(withMutatingAfter) {
+                given(Funded(10))
+                whenCommand(Inspect()) { expectUnchanged() }
+            }
+        }.exceptionOrNull()
+        onUnchanged.assert().isNotNull()
+        generateSequence(onUnchanged) { it.cause }.mapNotNull { it.message }.joinToString(" | ")
             .assert().contains("changed the state")
     }
 }

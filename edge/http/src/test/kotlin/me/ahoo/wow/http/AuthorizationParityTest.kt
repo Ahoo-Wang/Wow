@@ -14,16 +14,33 @@
 package me.ahoo.wow.http
 
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.route.RouteCall
+import me.ahoo.wow.api.schedule.JobScope
+import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.http.ops.OpsPaths
+import me.ahoo.wow.http.ops.QueryIndexDrop
+import me.ahoo.wow.http.ops.QueryIndexDrops
 import me.ahoo.wow.http.ops.parkedRoutes
+import me.ahoo.wow.http.ops.queryIndexRoutes
+import me.ahoo.wow.http.ops.scheduleOpsRoutes
+import me.ahoo.wow.http.ops.subscriptionRoutes
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.http.route.ServiceRoutes
+import me.ahoo.wow.kernel.ProcessorBinding
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.kernel.memory.InMemoryTimerStore
 import me.ahoo.wow.kernel.route.RouteRequest
 import me.ahoo.wow.kernel.route.ServiceRouteHandler
+import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.RouteManifest
@@ -36,11 +53,26 @@ import me.ahoo.wow.query.read.InProcessQueryApi
 import me.ahoo.wow.query.read.ReadModels
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
+import me.ahoo.wow.runtime.binding.SubscriptionBindings
+import me.ahoo.wow.runtime.cluster.ClusterChannel
+import me.ahoo.wow.runtime.node.BackendFactory
+import me.ahoo.wow.runtime.node.ContextBackends
+import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ParkedOps
+import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.snapshot.SnapshotTargets
+import me.ahoo.wow.runtime.subscription.Subscription
+import me.ahoo.wow.runtime.subscription.SubscriptionFilter
+import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.auth.Authorization
+import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.WebTestClient
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Command, read, service-route, and parked-ops authorizers share one [Authorization] type and one denial-code rule
@@ -157,5 +189,179 @@ class AuthorizationParityTest {
             expectedStatus = 409,
             expectedTitle = "The cart has no item.",
         )
+    }
+
+    @Test
+    @Suppress("LongMethod") // Pins all six custom and operator route authorization call sites (#10383).
+    fun `an authorizer that throws allows nothing on custom and operator routes`() {
+        val manifest = manifest()
+        val routeAuthCalls = AtomicInteger()
+        val cmdAuthCalls = AtomicInteger()
+        val throwingRouteAuthorizer = ServiceRouteAuthorizer { _, _ ->
+            routeAuthCalls.incrementAndGet()
+            error("route authorizer failed")
+        }
+        val throwingCommandAuthorizer = CommandAuthorizer.operational { _, _ ->
+            cmdAuthCalls.incrementAndGet()
+            error("command authorizer failed")
+        }
+
+        val summaryCalled = AtomicBoolean(false)
+        val dropsCalled = AtomicBoolean(false)
+        val jobCalled = AtomicBoolean(false)
+
+        // 1. ServiceRoutes (custom route).
+        val serviceNodeHttp = HttpNode(
+            manifest = manifest,
+            serviceRoutes = ServiceRoutes(
+                handlers = listOf(
+                    object : ServiceRouteHandler {
+                        override val context: String = CONTEXT
+                        override val name: String = "summary"
+                        override suspend fun handle(call: RouteCall, request: RouteRequest): Any {
+                            summaryCalled.set(true)
+                            return mapOf("ok" to true)
+                        }
+                    },
+                    queryHandler,
+                ),
+                authorizers = listOf(throwingRouteAuthorizer),
+            ),
+        )
+        val serviceAnswer = serviceNodeHttp.get("/$CONTEXT/summary")
+        serviceAnswer.status.assert().isEqualTo(500)
+        summaryCalled.get().assert().isFalse()
+        routeAuthCalls.get().assert().isEqualTo(1)
+
+        // 2 & 3. ParkedRoutes (list -> readable, retry -> authorize).
+        val ledger = InMemoryFailureLedger()
+        val subscriptionId = SubscriptionId(CONTEXT, "sub")
+        runBlocking {
+            ledger.replace(
+                null,
+                ParkedAggregate.of(subscriptionId, AggregateType(CONTEXT, "cart").ref(TENANT, "c-1"), 0, 1, "boom", 1L),
+            )
+        }
+        val parkedRuntime = SubscriptionRuntime(
+            testGroup("group"),
+            InMemoryEventLog(partitions = 2),
+            InMemoryCheckpointStore(),
+            ledger,
+            listOf(Subscription("sub", SubscriptionFilter(CONTEXT)) { error("unused") }),
+        )
+        val parkedClient = WebTestClient.bindToRouterFunction(
+            parkedRoutes(
+                ParkedOps.of(listOf(parkedRuntime)),
+                manifest,
+                throwingCommandAuthorizer,
+                headerCallers,
+            ) { _, _ -> null },
+        ).build()
+
+        val parkedList = parkedClient.post().uri("${OpsPaths.PARKED}/${OpsPaths.LIST}")
+            .header("X-User", OPERATOR)
+            .header("X-Admin", "true")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("{}")
+            .answer()
+        parkedList.status.assert().isEqualTo(500)
+        parkedList.body?.toString().orEmpty().assert().doesNotContain("c-1")
+        cmdAuthCalls.get().assert().isEqualTo(1)
+
+        val parkedRetry = parkedClient.post().uri("${OpsPaths.PARKED}/${OpsPaths.RETRY}")
+            .header("X-User", OPERATOR)
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(
+                """{"subscription":"$CONTEXT.sub","context":"$CONTEXT","aggregate":"cart","tenantId":"$TENANT","id":"c-1"}""",
+            )
+            .answer()
+        parkedRetry.status.assert().isEqualTo(500)
+        cmdAuthCalls.get().assert().isEqualTo(2)
+
+        // 4, 5 & 6. SubscriptionRoutes, QueryIndexRoutes, ScheduleOpsRoutes.
+        val opsNode = ServiceNode(
+            "shop-service",
+            "node-1",
+            "node-1.internal:9090",
+            listOf(cartModel),
+            manifest,
+            BackendFactory {
+                ContextBackends(
+                    log = InMemoryEventLog(partitions = 2),
+                    checkpoints = InMemoryCheckpointStore(),
+                    leases = InMemoryLeaseStore(),
+                    ledger = InMemoryFailureLedger(),
+                    snapshots = SnapshotTargets.single(InMemorySnapshotStore()),
+                    timers = InMemoryTimerStore(),
+                )
+            },
+            ClusterChannel { _, _ -> error("A single node forwards nothing.") },
+            subscriptions = SubscriptionBindings(
+                mapOf(
+                    CONTEXT to listOf(
+                        ProcessorBinding.schedule(
+                            "Sweeper",
+                            "sweep",
+                            ScheduleJob("sweep", ScheduleRule.Cron("0 0 6 1 1 *"), JobScope.SYSTEM),
+                        ) { _, _ ->
+                            jobCalled.set(true)
+                            emptyList()
+                        },
+                    ),
+                ),
+            ),
+        )
+        val opsClient = WebTestClient.bindToRouterFunction(
+            subscriptionRoutes(NodeSampler(opsNode), manifest, throwingRouteAuthorizer, headerCallers)
+                .and(
+                    queryIndexRoutes(
+                        QueryIndexDrops {
+                            dropsCalled.set(true)
+                            QueryIndexDrop.Dropped(emptyList())
+                        },
+                        manifest,
+                        throwingCommandAuthorizer,
+                        headerCallers,
+                    ),
+                )
+                .and(scheduleOpsRoutes(opsNode.schedules, manifest, throwingCommandAuthorizer, headerCallers)),
+        ).build()
+
+        val subscriptions = opsClient.get().uri(OpsPaths.SUBSCRIPTIONS)
+            .header("X-User", OPERATOR)
+            .header("X-Admin", "true")
+            .answer()
+        subscriptions.status.assert().isEqualTo(500)
+        subscriptions.body?.toString().orEmpty().assert().doesNotContain("subscriptions")
+        routeAuthCalls.get().assert().isEqualTo(2)
+
+        val dropIndexes = opsClient.post().uri("${OpsPaths.QUERY_INDEXES}/${OpsPaths.DROP_UNPLANNED}")
+            .header("X-User", OPERATOR)
+            .header("X-Admin", "true")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"aggregate":"$CONTEXT.cart"}""")
+            .answer()
+        dropIndexes.status.assert().isEqualTo(500)
+        dropsCalled.get().assert().isFalse()
+        cmdAuthCalls.get().assert().isEqualTo(3)
+
+        val runJob = opsClient.post().uri("${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}")
+            .header("X-User", OPERATOR)
+            .header("X-Admin", "true")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"context":"$CONTEXT","job":"sweep"}""")
+            .answer()
+        runJob.status.assert().isEqualTo(500)
+        jobCalled.get().assert().isFalse()
+        cmdAuthCalls.get().assert().isEqualTo(4)
+
+        val fireTimer = opsClient.post().uri("${OpsPaths.SCHEDULES}/${OpsPaths.FIRE_TIMER}")
+            .header("X-User", OPERATOR)
+            .header("X-Admin", "true")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"context":"$CONTEXT","aggregate":"cart","id":"c-1","key":"remind"}""")
+            .answer()
+        fireTimer.status.assert().isEqualTo(500)
+        cmdAuthCalls.get().assert().isEqualTo(5)
     }
 }

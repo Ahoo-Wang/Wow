@@ -13,18 +13,31 @@
 
 package me.ahoo.wow.migrate
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 class EventStreamExporterTest {
     private val order = NineXAggregate("example-service", "order")
@@ -333,5 +346,57 @@ class EventStreamExporterTest {
     fun `the options should be checked`() {
         assertThrows<IllegalArgumentException> { ExportOptions(pageSize = 0) }
         assertThrows<IllegalArgumentException> { ExportOptions(concurrency = 0) }
+    }
+
+    @Test
+    fun `an export over a tail that waits at a missing entry never reports itself done`(): Unit = runBlocking {
+        writtenByV10()
+        val scan = exporter().scan(NineXExample.CONTEXT)
+        val (holePartition, head) = scan.heads.entries.first { it.value >= 2L }
+        var reachedHole = CompletableDeferred<Unit>()
+        val holed = object : EventLog by log {
+            override fun tail(partition: Int, after: Long?): Flow<LogEntry> {
+                if (partition != holePartition) return log.tail(partition, after)
+                return flow {
+                    log.tail(partition, after).collect { entry ->
+                        if (entry.position.sequence < head) {
+                            emit(entry)
+                        } else {
+                            reachedHole.complete(Unit)
+                            awaitCancellation()
+                        }
+                    }
+                }
+            }
+        }
+
+        val exporting = async {
+            EventStreamExporter(
+                NineXExample.plan,
+                { holed },
+                target,
+                checkpoints,
+                ExportOptions(pageSize = 2),
+                { 1_000L },
+                { reports += it },
+            ).export(scan)
+        }
+        withTimeout(10.seconds) { reachedHole.await() }
+        withTimeoutOrNull(300.milliseconds) { exporting.await() }.assert().isNull()
+        exporting.isCompleted.assert().isFalse()
+        reports.none { it.done }.assert().isTrue()
+        (checkpoints.load().exportOf(NineXExample.CONTEXT)?.partitions?.get(holePartition) ?: 0L)
+            .assert().isLessThan(head)
+        exporting.cancelAndJoin()
+
+        reachedHole = CompletableDeferred()
+        val scanning = async {
+            EventStreamExporter(NineXExample.plan, { holed }, target, checkpoints, ExportOptions(pageSize = 2))
+                .scan(NineXExample.CONTEXT)
+        }
+        withTimeout(10.seconds) { reachedHole.await() }
+        withTimeoutOrNull(300.milliseconds) { scanning.await() }.assert().isNull()
+        scanning.isCompleted.assert().isFalse()
+        scanning.cancelAndJoin()
     }
 }

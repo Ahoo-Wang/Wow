@@ -636,4 +636,117 @@ class DetektPurityFunctionalTest {
         failure.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.FAILED)
         failure.output.assert().contains("The method `java.time.LocalDate.now` has been forbidden")
     }
+
+    @Test
+    fun `wowDetektPurity refuses one call for every entry in detekt-purity yml`() {
+        writeBuild(extra = """tasks.named("detekt") { enabled = false }""")
+        val statements = PURITY_CALLS_BY_METHOD.values.mapIndexed { index, call ->
+            if (call == "Uuid.random()") {
+                "@OptIn(ExperimentalUuidApi::class)\nval v$index = $call"
+            } else {
+                "val v$index = $call"
+            }
+        } + listOf(
+            "val vImport = Random.nextInt()",
+            "productId = listOf(${(0 until PURITY_CALLS_BY_METHOD.size).joinToString { "v$it" }}, vImport).joinToString()",
+        )
+        writeDomain(imports = PURITY_IMPORTS, body = statements.joinToString("\n"))
+
+        val failure = runner("check").buildAndFail()
+        failure.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.FAILED)
+        PURITY_CALLS_BY_METHOD.keys.forEach { method ->
+            failure.output.assert().contains("The method `$method` has been forbidden")
+        }
+        failure.output.assert().contains("The import `kotlin.random.Random` has been forbidden")
+
+        val (configuredMethods, configuredImports) = parsePurityConfig()
+        configuredMethods.assert().isEqualTo(PURITY_CALLS_BY_METHOD.keys)
+        configuredImports.assert().isEqualTo(setOf("kotlin.random.Random"))
+    }
+}
+
+private val PURITY_CALLS_BY_METHOD = linkedMapOf(
+    "java.lang.System.currentTimeMillis" to "System.currentTimeMillis()",
+    "java.lang.System.nanoTime" to "System.nanoTime()",
+    "java.time.Instant.now" to "Instant.now()",
+    "java.time.LocalDate.now" to "LocalDate.now()",
+    "java.time.LocalDateTime.now" to "LocalDateTime.now()",
+    "java.time.LocalTime.now" to "LocalTime.now()",
+    "java.time.OffsetDateTime.now" to "OffsetDateTime.now()",
+    "java.time.OffsetTime.now" to "OffsetTime.now()",
+    "java.time.ZonedDateTime.now" to "ZonedDateTime.now()",
+    "java.time.YearMonth.now" to "YearMonth.now()",
+    "java.time.Year.now" to "Year.now()",
+    "java.time.MonthDay.now" to "MonthDay.now()",
+    "java.util.Calendar.getInstance" to "Calendar.getInstance()",
+    "java.time.Clock.systemUTC" to "Clock.systemUTC()",
+    "java.time.Clock.systemDefaultZone" to "Clock.systemDefaultZone()",
+    "java.time.Clock.system" to "Clock.system(ZoneOffset.UTC)",
+    "kotlin.time.Clock.System.now" to "kotlin.time.Clock.System.now()",
+    "java.util.Date.<init>()" to "Date()",
+    "java.util.UUID.randomUUID" to "UUID.randomUUID()",
+    "kotlin.uuid.Uuid.Companion.random" to "Uuid.random()",
+    "java.lang.Math.random" to "Math.random()",
+    "java.util.Random.<init>()" to "java.util.Random()",
+    "java.util.concurrent.ThreadLocalRandom.current" to "ThreadLocalRandom.current()",
+    "kotlin.collections.random" to "listOf(\"a\", \"b\").random()",
+    "kotlin.collections.randomOrNull" to "listOf(\"a\", \"b\").randomOrNull()",
+    "kotlin.collections.shuffled(kotlin.collections.Iterable)" to "listOf(\"a\", \"b\").shuffled()",
+    "kotlin.collections.shuffle(kotlin.collections.MutableList)" to "mutableListOf(\"a\", \"b\").shuffle()",
+    "kotlin.sequences.shuffled(kotlin.sequences.Sequence)" to "sequenceOf(\"a\", \"b\").shuffled().toList()",
+    "java.util.Collections.shuffle(kotlin.collections.MutableList)" to
+        "Collections.shuffle(mutableListOf(\"a\", \"b\"))",
+    "kotlin.ranges.random" to "(1..3).random()",
+    "kotlin.ranges.randomOrNull" to "(1..3).randomOrNull()",
+    "kotlin.text.random" to "\"abc\".random()",
+    "kotlin.text.randomOrNull" to "\"abc\".randomOrNull()",
+    "java.time.ZoneId.systemDefault" to "ZoneId.systemDefault()",
+    "java.util.TimeZone.getDefault" to "TimeZone.getDefault()",
+    "java.util.Locale.getDefault" to "Locale.getDefault()",
+)
+
+private val PURITY_IMPORTS = """
+    import java.time.Clock
+    import java.time.Instant
+    import java.time.LocalDate
+    import java.time.LocalDateTime
+    import java.time.LocalTime
+    import java.time.MonthDay
+    import java.time.OffsetDateTime
+    import java.time.OffsetTime
+    import java.time.Year
+    import java.time.YearMonth
+    import java.time.ZoneId
+    import java.time.ZoneOffset
+    import java.time.ZonedDateTime
+    import java.util.Calendar
+    import java.util.Collections
+    import java.util.Date
+    import java.util.Locale
+    import java.util.TimeZone
+    import java.util.UUID
+    import java.util.concurrent.ThreadLocalRandom
+    import kotlin.random.Random
+    import kotlin.uuid.ExperimentalUuidApi
+    import kotlin.uuid.Uuid
+""".trimIndent()
+
+private fun parsePurityConfig(): Pair<Set<String>, Set<String>> {
+    val text = checkNotNull(
+        DetektPurity::class.java.classLoader.getResourceAsStream("META-INF/wow/detekt-purity.yml"),
+    ) { "META-INF/wow/detekt-purity.yml not found on classpath." }.bufferedReader().use { it.readText() }
+    val methods = linkedSetOf<String>()
+    val imports = linkedSetOf<String>()
+    var section = ""
+    val valuePattern = Regex("""^\s*-\s*value:\s*'([^']+)'""")
+    text.lineSequence().forEach { line ->
+        when {
+            line.trimStart().startsWith("ForbiddenMethodCall:") -> section = "methods"
+            line.trimStart().startsWith("ForbiddenImport:") -> section = "imports"
+            else -> valuePattern.find(line)?.groupValues?.get(1)?.let { entry ->
+                if (section == "methods") methods += entry else if (section == "imports") imports += entry
+            }
+        }
+    }
+    return methods to imports
 }
