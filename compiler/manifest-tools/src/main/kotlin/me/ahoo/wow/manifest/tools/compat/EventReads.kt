@@ -242,7 +242,7 @@ internal fun Comparison.compareReads(path: String, old: Map<String, Any?>, new: 
     pair.assumed.forEach { changes += pair.assumption("$path.$it", it) }
     val changed = pair.names.filterNot(pair::isKept)
     val heirs = changed.mapNotNull { name -> pair.heirOf(name)?.let { name to it } }.toMap()
-        .filter { (name, heir) -> isTaken("$path.$heir", was.properties[name], now.properties[heir]) }
+        .filter { (name, heir) -> isTaken("$path.$heir", name, heir, was.properties[name], now.properties[heir]) }
     val refused = changed.filterNot { it in heirs || pair.isOver(it) }
     refused.forEach { changes += pair.refusal("$path.$it", it) }
     collectLostNames(path, event, was, now)
@@ -443,15 +443,21 @@ private fun Comparison.transitionPolymorphicToPlain(
     val priorFromSubtypes = oldBase?.let(event.lost::subtypesOf)?.values?.flatten().orEmpty()
     val oldSubtypes = if (oldIsUnion) SubtypeIds.of(resolvedOld, schemas.baselineDefs) else emptyList()
     val typeIds = oldSubtypes.mapNotNull { it.typeIdProperty }
-    val survivorLive = oldSubtypes
-        .map { ObjectReads(resolve(it.body, schemas.baselineDefs), schemas.baselineDefs) }
-        .filter { nowReads.className != null && it.className == nowReads.className }
-        .flatMapTo(linkedSetOf()) { it.properties.keys + it.aliased }
+    val survivorLive = oldSubtypes.flatMapTo(linkedSetOf()) { sub ->
+        val body = resolve(sub.body, schemas.baselineDefs)
+        val bodyReads = ObjectReads(body, schemas.baselineDefs)
+        if (nowReads.className == null || bodyReads.className != nowReads.className) return@flatMapTo emptySet()
+        val own = SchemaShapes.parts(body, schemas.baselineDefs).firstOrNull { TYPE in it && CLASS_KEYWORD in it } ?: body
+        val ownProps = (own[SchemaShapes.PROPERTIES] as? Map<*, *>)?.keys?.map { it.toString() }
+            ?.filterNot(bodyReads::isTypeId).orEmpty()
+        ownProps + bodyReads.aliased
+    }
     val priorSubtypeRetired = oldSubtypes.flatMap { sub ->
         val bodyReads = ObjectReads(resolve(sub.body, schemas.baselineDefs), schemas.baselineDefs)
         bodyReads.givenUp + bodyReads.className?.let(event.lost::classesOf).orEmpty()
-    }.filterNot { it in survivorLive }
+    }
     val mustStayLost = (priorFromSubtypes + typeIds + priorSubtypeRetired).toSet()
+        .filterNot { it in survivorLive || (it in typeIds && nowReads.isTypeId(it)) }
     val keptMustStay = if (mustStayLost.isNotEmpty()) {
         checkIncomingLostNames(path, event, nowReads, mustStayLost, "was in a removed subtype and ")
     } else {
@@ -499,16 +505,12 @@ private fun Comparison.transitionPlainToUnion(
     }
 }
 
-/** Records the nearest enclosing named object so property-level unions without `x-wow-class` keep a stable key. */
+/** Records each side's nearest enclosing named object so property-level unions keep a stable key. */
 internal fun Comparison.updateEnclosingOwner(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
-    val isUnion = SchemaCompatibility.ALTERNATIVES.any { it in old || it in new }
-    if (isUnion) return
-    val oldClass = old[CLASS_KEYWORD] as? String
-    val newClass = new[CLASS_KEYWORD] as? String
+    val oldClass = objectOwnerClass(old, schemas.baselineDefs)
+    val newClass = objectOwnerClass(new, schemas.currentDefs)
     if (oldClass != null || newClass != null) {
-        enclosingOldClass = oldClass ?: enclosingOldClass
-        enclosingNewClass = newClass ?: enclosingNewClass
-        enclosingPath = path
+        enclosingOwner = enclosingOwner.update(path, oldClass, newClass)
     }
 }
 
@@ -518,12 +520,7 @@ private fun Comparison.unionKey(
     defs: Map<String, Any?>,
     path: String,
     baselineSide: Boolean,
-): String? {
-    baseClassOf(schema, defs)?.let { return it }
-    val owner = if (baselineSide) enclosingOldClass else enclosingNewClass
-    val rel = path.removePrefix(enclosingPath).removePrefix(".")
-    return if (owner != null && rel.isNotEmpty()) "$owner#$rel" else null
-}
+): String? = baseClassOf(schema, defs) ?: enclosingOwner.keyFor(path, baselineSide)
 
 /** The polymorphic base class `x-wow-class` of [schema] (unwrapping a nullable one-subtype union if needed). */
 private fun baseClassOf(schema: Map<String, Any?>, defs: Map<String, Any?>): String? {
@@ -538,8 +535,21 @@ private fun baseClassOf(schema: Map<String, Any?>, defs: Map<String, Any?>): Str
 /**
  * Whether a value stored as [old] is one of [new], at [path], and nothing in it is read otherwise, which is told there.
  */
-private fun Comparison.isTaken(path: String, old: Any?, new: Any?): Boolean {
-    val taken = schemas.Comparison(direction, commandBody, comparing.toMutableSet(), event = event)
+private fun Comparison.isTaken(
+    path: String,
+    oldName: String,
+    newName: String,
+    old: Any?,
+    new: Any?,
+): Boolean {
+    val owner = enclosingOwner.withAlias(oldName, newName)
+    val taken = schemas.Comparison(
+        direction,
+        commandBody,
+        comparing.toMutableSet(),
+        event = event,
+        enclosingOwner = owner
+    )
     taken.compare(path, old, new, null)
     val (told, others) = taken.changes.partition { it.pinned || it.isWarned }
     changes += told

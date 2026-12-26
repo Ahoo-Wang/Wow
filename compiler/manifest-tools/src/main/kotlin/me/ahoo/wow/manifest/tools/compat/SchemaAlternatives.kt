@@ -152,9 +152,7 @@ internal fun Comparison.compareAlternatives(
             rewriteRevision,
             event,
             scheduled,
-            enclosingOldClass,
-            enclosingNewClass,
-            enclosingPath,
+            enclosingOwner,
         ).also { it.compare(at, old, new, queryPath) }
     }
     if (direction == SchemaDirection.OUTPUT) {

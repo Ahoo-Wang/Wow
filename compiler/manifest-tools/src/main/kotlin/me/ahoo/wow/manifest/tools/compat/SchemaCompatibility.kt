@@ -205,9 +205,7 @@ internal class SchemaCompatibility(
         val rewriteRevision: Int? = null,
         var event: EventRead? = null,
         val scheduled: Boolean = false,
-        internal var enclosingOldClass: String? = null,
-        internal var enclosingNewClass: String? = null,
-        internal var enclosingPath: String = "",
+        internal var enclosingOwner: EnclosingOwner = EnclosingOwner(),
     ) {
         val changes = mutableListOf<ManifestChange>()
 
@@ -277,7 +275,7 @@ internal class SchemaCompatibility(
             val old = asNullableAgainst(unionOld, baselineDefs, baselineSource, path, unionNew)
             val new = asNullableAgainst(unionNew, currentDefs, currentSource, path, unionOld)
             val around = event
-            val prevOwner = Triple(enclosingOldClass, enclosingNewClass, enclosingPath)
+            val prevOwner = enclosingOwner
             event = eventWithin(old, new)
             if (old === FALSE || new === FALSE) {
                 compareFalse(path, old, new)
@@ -286,9 +284,7 @@ internal class SchemaCompatibility(
                 updateEnclosingOwner(path, old, new)
                 compareResolved(path, old, new, queryPath, refusesNull(path, baseline, current))
             }
-            enclosingOldClass = prevOwner.first
-            enclosingNewClass = prevOwner.second
-            enclosingPath = prevOwner.third
+            enclosingOwner = prevOwner
             event = around
             if (pair != null) comparing.remove(pair)
         }

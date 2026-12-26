@@ -16,8 +16,13 @@ package me.ahoo.wow.manifest.tools.compat
 import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SchemaWalk
+import me.ahoo.wow.manifest.tools.ChangeKind
 import me.ahoo.wow.manifest.tools.ManifestChange
+import me.ahoo.wow.manifest.tools.SchemaDirection
+import me.ahoo.wow.manifest.tools.schema.JsonReading
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PROPERTIES
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.TYPE
 import java.io.File
 
 /**
@@ -39,6 +44,29 @@ internal data class LostNames(
     fun classesOf(className: String): Set<String> = classes[className].orEmpty()
 
     fun subtypesOf(baseClass: String): Map<String, Set<String>> = subtypes[baseClass].orEmpty()
+
+    /** Remaps class keys (and `<class>#<path>` subtype keys) according to [renames]. */
+    fun remap(renames: Map<String, String>): LostNames {
+        if (renames.isEmpty() || isEmpty()) return this
+        val nextClasses = linkedMapOf<String, MutableSet<String>>()
+        classes.forEach { (cls, names) ->
+            nextClasses.getOrPut(renames[cls] ?: cls) { linkedSetOf() } += names
+        }
+        val nextSubtypes = linkedMapOf<String, MutableMap<String, MutableSet<String>>>()
+        subtypes.forEach { (key, byId) ->
+            val owner = key.substringBefore('#')
+            val suffix = key.substring(owner.length)
+            val mappedKey = (renames[owner] ?: owner) + suffix
+            val bucket = nextSubtypes.getOrPut(mappedKey) { linkedMapOf() }
+            byId.forEach { (id, names) -> bucket.getOrPut(id) { linkedSetOf() } += names }
+        }
+        return LostNames(
+            classes = nextClasses.mapValues { (_, v) -> v.toSortedSet() }.toSortedMap(),
+            subtypes = nextSubtypes.mapValues { (_, byId) ->
+                byId.mapValues { (_, v) -> v.toSortedSet() }.toSortedMap()
+            }.toSortedMap(),
+        )
+    }
 
     /** Result of checking and pruning [LostNames] + old `x-wow-given-up` across an uncompared generator revision. */
     data class UncomparedCheck(val lostNames: LostNames, val refusals: List<ManifestChange>)
@@ -162,11 +190,18 @@ internal data class LostNames(
 
         private data class KeptBody(val path: String, val oldSchema: String, val newSchema: String, val held: HeldBy)
 
+        private data class MergedClassReads(
+            val path: String,
+            val held: HeldBy,
+            val readNames: MutableSet<String>,
+            val givenUp: MutableSet<String>,
+        )
+
         /**
-         * Across an uncompared schema generator revision change (`!existing.isCompared`), verifies by name that no
-         * surviving same-revision event or stored/scheduled command class reuses any name from [existing]'s
-         * [Baseline.lostNames] or `$defs` `x-wow-given-up`, nor drops an earlier `x-wow-given-up`, and prunes
-         * [Baseline.lostNames] to the still-absent names of surviving classes (#10491).
+         * Across an uncompared schema generator revision change (`!existing.isCompared`), self-compares surviving
+         * same-revision events and stored/scheduled commands in [current] against themselves with [existing]'s carried
+         * [Baseline.lostNames] (matching the immediate `check` by construction), and checks old `$defs`
+         * `x-wow-given-up` names against [current] (#10491).
          */
         fun checkAndPruneUncompared(
             existing: Baseline,
@@ -175,65 +210,70 @@ internal data class LostNames(
         ): UncomparedCheck {
             val kept = keptBodies(existing.manifest, current, peers, existing.storedCommands)
             if (kept.isEmpty()) return UncomparedCheck(EMPTY, emptyList())
-            val oldGivenUp = collectOldGivenUp(kept, existing.manifest.defs)
-            val currentObjects = collectCurrentObjects(kept, current.defs)
-            val currentClasses = collectAllReachableClasses(kept.map { it.newSchema }, current.defs)
+            val renames = rootClassRenames(kept, existing.manifest.defs, current.defs)
+            val carried = existing.lostNames.remap(renames)
             val refusals = mutableListOf<ManifestChange>()
-            val nextClasses = sortedMapOf<String, Set<String>>()
-            currentObjects.forEach { (cls, entry) ->
-                val (at, held, reads) = entry
-                val eventRead = EventRead(held)
-                val keptLost = checkClassLostNames(
-                    cls,
-                    at,
-                    reads,
-                    eventRead,
-                    existing.lostNames.classesOf(cls),
-                    refusals
+            val collector = Collector()
+            val schemas = SchemaCompatibility(current.defs, current.defs, "baseline", "current")
+            kept.forEach { body ->
+                val changes = schemas.compare(
+                    body.path,
+                    body.newSchema,
+                    body.newSchema,
+                    direction = SchemaDirection.STORED,
+                    event = EventRead(body.held, carried),
+                    lostNames = collector,
                 )
-                if (keptLost.isNotEmpty()) nextClasses[cls] = keptLost
-                checkClassGivenUp(cls, at, reads, eventRead, oldGivenUp[cls].orEmpty(), refusals)
+                refusals += changes.filter { it.kind == ChangeKind.UNREADABLE }
             }
-            val nextSubtypes = existing.lostNames.subtypes
-                .filterKeys { it.substringBefore('#') in currentClasses }
-                .toSortedMap()
-            return UncomparedCheck(LostNames(nextClasses, nextSubtypes), refusals)
-        }
-
-        private fun checkClassLostNames(
-            cls: String,
-            at: String,
-            reads: ObjectReads,
-            eventRead: EventRead,
-            priorLost: Set<String>,
-            refusals: MutableList<ManifestChange>,
-        ): Set<String> {
-            val remaining = sortedSetOf<String>()
-            priorLost.forEach { name ->
-                when {
-                    reads.of(name).by.isNotEmpty() ->
-                        refusals += eventRead.refusal("$at.$name", "'$name' of $cls ${eventRead.held.rule}")
-                    name !in reads.givenUp -> remaining += name
+            val oldGivenUp = collectOldGivenUp(kept, existing.manifest.defs, renames)
+            val currentByClass = collectCurrentObjects(kept, current.defs)
+            carried.classes.forEach { (cls, priorLost) ->
+                val info = currentByClass[cls] ?: return@forEach
+                val eventRead = EventRead(info.held)
+                priorLost.filter { it in info.readNames }.forEach { name ->
+                    refusals += eventRead.refusal("${info.path}.$name", "'$name' of $cls ${eventRead.held.rule}")
                 }
             }
-            return remaining
+            oldGivenUp.forEach { (cls, priorGivenUp) ->
+                val info = currentByClass[cls] ?: return@forEach
+                checkClassGivenUp(cls, info, EventRead(info.held), priorGivenUp, refusals)
+            }
+            return UncomparedCheck(collector.build(), refusals)
+        }
+
+        private fun rootClassRenames(
+            kept: List<KeptBody>,
+            oldDefs: Map<String, Any?>,
+            newDefs: Map<String, Any?>,
+        ): Map<String, String> = buildMap {
+            kept.forEach { body ->
+                val oldRoot = objectOwnerClass(
+                    SchemaShapes.resolve(mapOf("\$ref" to body.oldSchema), oldDefs),
+                    oldDefs,
+                )
+                val newRoot = objectOwnerClass(
+                    SchemaShapes.resolve(mapOf("\$ref" to body.newSchema), newDefs),
+                    newDefs,
+                )
+                if (oldRoot != null && newRoot != null && oldRoot != newRoot) put(oldRoot, newRoot)
+            }
         }
 
         private fun checkClassGivenUp(
             cls: String,
-            at: String,
-            reads: ObjectReads,
+            info: MergedClassReads,
             eventRead: EventRead,
             priorGivenUp: Set<String>,
             refusals: MutableList<ManifestChange>,
         ) {
             priorGivenUp.forEach { name ->
                 when {
-                    reads.of(name).by.isNotEmpty() ->
-                        refusals += eventRead.refusal("$at.$name", "'$name' of $cls ${eventRead.held.rule}")
-                    name !in reads.givenUp ->
+                    name in info.readNames ->
+                        refusals += eventRead.refusal("${info.path}.$name", "'$name' of $cls ${eventRead.held.rule}")
+                    name !in info.givenUp ->
                         refusals += eventRead.refusal(
-                            "$at.$name",
+                            "${info.path}.$name",
                             "'$name' of $cls was given up before and ${eventRead.held.rule}",
                         )
                 }
@@ -309,12 +349,16 @@ internal data class LostNames(
             }
         }
 
-        private fun collectOldGivenUp(kept: List<KeptBody>, defs: Map<String, Any?>): Map<String, Set<String>> {
+        private fun collectOldGivenUp(
+            kept: List<KeptBody>,
+            defs: Map<String, Any?>,
+            renames: Map<String, String>,
+        ): Map<String, Set<String>> {
             val reachable = SchemaWalk.reachable(kept.map { Manifest.schemaKey(it.oldSchema) }, defs)
             val result = linkedMapOf<String, MutableSet<String>>()
             reachable.values.forEach { node ->
                 collectObjectSchemas(node, defs) { reads ->
-                    val cls = reads.className ?: return@collectObjectSchemas
+                    val cls = reads.className?.let { renames[it] ?: it } ?: return@collectObjectSchemas
                     if (reads.givenUp.isNotEmpty()) result.getOrPut(cls) { linkedSetOf() } += reads.givenUp
                 }
             }
@@ -324,25 +368,22 @@ internal data class LostNames(
         private fun collectCurrentObjects(
             kept: List<KeptBody>,
             defs: Map<String, Any?>,
-        ): Map<String, Triple<String, HeldBy, ObjectReads>> {
-            val result = linkedMapOf<String, Triple<String, HeldBy, ObjectReads>>()
+        ): Map<String, MergedClassReads> {
+            val result = linkedMapOf<String, MergedClassReads>()
             kept.forEach { body ->
                 val reachable = SchemaWalk.reachable(listOf(Manifest.schemaKey(body.newSchema)), defs)
                 reachable.values.forEach { node ->
                     collectObjectSchemas(node, defs) { reads ->
                         val cls = reads.className ?: return@collectObjectSchemas
-                        result.putIfAbsent(cls, Triple(body.path, body.held, reads))
+                        val bucket = result.getOrPut(cls) {
+                            MergedClassReads(body.path, body.held, linkedSetOf(), linkedSetOf())
+                        }
+                        reads.names.filter { reads.of(it).by.isNotEmpty() }.forEach { bucket.readNames += it }
+                        bucket.givenUp += reads.givenUp
                     }
                 }
             }
             return result
-        }
-
-        private fun collectAllReachableClasses(refs: List<String>, defs: Map<String, Any?>): Set<String> {
-            val reachable = SchemaWalk.reachable(refs.map(Manifest::schemaKey), defs)
-            val classes = linkedSetOf<String>()
-            reachable.values.forEach { collectClassNames(it, classes) }
-            return classes
         }
 
         private fun collectObjectSchemas(node: Any?, defs: Map<String, Any?>, onObject: (ObjectReads) -> Unit) {
@@ -350,20 +391,12 @@ internal data class LostNames(
                 is Map<*, *> -> {
                     @Suppress("UNCHECKED_CAST")
                     val map = node as Map<String, Any?>
-                    if (CLASS_KEYWORD in map) onObject(ObjectReads(map, defs))
+                    val isObjectNode = SchemaCompatibility.ALTERNATIVES.none { it in map } &&
+                        (TYPE in map || PROPERTIES in map)
+                    if (isObjectNode && CLASS_KEYWORD in map) onObject(ObjectReads(map, defs))
                     map.values.forEach { collectObjectSchemas(it, defs, onObject) }
                 }
                 is List<*> -> node.forEach { collectObjectSchemas(it, defs, onObject) }
-            }
-        }
-
-        private fun collectClassNames(node: Any?, into: MutableSet<String>) {
-            when (node) {
-                is Map<*, *> -> {
-                    (node[CLASS_KEYWORD] as? String)?.let { into += it }
-                    node.values.forEach { collectClassNames(it, into) }
-                }
-                is List<*> -> node.forEach { collectClassNames(it, into) }
             }
         }
 
@@ -406,7 +439,8 @@ internal data class LegacyRemovedFields(
                 "(with allowGetters = true where the class computes it now), or raise the event's @Revision with an " +
                 "@Upgrade. Where an object on the path is computed now or gone, name that object. A field of a " +
                 "subtype the type no longer has goes into $baselineName by hand: " +
-                "\"${Baseline.LOST_NAMES}\": {\"subtypes\": {\"<class of the type>\": {\"<type id>\": [\"<name>\"]}}}.\n",
+                "\"${Baseline.LOST_NAMES}\": {\"subtypes\": {\"<class of the type, or <enclosing class>#<path> " +
+                "for a property-level union>\": {\"<type id>\": [\"<name>\"]}}}.\n",
         )
         append(
             "2. Delete ${Baseline.LEGACY_EVENT_TOMBSTONES}, and fields and \$defs of each " +
@@ -496,4 +530,51 @@ internal data class LegacyRemovedFields(
             }
         }
     }
+}
+
+/**
+ * Nearest enclosing named object on each side of a [SchemaCompatibility.Comparison] so property-level unions without
+ * their own `x-wow-class` keep a stable `<enclosing class>#<path>` key across renames and `allOf` wrappers (#10491).
+ */
+internal data class EnclosingOwner(
+    val oldClass: String? = null,
+    val oldPath: String = "",
+    val newClass: String? = null,
+    val newPath: String = "",
+    val oldAlias: Pair<String, String>? = null,
+) {
+    fun update(path: String, nextOldClass: String?, nextNewClass: String?): EnclosingOwner = EnclosingOwner(
+        oldClass = nextOldClass ?: oldClass,
+        oldPath = if (nextOldClass != null) path else oldPath,
+        newClass = nextNewClass ?: newClass,
+        newPath = if (nextNewClass != null) path else newPath,
+        oldAlias = if (nextOldClass != null && nextNewClass != null) null else oldAlias,
+    )
+
+    fun withAlias(oldName: String, newName: String): EnclosingOwner =
+        copy(oldAlias = (oldName to newName).takeIf { oldName != newName })
+
+    fun keyFor(path: String, baselineSide: Boolean): String? {
+        val owner = if (baselineSide) oldClass else newClass
+        val basePath = if (baselineSide) oldPath else newPath
+        if (owner == null) return null
+        var rel = path.removePrefix(basePath).removePrefix(".")
+        if (baselineSide && oldAlias != null) {
+            val (from, to) = oldAlias
+            rel = when {
+                rel == to -> from
+                rel.startsWith("$to.") || rel.startsWith("$to[") || rel.startsWith("$to{") ->
+                    from + rel.removePrefix(to)
+                else -> rel
+            }
+        }
+        return rel.takeIf { it.isNotEmpty() }?.let { "$owner#$it" }
+    }
+}
+
+/** The enclosing object class of [schema] (checking the typed `allOf` part as [ObjectReads.className] does). */
+internal fun objectOwnerClass(schema: Map<String, Any?>, defs: Map<String, Any?>): String? {
+    if (SchemaCompatibility.ALTERNATIVES.any { it in schema }) return null
+    val own = SchemaShapes.parts(schema, defs).firstOrNull { TYPE in it } ?: schema
+    return (own[CLASS_KEYWORD] as? String).takeUnless { JsonReading.wraps(schema, defs) }
 }
