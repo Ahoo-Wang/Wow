@@ -28,6 +28,9 @@ import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.SubscriptionManifest
 import me.ahoo.wow.manifest.SubscriptionSource
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.generate.GenerationInputs
+import me.ahoo.wow.manifest.tools.generate.ModelSchemaGenerator
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.WireTypes
 import me.ahoo.wow.manifest.tools.schema.WowMixInSchemas
@@ -201,8 +204,9 @@ class WowMixInSchemasTest {
             .keys.assert().containsExactly("custom")
     }
 
+    @Suppress("UNCHECKED_CAST")
     @Test
-    fun `single-subtype mix-in resolves default property and simpleName and ignores unlisted subclasses`() {
+    fun `single-subtype mix-in emits allOf, creates properties and required on empty subtype, and ignores unlisted subclasses`() {
         val mapper = JsonMapper.builder()
             .addMixIn(SingleBase::class.java, SingleBaseMixIn::class.java)
             .build()
@@ -212,15 +216,49 @@ class WowMixInSchemasTest {
         spec.subtypes.map { it.value.java }.assert().containsExactly(SingleBase.EmptyBranch::class.java)
         mixIns.subtypeOf(SingleBase.EmptyBranch::class.java).assert().isEqualTo("@type" to "EmptyBranch")
         mixIns.subtypeOf(SingleBase.UnlistedBranch::class.java).assert().isNull()
+
+        val generator = ModelSchemaGenerator(
+            GenerationInputs(WrittenModels(), emptyMap(), emptySet(), emptySet(), mixIns = mixIns),
+            javaClass.classLoader::loadClass,
+        )
+        val schemas = generator.generate(
+            mapOf(
+                SingleBase::class.java.name to SingleBase::class.java,
+                SingleBase.EmptyBranch::class.java.name to SingleBase.EmptyBranch::class.java,
+                SingleBase.UnlistedBranch::class.java.name to SingleBase.UnlistedBranch::class.java,
+            ),
+        ).schemas
+        val base = schemas.getValue(SingleBase::class.java.name)
+        base[WireTypes.CLASS_KEYWORD].assert().isEqualTo(SingleBase::class.java.name)
+        (base["\$ref"] as String).assert().contains("EmptyBranch")
+
+        val empty = schemas.getValue(SingleBase.EmptyBranch::class.java.name)
+        ((empty["properties"] as Map<*, *>)["@type"] as Map<*, *>)["const"].assert().isEqualTo("EmptyBranch")
+        (empty["required"] as List<*>).assert().containsExactly("@type")
+
+        val unlisted = schemas.getValue(SingleBase.UnlistedBranch::class.java.name)
+        ((unlisted["properties"] as Map<*, *>).containsKey("@type")).assert().isFalse()
     }
 
+    @Suppress("UNCHECKED_CAST")
     @Test
-    fun `subtype mix-in resolves explicit property and discriminator value`() {
+    fun `subtype mix-in resolves explicit property and does not duplicate required entry`() {
         val mapper = JsonMapper.builder()
             .addMixIn(ExistingDiscriminatorBase::class.java, ExistingDiscriminatorMixIn::class.java)
             .build()
         val mixIns = WowMixInSchemas(mapper)
         mixIns.subtypeOf(ExistingDiscriminatorBase.Named::class.java).assert().isEqualTo("kind" to "named")
+
+        val generator = ModelSchemaGenerator(
+            GenerationInputs(WrittenModels(), emptyMap(), emptySet(), emptySet(), mixIns = mixIns),
+            javaClass.classLoader::loadClass,
+        )
+        val schemas = generator.generate(
+            mapOf(ExistingDiscriminatorBase.Named::class.java.name to ExistingDiscriminatorBase.Named::class.java),
+        ).schemas
+        val named = schemas.getValue(ExistingDiscriminatorBase.Named::class.java.name)
+        ((named["properties"] as Map<*, *>)["kind"] as Map<*, *>)["const"].assert().isEqualTo("named")
+        (named["required"] as List<*>).assert().containsExactly("kind", "value")
     }
 
     @Test

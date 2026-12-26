@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonPropertyDescription
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.tschuchort.compiletesting.KotlinCompilation
 import com.tschuchort.compiletesting.SourceFile
@@ -43,8 +44,12 @@ import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonSerialize
+import tools.jackson.databind.util.StdConverter
 import java.net.URLClassLoader
 import java.util.Optional
 import kotlin.reflect.KClass
@@ -199,14 +204,67 @@ class SgIndexedState(
     val code: String,
 )
 
+interface SgUntypedInterface {
+    val holder: String
+}
+
+data class SgUntypedImpl(override val holder: String) : SgUntypedInterface
+
+abstract class SgUntypedAbstract {
+    abstract val holder: String
+}
+
+class SgStringConverter : StdConverter<SgConvertedFinal, String>() {
+    override fun convert(value: SgConvertedFinal): String = value.raw
+}
+
+@JsonSerialize(converter = SgStringConverter::class)
+data class SgConvertedFinal(val raw: String)
+
+class SgPropTypeInfoNoneInterface(val id: String) {
+    @get:JsonTypeInfo(use = JsonTypeInfo.Id.NONE)
+    @get:JsonDeserialize(`as` = SgUntypedImpl::class)
+    val card: SgUntypedInterface get() = SgUntypedImpl("a")
+}
+
+class SgPropTypeInfoNoneAbstract(val id: String) {
+    @get:JsonTypeInfo(use = JsonTypeInfo.Id.NONE)
+    val card: SgUntypedAbstract get() = error("unused")
+}
+
+class SgPropTypeInfoNameAbstract(val id: String) {
+    @get:JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
+    val card: SgUntypedAbstract get() = error("unused")
+}
+
+class SgPropTypeInfoNameConverted(
+    val id: String,
+    @field:JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
+    val card: SgConvertedFinal,
+)
+
+class SgPropTypeInfoNoneConverted(
+    val id: String,
+    @field:JsonTypeInfo(use = JsonTypeInfo.Id.NONE)
+    val card: SgConvertedFinal,
+)
+
 /** Verifies `ModelSchemaGenerator` validation bounds, inheritance, and `-jvm-default` handling through `SchemaIntrospector.complete()` (#8862). */
 @OptIn(ExperimentalCompilerApi::class)
 class ModelSchemaGeneratorTest {
+    @Suppress("UNCHECKED_CAST")
+    private fun stateDef(type: Class<*>, loader: ClassLoader = javaClass.classLoader): Map<String, Any?> =
+        SchemaIntrospector(loader, models = WrittenModels()).complete(stateFragment(type))
+            .defs.values.single() as Map<String, Any?>
+
+    @Suppress("UNCHECKED_CAST")
+    private fun stateProps(type: Class<*>, loader: ClassLoader = javaClass.classLoader): Map<String, Any?> =
+        stateDef(type, loader)["properties"] as Map<String, Any?>
+
+    @Suppress("UNCHECKED_CAST")
     @Test
     fun `Jakarta validation bounds and inherited constraints are written through SchemaIntrospector complete`() {
-        val allCompleted = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
-            .complete(stateFragment(SgAllValidationBounds::class.java))
-        val allProps = (allCompleted.defs.values.single() as Map<*, *>)["properties"] as Map<*, *>
+        val allProps = stateProps(SgAllValidationBounds::class.java)
         (allProps["agreed"] as Map<*, *>)["const"].assert().isEqualTo(true)
         (allProps["disabled"] as Map<*, *>)["const"].assert().isEqualTo(false)
         (allProps["title"] as Map<*, *>)["minLength"].assert().isEqualTo(1)
@@ -221,42 +279,54 @@ class ModelSchemaGeneratorTest {
         (allProps["note"] as Map<*, *>)["maxLength"].assert().isEqualTo(8)
         (allProps["mustBeNull"] as Map<*, *>)["type"].assert().isEqualTo(listOf("string", "null"))
 
-        val sku = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
-            .complete(stateFragment(SgSku::class.java))
-        val skuProps = (sku.defs.values.single() as Map<*, *>)["properties"] as Map<*, *>
-        (skuProps["code"] as Map<*, *>)["maxLength"].assert().isEqualTo(64)
-
-        val fieldSku = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
-            .complete(stateFragment(SgFieldSku::class.java))
-        val fieldSkuProps = (fieldSku.defs.values.single() as Map<*, *>)["properties"] as Map<*, *>
-        (fieldSkuProps["code"] as Map<*, *>)["maxLength"].assert().isEqualTo(32)
+        (stateProps(SgSku::class.java)["code"] as Map<*, *>)["maxLength"].assert().isEqualTo(64)
+        (stateProps(SgFieldSku::class.java)["code"] as Map<*, *>)["maxLength"].assert().isEqualTo(32)
 
         listOf(SgProduct::class.java, SgComputedProduct::class.java).forEach { type ->
-            val completed = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
-                .complete(stateFragment(type))
-            val props = (completed.defs.values.single() as Map<*, *>)["properties"] as Map<*, *>
-            (props["title"] as Map<*, *>)["description"].assert().describedAs(type.simpleName).isNull()
+            (stateProps(type)["title"] as Map<*, *>)["description"].assert().describedAs(type.simpleName).isNull()
         }
 
-        val labeled = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
-            .complete(stateFragment(SgSubLabeled::class.java))
-        val labeledDef = labeled.defs.values.single() as Map<*, *>
+        val labeledDef = stateDef(SgSubLabeled::class.java)
         ((labeledDef["properties"] as Map<*, *>)["label"] as Map<*, *>)["type"].assert().isEqualTo("string")
         (labeledDef["required"] as List<*>).assert().contains("label")
 
-        SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
-            .complete(stateFragment(SgWithPropertiesField::class.java))
-        val pickup = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
-            .complete(stateFragment(SgPickup::class.java))
-        val pickupDef = pickup.defs.values.single() as Map<*, *>
+        (stateProps(SgWithPropertiesField::class.java)["properties"] as Map<*, *>)["description"]
+            .assert().isEqualTo("Bag of labels")
+        (stateDef(SgIndexedState::class.java)["x-wow-index"] as List<*>).assert().hasSize(1)
+
+        val pickupDef = stateDef(SgPickup::class.java)
         pickupDef["allOf"].assert().isNull()
         (pickupDef["properties"] as Map<*, *>).keys.assert().containsExactly("id")
         listOf(SgUserFromInterface::class.java, SgUserFromSuperclass::class.java).forEach { type ->
-            val completed = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
-                .complete(stateFragment(type))
-            val props = (completed.defs.values.single() as Map<*, *>)["properties"] as Map<*, *>
+            val props = stateProps(type)
+            (props["phone"] as Map<*, *>)["pattern"].assert().describedAs(type.simpleName).isNull()
             (props["name"] as Map<*, *>)["minLength"].assert().describedAs(type.simpleName).isEqualTo(1)
             (props["accepted"] as Map<*, *>)["const"].assert().describedAs(type.simpleName).isEqualTo(true)
+            if (type == SgUserFromInterface::class.java) {
+                (props["revoked"] as Map<*, *>)["const"].assert().isEqualTo(false)
+            }
+        }
+    }
+
+    @Test
+    fun `property-level JsonTypeInfo still runs type-level guards for untyped supertypes and custom converters`() {
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
+                .complete(stateFragment(SgPropTypeInfoNoneInterface::class.java))
+        }.message.orEmpty().assert().contains(SgUntypedInterface::class.java.name, "schemaOverrides")
+
+        listOf(SgPropTypeInfoNoneAbstract::class.java, SgPropTypeInfoNameAbstract::class.java).forEach { type ->
+            assertThrows<IllegalStateException> {
+                SchemaIntrospector(javaClass.classLoader, models = WrittenModels()).complete(stateFragment(type))
+            }.message.orEmpty().assert().describedAs(type.simpleName)
+                .contains(SgUntypedAbstract::class.java.name, "schemaOverrides")
+        }
+
+        listOf(SgPropTypeInfoNameConverted::class.java, SgPropTypeInfoNoneConverted::class.java).forEach { type ->
+            assertThrows<IllegalStateException> {
+                SchemaIntrospector(javaClass.classLoader, models = WrittenModels()).complete(stateFragment(type))
+            }.message.orEmpty().assert().describedAs(type.simpleName)
+                .contains(SgConvertedFinal::class.java.name, "schemaOverrides")
         }
     }
 
@@ -276,48 +346,38 @@ class ModelSchemaGeneratorTest {
         }.compile()
         compiled.exitCode.assert().withFailMessage { compiled.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         val loader = URLClassLoader(arrayOf(compiled.outputDirectory.toURI().toURL()), javaClass.classLoader)
-        val stateType = loader.loadClass("sg.InheritedDefaultState")
-        val completed = SchemaIntrospector(loader, models = WrittenModels()).complete(stateFragment(stateType))
-        val stateDef = completed.defs.values.single() as Map<*, *>
-        val props = stateDef["properties"] as Map<*, *>
+        val props = stateProps(loader.loadClass("sg.InheritedDefaultState"), loader)
         (props["title"] as Map<*, *>)["description"].assert().describedAs("mode=$mode").isEqualTo("Computed title")
         (props["optionalNote"] as Map<*, *>)["maxLength"].assert().describedAs("mode=$mode").isEqualTo(8)
+        ((props["typedTags"] as Map<*, *>)["items"] as Map<*, *>)["type"].assert()
+            .describedAs("mode=$mode").isEqualTo("string")
+        ((props["typedLabels"] as Map<*, *>)["additionalProperties"] as Map<*, *>)["type"].assert()
+            .describedAs("mode=$mode").isEqualTo("string")
 
-        val nonNullKeyed = SchemaIntrospector(loader, models = WrittenModels())
-            .complete(stateFragment(loader.loadClass("sg.NonNullKeyedState")))
-        val nonNullDef = nonNullKeyed.defs.values.single() as Map<*, *>
         val expectedKeyType: Any = if (mode == "enable") listOf("string", "null") else "string"
-        ((nonNullDef["properties"] as Map<*, *>)["key"] as Map<*, *>)["type"].assert()
-            .describedAs("mode=$mode").isEqualTo(expectedKeyType)
-        if (mode != "enable") {
-            (nonNullDef["required"] as List<*>).assert().describedAs("mode=$mode").contains("key")
+        listOf("sg.NonNullKeyedState", "sg.BoundedOrderState").forEach { name ->
+            val def = stateDef(loader.loadClass(name), loader)
+            ((def["properties"] as Map<*, *>)["key"] as Map<*, *>)["type"].assert()
+                .describedAs("$name mode=$mode").isEqualTo(expectedKeyType)
+            if (mode != "enable") (def["required"] as List<*>).assert().describedAs("$name mode=$mode").contains("key")
         }
 
-        listOf("sg.JavaTitledState", "sg.CompiledSubLabeledState").forEach { name ->
-            SchemaIntrospector(loader, models = WrittenModels()).complete(stateFragment(loader.loadClass(name)))
-        }
-        val bounded = SchemaIntrospector(loader, models = WrittenModels())
-            .complete(stateFragment(loader.loadClass("sg.BoundedOrderState")))
-        val boundedDef = bounded.defs.values.single() as Map<*, *>
-        ((boundedDef["properties"] as Map<*, *>)["key"] as Map<*, *>)["type"].assert()
-            .describedAs("mode=$mode").isEqualTo(expectedKeyType)
-        if (mode != "enable") {
-            (boundedDef["required"] as List<*>).assert().describedAs("mode=$mode").contains("key")
-        }
-        val person = SchemaIntrospector(loader, models = WrittenModels())
-            .complete(stateFragment(loader.loadClass("sg.PersonState")))
-        val personProps = (person.defs.values.single() as Map<*, *>)["properties"] as Map<*, *>
-        val displayName = personProps["displayName"] as Map<*, *>
+        (stateProps(loader.loadClass("sg.JavaTitledState"), loader)["title"] as Map<*, *>)["description"]
+            .assert().describedAs("mode=$mode").isNull()
+
+        val compiledSubDef = stateDef(loader.loadClass("sg.CompiledSubLabeledState"), loader)
+        ((compiledSubDef["properties"] as Map<*, *>)["label"] as Map<*, *>)["type"].assert()
+            .describedAs("mode=$mode").isEqualTo("string")
+        (compiledSubDef["required"] as List<*>).assert().describedAs("mode=$mode").contains("label")
+
+        val displayName = stateProps(loader.loadClass("sg.PersonState"), loader)["displayName"] as Map<*, *>
         displayName["description"].assert().describedAs("mode=$mode").isNull()
         displayName["pattern"].assert().describedAs("mode=$mode").isNull()
 
         // Under -jvm-default=enable, an interface default getter with @QueryIndex compiles to a bridge on the state
         // class itself, so the walked-model generator accepts it and emits x-wow-index.
         if (mode == "enable") {
-            val indexedType = loader.loadClass("sg.IndexedDefaultState")
-            val indexed = SchemaIntrospector(loader, models = WrittenModels()).complete(stateFragment(indexedType))
-            val indexedDef = indexed.defs.values.single() as Map<*, *>
-            indexedDef["x-wow-index"].assert().isNotNull()
+            stateDef(loader.loadClass("sg.IndexedDefaultState"), loader)["x-wow-index"].assert().isNotNull()
         }
     }
 

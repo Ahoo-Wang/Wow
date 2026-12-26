@@ -117,7 +117,8 @@ internal class MemberWriter(private val writer: SchemaWriter) {
     private fun writtenOf(value: MemberValue): Written? {
         val type = value.type
         val member = value.member
-        writer.unions.identifiedOf(type, value.annotations) { metadata.of(value) }?.let { return it }
+        writer.unions.identifiedOf(type, value.annotations, writer.declared.declares(member)) { metadata.of(value) }
+            ?.let { return it }
         writer.declared.of(member, type.raw)?.let { return Written(it) }
         if (!value.isItem) {
             val authored = MapKeys.hasKeySerializer(annotationsOf(member))

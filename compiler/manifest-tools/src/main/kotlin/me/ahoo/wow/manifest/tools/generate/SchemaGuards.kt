@@ -41,15 +41,18 @@ import kotlin.reflect.KType
 import kotlin.reflect.full.primaryConstructor
 
 /**
- * Contract guards enforced during generation for types and properties reached without passing through the top-level
- * contract walk (such as `#/$defs/<class>` targets referenced by `wow { schemaOverrides }` or the map values of an
- * `@JsonAnyGetter`).
+ * Contract guards enforced during generation for every visited type and property, including `#/$defs/<class>` targets
+ * referenced by `wow { schemaOverrides }` and the map values of an `@JsonAnyGetter`.
  */
 internal object SchemaGuards {
     private val GENERATOR_TYPES = setOf(Any::class.java, Number::class.java, CharSequence::class.java)
 
-    /** Refuses unsupported [rawClass] shapes when no schema override declares them. */
-    fun checkType(rawClass: Class<*>, declared: DeclaredSchemas) {
+    /** Refuses unsupported [rawClass] shapes when no schema override or [mixIns] declares them. */
+    fun checkType(
+        rawClass: Class<*>,
+        declared: DeclaredSchemas,
+        mixIns: WowMixInSchemas = WowMixInSchemas.WOW_JSON,
+    ) {
         check(!isJackson2Tree(rawClass)) {
             "Wow's JSON is Jackson 3's, which writes ${rawClass.name}, a Jackson 2 tree, as a bean of its getters " +
                 "(\"nodeType\", \"object\", ...), not as the JSON it holds: hold a tools.jackson.databind.JsonNode, " +
@@ -58,7 +61,7 @@ internal object SchemaGuards {
         if (declared.declares(rawClass) || rawClass in WowEnums.TYPES || JsonNode::class.java.isAssignableFrom(rawClass)) {
             return
         }
-        if (WowMixInSchemas.WOW_JSON.mixInSpecOf(rawClass) != null || WowMixInSchemas.WOW_JSON.subtypeOf(rawClass) != null) {
+        if (mixIns.mixInSpecOf(rawClass) != null || mixIns.subtypeOf(rawClass) != null) {
             return
         }
         if (!DeclaredSchemas.isOwn(rawClass)) return

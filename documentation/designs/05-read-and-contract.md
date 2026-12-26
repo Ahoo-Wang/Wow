@@ -37,9 +37,9 @@
 
 ### schema 由映射器造出的模型直接生成并核对
 
-标注只是 Jackson 的输入，照着标注再推一遍等于重写 Jackson，总有对不上的。所以构建时把 Wow 的映射器为每个类造出的序列化器与反序列化器走一遍（`WrittenModel`），直接由这份模型写出 JSON Schema，并与写出的结果逐路径核对，对不上就停止构建，不改写。
+标注只是 Jackson 的输入，照着标注再推一遍等于重写 Jackson，总有对不上的。所以构建时把 Wow 的映射器为每个类造出的序列化器与反序列化器走一遍（`WrittenModel`），直接由这份模型写出 JSON Schema，并与写出的结果逐路径核对，对不上就停止构建，不改写；状态指纹仍由类算出（见 [03](03-log-and-snapshot.md)），不跟着变。
 
-- 没取：借第三方反射生成器（如 victools）再猜一遍，六天里每天新出 4 到 9 处不符，修不完；走 Jackson 的格式访问者，遇到类型 ID、对象标识、视图与值类不出声或答错；状态指纹由类算出（见 [03](03-log-and-snapshot.md)），不许跟着变
+- 没取：借第三方反射生成器（如 victools）再猜一遍，六天里每天新出 4 到 9 处不符，修不完；走 Jackson 的格式访问者，遇到类型 ID、对象标识、视图与值类不出声或答错
 - 守住：`WrittenSchemaParityTest` `WrittenModelTest` `WrittenModelFactsTest`
 - 来历：D73、D84、D504、#7812、#8862
 

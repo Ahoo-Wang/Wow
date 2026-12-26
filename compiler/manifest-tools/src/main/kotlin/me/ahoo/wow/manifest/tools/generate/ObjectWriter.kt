@@ -64,7 +64,7 @@ internal class ObjectWriter(private val writer: SchemaWriter, private val member
             }
             val part = writer.inlined(member.type)
             if (!idHeld && "${type.raw.name}#${member.property}" in writer.inputs.leftOut) requireNothing(part)
-            rename(part, member.unwrapping.prefix, member.unwrapping.suffix, required = !idHeld)
+            rename(part, member.prefix, member.suffix, required = !idHeld)
             parts.add(part)
         }
         return Written(schema)

@@ -25,6 +25,7 @@ import me.ahoo.wow.manifest.tools.schema.PropertyIndex
 import me.ahoo.wow.manifest.tools.schema.SchemaWords
 import me.ahoo.wow.manifest.tools.schema.UnwrappedMembers
 import me.ahoo.wow.manifest.tools.schema.WireTypes
+import me.ahoo.wow.manifest.tools.schema.WowMixInSchemas
 import me.ahoo.wow.manifest.tools.schema.WriteOnlyMarks
 import tools.jackson.databind.node.ObjectNode
 
@@ -41,6 +42,7 @@ internal class GenerationInputs(
     val leftOut: Set<String>,
     val anyGetters: AnyGetterValues? = null,
     val marks: WriteOnlyMarks = WriteOnlyMarks(),
+    val mixIns: WowMixInSchemas = WowMixInSchemas.WOW_JSON,
 )
 
 /**
@@ -54,7 +56,8 @@ internal class GenerationInputs(
  *   it may be of ([UnionWriter]);
  * - a property's own words, bounds and query keywords stand beside its type's ([MemberMetadata]).
  *
- * It refuses nothing: what no schema can describe the introspection refuses before, naming each.
+ * Unsupported type and property shapes reached during generation (including through `schemaOverrides` references or
+ * `@JsonAnyGetter` maps) are refused by [SchemaGuards] and [References].
  */
 internal class ModelSchemaGenerator(private val inputs: GenerationInputs, private val load: (String) -> Class<*>?) {
     /** The [schemas] generated for a run, together with the per-state `@QueryIndex` declarations collected on properties. */
@@ -225,7 +228,7 @@ internal class SchemaWriter(val inputs: GenerationInputs) {
         }
         if (after == null) {
             References.requireNotStandalone(type, declared::declares)
-            SchemaGuards.checkType(type.raw, declared)
+            SchemaGuards.checkType(type.raw, declared, inputs.mixIns)
         }
         val stages = Stage.entries.asSequence().filter { after == null || it > after }
         return stages.firstNotNullOfOrNull { writtenAt(it, type) }

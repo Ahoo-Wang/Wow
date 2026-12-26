@@ -42,8 +42,8 @@ internal data class PropertyIndex(val path: String, val index: QueryIndex)
 internal class HeldType(val raw: Class<*>, val leaf: Class<*>, val keys: List<Class<*>>)
 
 /**
- * Writes the query keywords of a property ([QueryKeywords]), whichever generator describes it, and collects the
- * `@QueryIndex` declarations of the [states] properties.
+ * Writes the query keywords of a property ([QueryFieldKeywords]) and collects the `@QueryIndex` declarations of the
+ * [states] properties.
  */
 internal class PropertyKeywords(private val states: Set<Class<*>>) {
     /** The property indexes of each state class, keyed by the property path to collect each field once. */

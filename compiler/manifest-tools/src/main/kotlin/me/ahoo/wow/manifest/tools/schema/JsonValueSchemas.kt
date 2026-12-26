@@ -23,7 +23,7 @@ import kotlin.reflect.KClass
 
 /**
  * Auto-derived JSON Schemas for `@JsonValue` scalar classes and numeric/boolean `@JsonValue` enumerations, shared by
- * [SchemaOverrides] so every constant and value class matches the exact JSON written by [WowJson].
+ * [DeclaredSchemas] and [ValueWriter] so every constant and value class matches the exact JSON written by [WowJson].
  */
 internal object JsonValueSchemas {
     private const val TYPE = "type"

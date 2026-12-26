@@ -29,6 +29,16 @@ internal object References {
     fun isReference(type: SchemaType): Boolean = javaTypeOf(type).isReferenceType
 
     /**
+     * Whether [type], a class, is a reference that refers to its one type argument (`Optional`, `AtomicReference`, a
+     * `Ref<T>` extending `AtomicReference<T>`): asked of Jackson with that argument bound to a type of its own.
+     */
+    fun refersToArgument(type: Class<*>): Boolean {
+        if (type.typeParameters.size != 1) return false
+        val java = StateJson.mapper.typeFactory.constructParametricType(type, Argument::class.java)
+        return java.isReferenceType && java.referencedType.rawClass == Argument::class.java
+    }
+
+    /**
      * What a value of [type] refers to: its one argument, or the scalar a type of none refers to; null for a type that
      * is no reference, or whose referent no schema tells.
      */
@@ -125,4 +135,7 @@ internal object References {
             else -> factory.constructParametricType(type.raw, *type.arguments.map(::javaTypeOf).toTypedArray())
         }
     }
+
+    /** A type of its own, bound to a reference's type parameter to see whether Jackson takes it as the referent. */
+    private class Argument
 }

@@ -38,14 +38,14 @@ internal class ObjectMember(
 
 /**
  * A member whose value's properties an object holds in its own place: the name of the [property], the [type] of the
- * value, the JVM [rawMember] declaring it, and the names its properties take there, as `@JsonUnwrapped` gives them
- * ([unwrapping]).
+ * value, the JVM [rawMember] declaring it, and the [prefix] and [suffix] its properties take there.
  */
 internal class UnwrappedMember(
     val property: String,
     val type: SchemaType,
     val rawMember: java.lang.reflect.Member,
-    val unwrapping: JsonUnwrapped,
+    val prefix: String,
+    val suffix: String,
 )
 
 /** The properties of each class's object that a schema describes, from its walked model. */
@@ -97,13 +97,22 @@ internal class ObjectMembers(private val models: WrittenModels) {
 
     /** The unwrapped members of [type]: the fields as they are declared, then the getters by their property's name. */
     fun unwrappedOf(type: SchemaType): List<UnwrappedMember> {
-        val fields = fieldsOf(type.raw).mapNotNull { field ->
-            unwrappingOf(field)?.let { UnwrappedMember(field.name, SchemaTypes.memberType(type, field), field, it) }
-        }
         val writtenUnwrapped = objectOf(type.raw)?.properties
-            ?.filter { it.unwrapped != null }
-            ?.mapTo(HashSet()) { it.internalName }
+            ?.mapNotNull { prop -> prop.unwrapped?.let { prop.internalName to it } }
+            ?.toMap()
             .orEmpty()
+        val fields = fieldsOf(type.raw).mapNotNull { field ->
+            val mark = unwrappingOf(field) ?: return@mapNotNull null
+            val effective = writtenUnwrapped[field.name]
+            UnwrappedMember(
+                field.name,
+                SchemaTypes.memberType(type, field),
+                field,
+                effective?.prefix ?: mark.prefix,
+                effective?.suffix ?: mark.suffix,
+            )
+        }
+        val fieldNames = fields.mapTo(HashSet()) { it.property }
         val methods = (listOf(type.raw) + OverriddenMembers.supertypes(type.raw))
             .flatMap { it.declaredMethods.asList() }
             .filter { it.parameterCount == 0 && !it.isSynthetic && !Modifier.isStatic(it.modifiers) }
@@ -111,9 +120,18 @@ internal class ObjectMembers(private val models: WrittenModels) {
         val getters = methods.groupBy { it.name }.toSortedMap().values.mapNotNull { overriding ->
             val getter = overriding.first()
             val property = propertyOf(getter)
+            if (property in fieldNames) return@mapNotNull null
+            val effective = writtenUnwrapped[property]
             val mark = unwrappingOf(getter, overriding.drop(1))
-                ?: overriding.takeIf { property in writtenUnwrapped }?.firstNotNullOfOrNull { unwrappingOf(it) }
-            mark?.let { UnwrappedMember(property, SchemaTypes.memberType(type, getter), getter, it) }
+                ?: overriding.takeIf { effective != null }?.firstNotNullOfOrNull { unwrappingOf(it) }
+                ?: return@mapNotNull null
+            UnwrappedMember(
+                property,
+                SchemaTypes.memberType(type, getter),
+                getter,
+                effective?.prefix ?: mark.prefix,
+                effective?.suffix ?: mark.suffix,
+            )
         }
         return fields + getters.sortedBy { it.property }
     }

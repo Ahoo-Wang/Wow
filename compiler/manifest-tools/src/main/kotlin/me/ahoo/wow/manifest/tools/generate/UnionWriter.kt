@@ -19,7 +19,6 @@ import com.fasterxml.jackson.annotation.JsonTypeName
 import me.ahoo.wow.manifest.tools.model.TypeIds
 import me.ahoo.wow.manifest.tools.schema.PolymorphicTypes
 import me.ahoo.wow.manifest.tools.schema.WireTypes
-import me.ahoo.wow.manifest.tools.schema.WowMixInSchemas
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
@@ -80,21 +79,35 @@ internal class UnionWriter(private val writer: SchemaWriter) {
 
     /**
      * The value of a property of [type] whose own [annotations] give it a type id, its [described] words inside; null
-     * for any other property. One that turns the type's id off holds the type's object.
+     * for any other property. One that turns the type's id off holds the type's object. Unless [memberDeclared] stands
+     * for the whole property, type-level guards still run on [type] before skipping earlier stages.
      */
-    fun identifiedOf(type: SchemaType, annotations: MemberAnnotations, described: () -> ObjectNode): Written? {
+    fun identifiedOf(
+        type: SchemaType,
+        annotations: MemberAnnotations,
+        memberDeclared: Boolean = false,
+        described: () -> ObjectNode,
+    ): Written? {
         if (subtypesOn(type.raw) != null) return null
         val typeId = annotations.jackson(JsonTypeInfo::class.java) ?: return null
         if (typeId.use == JsonTypeInfo.Id.NONE) {
+            if (!memberDeclared) {
+                References.requireNotStandalone(type, writer.declared::declares)
+                SchemaGuards.checkType(type.raw, writer.declared, writer.inputs.mixIns)
+            }
             return Written(alternatives(listOf(writer.reference(type, after = Stage.TYPE_ID))))
         }
         if (nameOf(type.raw, typeId, null) == null) return null
+        if (!memberDeclared) {
+            References.requireNotStandalone(type, writer.declared::declares)
+            SchemaGuards.checkType(type.raw, writer.declared, writer.inputs.mixIns)
+        }
         return identified(type, typeId, annotations.jackson(JsonSubTypes::class.java), described())
     }
 
     /** A type whose type id and subtypes a mix-in of Wow's declares, or a subtype one lists; null for any other. */
     fun mixedInOf(type: SchemaType): Written? {
-        val mixIns = WowMixInSchemas.WOW_JSON
+        val mixIns = writer.inputs.mixIns
         mixIns.mixInSpecOf(type.raw)?.let { mixedIn ->
             val schema = alternatives(mixedIn.subtypes.map { writer.reference(SchemaTypes.of(it.value.java)) })
             schema.put(WireTypes.CLASS_KEYWORD, type.raw.name)

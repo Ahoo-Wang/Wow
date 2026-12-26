@@ -19,7 +19,6 @@ import me.ahoo.wow.manifest.tools.generate.SchemaType
 import me.ahoo.wow.manifest.tools.generate.SchemaTypes
 import me.ahoo.wow.manifest.tools.model.ValueMember
 import me.ahoo.wow.manifest.tools.model.WrittenShapes
-import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.Type
 import java.lang.reflect.TypeVariable
@@ -114,8 +113,7 @@ internal object QueryFieldKeywords {
 
     /** Whether a value declared as [type] is written as its elements: a collection, a generic reference, or one of [CONTAINERS]. */
     private fun isContainer(type: Class<*>): Boolean =
-        type in CONTAINERS || Collection::class.java.isAssignableFrom(type) ||
-            (type.typeParameters.size == 1 && StateJson.mapper.constructType(type).isReferenceType)
+        type in CONTAINERS || Collection::class.java.isAssignableFrom(type) || References.refersToArgument(type)
 
     /** The class of the values [type] holds through its containers (Java reflection fallback when `KType` is absent). */
     fun valueClassOf(type: Type): Class<*> {

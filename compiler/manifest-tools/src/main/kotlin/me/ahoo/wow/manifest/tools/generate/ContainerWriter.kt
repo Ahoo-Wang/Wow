@@ -71,11 +71,8 @@ internal class ContainerWriter(private val writer: SchemaWriter) {
     }
 
     /** What a value of [type] refers to, unless the module declares the schema of the reference's own class. */
-    fun referentOf(type: SchemaType, where: String? = null): SchemaType? = when {
-        where != null -> References.referentOf(type, where, writer.declared::declares)
-        writer.declared.declares(type.raw) -> null
-        else -> References.referentOf(type)
-    }
+    fun referentOf(type: SchemaType, where: String? = null): SchemaType? =
+        References.referentOf(type, where ?: "a value", writer.declared::declares)
 
     /** Writes into [schema] the array a collection or an array of [type] met on its own is, each item by [item]. */
     fun writeItems(schema: ObjectNode, type: SchemaType, item: (SchemaType) -> ObjectNode) {
@@ -92,7 +89,7 @@ internal class ContainerWriter(private val writer: SchemaWriter) {
 
     private fun entriesOf(type: SchemaType, kotlinType: KType?, authored: Boolean, where: String?): ObjectNode {
         val key = SchemaTypes.argumentFor(type, Map::class.java, 0)
-        if (where != null) References.requireNoReferenceKey(key, where)
+        References.requireNoReferenceKey(key, where ?: "a value")
         val value = SchemaTypes.argumentFor(type, Map::class.java, 1)
         val schema = Json.node().put(SchemaMerging.TYPE, SchemaWriter.OBJECT)
         writeElement(
