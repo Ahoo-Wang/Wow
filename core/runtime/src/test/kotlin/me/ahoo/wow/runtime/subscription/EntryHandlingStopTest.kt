@@ -60,8 +60,9 @@ class EntryHandlingStopTest {
     private val subscription = Subscription("projection", SubscriptionFilter("shop")) { attempts.incrementAndGet() }
     private val options = testOptions()
     private val pause = PartitionPause(testGroup("group"), "projection", 0, options.systemic, Clock.systemUTC())
-    private val throttle =
-        PartitionThrottle(testGroup("group"), "projection", 0, 2, options.backpressure, Clock.systemUTC())
+    private val throttles =
+        PartitionThrottles(testGroup("group"), "projection", 0, 2, options.backpressure, Clock.systemUTC())
+    private val throttle = throttles.live
     private val running = RunningHandlings()
     private val handling = EntryHandling(
         testGroup("group"),
@@ -72,7 +73,7 @@ class EntryHandlingStopTest {
         options.retry,
         RuntimeFailures.DEFAULT,
         pause,
-        throttle,
+        throttles,
         Observer.NONE,
         Random(0),
         0L,
@@ -137,7 +138,7 @@ class EntryHandlingStopTest {
             options.retry,
             RuntimeFailures.DEFAULT,
             paused,
-            throttle,
+            throttles,
             Observer.NONE,
             Random(0),
             0L,
@@ -181,7 +182,7 @@ class EntryHandlingStopTest {
                 options.retry,
                 RuntimeFailures.DEFAULT,
                 paused,
-                throttle,
+                throttles,
                 Observer.NONE,
                 Random(0),
                 0L,
@@ -215,7 +216,8 @@ class EntryHandlingStopTest {
             SystemicFailureOptions(initialBackoff = backoff, maxBackoff = backoff),
             Clock.systemUTC(),
         )
-        val throttle = PartitionThrottle(testGroup("group"), "sink", 0, 1, options.backpressure, Clock.systemUTC())
+        val throttles = PartitionThrottles(testGroup("group"), "sink", 0, 1, options.backpressure, Clock.systemUTC())
+        val throttle = throttles.live
         val slot = AttemptSlot()
 
         /** What was held as the work after each retry ran, and whether it had room of its own. */
@@ -241,7 +243,7 @@ class EntryHandlingStopTest {
             twice.retry,
             RuntimeFailures.DEFAULT,
             pause,
-            throttle,
+            throttles,
             Observer.NONE,
             Random(0),
             0L,
@@ -267,12 +269,14 @@ class EntryHandlingStopTest {
             }
         }.fold({ it }, { it })
 
-        /** Nothing is held or waited for: room for a record, the throttle's one place, no pause's probe. */
+        /** Nothing is held or waited for: room for a record, both throttles' one place, no pause's probe. */
         fun assertNothingHeld(case: String) {
             budget.heldBytes.assert().describedAs(case).isEqualTo(0)
             budget.waiters.assert().describedAs(case).isEqualTo(0)
-            throttle.tryAcquireFast().assert().describedAs(case).isTrue()
-            throttle.release()
+            throttles.live.tryAcquireFast().assert().describedAs(case).isTrue()
+            throttles.live.release()
+            throttles.retries.tryAcquireFast().assert().describedAs(case).isTrue()
+            throttles.retries.release()
         }
     }
 
@@ -396,12 +400,18 @@ class EntryHandlingStopTest {
             val holding = checkNotNull(sink.budget.tryEnter()).also { it.built(250) }
             val waiting = async(start = CoroutineStart.UNDISPATCHED) { sink.budget.enter(never) }
             sink.budget.waiters.assert().isEqualTo(1)
+            // Holding the live throttle's only slot does not block afterRetry: it uses the parked-retry throttle.
+            sink.throttles.live.tryAcquireFast().assert().isTrue()
 
-            withTimeout(5.seconds) { sink.handling.afterRetry(entry, sink.slot) }.isSuccess.assert().isTrue()
-            // As the probe of a paused partition it waits for its turn, and for nothing else.
-            sink.pause.failed(cart("y"), FailureClass.SYSTEMIC, IllegalStateException("down"), probing = false)
-            withTimeout(5.seconds) { sink.handling.afterRetry(entry, sink.slot) }.isSuccess.assert().isTrue()
-            sink.pause.isPaused.assert().isFalse()
+            try {
+                withTimeout(5.seconds) { sink.handling.afterRetry(entry, sink.slot) }.isSuccess.assert().isTrue()
+                // As the probe of a paused partition it waits for its turn, and for nothing else.
+                sink.pause.failed(cart("y"), FailureClass.SYSTEMIC, IllegalStateException("down"), probing = false)
+                withTimeout(5.seconds) { sink.handling.afterRetry(entry, sink.slot) }.isSuccess.assert().isTrue()
+                sink.pause.isPaused.assert().isFalse()
+            } finally {
+                sink.throttles.live.release()
+            }
 
             sink.stamping.assert().containsExactly(250L to false, 250L to false)
             attempts.get().assert().isEqualTo(0)

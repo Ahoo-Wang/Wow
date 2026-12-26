@@ -219,6 +219,53 @@ class PartitionThrottleTest {
             .assert().isEqualTo(3)
     }
 
+    @Test
+    fun `PartitionThrottles keeps live and parked retries apart and reports only live to the observer`() {
+        val throttles = PartitionThrottles(
+            testGroup("group"),
+            "saga",
+            0,
+            max = 4,
+            BackpressureOptions(),
+            Clock.systemUTC(),
+            observer,
+        )
+        throttles.of(parkedRetry = false).assert().isSameAs(throttles.live)
+        throttles.of(parkedRetry = true).assert().isSameAs(throttles.retries)
+
+        val retryLines = logged(neutralFilter) {
+            throttles.retries.backpressure(cart("x"))
+            throttles.retries.isThrottled.assert().isTrue()
+            throttles.retries.state!!.limit.assert().isEqualTo(2)
+            throttles.live.isThrottled.assert().isFalse()
+            throttles.live.state.assert().isNull()
+            events.assert().isEmpty()
+            throttles.retries.succeeded()
+        }
+        throttles.retries.isThrottled.assert().isFalse()
+        events.assert().isEmpty()
+        retryLines.filter { "throttles parked retries of partition 0" in it }.assert().hasSize(1)
+        retryLines.filter { "stops throttling parked retries of partition 0" in it }.assert().hasSize(1)
+
+        throttles.live.backpressure(cart("x"))
+        throttles.live.isThrottled.assert().isTrue()
+        throttles.retries.isThrottled.assert().isFalse()
+        throttles.live.succeeded()
+        events.assert().containsExactly(true, false)
+    }
+
+    /** A filter that passes every log event through untouched. */
+    private val neutralFilter = object : TurboFilter() {
+        override fun decide(
+            marker: Marker?,
+            logger: Logger,
+            level: Level,
+            format: String?,
+            params: Array<out Any>?,
+            t: Throwable?,
+        ): FilterReply = FilterReply.NEUTRAL
+    }
+
     /** A stop that never comes. */
     private val never = CompletableDeferred<Unit>()
 

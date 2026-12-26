@@ -42,7 +42,7 @@ import kotlin.time.Duration
 
 /**
  * How a [SubscriptionWorker] handles one entry: its [subscription]'s handler attempted within its budget ([retry]), each
- * failure classified ([classification]), behind the partition's systemic [pause] and backpressure [throttle], which
+ * failure classified ([classification]), behind the partition's systemic [pause] and backpressure [throttles], which
  * the worker owns and hands over, and, for a sink's, behind the room its records take ([ExternalSink.records]), and
  * observed by [observer]. The worker runs it in the entry's lane; it holds no lock and no state of its own.
  */
@@ -56,7 +56,7 @@ internal class EntryHandling(
     private val retry: RetryPolicy,
     private val classification: FailureClassification,
     private val pause: PartitionPause,
-    private val throttle: PartitionThrottle,
+    private val throttles: PartitionThrottles,
     private val observer: Observer,
     /** The jitter of the backpressure backoff. */
     private val random: Random,
@@ -121,7 +121,7 @@ internal class EntryHandling(
      */
     suspend fun afterRetry(last: SourcedEntry, slot: AttemptSlot): Result<HandledEntry> {
         val work = subscription.afterRetry ?: return Result.success(HandledEntry.NOTHING)
-        return retried(last, slot, work = work)
+        return retried(last, slot, parkedRetry = true, work = work)
     }
 
     /** The observation of a handling of [sourced], in the trace the entry carries; its caller ends it. */
@@ -146,7 +146,8 @@ internal class EntryHandling(
      */
     @Suppress("TooGenericExceptionCaught") // A failure of the run is its result, whatever it is.
     suspend fun attemptRun(first: SourcedEntry, slot: AttemptSlot, block: suspend () -> RunHandled): RunHandled {
-        val entered = tryEnter() ?: enter(first.stream.ref)
+        val throttle = throttles.live
+        val entered = tryEnter(throttle) ?: enter(first.stream.ref, throttle)
         val handled = try {
             timed(slot, entered.grant) { block() } ?: RunHandled(0, timeoutOf(first))
         } catch (failure: Throwable) {
@@ -154,10 +155,10 @@ internal class EntryHandling(
             currentCoroutineContext().ensureActive()
             RunHandled(0, failure)
         } finally {
-            leave(entered)
+            leave(entered, throttle)
         }
         if (handled.done > 0) {
-            succeeded(first.stream.ref)
+            succeeded(first.stream.ref, throttle)
         }
         return handled
     }
@@ -177,9 +178,9 @@ internal class EntryHandling(
      * A downstream that pushed back ([FailureClass.BACKPRESSURE]: a command refused as busy, a wait
      * that ran out, a busy query store, a 429 with `Retry-After`) is not a failure of the aggregate:
      * the entry is tried again after the backpressure backoff with jitter, at least the `Retry-After`, without
-     * spending an attempt of the handler's budget, and the partition is throttled ([throttle]) until attempts succeed
-     * again; once [BackpressureOptions.maxAttempts] are spent, the aggregate parks as after any spent budget. It never
-     * pauses the partition, which would only slow the overloaded downstream's recovery further.
+     * spending an attempt of the handler's budget, and the partition's throttle ([throttles]) slows down until attempts
+     * succeed again; once [BackpressureOptions.maxAttempts] are spent, the aggregate parks as after any spent budget.
+     * It never pauses the partition, which would only slow the overloaded downstream's recovery further.
      */
     @Suppress("TooGenericExceptionCaught", "CyclomaticComplexMethod", "LongMethod")
     private suspend fun retried(
@@ -192,26 +193,27 @@ internal class EntryHandling(
         work: (suspend (AggregateRef) -> Unit)? = null,
     ): Result<HandledEntry> {
         val ref = sourced.stream.ref
+        val throttle = throttles.of(parkedRetry)
         val needsRoom = work == null
         var failures = 0
         var pushedBack = 0
         var unasked = beforeFirstAttempt
         while (true) {
-            val entered = tryEnter(needsRoom) ?: enter(ref, needsRoom)
+            val entered = tryEnter(throttle, needsRoom) ?: enter(ref, throttle, needsRoom)
             if (unasked != null) {
-                if (!mayStart(unasked, entered)) {
+                if (!mayStart(unasked, entered, throttle)) {
                     return Result.failure(LeaseLostException())
                 }
                 unasked = null
             }
             val failure = try {
                 val handled = attempt(sourced, slot, entered.grant, parkedRetry, work)
-                succeeded(ref)
+                succeeded(ref, throttle)
                 return Result.success(handled)
             } catch (rejected: HandlingRejectedException) {
                 Fatals.fatalIn(rejected)?.let { throw it }
                 // The handler reached a decision: what it depends on answers.
-                succeeded(ref)
+                succeeded(ref, throttle)
                 return Result.failure(rejected)
             } catch (failure: Throwable) {
                 // Never retried: the lane stops ([drain]).
@@ -220,7 +222,7 @@ internal class EntryHandling(
                 currentCoroutineContext().ensureActive()
                 failure
             } finally {
-                leave(entered)
+                leave(entered, throttle)
             }
             if (running.stop.isCompleted) {
                 giveUp(ref)
@@ -254,7 +256,7 @@ internal class EntryHandling(
     }
 
     /** Enters an attempt that has nothing to wait for; null when it has, holding nothing ([enter]). */
-    private fun tryEnter(needsRoom: Boolean = true): Entered? {
+    private fun tryEnter(throttle: PartitionThrottle, needsRoom: Boolean = true): Entered? {
         if (!pause.tryAdmitFast() || !throttle.tryAcquireFast()) {
             return null
         }
@@ -270,52 +272,52 @@ internal class EntryHandling(
     }
 
     /**
-     * Passes what an attempt for [ref] waits for, in this order: the partition's pause and throttle ([admitted]), then,
-     * for a sink's that builds records ([needsRoom]), the room they take. A wait there is an attempt not started: its
-     * handler's timeout does not run, it holds no room, and a stop gives it up at once ([giveUp]), holding nothing.
+     * Passes what an attempt for [ref] waits for, in this order: the partition's pause and [throttle] ([admitted]),
+     * then, for a sink's that builds records ([needsRoom]), the room they take. A wait there is an attempt not started:
+     * its handler's timeout does not run, it holds no room, and a stop gives it up at once ([giveUp]), holding nothing.
      *
      * A partition that paused while the attempt waited for room lets no attempt through but its probe: any other gives
      * everything back and starts over, behind the pause.
      */
     @Suppress("TooGenericExceptionCaught") // Releases what it passed on cancellation or any failure before rethrowing.
-    private suspend fun enter(ref: AggregateRef, needsRoom: Boolean = true): Entered {
+    private suspend fun enter(ref: AggregateRef, throttle: PartitionThrottle, needsRoom: Boolean = true): Entered {
         while (!running.stop.isCompleted) {
-            val admitted = if (admitted(ref)) PROBE else PLAIN
+            val admitted = if (admitted(ref, throttle)) PROBE else PLAIN
             if (records == null || !needsRoom) {
                 return admitted
             }
             val grant = try {
                 records.enter(running.stop)
             } catch (failure: Throwable) {
-                leave(admitted)
+                leave(admitted, throttle)
                 throw failure
             }
             if (grant == null) {
-                leave(admitted)
+                leave(admitted, throttle)
                 giveUp(ref)
             }
             val entered = Entered(admitted.probing, grant)
             if (entered.probing || !paused) {
                 return entered
             }
-            leave(entered)
+            leave(entered, throttle)
         }
         giveUp(ref)
     }
 
     /** Gives back what an attempt [entered] with, in the reverse order, the longest waiters of each let in. */
-    private fun leave(entered: Entered) {
+    private fun leave(entered: Entered, throttle: PartitionThrottle) {
         entered.grant?.close()
         throttle.release()
         pause.release(entered.probing)
     }
 
     /**
-     * Passes the partition's pause and throttle before an attempt for [ref]: whether it holds the pause's probe. A stop
-     * gives the wait up ([giveUp]), holding nothing.
+     * Passes the partition's pause and [throttle] before an attempt for [ref]: whether it holds the pause's probe. A
+     * stop gives the wait up ([giveUp]), holding nothing.
      */
     @Suppress("TooGenericExceptionCaught") // Releases the pause probe on cancellation or any failure before rethrowing.
-    private suspend fun admitted(ref: AggregateRef): Boolean {
+    private suspend fun admitted(ref: AggregateRef, throttle: PartitionThrottle): Boolean {
         val probing = pause.admit(running.stop) ?: giveUp(ref)
         val acquired = try {
             throttle.acquire(running.stop)
@@ -331,17 +333,21 @@ internal class EntryHandling(
     }
 
     /**
-     * Asks [starts], the pause, the throttle and any record room passed ([enter]), whether the first attempt may run.
+     * Asks [starts], the pause, [throttle] and any record room passed ([enter]), whether the first attempt may run.
      * When it may not, or the asking fails or is cancelled, everything [entered] holds is given back: no attempt was
      * made, so the pause hears neither a failure nor a success.
      */
-    private suspend fun mayStart(starts: suspend () -> Boolean, entered: Entered): Boolean {
+    private suspend fun mayStart(
+        starts: suspend () -> Boolean,
+        entered: Entered,
+        throttle: PartitionThrottle,
+    ): Boolean {
         var may = false
         try {
             may = starts()
         } finally {
             if (!may) {
-                leave(entered)
+                leave(entered, throttle)
             }
         }
         return may
@@ -363,7 +369,7 @@ internal class EntryHandling(
         awaitCancellation()
     }
 
-    private fun succeeded(ref: AggregateRef) {
+    private fun succeeded(ref: AggregateRef, throttle: PartitionThrottle) {
         pause.succeeded(ref)
         throttle.succeeded()
     }

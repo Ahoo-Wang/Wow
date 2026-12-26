@@ -44,6 +44,7 @@ internal class PartitionThrottle(
     private val options: BackpressureOptions,
     private val clock: Clock,
     private val observer: Observer = Observer.NONE,
+    private val scope: String = "",
 ) {
     /** Guarded by the monitor for writes; volatile so [isThrottled] and [succeeded] fast-path without locking. */
     @Volatile
@@ -167,8 +168,9 @@ internal class PartitionThrottle(
         }
         if (entered != null) {
             logger.warn {
-                "Subscription $subscription throttles partition $partition of group ${group.display}: the downstream of $ref " +
-                    "pushed back; it runs at most $entered handlings at once until handlings succeed again."
+                "Subscription $subscription throttles ${scope}partition $partition of group ${group.display}: " +
+                    "the downstream of $ref pushed back; it runs at most $entered handlings at once until handlings " +
+                    "succeed again."
             }
             observer.observed(ObservedEvent.PartitionThrottled(group, subscription, partition, true))
         }
@@ -194,7 +196,7 @@ internal class PartitionThrottle(
             }
         } ?: return
         logger.info {
-            "Subscription $subscription stops throttling partition $partition of group ${group.display} after " +
+            "Subscription $subscription stops throttling ${scope}partition $partition of group ${group.display} after " +
                 "${clock.millis() - left}ms: its handlings succeed again."
         }
         observer.observed(ObservedEvent.PartitionThrottled(group, subscription, partition, false))

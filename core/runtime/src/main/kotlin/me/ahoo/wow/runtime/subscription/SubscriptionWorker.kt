@@ -141,8 +141,8 @@ internal class SubscriptionWorker(
     /** Whether the partition is paused on a systemic failure, and the gate of each attempt. */
     internal val pause = PartitionPause(group, subscription.name, partition, options.systemic, clock, observer)
 
-    /** How many handlings run at once while the downstream pushes back. */
-    private val throttle = PartitionThrottle(
+    /** How many handlings run at once while the downstream pushes back: live and parked retries apart (#10337). */
+    private val throttles = PartitionThrottles(
         group,
         subscription.name,
         partition,
@@ -152,8 +152,8 @@ internal class SubscriptionWorker(
         observer,
     )
 
-    /** The throttle of the partition now, null while it holds nothing back. */
-    val throttled: ThrottledPartition? get() = throttle.state
+    /** The throttle of the partition's live handlings now, null while it holds nothing back. */
+    val throttled: ThrottledPartition? get() = throttles.live.state
 
     /** The pause of the partition now, null while it runs. */
     val paused: PausedPartition? get() = pause.state
@@ -174,7 +174,7 @@ internal class SubscriptionWorker(
         retry,
         classification,
         pause,
-        throttle,
+        throttles,
         observer,
         random,
         importedThrough,
