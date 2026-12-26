@@ -31,6 +31,7 @@ import me.ahoo.wow.viewstore.domain.view.ViewConfigs
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.support.StaticListableBeanFactory
 import org.springframework.http.HttpHeaders
+import org.springframework.mock.env.MockEnvironment
 import tools.jackson.databind.JsonNode
 
 /**
@@ -278,9 +279,10 @@ class ViewStoreCapabilitiesTest {
 
     @Test
     @OptIn(InternalWowApi::class)
-    fun `capabilities route bean should fall back to default QueryProperties limits when query bean is absent`() {
+    fun `capabilities route bean should bind QueryProperties from environment when query bean is absent`() {
         val emptyProvider = StaticListableBeanFactory().getBeanProvider(QueryProperties::class.java)
-        val route = ViewStoreConfiguration().viewStoreCapabilitiesRoute(emptyProvider)
+        val env = MockEnvironment().withProperty("wow.query.budgets.http.max-page-size", "42")
+        val route = ViewStoreConfiguration().viewStoreCapabilitiesRoute(emptyProvider, env)
         val call = object : RouteCall {
             override val caller: Caller = Caller.ANONYMOUS
             override val tenantId: String = Caller.DEFAULT_TENANT
@@ -290,7 +292,7 @@ class ViewStoreCapabilitiesTest {
             override val queries: Queries get() = error("unused")
         }
         val caps = runBlocking { route.capabilities(call) }
-        caps.limits.maxPageSize.assert().isEqualTo(DEFAULT_MAX_PAGE_SIZE)
+        caps.limits.maxPageSize.assert().isEqualTo(42)
         caps.limits.maxViewConfigBytes.assert().isEqualTo(ViewConfigs.MAX_CONFIG_BYTES)
     }
 

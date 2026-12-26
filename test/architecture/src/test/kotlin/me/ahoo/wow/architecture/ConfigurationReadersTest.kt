@@ -96,11 +96,15 @@ class ConfigurationReadersTest {
                 SomeRoutes.PAGE_KEY,
                 String::class.java,
             )
+            val first = listOf("wow.a", "wow.b").firstNotNullOfOrNull { environment.getProperty(it) }
+            fun bindKey(environment: Environment, key: String) =
+                Binder.get(environment)
+                    .bind(key, String::class.java)
             """.trimIndent(),
         )
         ConfigurationReaderRules.wowKeyReaders(root)
             .map { "${it.substringAfterLast('/').substringBefore(':')}:${it.substringAfter(':').substringBefore(':')}" }
-            .assert().containsExactly("ServerReads.kt:3", "ServerReads.kt:8")
+            .assert().containsExactly("ServerReads.kt:3", "ServerReads.kt:8", "ServerReads.kt:12", "ServerReads.kt:15")
     }
 
     @Test
@@ -181,7 +185,8 @@ class ConfigurationReadersTest {
                 "binds DatasetCatalogProperties itself, the one reader of its wow.query.dataset.catalog.* keys",
             "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
                 "AnalyticsCatalogConfiguration.kt" to
-                "binds the wow.clickhouse.* map handed to ClickHouseClients.of(settings), matching PortProviders",
+                "binds the wow.clickhouse.* map handed to ClickHouseClients.of(settings) and reads " +
+                "wow.clickhouse.database, matching PortProviders",
             "platform/analytics/insights/server/src/main/kotlin/me/ahoo/wow/analytics/insights/server/" +
                 "AnalyticsInsightsConfiguration.kt" to
                 "reads wow.bff.datasets.upstreams in a startup condition until #10486 binds it through properties",

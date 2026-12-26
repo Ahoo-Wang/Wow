@@ -23,7 +23,8 @@ import java.util.UUID
 /**
  * Capability-vs-command matrix for `GET /view-store/capabilities` (#10493): for each caller kind, every reported
  * boolean agrees with whether the service admits the corresponding HTTP command under [ViewStoreAuthorizer] and the
- * domain's application rule, naming explicitly the three reserved-owner divergences that exist today.
+ * domain's application rule, pinning the existing divergences (reserved-owner preferences and `claim-view`, plus
+ * ownerless shared writer `claim-view`) explicitly.
  */
 class ViewStoreCapabilitiesMatrixTest {
     private data class CallerCase(
@@ -45,46 +46,7 @@ class ViewStoreCapabilitiesMatrixTest {
                 ViewStoreRoles.SHARED_WRITER,
                 ViewStoreRoles.SYSTEM_WRITER,
             )
-            val cases = listOf(
-                CallerCase("anonymous", Who.ANONYMOUS),
-                CallerCase(
-                    "ownerless viewer",
-                    Who(mapOf(DevelopmentHeaders.USER to "viewer", DevelopmentHeaders.APP to Who.APP)),
-                ),
-                CallerCase("app-less member", Who.user("alice").withoutApp),
-                CallerCase("app-less shared writer", sharedWriter.withoutApp),
-                CallerCase("member", Who.user("alice")),
-                CallerCase("shared writer", sharedWriter),
-                CallerCase(
-                    "platform reader",
-                    Who.user("reader", ViewStoreContext.SYSTEM_TENANT_ID),
-                    isPlatformTenant = true,
-                ),
-                CallerCase(
-                    "system writer",
-                    Who.user("sys", ViewStoreContext.SYSTEM_TENANT_ID, ViewStoreRoles.SYSTEM_WRITER),
-                    isPlatformTenant = true,
-                ),
-                CallerCase("platform admin", platformAdmin, isPlatformTenant = true),
-                CallerCase(
-                    "shared writer acting as (shared)",
-                    Who.user("carol-shared", null, ViewStoreRoles.SHARED_WRITER)
-                        .with(DevelopmentHeaders.OWNER, ViewStoreContext.SHARED_OWNER_ID),
-                    isReservedOwner = true,
-                    preferencesDiffer = true,
-                    claimDiffers = true,
-                ),
-                CallerCase(
-                    "system writer acting as (system)",
-                    Who.user("sys-owner", ViewStoreContext.SYSTEM_TENANT_ID, ViewStoreRoles.SYSTEM_WRITER)
-                        .with(DevelopmentHeaders.OWNER, ViewStoreContext.SYSTEM_OWNER_ID),
-                    isPlatformTenant = true,
-                    isReservedOwner = true,
-                    preferencesDiffer = true,
-                ),
-            )
-
-            for (case in cases) {
+            for (case in callerCases(sharedWriter, platformAdmin)) {
                 val caps = store.get(CAPABILITIES, case.who).assertOk().json
                 val sharedSeeder = if (case.isPlatformTenant) platformAdmin.shared else sharedWriter.shared
                 verifyPersonal(store, case, caps)
@@ -94,6 +56,60 @@ class ViewStoreCapabilitiesMatrixTest {
                 verifyPreferencesAndWording(store, case, caps)
             }
         }
+    }
+
+    private fun callerCases(sharedWriter: Who, platformAdmin: Who): List<CallerCase> {
+        val platform = ViewStoreContext.SYSTEM_TENANT_ID
+        val shared = ViewStoreRoles.SHARED_WRITER
+        val system = ViewStoreRoles.SYSTEM_WRITER
+        val owner = DevelopmentHeaders.OWNER
+        return listOf(
+            CallerCase("anonymous", Who.ANONYMOUS),
+            CallerCase(
+                "ownerless viewer",
+                Who(mapOf(DevelopmentHeaders.USER to "viewer", DevelopmentHeaders.APP to Who.APP)),
+            ),
+            CallerCase(
+                "ownerless shared writer",
+                Who(
+                    mapOf(
+                        DevelopmentHeaders.USER to "viewer-shared",
+                        DevelopmentHeaders.APP to Who.APP,
+                        DevelopmentHeaders.ROLES to shared,
+                    ),
+                ),
+                claimDiffers = true,
+            ),
+            CallerCase("app-less member", Who.user("alice").withoutApp),
+            CallerCase("app-less shared writer", sharedWriter.withoutApp),
+            CallerCase("member", Who.user("alice")),
+            CallerCase("shared writer", sharedWriter),
+            CallerCase("platform reader", Who.user("reader", platform), isPlatformTenant = true),
+            CallerCase("system writer", Who.user("sys", platform, system), isPlatformTenant = true),
+            CallerCase("platform admin", platformAdmin, isPlatformTenant = true),
+            CallerCase(
+                "shared writer acting as (shared)",
+                Who.user("carol-shared", null, shared).with(owner, ViewStoreContext.SHARED_OWNER_ID),
+                isReservedOwner = true,
+                preferencesDiffer = true,
+                claimDiffers = true,
+            ),
+            CallerCase(
+                "system writer acting as (system)",
+                Who.user("sys-owner", platform, system).with(owner, ViewStoreContext.SYSTEM_OWNER_ID),
+                isPlatformTenant = true,
+                isReservedOwner = true,
+                preferencesDiffer = true,
+            ),
+            CallerCase(
+                "platform admin acting as (system)",
+                Who.user("admin-sys", platform, shared, system).with(owner, ViewStoreContext.SYSTEM_OWNER_ID),
+                isPlatformTenant = true,
+                isReservedOwner = true,
+                preferencesDiffer = true,
+                claimDiffers = true,
+            ),
+        )
     }
 
     private fun verifyPersonal(store: ViewStoreNode, case: CallerCase, caps: JsonNode) {

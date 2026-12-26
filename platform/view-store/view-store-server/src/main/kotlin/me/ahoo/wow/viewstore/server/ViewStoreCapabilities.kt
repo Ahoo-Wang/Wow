@@ -109,10 +109,7 @@ data class ViewStoreCapabilities(
 
 /** The view store's [ViewStoreCapabilities], a service route of the context: `GET /view-store/capabilities`. */
 class ViewStoreCapabilitiesRoute(private val limits: ViewStoreCapabilityLimits) {
-    /**
-     * Authoritative write capabilities and configured limits of the view store for the authenticated caller, aligned
-     * 1:1 with [ViewStoreAuthorizer] and HTTP query limits.
-     */
+    /** The caller's write capabilities and configured limits of the view store. */
     @ServiceRoute(method = RouteMethod.GET, path = "capabilities")
     suspend fun capabilities(call: RouteCall): ViewStoreCapabilities =
         ViewStoreCapabilities.of(call.caller, limits)

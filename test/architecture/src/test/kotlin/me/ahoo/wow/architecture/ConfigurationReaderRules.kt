@@ -60,34 +60,43 @@ object ConfigurationReaderRules {
         val lines = text.lines()
         return lines.mapIndexedNotNull { index, line ->
             val code = line.substringBefore("//").trim()
-            val match = ENVIRONMENT_READ.find(code)
-            val envRead = match != null &&
-                !code.contains("System.getProperty") &&
-                !code.contains("WowPropertiesBinder.bind")
-            val reads = envRead && joinCall(lines, index, code, match.range.first).let { call ->
-                call.contains("\"wow.") || constantRead?.containsMatchIn(call) == true ||
-                    parameterRead?.containsMatchIn(call) == true && ENVIRONMENT_RECEIVER.containsMatchIn(code)
-            }
-            if (reads || code.contains("${'$'}{wow.") && !code.startsWith("*")) "$path:${index + 1}: $code" else null
+            if (isWowKeyRead(lines, index, code, constantRead, parameterRead)) "$path:${index + 1}: $code" else null
         }
     }
 
-    /** Joins [lines] from [callStart] in [firstLine] until that call's opening `(` closes (at most 6 lines). */
+    private fun isWowKeyRead(
+        lines: List<String>,
+        index: Int,
+        code: String,
+        constantRead: Regex?,
+        parameterRead: Regex?,
+    ): Boolean {
+        if (code.contains("${'$'}{wow.") && !code.startsWith("*")) return true
+        val match = ENVIRONMENT_READ.find(code) ?: return false
+        if (code.contains("System.getProperty") || code.contains("WowPropertiesBinder.bind")) return false
+        val prev = if (index > 0) lines[index - 1].substringBefore("//").trim() else ""
+        val call = joinCall(lines, index, code, match.range.first)
+        return call.contains("\"wow.") || constantRead?.containsMatchIn(call) == true ||
+            parameterRead?.containsMatchIn(call) == true && ENVIRONMENT_RECEIVER.containsMatchIn("$prev $call")
+    }
+
+    /** Joins [lines] from [start] until the call opening at [callStart] in [firstLine] closes (at most 6 lines). */
     private fun joinCall(lines: List<String>, start: Int, firstLine: String, callStart: Int): String {
         val out = StringBuilder()
         var depth = 0
         var seenOpen = false
         for (i in start until minOf(lines.size, start + MAX_CALL_LINES)) {
-            val part = if (i == start) firstLine.substring(callStart) else lines[i].substringBefore("//").trim()
+            val part = if (i == start) firstLine else lines[i].substringBefore("//").trim()
             if (out.isNotEmpty()) out.append(' ')
             out.append(part)
-            for (ch in part) {
+            val scanFrom = if (i == start) callStart else 0
+            for (j in scanFrom until part.length) {
+                val ch = part[j]
                 if (ch == '(') {
                     depth++
                     seenOpen = true
-                } else if (ch == ')' && seenOpen) {
-                    depth--
-                    if (depth == 0) return out.toString()
+                } else if (ch == ')' && seenOpen && --depth == 0) {
+                    return out.toString()
                 }
             }
         }

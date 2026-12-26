@@ -47,6 +47,7 @@ import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.env.Environment
 
 /**
  * The view store's beans: its callers, its write rules, its derived ids, its access policies and the application its
@@ -161,9 +162,12 @@ class ViewStoreConfiguration {
     /** Authoritative capability probe (`GET /view-store/capabilities`) mounted from the Manifest. */
     @Bean
     @OptIn(InternalWowApi::class)
-    fun viewStoreCapabilitiesRoute(queryProperties: ObjectProvider<QueryProperties>): ViewStoreCapabilitiesRoute {
-        val configuredMaxPageSize = (queryProperties.ifAvailable ?: QueryProperties()).budgets.http.maxPageSize
-        val limits = ViewStoreCapabilityLimits(maxPageSize = configuredMaxPageSize.takeIf { it > 0 })
+    fun viewStoreCapabilitiesRoute(
+        queryProperties: ObjectProvider<QueryProperties>,
+        environment: Environment,
+    ): ViewStoreCapabilitiesRoute {
+        val properties = queryProperties.ifAvailable ?: QueryProperties.of(environment)
+        val limits = ViewStoreCapabilityLimits(maxPageSize = properties.budgets.http.maxPageSize.takeIf { it > 0 })
         return ViewStoreCapabilitiesRoute(limits)
     }
 

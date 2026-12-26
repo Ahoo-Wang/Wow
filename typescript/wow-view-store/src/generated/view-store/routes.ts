@@ -32,7 +32,7 @@ export class ViewStoreRoutes {
   }
 
   /**
-   * Authoritative write capabilities and configured limits of the view store for the authenticated caller, aligned 1:1 with ViewStoreAuthorizer and HTTP query limits.
+   * The caller's write capabilities and configured limits of the view store.
    * `GET /view-store/capabilities`
    */
   capabilities(options?: ServiceRouteOptions): Promise<ViewStoreCapabilities> {
