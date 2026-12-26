@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -43,6 +44,7 @@ import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.SnapshotTail
 import me.ahoo.wow.spi.log.SnapshotTailReader
+import me.ahoo.wow.spi.log.VersionPages
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.SnapshotLoaded.Outcome
 import me.ahoo.wow.spi.observation.Observer
@@ -562,5 +564,204 @@ class KernelLogReadTimeoutTest {
         }
         (thrown === boom).assert().isTrue()
         upstreamCancelledOnError.assert().isEqualTo(0)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `perAnswer gives each answer the whole timeout, and a total wait tells an overrun from an outage`() = runTest {
+        seedCart(versions = 6)
+        fun bounded(log: EventLog) = BoundedEventLog(log, 1.seconds, testScheduler.timeSource)
+
+        // Six answers 600ms apart: each within the second, all of them far past it.
+        val dripping = bounded(DrippingLog(backing, drip = 600.milliseconds))
+        dripping.perAnswer().read(ref).toList().assert().hasSize(6)
+        currentTime.assert().isEqualTo(3_600L)
+        val overrun = assertThrows<LogReadOverrunException> { dripping.read(ref).toList() }
+        overrun.timeout.assert().isEqualTo(1.seconds)
+        overrun.message.assert().isEqualTo("Timed out after 1s while reading streams of $ref.")
+        currentTime.assert().isEqualTo(4_600L)
+
+        // A log that stops answering is an outage to a rebuild, however much it answered before.
+        val hanging = bounded(DrippingLog(backing, answers = 2))
+        val stopped = assertThrows<StorageUnavailableException> { hanging.perAnswer().read(ref).toList() }
+        stopped.assert().isNotInstanceOf(LogReadOverrunException::class.java)
+        currentTime.assert().isEqualTo(5_600L)
+
+        // One that never answered is an outage to a command too, until a read made past the shared one was answered.
+        val silent = bounded(DrippingLog(backing, answers = 0))
+        val unanswered = assertThrows<StorageUnavailableException> { silent.forLoad().read(ref).toList() }
+        unanswered.assert().isNotInstanceOf(LogReadOverrunException::class.java)
+        val noted = silent.forLoad().apply { noteAnswered() }
+        assertThrows<LogReadOverrunException> { noted.read(ref).toList() }
+
+        // A point read's answer counts for the reads that share its load.
+        val loading = bounded(DrippingLog(backing, answers = 0)).forLoad()
+        loading.readTail(ref, 1, 0).streams.assert().hasSize(6)
+        assertThrows<LogReadOverrunException> { loading.read(ref).toList() }
+
+        // A log without a timeout is read as it is.
+        backing.perAnswer().assert().isSameAs(backing)
+        backing.noteAnswered()
+    }
+
+    @Test
+    fun `a rebuild from a base or a snapshot outlasts logReadTimeout while the log keeps answering`(): Unit =
+        runBlocking {
+            // On the wall clock, as the budget is counted: six answers take 180ms together, past the 150ms of one.
+            seedCart(versions = 6)
+            val k = kernel(DrippingLog(backing, drip = DRIP), readTimeout = DRIP * 5)
+            k.stateAt(cartModel, ref, 6, initialBase())!!.version.assert().isEqualTo(6)
+            val snapshot = snapshotOfFirst()
+            val restored = checkNotNull(k.snapshotState(cartModel, snapshot))
+            k.fromSnapshot(cartModel, snapshot, restored, 6)!!.version.assert().isEqualTo(6)
+
+            // A read whose caller waits, `/state`'s, still has the timeout for all its answers, and fails unavailable.
+            assertThrows<StorageUnavailableException> { k.stateAt(cartModel, ref, 6) }
+        }
+
+    @Test
+    fun `a rebuild from a base or a snapshot fails as unavailable once the log stops answering mid-stream`() = runTest {
+        seedCart(versions = 6)
+        val k = kernel(DrippingLog(backing, answers = 2), readTimeout = 1.seconds)
+        val fromBase = assertThrows<StorageUnavailableException> { k.stateAt(cartModel, ref, 6, initialBase()) }
+        fromBase.message.assert().contains("1s", "reading streams")
+        currentTime.assert().isEqualTo(1_000L)
+        val snapshot = snapshotOfFirst()
+        val restored = checkNotNull(k.snapshotState(cartModel, snapshot))
+        val fromSnapshot = assertThrows<StorageUnavailableException> {
+            k.fromSnapshot(cartModel, snapshot, restored, 6)
+        }
+        fromSnapshot.message.assert().contains("1s", "reading streams")
+        currentTime.assert().isEqualTo(2_000L)
+    }
+
+    @Test
+    fun `a command load whose log keeps answering past logReadTimeout fails with DecideTimeoutException`(): Unit =
+        runBlocking {
+            seedCart(versions = 6)
+            val log = DrippingLog(backing, drip = DRIP)
+            val failure = assertThrows<DecideTimeoutException> {
+                kernel(log, readTimeout = DRIP * 5).execute(cartModel, addApple("next"))
+            }
+            // No cause: classification walks the causes, and the overrun is a StorageUnavailableException.
+            failure.cause.assert().isNull()
+            failure.bounded.assert().isFalse()
+            failure.message.assert().contains("$ref", "wow.log.read-timeout (150ms)")
+                .containsPattern("at version [1-5] while")
+            log.reads.assert().isEqualTo(1)
+            backing.read(ref).toList().assert().hasSize(6)
+        }
+
+    @Test
+    fun `a command load names the version it reached, alone or in a batch, which loads the state once`() = runTest {
+        seedCart(versions = 6)
+        val log = DrippingLog(backing, answers = 3)
+        val k = kernel(log)
+        val alone = assertThrows<DecideTimeoutException> { k.execute(cartModel, addApple("next")) }
+        alone.message.assert().isEqualTo(
+            "Loading the state of $ref ran past wow.log.read-timeout (1s) at version 3 while the log was answering; " +
+                "the command committed nothing.",
+        )
+        log.reads.assert().isEqualTo(1)
+
+        val batched = assertThrows<DecideTimeoutException> {
+            k.executeBatch(cartModel, listOf(QueuedCommand(addApple("first")), QueuedCommand(addApple("second"))))
+        }
+        batched.message.assert().contains("at version 3 ")
+        batched.cause.assert().isNull()
+        // The slow load is not made a second time for the first command alone.
+        log.reads.assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `a retry of a committed request is answered as its duplicate though the load overruns`() = runTest {
+        seedCart(versions = 6)
+        val k = kernel(DrippingLog(backing, answers = 3))
+        val retry = Command("c-again", "r-5", ref, AddItem("apple", 1))
+        val answered = k.execute(cartModel, retry) as CommandOutcome.AlreadyCommitted
+        answered.stream.version.assert().isEqualTo(5)
+
+        val outcomes = k.executeBatch(cartModel, listOf(QueuedCommand(retry), QueuedCommand(addApple("next"))))
+        val first = (outcomes.first() as BatchOutcome.Done).outcome as CommandOutcome.AlreadyCommitted
+        first.stream.version.assert().isEqualTo(5)
+        outcomes.drop(1).assert().containsExactly(BatchOutcome.Again)
+    }
+
+    @Test
+    fun `a page read jointly with the snapshot counts as the log's answer when the streams after it run out of time`() =
+        runTest {
+            seedCart(versions = VersionPages.SIZE + 1)
+            val page = backing.read(ref, 1, VersionPages.SIZE).toList()
+            val joint = SnapshotTailReader { _, _ -> SnapshotTail.of(null, AggregateTail.of(page, emptyList())) }
+            val log = DrippingLog(backing, answers = 0)
+            val k = kernel(log, snapshots = InMemorySnapshotStore(), tailReaders = { joint })
+            val failure = assertThrows<DecideTimeoutException> { k.execute(cartModel, addApple("next")) }
+            failure.message.assert().contains("at version ${VersionPages.SIZE} ")
+            log.reads.assert().isEqualTo(1)
+        }
+
+    @Test
+    fun `a replay in place of a snapshot that does not fit names the version the replay reached`() = runTest {
+        seedCart(versions = 6)
+        val misfit = InMemorySnapshotStore().apply { save(snapshotOf(ref).copyWith(stateRevision = 99)) }
+        // The tail after the snapshot was read, an answer; the replay from version 1 gets none, or two.
+        for (answers in listOf(0, 2)) {
+            val k = kernel(DrippingLog(backing, answers = answers), snapshots = misfit)
+            val failure = assertThrows<DecideTimeoutException> { k.execute(cartModel, addApple("next")) }
+            failure.message.assert().contains("at version $answers ")
+        }
+    }
+
+    /** [delegate], whose `read` gives each stream [drip] after the one before, and hangs once it gave [answers]. */
+    private class DrippingLog(
+        private val delegate: EventLog,
+        private val drip: Duration = Duration.ZERO,
+        private val answers: Int = Int.MAX_VALUE,
+    ) : EventLog by delegate {
+        var reads = 0
+
+        override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {
+            reads++
+            var given = 0
+            delegate.read(ref, fromVersion, toVersion).collect { stream ->
+                if (given++ == answers) awaitCancellation()
+                delay(drip)
+                emit(stream)
+            }
+        }
+    }
+
+    /** Commits [versions] streams of the cart to [backing]: its creation, then an apple each, version n by `r-n`. */
+    private suspend fun seedCart(versions: Int) {
+        val seed = Kernel(backing, codec)
+        seed.execute(cartModel, Command("c-1", "r-1", ref, CreateCart("ahoo")))
+        for (n in 2..versions) {
+            seed.execute(cartModel, Command("c-$n", "r-$n", ref, AddItem("apple", 1)))
+        }
+    }
+
+    private fun addApple(id: String) = Command("c-$id", "r-$id", ref, AddItem("apple", 1))
+
+    private fun initialBase() = CachedState(cartModel.initialState(ref), 0)
+
+    /** The snapshot of the seeded cart at version 1, as its log proves it. */
+    private suspend fun snapshotOfFirst(): SnapshotRecord {
+        val first = backing.read(ref, 1, 1).toList().single()
+        val state = checkNotNull(Kernel(backing, codec).stateAt(cartModel, ref, 1))
+        return SnapshotRecord(
+            ref = ref,
+            version = 1,
+            schemaFingerprint = codec.stateSchemaFingerprint(cartModel),
+            state = codec.stateText(state.state),
+            firstEventTime = first.commitTime,
+            lastEventTime = first.commitTime,
+            scope = first.scope,
+            operator = first.operator,
+        )
+    }
+
+    private companion object {
+        /** Between two answers of a log that keeps answering. */
+        val DRIP = 30.milliseconds
     }
 }

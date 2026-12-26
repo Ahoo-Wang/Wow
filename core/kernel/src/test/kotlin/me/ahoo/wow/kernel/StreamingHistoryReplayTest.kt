@@ -438,9 +438,11 @@ class StreamingHistoryReplayTest {
                 snapshots = snapshots,
                 options = KernelOptions(logReadTimeout = 500.milliseconds),
             )
-            assertThrows<StorageUnavailableException> {
+            val failure = assertThrows<DecideTimeoutException> {
                 kernel.execute(model(), Command("cmd-next", "req-next", ref, Increment(1)))
             }
+            failure.cause.assert().isNull()
+            failure.message.assert().contains("wow.log.read-timeout")
         }
     }
 
