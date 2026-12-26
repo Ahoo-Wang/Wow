@@ -1291,14 +1291,6 @@ public final class me/ahoo/wow/spi/snapshot/PendingSnapshot$Companion {
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/spi/snapshot/SnapshotTag;)Lme/ahoo/wow/spi/snapshot/PendingSnapshot;
 }
 
-public final class me/ahoo/wow/spi/snapshot/ReadConsistency : java/lang/Enum {
-	public static final field BOUNDED_STALE Lme/ahoo/wow/spi/snapshot/ReadConsistency;
-	public static final field LINEARIZABLE Lme/ahoo/wow/spi/snapshot/ReadConsistency;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/spi/snapshot/ReadConsistency;
-	public static fun values ()[Lme/ahoo/wow/spi/snapshot/ReadConsistency;
-}
-
 public final class me/ahoo/wow/spi/snapshot/RebuildSnapshot {
 	public static final field Companion Lme/ahoo/wow/spi/snapshot/RebuildSnapshot$Companion;
 	public fun equals (Ljava/lang/Object;)Z
@@ -1471,9 +1463,7 @@ public abstract interface class me/ahoo/wow/spi/snapshot/SnapshotStore {
 	public abstract fun getRebuilds ()Lme/ahoo/wow/spi/snapshot/SnapshotRebuildStore;
 	public fun getWritesInFlight ()I
 	public abstract fun load (Lme/ahoo/wow/api/aggregate/AggregateRef;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun load (Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/spi/snapshot/ReadConsistency;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun loadAll (Ljava/util/Collection;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun loadAll (Ljava/util/Collection;Lme/ahoo/wow/spi/snapshot/ReadConsistency;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun save (Lme/ahoo/wow/spi/snapshot/SnapshotRecord;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun saveAll (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
