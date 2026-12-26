@@ -915,6 +915,15 @@ class UnheldStateMembersTest {
             .assert().isEmpty()
         warnings.assert().hasSize(1)
         warnings.single().assert().contains(UnbuiltWholeTag::class.java.name, "code")
+
+        val holderIgnored = complete(HoldsHolderIgnoredKeptTag::class.java).exceptionOrNull()
+        holderIgnored.assert().isInstanceOf(IllegalStateException::class.java)
+        holderIgnored!!.message.assert().contains("${KeptWholeTag::class.java.name}#seen (${Why.IGNORED.text})")
+    }
+
+    class HoldsHolderIgnoredKeptTag(val id: String = "i") {
+        @JsonIgnoreProperties("seen")
+        val tag: KeptWholeTag = KeptWholeTag()
     }
 
     @Test

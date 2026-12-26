@@ -21,6 +21,7 @@ import java.lang.reflect.Modifier
 import kotlin.reflect.KFunction
 import kotlin.reflect.KParameter
 import kotlin.reflect.KType
+import kotlin.reflect.KVisibility
 import kotlin.reflect.full.primaryConstructor
 
 /**
@@ -37,10 +38,11 @@ internal object GivenMemberProbe {
         name: String,
         read: (Any) -> Any?,
         matchByEffect: Boolean = false,
+        allowFallbackConstant: Boolean = false,
     ): Boolean? = if (type.rawClass.isAnnotationPresent(Metadata::class.java)) {
-        roundTripsKotlin(type, name, read, matchByEffect)
+        roundTripsKotlin(type, name, read, matchByEffect, allowFallbackConstant)
     } else {
-        roundTripsJava(type, name, read)
+        roundTripsJava(type, name, read, allowFallbackConstant)
     }
 
     /**
@@ -70,18 +72,25 @@ internal object GivenMemberProbe {
         name: String,
         read: (Any) -> Any?,
         matchByEffect: Boolean,
+        allowFallbackConstant: Boolean,
     ): Boolean? {
         val ctor = attempt { type.rawClass.kotlin.primaryConstructor } ?: return null
+        val fallback = allowFallbackConstant && ctor.visibility != KVisibility.PUBLIC
         val direct = ctor.parameters.firstOrNull { it.name == name }
         return when {
-            direct != null -> roundTripsKotlinParam(type, direct, read)
-            matchByEffect -> roundTripsKotlinByEffect(type, ctor, read)
+            direct != null -> roundTripsKotlinParam(type, direct, read, fallback)
+            matchByEffect -> roundTripsKotlinByEffect(type, ctor, read, fallback)
             else -> null
         }
     }
 
     @Suppress("ReturnCount")
-    private fun roundTripsKotlinByEffect(type: JavaType, ctor: KFunction<Any>, read: (Any) -> Any?): Boolean? {
+    private fun roundTripsKotlinByEffect(
+        type: JavaType,
+        ctor: KFunction<Any>,
+        read: (Any) -> Any?,
+        allowFallbackConstant: Boolean,
+    ): Boolean? {
         val instance = buildKotlin(type) ?: return null
         val current = attempt { read(instance) }
         val unchanged = StateSnapshotProbe.snapshotOf(type, instance)
@@ -92,13 +101,20 @@ internal object GivenMemberProbe {
             val other = buildKotlin(type, mapOf(paramName to given)) ?: continue
             if (StateSnapshotProbe.valuesEqual(attempt { read(other) }, current)) continue
             val changed = StateSnapshotProbe.snapshotOf(type, other) ?: return null
-            return attempt { StateSnapshotProbe.verdictOf(read, other, current, unchanged, changed) }
+            return attempt {
+                StateSnapshotProbe.verdictOf(read, other, current, unchanged, changed, allowFallbackConstant)
+            }
         }
         return null
     }
 
     @Suppress("ReturnCount")
-    private fun roundTripsKotlinParam(type: JavaType, parameter: KParameter, read: (Any) -> Any?): Boolean? {
+    private fun roundTripsKotlinParam(
+        type: JavaType,
+        parameter: KParameter,
+        read: (Any) -> Any?,
+        allowFallbackConstant: Boolean,
+    ): Boolean? {
         val paramName = parameter.name ?: return null
         val instance = buildKotlin(type) ?: return null
         val current = attempt { read(instance) }
@@ -107,13 +123,26 @@ internal object GivenMemberProbe {
         val other = buildKotlin(type, mapOf(paramName to given)) ?: return null
         val changed = StateSnapshotProbe.snapshotOf(type, other) ?: return null
         return attempt {
-            StateSnapshotProbe.verdictOf(read, other, current, StateSnapshotProbe.snapshotOf(type, instance), changed)
+            StateSnapshotProbe.verdictOf(
+                read,
+                other,
+                current,
+                StateSnapshotProbe.snapshotOf(type, instance),
+                changed,
+                allowFallbackConstant,
+            )
         }
     }
 
     @Suppress("ReturnCount")
-    private fun roundTripsJava(type: JavaType, name: String, read: (Any) -> Any?): Boolean? {
+    private fun roundTripsJava(
+        type: JavaType,
+        name: String,
+        read: (Any) -> Any?,
+        allowFallbackConstant: Boolean,
+    ): Boolean? {
         val base = javaBaseline(type) ?: return null
+        val fallback = allowFallbackConstant && !Modifier.isPublic(base.ctor.modifiers)
         val current = attempt { read(base.instance) }
         val unchanged = StateSnapshotProbe.snapshotOf(type, base.instance)
         for (index in candidateJavaIndices(base.ctor, name)) {
@@ -121,7 +150,9 @@ internal object GivenMemberProbe {
             val other = invokeJava(base.ctor, base.baseArgs.copyOf().apply { this[index] = given }) ?: continue
             if (StateSnapshotProbe.valuesEqual(attempt { read(other) }, current)) continue
             val changed = StateSnapshotProbe.snapshotOf(type, other) ?: return null
-            return attempt { StateSnapshotProbe.verdictOf(read, other, current, unchanged, changed) }
+            return attempt {
+                StateSnapshotProbe.verdictOf(read, other, current, unchanged, changed, fallback)
+            }
         }
         return null
     }

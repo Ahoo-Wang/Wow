@@ -86,7 +86,7 @@ internal object WrittenSchemaParity {
     fun problem(problems: List<String>): String =
         "Generated schemas disagree with what Wow's JSON writes: ${problems.joinToString("; ")}. " +
             "Fix the type's Jackson annotations so its written JSON and schema agree, or declare the schema explicitly " +
-            "in wow { schemaOverrides.put(\"<class or class#property>\", \"<JSON Schema>\") }."
+            "in wow { schemaOverrides.put(\"<class or class#property>\", \"<JSON Schema>\") } and give it a reader."
 
     internal class Walk(
         private val defs: Map<String, Any?>,

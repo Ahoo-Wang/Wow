@@ -243,10 +243,11 @@ class SgPropTypeInfoNameAbstract(val id: String) {
     val card: SgUntypedAbstract get() = error("unused")
 }
 
-class SgPropTypeInfoNameConverted(val id: String) {
-    @get:JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
-    val card: SgConvertedFinal get() = SgConvertedFinal("a")
-}
+class SgPropTypeInfoNameConverted(
+    val id: String,
+    @field:JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
+    val card: SgConvertedFinal,
+)
 
 class SgPropTypeInfoNoneConverted(
     val id: String,

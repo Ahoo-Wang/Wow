@@ -324,7 +324,8 @@ class ValueShapesTest {
             "Jackson writes $holder as the value of its member $holder.card, a ${ExtraCard::class.java.name}, not as " +
                 "its own properties or constants, so its schema would not be what is written: declare it in wow { " +
                 "schemaOverrides.put(\"$holder\", \"<JSON Schema>\") }, the schema of what $holder.card writes, each " +
-                "@Sensitive value it holds marked (x-wow-sensitive), or hold ${ExtraCard::class.java.name} itself.",
+                "@Sensitive value it holds marked (x-wow-sensitive), and give it a reader, or hold " +
+                "${ExtraCard::class.java.name} itself.",
         )
         // An enumeration whose @JsonValue writes a class, ahead of the description of its constants as strings.
         val kind = VsCardKind::class.java.name
@@ -378,7 +379,7 @@ class ValueShapesTest {
                 "a java.lang.String, so its schema would not be what is written: declare it in wow { " +
                 "schemaOverrides.put(\"${VsRawValuedProperty::class.java.name}#v\", \"<JSON Schema>\") } or declare " +
                 "it in wow { schemaOverrides.put(\"$raw\", \"<JSON Schema>\") }, the schema of what $raw.card() " +
-                "writes, each @Sensitive value it holds marked (x-wow-sensitive), or hold " +
+                "writes, each @Sensitive value it holds marked (x-wow-sensitive), and give it a reader, or hold " +
                 "${ExtraCard::class.java.name} itself.",
         )
     }

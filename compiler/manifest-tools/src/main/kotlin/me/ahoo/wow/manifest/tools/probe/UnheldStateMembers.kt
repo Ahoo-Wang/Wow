@@ -57,9 +57,11 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
  *
  * Not refused, since the build cannot tell which member they set: the members of an object whose class, at any level,
  * has a property Wow's JSON writes and reads back through a setter or a creator's parameter of no field of its own,
- * or whose any-setter reads back its any-getter's entries; an ignored member among them is a known miss. Not walked: a
- * class its reader reads whole (a delegating creator, a deserializer of its own), nor what a wrapper so read, or read as
- * another value, is written as.
+ * or whose any-setter reads back its any-getter's entries; an ignored member among them is a known miss. A non-platform
+ * bean object whose reader is a custom deserializer or converter (`Node.ReaderKind.CUSTOM`) is probed across a real
+ * snapshot round trip and checked against its holder's ignorals/inclusions (#10389): any assignable member whose value
+ * is lost is refused, and an uninstantiable class is warned of via [UnprobedClasses]. Not walked: a delegating creator
+ * or what a wrapper read as another value is written as.
  */
 internal object UnheldStateMembers {
     /** Why a member is not held: what Wow's JSON does with it. */
@@ -272,15 +274,19 @@ internal object UnheldStateMembers {
         val marked = ignoreMarked(reading, reads, writes)
         val accessMarked = accessMarked(reading, reads, writes)
         return members.mapNotNull { member ->
+            val definitionNames = definitionNamesOf(member, writes, reads)
+            val names = internalNamesOf(member, members, definitionNames)
+            val isWritten = names.any { it in written }
+            val wireNames = (writes.findProperties() + reads.findProperties())
+                .filter { it.internalName in names }
+                .mapTo(HashSet()) { it.name }
+            holderUnheldWhy(owner, wireNames, isWritten)?.let { return@mapNotNull member to it }
             onProbed()
             val roundTrip = member.snapshotSlot?.let(StateSnapshotProbe::roundTrips)
             if (roundTrip != false) return@mapNotNull null
-            val definitionNames = definitionNamesOf(member, writes, reads)
-            val names = internalNamesOf(member, members, definitionNames)
             val explicitlyIgnored = member.accessors.any { it in marked || it in accessMarked } ||
                 definitionNames.any { it in reads.ignoredPropertyNames } ||
                 names.any { it in classIgnoredNames }
-            val isWritten = names.any { it in written }
             val excluded = includedNames != null && member.name !in includedNames && names.none { it in includedNames }
             val ignoredType = isIgnoredType(reading, member.valueType)
             member to whyRoundTripLost(ignoredType, excluded, isWritten, explicitlyIgnored, member.transientField)

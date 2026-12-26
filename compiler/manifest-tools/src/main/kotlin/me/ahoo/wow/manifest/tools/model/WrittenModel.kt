@@ -364,7 +364,11 @@ internal sealed interface WrittenNode {
     data class Bean(override val type: JavaType, val ref: Int) : WrittenNode
 
     /** A scalar Wow's JSON writes by the [serializer] of that class. */
-    data class Scalar(override val type: JavaType, val serializer: String) : WrittenNode
+    data class Scalar(
+        override val type: JavaType,
+        val serializer: String,
+        val unreadable: Boolean = false,
+    ) : WrittenNode
 
     /** An enumeration, written as its [values], in declaration order. */
     data class Enum(override val type: JavaType, val values: List<EnumValue>) : WrittenNode
@@ -376,7 +380,11 @@ internal sealed interface WrittenNode {
     enum class JsonKind { STRING, INTEGER, NUMBER, BOOLEAN, NULL }
 
     /** An array or a collection of [element]s. */
-    data class Array(override val type: JavaType, val element: WrittenNode) : WrittenNode
+    data class Array(
+        override val type: JavaType,
+        val element: WrittenNode,
+        val unreadable: Boolean = false,
+    ) : WrittenNode
 
     /** A map of [key]s, written as names, to [value]s; [readableKey] is false when the reader has no key deserializer. */
     data class Map(
@@ -384,10 +392,15 @@ internal sealed interface WrittenNode {
         val key: WrittenNode,
         val value: WrittenNode,
         val readableKey: Boolean,
+        val unreadable: Boolean,
     ) : WrittenNode
 
     /** A reference (`Optional`, `AtomicReference`), written as its [content] or as null. */
-    data class Reference(override val type: JavaType, val content: WrittenNode) : WrittenNode
+    data class Reference(
+        override val type: JavaType,
+        val content: WrittenNode,
+        val unreadable: Boolean,
+    ) : WrittenNode
 
     /**
      * A polymorphic value: its [typeId] (null for a sealed type with none, written as its subclass without an id) and
@@ -398,7 +411,8 @@ internal sealed interface WrittenNode {
      * be another, so the branch says what the reader reads and needs, not what every value writes; [readType] the
      * concrete class the reader reads values of this union as (when `@JsonDeserialize(as = …)` applies, beside named
      * subtypes or alone, #8096 item 2); [customReader] whether a custom deserializer overrides `deserializeWithType`
-     * for this union so Jackson's own type-id resolver does not dispatch it.
+     * for this union so Jackson's own type-id resolver does not dispatch it; [unreadable] is true when [typeId] is null
+     * and the reader has no deserializer for [type] itself.
      */
     data class Union(
         override val type: JavaType,
@@ -408,6 +422,7 @@ internal sealed interface WrittenNode {
         val readAs: Boolean = false,
         val readType: Class<*>? = null,
         val customReader: Boolean = false,
+        val unreadable: Boolean = false,
     ) : WrittenNode
 
     /**

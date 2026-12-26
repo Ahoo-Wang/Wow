@@ -290,6 +290,13 @@ class UnreadEventMemberSitesTest {
             .assert().isEmpty()
         warnings.assert().hasSize(1)
         warnings.single().assert().contains(UsCustomUnbuilt::class.java.name, "code")
+
+        problemsOf(UsCustomHolderIgnored::class.java).assert().containsExactly("seen" to "IGNORED")
+
+        // Private-constructor custom-read value whose reader maps unknown synthetic strings to a fallback constant
+        // is not falsely refused (#10389), while an @JsonIgnore member on it is still refused.
+        problemsOf(UsCustomFallbackHolder::class.java).assert().isEmpty()
+        problemsOf(UsCustomFallbackIgnoredHolder::class.java).assert().containsExactly("secret" to "IGNORED")
     }
 
     @JsonDeserialize(using = UsCustomLostVarReader::class)
@@ -354,6 +361,43 @@ class UnreadEventMemberSitesTest {
     }
 
     class UsCustomUnbuiltHolder(val tag: UsCustomUnbuilt)
+
+    class UsCustomHolderIgnored(
+        @field:JsonIgnoreProperties("seen")
+        val tag: UsCustomKept = UsCustomKept(),
+    )
+
+    @JsonDeserialize(using = UsCustomFallbackReader::class)
+    class UsCustomFallback private constructor(val code: String) {
+        companion object {
+            val OPEN = UsCustomFallback("OPEN")
+            val UNKNOWN = UsCustomFallback("UNKNOWN")
+            fun of(code: String): UsCustomFallback = if (code == "OPEN") OPEN else UNKNOWN
+        }
+    }
+
+    class UsCustomFallbackReader : ValueDeserializer<UsCustomFallback>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UsCustomFallback =
+            UsCustomFallback.of(ctxt.readTree(p).path("code").asString(""))
+    }
+
+    class UsCustomFallbackHolder(val status: UsCustomFallback = UsCustomFallback.OPEN)
+
+    @JsonDeserialize(using = UsCustomFallbackIgnoredReader::class)
+    class UsCustomFallbackIgnored private constructor(val code: String, @JsonIgnore val secret: String) {
+        companion object {
+            val UNKNOWN = UsCustomFallbackIgnored("UNKNOWN", "")
+            fun of(code: String): UsCustomFallbackIgnored =
+                if (code == "OPEN") UsCustomFallbackIgnored("OPEN", "") else UNKNOWN
+        }
+    }
+
+    class UsCustomFallbackIgnoredReader : ValueDeserializer<UsCustomFallbackIgnored>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UsCustomFallbackIgnored =
+            UsCustomFallbackIgnored.of(ctxt.readTree(p).path("code").asString(""))
+    }
+
+    class UsCustomFallbackIgnoredHolder(val status: UsCustomFallbackIgnored = UsCustomFallbackIgnored.UNKNOWN)
 
     @Test
     fun `a state's member its class's ignorals do not read back is refused where the build cannot probe it`() {

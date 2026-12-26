@@ -792,7 +792,7 @@ class ValueClassTypeIdParityTest {
     @JvmInline
     value class CreatorStringOfBadBean(val bean: BadBean) {
         @JsonValue
-        fun json(): String = bean.toString()
+        fun json(): String = (bean.pay as? BadCard)?.last4.orEmpty()
 
         companion object {
             @JvmStatic

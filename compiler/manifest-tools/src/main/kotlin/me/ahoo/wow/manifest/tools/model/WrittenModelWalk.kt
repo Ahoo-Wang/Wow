@@ -236,7 +236,7 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
     ): Node {
         val name = serializer.javaClass.name
         return when (val shapeOf = WrittenShapes.SERIALIZERS[name]) {
-            Shape.SCALAR -> Node.Scalar(type, name)
+            Shape.SCALAR -> Node.Scalar(type, name, unreadable = isUnreadable(type))
             Shape.CONTAINER -> containerOf(type, serializer, property, readProperty, readMembers, checkMapKey, kotlin)
             Shape.REFERENCE -> referenceOf(type, serializer, property, readProperty, checkMapKey, kotlin)
             Shape.VALUE -> Node.Declared(type, "its serializer $name", unreadable = isUnreadable(type))
@@ -336,12 +336,14 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
                 WrittenModelWalkHelpers.keyOf(scope.writer, writing, type.keyType),
                 contentOf(type.contentType),
                 readableKey = !checkMapKey || scope.lookups.hasKeyReader(type.keyType, readProperty, readMembers),
+                unreadable = isUnreadableContainer(type, readProperty),
             )
-            type.isArrayType || type.isCollectionLikeType -> Node.Array(type, contentOf(type.contentType))
+            type.isArrayType || type.isCollectionLikeType ->
+                Node.Array(type, contentOf(type.contentType), unreadable = isUnreadableContainer(type, readProperty))
             Iterable::class.java.isAssignableFrom(type.rawClass) -> {
                 val elem = type.findTypeParameters(Iterable::class.java).firstOrNull()
                     ?: writing.constructType(Any::class.java)
-                Node.Array(type, contentOf(elem))
+                Node.Array(type, contentOf(elem), unreadable = isUnreadableContainer(type, readProperty))
             }
             else -> Node.Unknown(type, serializer.javaClass.name, "a container's serializer of no container type")
         }
@@ -380,12 +382,24 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
                 checkMapKey = checkMapKey,
                 kotlin = KotlinArguments.contentOf(type, kotlin),
             ),
+            unreadable = isUnreadable(type, readProperty),
         )
     }
 
-    private fun isUnreadable(type: JavaType): Boolean = isUnreadable(scope.lookups.readerOf(type, null))
+    private fun isUnreadableContainer(type: JavaType, readProperty: BeanProperty?): Boolean =
+        !type.isArrayType && type.rawClass !in STANDARD_CONTAINERS && isUnreadable(type, readProperty)
+
+    private fun isUnreadable(type: JavaType, readProperty: BeanProperty? = null): Boolean =
+        isUnreadable(scope.lookups.readerOf(type, readProperty))
 
     private companion object {
         const val JACKSON = "tools.jackson."
+        val STANDARD_CONTAINERS: Set<Class<*>> = setOf(
+            Map::class.java,
+            List::class.java,
+            Set::class.java,
+            Collection::class.java,
+            Iterable::class.java,
+        )
     }
 }

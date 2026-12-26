@@ -123,7 +123,7 @@ class SealedTypeSchemasTest {
                 "it declares a type id (@JsonTypeInfo) and lists no subtypes of its own, so Jackson writes the class " +
                 "of each value, which this build cannot know. Declare the classes a value is written as with @JsonSubTypes, make the " +
                 "type a sealed class or interface, or declare its schema in wow { schemaOverrides.put(\"<the class's " +
-                "binary name>\", \"<JSON Schema>\") }.",
+                "binary name>\", \"<JSON Schema>\") } and give it a reader.",
         )
         assertThrows<IllegalStateException> { complete(Tariff::class.java) }.message.assert().contains(
             "${Tariff::class.java.name}.fee (${Fee::class.java.name}): its subclass ${Fee.Custom::class.java.name} is " +

@@ -91,7 +91,8 @@ internal object SchemaGuards {
         }
         check(!hasObjectIdentity(rawClass)) {
             "Jackson writes ${rawClass.name} with object identity (@JsonIdentityInfo), so a reference can be written " +
-                "as an id alone and cannot be read back from a standalone document: ${declaration(rawClass.name)}."
+                "as an id alone and cannot be read back from a standalone document: ${declaration(rawClass.name)} and " +
+                "give it a reader."
         }
         heldKindOf(rawClass)?.let { error(heldTypeStop(rawClass, it)) }
     }
@@ -104,8 +105,8 @@ internal object SchemaGuards {
         wrappedDuration(member.kotlinType)?.let { wrapper ->
             error(
                 "Wow's JSON writes $key, a ${wrapper.name} over a kotlin.time.Duration, as Kotlin's internal " +
-                    "encoding of the duration, which no unit reads: ${declaration(key)}, or hold a " +
-                    "kotlin.time.Duration.",
+                    "encoding of the duration, which no unit reads: ${declaration(key)} and give it a reader, or " +
+                    "hold a kotlin.time.Duration.",
             )
         }
         checkValueClassMember(key, member.kotlinType, type.raw, declared)
@@ -114,11 +115,11 @@ internal object SchemaGuards {
                 if (bad == Void::class.java) {
                     "$key holds java.lang.Void (Kotlin Nothing?), which can only ever hold null and is not a " +
                         "supported contract type: declare the nullable supertype (for example Long? or String?) " +
-                        "instead, or ${declaration(key)}."
+                        "instead, or ${declaration(key)} and give it a reader."
                 } else {
                     "Wow's JSON does not write ${bad.name}, which $key holds, as an object, and it is no scalar Wow " +
-                        "describes, so its schema would not be what is written: ${declaration(key)}, or hold it as a " +
-                        "String."
+                        "describes, so its schema would not be what is written: ${declaration(key)} and give it a " +
+                        "reader, or hold it as a String."
                 },
             )
         }
@@ -133,7 +134,8 @@ internal object SchemaGuards {
         }
         check(!hasObjectIdentity(accessor)) {
             "Jackson writes $key with object identity (@JsonIdentityInfo or @JsonIdentityReference), writing an id " +
-                "instead of the object, which cannot be read back from a standalone document: ${declaration(key)}."
+                "instead of the object, which cannot be read back from a standalone document: ${declaration(key)} " +
+                "and give it a reader."
         }
     }
 
@@ -150,8 +152,8 @@ internal object SchemaGuards {
                     "Wow's JSON writes $key, a $kotlinType, as the value of $written, of its type argument " +
                         "${erased.argument}, which the JVM holds as ${held.name} here, so its schema would be any " +
                         "value, below which no read masks a sensitive value the argument holds: ${declaration(key)} " +
-                        "or ${declaration(erased.wrapper.java.name)}, ${marked("$written")}, or hold " +
-                        "${erased.argument} itself.",
+                        "or ${declaration(erased.wrapper.java.name)}, ${marked("$written")}, and give it a reader, " +
+                        "or hold ${erased.argument} itself.",
                 )
             }
         }
@@ -161,8 +163,8 @@ internal object SchemaGuards {
                     "Wow's JSON writes $key, a $kotlinType, as the value of its @JsonValue member ${valued.member}, " +
                         "a ${valued.member.typeName}, where the JVM holds the value class's property, a " +
                         "${held.name}, so its schema would not be what is written: ${declaration(key)} or " +
-                        "${declaration(valued.wrapper.java.name)}, ${marked("${valued.member}")}, or hold " +
-                        "${valued.member.typeName} itself.",
+                        "${declaration(valued.wrapper.java.name)}, ${marked("${valued.member}")}, and give it a " +
+                        "reader, or hold ${valued.member.typeName} itself.",
                 )
             }
         }
@@ -173,10 +175,11 @@ internal object SchemaGuards {
         if (it == Void::class.java) {
             "They hold java.lang.Void (Kotlin Nothing?), which can only ever hold null and is not a supported " +
                 "contract type: declare the nullable supertype (for example Long? or String?) instead, or " +
-                "${declaration(it.name)}."
+                "${declaration(it.name)} and give it a reader."
         } else {
             "Wow's JSON does not write ${it.name}, which they hold, as an object, and it is no scalar Wow describes, " +
-                "so its schema would not be what is written: ${declaration(it.name)}, or hold it as a String."
+                "so its schema would not be what is written: ${declaration(it.name)} and give it a reader, or hold " +
+                "it as a String."
         }
     }
 
@@ -230,14 +233,14 @@ internal object SchemaGuards {
     private fun heldTypeStop(rawClass: Class<*>, kind: String): String =
         "Wow's JSON writes a value held as ${rawClass.name}, $kind with no type id, as the class of the value, by " +
             "that class's own properties, which ${rawClass.simpleName}'s do not say, so its schema would not be what " +
-            "is written: ${declaration(rawClass.name)}, the schema of every class it holds, each @Sensitive value " +
-            "marked (x-wow-sensitive), and give it a reader, give it a type id (@JsonTypeInfo) and the classes it " +
-            "holds (@JsonSubTypes, or a sealed type's subclasses), or hold a concrete class."
+            "is written: either ${declaration(rawClass.name)} (the schema of every class it holds, each @Sensitive " +
+            "value marked (x-wow-sensitive)) and give it a reader, give it a type id (@JsonTypeInfo) and the classes " +
+            "it holds (@JsonSubTypes, or a sealed type's subclasses), or hold a concrete class."
 
     fun valueTypeStop(rawClass: Class<*>, member: ValueMember): String =
         "Jackson writes ${rawClass.name} as the value of its member $member, a ${member.typeName}, not as its own " +
             "properties or constants, so its schema would not be what is written: ${declaration(rawClass.name)}, " +
-            "${marked("$member")}, or hold ${member.typeName} itself."
+            "${marked("$member")}, and give it a reader, or hold ${member.typeName} itself."
 
     private fun isScalar(type: Class<*>): Boolean = type.isPrimitive || type in WireTypes.SCALARS || type.isEnum
 

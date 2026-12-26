@@ -249,7 +249,7 @@ class WireScalarsTest {
             }.message.assert().describedAs(state.simpleName).isEqualTo(
                 "Wow's JSON does not write ${held.name}, which $key holds, as an object, and it is no scalar " +
                     "Wow describes, so its schema would not be what is written: declare it in wow " +
-                    "{ schemaOverrides.put(\"$key\", \"<JSON Schema>\") }, or hold it as a String.",
+                    "{ schemaOverrides.put(\"$key\", \"<JSON Schema>\") } and give it a reader, or hold it as a String.",
             )
         }
     }
@@ -289,7 +289,8 @@ class WireScalarsTest {
             .message.assert().isEqualTo(
                 "Wow's JSON writes $key, a ${Timeout::class.java.name} over a kotlin.time.Duration, as Kotlin's " +
                     "internal encoding of the duration, which no unit reads: declare it in wow " +
-                    "{ schemaOverrides.put(\"$key\", \"<JSON Schema>\") }, or hold a kotlin.time.Duration.",
+                    "{ schemaOverrides.put(\"$key\", \"<JSON Schema>\") } and give it a reader, or hold a " +
+                    "kotlin.time.Duration.",
             )
     }
 

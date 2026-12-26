@@ -63,9 +63,12 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
  *
  * A member assigned after construction is held to the state's check as well (#10001), by a round trip of an instance
  * where the build can make one and with that check's exemptions: one Jackson does not see, one its class's
- * `@JsonIncludeProperties` leaves out and one of an `@JsonIgnoreType` type are lost on a replay as those are. Computed
- * getters, `by lazy` properties and non-constructor body `val`s are derived and accepted; a member read and not written
- * is [UnwrittenReads]'.
+ * `@JsonIncludeProperties` leaves out and one of an `@JsonIgnoreType` type are lost on a replay as those are. A
+ * non-platform bean object whose reader is a custom deserializer or converter (`Node.ReaderKind.CUSTOM`) is probed by
+ * a real round trip and checked against its holder's ignorals/inclusions (#10389), refusing any carried member lost on
+ * replay and warning via [UnprobedClasses] when no instance can be built or probed. Computed getters, `by lazy`
+ * properties and non-constructor body `val`s are derived and accepted; a member read and not written is
+ * [UnwrittenReads]'.
  */
 internal object UnheldEventMembers {
     /**
@@ -156,18 +159,22 @@ internal object UnheldEventMembers {
         private fun unheldCustom(): List<Triple<Class<*>, String, Why>> = members.mapNotNull { member ->
             val read = member.read ?: return@mapNotNull null
             if (member.snapshotSlot != null) return@mapNotNull null
+            val ownDefinitions = definitions.filter { definition ->
+                membersOf(definition).any { it.member in member.accessors }
+            }
+            val names = internalNamesOf(member, members, ownDefinitions)
+            val isWritten = names.any { it in written }
+            val holder = holderWhy(ownDefinitions, names, isWritten)
+            if (holder != null) return@mapNotNull Triple(member.declaring, member.name, holder)
             onProbed()
             val roundTrip = StateSnapshotProbe.roundTripsGiven(
                 type,
                 member.name,
                 read,
                 matchByEffect = member.declaring != type.rawClass,
+                allowFallbackConstant = true,
             )
             if (roundTrip != false) return@mapNotNull null
-            val ownDefinitions = definitions.filter { definition ->
-                membersOf(definition).any { it.member in member.accessors }
-            }
-            val names = internalNamesOf(member, members, ownDefinitions)
             Triple(member.declaring, member.name, customLostWhy(member, ownDefinitions, names))
         }
 

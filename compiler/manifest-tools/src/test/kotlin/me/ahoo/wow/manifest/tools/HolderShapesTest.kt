@@ -189,10 +189,10 @@ class HolderShapesTest {
         refusal(HsCardishList::class.java).assert().isEqualTo(
             "Wow's JSON writes a value held as $cardish, an interface with no type id, as the class of the value, by " +
                 "that class's own properties, which HsCardish's do not say, so its schema would not be what is " +
-                "written: declare it in wow { schemaOverrides.put(\"$cardish\", \"<JSON Schema>\") }, the schema of " +
-                "every class it holds, each @Sensitive value marked (x-wow-sensitive), and give it a reader, give it " +
-                "a type id (@JsonTypeInfo) and the classes it holds (@JsonSubTypes, or a sealed type's subclasses), " +
-                "or hold a concrete class.",
+                "written: either declare it in wow { schemaOverrides.put(\"$cardish\", \"<JSON Schema>\") } (the " +
+                "schema of every class it holds, each @Sensitive value marked (x-wow-sensitive)) and give it a " +
+                "reader, give it a type id (@JsonTypeInfo) and the classes it holds (@JsonSubTypes, or a sealed " +
+                "type's subclasses), or hold a concrete class.",
         )
         refusal(HsBaseProperty::class.java).assert().contains("${HsBase::class.java.name}, an abstract class with no")
         refusal(HsSealedProperty::class.java).assert().contains("${HsSealed::class.java.name}, a sealed type with no")

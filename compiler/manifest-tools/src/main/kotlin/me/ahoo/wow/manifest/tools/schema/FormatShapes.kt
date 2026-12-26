@@ -235,5 +235,5 @@ internal object FormatShapes {
         "Values a @JsonFormat writes otherwise than their schemas describe them: ${problems.joinToString("; ")}. " +
             "Remove the @JsonFormat, so Wow's JSON writes the value as its schema says, or declare the property's " +
             "schema as it is written in wow { schemaOverrides.put(\"<the class's binary name>#<the property>\", " +
-            "\"<JSON Schema>\") }."
+            "\"<JSON Schema>\") } and give it a reader."
 }

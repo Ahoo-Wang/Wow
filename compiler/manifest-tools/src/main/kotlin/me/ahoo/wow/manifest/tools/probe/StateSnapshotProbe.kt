@@ -107,39 +107,47 @@ internal object StateSnapshotProbe {
         name: String,
         read: (Any) -> Any?,
         matchByEffect: Boolean = false,
-    ): Boolean? = GivenMemberProbe.roundTripsGiven(type, name, read, matchByEffect)
+        allowFallbackConstant: Boolean = false,
+    ): Boolean? = GivenMemberProbe.roundTripsGiven(type, name, read, matchByEffect, allowFallbackConstant)
 
     /**
      * Whether [changed], the snapshot of [instance] once the member [member] reads was given another value than
      * [current], holds that value: `false` if it is [unchanged] itself; `true` if it reads back what [instance] holds;
-     * `false` if it reads back what [unchanged] does, or anything else where the instance as built has no snapshot
-     * ([unchanged] none); `null` if the assignment changed nothing or it reads back neither.
+     * `false` if it reads back what [unchanged] does (unless [allowFallbackConstant] is true and [unchanged] itself
+     * read back as a third fallback constant rather than [current]), or anything else where the instance as built has
+     * no snapshot ([unchanged] none); `null` if the assignment changed nothing or it reads back neither.
      */
+    @Suppress("LongParameterList")
     internal fun verdictOf(
         member: (Any) -> Any?,
         instance: Any,
         current: Any?,
         unchanged: Snapshot?,
         changed: Snapshot,
+        allowFallbackConstant: Boolean = false,
     ): Boolean? {
         val held = member(instance)
         if (valuesEqual(held, current)) return null
         if (changed.json == unchanged?.json) return false
         val read = readOrUnset(member, changed.back)
+        val unchangedRead = unchanged?.let { readOrUnset(member, it.back) }
         return when {
             valuesEqual(read, held) -> true
-            unchanged == null || valuesEqual(read, readOrUnset(member, unchanged.back)) -> false
-            else -> null
+            unchanged == null -> false
+            !valuesEqual(read, unchangedRead) -> null
+            allowFallbackConstant && !valuesEqual(unchangedRead, current) -> null
+            else -> false
         }
     }
 
     /** A snapshot of an instance: the [json] Wow's JSON writes of it, and what it reads [back]. */
     internal class Snapshot(val json: String, val back: Any)
 
-    internal fun snapshotOf(ownerType: JavaType, instance: Any): Snapshot? = attempt {
-        val json = StateJson.mapper.writerFor(ownerType).writeValueAsString(instance)
-        Snapshot(json, StateJson.mapper.readerFor(ownerType).readValue<Any>(json))
-    }
+    internal fun snapshotOf(ownerType: JavaType, instance: Any): Snapshot? =
+        UnprobedClasses.runProbe(StateJson.mapper::clearCaches) {
+            val json = StateJson.mapper.writerFor(ownerType).writeValueAsString(instance)
+            Snapshot(json, StateJson.mapper.readerFor(ownerType).readValue<Any>(json))
+        }.getOrNull()
 
     /** [member]'s value in [target], or [Unset] for an uninitialized `lateinit var`. */
     @Suppress("TooGenericExceptionCaught")
@@ -471,7 +479,11 @@ internal object StateSnapshotProbe {
         if (depth > MAX_DEPTH) return null
         val raw = type.rawClass
         if (raw.isInterface || Modifier.isAbstract(raw.modifiers) || raw.isEnum) return null
-        val created = (if (raw.isValueClass()) null else attempt { StateJson.mapper.readerFor(type).readValue<Any>("{}") })
+        val created = raw.takeUnless { it.isValueClass() }?.let {
+            UnprobedClasses.runProbe(StateJson.mapper::clearCaches) {
+                StateJson.mapper.readerFor(type).readValue<Any>("{}")
+            }.getOrNull()
+        }
             ?: instantiateKotlin(type, depth)
             ?: instantiateJava(raw)
             ?: return null

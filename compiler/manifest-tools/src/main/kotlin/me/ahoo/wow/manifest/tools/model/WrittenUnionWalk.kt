@@ -56,6 +56,7 @@ internal class WrittenUnionWalk(private val scope: WalkScope, private val walk: 
             hierarchies.listedOf(type.rawClass, property),
             named.isEmpty(),
             read.singleOrNull(),
+            unreadable = isUnreadable(scope.lookups.readerOf(type, null)),
         )
     }
 

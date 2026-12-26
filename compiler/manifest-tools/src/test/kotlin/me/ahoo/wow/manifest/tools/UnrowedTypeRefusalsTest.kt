@@ -72,7 +72,7 @@ class UrLongFromString : tools.jackson.databind.ValueDeserializer<Long>() {
     override fun deserialize(
         p: tools.jackson.core.JsonParser,
         ctxt: tools.jackson.databind.DeserializationContext,
-    ): Long = p.valueAsString.toLong()
+    ): Long = p.valueAsString.toLong(16)
 }
 
 class UrBinaryDoubles(val id: String, @field:JsonFormat(shape = JsonFormat.Shape.BINARY) val value: DoubleArray)

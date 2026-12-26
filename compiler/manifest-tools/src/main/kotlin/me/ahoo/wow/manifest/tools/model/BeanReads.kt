@@ -24,6 +24,7 @@ import tools.jackson.databind.deser.bean.BeanDeserializerBase
 import tools.jackson.databind.deser.impl.NullsAsEmptyProvider
 import tools.jackson.databind.deser.impl.NullsConstantProvider
 import tools.jackson.databind.deser.impl.ObjectIdValueProperty
+import tools.jackson.databind.deser.std.ContainerDeserializerBase
 import tools.jackson.databind.deser.std.StdConvertingDeserializer
 import tools.jackson.databind.util.IgnorePropertiesUtil
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
@@ -31,8 +32,12 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 // What a bean's reader reads, as the walk of what is written and read asks it ([WrittenModelWalk]): its kind, what it
 // sets, how it handles a null, and the ignorals and inclusions its holder declares.
 
-/** Whether Jackson has no deserializer for a value, or only its placeholder [AbstractDeserializer]. */
-internal fun isUnreadable(raw: ValueDeserializer<*>?): Boolean = raw == null || raw is AbstractDeserializer
+/** Whether Jackson has no deserializer for a value, only [AbstractDeserializer], or an uninstantiable container reader. */
+internal fun isUnreadable(raw: ValueDeserializer<*>?): Boolean = when (raw) {
+    null, is AbstractDeserializer -> true
+    is ContainerDeserializerBase<*> -> raw.valueInstantiator?.let { !it.canInstantiate() } == true
+    else -> false
+}
 
 internal fun readerKindOf(raw: ValueDeserializer<*>?, bean: BeanDeserializerBase?): Node.ReaderKind = when {
     isUnreadable(raw) -> Node.ReaderKind.UNREADABLE
