@@ -64,6 +64,15 @@ internal class RewriteDebt(
     var refused: Boolean = false
         private set
 
+    /**
+     * Whether a paged rewrite on this node completed while skipping refused documents (#10373): the debt stays in
+     * `_meta` and queries report `behind` ([me.ahoo.wow.api.read.FreshnessSignal.HELD]), while this node runs no
+     * further rewrite and only re-reads `_meta` at most once each [FOLLOW_INTERVAL] to clear if another node did.
+     */
+    @Volatile
+    var held: Boolean = false
+        private set
+
     /** The fields whose rewrite ended and that the index still records as owed: only the record is left to change. */
     var settling: List<String>? = null
 
@@ -126,6 +135,15 @@ internal class RewriteDebt(
         refused = true
     }
 
+    /** A paged rewrite on this node skipped refused documents: keep the debt owed and report `behind` (#10373). */
+    fun markHeld() {
+        forget()
+        refused = false
+        settling = null
+        held = true
+        standBy()
+    }
+
     /** The index records what it still owes without the fields whose rewrite ended: a new rewrite, not failed yet. */
     fun settled() {
         settling = null
@@ -166,5 +184,52 @@ internal class RewriteDebt(
         val MAX_RETRY_WAIT: Duration = 10.minutes
 
         private const val MAX_DOUBLINGS = 6
+    }
+}
+
+/**
+ * What a read-only node (`ddl: validate` or `ddl: none`) remembers of an owed rewrite named in an index mapping's
+ * `_meta.wow_rewrite` (#10373): it never takes the rewrite over, reports `rebuilding`, and re-reads the mapping apart
+ * from queries at most once each [RewriteDebt.FOLLOW_INTERVAL].
+ */
+internal class ObservedRewrite(private val time: TimeSource) {
+    private val looking = AtomicBoolean(false)
+
+    @Volatile
+    private var lookedAt: TimeMark = time.markNow()
+
+    @Volatile
+    private var wait: Duration = RewriteDebt.FOLLOW_INTERVAL
+
+    private var failures = 0
+
+    fun hold(): Boolean {
+        if (lookedAt.elapsedNow() < wait || !looking.compareAndSet(false, true)) return false
+        if (lookedAt.elapsedNow() < wait) {
+            looking.set(false)
+            return false
+        }
+        lookedAt = time.markNow()
+        return true
+    }
+
+    fun release() = looking.set(false)
+
+    fun standBy() {
+        failures = 0
+        lookedAt = time.markNow()
+        wait = RewriteDebt.FOLLOW_INTERVAL
+    }
+
+    fun backOff(): Duration {
+        failures++
+        lookedAt = time.markNow()
+        wait = (RewriteDebt.FOLLOW_INTERVAL * (1 shl (failures - 1).coerceAtMost(MAX_DOUBLINGS)))
+            .coerceAtMost(RewriteDebt.MAX_RETRY_WAIT)
+        return wait
+    }
+
+    private companion object {
+        const val MAX_DOUBLINGS = 6
     }
 }

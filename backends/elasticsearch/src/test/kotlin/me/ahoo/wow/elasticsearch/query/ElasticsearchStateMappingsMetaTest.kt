@@ -45,12 +45,18 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
+import me.ahoo.wow.elasticsearch.ElasticsearchNames
+import me.ahoo.wow.query.backend.BackendFreshnessAware
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.json.query.EventStreamFields
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
@@ -202,14 +208,17 @@ class ElasticsearchStateMappingsMetaTest {
                 """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":{"fields":["state.name"]}},"properties":{"state":{"properties":{"name":{"type":"keyword"}}}}}"""
             val mappings = stateMappings(mockClient())
 
-            // Under validate (create = false): nothing mutated, no rewrite started, and not cached as managed.
+            // Under validate (create = false): nothing mutated, no rewrite started, and not cached as managed,
+            // while freshness reports rebuilding from the observed _meta.wow_rewrite (#10373).
             mappings.manage(INDEX, schema, create = false).created.assert().isEmpty()
             mappings.owes(INDEX).assert().isFalse()
+            mappings.freshness(INDEX).assert().isEqualTo(FreshnessSignal.REBUILDING)
             listOf(rewritesStarted.size, puts.size).assert().containsExactly(0, 0)
 
             // Under auto (create = true): resumes the persisted debt and starts the rewrite.
             mappings.manage(INDEX, schema, create = true).created.assert().isEmpty()
             mappings.owes(INDEX).assert().isTrue()
+            mappings.freshness(INDEX).assert().isEqualTo(FreshnessSignal.REBUILDING)
             rewritesStarted.size.assert().isEqualTo(1)
 
             // Unacknowledged clear fails and stays owed; once acknowledged, wow_rewrite is removed while layout keys stay.
@@ -487,6 +496,190 @@ class ElasticsearchStateMappingsMetaTest {
             clearUnackMappings.owes(INDEX).assert().isTrue()
             clearPuts.get().assert().isEqualTo(2)
         }
+
+    @Test
+    fun `validate and none observe _meta wow_rewrite as rebuilding and re-read at most every 10s until cleared (#10373)`():
+        Unit = runBlocking {
+        val store = FakeMappingStore(
+            """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":{"fields":["state.name"]}},"properties":{"state":{"properties":{"name":{"type":"keyword"}}}}}""",
+        )
+        val reads = AtomicInteger()
+        var failNextRead = false
+        val client = store.client(
+            beforeGet = {
+                reads.incrementAndGet()
+                if (failNextRead) {
+                    failNextRead = false
+                    throw java.io.IOException("cluster glitch")
+                }
+            },
+        )
+        val validating = stateMappings(client)
+        val none = stateMappings(client)
+
+        // validate observes without taking over or writing.
+        validating.load(INDEX, schema, create = false)
+        validating.owes(INDEX).assert().isFalse()
+        validating.freshness(INDEX).assert().isEqualTo(FreshnessSignal.REBUILDING)
+        // none observes via observe(index) without writing.
+        none.observe(INDEX)
+        none.owes(INDEX).assert().isFalse()
+        none.freshness(INDEX).assert().isEqualTo(FreshnessSignal.REBUILDING)
+        store.putCount.assert().isEqualTo(0)
+
+        // Within 10s: follow does nothing and issues no mapping read.
+        val readsAfterLoad = reads.get()
+        validating.follow(INDEX).assert().isNull()
+        none.follow(INDEX).assert().isNull()
+        reads.get().assert().isEqualTo(readsAfterLoad)
+
+        // At 10s while debt still stands: re-reads once, stays rebuilding.
+        time += 10.seconds
+        validating.follow(INDEX)?.join()
+        validating.freshness(INDEX).assert().isEqualTo(FreshnessSignal.REBUILDING)
+        reads.get().assert().isEqualTo(readsAfterLoad + 1)
+
+        // Transient read failure logs WARN, keeps rebuilding, and backs off 10s.
+        failNextRead = true
+        time += 10.seconds
+        validating.follow(INDEX)?.join()
+        validating.freshness(INDEX).assert().isEqualTo(FreshnessSignal.REBUILDING)
+
+        // Once another node clears _meta.wow_rewrite, both validate and none drop rebuilding after the interval.
+        store.record(null)
+        time += 10.seconds
+        validating.follow(INDEX)?.join()
+        none.follow(INDEX)?.join()
+        validating.freshness(INDEX).assert().isNull()
+        none.freshness(INDEX).assert().isNull()
+        // Follow is now a no-op with zero further reads.
+        val readsAfterClear = reads.get()
+        time += 10.seconds
+        validating.follow(INDEX).assert().isNull()
+        none.follow(INDEX).assert().isNull()
+        reads.get().assert().isEqualTo(readsAfterClear)
+    }
+
+    @Test
+    fun `observe on a provisional index or an index without debt leaves freshness null (#10373)`(): Unit = runBlocking {
+        currentMappingJson = null
+        val mappings = stateMappings(mockClient())
+        mappings.observe(INDEX).provisional.assert().isTrue()
+        mappings.freshness(INDEX).assert().isNull()
+
+        currentMappingJson =
+            """{"_meta":{"wow_index":"snapshot","wow_format":1},"properties":{"state":{"properties":{"name":{"type":"keyword"}}}}}"""
+        mappings.observe(INDEX).provisional.assert().isFalse()
+        mappings.freshness(INDEX).assert().isNull()
+    }
+
+    @Test
+    fun `snapshot and events query bindings expose BackendFreshnessAware across auto, validate and none (#10373)`():
+        Unit = runBlocking {
+        val type = AggregateType("shop", "order")
+        val names = ElasticsearchNames()
+        val snapshotStore = FakeMappingStore(
+            """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":{"fields":["state.name"]}},""" +
+                """"properties":{"state":{"properties":{"name":{"type":"keyword"}}}}}""",
+        )
+        val eventsStore = FakeMappingStore(
+            """{"_meta":{"wow_index":"events","wow_format":1,"wow_rewrite":{"fields":["events.body.note"]}},""" +
+                """"properties":{"events":{"type":"nested","properties":{"body":{"properties":{"note":{"type":"keyword"}}}}}}}""",
+        )
+        val eventsSchema = eventsBodyNoteSchema()
+
+        for (ddl in listOf(Ddl.VALIDATE, Ddl.NONE, Ddl.AUTO)) {
+            val snapBinding = ElasticsearchSnapshotQueries(
+                snapshotStore.client(),
+                names,
+                indexDdl = ddl,
+                timeSource = time,
+                rewritePause = {},
+            ).binding(type)
+            val snapAware = snapBinding.backend as BackendFreshnessAware
+            snapAware.freshnessSignal().assert().isNull()
+            snapBinding.storage.facts(schema)
+            snapAware.freshnessSignal().assert().isEqualTo(FreshnessSignal.REBUILDING)
+
+            val eventBinding = ElasticsearchEventQueries(
+                eventsStore.client(),
+                names,
+                indexDdl = ddl,
+                timeSource = time,
+                rewritePause = {},
+            ).binding(type)
+            val eventAware = eventBinding.backend as BackendFreshnessAware
+            eventAware.freshnessSignal().assert().isNull()
+            eventBinding.storage.facts(eventsSchema)
+            eventAware.freshnessSignal().assert().isEqualTo(FreshnessSignal.REBUILDING)
+        }
+    }
+
+    private fun eventsBodyNoteSchema(): LogicalQuerySchema = LogicalQuerySchema(
+        QueryValueSchema(
+            QueryValueKind.OBJECT,
+            properties = mapOf(
+                EventStreamFields.EVENTS to QueryValueSchema(
+                    QueryValueKind.ARRAY,
+                    items = QueryValueSchema(
+                        QueryValueKind.OBJECT,
+                        properties = mapOf(
+                            "body" to QueryValueSchema(
+                                QueryValueKind.OBJECT,
+                                properties = mapOf(
+                                    "note" to QueryValueSchema(
+                                        QueryValueKind.SCALAR,
+                                        valueTypes = setOf(QueryValueType.STRING),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    @Test
+    fun `observed rewrite skips concurrent follow while a check is in flight and clears when empty (#10373)`():
+        Unit = runBlocking {
+        val store = FakeMappingStore(
+            """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":{"fields":["state.name"]}},"properties":{"state":{"properties":{"name":{"type":"keyword"}}}}}""",
+        )
+        val inFlight = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val holdNext = AtomicBoolean(false)
+        val client = store.client(
+            beforeGet = {
+                if (holdNext.compareAndSet(true, false)) {
+                    inFlight.countDown()
+                    release.await()
+                }
+            },
+        )
+        val asyncMappings = ElasticsearchStateMappings(
+            client,
+            ElasticsearchIndexMappingResolver(client),
+            ElasticsearchPayload.Root(SnapshotFields.STATE),
+            timeSource = time,
+            rewritePause = {},
+            rewriteScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+        asyncMappings.observe(INDEX)
+        asyncMappings.freshness(INDEX).assert().isEqualTo(FreshnessSignal.REBUILDING)
+
+        holdNext.set(true)
+        time += 10.seconds
+        val first = checkNotNull(asyncMappings.follow(INDEX))
+        inFlight.await()
+        // While the first read is in flight, another follow returns null even past the interval.
+        time += 10.seconds
+        asyncMappings.follow(INDEX).assert().isNull()
+        store.record(null)
+        release.countDown()
+        first.join()
+        asyncMappings.freshness(INDEX).assert().isNull()
+    }
 
     /** One node's mappings of [payload]: a rewrite it owes is started, or looked at, before the call returns. */
     private fun stateMappings(

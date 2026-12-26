@@ -34,6 +34,18 @@ interface RebuildingAware {
 }
 
 /**
+ * Implemented by a [QueryBackend] that tracks an in-memory [FreshnessSignal] of its own (for example, an Elasticsearch
+ * index owing a background rewrite of earlier documents for a newly mapped field, #10373).
+ *
+ * Implementations read in-memory state only and never suspend or call external storage.
+ */
+@InternalWowApi
+interface BackendFreshnessAware {
+    /** The backend's current [FreshnessSignal], or `null` when it adds nothing to the host's sampled freshness. */
+    fun freshnessSignal(): FreshnessSignal?
+}
+
+/**
  * Per-request coroutine context element recording the [FreshnessSignal] observed while executing the current query
  * (including whether a cold-start backend answered provisionally while its backing table was missing and the
  * aggregate's event log already held commits, #10344 / #10343).

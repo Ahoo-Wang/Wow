@@ -39,6 +39,7 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.admission.QueryOperation
 import me.ahoo.wow.query.admission.maskRecord
+import me.ahoo.wow.query.admission.unwrapFreshness
 import me.ahoo.wow.query.admission.unwrapRebuilding
 import me.ahoo.wow.query.backend.PositionedRecord
 import me.ahoo.wow.query.backend.QueryBackend
@@ -342,24 +343,30 @@ class DefaultQueryGateway(
     override suspend fun recordSchema(): QueryModelSchema = schemaProvider.schema()
 
     override fun freshness(): FreshnessSignal {
-        val base = freshness.invoke()
+        val signal = queryFreshness()
         return if (backend.unwrapRebuilding()?.isRebuilding() == true) {
-            base.merge(FreshnessSignal.REBUILDING)
+            signal.merge(FreshnessSignal.REBUILDING)
         } else {
-            base
+            signal
         }
     }
 
     override suspend fun checkFreshness(): FreshnessSignal {
-        val base = freshness.invoke()
         val schema = schemaProvider.schema()
+        val signal = queryFreshness()
         val aware = backend.unwrapRebuilding()
         val rebuilding = when {
             aware == null -> schema.rebuilding
             schema.provisional -> aware.checkRebuilding()
             else -> false
         }
-        return if (rebuilding) base.merge(FreshnessSignal.REBUILDING) else base
+        return if (rebuilding) signal.merge(FreshnessSignal.REBUILDING) else signal
+    }
+
+    /** Host sampled freshness merged with any in-memory signal the backend itself tracks (never suspends). */
+    private fun queryFreshness(): FreshnessSignal {
+        val base = freshness.invoke()
+        return backend.unwrapFreshness()?.freshnessSignal()?.let(base::merge) ?: base
     }
 
     override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor {
@@ -453,7 +460,7 @@ class DefaultQueryGateway(
                     caller,
                     schemaProvider::schema,
                     trail,
-                    freshness.invoke(),
+                    ::queryFreshness,
                 )
                 trail?.admitted(admitted.query, maskedPaths(admitted.schema))
                 refuseUnavailable()
@@ -485,7 +492,7 @@ class DefaultQueryGateway(
         val observed = observer.started(aggregateType, operation.queryType, model)
         val trail = trail(operation.queryType, audited, caller)
         try {
-            val admitted = admission.admit(operation, query, caller, schemaProvider::schema, trail, freshness.invoke())
+            val admitted = admission.admit(operation, query, caller, schemaProvider::schema, trail, ::queryFreshness)
             trail?.admitted(admitted.query, maskedPaths(admitted.schema))
             refuseUnavailable()
             var recordedFreshness = false

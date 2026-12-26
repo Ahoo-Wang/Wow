@@ -14,6 +14,7 @@
 package me.ahoo.wow.elasticsearch.query
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
+import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
@@ -30,6 +31,8 @@ import me.ahoo.wow.spi.json.query.EventStreamFields
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration
+import kotlin.time.TimeSource
 
 /**
  * The `events` queries of one Elasticsearch store: each aggregate type's backend
@@ -56,6 +59,10 @@ internal class ElasticsearchEventQueries(
     private val store: String = ElasticsearchStoreProvider.TYPE,
     /** Host checkpoint lookup; null outside a host, where missing indices stay empty. */
     private val sinkCheckpoints: SinkCheckpoints? = null,
+    /** Times the looks at a rewrite's task ([ElasticsearchStateMappings]); a test passes one it moves. */
+    timeSource: TimeSource = TimeSource.Monotonic,
+    /** Waits out this node's claim on a rewrite ([ElasticsearchStateMappings]); a test passes one that does not wait. */
+    rewritePause: suspend (Duration) -> Unit = { delay(it) },
 ) : StoreQueryBindings {
     private val mappingResolver = ElasticsearchIndexMappingResolver(
         client,
@@ -67,6 +74,8 @@ internal class ElasticsearchEventQueries(
         ElasticsearchPayload.EventBodies,
         ElasticsearchPayload.Access(EventStreamFields.ACCESS),
         rewriteRate = rewriteRate,
+        timeSource = timeSource,
+        rewritePause = rewritePause,
     )
     private val bindings = ConcurrentHashMap<AggregateType, QueryBackendBinding<QueryBackend>>()
 
@@ -81,6 +90,7 @@ internal class ElasticsearchEventQueries(
                 index,
                 StreamDocuments,
                 before = { mappings.follow(index) },
+                freshness = { mappings.freshness(index) },
             ) {
                 // An events index missing under an advanced sink checkpoint (or on a node without the sink) was
                 // removed: refused with 409 under every DDL mode (none included), never answered as empty.
@@ -91,7 +101,11 @@ internal class ElasticsearchEventQueries(
                 }
             },
             ElasticsearchQuerySchemaAdapter(index, mappingResolver, QueryModel.EVENTS) { logical ->
-                val read = if (indexDdl.checks) mappings.load(index, logical, indexDdl.creates) else null
+                val read = if (indexDdl.checks) {
+                    mappings.load(index, logical, indexDdl.creates)
+                } else {
+                    mappings.observe(index)
+                }
                 if (!indexDdl.creates) mappings.warnUnmappedAccess(index, logical, QueryModel.EVENTS.toString())
                 read
             },

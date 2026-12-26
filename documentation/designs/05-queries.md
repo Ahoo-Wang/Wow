@@ -15,7 +15,7 @@
 - **计数有缓存**：快照订阅的检查点没动就照用，所以别的节点刚写的，最多晚 30 秒才数到；分页的总数默认不走它，免得与同页的行对不上。
 - **一套 Kotlin 接口**：进程内与读别的服务都用 `QueryApi`，先说替哪个调用方读，看见的与公开端口一样。订阅与 Saga 的处理函数没有调用方，拿到的是 `SubscriptionQueries`：受信，只钉在那次提交的租户上。查询的写法与准入都是同一套；受信的读见[数据权限与敏感值](10-data-access.md)。
 - **系统键与游标位置校验**：数据集的 `tenant`/`owner`/`space`/`access.id` 作用域键仅接受非时间字符串或整数，整数系统过滤按规范 ASCII 整数文本（`0|-?[1-9][0-9]*`）匹配，非规范文本不命中任何行；游标解码按各排序键的 `CursorKey` 校验标量种类、数值位数与已证非空约束，失配位置一律拒绝为 `400 invalid-cursor`。
-- [准则](principles.md)第八条要求近似、截断与落后都判得出。描述符的 `analysis.rounding` 按字段与函数声明有限精度聚合（Elasticsearch 的 `double` 含小数与非 32 位整数、ClickHouse 的 `avg` 与浮点列、PostgreSQL 的浮点列、MongoDB 的 `decimal128` 34 位 `sum`/`avg`），`constraints` 声明 `overlong-keyword-skipped` 与 `computed-overflow-omitted`，浮点数据集列 `exactNumber` 为 `false`，共享契约双向守住声明与实测（#10333、#10354）。查询、描述符、304、SSE 与 `single` 404 均带 `Wow-Freshness`（`current`/`rebuilding`/`behind`/`unknown`），按 1 分钟滞后、停放与副本判定（#10343）。
+- [准则](principles.md)第八条要求近似、截断与落后都判得出。描述符的 `analysis.rounding` 按字段与函数声明有限精度聚合（Elasticsearch 的 `double` 含小数与非 32 位整数、ClickHouse 的 `avg` 与浮点列、PostgreSQL 的浮点列、MongoDB 的 `decimal128` 34 位 `sum`/`avg`），`constraints` 声明 `overlong-keyword-skipped` 与 `computed-overflow-omitted`，浮点数据集列 `exactNumber` 为 `false`，共享契约双向守住声明与实测（#10333、#10354）。查询、描述符、304、SSE 与 `single` 404 均带 `Wow-Freshness`（`current`/`rebuilding`/`behind`/`unknown`），按 1 分钟滞后、停放、副本与 Elasticsearch 欠重写判定（#10343、#10373）。
 
 ### `events` 查询的一条记录是一次提交，不是一个事件
 
@@ -64,6 +64,14 @@
 - 没取：各节点只记在内存里，重启就忘，也各跑各的；另建锁索引做比较写入，多一样要授权、要清理的东西
 - 守住：`ElasticsearchRewriteCoordinationTest` `ElasticsearchRewriteCoordinationIntegrationTest`
 - 来历：#8958、#10755
+
+### 分页跳过被拒文档时保留重写欠账，查询标为 `behind`
+
+欠重写的索引在任务完成前答 `rebuilding`（`ddl: auto` 加载 schema 后读内存，`validate`/`none` 观察 `_meta` 至多每 10 秒重读一次）。分页遇到不合映射的文档并跳过后，不销账、释放认领，本节点不再重跑而答 `behind`；待被拒文档重写或索引重建后，后续加载 schema 的节点重跑并销账。
+
+- 没取：跳过被拒文档后直接销账（仅留一条 ERROR 日志，程序与调用方无法识别索引长期缺文档）
+- 守住：`ElasticsearchMappingRewriteTest` `ElasticsearchRewritePagingTest`
+- 来历：#10373
 
 ### 查询给写入让路：超出上限先短排，再拒绝
 

@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
@@ -159,7 +160,7 @@ internal class ElasticsearchStateMappings(
         // An index that does not exist yet lacks nothing: it is created, then mapped by a later load.
         if (first.stored.provisional) return Settled(emptyList(), first)
         val last = when {
-            !create -> first
+            !create -> first.also { rewrites.observe(index, it.owed) }
             first.missing.isEmpty() -> first.also { rewrites.resume(index, it.owed) }
             else -> map(index, first)
         }
@@ -299,6 +300,18 @@ internal class ElasticsearchStateMappings(
     }
 
     /**
+     * Reads [index]'s current mapping under `ddl: none` and observes any owed rewrite its `_meta.wow_rewrite` names
+     * without taking the rewrite over (#10373).
+     */
+    suspend fun observe(index: String): ElasticsearchIndexMapping {
+        val stored = mappingResolver.currentOrLoad(index)
+        if (!stored.provisional && payloads.any { it.rewrites }) {
+            rewrites.observe(index, stored.owedRewrites)
+        }
+        return stored
+    }
+
+    /**
      * Has the rewrite [index] owes looked at, apart from the caller, if any is due ([ElasticsearchRewrites.follow]):
      * each query of the index calls it. Returns the look launched, or null.
      */
@@ -306,6 +319,13 @@ internal class ElasticsearchStateMappings(
 
     /** Whether [index] owes a rewrite of its earlier documents. */
     internal fun owes(index: String): Boolean = rewrites.owes(index)
+
+    /**
+     * Current in-memory freshness signal for [index] ([ElasticsearchRewrites.freshness]):
+     * [FreshnessSignal.REBUILDING] while a rewrite is owed or observed, [FreshnessSignal.HELD] (`behind`) after a
+     * paged rewrite skipped refused documents, or `null` otherwise (#10373).
+     */
+    internal fun freshness(index: String): FreshnessSignal? = rewrites.freshness(index)
 
     /** What an index was found [lacking] at first, and the [plan] it is left with. */
     private class Settled(val lacking: List<String>, val plan: IndexStatePlan)

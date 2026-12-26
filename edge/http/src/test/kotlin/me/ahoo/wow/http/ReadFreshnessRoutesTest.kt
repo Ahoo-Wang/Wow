@@ -19,18 +19,26 @@ import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.query.HttpQueries
+import me.ahoo.wow.query.backend.BackendFreshnessAware
+import me.ahoo.wow.query.backend.QueryBackend
+import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.QueryBackendStorages
+import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.DatasetVisibility
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.engine.QueryEngine
+import me.ahoo.wow.query.freshness.ReadFreshnessSource
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
+import me.ahoo.wow.query.schema.QueryStorageAdapter
+import me.ahoo.wow.query.schema.QueryStorageFacts
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
@@ -190,6 +198,85 @@ class ReadFreshnessRoutesTest {
         assertSseFreshness(node, "/shop/cart/snapshot/query", list, expected)
         node.post("/shop/cart/events/query", list)
             .headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo(expected)
+    }
+
+    @Test
+    fun `snapshot and events routes report rebuilding and behind from a BackendFreshnessAware store (#10373)`() {
+        val snapshotSignal = AtomicReference<FreshnessSignal?>(null)
+        val eventsSignal = AtomicReference<FreshnessSignal?>(null)
+
+        fun wrap(
+            delegate: QueryBindings<AggregateType>,
+            signal: AtomicReference<FreshnessSignal?>,
+        ): QueryBindings<AggregateType> = QueryBindings { type ->
+            val inner = delegate.binding(type) ?: return@QueryBindings null
+            val backend = object : QueryBackend by inner.backend, BackendFreshnessAware {
+                override fun freshnessSignal(): FreshnessSignal? = signal.get()
+            }
+            val storage = object : QueryStorageAdapter {
+                override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts {
+                    // Simulate ddl: auto recording rewrite debt when schema loads on the first query.
+                    signal.compareAndSet(null, FreshnessSignal.REBUILDING)
+                    return inner.storage.facts(logicalSchema)
+                }
+            }
+            QueryBackendBinding.of(backend, storage)
+        }
+
+        val currentSource = object : ReadFreshnessSource {
+            override fun snapshots(type: AggregateType): FreshnessSignal = FreshnessSignal.CURRENT
+            override fun events(type: AggregateType): FreshnessSignal = FreshnessSignal.CURRENT
+            override fun dataset(dataset: QueryDataset): FreshnessSignal = FreshnessSignal.CURRENT
+        }
+        val node = HttpNode(manifest = queryManifest()) { log ->
+            val engine = QueryEngine.Builder(queryManifest())
+                .snapshots(wrap(InMemoryQueryStorage(), snapshotSignal))
+                .events(wrap(InMemoryEventQueryStorage.of(log), eventsSignal))
+                .freshness(currentSource)
+                .build()
+            HttpQueries.of(engine, displayShared = true)
+        }
+        val list = """{"kind":"list","filter":{"op":"match-all"},"limit":10}"""
+        val singleMissing = """{"kind":"single","filter":{"op":"aggregate-id","value":"missing"}}"""
+
+        // Very first query on both snapshot and events routes loads the schema and immediately answers rebuilding.
+        for (path in listOf("/shop/cart/snapshot/query", "/shop/cart/events/query")) {
+            node.post(path, list).let { answer ->
+                answer.status.assert().isEqualTo(200)
+                answer.headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("rebuilding")
+            }
+            node.post(path, singleMissing).let { notFound ->
+                notFound.status.assert().isEqualTo(404)
+                notFound.headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("rebuilding")
+            }
+            assertSseFreshness(node, path, list, "rebuilding")
+            val described = node.get(path)
+            described.headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("rebuilding")
+            node.client.get().uri(path)
+                .header(HttpHeaders.IF_NONE_MATCH, checkNotNull(described.headers.eTag))
+                .header("X-User", "alice")
+                .answer()
+                .let { notModified ->
+                    notModified.status.assert().isEqualTo(304)
+                    notModified.headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("rebuilding")
+                }
+        }
+
+        // Refused documents hold the rewrite at behind on both routes.
+        snapshotSignal.set(FreshnessSignal.HELD)
+        eventsSignal.set(FreshnessSignal.HELD)
+        for (path in listOf("/shop/cart/snapshot/query", "/shop/cart/events/query")) {
+            node.post(path, list).headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("behind")
+            node.get(path).headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("behind")
+        }
+
+        // Once the rewrite ends, both routes return to current.
+        snapshotSignal.set(null)
+        eventsSignal.set(null)
+        for (path in listOf("/shop/cart/snapshot/query", "/shop/cart/events/query")) {
+            node.post(path, list).headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("current")
+            node.get(path).headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("current")
+        }
     }
 
     private fun assertSseFreshness(node: HttpNode, path: String, body: String, expected: String) {

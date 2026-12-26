@@ -21,8 +21,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
+import me.ahoo.wow.spi.redacted
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
@@ -80,9 +82,36 @@ internal class ElasticsearchRewrites(
 ) {
     private val outcomes = ElasticsearchRewriteOutcomes(client)
     private val owed = ConcurrentHashMap<String, RewriteDebt>()
+    private val observed = ConcurrentHashMap<String, ObservedRewrite>()
 
     /** Whether this node follows a rewrite [index] owes. */
     fun owes(index: String): Boolean = owed.containsKey(index)
+
+    /**
+     * Current freshness signal for [index], read from in-memory state only (#10373):
+     * - [FreshnessSignal.HELD] (`behind`) after a paged rewrite on this node skipped refused documents;
+     * - [FreshnessSignal.REBUILDING] while this node follows or observes an unfinished rewrite;
+     * - `null` when no rewrite is owed or observed.
+     */
+    fun freshness(index: String): FreshnessSignal? {
+        val debt = owed[index]
+        if (debt != null) return if (debt.held) FreshnessSignal.HELD else FreshnessSignal.REBUILDING
+        return if (observed.containsKey(index)) FreshnessSignal.REBUILDING else null
+    }
+
+    /**
+     * Records what a read-only node (`ddl: validate` or `ddl: none`) saw in [index]'s `_meta.wow_rewrite` without
+     * taking the rewrite over (#10373): queries report `rebuilding` while [fields] is non-empty, and [follow]
+     * re-reads the mapping apart from queries at most once each [RewriteDebt.FOLLOW_INTERVAL].
+     */
+    fun observe(index: String, fields: List<String>) {
+        if (fields.isEmpty()) {
+            observed.remove(index)
+            return
+        }
+        if (owed.containsKey(index)) return
+        observed.putIfAbsent(index, ObservedRewrite(timeSource))
+    }
 
     /**
      * [index] owes a rewrite of its earlier documents for [fields], which [map] maps and records as owed in one
@@ -94,6 +123,7 @@ internal class ElasticsearchRewrites(
      */
     suspend fun owe(index: String, fields: List<String>, map: suspend () -> Boolean): Job? {
         // A debt is made held, by this call until its look ends: no query's look runs beside it.
+        observed.remove(index)
         val debt = owed.merge(index, RewriteDebt(fields, timeSource)) { owing, more ->
             RewriteDebt((owing.fields + more.fields).distinct(), timeSource, owing.expected)
         }!!
@@ -132,6 +162,7 @@ internal class ElasticsearchRewrites(
      */
     fun resume(index: String, fields: List<String>): Job? {
         if (fields.isEmpty()) return null
+        observed.remove(index)
         var added: RewriteDebt? = null
         owed.compute(index) { _, existing ->
             if (existing != null && fields.all { it in existing.fields }) {
@@ -155,24 +186,34 @@ internal class ElasticsearchRewrites(
      * stays owed for a look after a back-off.
      */
     fun follow(index: String): Job? {
-        val debt = owed[index] ?: return null
-        return if (debt.hold()) launchLook(index, debt) else null
+        val debt = owed[index]
+        if (debt != null) return if (debt.hold()) launchLook(index, debt) else null
+        val observer = observed[index] ?: return null
+        return if (observer.hold()) launchObserve(index, observer) else null
     }
 
+    /** Launches a read-only mapping check for [observer], which the caller holds, and releases it once it ends. */
+    private fun launchObserve(index: String, observer: ObservedRewrite): Job =
+        launchHeld(observer::release) { checkObserved(index, observer) }
+
     /** Launches a look at [debt], which the caller holds, and releases it once the look ends. */
-    private fun launchLook(index: String, debt: RewriteDebt): Job {
+    private fun launchLook(index: String, debt: RewriteDebt): Job =
+        launchHeld(debt::release) { look(index, debt) }
+
+    /** Runs [block] on [scope] while releasing the caller's hold once on completion or cancellation. */
+    private fun launchHeld(release: () -> Unit, block: suspend () -> Unit): Job {
         // Release inside finally so release happens-before Job.join() resumes; invokeOnCompletion covers
         // an already-cancelled scope that never enters the body, guarded by compareAndSet so it can never
         // release a later hold.
         val released = AtomicBoolean(false)
         val releaseOnce = {
-            if (released.compareAndSet(false, true)) debt.release()
+            if (released.compareAndSet(false, true)) release()
         }
         var launched = false
         return try {
             scope.launch {
                 try {
-                    look(index, debt)
+                    block()
                 } finally {
                     releaseOnce()
                 }
@@ -185,9 +226,37 @@ internal class ElasticsearchRewrites(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun checkObserved(index: String, observer: ObservedRewrite) {
+        try {
+            if (records.read(index) == null) {
+                observed.remove(index, observer)
+            } else {
+                observer.standBy()
+            }
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            val wait = observer.backOff()
+            log.warn(failure.redacted()) {
+                "Elasticsearch index [$index]: reading the rewrite record of its mapping failed " +
+                    "(${failure.javaClass.simpleName}); queries keep reporting rebuilding, and the mapping is " +
+                    "read again in $wait."
+            }
+        }
+    }
+
     @Suppress("TooGenericExceptionCaught") // Whatever fails a look leaves the rewrite owed, for a later look.
     private suspend fun look(index: String, debt: RewriteDebt) {
         try {
+            if (debt.held) {
+                val record = records.read(index) ?: return drop(index, debt)
+                if (debt.owns(record.claim)) {
+                    records.change(index) { if (debt.owns(it.claim)) it.stopped() else it }
+                }
+                debt.standBy()
+                return
+            }
             // Only the record is left to change of a run that ended: it is not run, nor read, again.
             debt.settling?.let { return settle(index, debt, it) }
             val record = recorded(index, debt) ?: return drop(index, debt)
@@ -415,8 +484,9 @@ internal class ElasticsearchRewrites(
 
     /**
      * Claims the run and rewrites [index] in pages, renewing the claim between them, so that no other node starts one
-     * while this one lives; then logs the documents it skipped, if any, and settles the run (#8959). It stops where it
-     * is once its claim is gone. One that fails goes on in pages at a look after a back-off.
+     * while this one lives (#8959). When any document was refused, logs the skipped documents and leaves the debt in
+     * `_meta` (releasing our claim) while marking this node's debt held so queries report `behind` and this node does
+     * not run it again (#10373). Otherwise settles the run. Stops where it is once its claim is gone.
      */
     private suspend fun page(index: String, debt: RewriteDebt, judged: RewriteMeta) {
         val covers = (claim(index, debt, judged) ?: return).covers
@@ -427,19 +497,27 @@ internal class ElasticsearchRewrites(
             log.error {
                 "Elasticsearch index [$index]: the paged rewrite of its earlier documents for $covers indexed " +
                     "${result.updated} documents and skipped ${result.refusedCount} refused documents: " +
-                    "${result.describeRefused()}. It is not run again: documents whose values do not fit the " +
-                    "mapping of these fields fail every run. Those refused documents are not found by these fields " +
-                    "until each is written again, or the index is rebuilt: a snapshot index by rebuilding its " +
-                    "aggregate's snapshots, an events index by raising its store's sink generation (Operate, " +
-                    "Elasticsearch, Rebuild)."
+                    "${result.describeRefused()}. It is not run again on this node, and the rewrite stays owed " +
+                    "(queries report behind): documents whose values do not fit the mapping of these fields fail " +
+                    "every run. Those refused documents are not found by these fields until each is written again, " +
+                    "or the index is rebuilt: a snapshot index by rebuilding its aggregate's snapshots, an events " +
+                    "index by raising its store's sink generation (Operate, Elasticsearch, Rebuild)."
             }
-        } else {
-            log.info {
-                "Elasticsearch index [$index] indexed its earlier documents again for $covers in pages " +
-                    "(${result.updated} updated)."
-            }
+            holdRefused(index, debt, covers)
+            return
+        }
+        log.info {
+            "Elasticsearch index [$index] indexed its earlier documents again for $covers in pages " +
+                "(${result.updated} updated)."
         }
         settle(index, debt, covers)
+    }
+
+    /** Keeps refused rewrite debt in `_meta` (without a stale claim) and holds this node at `behind` (#10373). */
+    private suspend fun holdRefused(index: String, debt: RewriteDebt, covers: List<String>) {
+        debt.markHeld()
+        owed[index]?.takeIf { it !== debt && covers.containsAll(it.fields) }?.markHeld()
+        records.change(index) { if (debt.owns(it.claim)) it.stopped() else it }
     }
 
     /** The index records nothing owed: another node finished the rewrite, or the mapping never reached the index. */

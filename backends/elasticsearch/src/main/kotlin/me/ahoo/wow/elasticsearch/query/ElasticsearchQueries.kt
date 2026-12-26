@@ -15,6 +15,7 @@ package me.ahoo.wow.elasticsearch.query
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
@@ -42,6 +43,8 @@ import me.ahoo.wow.spi.store.StorePool
 import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration
+import kotlin.time.TimeSource
 import kotlin.time.toJavaDuration
 
 /**
@@ -140,6 +143,10 @@ internal class ElasticsearchSnapshotQueries(
     private val store: String = ElasticsearchStoreProvider.TYPE,
     /** How the store manages its snapshot indices: where it makes none (`none`), the refusal's log says what to make. */
     private val storeDdl: Ddl = Ddl.AUTO,
+    /** Times the looks at a rewrite's task ([ElasticsearchStateMappings]); a test passes one it moves. */
+    timeSource: TimeSource = TimeSource.Monotonic,
+    /** Waits out this node's claim on a rewrite ([ElasticsearchStateMappings]); a test passes one that does not wait. */
+    rewritePause: suspend (Duration) -> Unit = { delay(it) },
 ) : StoreQueryBindings {
     private val mappingResolver = ElasticsearchIndexMappingResolver(
         client,
@@ -151,6 +158,8 @@ internal class ElasticsearchSnapshotQueries(
         ElasticsearchPayload.Root(SnapshotFields.STATE),
         ElasticsearchPayload.Access(SnapshotFields.ACCESS),
         rewriteRate = rewriteRate,
+        timeSource = timeSource,
+        rewritePause = rewritePause,
     )
     private val bindings = ConcurrentHashMap<AggregateType, QueryBackendBinding<QueryBackend>>()
 
@@ -165,6 +174,7 @@ internal class ElasticsearchSnapshotQueries(
                 index,
                 SnapshotDocuments,
                 before = { mappings.follow(index) },
+                freshness = { mappings.freshness(index) },
             ) {
                 // An index missing under its table's record was removed: refused under every ddl, never answered as
                 // empty, the record only read. One with no record does not exist yet.
@@ -182,7 +192,7 @@ internal class ElasticsearchSnapshotQueries(
                     mappings.load(index, logical, indexDdl.creates)
                 } else {
                     mappings.warnUnmappedAccess(index, logical, QueryModel.SNAPSHOT.toString())
-                    null
+                    mappings.observe(index)
                 }
             },
         )

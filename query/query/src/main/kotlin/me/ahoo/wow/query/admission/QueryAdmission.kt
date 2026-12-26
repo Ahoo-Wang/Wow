@@ -145,14 +145,18 @@ class QueryAdmission @InternalWowApi constructor(
         }
     }
 
-    /** Admits [query] for [operation] against [schema], under [caller]'s entry and scope. */
+    /**
+     * Admits [query] for [operation] against [schema], under [caller]'s entry and scope. [freshness] is evaluated
+     * once [schema] has loaded, so a storage whose schema load itself records an in-memory freshness signal (such as
+     * an Elasticsearch rewrite owed for a newly mapped field, #10373) reports it from the very first query.
+     */
     internal suspend fun <Q : RewritableFilter<Q>> admit(
         operation: QueryOperation<Q>,
         query: Q,
         caller: QueryCaller,
         schema: suspend () -> QueryModelSchema,
         trail: QueryAuditTrail? = null,
-        freshness: FreshnessSignal = FreshnessSignal.UNKNOWN,
+        freshness: () -> FreshnessSignal = { FreshnessSignal.UNKNOWN },
     ): AdmittedQuery<Q> {
         QueryTargets.checkSubject(caller)
         val entry = caller.entry
@@ -168,7 +172,7 @@ class QueryAdmission @InternalWowApi constructor(
         val rewritten = rewrite(query, ::context)
         val restricted = restrict(rewritten, caller, ::context, trail, appended)
         model.profile?.defaultScope(restricted.filter)?.let(appended::add)
-        return operation.finish(rewritten, model, entry, appended, budget, freshness)
+        return operation.finish(rewritten, model, entry, appended, budget, freshness())
             .also { admitted -> budget?.let { requireIndexedSorts(it, query, admitted) } }
             .withTimeout(entryPolicy.timeout(entry)?.toJavaDuration())
     }

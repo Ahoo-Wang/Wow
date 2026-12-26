@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.query
 
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationMetric
@@ -23,6 +25,7 @@ import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
+import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -31,8 +34,12 @@ import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.admission.QueryBulkhead
+import me.ahoo.wow.query.admission.under
+import me.ahoo.wow.query.backend.BackendFreshnessAware
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.RebuildingAware
+import me.ahoo.wow.query.backend.RebuildingTracker
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
@@ -42,6 +49,7 @@ import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QueryModelSchema
+import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.state.SnapshotPolicyGateway
 import org.junit.jupiter.api.Test
@@ -172,4 +180,64 @@ class QueryFreshnessContractTest {
             FreshnessSignal.UNKNOWN,
         ).freshness.assert().isEqualTo(FreshnessSignal.UNKNOWN)
     }
+
+    @Test
+    fun `BackendFreshnessAware unwraps through BulkheadQueryBackend and is read after schema load (#10373)`() =
+        runTest {
+            val backendSignal = AtomicReference<FreshnessSignal?>(null)
+            val hostSignal = AtomicReference(FreshnessSignal.CURRENT)
+            val storage = InMemoryQueryStorage()
+            val aware = object : QueryBackend by storage.binding(order).backend, BackendFreshnessAware {
+                override fun freshnessSignal(): FreshnessSignal? = backendSignal.get()
+            }
+            val schema = gatewaySchema()
+            val loaded = AtomicBoolean(false)
+            val schemaProvider = object : QueryModelSchemaProvider {
+                override suspend fun schema(): QueryModelSchema {
+                    // Simulate ddl: auto mapping a field on first schema load and recording rewrite debt in memory.
+                    if (loaded.compareAndSet(false, true)) backendSignal.set(FreshnessSignal.REBUILDING)
+                    return schema
+                }
+            }
+            val gateway = DefaultQueryGateway(
+                aggregateType = order,
+                backend = aware.under(QueryBulkhead("es", maxConcurrent = 4)),
+                schemaProvider = schemaProvider,
+                freshness = { hostSignal.get() },
+            )
+
+            // Before schema load, freshness() has not loaded the schema yet.
+            gateway.freshness().assert().isEqualTo(FreshnessSignal.CURRENT)
+
+            // Very first query triggers schema load -> observes REBUILDING immediately.
+            val firstTracker = RebuildingTracker()
+            withContext(firstTracker) {
+                gateway.listResult(ListQuery(MatchAllFilter), QueryCaller.IN_PROCESS)
+            }
+            firstTracker.signal.assert().isEqualTo(FreshnessSignal.REBUILDING)
+            gateway.freshness().assert().isEqualTo(FreshnessSignal.REBUILDING)
+            gateway.checkFreshness().assert().isEqualTo(FreshnessSignal.REBUILDING)
+
+            // Streaming list, single (null), and HELD (behind) precedence over host signals.
+            backendSignal.set(FreshnessSignal.HELD)
+            hostSignal.set(FreshnessSignal.REBUILDING)
+            val streamTracker = RebuildingTracker()
+            withContext(streamTracker) {
+                gateway.list(ListQuery(MatchAllFilter), QueryCaller.IN_PROCESS).toList()
+            }
+            streamTracker.signal.assert().isEqualTo(FreshnessSignal.HELD)
+            val singleTracker = RebuildingTracker()
+            withContext(singleTracker) {
+                gateway.single(SingleQuery(MatchAllFilter), QueryCaller.IN_PROCESS)
+            }
+            singleTracker.signal.assert().isEqualTo(FreshnessSignal.HELD)
+            gateway.freshness().assert().isEqualTo(FreshnessSignal.HELD)
+            gateway.checkFreshness().assert().isEqualTo(FreshnessSignal.HELD)
+
+            // Once cleared, falls back cleanly to host signal.
+            backendSignal.set(null)
+            hostSignal.set(FreshnessSignal.CURRENT)
+            gateway.freshness().assert().isEqualTo(FreshnessSignal.CURRENT)
+            gateway.checkFreshness().assert().isEqualTo(FreshnessSignal.CURRENT)
+        }
 }
