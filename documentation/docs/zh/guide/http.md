@@ -28,7 +28,7 @@ outline: deep
 
 每个路由都会通过应用的 `CallerResolver` Bean 认证请求，将凭据解析为 `Caller`（包含租户、所有者、空间、主体标识与属性）。
 
-- **开发期请求头（仅限开发 profile）：** 当 `wow.dev-profiles` 中的某个 profile 生效、CoSec 关闭且应用未声明自定义 `CallerResolver` Bean 时，宿主会从请求头读取调用方身份：`Wow-User`（主体标识）、`Wow-Owner`（作用域所有者）、`Wow-Roles`（逗号分隔的角色列表）、`Wow-Tenant`（租户，缺省为 `wow.tenant.default`）以及 `Wow-App`（请求事实 `app_id`）。由于任意客户端都可伪造这些请求头，只要不在开发 profile 中且未提供解析器，节点就会拒绝启动——即使 `wow.internal.host` 绑定在回环地址也不例外：
+- **开发期请求头（仅限开发 profile）：** 当 `wow.dev-profiles` 中的某个 profile 生效、CoSec 关闭且应用未声明自定义 `CallerResolver` Bean 时，宿主会从请求头读取调用方身份：`Wow-User`（主体标识）、`Wow-Owner`（作用域所有者）、`Wow-Roles`（逗号分隔的角色列表）、`Wow-Tenant`（租户，缺省为 `wow.tenant.default`）以及 `Wow-App`（请求事实 `app_id`）。由于任意客户端都可伪造这些请求头，只要不在开发 profile 中且未提供解析器，节点就会拒绝启动——即使 `wow.internal.host` 绑定在回环地址也不例外；在请求不由 CoSec 决定时，节点同样要求服务说明命令、读取与 `@ServiceRoute` 路由各自由谁授权（[说明由谁授权](../operate/security#say-who-authorizes)）：
 
 ```bash
 BUYER=(-H 'Wow-User: alice' -H 'Wow-Owner: alice')

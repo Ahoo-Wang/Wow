@@ -15,6 +15,9 @@ package me.ahoo.wow.spring.boot
 
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.internal.InternalPort
+import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import me.ahoo.wow.runtime.health.HealthStatus
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spring.boot.node.ServiceNodeListener
@@ -29,6 +32,7 @@ import org.springframework.context.ApplicationListener
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.WebTestClient
@@ -190,22 +194,40 @@ val hostProperties: Map<String, Any> = mapOf(
  */
 val NO_DEVELOPMENT: Pair<String, Any> = "spring.profiles.default" to "default"
 
-/** Starts a host of [sources] with [hostProperties] and [properties] over them. */
+/**
+ * Starts a host of [sources] with [hostProperties] and [properties] over them. Both are Spring's default properties,
+ * which what an `EnvironmentPostProcessor` adds outranks; [args] are command line arguments, which outrank it.
+ */
 fun startHost(
     vararg properties: Pair<String, Any>,
     sources: List<Class<*>> = listOf(HostTestApp::class.java),
+    args: List<String> = emptyList(),
 ): Host {
     val context = SpringApplicationBuilder(*sources.toTypedArray())
         .properties(hostProperties + properties.toMap())
-        .run()
+        .run(*args.toTypedArray())
     return Host(context)
 }
 
+/** An application that states its public port is open to everyone: each kind's `ALLOW_ALL`. */
+@Configuration(proxyBeanMethods = false)
+class OpenToEveryone {
+    @Bean
+    fun openCommands(): CommandAuthorizer = CommandAuthorizer.ALLOW_ALL
+
+    @Bean
+    fun openReads(): ReadAuthorizer = ReadAuthorizer.ALLOW_ALL
+
+    @Bean
+    fun openServiceRoutes(): ServiceRouteAuthorizer = ServiceRouteAuthorizer.ALLOW_ALL
+}
+
 /**
- * An application anonymous on purpose (decision D301): the resolver a test host outside development needs, for a test
- * whose refusal is another one.
+ * An application anonymous on purpose (decision D301), open to everyone: the resolver and the authorizers a test host
+ * outside development needs, for a test whose refusal is another one.
  */
 @Configuration(proxyBeanMethods = false)
+@Import(OpenToEveryone::class)
 class AnonymousCallers {
     @Bean
     fun anonymousCallerResolver(): CallerResolver = CallerResolver.ANONYMOUS

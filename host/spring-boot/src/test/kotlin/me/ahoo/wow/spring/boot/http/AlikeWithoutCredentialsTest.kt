@@ -18,6 +18,7 @@ import me.ahoo.wow.spring.boot.Answer
 import me.ahoo.wow.spring.boot.Host
 import me.ahoo.wow.spring.boot.HostTestApp
 import me.ahoo.wow.spring.boot.NO_DEVELOPMENT
+import me.ahoo.wow.spring.boot.OpenToEveryone
 import me.ahoo.wow.spring.boot.answer
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.spring.boot.security.SignedInCallerResolver
@@ -58,7 +59,8 @@ class AlikeWithoutCredentialsTest {
             mapOf("X-Version" to "1"),
         )
         listOf(SignedIn::class.java, SignedInWithCors::class.java, SignedInVersioned::class.java).forEach { config ->
-            startHost(NO_DEVELOPMENT, "wow.backend" to "memory", sources = listOf(HostTestApp::class.java, config))
+            val sources = listOf(HostTestApp::class.java, OpenToEveryone::class.java, config)
+            startHost(NO_DEVELOPMENT, "wow.backend" to "memory", sources = sources)
                 .use { host ->
                     rows.forEach { headers ->
                         val json = headers + ("Content-Type" to "application/json")

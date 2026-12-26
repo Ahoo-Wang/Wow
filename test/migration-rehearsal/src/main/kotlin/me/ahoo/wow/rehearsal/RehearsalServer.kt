@@ -18,8 +18,10 @@ import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.http.caller.CallerResolver
+import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.rehearsal.example.OrderState
 import me.ahoo.wow.rehearsal.example.OrderStateAccess
+import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.runApplication
 import org.springframework.context.annotation.Bean
@@ -50,6 +52,14 @@ class RehearsalServer {
             attributes = region?.let { mapOf(REGION to listOf(it)) }.orEmpty(),
         )
     }
+
+    /** The driver sends every command of the example: the rows it reaches are [orderAccess]'s to say. */
+    @Bean
+    fun commandAuthorizer(): CommandAuthorizer = CommandAuthorizer.ALLOW_ALL
+
+    /** The driver reads every model of the example, as far as [orderAccess] lets its caller see. */
+    @Bean
+    fun readAuthorizer(): ReadAuthorizer = ReadAuthorizer.ALLOW_ALL
 
     /**
      * Who reads and changes an order, which declares access attributes: a caller of a region the orders tagged

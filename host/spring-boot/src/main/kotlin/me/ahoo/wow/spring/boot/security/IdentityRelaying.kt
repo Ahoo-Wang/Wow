@@ -38,11 +38,18 @@ object IdentityRelaying {
 
     /** Whether the host of [environment] takes its callers from the `CoSec-Identity` of their requests. */
     fun believesIdentity(environment: Environment): Boolean =
-        environment.getProperty(COSEC_ENABLED, "true").equals("true", ignoreCase = true) &&
+        behindGateway(environment) ||
             (
-                letters(environment.getProperty(COSEC_PIPELINE_MODE)) == GATEWAY ||
+                cosecEnabled(environment) &&
                     letters(environment.getProperty(COSEC_PIPELINE_CALLER)) == FORWARDED_IDENTITY
                 )
+
+    /** Whether the host of [environment] runs behind a CoSec gateway, which decides its requests. */
+    fun behindGateway(environment: Environment): Boolean =
+        cosecEnabled(environment) && letters(environment.getProperty(COSEC_PIPELINE_MODE)) == GATEWAY
+
+    private fun cosecEnabled(environment: Environment): Boolean =
+        environment.getProperty(COSEC_ENABLED, "true").equals("true", ignoreCase = true)
 
     /**
      * The headers a relaying route of the host of [environment] (the dataset BFF's) withholds: the identity header,

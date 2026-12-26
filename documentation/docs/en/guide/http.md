@@ -28,7 +28,7 @@ You write zero controllers, DTO mappers, or OpenAPI specs: Wow derives a complet
 
 Every route authenticates incoming requests through the application's `CallerResolver` bean, turning credentials into a `Caller` (tenant, owner, space, subject, and attributes).
 
-- **Development headers (dev profiles only):** When a profile listed in `wow.dev-profiles` is active, CoSec is off, and no custom `CallerResolver` bean is declared, the host reads caller identity from headers: `Wow-User` (subject), `Wow-Owner` (scope owner), `Wow-Roles` (comma-separated roles), `Wow-Tenant` (tenant, defaulting to `wow.tenant.default`), and `Wow-App` (application fact `app_id`). Because any client can forge these headers, a node outside `wow.dev-profiles` without a resolver refuses to start—even on a loopback `wow.internal.host`:
+- **Development headers (dev profiles only):** When a profile listed in `wow.dev-profiles` is active, CoSec is off, and no custom `CallerResolver` bean is declared, the host reads caller identity from headers: `Wow-User` (subject), `Wow-Owner` (scope owner), `Wow-Roles` (comma-separated roles), `Wow-Tenant` (tenant, defaulting to `wow.tenant.default`), and `Wow-App` (application fact `app_id`). Because any client can forge these headers, a node outside `wow.dev-profiles` without a resolver refuses to start—even on a loopback `wow.internal.host`—and unless CoSec decides the requests, it also requires the service to state who authorizes commands, reads and `@ServiceRoute` routes ([Say who authorizes](../operate/security#say-who-authorizes)):
 
 ```bash
 BUYER=(-H 'Wow-User: alice' -H 'Wow-Owner: alice')

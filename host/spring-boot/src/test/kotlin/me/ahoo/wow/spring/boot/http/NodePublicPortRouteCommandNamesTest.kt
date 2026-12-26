@@ -49,7 +49,6 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.admission.ModelRegistry
-import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.state.StateReads
@@ -192,14 +191,16 @@ class NodePublicPortRouteCommandNamesTest {
                 manifest = local,
                 node = node,
                 reads = StateReads.NONE,
-                callers = CallerResolver { Caller.of(tenantId = "t1", subject = "alice") },
+                authorization = PublicPortAuthorization(
+                    CallerResolver { Caller.of(tenantId = "t1", subject = "alice") },
+                    emptyList(),
+                ),
                 options = WowHttpOptions(),
                 queries = emptyProvider<HttpQueries>(),
                 masks = PayloadMasks(local),
                 routes = routesScope,
                 models = WowModels(listOf(routeProvider()), emptyList()),
                 dependencies = Dependencies.NONE,
-                routeAuthorizers = emptyProvider<ServiceRouteAuthorizer>(),
                 commands = singleProvider(recordingClient(derivedIds)),
                 queryApi = emptyProvider<NodeQueryApi>(),
                 mappers = emptyProvider<ProblemMapper>(),

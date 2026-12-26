@@ -31,8 +31,10 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.spi.json.WowJson
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.config.BeanPostProcessor
@@ -81,14 +83,15 @@ class MongoBackend {
 // endregion
 
 /**
- * Who the benchmark's clients are; outside development the host wants that said in a bean. Anonymous, unless
- * `benchmark.access` says otherwise: `claims` makes every request a teller's, a caller with a subject and a role whose
- * claims travel with each command, and `policy` also holds the accounts to an access policy the teller passes, so the
- * two compare the write path's cost under a policy. `dataset` makes every request an analyst's, whose claims name the
- * owners it reads, and holds the accounts to a policy that compares each account's owner with them: the access scale
- * check's (bench.sh measure), where a dataset of the accounts' rows reads them by that comparison. `dataset-inlined`
- * uses the same analyst caller and policy, and registers `transfer.account_rows_inlined` with hidden `__access_a_*`
- * columns so the benchmark compares direct predicate evaluation against the outer semi-join on the same joined view.
+ * Who the benchmark's clients are and what they may do; outside development the host wants both said in beans. Every
+ * command and read is open to everyone. The clients are anonymous, unless `benchmark.access` says otherwise: `claims`
+ * makes every request a teller's, a caller with a subject and a role whose claims travel with each command, and
+ * `policy` also holds the accounts to an access policy the teller passes, so the two compare the write path's cost
+ * under a policy. `dataset` makes every request an analyst's, whose claims name the owners it reads, and holds the
+ * accounts to a policy that compares each account's owner with them: the access scale check's (bench.sh measure),
+ * where a dataset of the accounts' rows reads them by that comparison. `dataset-inlined` uses the same analyst caller
+ * and policy, and registers `transfer.account_rows_inlined` with hidden `__access_a_*` columns so the benchmark
+ * compares direct predicate evaluation against the outer semi-join on the same joined view.
  */
 @Configuration(proxyBeanMethods = false)
 class BenchCallers {
@@ -99,6 +102,12 @@ class BenchCallers {
             DATASET, DATASET_INLINED -> CallerResolver { ANALYST }
             else -> CallerResolver { TELLER }
         }
+
+    @Bean
+    fun benchCommandAuthorizer(): CommandAuthorizer = CommandAuthorizer.ALLOW_ALL
+
+    @Bean
+    fun benchReadAuthorizer(): ReadAuthorizer = ReadAuthorizer.ALLOW_ALL
 
     @Bean
     @ConditionalOnProperty(ACCESS, havingValue = POLICY)

@@ -214,6 +214,14 @@ fun interface CommandAuthorizer {
             1 -> authorizers.single()
             else -> AllOf(authorizers)
         }
+
+        /** Whether [authorizer] decides Wow's operational commands and says nothing of any other command. */
+        @InternalWowApi
+        fun isOperationalOnly(authorizer: CommandAuthorizer): Boolean = when (authorizer) {
+            is Operational -> true
+            is AllOf -> authorizer.authorizers.all(::isOperationalOnly)
+            else -> false
+        }
     }
 
     private class Operational(
@@ -227,7 +235,7 @@ fun interface CommandAuthorizer {
         override fun toString(): String = "CommandAuthorizer.operational($decide)"
     }
 
-    private class AllOf(private val authorizers: List<CommandAuthorizer>) : CommandAuthorizer {
+    private class AllOf(val authorizers: List<CommandAuthorizer>) : CommandAuthorizer {
         override val decidesOperational: Boolean = authorizers.any { it.decidesOperational }
 
         override suspend fun authorize(caller: Caller, action: CommandAction): Authorization {

@@ -30,6 +30,7 @@ flowchart LR
 - 如果公开 API 的模式不应对外公开，在网关或 Ingress 上限制 `GET /wow/openapi`，或设置 `wow.http.openapi.enabled: false`（`GET /wow/manifest` 在公开端口上默认关闭）。
 - ops 控制台与数据目录控制台的安全响应头由它们前面的网关或 Ingress 设置；服务自己不设置（[把网关放在前面](#put-the-gateway-in-front)）。
 - 调用方解析器认证发往公开端口的每个请求；CoSec 提供了一个。
+- 服务说明了它的命令、读取和 `@ServiceRoute` 路由各由谁授权（[说明由谁授权](#say-who-authorizes)）。
 - 第一个请求到达之前，CoSec 的文档已经发布到一个以 `maxmemory-policy noeviction` 运行的 Redis。
 - 只按路由授权不够的地方，命令按动作授权。
 - 每个服务列出其他服务可以在它的内部端口上调用的系统命令；有助于发现错误时，也列出领域命令和模型。
@@ -83,6 +84,36 @@ Wow 不对应用的 `CallerResolver` 或其授权器（`CommandAuthorizer`、`Re
 这些只在 Wow 自己的路由和服务路由（`@ServiceRoute`）上成立。应用自己的 `@RestController` 都没有：它的 `POST` 不带 JSON 类型也会被接受，带内部端口请求头（`Wow-Service`、`Wow-Call`、`Wow-Reveal`）的请求在那里也不会被拒绝。这样的控制器要自己检查类型，并且不信任这三个请求头。
 
 CORS 策略只放行你自己页面的来源。Wow 的客户端（包括生成的客户端）在每个 `POST` 上都带这个类型；你自己的客户端也要如此。
+
+## 说明由谁授权 {#say-who-authorizes}
+
+开发 profile（`wow.dev-profiles`）之外，只有服务说明了它处理的每一类请求由谁授权，公开端口才会启动：命令、读取，以及声明了 `@ServiceRoute` 时的服务路由。这几类都不会因为什么都没配就对所有人开放；节点拒绝启动时会一次列出所有还没说明的类别。（打开 `wow.http.ops.enabled: true` 时，`GET /wow/ops/subscriptions`（动作 `wow:ops.subscriptions`）即使服务没有 `@ServiceRoute` 也同样由 `ServiceRouteAuthorizer` 决定。）下面任何一种都算说明：
+
+| 由谁授权 | 怎样说明 | 覆盖哪些类别 |
+| --- | --- | --- |
+| 服务自己的授权器 | `CommandAuthorizer`、`ReadAuthorizer` 或 `ServiceRouteAuthorizer` Bean | 它自己那一类 |
+| 服务入口上的 CoSec | 服务里装有 CoSec 的 starter 和 WebFlux 模块，并处于 `cosec.pipeline.mode: enforce`（其默认值） | 全部 |
+| 前面的 CoSec 网关 | `wow.cosec.mode: gateway`，或 `cosec.pipeline.mode: gateway` | 全部 |
+| 别的网关，或者没有人：端口对所有人开放 | 把该类型的 `ALLOW_ALL` 注册为 Bean | 它自己那一类 |
+
+```kotlin
+@Bean
+fun commands(): CommandAuthorizer = CommandAuthorizer.ALLOW_ALL
+
+@Bean
+fun reads(): ReadAuthorizer = ReadAuthorizer.ALLOW_ALL
+
+@Bean
+fun serviceRoutes(): ServiceRouteAuthorizer = ServiceRouteAuthorizer.ALLOW_ALL
+```
+
+有三种设置说明的内容比看上去少：
+
+- 只管 Wow 运维命令的授权器（`CommandAuthorizer.operational`、`operationalAuthenticated`、`operationalTenant`，或它们的 `allOf`）不算说明了命令由谁授权：其余命令它都放行。要在它旁边再给一个，`CommandAuthorizer.ALLOW_ALL` 也可以。
+- 你自己的 `ReadAuthorizer` 由查询面来问，所以只有查询面开着（`wow.query.enabled`）时，它才算说明了读取由谁授权。
+- 从转发身份取得调用方的主机（`cosec.pipeline.caller: forwarded-identity`）不在自己的入口上做决定：它要用别的方式说明由谁决定。
+
+入口上的 CoSec 按路由授权；要对每条命令按动作检查，还需打开 `wow.cosec.authorizer.enabled`（[CoSec 在哪里决定](#where-cosec-decides)）。
 
 ## 授权命令 {#authorize-commands}
 
@@ -161,7 +192,7 @@ fun shipping(): CommandAuthorizer = CommandAuthorizer { caller, action ->
 - **在自己做决定的服务中**（`cosec.pipeline.mode` 为 `enforce`，CoSec 的默认值），CoSec 的管道读取宿主根据服务 Manifest 构建的路由映射：它的命令路由和服务路由，使用上面的名字，取代 `cosec-routes.json`。内部命令的路由不在其中，因为公开端口不提供它们。应用自己声明了 `RouteMap` Bean 时保留它。这样的服务持有 CoSec 的签名密钥，并从 CoSec 的 Redis 读取文档（[CoSec 快速开始](https://cosec.ahoo.me/guide/quick-start)）。它的探针在每个端口上同样经过 CoSec：平台文档安装之前，Actuator 的 readiness 和 liveness 都回答 503，所以文档尚未发布时 kubelet 会重启 Pod；安装之后回答 401，除非有一条语句允许任何人 `GET` `/actuator/health/readiness` 和 `/actuator/health/liveness`。在部署服务之前发布文档，连同这条语句（[应用上的 Actuator](https://cosec.ahoo.me/integration/web#actuator-on-an-application)）。在网关之后，探针是匿名请求，可以通过。
 - **在 CoSec 网关之后**（`wow.cosec.mode: gateway`），由网关决定。网关不加载路由映射，所以它的策略写的是请求路径上的 `http:<METHOD>` 动作，服务自己不按策略决定任何事（[以网关模式运行服务](#run-services-in-gateway-mode)）。
 
-设置 `wow.cosec.authorizer.enabled: true` 后，`CoSecCommandAuthorizer` 和 `CoSecServiceRouteAuthorizer` 在进程内为每条命令和每次服务路由调用授权，无论它经哪条路径到达命令网关：按上面的动作，以它所来自的请求的主体、在那个请求的作用域中授权。只有 CoSec 自己做决定的地方才装配它们，这需要 CoSec 的 `AuthorizationChecker`：网关模式或关闭了 CoSec 的服务没有它，在那里打开这个开关会让节点拒绝启动并说明原因，而不是静默不起作用。开关默认关闭：没有它、也没有你自己的授权器时，通过了路由的命令就被允许，上面内置聚合的系统命令除外。你自己的 `CommandAuthorizer` 与 CoSec 的授权器一同询问，命令需要两者都允许（[组合规则](../guide/spring-boot#beans-the-application-gives)）；只应在没有 CoSec 时才决定的、按你自己的角色授权的授权器，注入 `ObjectProvider<CoSecCommandAuthorizer>`，在存在它时不提出异议，平台服务就是这样做的。
+设置 `wow.cosec.authorizer.enabled: true` 后，`CoSecCommandAuthorizer` 和 `CoSecServiceRouteAuthorizer` 在进程内为每条命令和每次服务路由调用授权，无论它经哪条路径到达命令网关：按上面的动作，以它所来自的请求的主体、在那个请求的作用域中授权。只有 CoSec 自己做决定的地方才装配它们，这需要 CoSec 的 `AuthorizationChecker`：网关模式或关闭了 CoSec 的服务没有它，在那里打开这个开关会让节点拒绝启动并说明原因，而不是静默不起作用。开关默认关闭：没有它、也没有你自己的授权器时，在这样的节点能启动的地方（[说明由谁授权](#say-who-authorizes)），通过了路由的命令就被允许，上面内置聚合的系统命令除外。你自己的 `CommandAuthorizer` 与 CoSec 的授权器一同询问，命令需要两者都允许（[组合规则](../guide/spring-boot#beans-the-application-gives)）；只应在没有 CoSec 时才决定的、按你自己的角色授权的授权器，注入 `ObjectProvider<CoSecCommandAuthorizer>`，在存在它时不提出异议，平台服务就是这样做的。
 
 不由请求携带的命令，CoSec 的授权器不提出异议：Saga、定时器或补偿发出的命令，定时任务的命令，以及服务在内部端口上自己的调用，即 saga 的调用或服务以自己身份发出的调用。CoSec 没有属于它们的请求可以决定。Saga、定时器或补偿的命令带着它自己的服务所准入的根命令的作用域和操作人；在进程内或经自己的命令主题发送时，不会为它询问任何授权器，CoSec 的或别的：它是服务自己的代码，谁可以引起它，已在准入引起它的请求或事件的地方决定。saga 在另一个服务内部端口上的调用，由那个服务以调用服务的身份授权。服务在内部端口上的调用由它的调用方列表决定（[关上内部端口](#close-the-internal-port)）。服务模式的请求不属于它们：它的调用方就是它的主体，没有任何凭证向本节点证明过这个主体，所以 CoSec 的授权器按下文拒绝它，运维命令也一样。内部端口不运行 CoSec 的流水线：开关关闭时，节点按它的准入、它的调用方列表、它自己的命令授权器、内核的守卫和访问策略决定这样的调用方的命令。
 

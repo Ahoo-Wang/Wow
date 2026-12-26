@@ -30,6 +30,7 @@ flowchart LR
 - If your public API schema is not meant to be public, restrict `GET /wow/openapi` at the gateway or Ingress or set `wow.http.openapi.enabled: false` (`GET /wow/manifest` is off on the public port by default).
 - The gateway or the Ingress in front of the ops console and the analytics catalog console sets their security response headers; the services set none ([Put the gateway in front](#put-the-gateway-in-front)).
 - A caller resolver authenticates every request to the public port; CoSec provides one.
+- The service states who authorizes its commands, reads and `@ServiceRoute` routes ([Say who authorizes](#say-who-authorizes)).
 - CoSec's documents are published, to a Redis that runs with `maxmemory-policy noeviction`, before the first request.
 - Commands are authorized per action, not only per route, where routes alone are not enough.
 - Each service lists the system commands other services may call on its internal port, and, where it helps catch a mistake, the domain commands and models.
@@ -83,6 +84,36 @@ So the routes that change state take nothing a simple request can be:
 This holds on Wow's own routes and on service routes (`@ServiceRoute`). An application's own `@RestController` has none of it: its `POST` is taken without a JSON type, and a request that carries the internal port's headers (`Wow-Service`, `Wow-Call`, `Wow-Reveal`) is not refused there. Such a controller checks the type itself, and trusts none of the three headers.
 
 Keep the CORS policy to your own pages' origins. Wow's clients send the type on every `POST`, generated ones included; a client of your own does so too.
+
+## Say who authorizes {#say-who-authorizes}
+
+Outside a development profile (`wow.dev-profiles`), the public port starts only once the service states who authorizes each kind of request it serves: commands, reads and, where it declares one, the routes of a `@ServiceRoute`. None of those kinds is open to everyone by omission, and the node's refusal names every kind left unstated. (`GET /wow/ops/subscriptions`, action `wow:ops.subscriptions`, is also decided by `ServiceRouteAuthorizer` when `wow.http.ops.enabled: true`, even without a `@ServiceRoute`.) Each of these states it:
+
+| Who authorizes | What states it | Kinds |
+| --- | --- | --- |
+| The service's own authorizers | A `CommandAuthorizer`, `ReadAuthorizer` or `ServiceRouteAuthorizer` bean | Its own |
+| CoSec at the service's entrance | CoSec's starter and WebFlux module in the service, in `cosec.pipeline.mode: enforce`, its default | All |
+| A CoSec gateway in front | `wow.cosec.mode: gateway`, or `cosec.pipeline.mode: gateway` | All |
+| Another gateway, or nobody: the port is open to everyone | The kind's `ALLOW_ALL` as its bean | Its own |
+
+```kotlin
+@Bean
+fun commands(): CommandAuthorizer = CommandAuthorizer.ALLOW_ALL
+
+@Bean
+fun reads(): ReadAuthorizer = ReadAuthorizer.ALLOW_ALL
+
+@Bean
+fun serviceRoutes(): ServiceRouteAuthorizer = ServiceRouteAuthorizer.ALLOW_ALL
+```
+
+Three settings state less than they may seem to:
+
+- An authorizer of Wow's operational commands alone (`CommandAuthorizer.operational`, `operationalAuthenticated`, `operationalTenant`, or `allOf` of them) does not state who authorizes commands: every other command passes it. Give another beside it, `CommandAuthorizer.ALLOW_ALL` included.
+- A `ReadAuthorizer` of your own is asked by the query plane, so it states the reads only while the plane is on (`wow.query.enabled`).
+- A host whose callers come from a forwarded identity (`cosec.pipeline.caller: forwarded-identity`) does not decide at its entrance: it states who does one of the other ways.
+
+CoSec at the entrance authorizes by route; an action's check of each command takes `wow.cosec.authorizer.enabled` as well ([Where CoSec decides](#where-cosec-decides)).
 
 ## Authorize commands
 
@@ -161,7 +192,7 @@ CoSec's documents, the platform's, each app's and each tenant's, say who may do 
 - **In a service that decides for itself** (`cosec.pipeline.mode` `enforce`, CoSec's default), CoSec's pipeline reads the route map the host builds from the service's Manifest: its command and service routes, under the names above, in place of a `cosec-routes.json`. An internal command's routes are not in it, as the public port does not serve them. An application that declares a `RouteMap` bean of its own keeps it. Such a service holds CoSec's signing secret and reads its documents from CoSec's Redis ([CoSec's quick start](https://cosec.ahoo.me/guide/quick-start)). Its probes pass through CoSec too, on every port: Actuator's readiness and liveness answer 503 until the platform document is installed, so the kubelet restarts a pod whose documents are not yet published, and 401 after it, unless a statement permits `GET` on `/actuator/health/readiness` and `/actuator/health/liveness` for anyone. Publish the documents, with that statement, before the service is deployed ([Actuator on an application](https://cosec.ahoo.me/integration/web#actuator-on-an-application)). Behind a gateway a probe is anonymous and passes.
 - **Behind a CoSec gateway** (`wow.cosec.mode: gateway`), the gateway decides. It loads no route map, so its policies name `http:<METHOD>` actions on the request's path, and the service decides nothing by policy ([Run services in gateway mode](#run-services-in-gateway-mode)).
 
-With `wow.cosec.authorizer.enabled: true`, `CoSecCommandAuthorizer` and `CoSecServiceRouteAuthorizer` authorize each command and service route call in the process, whichever way it reached the command gateway, by its action above, for the principal and in the scope of the request it came from. They are wired only where CoSec decides for itself, which needs CoSec's `AuthorizationChecker`: a service in gateway mode, or with CoSec off, has none, and the switch set there refuses the node's start, saying why, rather than doing nothing. The switch is off by default: without it, and without an authorizer of your own, a command that passed its route is allowed, except the built-in aggregates' system commands above. A `CommandAuthorizer` of your own is asked beside CoSec's, and a command needs both to allow it ([the composition rule](../guide/spring-boot#beans-the-application-gives)); an authorizer of your own roles that should decide only without CoSec takes `ObjectProvider<CoSecCommandAuthorizer>` and has no objection when there is one, as the platform services' do.
+With `wow.cosec.authorizer.enabled: true`, `CoSecCommandAuthorizer` and `CoSecServiceRouteAuthorizer` authorize each command and service route call in the process, whichever way it reached the command gateway, by its action above, for the principal and in the scope of the request it came from. They are wired only where CoSec decides for itself, which needs CoSec's `AuthorizationChecker`: a service in gateway mode, or with CoSec off, has none, and the switch set there refuses the node's start, saying why, rather than doing nothing. The switch is off by default: without it, and without an authorizer of your own, a command that passed its route is allowed where such a node starts ([Say who authorizes](#say-who-authorizes)), except the built-in aggregates' system commands above. A `CommandAuthorizer` of your own is asked beside CoSec's, and a command needs both to allow it ([the composition rule](../guide/spring-boot#beans-the-application-gives)); an authorizer of your own roles that should decide only without CoSec takes `ObjectProvider<CoSecCommandAuthorizer>` and has no objection when there is one, as the platform services' do.
 
 A command that no request carries gets no objection from the CoSec authorizers: a command a saga, a timer or a compensation sends, a scheduled job's command, and a service's own call on the internal port, a saga's or one the service makes as itself. CoSec has no request of theirs to decide. A saga's, a timer's or a compensation's command carries the scope and operator of the root command its own service admitted; sent in the process or through its own command topic, no authorizer is asked about it, CoSec's or any other: it is the service's own code, and who may cause it was decided where the request or the event that led to it was admitted. A saga's call on another service's internal port is authorized there, as the calling service. A service's calls on the internal port are what its caller list allows ([Close the internal port](#close-the-internal-port)). A service-mode request is none of them: its caller is its principal, whom no credential proved to this node, so the CoSec authorizers deny it as below, an operational command included. The internal port runs no CoSec pipeline: with the switch off, the node decides such a caller's command by its admission, its caller list, its own command authorizers, the kernel's guard and its access policies.
 

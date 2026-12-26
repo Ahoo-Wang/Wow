@@ -73,6 +73,8 @@ dependencies {
     testImplementation(project(":kafka"))
     testImplementation(project(":cosec"))
     testImplementation(libs.cosec.webflux)
+    // The real CoSec, for the public port's authorization; off in every other test (CoSecStarterSwitch).
+    testImplementation(libs.cosec.spring.boot)
     testImplementation(project(":clickhouse"))
     testImplementation(project(":observability"))
     // The metadata of the Elasticsearch store's options (`wow.elasticsearch.*`), which the host's metadata lists.

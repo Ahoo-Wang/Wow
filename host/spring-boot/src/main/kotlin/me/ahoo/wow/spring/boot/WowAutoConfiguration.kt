@@ -55,6 +55,7 @@ import me.ahoo.wow.spring.boot.config.SingleSeams
 import me.ahoo.wow.spring.boot.http.NodeInternalPort
 import me.ahoo.wow.spring.boot.http.NodePeers
 import me.ahoo.wow.spring.boot.http.NodePublicPort
+import me.ahoo.wow.spring.boot.http.NodePublicPortAuthorization
 import me.ahoo.wow.spring.boot.http.PeerDiscoveries
 import me.ahoo.wow.spring.boot.node.BeanFactoryDependencies
 import me.ahoo.wow.spring.boot.node.ContextSelection
@@ -116,7 +117,9 @@ import tools.jackson.databind.json.JsonMapper
  *   `wow.aggregates.*.tenant`, and `wow.wait.default-timeout`, the node's default wait timeout for every entry.
  * - **Ports** ([NodePublicPort], [NodeInternalPort]): the public routes ([wowRoutes]) on the application's WebFlux server, authenticated by its
  *   [CallerResolver] (without one, the development callers in a profile of `wow.dev-profiles`, and no start
- *   elsewhere, whatever address the ports bind); the cluster channel and the wait signals
+ *   elsewhere, whatever address the ports bind), and, outside development unless CoSec decides the requests,
+ *   started only once the application states who authorizes the commands, the reads and the `@ServiceRoute`
+ *   routes ([NodePublicPortAuthorization]); the cluster channel and the wait signals
  *   ([internalRoutes]) on an [InternalPort] of their own at `wow.internal.port`, never on the public server, the
  *   node's address learned once it is bound when the port is 0; [HttpClusterChannel] and [HttpSignalSender] share
  *   one JDK client. Each request
@@ -156,6 +159,7 @@ import tools.jackson.databind.json.JsonMapper
     NodePeers::class,
     NodeInternalPort::class,
     NodePublicPort::class,
+    NodePublicPortAuthorization::class,
     NodeService::class,
 )
 class WowAutoConfiguration {

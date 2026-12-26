@@ -88,8 +88,9 @@ class WowProperties {
      * The profiles in which the node runs for development, its one statement: an address states nothing, so a node
      * whose `wow.internal.host` is a loopback address, without such a profile, is a deployment. In development
      * `wow.backend=auto` falls back to memory when no durable backend is available, the public port serves without a
-     * `CallerResolver` bean, a single Kafka broker gives no durability warning, and a platform service may take its
-     * callers from request headers. None of them is allowed in a deployment. In one of these profiles the internal
+     * `CallerResolver` bean and without a statement of who authorizes its commands, reads and service routes, a single
+     * Kafka broker gives no durability warning, and a platform service may take its callers from request headers. None
+     * of them is allowed in a deployment. In one of these profiles the internal
      * port binds `127.0.0.1` unless `wow.internal.host` or `wow.node.address` names another address. `dev` and `local`
      * by default: a profile named `test` or `demo` is often a shared environment's, which must not run so.
      */

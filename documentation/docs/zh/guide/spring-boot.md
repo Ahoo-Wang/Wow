@@ -133,17 +133,20 @@ dependencies {
 | `CallerResolver` | 将已认证主体解析为调用方身份。未定义时，开发 profile 下回退为读取开发请求头；其他环境下节点拒绝启动（无论绑定什么地址） |
 | `CommandAuthorizer` | 决定是否允许调用方向目标聚合发送命令 |
 | `ReadAuthorizer` | 在执行任何读取之前决定是否允许调用方读取模型——涵盖查询、状态读取、追踪及模型描述（[授权读取](../operate/security#authorize-reads)） |
+| `ServiceRouteAuthorizer` | 决定是否允许调用方调用某个 `@ServiceRoute`（[服务路由](./service-routes)） |
 | `CommandTransformer`、`CommandValidator` | 在命令进入决策前执行改写或校验 |
 | `GlobalIdGenerator`、`AggregateIdGenerator` | 生成全局请求 ID 与聚合 ID；按类型可通过 `wow.aggregates.[<context>.<aggregate>].id-generator` 指定 |
 | `FailureClassifier` | 对订阅处理函数的异常进行分类（[失败与重试](./failures)） |
 | Bean Validation 实现（`spring-boot-starter-validation`） | 在准入阶段校验命令体的 Jakarta 约束，不通过时返回 `wow.command.invalid`（400）（[编写聚合](./aggregates#check-its-shape)） |
 | `Observer` | 监听节点的运行阶段与关键事件（例如命令被拒绝） |
 
+开发 profile 之外，且请求不由 CoSec 决定时，只有应用说明了命令、读取和 `@ServiceRoute` 路由各由谁授权，宿主才会启动：每一类给一个授权器 Bean，对所有人开放的给该类型的 `ALLOW_ALL`（[说明由谁授权](../operate/security#say-who-authorizes)）。
+
 上述扩展点中有六个属于 Wow SPI（标注 `@WowSpi`）：上表中的 `GlobalIdGenerator`、`AggregateIdGenerator`、`FailureClassifier`、`Observer`，以及 `CommandCaller` 与 `QueryObserver`。10.x 次版本可能会扩展这些 SPI（例如为观察者新增回调阶段，参见[API 级别](../reference/api-levels)），因此实现类需标注 `@OptIn(WowSpi::class)` 以免编译器告警，并在升级前查阅对应扩展点的发布说明。其余 Bean 均属于稳定公开 API。
 
 大多数扩展点支持注册多个 Bean，宿主会按标准顺序（`@Order`、`Ordered` 或 `@Priority`）依次收集并执行，包括授权器、变换器、校验器、观察者、失败分类器，以及读取授权器、查询过滤器和查询观察者：
 
-- **所有命令授权器都会参与校验。** 仅当全部 `CommandAuthorizer` 都放行时命令才被允许；按顺序首个拒绝的授权器立即决定结果，后续不再询问。“允许”仅表示“无异议”而非覆盖其他授权器，且不存在弃权语义：只关注特定场景的授权器（例如按 `caller.service` 控制服务身份权限）对其职责之外的命令应直接放行。开启 `wow.cosec.authorizer.enabled` 后，CoSec 授权器也会加入该链。未注册任何授权器时，普通命令默认放行，但 Wow 的运维命令（定时任务控制、快照重建、停放条目操作）除外——公开端口与运维路由会一律拒绝这些操作，除非显式注册了运维授权器（`CommandAuthorizer.operational { … }` 或 CoSec 授权器，[授权命令](../operate/security#authorize-commands)）。
+- **所有命令授权器都会参与校验。** 仅当全部 `CommandAuthorizer` 都放行时命令才被允许；按顺序首个拒绝的授权器立即决定结果，后续不再询问。“允许”仅表示“无异议”而非覆盖其他授权器，且不存在弃权语义：只关注特定场景的授权器（例如按 `caller.service` 控制服务身份权限）对其职责之外的命令应直接放行。开启 `wow.cosec.authorizer.enabled` 后，CoSec 授权器也会加入该链。未注册任何授权器时，在这样的节点能启动的地方，普通命令默认放行，但 Wow 的运维命令（定时任务控制、快照重建、停放条目操作）除外——公开端口与运维路由会一律拒绝这些操作，除非显式注册了运维授权器（`CommandAuthorizer.operational { … }` 或 CoSec 授权器，[授权命令](../operate/security#authorize-commands)）。
 - **所有读取授权器都会参与校验**，规则与命令授权器相同：全部放行才允许读取，首个拒绝即生效。校验覆盖公开端口、对端服务读取以及以调用方身份发起的进程内读取；不携带调用方身份的受信任进程内代码除外。
 - **所有观察者都会按顺序收到通知。** 单个 `Observer` 抛出异常（包括 `Error`）只会跳过该观察者本次回调，绝不会导致命令失败，也不影响其他观察者。节点会记录警告日志说明异常类与观察者类名：首次立即输出，之后每个观察者每分钟至多输出一次并附带被折叠的次数。
 
