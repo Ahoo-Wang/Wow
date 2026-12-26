@@ -486,21 +486,6 @@ class ClickHouseSinkSchema(
         /** The names of every table and view of [type], whether it keeps its history or not. */
         fun namesOf(type: AggregateType): List<String> = SUFFIXES.map { nameOf(type, it) }
 
-        /**
-         * The tables and views that several of [types] would share; empty when there is none, else by name, each with
-         * the aggregates that would share it. A context folds to no `_` run and no `_` at its end (`ContextName`), an
-         * aggregate to no `__`, and no suffix holds `__`, so the context is what comes before a name's first `__` and
-         * the suffix what comes after its last: two names meet only for two aggregates of one context whose names fold
-         * to one part (`order-item` and `order_item`, `Order` and `order`). Reading a Manifest refuses those for every
-         * store; this check also holds a Manifest built in code, which nothing read.
-         */
-        fun collisionsOf(types: Collection<AggregateType>): Map<String, List<AggregateType>> =
-            types.distinct()
-                .flatMap { type -> namesOf(type).map { it to type } }
-                .groupBy({ it.first }, { it.second })
-                .filterValues { it.size > 1 }
-                .toSortedMap()
-
         /** What joins the context, the aggregate and the suffix in a name, as in every store's names. */
         private const val SEPARATOR = "__"
         private const val STATE_EVENTS = "state_events"

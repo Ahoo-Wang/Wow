@@ -67,16 +67,6 @@ class ClickHouseSinks internal constructor(
     private var ownedRefreshScope: CoroutineScope? = null
     private var refreshJob: Job? = null
 
-    init {
-        val collisions = ClickHouseSinkSchema.collisionsOf(tables.types)
-        check(collisions.isEmpty()) {
-            "The ClickHouse Sink would write several aggregates of the Manifest into the same tables: " +
-                collisions.entries.joinToString("; ") { (name, shared) -> "$name of ${shared.joinToString(" and ")}" } +
-                ". Table names are the aggregate's `<context>__<aggregate>__<table>`, each part in lower case, other " +
-                "characters than [a-z0-9_] as `_`, and are part of the storage format: rename one of the aggregates."
-        }
-    }
-
     /** The Sink of [aggregate] of [context], cached per aggregate type so startup preparation and writes share state. */
     fun sinkOf(context: String, aggregate: String): ClickHouseSink {
         val type = AggregateType(context, aggregate)
