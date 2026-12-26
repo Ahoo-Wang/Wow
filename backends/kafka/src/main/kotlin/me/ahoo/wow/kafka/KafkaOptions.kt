@@ -71,11 +71,11 @@ class KafkaOptions(
         require(metadataMaxAge.isPositive()) { "The metadata's maximum age is positive." }
         require(ProducerConfig.PARTITIONER_CLASS_CONFIG !in properties) {
             "A custom ${ProducerConfig.PARTITIONER_CLASS_CONFIG} is not allowed: " +
-                "Wow relies on Kafka's default key partitioner."
+                "Wow names every record's partition explicitly by its log's partitioner."
         }
         require(!ignoresKeys(properties)) {
             "${ProducerConfig.PARTITIONER_IGNORE_KEYS_CONFIG} cannot be enabled: " +
-                "Wow relies on key-based partitioning."
+                "Wow names every record's partition explicitly by its log's partitioner."
         }
         require(ProducerConfig.TRANSACTIONAL_ID_CONFIG !in properties) {
             "${ProducerConfig.TRANSACTIONAL_ID_CONFIG} is not allowed: " +

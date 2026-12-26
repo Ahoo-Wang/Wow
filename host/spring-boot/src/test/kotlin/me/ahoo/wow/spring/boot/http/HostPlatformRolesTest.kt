@@ -33,7 +33,6 @@ import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.command.CommandMessages
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.wait.SignalSender
-import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import me.ahoo.wow.spring.boot.BANK
@@ -126,8 +125,8 @@ class HostPlatformRolesTest {
                 val command = Command(id, id, ref, OpenAccount("kim"), scope = Scope(id), caller = caller)
                 val wire = ClusterCodec.wire("bank.account.OpenAccount", command, relayed = true)
                 val wait = WaitContext("w-$id", origin, hops, System.currentTimeMillis() + 30_000)
-                val partition = Partitioner.partitionOf(ref, topics.partitions(names.commandsOf(BANK)).size)
-                topics.send(names.commandsOf(BANK), CommandMessages.command(wire, partition, wait))
+                val partitions = topics.partitions(names.commandsOf(BANK)).size
+                topics.send(names.commandsOf(BANK), CommandMessages.command(wire, partitions, wait))
             }
             // A role of the second bean, one only the first declares, and the platform tenant's caller.
             relay("a-1", Caller.of("acme", Scope("a-1"), "mallory", roles = listOf("store.system-writer")))

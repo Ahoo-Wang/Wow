@@ -642,8 +642,8 @@ class SourcedNodeTest {
             val shifted = TopicMessage.of(
                 message.key,
                 WowJson.mapper.writeValueAsBytes(tree),
-                message.headers,
                 message.partition,
+                message.headers,
             )
             topics.send(TOPIC, listOf(shifted))
             eventually { seen.size == 1 }

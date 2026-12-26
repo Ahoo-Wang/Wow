@@ -156,8 +156,7 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
         val topics = InMemoryTopics(1).also { it.create(RECEIPTS, 1) }
         val command = commandOf(id, sent)
         val written = ClusterCodec.wire("$CONTEXT.account.${sent.name}", command, REPLY)
-        val partition = Partitioner.partitionOf(command.ref, PARTITIONS)
-        val record = CommandMessages.commandOf(EnvelopeCodec.decode(CommandMessages.command(written, partition).value))
+        val record = CommandMessages.commandOf(EnvelopeCodec.decode(CommandMessages.command(written, PARTITIONS).value))
         val failure = runCatching {
             CommandIntake(
                 CONTEXT,

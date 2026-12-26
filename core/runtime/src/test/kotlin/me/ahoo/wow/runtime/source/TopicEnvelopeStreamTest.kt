@@ -66,8 +66,8 @@ class TopicEnvelopeStreamTest : TopicSubscriptionsFixtures() {
             val invalid = TopicMessage.of(
                 message.key,
                 WowJson.mapper.writeValueAsBytes(tree),
-                message.headers,
                 message.partition,
+                message.headers,
             )
             topics.send(ORDER_TOPIC, listOf(invalid, EnvelopeCodec.placed(orderRecord(next, 1), PARTITIONS)))
             eventually { handled.versionsOf(next) == listOf(1) }
@@ -107,8 +107,8 @@ class TopicEnvelopeStreamTest : TopicSubscriptionsFixtures() {
         return TopicMessage.of(
             message.key,
             WowJson.mapper.writeValueAsBytes(tree),
-            message.headers,
             message.partition,
+            message.headers,
         )
     }
 }

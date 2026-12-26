@@ -160,7 +160,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
 
         val sagaNameless = Command("c-n-saga", "r-c-n-saga", ITEM.unassigned(TENANT), DeleteAggregate())
         val sagaLane = ITEM.ref(TENANT, "(none):r-c-n-saga")
-        val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-n"), 1)
+        val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-n"), 1, partition = 0)
         val sagaWire = ClusterCodec.wire(Lifecycle.DELETE_AGGREGATE, sagaNameless, replyTo)
         topics.send(COMMANDS, CommandMessages.command(sagaWire, PARTITIONS))
         eventually { stockBackends.backends(STOCK).ledger.parked(INTAKE, sagaLane) != null }

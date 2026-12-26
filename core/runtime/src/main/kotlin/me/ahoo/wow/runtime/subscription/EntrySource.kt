@@ -241,16 +241,17 @@ internal fun requireHeld(topic: String, partition: Int, offset: Long, held: Part
 /**
  * Fails with an [UnrecoverableException] when [parked]'s entry is parked in another partition of [topic] than
  * [partition], the one the log's partitioner gives its aggregate. Wow writes every record of a command or receipts topic
- * to that partition, which no growth of the topic changes, so another producer misplaced this one: the aggregate's own
- * records are in [partition], its misplaced ones not, so no re-scan of either partition holds them all, and the entry
- * can only be skipped.
+ * to that partition, which no growth of the topic changes, so another producer, or an earlier pre-release of Wow,
+ * misplaced this one: the aggregate's own records are in [partition], its misplaced ones not, so no re-scan of either
+ * partition holds them all, and the entry can only be skipped.
  */
 internal fun requirePlaced(topic: String, parked: ParkedAggregate, partition: Int) {
     if (parked.partition != partition) {
         throw UnrecoverableException(
             "The record of ${parked.ref} at offset ${parked.fromPosition} of partition ${parked.partition} of $topic " +
-                "is misplaced: its log's partitioner gives the aggregate partition $partition, so another producer " +
-                "wrote it. It cannot be retried: skip it once what the record asks for is dealt with.",
+                "is misplaced: its log's partitioner gives the aggregate partition $partition, so another producer, " +
+                "or an earlier pre-release of Wow, wrote it. It cannot be retried: skip it once what the record asks " +
+                "for is dealt with.",
         )
     }
 }

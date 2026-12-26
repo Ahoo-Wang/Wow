@@ -202,7 +202,7 @@ class KafkaTopicProducerCancelAndStopTest {
         guarded.send(topic, message("k0", 1))
         checks.get().assert().isEqualTo(1)
 
-        // Interrupted during a subsequent single and batch send: evicts verifiedTopics each time.
+        // Interrupted during a subsequent single and batch send: evicts partitionCounts each time.
         exists.set(false)
         assertThrows<CancellationException> { guarded.send(topic, message("k1", 1)) }
         assertThrows<TransportUnavailableException> { guarded.send(topic, message("k1", 1)) }

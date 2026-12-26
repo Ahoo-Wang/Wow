@@ -213,7 +213,14 @@ class IntakeRefusedRetryTest : CommandIntakeFixtures() {
     @Test
     fun `a caller this node refuses is told nothing of a commit, and has nothing looked up`(): Unit = runBlocking {
         val intake = intake()
-        val reply = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, committed = true)
+        val reply = ReplyTo(
+            SALES,
+            "OrderSaga.onOrderPlaced",
+            ORDER.ref(TENANT, "o-1"),
+            1,
+            partition = 0,
+            committed = true,
+        )
         intake.execute(called("alice", replyTo = reply), null)
         receipts().single().assert().isInstanceOf(CommandReceipt.Committed::class.java)
         reads.inPartition.clear()

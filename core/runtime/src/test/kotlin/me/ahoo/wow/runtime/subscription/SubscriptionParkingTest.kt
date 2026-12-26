@@ -388,18 +388,20 @@ class SubscriptionParkingTest {
         }
 
     @Test
-    fun `a retry that handled everything after its entry was re-homed resolves nothing`(): Unit = runBlocking {
-        rehomedDuringRetry(succeeds = true)
-    }
+    fun `a retry that handled everything after its entry moved to another partition resolves nothing`(): Unit =
+        runBlocking {
+            movedDuringRetry(succeeds = true)
+        }
 
     @Test
-    fun `a retry that failed again after its entry was re-homed writes nothing over it`(): Unit = runBlocking {
-        rehomedDuringRetry(succeeds = false)
-    }
+    fun `a retry that failed again after its entry moved to another partition writes nothing over it`(): Unit =
+        runBlocking {
+            movedDuringRetry(succeeds = false)
+        }
 
     @Test
     fun `a retry that handled everything after another node resolved its entry is resolved`(): Unit = runBlocking {
-        rehomedDuringRetry(succeeds = true) { parked ->
+        movedDuringRetry(succeeds = true) { parked ->
             // As another node's skip does when it does not run the aggregate's partition.
             ParkedAggregates(ledger).resolve(
                 checkNotNull(ledger.parked(parked.subscription, parked.ref)).token,
@@ -409,25 +411,25 @@ class SubscriptionParkingTest {
     }
 
     /**
-     * #5481: x's retry runs in the partition it parked in when the owner of the partition its key maps to now
-     * re-homes the entry; the retry then ends, having handled x's parked version or failed on it again.
+     * #5481: x's retry runs in the partition it parked in when another write moves the entry to another partition;
+     * the retry then ends, having handled x's parked version or failed on it again.
      */
-    private suspend fun rehomedDuringRetry(
+    private suspend fun movedDuringRetry(
         succeeds: Boolean,
         /** What happens to the entry while the retry runs; returns the entry it leaves, null for none. */
         meanwhile: suspend (ParkedAggregate) -> ParkedAggregate? = { parked ->
             val elsewhere = (parked.partition + 1) % all.size
-            val rehomed = parked.copyWith(
+            val moved = parked.copyWith(
                 partition = elsewhere,
-                reason = "the topic gained partitions",
+                reason = "moved to another partition",
                 fromPosition = null,
                 skipOnly = true,
             )
             ParkedAggregates(ledger).repark(
                 checkNotNull(ledger.parked(parked.subscription, parked.ref)).token,
-                rehomed,
+                moved,
             ).changed.assert().isTrue()
-            rehomed
+            moved
         },
     ) {
         val retrying = CompletableDeferred<Unit>()

@@ -292,7 +292,7 @@ class PeerOwnerIdTest {
             COMMANDS,
             CommandMessages.command(
                 ClusterCodec.wire("stock.basket.PutItem", unowned),
-                Partitioner.partitionOf(lane, PARTITIONS),
+                PARTITIONS,
                 wait,
             ),
         )
@@ -306,12 +306,12 @@ class PeerOwnerIdTest {
 
         val sagaUnowned = Command("c-n-saga", "r-c-n-saga", BASKET.unassigned(TENANT), PutItem("apple"))
         val sagaLane = BASKET.ref(TENANT, "(none):r-c-n-saga")
-        val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-n"), 1)
+        val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-n"), 1, partition = 0)
         topics.send(
             COMMANDS,
             CommandMessages.command(
                 ClusterCodec.wire("stock.basket.PutItem", sagaUnowned, replyTo),
-                Partitioner.partitionOf(sagaLane, PARTITIONS),
+                PARTITIONS,
             ),
         )
         eventually { ledger.parked(INTAKE, sagaLane) != null }

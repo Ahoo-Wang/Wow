@@ -326,10 +326,11 @@ class KafkaTransportProvider : TransportProvider {
                     "${config.key}.${PROPERTIES.key}.${ProducerConfig.PARTITIONER_CLASS_CONFIG}",
                     value,
                     "Remove ${config.key}.${PROPERTIES.key}.${ProducerConfig.PARTITIONER_CLASS_CONFIG}: " +
-                        "Wow's receipts and command routing assume Kafka's default murmur2 key partitioner.",
+                        "Wow names every record's partition explicitly by its log's partitioner, so a client " +
+                        "partitioner has no effect and is refused rather than silently ignored.",
                 ) {
-                    "A custom Kafka partitioner (${ProducerConfig.PARTITIONER_CLASS_CONFIG}=$value) breaks " +
-                        "the partition placement Wow assumes."
+                    "A custom Kafka partitioner (${ProducerConfig.PARTITIONER_CLASS_CONFIG}=$value) is refused " +
+                        "because Wow names every record's partition explicitly."
                 }
             }
             if (KafkaOptions.ignoresKeys(properties)) {
@@ -339,10 +340,11 @@ class KafkaTransportProvider : TransportProvider {
                     "${config.key}.${PROPERTIES.key}.${ProducerConfig.PARTITIONER_IGNORE_KEYS_CONFIG}",
                     value,
                     "Remove ${config.key}.${PROPERTIES.key}.${ProducerConfig.PARTITIONER_IGNORE_KEYS_CONFIG} " +
-                        "(or set it to false): Wow routes messages by their key.",
+                        "(or set it to false): Wow names every record's partition explicitly by its log's " +
+                        "partitioner, so this setting has no effect and is refused rather than silently ignored.",
                 ) {
-                    "Ignoring record keys (${ProducerConfig.PARTITIONER_IGNORE_KEYS_CONFIG}=$value) breaks " +
-                        "aggregate ordering and the partition placement Wow assumes."
+                    "Setting ${ProducerConfig.PARTITIONER_IGNORE_KEYS_CONFIG}=$value is refused because Wow " +
+                        "names every record's partition explicitly."
                 }
             }
             properties[ProducerConfig.TRANSACTIONAL_ID_CONFIG]?.let { value ->

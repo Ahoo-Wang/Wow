@@ -362,7 +362,7 @@ class SinkSubscriptionTest {
             )
             log.append(stream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
             handle(sink(everyCommit = true, published = true), stream)
-            val wire = tree(String(EnvelopeCodec.message(written.single()).value))["payload"]["events"][0]
+            val wire = tree(String(EnvelopeCodec.placed(written.single(), 1).value))["payload"]["events"][0]
             wire["index"]?.intValue().assert().isEqualTo(1)
         }
 

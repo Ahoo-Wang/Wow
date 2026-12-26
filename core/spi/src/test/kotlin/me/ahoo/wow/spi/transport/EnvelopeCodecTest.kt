@@ -394,7 +394,7 @@ class EnvelopeCodecTest {
     fun `stored positions should travel with their events through the wire`() {
         listOf(listOf(null, 2), listOf(1, 3), listOf(0, 1)).forEach { indexes ->
             val record = recordAt(indexes)
-            val message = EnvelopeCodec.message(record)
+            val message = EnvelopeCodec.placed(record, 1)
             String(message.value).assert()
                 .isEqualTo(String(EnvelopeCodec.encode(EnvelopeCodec.stateEvent(record))))
             val read = EnvelopeCodec.stateEventOf(message.value)
