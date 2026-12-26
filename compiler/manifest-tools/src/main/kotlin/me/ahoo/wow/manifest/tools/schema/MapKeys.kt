@@ -13,9 +13,8 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import com.fasterxml.jackson.annotation.JsonKey
-import com.github.victools.jsonschema.generator.MemberScope
-import com.github.victools.jsonschema.generator.SchemaGenerationContext
 import me.ahoo.wow.api.query.annotation.Sensitive
+import me.ahoo.wow.manifest.tools.model.DescribedMember
 import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import me.ahoo.wow.manifest.tools.model.ValueMember
 import me.ahoo.wow.manifest.tools.model.WrittenShapes
@@ -80,12 +79,12 @@ internal object MapKeys {
      * class, named by that class; by one of its property ([authored]), said to be. Null for a key Wow's JSON writes by
      * its `toString`, which stops the generation ([stopOf]).
      */
-    fun schemaOf(key: Class<*>, context: SchemaGenerationContext, authored: Boolean = false): ObjectNode? {
-        val schema = context.generatorConfig.createObjectNode().put(TYPE, STRING)
+    fun schemaOf(key: Class<*>, authored: Boolean = false): ObjectNode? {
+        val schema = StateJson.mapper.createObjectNode().put(TYPE, STRING)
         val member = memberTypeOf(key)
         return when {
             authored -> schema.put(COMMENT, AUTHORED)
-            member != null -> schemaOf(member, context)
+            member != null -> schemaOf(member)
             isKeyedByAuthor(key) -> schema.put(WireTypes.CLASS_KEYWORD, key.name)
             key.isEnum -> {
                 val names = key.enumConstants.map(::nameOf)
@@ -178,13 +177,13 @@ internal object MapKeys {
     }
 
     /**
-     * The annotations of the parameter of a Kotlin class's primary constructor that [scope]'s property is declared by,
+     * The annotations of the parameter of a Kotlin class's primary constructor that [member]'s property is declared by,
      * which Jackson merges into the property as it does its field's and its getter's; none for a Java class, whose
      * parameters' names the JVM keeps only when compiled to.
      */
-    fun parameterAnnotationsOf(scope: MemberScope<*, *>): List<Annotation> {
-        val name = KotlinMembers.propertyOf(scope)?.name ?: return emptyList()
-        return scope.declaringType.erasedType.kotlin.primaryConstructor?.parameters?.firstOrNull { it.name == name }
+    fun parameterAnnotationsOf(member: DescribedMember): List<Annotation> {
+        val name = member.property?.name ?: return emptyList()
+        return member.declaring.kotlin.primaryConstructor?.parameters?.firstOrNull { it.name == name }
             ?.annotations.orEmpty()
     }
 

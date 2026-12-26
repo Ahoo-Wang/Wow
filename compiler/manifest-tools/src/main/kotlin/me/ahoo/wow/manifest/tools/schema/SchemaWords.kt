@@ -13,19 +13,17 @@
 
 package me.ahoo.wow.manifest.tools.schema
 
-import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.Summary
 import me.ahoo.wow.manifest.SchemaDialect
-import me.ahoo.wow.manifest.tools.model.KotlinMembers
+import me.ahoo.wow.manifest.tools.model.DescribedMember
 import me.ahoo.wow.manifest.tools.model.OverriddenMembers
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
-import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import kotlin.reflect.KProperty
 import kotlin.reflect.KVisibility
@@ -75,18 +73,35 @@ internal object SchemaWords {
      */
     fun applyTo(builder: SchemaGeneratorConfigBuilder) {
         builder.forTypesInGeneral()
-            .withTitleResolver { scope -> summary(scope.type.erasedType.declaredAnnotations.asList()) }
-            .withDescriptionResolver { scope -> description(scope.type.erasedType.declaredAnnotations.asList()) }
+            .withTitleResolver { scope -> titleOf(scope.type.erasedType) }
+            .withDescriptionResolver { scope -> descriptionOf(scope.type.erasedType) }
             .withTypeAttributeOverride { attributes, scope, _ ->
                 writeEnumDescriptions(attributes, scope.type.erasedType)
             }
         builder.forFields()
-            .withTitleResolver { wordOf(it, ::summary) }
-            .withDescriptionResolver { wordOf(it, ::description) }
+            .withTitleResolver { wordOf(it, ::titleOf) }
+            .withDescriptionResolver { wordOf(it, ::descriptionOf) }
         builder.forMethods()
-            .withTitleResolver { wordOf(it, ::summary) }
-            .withDescriptionResolver { wordOf(it, ::description) }
+            .withTitleResolver { wordOf(it, ::titleOf) }
+            .withDescriptionResolver { wordOf(it, ::descriptionOf) }
     }
+
+    /** The `title` of the class [type]. */
+    fun titleOf(type: Class<*>): String? = summary(type.declaredAnnotations.asList())
+
+    /** The `description` of the class [type]. */
+    fun descriptionOf(type: Class<*>): String? = description(type.declaredAnnotations.asList())
+
+    /** The `title` of the property [member] is. */
+    fun titleOf(member: DescribedMember): String? = candidateAnnotations(member).firstNotNullOfOrNull(::summary)
+
+    /** The `description` of the property [member] is. */
+    fun descriptionOf(member: DescribedMember): String? =
+        candidateAnnotations(member).firstNotNullOfOrNull(::description)
+
+    /** What [read] says of [member]'s property: nothing of a container's item, whose words are the property's. */
+    private fun wordOf(member: MemberScope<*, *>, read: (DescribedMember) -> String?): String? =
+        if (member.isFakeContainerItemScope) null else read(member.described())
 
     /**
      * The [schema] of a command or an event, described as its fragment [entry] says, ahead of its class's own
@@ -140,7 +155,7 @@ internal object SchemaWords {
      * carries `@Description`, `@Schema(description = ...)`, `@Summary` or `@Schema(title = ...)`, keyed by its wire
      * value so property-level descriptions never shadow per-value enum descriptions.
      */
-    private fun writeEnumDescriptions(attributes: ObjectNode, type: Class<*>) {
+    fun writeEnumDescriptions(attributes: ObjectNode, type: Class<*>) {
         if (!type.isEnum) return
         val listed = listedWireKeys(attributes)
         if (listed.isEmpty()) return
@@ -177,36 +192,23 @@ internal object SchemaWords {
         }
 
     /**
-     * Resolves one word (`title` or `description`) of [member]'s property by [read], nearest declaration first across
-     * the target class and its supertypes (superclasses and interfaces, transitively, in BFS order). Each type's
-     * annotations are evaluated as a unit so a nearer `@Schema` still wins over a further `@Summary`/`@Description`,
-     * while `title` and `description` fall back independently when absent or blank. None for the items of a container,
-     * which the generator asks of the container's member: the words are the property's, not each item's.
+     * The annotations of [member]'s property at each type in the target class's hierarchy (superclasses and interfaces,
+     * transitively, in BFS order), nearest first and each type once. Each type's annotations are read as a unit, so a
+     * nearer `@Schema` still wins over a further `@Summary`/`@Description`, while `title` and `description` fall back
+     * independently when absent or blank. A field with no getter cannot override or implement a supertype member and
+     * contributes only its own annotations.
      */
-    private fun wordOf(member: MemberScope<*, *>, read: (List<Annotation>) -> String?): String? {
-        if (member.isFakeContainerItemScope) return null
-        return candidateAnnotations(member).firstNotNullOfOrNull(read)
-    }
-
-    /**
-     * The annotations of [member]'s property at each type in the target class's hierarchy, nearest first and each type
-     * once. A field with no getter cannot override or implement a supertype member and contributes only its own
-     * annotations.
-     */
-    private fun candidateAnnotations(member: MemberScope<*, *>): Sequence<List<Annotation>> {
-        val getters = KotlinMembers.gettersOf(member)
-        if (getters.isEmpty()) return sequenceOf(ownAnnotations(member, emptyList()))
+    private fun candidateAnnotations(member: DescribedMember): Sequence<List<Annotation>> {
+        val getters = member.getters
+        if (getters.isEmpty()) return sequenceOf(ownAnnotations(member))
         val getterNames = getters.map { it.name }.distinct()
-        val declaring = member.declaringType.erasedType
-        val target = member.declarationDetails.schemaTargetType.erasedType
-        val propertyName = KotlinMembers.nameOf(member)
-        val fieldName = (member as? FieldScope)?.declaredName
+        val target = member.described
         val hierarchy = sequenceOf(target) + OverriddenMembers.supertypes(target).asSequence()
         return hierarchy.map { type ->
-            if (type == declaring) {
-                ownAnnotations(member, getters)
+            if (type == member.declaring) {
+                ownAnnotations(member)
             } else {
-                memberAnnotationsOf(type, getterNames, fieldName, propertyName)
+                memberAnnotationsOf(type, getterNames, member.field?.name, member.name)
             }
         }
     }
@@ -215,11 +217,9 @@ internal object SchemaWords {
      * The annotations of [member]'s property on its declaring class, wherever a language puts one: the Kotlin
      * property's and its parameter's in the primary constructor ([kotlinAnnotations]), its field's and its getters'.
      */
-    private fun ownAnnotations(member: MemberScope<*, *>, getters: List<Method>): List<Annotation> {
-        val field = (member as? FieldScope)?.rawMember?.annotations.orEmpty()
-        return kotlinAnnotations(member.declaringType.erasedType, KotlinMembers.propertyOf(member)) +
-            field + getters.flatMap { it.annotations.asList() }
-    }
+    private fun ownAnnotations(member: DescribedMember): List<Annotation> =
+        kotlinAnnotations(member.declaring, member.property) + member.field?.annotations.orEmpty() +
+            member.getters.flatMap { it.annotations.asList() }
 
     /**
      * The annotations of the non-private property or getters declared on [type] corresponding to a member with

@@ -247,7 +247,7 @@ internal object TypeArguments {
                     set(keyword, element(it, elementKotlinType, context, held))
                 }
                 if (Set::class.java.isAssignableFrom(erased)) put(WireTypes.UNIQUE_ITEMS, true)
-                putKey(this, type, context, authored)
+                putKey(this, type, authored)
             }
         }
 
@@ -262,21 +262,17 @@ internal object TypeArguments {
         }
 
         /** What the key of [type] is, in its [schema], when it is a map ([MapKeys.schemaOf]). */
-        private fun putKey(
-            schema: ObjectNode,
-            type: ResolvedType,
-            context: SchemaGenerationContext,
-            authored: Boolean,
-        ) {
+        private fun putKey(schema: ObjectNode, type: ResolvedType, authored: Boolean) {
             val parameters = type.typeParametersFor(Map::class.java) ?: return
             val key = nullableValue(parameters[0]) ?: parameters[0]
-            MapKeys.schemaOf(key.erasedType, context, authored)?.let { schema.set(SchemaShapes.PROPERTY_NAMES, it) }
+            MapKeys.schemaOf(key.erasedType, authored)?.let { schema.set(SchemaShapes.PROPERTY_NAMES, it) }
         }
 
         /** What annotates [member]: itself, its getter and the constructor's parameter it is declared by. */
         private fun annotationsOf(member: MemberScope<*, *>): List<Annotation> =
             (listOf(member.rawMember) + KotlinMembers.gettersOf(member)).distinct()
-                .flatMap { (it as AnnotatedElement).annotations.asList() } + MapKeys.parameterAnnotationsOf(member)
+                .flatMap { (it as AnnotatedElement).annotations.asList() } +
+                MapKeys.parameterAnnotationsOf(member.described())
 
         private fun element(
             type: ResolvedType,

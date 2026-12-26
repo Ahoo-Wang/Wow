@@ -13,8 +13,6 @@
 
 package me.ahoo.wow.manifest.tools.model
 
-import com.github.victools.jsonschema.generator.FieldScope
-import com.github.victools.jsonschema.generator.MemberScope
 import me.ahoo.wow.api.query.annotation.QueryIndex
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Method
@@ -46,21 +44,13 @@ internal class OverriddenMember(
 /** The members a property overrides, in the supertypes of the class that declares it: interfaces and superclasses, transitively. */
 internal object OverriddenMembers {
     /**
-     * The members of [scope]'s property that its getter overrides, nearest supertype first: a supertype declares one
-     * when it has a non-private, non-static getter of the same name, which the field of that name in a class joins.
+     * The members of the property [member] is that its getter overrides, nearest supertype first: a supertype declares
+     * one when it has a non-private, non-static getter of the same name, which the field of that name in a class joins.
      */
-    fun of(scope: MemberScope<*, *>): List<OverriddenMember> {
-        val getters = KotlinMembers.gettersOf(scope)
+    fun of(member: DescribedMember): List<OverriddenMember> {
+        val getters = member.getters
         if (getters.isEmpty()) return emptyList()
-        val declaring = scope.declaringType.erasedType
-        val described = scope.declaringTypeMembers.allTypesAndOverrides().first().type.erasedType
-        return of(
-            described,
-            getters,
-            (scope as? FieldScope)?.declaredName,
-            KotlinMembers.nameOf(scope),
-            exclude = declaring,
-        )
+        return of(member.described, getters, member.field?.name, member.name, exclude = member.declaring)
     }
 
     /**

@@ -35,7 +35,8 @@ import tools.jackson.databind.node.ObjectNode
  * its standard introspected object definition.
  */
 internal class WowMixInSchemas(private val mapper: JsonMapper) {
-    private class MixInSpec(
+    /** The type id a mix-in declares, a property named [property], and the [subtypes] it lists. */
+    class MixInSpec(
         val property: String,
         val subtypes: List<JsonSubTypes.Type>,
     )
@@ -100,7 +101,7 @@ internal class WowMixInSchemas(private val mapper: JsonMapper) {
     }
 
     /** The mix-in's `@JsonTypeInfo(NAME, PROPERTY)` + `@JsonSubTypes` for [rawClass], or null. */
-    private fun mixInSpecOf(rawClass: Class<*>): MixInSpec? {
+    fun mixInSpecOf(rawClass: Class<*>): MixInSpec? {
         val mixIn = mapper.serializationConfig().findMixInClassFor(rawClass) ?: return null
         val typeId = mixIn.getAnnotation(JsonTypeInfo::class.java) ?: return null
         if (typeId.use != JsonTypeInfo.Id.NAME || typeId.include != JsonTypeInfo.As.PROPERTY) return null
@@ -111,7 +112,7 @@ internal class WowMixInSchemas(private val mapper: JsonMapper) {
     }
 
     /** The `(discriminatorProperty, discriminatorValue)` for [rawClass] from a supertype's mix-in, or null. */
-    private fun subtypeOf(rawClass: Class<*>): Pair<String, String>? =
+    fun subtypeOf(rawClass: Class<*>): Pair<String, String>? =
         supertypesOf(rawClass).firstNotNullOfOrNull { supertype ->
             val spec = mixInSpecOf(supertype) ?: return@firstNotNullOfOrNull null
             val listed = spec.subtypes.firstOrNull { it.value.java == rawClass } ?: return@firstNotNullOfOrNull null

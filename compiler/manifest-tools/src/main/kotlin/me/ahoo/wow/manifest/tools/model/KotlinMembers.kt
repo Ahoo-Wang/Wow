@@ -13,9 +13,6 @@
 
 package me.ahoo.wow.manifest.tools.model
 
-import com.github.victools.jsonschema.generator.FieldScope
-import com.github.victools.jsonschema.generator.MemberScope
-import com.github.victools.jsonschema.generator.MethodScope
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Field
 import java.lang.reflect.Member
@@ -33,11 +30,6 @@ import kotlin.reflect.jvm.kotlinProperty
  * type arguments. Null for a member of a Java class, or one Kotlin reflection cannot read.
  */
 internal object KotlinMembers {
-    fun typeOf(member: MemberScope<*, *>): KType? = propertyOf(member)?.returnType
-
-    /** The property behind [member], a field or a getter: the generator offers no other member. */
-    fun propertyOf(member: MemberScope<*, *>): KProperty<*>? = propertyOf(member.rawMember)
-
     /** The property behind [member], a field or a getter of a Kotlin class, as a schema's or an unwrapped member's. */
     fun propertyOf(member: Member): KProperty<*>? = runCatching {
         if (member is Field) {
@@ -64,25 +56,6 @@ internal object KotlinMembers {
             null
         }
         return (held ?: property).returnType
-    }
-
-    /**
-     * All distinct getters and Java record component accessors of [member]'s property: a Kotlin field's `javaGetter`
-     * (which knows a mangled name such as `getPhone-eZjBDos`); for a Java record component, both its canonical
-     * component accessor (`phone`) and any JavaBean getter (`getPhone`/`isPhone`) the record also declares (for
-     * example, when implementing a bean-style interface); for a non-record Java field, its bean getter; for a getter
-     * member, itself. Empty for a field with none.
-     */
-    fun gettersOf(member: MemberScope<*, *>): List<Method> = if (member is FieldScope) {
-        val kotlinGetter = propertyOf(member)?.javaGetter
-        if (kotlinGetter != null) {
-            listOf(kotlinGetter)
-        } else {
-            val recordAccessor = recordAccessorOf(member.declaringType.erasedType, member.declaredName)
-            listOfNotNull(recordAccessor, member.findGetter()?.rawMember).distinct()
-        }
-    } else {
-        listOf((member as MethodScope).rawMember)
     }
 
     /**
@@ -114,13 +87,6 @@ internal object KotlinMembers {
         val remaining = field.toMutableList()
         return field + accessor.filter { !remaining.remove(it) }
     }
-
-    /**
-     * The name of [member]'s property as its source declares it: the field's, a computed Kotlin property's (`total`,
-     * not its getter `getTotal`), and a Java getter's own name.
-     */
-    fun nameOf(member: MemberScope<*, *>): String =
-        if (member is FieldScope) member.declaredName else propertyOf(member)?.name ?: member.declaredName
 
     /** Whether a value declared as [type] takes null: marked so, or a platform type, which may hold it. */
     fun takesNull(type: KType): Boolean = type.isMarkedNullable || isPlatform(type)

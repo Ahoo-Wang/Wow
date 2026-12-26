@@ -62,6 +62,9 @@ internal object WrittenShapes {
     val ANNOTATIONS: Map<String, Set<Shape>> = mapOf(
         "${ANNOTATION}JacksonAnnotation" to emptySet(),
         "${ANNOTATION}JacksonAnnotationsInside" to emptySet(),
+        // A class's words, and a property's: what a schema says beside the shape.
+        "${ANNOTATION}JsonClassDescription" to emptySet(),
+        "${ANNOTATION}JsonPropertyDescription" to emptySet(),
         // Says how a value class is read, not what is written: read by the check of one that does not read back.
         "${ANNOTATION}JsonCreator" to emptySet(),
         "${ANNOTATION}JsonFormat" to setOf(Shape.SCALAR, Shape.ENUM, Shape.SHAPE_FORMAT),
@@ -77,6 +80,7 @@ internal object WrittenShapes {
         "${ANNOTATION}JsonRawValue" to setOf(Shape.VALUE),
         "${ANNOTATION}JsonSubTypes" to setOf(Shape.UNION),
         "${ANNOTATION}JsonTypeInfo" to setOf(Shape.UNION),
+        "${ANNOTATION}JsonTypeName" to setOf(Shape.UNION),
         "${ANNOTATION}JsonUnwrapped" to setOf(Shape.UNWRAPPED),
         "${ANNOTATION}JsonValue" to setOf(Shape.VALUE),
         "${DATABIND}JsonAppend" to setOf(Shape.OPEN_OBJECT),
