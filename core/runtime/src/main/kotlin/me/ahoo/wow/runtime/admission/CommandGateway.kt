@@ -243,7 +243,7 @@ class CommandGateway @InternalWowApi constructor(
 
     private val callRetries = CallRetries(
         registry, transformations.transformers.keys, tenants, this.authorizer, policies, committed,
-        this.coordinators, transformedRetries, refusalProofs,
+        this.coordinators, transformedRetries, refusalProofs, shardedJobs,
     )
 
     /** Whether the node admits commands now, by its state; the node's lifecycle opens it once the node can join. */

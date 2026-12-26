@@ -56,7 +56,7 @@
 
 ### 自己发的命令读不懂，先查提交过没有
 
-发版会收紧格式、长度或删掉命令类型。服务自己发的命令（Saga、定时、无调用方的主题记录及过授权的 `context.call`）重试时读不懂，定位得到聚合（含无 ID 创建或已提交记录）的送进车道证伪（见下一节），定位不到、被授权拒绝、或有授权器时 `context.call` 类型已删的，留在 `ACCEPTED` 或抛错重试停放，不触发 `@OnRejected`；任一侧命令名未知且不同答 `wow.command.unknown`。带调用方的不查。
+发版会收紧格式、长度或删掉命令类型。服务自己发的命令（Saga、定时、无调用方的主题记录及过授权的 `context.call`）重试时读不懂，定位得到聚合（含无 ID 创建或已提交记录）的送进车道证实（见下一节），定位不到、被授权拒绝、分片作业、或有授权器时 `context.call` 类型已删的，留在 `ACCEPTED` 或抛错重试停放，不触发 `@OnRejected`；任一侧命令名未知且不同答 `wow.command.unknown`。带调用方的不查。
 
 - 没取：带调用方的也查，会泄露提交；未定位到聚合仍答拒绝，可能推翻已提交的尝试
 - 守住：`IntakeUnreadRetryTest` `DerivedFormRetryTest` `CallRetriesTest`

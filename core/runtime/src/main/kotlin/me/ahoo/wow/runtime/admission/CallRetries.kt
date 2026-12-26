@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CommandType
@@ -49,9 +50,13 @@ internal fun AggregateModel<*>.commandNamed(name: String): CommandType? =
  *   none, owner-id without owner, or dropped type without an id), an existing commit is checked and authorized on
  *   `held.ref` before routing to its lane; if nothing is found, the refusal stays at `ACCEPTED`, which the calling saga
  *   reads as unknown rather than final.
- * - Any authorizer denial, or a dropped command type when an authorizer is configured, stays at `ACCEPTED` with zero
- *   log lookups, so nothing leaks and the calling saga retries instead of running `@OnRejected`.
+ * - Any authorizer denial, a dropped command type when an authorizer is configured, or a sharded schedule job command
+ *   (whose commits land under per-shard refs/request ids, never the parent job ref) stays at `ACCEPTED` with zero log
+ *   lookups, so nothing leaks and the calling saga retries instead of running `@OnRejected`.
+ * - Adding or removing a [CommandTransformer] across a rolling upgrade, or dropping a transformer's input type, is
+ *   outside form-refusal proof.
  */
+@Suppress("LongParameterList")
 internal class CallRetries(
     private val registry: ModelRegistry,
     private val transformed: Set<String>,
@@ -62,18 +67,24 @@ internal class CallRetries(
     private val coordinators: Map<String, WaitCoordinator>,
     private val transformedRetries: TransformedRetries,
     private val refusalProofs: RefusalProofs,
+    private val shardedJobs: ShardedJobs,
 ) {
     /** How [request] ends when [refusal] refuses its form; null when the refusal stays at `ACCEPTED`. */
     suspend fun of(request: ServerCommandRequest, facts: Facts, refusal: Admission): Admission? {
         if (refusal !is Admission.Refused || !refusal.form) return null
         val error = refusal.result.error ?: return null
         val asked = askedOf(request, facts) ?: return null
+        if (isShardedJob(asked)) return null
         val type = asked.type
         if (type == null && authorizer !== CommandAuthorizer.ALLOW_ALL) return null
         if (type != null && !asked.unread && !allows(asked, type, asked.ref)) return null
         if (type != null && type.name in transformed) return ofTransformed(asked, type)
         return if (asked.unread) ofUnread(asked, error) else proveInLane(asked, error)
     }
+
+    private fun isShardedJob(asked: Asked): Boolean =
+        asked.model.type.name == ScheduleJobs.AGGREGATE &&
+            shardedJobs.find(asked.model.type.context, asked.ref.id) != null
 
     /** Routes a locatable own-call refusal through [RefusalProofs] into its aggregate's lane. */
     private suspend fun proveInLane(asked: Asked, error: ErrorInfo): Admission {

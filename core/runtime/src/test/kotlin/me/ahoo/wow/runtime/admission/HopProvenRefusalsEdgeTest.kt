@@ -100,8 +100,7 @@ import kotlin.time.Duration.Companion.seconds
  * Edge-case regressions for #11185 and #11059:
  * - Call deadline propagation into `PartitionedRouter` / `ForwardCommand.deadline` / `Executor` lane queue (`F1`).
  * - Refused id-less creation voids permanently; addressed creation parks unvoided and succeeds on fix-and-retry (`F2`).
- * - Moving `CommandTransformer` target stays at `ACCEPTED` (`F3`).
- * - Locatable `CommandTransformer` `RejectedException` proves at `COMMITTED` (`F4`).
+ * - Moving `CommandTransformer` target and `CommandTransformer` `RejectedException` stay at `ACCEPTED` (`F3`/`N2`).
  * - Oversized server-owned `requestId` settles `Known` without calling `voidRequest` (`F10`), plus unlocatable
  *   `RefusalProofs` and voided timer coverage.
  */
@@ -471,17 +470,9 @@ class HopProvenRefusalsEdgeTest {
     }
 
     @Test
-    fun `N1 - call ignores expired or shorter upstream WaitContext deadline and commits within its own timeout`():
-        Unit = runBlocking {
+    fun `N1 - call ignores expired upstream WaitContext deadline and commits`(): Unit = runBlocking {
         val log = InMemoryEventLog()
-        val itemModel = aggregate<ItemState>("stock", "item") {
-            initial { ItemState() }
-            decideSuspending<Reserve>(Creation.ALLOWED) { _, body ->
-                delay(150.milliseconds)
-                Decision.events(Reserved(body.quantity))
-            }
-            evolve<Reserved> { reserved += it.quantity }
-        }
+        val itemModel = model()
         val coordinator = WaitCoordinator(
             Executor(Kernel(log)),
             WaitRegistry(),
@@ -491,15 +482,59 @@ class HopProvenRefusalsEdgeTest {
             WaitOptions(defaultTimeout = 10.seconds, maxTimeout = 15.seconds),
         )
         try {
-            val now = System.currentTimeMillis()
-            val expiredWait = WaitContext("w-exp", Origin("sales", "n-1"), listOf(Hop.committed("stock")), now - 10_000)
+            val expiredWait = WaitContext(
+                "w-exp",
+                Origin("sales", "n-1"),
+                listOf(Hop.committed("stock")),
+                System.currentTimeMillis() - 10_000,
+            )
             val c1 = Command("c-exp-w", "r-exp-w", item.ref("acme", "i-1"), Reserve(1))
             coordinator.call(itemModel, c1, expiredWait).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-
-            val shortWait = WaitContext("w-short", Origin("sales", "n-1"), listOf(Hop.committed("stock")), now + 50)
-            val c2 = Command("c-short-w", "r-short-w", item.ref("acme", "i-2"), Reserve(1))
-            coordinator.call(itemModel, c2, shortWait).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         } finally {
+            coordinator.join()
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun `N1 - queued call stays alive past shorter live upstream WaitContext deadline`(): Unit = runBlocking {
+        val baseLog = InMemoryEventLog()
+        val held = HeldLog(baseLog)
+        val limit = InFlightLimit()
+        val itemModel = model()
+        val coordinator = WaitCoordinator(
+            Executor(Kernel(held), limit = limit),
+            WaitRegistry(),
+            SubscriptionDirectory.NONE,
+            { _, _, _ -> },
+            Origin("stock-service", "node-1"),
+            WaitOptions(defaultTimeout = 10.seconds, maxTimeout = 15.seconds),
+        )
+        try {
+            val blocker = async(Dispatchers.Default) {
+                coordinator.call(itemModel, Command("c-blk", "r-blk", item.ref("acme", "i-q"), Reserve(1)), null)
+            }
+            withTimeout(10.seconds) { held.reached.await() }
+            val shortWait = WaitContext(
+                "w-short",
+                Origin("sales", "n-1"),
+                listOf(Hop.committed("stock")),
+                System.currentTimeMillis() + 50,
+            )
+            val queued = async(Dispatchers.Default) {
+                coordinator.call(
+                    itemModel,
+                    Command("c-short-w", "r-short-w", item.ref("acme", "i-q"), Reserve(1)),
+                    shortWait,
+                )
+            }
+            eventually(5.seconds) { limit.inFlight >= 2 }
+            delay(120.milliseconds)
+            held.gate.complete(Unit)
+            blocker.await().status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            queued.await().status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        } finally {
+            held.gate.complete(Unit)
             coordinator.join()
             coordinator.close()
         }

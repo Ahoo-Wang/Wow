@@ -196,6 +196,19 @@ class HopProvenRefusalsCoverageTest {
             val ownShard = gateway.execute(ownCall(id = sweep.name, requestId = "r-sh-1", expectedVersion = 1))
             ownShard.status.assert().isEqualTo(CommandResult.Status.REJECTED)
             ownShard.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
+
+            // N8: form refusals (unreadable body & unknown command) on sharded job also stay at ACCEPTED.
+            val unreadableBody = ownCall(id = sweep.name, requestId = "r-sh-committed")
+                .copyWith(body = CommandBody.Bytes("""{"unknown":1}""".toByteArray()))
+            val badBody = gateway.execute(unreadableBody)
+            badBody.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            badBody.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
+
+            val unknownCmd = gateway.execute(
+                ownCall(id = sweep.name, requestId = "r-sh-committed", command = "UnknownJobCommand"),
+            )
+            unknownCmd.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            unknownCmd.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
         } finally {
             coordinator.join()
             coordinator.close()

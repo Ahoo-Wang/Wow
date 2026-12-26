@@ -20,6 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
@@ -247,10 +248,13 @@ class HopProvenRefusalsTest {
             val id = generateSequence(0) { it + 1 }.map { "item-$it" }
                 .first { Partitioner.partitionOf(item.ref("acme", it), baseLog.partitions) in r1.ownership.owned }
 
-            val first = r1.gateway.execute(callRequest(id = id, wait = WaitPlan.COMMITTED.within(50.milliseconds)))
+            val firstAsync = async(Dispatchers.Default) {
+                r1.gateway.execute(callRequest(id = id, wait = WaitPlan.COMMITTED.within(250.milliseconds)))
+            }
+            withTimeout(10.seconds) { held.reached.await() }
+            val first = firstAsync.await()
             first.status.assert().isEqualTo(CommandResult.Status.FAILED)
             first.error!!.code.assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
-            held.reached.await()
 
             // Retry lands on replica 2, whose validator now refuses it while attempt 1 is still in flight on replica 1.
             val retry = async(Dispatchers.Default) { r2.gateway.execute(callRequest(id = id)) }
@@ -297,28 +301,17 @@ class HopProvenRefusalsTest {
                 ),
             )
 
-            // Attempt 1 is in flight on replica 1 (owner of id).
-            val first = r1.gateway.execute(callRequest(id = id, wait = WaitPlan.COMMITTED.within(50.milliseconds)))
-            first.error!!.code.assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
-            held.reached.await()
-
-            // Intake on replica 2 handles a retry whose validator now refuses it.
+            val firstAsync = async(Dispatchers.Default) {
+                r1.gateway.execute(callRequest(id = id, wait = WaitPlan.COMMITTED.within(250.milliseconds)))
+            }
+            withTimeout(10.seconds) { held.reached.await() }
+            firstAsync.await().error!!.code.assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
+            val root = Causation("root-1", "sales.order/acme/o-1@1")
+            val orderRef = AggregateType("sales", "order").ref("acme", "o-1")
             val wire = ClusterCodec.wire(
                 "stock.item.Reserve",
-                Command(
-                    "c-intake-1",
-                    "r-call-1",
-                    item.ref("acme", id),
-                    Reserve(1),
-                    causation = Causation("root-1", "sales.order/acme/o-1@1"),
-                ),
-                ReplyTo(
-                    "sales",
-                    "OrderSaga.onOrderPlaced",
-                    AggregateType("sales", "order").ref("acme", "o-1"),
-                    1,
-                    committed = true
-                ),
+                Command("c-intake-1", "r-call-1", item.ref("acme", id), Reserve(1), causation = root),
+                ReplyTo("sales", "OrderSaga.onOrderPlaced", orderRef, 1, committed = true),
                 actingTenant = "acme",
             )
             val handled = async(Dispatchers.Default) { intake.execute(wire, null) }
@@ -571,9 +564,11 @@ class HopProvenRefusalsTest {
                 .first { Partitioner.partitionOf(item.ref("acme", it), baseLog.partitions) in r1.ownership.owned }
 
             // Attempt 1 enters node-1's lane and blocks in append.
-            val first = r1.gateway.execute(callRequest(id = id, wait = WaitPlan.COMMITTED.within(50.milliseconds)))
-            first.error!!.code.assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
-            held.reached.await()
+            val firstAsync = async(Dispatchers.Default) {
+                r1.gateway.execute(callRequest(id = id, wait = WaitPlan.COMMITTED.within(250.milliseconds)))
+            }
+            withTimeout(10.seconds) { held.reached.await() }
+            firstAsync.await().error!!.code.assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
 
             // Simulate handoff window: node-1 becomes unreachable while attempt 1 has not committed yet,
             // so node-2 degrades to local NOT_HELD -> must answer COMMAND_UNKNOWN, NEVER REJECTED!

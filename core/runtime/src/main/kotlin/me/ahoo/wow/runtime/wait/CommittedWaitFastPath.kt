@@ -40,9 +40,9 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Deadline (epoch millis) after which a command that has not yet entered its aggregate's lane or been sent over the
- * cluster channel must be withdrawn rather than started (#11185), even when it carries no [WaitContext] (and never
- * shortened by an upstream [WaitContext.deadline], #7787).
+ * Deadline (epoch millis) after which a command still queued behind a busy aggregate lane or not yet forwarded over
+ * the cluster channel is withdrawn rather than started (#11185), even without a [WaitContext] (and never shortened by
+ * an upstream [WaitContext.deadline], #7787; a command whose lane is free runs per `ExecutorTest`).
  */
 internal class ExecutionDeadline(val at: Long) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ExecutionDeadline>
