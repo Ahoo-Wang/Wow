@@ -263,6 +263,8 @@ class ClientSettingsTest {
 
     @Test
     fun `a peer's own timeout should bound its requests over the default`() {
+        WowClient.DEFAULT_TIMEOUT.assert().isEqualTo(35.seconds)
+        WowClientOptions().timeout.assert().isEqualTo(35.seconds)
         val transport = HttpTransport(
             EndpointResolver.NONE,
             ClientMode.Service("basket-service"),

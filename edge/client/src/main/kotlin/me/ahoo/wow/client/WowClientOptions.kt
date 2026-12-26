@@ -23,7 +23,7 @@ import kotlin.time.toKotlinDuration
  * - [connectTimeout]: how long the default JDK client takes to connect ([DEFAULT_CONNECT_TIMEOUT], 2 seconds by
  *   default).
  * - [timeout]: how long a request may take until the peer answers it (a stream's head; [WowClient.DEFAULT_TIMEOUT],
- *   30 seconds by default, longer for a command whose wait is longer).
+ *   35 seconds by default, longer for a command whose wait is longer).
  * - [timeouts]: per-context request timeouts over [timeout], by context name.
  * - [retry]: how a problem a retry may get past is retried ([RetryPolicy.DEFAULT] by default).
  * - [httpClient]: the JDK client to send with; by default one of HTTP/1.1 that connects within [connectTimeout],

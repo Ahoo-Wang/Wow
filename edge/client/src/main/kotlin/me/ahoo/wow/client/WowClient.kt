@@ -89,8 +89,12 @@ class WowClient private constructor(
     }
 
     companion object {
-        /** The default bound of a request: a wait of the default timeout (10 seconds) and then some. */
-        val DEFAULT_TIMEOUT: Duration = 30.seconds
+        /**
+         * The default bound of a request without a wait of its own: 35 seconds (the default 30-second query budget
+         * plus the 5-second answer grace), so a slow query receives the server's 504 `wow.query.timeout` before the
+         * client gives up and passes the node over.
+         */
+        val DEFAULT_TIMEOUT: Duration = 35.seconds
 
         /**
          * Opens a client in service mode ([ClientMode.Service]) as the service named [name] (`Wow-Service`), calling

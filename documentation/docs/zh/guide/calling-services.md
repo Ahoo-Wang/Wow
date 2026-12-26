@@ -118,7 +118,7 @@ wow:
 ```
 
   非 Kubernetes 环境下未配置命名空间时，调用会立即失败并提示需配置的键。请求按轮询发往各节点，同一次尝试内自动跳过无法连接、启动中、关闭中或待命的节点。SRV 记录每 30 秒刷新一次（全部连接失败时立即重查）；解析失败或超过 5 秒未响应时沿用缓存记录并合并并发刷新，无记录、解析超时与服务中断三类告警分别去重记录。接收请求但超时未答复的节点会在后续请求中被临时绕开，直到恢复或记录刷新（[不再答复的对端节点](../operate/kubernetes#a-peer-node-that-stops-answering)）。显式 `url` 可用 `wow.peer.discovery: static`，非 Kubernetes 环境可用 `wow.peer.discovery: spring-cloud`（[Spring Cloud 服务发现](../operate/spring-cloud)）或自定义 `PeerDiscovery`。Saga 同步调用复用同一套发现机制，无需额外配置。
-- **超时与重试：** `wow.peer.timeout`（默认 `30s`，不含 DNS 解析耗时）限定无等待请求（查询与状态读取）的超时。命令与 Saga 调用会透传 `Wow-Wait-Timeout` 并在其基础上预留宽限期以接收对端的 `504`。Saga 调用取 `wow.wait.default-timeout` 与上游剩余等待时间的较大值（不超过 `wow.peer.timeout` 或上下文专属超时），上游等待者可延长但不会缩短 Saga 自身工作。无响应连接最多额外耗时 1 秒即故障转移至下一节点（[不再答复的对端节点](../operate/kubernetes#a-peer-node-that-stops-answering)）。瞬态传输故障按 `wow.peer.retry.*` 自动重试。对端内部端口接纳策略见[关闭内部端口](../operate/security#close-the-internal-port)。
+- **超时与重试：** `wow.peer.timeout`（默认 `35s`，不含 DNS 解析耗时）限定无等待请求（查询与状态读取）的超时。命令与 Saga 调用会透传 `Wow-Wait-Timeout` 并在其基础上预留宽限期以接收对端的 `504`。Saga 调用取 `wow.wait.default-timeout` 与上游剩余等待时间的较大值（不超过 `wow.peer.timeout` 或上下文专属超时），上游等待者可延长但不会缩短 Saga 自身工作。无响应连接最多额外耗时 1 秒即故障转移至下一节点（[不再答复的对端节点](../operate/kubernetes#a-peer-node-that-stops-answering)）。瞬态传输故障按 `wow.peer.retry.*` 自动重试。对端内部端口接纳策略见[关闭内部端口](../operate/security#close-the-internal-port)。
 
 ## 按名字调用命令 {#call-a-command-by-name}
 

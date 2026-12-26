@@ -45,12 +45,12 @@ import kotlin.time.TimeSource
 
 /**
  * A command or a call to a peer waits for its answer no longer than the peer can take to give it: its wait, which it
- * states as `Wow-Wait-Timeout`, and the answer's grace. The transport's timeout (`wow.peer.timeout`, 30 seconds by
+ * states as `Wow-Wait-Timeout`, and the answer's grace. The transport's timeout (`wow.peer.timeout`, 35 seconds by
  * default) bounds what has no wait. A peer gone without closing its connections (a pod deleted by force) costs a
  * request that much, not the transport's timeout (#6517).
  *
  * The peer here takes each request and never answers it ([Reply.HELD]): nothing ends a request but the client's bound,
- * so the time it took is that bound, at least, and far less than the transport's 30 seconds.
+ * so the time it took is that bound, at least, and far less than the transport's 35 seconds.
  */
 class WaitBoundTest {
     private val peer = FakePeer()
@@ -122,7 +122,7 @@ class WaitBoundTest {
     @Test
     fun `a call with no wait of its own is bounded by the default wait, at most its context's timeout`() {
         // A caller of no node states the default wait, WaitPlan.DEFAULT_TIMEOUT, and the grace: not the transport's
-        // 30 seconds.
+        // 35 seconds.
         val defaulted = caller().requestOf(call())
         defaulted.headers[WowHeaders.WAIT_TIMEOUT].assert().isEqualTo("10s")
         defaulted.timeout.assert().isEqualTo(10.seconds + HttpCommandCaller.ANSWER_GRACE)
@@ -312,7 +312,7 @@ class WaitBoundTest {
 
     private companion object {
         /** The transport's timeout, `wow.peer.timeout`'s default. */
-        val PEER_TIMEOUT = 30.seconds
+        val PEER_TIMEOUT = WowClient.DEFAULT_TIMEOUT
 
         const val NOW = 1_000_000L
 
