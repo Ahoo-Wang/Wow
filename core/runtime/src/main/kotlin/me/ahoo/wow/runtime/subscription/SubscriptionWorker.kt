@@ -562,8 +562,8 @@ internal class SubscriptionWorker(
      * @return what it came to; [RetryOutcome.NOT_HERE] when the partition stopped here, or is not read up to the parked
      * version yet ([hasReadTo]).
      */
-    suspend fun retry(ref: AggregateRef, acceptGaps: Boolean, failedAt: Long? = null): RetryOutcome =
-        parkCoordinator.retry(ref, acceptGaps, failedAt)
+    suspend fun retry(ref: AggregateRef, acceptGaps: Boolean, parkingId: String? = null): RetryOutcome =
+        parkCoordinator.retry(ref, acceptGaps, parkingId)
 
     /** Replays the aggregates parked here that are due and whose ledger entry was removed behind this worker (#8216). */
     suspend fun replayResolvedElsewhere() = parkCoordinator.replayResolvedElsewhere()
@@ -571,10 +571,10 @@ internal class SubscriptionWorker(
     /**
      * Resolves [ref]'s ledger entry without handling what was skipped: its entries taken once it answers are handled.
      *
-     * @return true when the aggregate was parked and is resolved; false when it was not, it is parked at another time
-     * than [failedAt], a retry or skip of it runs, or it stopped here.
+     * @return true when the aggregate was parked and is resolved; false when it was not, it is parked under another
+     * `parkingId` than [parkingId], a retry or skip of it runs, or it stopped here.
      */
-    suspend fun skip(ref: AggregateRef, failedAt: Long? = null): Boolean = parkCoordinator.skip(ref, failedAt)
+    suspend fun skip(ref: AggregateRef, parkingId: String? = null): Boolean = parkCoordinator.skip(ref, parkingId)
 
     /**
      * Answers the retries and skips still queued as stopped here, a retry [RetryOutcome.NOT_HERE] and a skip false, as

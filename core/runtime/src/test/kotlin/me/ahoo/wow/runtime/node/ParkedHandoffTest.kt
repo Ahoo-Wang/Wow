@@ -38,6 +38,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
@@ -252,7 +253,7 @@ class ParkedHandoffTest {
         val owner = runtime(ledger, scan = 10.milliseconds, clock = clock)
         parkedOn(owner, ledger)
         failing.set(false)
-        ParkedAggregates(inner).request(ID, cart("x1"), request)
+        ParkedAggregates(inner).request(inner.parked(ID, cart("x1"))!!.token, request)
 
         claimed.await()
         stops(owner, Partitioner.partitionOf(cart("x1"), PARTITIONS))

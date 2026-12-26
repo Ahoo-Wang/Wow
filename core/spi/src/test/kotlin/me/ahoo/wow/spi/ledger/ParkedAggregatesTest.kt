@@ -32,7 +32,7 @@ import org.junit.jupiter.api.Test
 class ParkedAggregatesTest {
     private val subscription = SubscriptionId("shop", "Projector.on")
     private val ref = AggregateType("shop", "cart").ref("tenant", "x")
-    private val entry = ParkedAggregate.of(subscription, ref, 0, 1, "failed", 100)
+    private val entry = ParkedAggregate.of(subscription, ref, 0, 1, "failed", 100, parkingId = "park-1")
 
     private class ScriptedLedger(
         var stored: ParkedAggregate? = null,
@@ -85,9 +85,7 @@ class ParkedAggregatesTest {
         override suspend fun count(subscription: SubscriptionId, max: Int): Int = if (stored == null) 0 else 1
 
         private fun matches(current: ParkedAggregate?, expected: ParkedAggregate): Boolean = current != null &&
-            current.partition == expected.partition &&
-            current.failedAt == expected.failedAt &&
-            current.fromVersion == expected.fromVersion &&
+            current.parkingId == expected.parkingId &&
             current.revision == expected.revision
     }
 
@@ -128,7 +126,7 @@ class ParkedAggregatesTest {
                 if (count == 1) ledger.stored = ledger.stored!!.requested(LedgerRequest.RETRY)
             }
             val spec = ParkedRetrySpec.of(maxRetries = 2)
-            val result = ParkedAggregates(ledger).applyRetrySpec(subscription, ref, spec)
+            val result = ParkedAggregates(ledger).applyRetrySpec(entry.token, spec)
             ledger.reads.assert().isEqualTo(2)
             result.afterOrNull.assert().isEqualTo(ledger.stored)
             ledger.stored!!.revision.assert().isEqualTo(2)
@@ -139,58 +137,54 @@ class ParkedAggregatesTest {
     @Test
     fun `a resolve and new park at revision 0 between read and write never overwrites the new parking (#8969)`(): Unit =
         runBlocking {
-            val second = entry.copyWith(fromVersion = 2, reason = "second", failedAt = 200)
+            val second = entry.copyWith(parkingId = "park-2", fromVersion = 2, reason = "second", failedAt = 200)
             val spec = ParkedRetrySpec.of(maxRetries = 5)
 
-            // Named parking F1: after F1 is replaced by F2 at revision 0, replace rejects and re-read returns Refused(F2).
+            // Token naming park-1: after park-1 is replaced by park-2 at revision 0, replace rejects and re-read returns Refused(park-2).
             val named = ScriptedLedger(stored = entry)
             named.onRead = { count -> if (count == 1) named.stored = second }
-            val stale = ParkedAggregates(named).applyRetrySpec(subscription, ref, spec, failedAt = entry.failedAt)
+            val stale = ParkedAggregates(named).applyRetrySpec(entry.token, spec)
             stale.assert().isEqualTo(Parking.Refused(second))
             named.reads.assert().isEqualTo(2)
             named.stored.assert().isEqualTo(second)
-
-            // Unnamed parking: retries onto F2 and applies the spec to F2 without reverting F2's version or reason.
-            val unnamed = ScriptedLedger(stored = entry)
-            unnamed.onRead = { count -> if (count == 1) unnamed.stored = second }
-            val applied = ParkedAggregates(unnamed).applyRetrySpec(subscription, ref, spec, failedAt = null)
-            unnamed.reads.assert().isEqualTo(2)
-            applied.afterOrNull.assert().isEqualTo(unnamed.stored)
-            unnamed.stored!!.fromVersion.assert().isEqualTo(2)
-            unnamed.stored!!.reason.assert().isEqualTo("second")
-            unnamed.stored!!.failedAt.assert().isEqualTo(200)
-            unnamed.stored!!.retrySpec.assert().isEqualTo(spec)
-            unnamed.stored!!.revision.assert().isEqualTo(1)
         }
 
     @Test
-    fun `Parking distinguishes Absent from Refused and rejects negative revisions`(): Unit = runBlocking {
+    fun `Parking distinguishes Absent from Refused and rejects invalid tokens and revisions`(): Unit = runBlocking {
         val empty = ScriptedLedger()
         val entries = ParkedAggregates(empty)
-        entries.request(subscription, ref, LedgerRequest.SKIP).assert().isEqualTo(Parking.Absent)
-        entries.resolveAnywhere(subscription, ref).assert().isEqualTo(Parking.Absent)
-        entries.repark(entry).assert().isEqualTo(Parking.Absent)
+        entries.request(entry.token, LedgerRequest.SKIP).assert().isEqualTo(Parking.Absent)
+        entries.resolve(entry.token).assert().isEqualTo(Parking.Absent)
+        entries.repark(entry.token, entry).assert().isEqualTo(Parking.Absent)
         empty.replaces.assert().isZero()
 
         val held = ScriptedLedger(stored = entry)
         val populated = ParkedAggregates(held)
-        populated.claimRetry(subscription, ref, revision = 3, at = 200).assert().isEqualTo(Parking.Refused(entry))
-        populated.markRecoverable(subscription, ref, Recoverable.RECOVERABLE, failedAt = 999)
+        populated.claimRetry(entry.token.atRevision(3), at = 200).assert().isEqualTo(Parking.Refused(entry))
+        populated.markRecoverable(entry.copyWith(parkingId = "other").token, Recoverable.RECOVERABLE)
             .assert().isEqualTo(Parking.Refused(entry))
         held.replaces.assert().isZero()
 
-        assertThrownBy<IllegalArgumentException> { runBlocking { populated.claimRetry(subscription, ref, -1, 0) } }
-        assertThrownBy<IllegalArgumentException> { runBlocking { populated.schedule(subscription, ref, -1, 0) } }
-        assertThrownBy<IllegalArgumentException> { runBlocking { populated.claimRequest(subscription, ref, -1, 0) } }
-        assertThrownBy<IllegalArgumentException> { runBlocking { populated.takeRequest(subscription, ref, -1) } }
+        assertThrownBy<IllegalArgumentException> { ParkingToken(subscription, ref, " ") }
+        assertThrownBy<IllegalArgumentException> { ParkingToken(subscription, ref, "p", partition = -1) }
+        assertThrownBy<IllegalArgumentException> { ParkingToken(subscription, ref, "p", revision = -1) }
+        assertThrownBy<IllegalArgumentException> { runBlocking { populated.claimRetry(entry.token, 0) } }
+        assertThrownBy<IllegalArgumentException> { runBlocking { populated.schedule(entry.token, 0) } }
+        assertThrownBy<IllegalArgumentException> { runBlocking { populated.claimRequest(entry.token, 0) } }
+        assertThrownBy<IllegalArgumentException> { runBlocking { populated.takeRequest(entry.token) } }
         assertThrownBy<IllegalArgumentException> {
-            runBlocking { populated.resolve(subscription, ref, 0, revision = -1) }
+            runBlocking { populated.restate(entry.token, "r", 0, 0, null, null, Recoverable.UNKNOWN) }
         }
         assertThrownBy<IllegalArgumentException> {
-            runBlocking { populated.restate(subscription, ref, -1, "r", 0, 0, null, null, Recoverable.UNKNOWN) }
+            runBlocking { populated.restate(entry.tokenAsRead, "r", 0, -1, null, null, Recoverable.UNKNOWN) }
         }
         assertThrownBy<IllegalArgumentException> {
-            runBlocking { populated.restate(subscription, ref, 0, "r", 0, -1, null, null, Recoverable.UNKNOWN) }
+            runBlocking {
+                populated.repark(
+                    ParkingToken(subscription, AggregateType("shop", "cart").ref("tenant", "other"), "park-1"),
+                    entry,
+                )
+            }
         }
     }
 
@@ -198,7 +192,7 @@ class ParkedAggregatesTest {
     fun `exhausted CAS retries throw StorageBusyException`() {
         val contended = ScriptedLedger(stored = entry, onReplace = { _, _ -> false })
         assertThrownBy<StorageBusyException> {
-            runBlocking { ParkedAggregates(contended).markRecoverable(subscription, ref, Recoverable.RECOVERABLE) }
+            runBlocking { ParkedAggregates(contended).markRecoverable(entry.token, Recoverable.RECOVERABLE) }
         }
     }
 }

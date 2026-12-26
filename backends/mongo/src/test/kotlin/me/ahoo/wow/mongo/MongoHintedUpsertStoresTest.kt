@@ -180,7 +180,7 @@ class MongoHintedUpsertStoresTest {
                 ddl = Ddl.VALIDATE,
                 dispatcher = Dispatchers.Unconfined,
             )
-            val entry = ParkedAggregate(
+            val entry = ParkedAggregate.of(
                 SubscriptionId("ctx", "sub"),
                 AggregateType("ctx", "order").ref("t", "a"),
                 0,

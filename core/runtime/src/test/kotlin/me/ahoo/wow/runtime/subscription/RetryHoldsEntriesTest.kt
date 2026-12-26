@@ -25,6 +25,8 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -208,9 +210,8 @@ class RetryHoldsEntriesTest {
         val runtime = runtime(scan = 5.milliseconds)
         val (entered, release) = parked(runtime)
         failing.set(false)
-        me.ahoo.wow.spi.ledger.ParkedAggregates(
-            ledger
-        ).resolveAnywhere(ID, cart("x")).removedOrNull.assert().isNotNull()
+        ParkedAggregates(ledger).resolve(checkNotNull(ledger.parked(ID, cart("x"))).token)
+            .removedOrNull.assert().isNotNull()
 
         // x3 finds the parking gone, and the replay from x2 waits in its handler: more of y than the window holds.
         appender.append("x")
@@ -236,9 +237,8 @@ class RetryHoldsEntriesTest {
         val (entered, release) = parked(runtime)
         val retrying = scope.async { runtime.retry(NAME, cart("x")) }
         entered.await()
-        me.ahoo.wow.spi.ledger.ParkedAggregates(
-            ledger
-        ).resolveAnywhere(ID, cart("x")).removedOrNull.assert().isNotNull()
+        ParkedAggregates(ledger).resolve(checkNotNull(ledger.parked(ID, cart("x"))).token)
+            .removedOrNull.assert().isNotNull()
         val x3 = appender.append("x")
         repeat(8) { appender.append("y") }
         eventually { handled.versionsOf("y") == (1..8).toList() }

@@ -37,6 +37,7 @@ import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
@@ -68,7 +69,7 @@ class MaintenanceSkipStaleTest {
     private val readHeld = CompletableDeferred<Unit>()
     private val proceed = CompletableDeferred<Unit>()
 
-    /** Once set, the next resolveAnywhere of [ref]'s walk entry runs [beforeResolve] before deleting. */
+    /** Once set, the next fenced resolve of [ref]'s walk entry runs [beforeResolve] before deleting. */
     @Volatile
     private var beforeResolve: (suspend () -> Unit)? = null
 
@@ -128,9 +129,13 @@ class MaintenanceSkipStaleTest {
 
     /** Parks [ref] under the walk at [at], as the walk does when it cannot read it. */
     private suspend fun parked(at: Long): ParkedAggregate {
-        val entry = ParkedAggregate(walk, ref, Partitioner.partitionOf(ref, PARTITIONS), 1, "skipped", at)
+        val entry = ParkedAggregate.of(walk, ref, Partitioner.partitionOf(ref, PARTITIONS), 1, "skipped", at)
         ParkedAggregates(ledger).park(entry).changed.assert().isTrue()
         return entry
+    }
+
+    private suspend fun resolveStanding() {
+        ledger.parked(walk, ref)?.let { ParkedAggregates(ledger).resolve(it.token) }
     }
 
     @Test
@@ -145,7 +150,7 @@ class MaintenanceSkipStaleTest {
             withTimeout(10.seconds) { readHeld.await() }
 
             // Meanwhile the walk reads the aggregate, which resolves F1, then fails on it again and parks it at F2.
-            ParkedAggregates(ledger).resolveAnywhere(walk, ref)
+            resolveStanding()
             parked(at = 2L)
 
             proceed.complete(Unit)
@@ -166,7 +171,7 @@ class MaintenanceSkipStaleTest {
             val skipping = async(OperatorSkip()) { node.parked.skip(walk, ref, f1.failedAt) }
             withTimeout(10.seconds) { readHeld.await() }
             // Meanwhile the walk reads the aggregate, which resolves F1.
-            ParkedAggregates(ledger).resolveAnywhere(walk, ref)
+            resolveStanding()
 
             proceed.complete(Unit)
             skipping.await().assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
@@ -179,7 +184,7 @@ class MaintenanceSkipStaleTest {
             node.start()
             val f1 = parked(at = 1L)
             beforeResolve = {
-                ParkedAggregates(ledger).resolveAnywhere(walk, ref)
+                resolveStanding()
                 parked(at = 2L)
             }
 
@@ -197,23 +202,23 @@ class MaintenanceSkipStaleTest {
         armed.set(true)
         val retrying = async(OperatorSkip()) { node.parked.retry(walk, ref, f1.failedAt) }
         withTimeout(10.seconds) { readHeld.await() }
-        ParkedAggregates(ledger).resolveAnywhere(walk, ref)
+        resolveStanding()
         parked(at = 2L)
         proceed.complete(Unit)
         retrying.await().assert().isEqualTo(ParkedOps.Outcome.STALE)
         ledger.parked(walk, ref)!!.failedAt.assert().isEqualTo(2L)
 
-        // Replaced while work runs, right before resolveAnywhere: PARKED, leaving F3 standing.
+        // Replaced while work runs, right before resolve: PARKED, leaving F3 standing.
         beforeResolve = {
-            ParkedAggregates(ledger).resolveAnywhere(walk, ref)
+            resolveStanding()
             parked(at = 3L)
         }
         node.parked.retry(walk, ref, 2L).assert().isEqualTo(ParkedOps.Outcome.PARKED)
         ledger.parked(walk, ref)!!.failedAt.assert().isEqualTo(3L)
 
-        // Resolved right before resolveAnywhere, nothing parked after: NOT_PARKED.
+        // Resolved right before resolve, nothing parked after: NOT_PARKED.
         beforeResolve = {
-            ParkedAggregates(ledger).resolveAnywhere(walk, ref)
+            resolveStanding()
         }
         node.parked.retry(walk, ref, 3L).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
         (ledger.parked(walk, ref) != null).assert().isFalse()
@@ -228,7 +233,7 @@ class MaintenanceSkipStaleTest {
         armed.set(true)
         val retrying = async(OperatorSkip()) { node.parked.retry(walk, ref, f1.failedAt) }
         withTimeout(10.seconds) { readHeld.await() }
-        ParkedAggregates(ledger).resolveAnywhere(walk, ref)
+        resolveStanding()
         proceed.complete(Unit)
 
         retrying.await().assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)

@@ -111,7 +111,7 @@ class ImportedHistoryTest {
         val ledger = backends.opened.getValue(SHOP).ledger
         val saga = SubscriptionId(SHOP, SAGA)
         ParkedAggregates(ledger).park(
-            ParkedAggregate(
+            ParkedAggregate.of(
                 subscription = saga,
                 ref = ref,
                 partition = Partitioner.partitionOf(ref, PARTITIONS),

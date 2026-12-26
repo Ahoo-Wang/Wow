@@ -84,8 +84,8 @@ internal class SnapshotAssembly(
         }
 
     /**
-     * The context's maintenance, in the lease [group] of the context, when it keeps snapshots; its rebuilds park the
-     * snapshots they cannot rewrite with [skips].
+     * The context's maintenance, in the lease [group] of the context, when it keeps snapshots; each target store's
+     * rebuilds park the snapshots they cannot rewrite under a skip ledger of their own (`skipsFor`).
      */
     fun maintenance(
         group: LeaseGroup,
@@ -94,9 +94,12 @@ internal class SnapshotAssembly(
         progress: List<LogProgress>,
         options: SnapshotOptions,
         address: () -> String,
-        skips: MaintenanceSkips?,
+        skipsFor: (subscriptionName: String) -> MaintenanceSkips,
         membership: ModelMembership,
     ): SnapshotMaintenance? = targets?.takeIf { snapshotted.isNotEmpty() }?.let {
+        val skips = stores.keys.associateWith { store ->
+            skipsFor(MaintenanceSkips.snapshotRewriteOf(store, it.default))
+        }
         SnapshotMaintenance(
             context, group, node, snapshotted, it, kernel, codec, log, leases, progress, options, address,
             gate, skips, refreshes = refreshes, membership = membership, epochs = epochs, ownsMembership = false,

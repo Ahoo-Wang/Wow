@@ -28,6 +28,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -176,7 +177,7 @@ class ParkedRetriesBoundTest {
         ids.forEach { reads[it] = CompletableDeferred() }
         parked(*ids.toTypedArray(), due = false)
         // Resolve every entry behind the worker, then hold back a second entry for each so all 5 are due for replay.
-        ids.forEach { ParkedAggregates(ledger).resolveAnywhere(id, cart(it)) }
+        ids.forEach { ParkedAggregates(ledger).resolve(checkNotNull(ledger.parked(id, cart(it))).token) }
         ids.forEach { appender.append(it) }
 
         eventually { openedReads.size == IN_FLIGHT }
@@ -205,7 +206,7 @@ class ParkedRetriesBoundTest {
         reads["b"] = CompletableDeferred()
         parked("a", "b", "c", due = false)
         // Resolve c behind the worker and hold back a second entry for c, while a and b hold all retry permits.
-        ParkedAggregates(ledger).resolveAnywhere(id, cart("c"))
+        ParkedAggregates(ledger).resolve(checkNotNull(ledger.parked(id, cart("c"))).token)
         clock.advance(SPEC.initialBackoff)
         eventually { retries("a") == 1 && retries("b") == 1 }
         appender.append("c")
@@ -225,9 +226,15 @@ class ParkedRetriesBoundTest {
             reads["a"] = CompletableDeferred()
             reads["b"] = CompletableDeferred()
             parked("a", "b", "c", due = false)
-            listOf("a", "b").forEach { ParkedAggregates(ledger).request(id, cart(it), LedgerRequest.RETRY) }
+            listOf("a", "b").forEach {
+                ParkedAggregates(ledger).request(
+                    checkNotNull(ledger.parked(id, cart(it))).token,
+                    LedgerRequest.RETRY,
+                )
+            }
             eventually { openedReads.size == IN_FLIGHT }
-            ParkedAggregates(ledger).resolveAnywhere(id, cart("c")).removedOrNull.assert().isNotNull()
+            ParkedAggregates(ledger).resolve(checkNotNull(ledger.parked(id, cart("c"))).token)
+                .removedOrNull.assert().isNotNull()
 
             // The checkpoint passes it, parked again: the retries that hold the permits may wait for that (#8967).
             val held = appender.append("c")

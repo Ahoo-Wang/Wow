@@ -36,6 +36,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicBoolean
@@ -107,8 +108,11 @@ class ParkedOpsTest {
             SubscriptionRuntime(testGroup("group"), log, InMemoryCheckpointStore(), racy, listOf(subscription), options)
         val ops = ParkedOps { listOf(ParkedOps.Scope.of(runtime)) }
         val ref = cart("x1")
-        ParkedAggregates(inner).park(ParkedAggregate(ID, ref, 0, 1, "broken", FIRST))
-        racing = { ParkedAggregates(inner).repark(ParkedAggregate(ID, ref, 0, 1, "failed again", FIRST + 1)) }
+        val first = ParkedAggregate.of(ID, ref, 0, 1, "broken", FIRST)
+        ParkedAggregates(inner).park(first)
+        racing = {
+            ParkedAggregates(inner).repark(first.token, ParkedAggregate.of(ID, ref, 0, 1, "failed again", FIRST + 1))
+        }
 
         ops.skip(ID, ref, FIRST).assert().isEqualTo(ParkedOps.Outcome.STALE)
 
@@ -120,7 +124,7 @@ class ParkedOpsTest {
         Unit = runBlocking {
         val ref = cart("x1")
         ops.missed(ID, ref, FIRST).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
-        ParkedAggregates(ledger).park(ParkedAggregate(ID, ref, 0, 1, "broken", FIRST))
+        ParkedAggregates(ledger).park(ParkedAggregate.of(ID, ref, 0, 1, "broken", FIRST))
         ops.missed(ID, ref, FIRST + 1).assert().isEqualTo(ParkedOps.Outcome.STALE)
         ops.missed(ID, ref, FIRST).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
         ops.missed(ID, ref, null).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
@@ -153,7 +157,7 @@ class ParkedOpsTest {
         ops.applyRetrySpec(ID, cart("x1"), null)!!.spec.assert().isEqualTo(spec)
         ops.markRecoverable(ID, cart("absent"), Recoverable.RECOVERABLE).assert().isNull()
         ops.applyRetrySpec(ID, cart("absent"), none).assert().isNull()
-        ParkedAggregates(ledger).park(ParkedAggregate(ID, cart("gone"), 0, 1, "gone", 0, skipOnly = true))
+        ParkedAggregates(ledger).park(ParkedAggregate.of(ID, cart("gone"), 0, 1, "gone", 0, skipOnly = true))
         ops.get(ID, cart("gone"))!!.status.assert().isEqualTo(ParkedView.Status.UNRECOVERABLE)
     }
 
@@ -205,10 +209,10 @@ class ParkedOpsTest {
         val item = stockType.ref("t", "i")
         ParkedAggregates(
             shop
-        ).park(ParkedAggregate(SubscriptionId("shop", "wow.snapshot"), item, 0, 1, "in the shop's", 0))
+        ).park(ParkedAggregate.of(SubscriptionId("shop", "wow.snapshot"), item, 0, 1, "in the shop's", 0))
         ParkedAggregates(
             stock
-        ).park(ParkedAggregate(SubscriptionId("stock", "wow.snapshot"), item, 0, 1, "in the stock's", 0))
+        ).park(ParkedAggregate.of(SubscriptionId("stock", "wow.snapshot"), item, 0, 1, "in the stock's", 0))
         val both = ParkedOps { listOf(ParkedOps.Scope.of(shopRuntime), ParkedOps.Scope.of(stockRuntime)) }
         val shopSnapshot = SubscriptionId("shop", "wow.snapshot")
         val stockSnapshot = SubscriptionId("stock", "wow.snapshot")
@@ -238,11 +242,11 @@ class ParkedOpsTest {
             3
         ) {
             ParkedAggregates(shop).park(
-                ParkedAggregate(SubscriptionId("shop", "wow.snapshot"), CART.ref("t", "c-$it"), 0, 1, "failed", 0),
+                ParkedAggregate.of(SubscriptionId("shop", "wow.snapshot"), CART.ref("t", "c-$it"), 0, 1, "failed", 0),
             )
         }
         ParkedAggregates(stock).park(
-            ParkedAggregate(
+            ParkedAggregate.of(
                 SubscriptionId("stock", "wow.snapshot"),
                 AggregateType("stock", "item").ref("t", "i"),
                 0,
@@ -265,7 +269,7 @@ class ParkedOpsTest {
 
     private suspend fun park(id: String, subscription: SubscriptionId = ID) {
         ParkedAggregates(ledger).park(
-            ParkedAggregate(subscription, CART.ref("t", id), 0, 1, "$id failed", 1_700_000_000_000L),
+            ParkedAggregate.of(subscription, CART.ref("t", id), 0, 1, "$id failed", 1_700_000_000_000L),
         )
     }
 

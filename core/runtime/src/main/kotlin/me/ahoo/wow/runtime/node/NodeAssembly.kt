@@ -478,14 +478,18 @@ internal class NodeAssembly(
         classification = classification,
     )
 
-    /** The aggregates parked without a worker in [group]'s ledger (walks, rewrites, lost accepted commands). */
-    private fun skipScopes(context: ContextNode, group: LogGroupNode): List<ParkedOps.Scope> = listOfNotNull(
-        context.accessWalking?.let { walking -> walking.skips?.let { ParkedOps.Scope.of(group, it, walking::retry) } },
+    /** The aggregates parked without a worker in [group]'s ledger (walks, per-store rewrites, lost accepted commands). */
+    private fun skipScopes(context: ContextNode, group: LogGroupNode): List<ParkedOps.Scope> = buildList {
+        context.accessWalking?.let { walking ->
+            walking.skips?.let { add(ParkedOps.Scope.of(group, it, walking::retry)) }
+        }
         context.snapshotMaintenance?.let { rewrites ->
-            rewrites.skips?.let { ParkedOps.Scope.of(group, it, rewrites::retry) }
-        },
-        ParkedOps.Scope.of(group, context.accepted),
-    )
+            rewrites.skips.forEach { (store, storeSkips) ->
+                add(ParkedOps.Scope.of(group, storeSkips) { ref, parkingId -> rewrites.retry(store, ref, parkingId) })
+            }
+        }
+        add(ParkedOps.Scope.of(group, context.accepted))
+    }
 
     /**
      * Publishes the node's failure ledger to the ops context when [ServiceNodeOptions.ledger] says

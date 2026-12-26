@@ -164,14 +164,14 @@ public abstract class me/ahoo/wow/tck/ledger/FailureLedgerParkingSpec {
 	public fun <init> ()V
 	public final fun a claimed request stays on its entry until claim lapses, and only one of two owners claims it ()V
 	public final fun a hold voids a resolve at a prior revision and races cleanly with resolve (#10760) ()V
-	public final fun a request should be cleared by a park or repark of another failure time, and kept by a re-home ()V
-	public final fun a retry's resolve or repark naming its parking acts only while the entry is that parking ()V
-	public final fun a retry's resolve racing a park anew never removes the new parking, and equal failedAt advances (#8988) ()V
+	public final fun a request should be cleared by a park or repark with a new parkingId, and kept by a re-home ()V
+	public final fun a retry's resolve or repark naming its parking token acts only while the entry is that parking ()V
+	public final fun a retry's resolve racing a park anew never removes the new parking, even at equal failedAt (#8988) ()V
 	public final fun a skip racing a repark should never be left on the parking the repark made ()V
 	public final fun adopting merges operator state, preserves claim TTL, handles earlier versions, and converges concurrently (#8961) ()V
 	public final fun adopting preserves unknownRequest and unknownRecoverable across equal and earlier versions ()V
 	public final fun an entry should keep the incarnation of the topic it was parked in, and one parked without it reads none ()V
-	public final fun an operator's mark, retry spec or request should apply only to the parking it names ()V
+	public final fun an operator's mark, retry spec or request should apply only to the parking token it names ()V
 	public final fun applyRetrySpec and revision ops naming a parking never land on a resolved and reparked entry at rev 0 (#8969, #9385) ()V
 	public final fun concurrent disjoint adoptions merge all operator fields atomically (#8961) ()V
 	protected abstract fun createLedger ()Lme/ahoo/wow/spi/ledger/FailureLedger;
@@ -191,7 +191,7 @@ public abstract class me/ahoo/wow/tck/ledger/FailureLedgerSpec {
 	public final fun of many concurrent inserts or guarded replaces on one key, exactly one lands ()V
 	public final fun parkedSubscriptions returns the subset holding at least one parked entry ()V
 	public final fun reparking replaces a parked entry, respects partition fence, and does nothing when absent ()V
-	public final fun replace inserts if absent, rejects invalid inputs, and guards update and delete on all four fields ()V
+	public final fun replace inserts if absent, rejects invalid inputs, and guards update and delete on parkingId and revision ()V
 	public final fun revision increments, stale conditional changes refuse, and concurrent retry claims and specs converge ()V
 	public final fun unknownRequest and unknownRecoverable round-trip through replace, parked, list, due, and hold ()V
 }

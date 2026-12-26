@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.tokenInPartition
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.util.concurrent.ConcurrentHashMap
 
@@ -124,7 +125,8 @@ internal class ParkedAtStart(
                     // The failure it parked for stays readable: the operator skips it knowing what was not handled.
                     val reason = "${source.anotherIncarnationOf(entry)} It parked for: ${entry.reason}"
                     // A refused repark: resolved, or moved by another start, since the listing.
-                    if (entries.repark(entry.copyWith(reason = reason, skipOnly = true)).changed) {
+                    val updated = entry.copyWith(reason = reason, skipOnly = true)
+                    if (entries.repark(entry.tokenInPartition, updated).changed) {
                         logger.warn { "${subscription.name} can only skip ${entry.ref}: $reason" }
                     }
                 }
@@ -235,7 +237,7 @@ internal class ParkedAtStart(
             if (moved.member == null) {
                 val entry = rehomed(checkNotNull(source.topic), moved.entry, moved.now)
                 // A refused repark: resolved, or re-homed by another start, since the listing.
-                if (entries.repark(entry, from = moved.entry.partition).changed) {
+                if (entries.repark(moved.entry.tokenInPartition, entry).changed) {
                     logger.warn {
                         "${subscription.name} re-homes ${entry.ref} to partition ${moved.now}: ${entry.reason}"
                     }
@@ -243,12 +245,12 @@ internal class ParkedAtStart(
                 }
             } else {
                 val current = ledger.parked(moved.member, moved.entry.ref)
-                    ?.takeIf { it.partition == moved.entry.partition && it.failedAt == moved.entry.failedAt }
+                    ?.takeIf { it.partition == moved.entry.partition && it.parkingId == moved.entry.parkingId }
                 if (current != null) {
                     val entry = rehomed(checkNotNull(source.topic), current, moved.now)
                         .copyWith(subscription = subscription.id)
                     entries.adopt(entry)
-                    entries.resolve(moved.member, current.ref, current.partition, current.failedAt)
+                    entries.resolve(current.tokenInPartition)
                     logger.warn {
                         "${subscription.name} re-homes adopted ${entry.ref} to partition ${moved.now}: " +
                             entry.reason

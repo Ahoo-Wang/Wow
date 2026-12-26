@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.Partitioner
 
@@ -203,7 +204,7 @@ internal class CompensationImporter(
         }
         val entries = ParkedAggregates(ledger)
         plan.compensation.importedEntries(ledger, source, options.pageSize, onPageEnd) { entry, execution ->
-            entries.resolveAnywhere(entry.subscription, entry.ref)
+            entries.resolve(entry.token)
             report(
                 "RESOLVED ${entry.subscription.name} ${entry.ref} from v${entry.fromVersion}: the 9.x execution " +
                     "${execution ?: CompensationPlan.originOf(entry.reason)} it was imported for is " +
@@ -240,16 +241,13 @@ internal class CompensationImporter(
             val restate = compensation.restateOf(parked, entry, execution) ?: return Outcome.ALREADY
             // Refused/Absent when the entry changed since it was read: V10 or an operator wrote it, and it is theirs now.
             val outcome = entries.restate(
-                entry.subscription,
-                entry.ref,
-                restate.revision,
+                restate.token,
                 restate.reason,
                 restate.failedAt,
                 restate.retries,
                 restate.lastRetryAt,
                 restate.retrySpec,
                 restate.recoverable,
-                restate.parking,
             )
             return if (outcome.changed) Outcome.RESTATED else Outcome.ALREADY
         }
@@ -258,23 +256,19 @@ internal class CompensationImporter(
             return Outcome.ALREADY
         }
         if (parked != null) {
-            // ParkedAggregates.park keeps the replaced later-version entry's retry state and advances failedAt on a tie
-            // (#8988); restate the merged entry so this earlier execution's retry state stands while keeping any
-            // tie-broken failedAt so fences for the replaced parking still reject (#9386, #9422).
+            // ParkedAggregates.park keeps the replaced later-version entry's retry state; restate the merged entry so
+            // this earlier execution's retry state stands (#9386, #9422).
             val merged = ledger.parked(entry.subscription, entry.ref)
             val restate = merged?.let { compensation.restateOf(it, entry, execution) }
             if (restate != null) {
                 entries.restate(
-                    entry.subscription,
-                    entry.ref,
-                    restate.revision,
+                    restate.token,
                     restate.reason,
                     restate.failedAt,
                     restate.retries,
                     restate.lastRetryAt,
                     restate.retrySpec,
                     restate.recoverable,
-                    restate.parking,
                 )
             }
         }

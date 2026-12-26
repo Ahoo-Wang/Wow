@@ -29,6 +29,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
@@ -208,6 +209,9 @@ class ParkedReplayTest {
         appender.append("x")
     }
 
+    private suspend fun resolve(ref: AggregateRef = cart("x")) =
+        ParkedAggregates(inner).resolve(checkNotNull(inner.parked(ID, ref)).token)
+
     /** Waits until [done], or until [count] more scans ran without it: whichever, the test then reads what happened. */
     private suspend fun untilOrScans(count: Int, done: suspend () -> Boolean) {
         val from = scans.get()
@@ -220,7 +224,7 @@ class ParkedReplayTest {
             parked(runtime())
             failing.set(false)
             // Resolved behind it, as a stalled old owner's late skip does; x3 then held back, which marks the parking.
-            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+            resolve()
             appender.append("x")
 
             untilOrScans(SCANS) { handled.versionsOf("x").size == 3 }
@@ -241,7 +245,7 @@ class ParkedReplayTest {
         val runtime = runtime()
         parked(runtime)
         val first = checkNotNull(inner.parked(ID, cart("x")))
-        ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+        resolve()
         appender.append("x")
 
         // Parked again as the worker finds it gone, and from its own failure once the replay fails, which it tells.
@@ -253,8 +257,8 @@ class ParkedReplayTest {
         again.assert().isNotEqualTo(first)
         handled.versionsOf("x").assert().isEmpty()
         // Told as a live park is: the console may have shown the parking before resolved.
-        untilOrScans(SCANS) { notices.any { it.entry.failedAt == again.failedAt } }
-        notices.single { it.entry.failedAt == again.failedAt }.kind.assert().isEqualTo(ParkedNotice.Kind.PARKED)
+        untilOrScans(SCANS) { notices.any { it.entry.parkingId == again.parkingId } }
+        notices.single { it.entry.parkingId == again.parkingId }.kind.assert().isEqualTo(ParkedNotice.Kind.PARKED)
         // Once the cause is gone, a retry of the new parking handles everything it held back, in order, and resolves it.
         failing.set(false)
         runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
@@ -273,7 +277,7 @@ class ParkedReplayTest {
             parkedInLedger.complete(Unit)
             proceed.await()
         }
-        ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+        resolve()
         appender.append("x")
 
         parkedInLedger.await()
@@ -301,7 +305,7 @@ class ParkedReplayTest {
                 beforeLedgerWrite.complete(Unit)
                 proceed.await()
             }
-            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+            resolve()
             appender.append("x")
 
             beforeLedgerWrite.await()
@@ -330,7 +334,7 @@ class ParkedReplayTest {
         val proceed = CompletableDeferred<Unit>()
         // Held at the check's read, which finds the entry gone, as one resolved behind the worker would be.
         onCheck = {
-            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+            resolve()
             read.complete(Unit)
             proceed.await()
         }
@@ -339,7 +343,7 @@ class ParkedReplayTest {
         untilOrScans(SCANS) { read.isCompleted }
         read.isCompleted.assert().isTrue()
         // Meanwhile the worker's own state moves on: an operator's skip of the parking it read.
-        ParkedAggregates(inner).park(ParkedAggregate(ID, cart("x"), partitionOfX(), 1, "again", 1))
+        ParkedAggregates(inner).park(ParkedAggregate.of(ID, cart("x"), partitionOfX(), 1, "again", 1))
         val skipping = async { runtime.skip(NAME, cart("x")) }
         skipping.await().assert().isTrue()
         proceed.complete(Unit)
@@ -361,7 +365,7 @@ class ParkedReplayTest {
             present.isCompleted.assert().isTrue()
             failing.set(false)
             // Then resolved behind the worker, and no further entry of x comes to mark it again.
-            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+            resolve()
 
             untilOrScans(ParkStates.RECHECK.toInt() + SCANS) { handled.versionsOf("x").size == 2 }
             handled.versionsOf("x").assert().containsExactly(1, 2)
@@ -387,7 +391,7 @@ class ParkedReplayTest {
     fun `a parking gone that another writer parks meanwhile stands, neither put back nor told`(): Unit = runBlocking {
         parked(runtime())
         beforePark = { ParkedAggregates(inner).park(elsewhere()) }
-        ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+        resolve()
         appender.append("x")
 
         untilOrScans(SCANS) { xParks.get() >= 2 }
@@ -405,11 +409,11 @@ class ParkedReplayTest {
             val raced = CompletableDeferred<Unit>()
             beforeRepark = {
                 val standing = checkNotNull(inner.parked(ID, cart("x")))
-                ParkedAggregates(inner).repark(elsewhere().copyWith(failedAt = standing.failedAt + 1)).changed
+                ParkedAggregates(inner).repark(standing.token, elsewhere()).changed
                     .assert().isTrue()
                 raced.complete(Unit)
             }
-            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+            resolve()
             appender.append("x")
 
             raced.await()
@@ -461,7 +465,7 @@ class ParkedReplayTest {
             // x2 held back: the worker holds the parking in memory, which it writes after the ledger's entry.
             passed(runtime)
             failing.set(false)
-            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+            resolve()
 
             runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
 
@@ -477,7 +481,7 @@ class ParkedReplayTest {
             passed(runtime)
             failing.set(false)
             refusing = true
-            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+            resolve()
 
             val failure = runCatching { withTimeout(10.seconds) { runtime.retry(NAME, cart("x")) } }.exceptionOrNull()
             checkNotNull(failure).message.assert().isEqualTo("The ledger is unavailable.")
@@ -505,8 +509,8 @@ class ParkedReplayTest {
             failing.set(false)
             // Both resolved behind the worker once they held an entry back, as the check reads x, which fails.
             onCheck = {
-                ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
-                ParkedAggregates(inner).resolveAnywhere(ID, cart(y))
+                resolve()
+                resolve(cart(y))
                 failReadOf = cart("x")
             }
             appender.append(y)
@@ -537,10 +541,10 @@ class ParkedReplayTest {
             // The ledger is told of x2 and y2: only a scan finds a parking gone from here on.
             passed(runtime)
             refusing = true
-            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+            resolve()
             eventually { refused.get() > 0 }
 
-            ParkedAggregates(inner).resolveAnywhere(ID, cart(y))
+            resolve(cart(y))
             eventually { handled.versionsOf(y) == listOf(1, 2) }
             handled.versionsOf("x").assert().isEmpty()
 
@@ -561,7 +565,7 @@ class ParkedReplayTest {
             stopped.await()
             error("The ledger is unavailable.")
         }
-        ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+        resolve()
         writing.await()
 
         runtime.stopPartition(partitionOfX())
@@ -596,13 +600,13 @@ class ParkedReplayTest {
         Unit = runBlocking {
         // Parked by an earlier run as skip-only: the start reads it so, and x1 is held back.
         appender.append("x")
-        ParkedAggregates(inner).park(ParkedAggregate(ID, cart("x"), partitionOfX(), 1, "gone", 0, skipOnly = true))
+        ParkedAggregates(inner).park(ParkedAggregate.of(ID, cart("x"), partitionOfX(), 1, "gone", 0, skipOnly = true))
         // No check runs: the operator's retry is what finds the entry gone.
         val runtime = runtime(scan = 1.hours)
         runtime.start(setOf(0, 1))
         failing.set(false)
         passed(runtime)
-        ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+        resolve()
 
         runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.NOT_PARKED)
 
@@ -629,7 +633,7 @@ class ParkedReplayTest {
             val proceed = CompletableDeferred<Unit>()
             // Held at the check's read, which finds the entry gone.
             onCheck = {
-                ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+                resolve()
                 read.complete(Unit)
                 proceed.await()
             }
@@ -649,14 +653,16 @@ class ParkedReplayTest {
         runBlocking {
             // Parked by an earlier run as skip-only: the start reads it so, and x1 is held back.
             appender.append("x")
-            ParkedAggregates(inner).park(ParkedAggregate(ID, cart("x"), partitionOfX(), 1, "gone", 0, skipOnly = true))
+            ParkedAggregates(
+                inner
+            ).park(ParkedAggregate.of(ID, cart("x"), partitionOfX(), 1, "gone", 0, skipOnly = true))
             val runtime = runtime()
             runtime.start(setOf(0, 1))
             failing.set(false)
             passed(runtime)
             // A scan checks x1's mark while the entry is still there: nothing to do.
             untilOrScans(2) { false }
-            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+            resolve()
             // x2 held back: the next scan finds the entry gone, and clears the parking.
             appender.append("x")
             untilOrScans(SCANS) { warnings.messages.any { "resolved elsewhere" in it } }
@@ -677,7 +683,7 @@ class ParkedReplayTest {
     private suspend fun partitionOfX(): Int = checkNotNull(log.positionOf(cart("x"), 1)).partition
 
     /** x parked from version 1 by another writer, now: its first automatic retry is an hour away. */
-    private fun elsewhere() = ParkedAggregate(
+    private fun elsewhere() = ParkedAggregate.of(
         ID,
         cart("x"),
         Partitioner.partitionOf(cart("x"), 2),

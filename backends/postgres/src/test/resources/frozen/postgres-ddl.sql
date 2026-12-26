@@ -152,6 +152,7 @@ CREATE TABLE IF NOT EXISTS "wow_failure_ledger" (
             aggregate text COLLATE "C" NOT NULL,
             tenant_id text COLLATE "C" NOT NULL,
             aggregate_id text COLLATE "C" NOT NULL,
+            parking_id text COLLATE "C" NOT NULL,
             partition integer NOT NULL,
             from_version integer NOT NULL,
             reason text NOT NULL,

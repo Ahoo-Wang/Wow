@@ -34,6 +34,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -369,7 +370,10 @@ class SubscriptionParkingTest {
                 fromPosition = null,
                 skipOnly = true,
             )
-            ParkedAggregates(ledger).repark(rehomed, from = parked.partition).changed.assert().isTrue()
+            ParkedAggregates(ledger).repark(
+                checkNotNull(ledger.parked(parked.subscription, parked.ref)).token,
+                rehomed,
+            ).changed.assert().isTrue()
             runtime.skip("parking", cart("x")).assert().isFalse()
             ledger.parked(SubscriptionId("shop", "parking"), cart("x"))!!.copyWith(revision = 0).assert()
                 .isEqualTo(rehomed.copyWith(revision = 0))
@@ -393,7 +397,9 @@ class SubscriptionParkingTest {
     fun `a retry that handled everything after another node resolved its entry is resolved`(): Unit = runBlocking {
         rehomedDuringRetry(succeeds = true) { parked ->
             // As another node's skip does when it does not run the aggregate's partition.
-            ParkedAggregates(ledger).resolveAnywhere(parked.subscription, parked.ref)
+            ParkedAggregates(ledger).resolve(
+                checkNotNull(ledger.parked(parked.subscription, parked.ref)).token,
+            )
             null
         }
     }
@@ -413,7 +419,10 @@ class SubscriptionParkingTest {
                 fromPosition = null,
                 skipOnly = true,
             )
-            ParkedAggregates(ledger).repark(rehomed, from = parked.partition).changed.assert().isTrue()
+            ParkedAggregates(ledger).repark(
+                checkNotNull(ledger.parked(parked.subscription, parked.ref)).token,
+                rehomed,
+            ).changed.assert().isTrue()
             rehomed
         },
     ) {
@@ -522,7 +531,9 @@ class SubscriptionParkingTest {
         runtime.stop()
         // Not running the partition: neither acts, and nothing is resolved behind its owner, which takes a request.
         runtime.retry("parking", cart("x")).assert().isEqualTo(RetryOutcome.NOT_HERE)
-        ParkedAggregates(ledger).park(ParkedAggregate(SubscriptionId("shop", "parking"), cart("x"), 0, 1, "manual", 0))
+        ParkedAggregates(
+            ledger
+        ).park(ParkedAggregate.of(SubscriptionId("shop", "parking"), cart("x"), 0, 1, "manual", 0))
         runtime.skip("parking", cart("x")).assert().isFalse()
         (ledger.parked(SubscriptionId("shop", "parking"), cart("x")) != null).assert().isTrue()
     }

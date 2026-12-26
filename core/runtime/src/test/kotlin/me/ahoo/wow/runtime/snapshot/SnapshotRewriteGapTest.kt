@@ -127,7 +127,7 @@ class SnapshotRewriteGapTest {
             { SkipLedger(skipsLedger, 2) },
             FailureClassification.DEFAULT,
             observer,
-        ).takeIf { skips },
+        ).takeIf { skips }?.let { mapOf(SnapshotTargets.DEFAULT_STORE to it) }.orEmpty(),
     )
 
     private suspend fun seedThree(backing: InMemoryEventLog, store: SnapshotStore): Triple<AggregateRef, AggregateRef, AggregateRef> {

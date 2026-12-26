@@ -34,8 +34,10 @@ import me.ahoo.wow.runtime.ledger.SkipLedger
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.causesOf
+import me.ahoo.wow.spi.ledger.ParkAttempt
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.ParkingToken
 import me.ahoo.wow.spi.ledger.placedAs
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.FailureClass
@@ -116,10 +118,10 @@ class AcceptedCommands internal constructor(
         }
     }
 
-    /** Resolves a `skipOnly` entry for [ref] fenced on [failedAt]; returns true when resolved. */
-    internal suspend fun skip(ref: AggregateRef, failedAt: Long): Boolean {
+    /** Resolves a `skipOnly` entry for [ref] fenced on [parkingId]; returns true when resolved. */
+    internal suspend fun skip(ref: AggregateRef, parkingId: String): Boolean {
         val ledger = ledgers(ref.type)?.ledger ?: return false
-        return ParkedAggregates(ledger).resolveAnywhere(subscription, ref, failedAt).changed
+        return ParkedAggregates(ledger).resolve(ParkingToken(subscription, ref, parkingId)).changed
     }
 
     private suspend fun retryIfAllowed(
@@ -201,8 +203,8 @@ class AcceptedCommands internal constructor(
             }
             return
         }
-        val state = WriteState()
-        if (tryWriteOnce(target, command, reason, state)) {
+        val attempt = ParkAttempt()
+        if (tryWriteOnce(target, command, reason, attempt)) {
             logger.warn(failure.cause) {
                 "Detached command ${command.id} on ${command.ref} failed and was parked under $SUBSCRIPTION: $reason"
             }
@@ -224,7 +226,7 @@ class AcceptedCommands internal constructor(
             return
         }
         try {
-            waitForLedger(target, command, reason, failure.cause, state)
+            waitForLedger(target, command, reason, failure.cause, attempt)
         } finally {
             waitingForLedgerCount.decrementAndGet()
         }
@@ -235,12 +237,12 @@ class AcceptedCommands internal constructor(
         command: Command<*>,
         reason: String,
         originalCause: Throwable?,
-        state: WriteState,
+        attempt: ParkAttempt,
     ) {
         var backoff = options.ledgerInitialBackoff
         while (!stopping.isCompleted) {
             val wokeByDelay = awaitDelay(jitteredMillis(backoff))
-            if (tryWriteOnce(target, command, reason, state)) {
+            if (tryWriteOnce(target, command, reason, attempt)) {
                 logger.warn(originalCause) {
                     "Detached command ${command.id} on ${command.ref} was parked under $SUBSCRIPTION after the " +
                         "ledger recovered: $reason"
@@ -261,9 +263,9 @@ class AcceptedCommands internal constructor(
         target: SkipLedger,
         command: Command<*>,
         entryReason: String,
-        state: WriteState,
+        attempt: ParkAttempt,
     ): Boolean = try {
-        writeToLedger(target, command.ref, sanitizeControlChars(command.id), entryReason, state)
+        writeToLedger(target, command.ref, sanitizeControlChars(command.id), entryReason, attempt)
         true
     } catch (failure: Throwable) {
         if (NodeFatals.isFatal(failure)) throw failure
@@ -279,11 +281,12 @@ class AcceptedCommands internal constructor(
         ref: AggregateRef,
         safeCommandId: String,
         entryReason: String,
-        state: WriteState,
+        attempt: ParkAttempt,
     ) {
         val partition = Partitioner.partitionOf(ref, target.partitions)
-        repeat(MAX_LEDGER_CAS_ATTEMPTS) {
-            val entry = ParkedAggregate(
+        val entries = ParkedAggregates(target.ledger)
+        attempt.run { id ->
+            val fresh = ParkedAggregate.of(
                 subscription = subscription,
                 ref = ref,
                 partition = partition,
@@ -291,32 +294,24 @@ class AcceptedCommands internal constructor(
                 reason = entryReason,
                 failedAt = clock.millis(),
                 skipOnly = true,
+                parkingId = id,
             )
-            if (target.ledger.replace(null, entry)) {
-                return
+            entries.parkOver(fresh) { stored, incoming ->
+                if (attempt.isEarlierTry(stored.parkingId, id) || containsCommand(stored.reason, safeCommandId)) {
+                    null
+                } else {
+                    val merged = mergeReasons(stored.reason, entryReason)
+                    stored.placedAs(
+                        stored.copyWith(
+                            parkingId = incoming.parkingId,
+                            reason = merged,
+                            failedAt = incoming.failedAt,
+                            skipOnly = true,
+                        ),
+                    )
+                }
             }
-            val stored = target.ledger.parked(subscription, ref) ?: return@repeat
-            if (containsCommand(stored.reason, safeCommandId)) {
-                return
-            }
-            if (state.lastReason != null &&
-                stored.reason == state.lastReason &&
-                stored.failedAt == state.lastFailedAt
-            ) {
-                return
-            }
-            val merged = mergeReasons(stored.reason, entryReason)
-            val nextFailedAt = maxOf(clock.millis(), stored.failedAt + 1)
-            state.lastReason = merged
-            state.lastFailedAt = nextFailedAt
-            val reparked = stored.placedAs(stored.copyWith(reason = merged, failedAt = nextFailedAt, skipOnly = true))
-            if (target.ledger.replace(stored, reparked)) {
-                return
-            }
-            state.lastReason = null
-            state.lastFailedAt = null
         }
-        error("Failed to record lost detached command $safeCommandId on $ref after $MAX_LEDGER_CAS_ATTEMPTS attempts.")
     }
 
     private suspend fun awaitDelay(millis: Long): Boolean {
@@ -337,8 +332,6 @@ class AcceptedCommands internal constructor(
 
     private fun tryAcquire(counter: AtomicInteger, limit: Int): Boolean =
         counter.getAndUpdate { if (it < limit) it + 1 else it } < limit
-
-    private class WriteState(var lastReason: String? = null, var lastFailedAt: Long? = null)
 
     private sealed interface AttemptOutcome {
         data object Succeeded : AttemptOutcome
@@ -387,7 +380,6 @@ class AcceptedCommands internal constructor(
         internal val DEFAULT_LEDGER_INITIAL_BACKOFF: Duration = 1.seconds
         internal val DEFAULT_LEDGER_MAX_BACKOFF: Duration = 30.seconds
         internal const val MAX_REASON: Int = 1_000
-        private const val MAX_LEDGER_CAS_ATTEMPTS: Int = 16
 
         private val MORE_SUFFIX = Regex("; and (\\d+) more$")
         private val logger = KotlinLogging.logger {}

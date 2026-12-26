@@ -320,7 +320,7 @@ class SubscriptionPauseTest {
         val runtime = runtime(projection, options = scanning)
         appender.append("p")
         ParkedAggregates(ledger).park(
-            ParkedAggregate(
+            ParkedAggregate.of(
                 SubscriptionId("shop", "projection"),
                 cart("p"),
                 0,

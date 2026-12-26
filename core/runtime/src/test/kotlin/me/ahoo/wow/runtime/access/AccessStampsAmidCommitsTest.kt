@@ -307,7 +307,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
         ) {
             ParkedAggregates(
                 ledger
-            ).park(ParkedAggregate(subscription.id, ref(id), 0, from, "It failed.", 1)).changed.assert().isTrue()
+            ).park(ParkedAggregate.of(subscription.id, ref(id), 0, from, "It failed.", 1)).changed.assert().isTrue()
             val runs = SubscriptionRuntime(
                 testGroup("office"),
                 reading(Meanwhile().also { it += meanwhile }),
@@ -671,7 +671,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             val walk = SubscriptionId("office", MaintenanceSkips.ACCESS_WALK)
             ParkedAggregates(
                 service.ledger
-            ).park(ParkedAggregate(walk, ref("d-1"), 0, 1, "Its snapshot was refused.", 1))
+            ).park(ParkedAggregate.of(walk, ref("d-1"), 0, 1, "Its snapshot was refused.", 1))
             service.retries(service.stamping, "d-1")
             history(service.log, "d-1").assert().isEqualTo(List(2) { access("eng") })
             service.walkSkips("d-1").assert().isTrue()

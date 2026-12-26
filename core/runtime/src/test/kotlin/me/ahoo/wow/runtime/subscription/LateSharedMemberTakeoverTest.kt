@@ -33,6 +33,8 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.token
+import me.ahoo.wow.spi.ledger.tokenAsRead
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -162,7 +164,7 @@ class LateSharedMemberTakeoverTest {
         ref: AggregateRef,
         fromVersion: Int = 1,
         failedAt: Long = clock.millis(),
-    ) = ParkedAggregate(subscription, ref, 0, fromVersion = fromVersion, reason = "fail", failedAt = failedAt)
+    ) = ParkedAggregate.of(subscription, ref, 0, fromVersion = fromVersion, reason = "fail", failedAt = failedAt)
 
     /** Failed two hours ago: its retry is due. */
     private fun dueParking(subscription: SubscriptionId, ref: AggregateRef, fromVersion: Int = 1) =
@@ -516,8 +518,9 @@ class LateSharedMemberTakeoverTest {
         log.append(orderStream(refs[1], 2))
         checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 6L)))
         val sameTime = clock.millis()
-        park(parking(sharedId, refs[1], fromVersion = 2, failedAt = sameTime))
-        ParkedAggregates(ledger).request(sharedId, refs[1], LedgerRequest.SKIP, sameTime).afterOrNull!!
+        val existing = parking(sharedId, refs[1], fromVersion = 2, failedAt = sameTime)
+        park(existing)
+        ParkedAggregates(ledger).request(existing.token, LedgerRequest.SKIP).afterOrNull!!
 
         // Right before the claimed scan skip resolves the shared entry, adopt an earlier member entry at the same ms.
         val merged = CompletableDeferred<Unit>()
@@ -530,11 +533,12 @@ class LateSharedMemberTakeoverTest {
         runtime().start(setOf(0))
         merged.within()
 
-        // The merged earlier entry has failedAt = sameTime + 1 and no request, so the claimed skip of sameTime leaves it.
+        // The merged earlier entry has a fresh parkingId and no request, so the claimed skip of existing leaves it.
         eventually(BOUND) { ledger.parked(sharedId, refs[1])?.nextAttemptAt != null }
         val standing = ledger.parked(sharedId, refs[1])!!
         standing.fromVersion.assert().isEqualTo(1)
-        standing.failedAt.assert().isEqualTo(sameTime + 1)
+        standing.failedAt.assert().isEqualTo(sameTime)
+        standing.parkingId.assert().isNotEqualTo(existing.parkingId)
         standing.request.assert().isNull()
     }
 
@@ -545,7 +549,8 @@ class LateSharedMemberTakeoverTest {
             log.append(orderStream(refs[1], 2))
             checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 6L)))
             val sameTime = clock.millis() - 2.hours.inWholeMilliseconds
-            park(parking(sharedId, refs[1], fromVersion = 2, failedAt = sameTime))
+            val existing = parking(sharedId, refs[1], fromVersion = 2, failedAt = sameTime)
+            park(existing)
             holdAt.set(6L)
             runtime().start(setOf(0))
             held.within()
@@ -554,11 +559,12 @@ class LateSharedMemberTakeoverTest {
             park(parking(sharedId, refs[1], fromVersion = 1, failedAt = sameTime)).assert().isTrue()
             release.complete(Unit)
 
-            // The retry's resolve named sameTime; the merged entry is at sameTime + 1 and must stay parked!
+            // The retry's resolve named existing's token; the merged entry has a fresh parkingId and must stay parked!
             eventually(BOUND) { 6L in handled }
             val standing = ledger.parked(sharedId, refs[1])!!
             standing.fromVersion.assert().isEqualTo(1)
-            standing.failedAt.assert().isEqualTo(sameTime + 1)
+            standing.failedAt.assert().isEqualTo(sameTime)
+            standing.parkingId.assert().isNotEqualTo(existing.parkingId)
         }
 
     @Test
@@ -599,8 +605,9 @@ class LateSharedMemberTakeoverTest {
         checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 6L)))
         val customSpec = ParkedRetrySpec(maxRetries = 5, initialBackoff = 10.minutes, claimTtl = 3.minutes)
         // Shared already parks o-2 at version 1, scheduled at NEVER, with no operator metadata.
-        park(parking(sharedId, refs[1], fromVersion = 1))
-        ParkedAggregates(ledger).schedule(sharedId, refs[1], 0, ParkedAggregate.NEVER).afterOrNull!!
+        val existing = parking(sharedId, refs[1], fromVersion = 1)
+        park(existing)
+        ParkedAggregates(ledger).schedule(existing.tokenAsRead, ParkedAggregate.NEVER).afterOrNull!!
         // Member parks o-2 at version 2 with operator SKIP request, UNRECOVERABLE mark, and custom retrySpec.
         park(
             parking(onCId, refs[1], fromVersion = 2).copyWith(

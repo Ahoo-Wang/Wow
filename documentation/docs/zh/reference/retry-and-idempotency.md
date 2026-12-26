@@ -113,8 +113,8 @@ Saga 派生的每条命令在重试或重放时必须生成完全一致的请求
 
 ### 停放聚合、长周期重试与版本空洞 {#parked-aggregates-long-horizon-retries-and-version-gaps}
 
-- **自动长周期重试（`wow.subscription.parked.*`）**：`max-retries = 10`、`initial-backoff = 3m`（每次翻倍，总计约 2 天）、`claim-ttl = 2m`。每次重试重新享有完整处理器预算。不可恢复条目、停放定时器（`wow.timers.sends`）、访问属性回刷（`wow.access.walk`）、快照重写（`wow.snapshot.rewrite`）与无主题 `accepted` 失败命令（`wow.commands.accepted`，`skipOnly`）不自动重试。
+- **自动长周期重试（`wow.subscription.parked.*`）**：`max-retries = 10`、`initial-backoff = 3m`（每次翻倍，总计约 2 天）、`claim-ttl = 2m`。每次重试重新享有完整处理器预算。不可恢复条目、停放定时器（`wow.timers.sends`）、访问属性回刷（`wow.access.walk`）、快照重写（默认存储为 `wow.snapshot.rewrite`，非默认快照存储为 `wow.snapshot.rewrite:<store>`）与无主题 `accepted` 失败命令（`wow.commands.accepted`，`skipOnly`）不自动重试。
 - **有界流式重试**：日志每页最多流式读取 512 条，状态主题最多缓冲 512 个乱序版本，命令/回执主题按单批 poll 处理，受 `wow.subscription.max-in-flight` 限制。重试会等待该订阅先处理完该聚合更早的提交。
-- **多节点拒绝回执**：跨上下文拒绝回执在源聚合已停放时到达，会刷新停放时间戳（处于被拒版本时同步刷新原因），使基于旧时间戳的跳过请求失效。同一节点在 4,096 条内存窗口内忽略重复回执。
+- **多节点拒绝回执**：跨上下文拒绝回执在源聚合已停放时到达，会生成新的 `parkingId` 并刷新停放时间戳（处于被拒版本时同步刷新原因），使基于旧停放的跳过请求失效。同一节点在 4,096 条内存窗口内忽略重复回执。
 - **状态主题版本空洞**：订阅在每个分区内记忆最近 4,096 个聚合的最后版本。发现跳号时立即停放（`VersionGapException`、`wow.subscription.version-gap`）：自动重试最多缓冲 512 个后续版本等待迟到记录补齐；运维手动重试表示接受空洞并从下一存在版本继续；跳过则丢弃所有积压提交。
 - **不含敏感信息的停放原因（`FailureDescriber`）**：停放原因仅记录 `<异常类名>: <结构化描述>`（最多 3 层 cause），**从不**直接记录原始异常消息（面向调用方的 `WowProblemException` 与领域拒绝除外）。请使用语义明确的自定义异常类，或注册返回结构化 `FailureDescription` 的 `FailureDescriber` Bean；完整消息与堆栈保留在节点日志中。

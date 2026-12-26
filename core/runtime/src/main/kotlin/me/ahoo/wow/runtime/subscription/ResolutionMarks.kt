@@ -72,10 +72,9 @@ internal class ResolutionMarks {
     /**
      * Whether [entry], read under [mark], is a parking its subscription's worker resolved after the read began: a
      * resolution recorded since [mark] of an unknown parking, or of [entry] itself as the retry it ran left it. That is
-     * the parking of [entry]'s failure time, at [entry]'s position or a later one (a retry moves its parking's position
-     * past an unrecorded entry, #7816). Parkings are told apart by identity, never by the order of their failure times,
-     * which are the wall clocks of the nodes that parked: a parking written after the resolution is applied, whatever
-     * its clock says, unless it failed in the same millisecond at a position not after the one resolved.
+     * the parking of [entry]'s `parkingId`, at [entry]'s position or a later one (a retry moves its parking's position
+     * past an unrecorded entry, #7816). Parkings are told apart by `parkingId` identity, never by wall-clock timestamps,
+     * so a new parking written after the resolution is applied even in the same millisecond.
      */
     @Synchronized
     fun resolvedSince(entry: ParkedAggregate, mark: Long): Boolean =
@@ -83,7 +82,7 @@ internal class ResolutionMarks {
 
     private fun Resolution.fences(entry: ParkedAggregate): Boolean {
         val resolved = parking ?: return true
-        return resolved.failedAt == entry.failedAt && entry.fromVersion <= resolved.fromVersion &&
+        return resolved.parkingId == entry.parkingId && entry.fromVersion <= resolved.fromVersion &&
             (entry.fromPosition ?: Long.MIN_VALUE) <= (resolved.fromPosition ?: Long.MIN_VALUE)
     }
 

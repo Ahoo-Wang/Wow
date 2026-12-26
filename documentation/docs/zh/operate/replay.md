@@ -44,7 +44,7 @@ outline: deep
    - 封口成功后，重建正式完成，节点记录日志 `The snapshots of <type> in <store> are rebuilt at epoch <e> (state revision <n>).`
    - *混跑期可见性：* 在混跑期以及仅访问模式变化的快照重建期间，快照查询持续返回 `Wow-Rebuilding: true` 直至表封口完成。
 4. **处理无法重写的异常快照（单聚合停放）。** 个别损坏聚合不会拖垮整张表：
-   - 历史无法重放（事件不可读、溯源函数抛异常）、因自身数据被存储拒绝重写或日志中无流的快照，会被停放在失败台账 `wow.snapshot.rewrite` 下，记一次日志（`The snapshot-rewrite of <type> skipped <aggregate> (<reason>)`），并计入 `wow.maintenance.skipped`（`kind = snapshot-rewrite`）。
+   - 历史无法重放（事件不可读、溯源函数抛异常）、因自身数据被存储拒绝重写或日志中无流的快照，会被停放在失败台账 `wow.snapshot.rewrite`（非默认快照存储为 `wow.snapshot.rewrite:<store>`）下，记一次日志（`The snapshot-rewrite of <type> skipped <aggregate> (<reason>)`），并计入 `wow.maintenance.skipped`（`kind = snapshot-rewrite`）。
    - 存储宕机、过载或响应慢**不会**停放聚合：当前轮次暂停，下一轮从断点继续。
    - 只剩已停放快照（且无缺字段快照）时，表即标为已重建，查询不再返回 `Wow-Rebuilding: true`。停放快照保持旧修订号原样：查询像返回普通未重写快照一样返回它（无特殊标记），而命令会回退重放日志并在同样位置失败。
    - 停放条目**不会**自动重试（[停放的聚合](#parked-aggregates)）。部署修复版本后，手动重试该条目即可按表修订号重写并解决（若在非声明修订号节点上重试，会交由对应版本节点处理）；选择跳过则会关闭台账条目，但快照仍保持未重写状态且跳过计数不减。
@@ -59,7 +59,7 @@ curl -X POST "http://<service>/<context>/<aggregate>/wow.snapshot.rebuild-snapsh
   -d '{"ids": ["SO-261031-1", "SO-261031-2"]}'
 ```
 
-该路由将系统命令 `wow.snapshot.RebuildSnapshot` 送入标准准入链路并由授权器鉴权；除非配置了处理 Wow 运维命令的授权器，公开端口默认返回 `403 wow.auth.forbidden`（[授权命令](./security#authorize-commands)）。随后内置订阅会从日志重写所有指定聚合的快照，并同步写入各目标快照存储。历史无法重放的 ID 会停放在 `wow.snapshot.rewrite` 下（[快照：提高状态修订号](#snapshots-raise-the-state-revision)），同批次其他 ID 正常完成。
+该路由将系统命令 `wow.snapshot.RebuildSnapshot` 送入标准准入链路并由授权器鉴权；除非配置了处理 Wow 运维命令的授权器，公开端口默认返回 `403 wow.auth.forbidden`（[授权命令](./security#authorize-commands)）。随后内置订阅会从日志重写所有指定聚合的快照，并同步写入各目标快照存储。历史无法重放或被某存储拒绝写入的 ID 会按存储停放在对应的 `wow.snapshot.rewrite` 订阅下（非默认存储为 `wow.snapshot.rewrite:<store>`，[快照：提高状态修订号](#snapshots-raise-the-state-revision)），同批次其他 ID 正常完成。
 
 ## 新的快照存储 {#a-new-snapshot-store}
 

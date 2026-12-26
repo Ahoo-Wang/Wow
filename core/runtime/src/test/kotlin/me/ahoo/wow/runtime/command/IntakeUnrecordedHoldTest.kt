@@ -35,6 +35,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -303,8 +304,8 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         items.onDecide = { cmd ->
             if (cmd.id == "c-r") {
                 val seen = ledger.parked(intakeId, ref)!!
-                val anew = seen.copyWith(reason = "parked anew", failedAt = seen.failedAt + 1)
-                ParkedAggregates(ledger).repark(anew, parking = seen.failedAt).changed.assert().isTrue()
+                val anew = seen.copyWith(parkingId = "park-anew", reason = "parked anew", failedAt = seen.failedAt + 1)
+                ParkedAggregates(ledger).repark(seen.token, anew).changed.assert().isTrue()
             }
         }
 
@@ -355,7 +356,7 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
 
         // Resolved elsewhere, then put back and replayed via retry(): c-r is rejected (unrecorded), c-s commits.
         items.failCommand = null
-        ParkedAggregates(innerLedger).resolveAnywhere(intakeId, ref)
+        ParkedAggregates(innerLedger).resolve(innerLedger.parked(intakeId, ref)!!.token)
         node.context(STOCK).intake!!.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
         reparks.get().assert().isEqualTo(1)
         innerLedger.parked(intakeId, ref).assert().isNull()

@@ -268,6 +268,7 @@ public final class me/ahoo/wow/spi/ledger/ParkedAggregate {
 	public final fun getFromVersion ()I
 	public final fun getLastRetryAt ()Ljava/lang/Long;
 	public final fun getNextAttemptAt ()Ljava/lang/Long;
+	public final fun getParkingId ()Ljava/lang/String;
 	public final fun getPartition ()I
 	public final fun getReason ()Ljava/lang/String;
 	public final fun getRecoverable ()Lme/ahoo/wow/api/ledger/Recoverable;
@@ -295,6 +296,7 @@ public final class me/ahoo/wow/spi/ledger/ParkedAggregate {
 	public static final fun of (Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;IILjava/lang/String;JLjava/lang/Long;ZILjava/lang/Long;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Lme/ahoo/wow/api/ledger/Recoverable;Lme/ahoo/wow/api/ledger/LedgerRequest;Ljava/lang/Long;JLjava/lang/String;)Lme/ahoo/wow/spi/ledger/ParkedAggregate;
 	public static final fun of (Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;IILjava/lang/String;JLjava/lang/Long;ZILjava/lang/Long;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Lme/ahoo/wow/api/ledger/Recoverable;Lme/ahoo/wow/api/ledger/LedgerRequest;Ljava/lang/Long;JLjava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/ledger/ParkedAggregate;
 	public static final fun of (Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;IILjava/lang/String;JLjava/lang/Long;ZILjava/lang/Long;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Lme/ahoo/wow/api/ledger/Recoverable;Lme/ahoo/wow/api/ledger/LedgerRequest;Ljava/lang/Long;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/ledger/ParkedAggregate;
+	public static final fun of (Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;IILjava/lang/String;JLjava/lang/Long;ZILjava/lang/Long;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Lme/ahoo/wow/api/ledger/Recoverable;Lme/ahoo/wow/api/ledger/LedgerRequest;Ljava/lang/Long;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/ledger/ParkedAggregate;
 	public final fun retryable (Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;)Z
 	public fun toString ()Ljava/lang/String;
 }
@@ -313,7 +315,8 @@ public final class me/ahoo/wow/spi/ledger/ParkedAggregate$Companion {
 	public final fun of (Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;IILjava/lang/String;JLjava/lang/Long;ZILjava/lang/Long;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Lme/ahoo/wow/api/ledger/Recoverable;Lme/ahoo/wow/api/ledger/LedgerRequest;Ljava/lang/Long;JLjava/lang/String;)Lme/ahoo/wow/spi/ledger/ParkedAggregate;
 	public final fun of (Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;IILjava/lang/String;JLjava/lang/Long;ZILjava/lang/Long;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Lme/ahoo/wow/api/ledger/Recoverable;Lme/ahoo/wow/api/ledger/LedgerRequest;Ljava/lang/Long;JLjava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/ledger/ParkedAggregate;
 	public final fun of (Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;IILjava/lang/String;JLjava/lang/Long;ZILjava/lang/Long;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Lme/ahoo/wow/api/ledger/Recoverable;Lme/ahoo/wow/api/ledger/LedgerRequest;Ljava/lang/Long;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/ledger/ParkedAggregate;
-	public static synthetic fun of$default (Lme/ahoo/wow/spi/ledger/ParkedAggregate$Companion;Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;IILjava/lang/String;JLjava/lang/Long;ZILjava/lang/Long;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Lme/ahoo/wow/api/ledger/Recoverable;Lme/ahoo/wow/api/ledger/LedgerRequest;Ljava/lang/Long;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/spi/ledger/ParkedAggregate;
+	public final fun of (Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;IILjava/lang/String;JLjava/lang/Long;ZILjava/lang/Long;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Lme/ahoo/wow/api/ledger/Recoverable;Lme/ahoo/wow/api/ledger/LedgerRequest;Ljava/lang/Long;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/ledger/ParkedAggregate;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/ledger/ParkedAggregate$Companion;Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;IILjava/lang/String;JLjava/lang/Long;ZILjava/lang/Long;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Lme/ahoo/wow/api/ledger/Recoverable;Lme/ahoo/wow/api/ledger/LedgerRequest;Ljava/lang/Long;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/spi/ledger/ParkedAggregate;
 }
 
 public final class me/ahoo/wow/spi/ledger/ParkedRetrySpec {

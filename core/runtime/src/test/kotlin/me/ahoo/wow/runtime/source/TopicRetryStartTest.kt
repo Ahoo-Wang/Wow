@@ -29,6 +29,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.transport.EnvelopeCodec
@@ -77,7 +78,7 @@ class TopicRetryStartTest : TopicSubscriptionsFixtures() {
     private suspend fun park(skipOnly: Boolean = false) {
         val second = topics.messages(ORDER_TOPIC).single { EnvelopeCodec.stateEventOf(it.value).version == 2 }.offset
         ParkedAggregates(ledger).park(
-            ParkedAggregate(
+            ParkedAggregate.of(
                 BOARD_ID,
                 order("o-1"),
                 partitionOf("o-1"),
@@ -201,7 +202,7 @@ class TopicRetryStartTest : TopicSubscriptionsFixtures() {
             publish()
             park()
             val cut = ledger.parked(BOARD_ID, order("o-1"))!!
-            ParkedAggregates(ledger).repark(cut.copyWith(fromPosition = 3)).changed.assert().isTrue()
+            ParkedAggregates(ledger).repark(cut.token, cut.copyWith(fromPosition = 3)).changed.assert().isTrue()
 
             subscriptions.refuses("does not hold offset 3; it ends at 3")
         }
@@ -214,7 +215,8 @@ class TopicRetryStartTest : TopicSubscriptionsFixtures() {
             publish()
             park()
             request?.let {
-                ParkedAggregates(ledger).request(BOARD_ID, order("o-1"), it, null).afterOrNull.assert().isNotNull()
+                val parked = ledger.parked(BOARD_ID, order("o-1"))!!
+                ParkedAggregates(ledger).request(parked.token, it).afterOrNull.assert().isNotNull()
             }
             val asRead = ledger.parked(BOARD_ID, order("o-1"))
             val asked = offsetsAsked.get()
@@ -266,7 +268,7 @@ class TopicRetryStartTest : TopicSubscriptionsFixtures() {
             }
             val ref = order("o-1")
             val partition = entries.partitionOf(ref) ?: 0
-            fun parkedAt(offset: Long?) = ParkedAggregate(BOARD_ID, ref, partition, 1, "r", 1L, offset)
+            fun parkedAt(offset: Long?) = ParkedAggregate.of(BOARD_ID, ref, partition, 1, "r", 1L, offset)
             suspend fun sequenceOf(offset: Long?, readAt: Long, start: Long, end: Long): Long? {
                 held = PartitionOffsets.of(start, end)
                 return entries.sequenceOf(parkedAt(offset), readAt)

@@ -20,11 +20,16 @@ import me.ahoo.wow.api.annotation.Summary
 data class ParkedRecorded(val entry: ParkedEntry)
 
 /**
- * The owning service published that its entry is no longer parked, as of [resolvedAt]: the parking that failed at
- * [failedAt] came to [outcome] (`retried`, `skipped`, `resolved` or `not-parked`).
+ * The owning service published that its entry is no longer parked, as of [resolvedAt]: the parking ([parkingId], which
+ * failed at [failedAt]) came to [outcome] (`retried`, `skipped`, `resolved` or `not-parked`).
  */
 @Summary("A parked entry was resolved")
-data class ParkedResolved(val outcome: String, val failedAt: Long? = null, val resolvedAt: Long)
+data class ParkedResolved(
+    val outcome: String,
+    val failedAt: Long? = null,
+    val resolvedAt: Long,
+    val parkingId: String? = null,
+)
 
 /**
  * The owning service refused the operator's last request on the entry: the ledger's system command [action], with the

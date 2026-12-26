@@ -122,7 +122,7 @@ class SnapshotEpochFenceTest {
         leases,
         listOf(LogProgress(GROUP, log, InMemoryCheckpointStore(), ledger)),
         SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
-        skips = skips,
+        skips = skips?.let { mapOf(SnapshotTargets.DEFAULT_STORE to it) }.orEmpty(),
     )
 
     @Test
@@ -432,7 +432,7 @@ class SnapshotEpochFenceTest {
                 "node-old",
                 InMemoryLeaseStore(),
                 SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
-                skips = null,
+                skips = emptyMap(),
                 kernel = Kernel(log, codec),
                 membership = ModelMembership(GROUP, "node-old", listOf(m1), InMemoryLeaseStore(), 2.hours),
                 time = TestTimeSource(),

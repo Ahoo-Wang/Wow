@@ -60,12 +60,12 @@ import kotlin.time.Duration.Companion.milliseconds
  * recorded as format [FORMAT] ([MongoFormat]); a collection of another format is refused, not converted.
  *
  * Every write is one single-document operation: [replace] inserts if absent via a hinted `$setOnInsert` upsert
- * (under `ddl: none` the first insert makes sure of the key, [MongoUniqueKeys]), deletes under the four-field guard
- * `(partition, failed_at, from_version, revision)`, or updates only the fields that changed between `before` and
- * `after` under that same guard (never touching `retry_spec` when unchanged, and updating known sub-fields in place
- * when both specs are non-null so unrecognized sub-fields written by a later minor survive); [hold] increments
- * `revision` alone in one `updateOne`. No collation is set: MongoDB then compares strings by their UTF-8 bytes, which
- * is code point order, so [list] pages in the order the contract asks for.
+ * (under `ddl: none` the first insert makes sure of the key, [MongoUniqueKeys]), deletes under the two-field guard
+ * `(parking_id, revision)`, or updates only the fields that changed between `before` and `after` under that same guard
+ * (never touching `retry_spec` when unchanged, and updating known sub-fields in place when both specs are non-null so
+ * unrecognized sub-fields written by a later minor survive); [hold] increments `revision` alone in one `updateOne`. No
+ * collation is set: MongoDB then compares strings by their UTF-8 bytes, which is code point order, so [list] pages in
+ * the order the contract asks for.
  *
  * Besides the key index, [TENANT_INDEX] on (service, subscription, tenant, then the key) answers a tenant's [list] in
  * its order, and [DUE_INDEX] on (service, subscription, partition, next attempt, then the key) answers [due] in its
@@ -127,6 +127,7 @@ class MongoFailureLedger(
         keys.beforeWrite(ledger)
         val filter = keyFilter(after.subscription, after.ref)
         val fields = Document()
+            .append(PARKING_ID, after.parkingId)
             .append(PARTITION, after.partition)
             .append(FROM_VERSION, after.fromVersion)
             .append(REASON, after.reason)
@@ -169,6 +170,7 @@ class MongoFailureLedger(
     }
 
     private fun appendPlacementUpdates(updates: MutableList<Bson>, before: ParkedAggregate, after: ParkedAggregate) {
+        if (before.parkingId != after.parkingId) updates += Updates.set(PARKING_ID, after.parkingId)
         if (before.partition != after.partition) updates += Updates.set(PARTITION, after.partition)
         if (before.fromVersion != after.fromVersion) updates += Updates.set(FROM_VERSION, after.fromVersion)
         if (before.reason != after.reason) updates += Updates.set(REASON, after.reason)
@@ -321,9 +323,7 @@ class MongoFailureLedger(
 
     private fun guardedKeyFilter(before: ParkedAggregate): Bson = Filters.and(
         keyFilter(before.subscription, before.ref),
-        Filters.eq(PARTITION, before.partition),
-        Filters.eq(FAILED_AT, before.failedAt),
-        Filters.eq(FROM_VERSION, before.fromVersion),
+        Filters.eq(PARKING_ID, before.parkingId),
         Filters.eq(REVISION, before.revision),
     )
 
@@ -343,6 +343,7 @@ class MongoFailureLedger(
             subscription = SubscriptionId(document.getString(SUBSCRIPTION_CONTEXT), document.getString(SUBSCRIPTION)),
             ref = AggregateType(document.getString(CONTEXT), document.getString(AGGREGATE_NAME))
                 .ref(document.getString(TENANT_ID), document.getString(AGGREGATE_ID)),
+            parkingId = document.getString(PARKING_ID),
             partition = document.getInteger(PARTITION),
             fromVersion = document.getInteger(FROM_VERSION),
             reason = document.getString(REASON),
@@ -407,6 +408,9 @@ class MongoFailureLedger(
         const val AGGREGATE_NAME = "aggregate"
         const val TENANT_ID = "tenant_id"
         const val AGGREGATE_ID = "aggregate_id"
+
+        /** The parking instance's unique token ([ParkedAggregate.parkingId]). */
+        const val PARKING_ID = "parking_id"
         const val FROM_VERSION = "from_version"
         const val REASON = "reason"
         const val FAILED_AT = "failed_at"

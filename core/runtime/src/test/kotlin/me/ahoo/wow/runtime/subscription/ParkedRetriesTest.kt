@@ -30,6 +30,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -186,7 +187,10 @@ class ParkedRetriesTest {
         parked()!!.nextAttemptAt.assert().isEqualTo(ParkedAggregate.NEVER)
 
         // A spec with more retries an operator applies takes it up again.
-        ParkedAggregates(ledger).applyRetrySpec(SubscriptionId("shop", NAME), cart("x"), spec.copyWith(maxRetries = 4))
+        ParkedAggregates(ledger).applyRetrySpec(
+            checkNotNull(parked()).token,
+            spec.copyWith(maxRetries = 4),
+        )
         eventually { attempts.get() == 4 }
         runtime.stop()
         parked()!!.retries.assert().isEqualTo(3)
@@ -197,10 +201,16 @@ class ParkedRetriesTest {
         failures.set(1)
         val runtime = runtime()
         parkX(runtime)
-        ParkedAggregates(ledger).markRecoverable(SubscriptionId("shop", NAME), cart("x"), Recoverable.UNRECOVERABLE)
+        ParkedAggregates(ledger).markRecoverable(
+            checkNotNull(parked()).token,
+            Recoverable.UNRECOVERABLE,
+        )
         clock.advance(10.seconds)
         attemptedAfterScans(1)
-        ParkedAggregates(ledger).markRecoverable(SubscriptionId("shop", NAME), cart("x"), Recoverable.RECOVERABLE)
+        ParkedAggregates(ledger).markRecoverable(
+            checkNotNull(parked()).token,
+            Recoverable.RECOVERABLE,
+        )
         eventually { parked() == null }
         attempts.get().assert().isEqualTo(2)
         runtime.stop()
@@ -237,11 +247,17 @@ class ParkedRetriesTest {
         // An operator's retry comes later than the failure it retries: failing again, it parks the aggregate anew at
         // its own failure time, another parking, which clears the request.
         clock.advance(1.seconds)
-        ParkedAggregates(ledger).request(SubscriptionId("shop", NAME), cart("x"), LedgerRequest.RETRY)
+        ParkedAggregates(ledger).request(
+            checkNotNull(parked()).token,
+            LedgerRequest.RETRY,
+        )
         eventually { attempts.get() == 2 && parked()?.request == null }
         parked()!!.retries.assert().isEqualTo(0)
 
-        ParkedAggregates(ledger).request(SubscriptionId("shop", NAME), cart("x"), LedgerRequest.SKIP)
+        ParkedAggregates(ledger).request(
+            checkNotNull(parked()).token,
+            LedgerRequest.SKIP,
+        )
         eventually { parked() == null }
         attempts.get().assert().isEqualTo(2)
         appender.append("x")
@@ -296,9 +312,7 @@ class ParkedRetriesTest {
         ): List<ParkedAggregate> = ledger.due(subscription, partitions, now, after, limit).also { page ->
             if (page.isNotEmpty() && armed.compareAndSet(true, false)) {
                 page.forEach {
-                    ParkedAggregates(
-                        ledger
-                    ).markRecoverable(it.subscription, it.ref, Recoverable.RECOVERABLE)
+                    ParkedAggregates(ledger).markRecoverable(it.token, Recoverable.RECOVERABLE)
                 }
             }
         }
@@ -312,7 +326,10 @@ class ParkedRetriesTest {
         parkX(runtime)
         attemptedAfterScans(1)
         changing.armed.set(true)
-        ParkedAggregates(ledger).request(SubscriptionId("shop", NAME), cart("x"), LedgerRequest.RETRY)
+        ParkedAggregates(ledger).request(
+            checkNotNull(parked()).token,
+            LedgerRequest.RETRY,
+        )
         eventually { parked() == null }
         changing.armed.get().assert().isFalse()
         attempts.get().assert().isEqualTo(2)
@@ -326,7 +343,10 @@ class ParkedRetriesTest {
         parkX(runtime)
         attemptedAfterScans(1)
         changing.armed.set(true)
-        ParkedAggregates(ledger).request(SubscriptionId("shop", NAME), cart("x"), LedgerRequest.SKIP)
+        ParkedAggregates(ledger).request(
+            checkNotNull(parked()).token,
+            LedgerRequest.SKIP,
+        )
         eventually { parked() == null }
         changing.armed.get().assert().isFalse()
         attempts.get().assert().isEqualTo(1)
@@ -372,7 +392,10 @@ class ParkedRetriesTest {
             eventually { attempts.get() == 2 && parked()?.failedAt == clock.millis() }
             parked()!!.retries.assert().isEqualTo(1)
 
-            ParkedAggregates(ledger).request(SubscriptionId("shop", NAME), cart("x"), LedgerRequest.RETRY)
+            ParkedAggregates(ledger).request(
+                checkNotNull(parked()).token,
+                LedgerRequest.RETRY,
+            )
             eventually { parked() == null }
             attempts.get().assert().isEqualTo(3)
             runtime.stop()
@@ -478,7 +501,7 @@ class ParkedRetriesTest {
             val unknownDueRef = cart("u-due")
             val normalRef = cart("x")
             // Park all three aggregates via a fresh in-memory ledger: two carry a 10.1 unknown request.
-            val unretryable = ParkedAggregate(
+            val unretryable = ParkedAggregate.of(
                 subscription = subscriptionId,
                 ref = unknownOnlyRef,
                 partition = 0,
@@ -489,7 +512,7 @@ class ParkedRetriesTest {
                 nextAttemptAt = null,
                 unknownRequest = "later-request",
             )
-            val retryDue = ParkedAggregate(
+            val retryDue = ParkedAggregate.of(
                 subscription = subscriptionId,
                 ref = unknownDueRef,
                 partition = 0,
@@ -530,7 +553,7 @@ class ParkedRetriesTest {
     fun `an already due entry carrying an unknown request is left untouched by retry dispatch`(): Unit = runBlocking {
         val subscriptionId = SubscriptionId("shop", NAME)
         val unknownScheduledRef = cart("u-scheduled")
-        val scheduledDue = ParkedAggregate(
+        val scheduledDue = ParkedAggregate.of(
             subscription = subscriptionId,
             ref = unknownScheduledRef,
             partition = 0,

@@ -91,7 +91,7 @@ class LogSourceIsolationTest {
             UndecodableMessage.isUndecodable(entries[2]).assert().isFalse()
             entries[2].stream.ref.assert().isEqualTo(cart("b"))
 
-            val parked = ParkedAggregate(subscriptionId, cart("a"), 0, 2, "r", 0L)
+            val parked = ParkedAggregate.of(subscriptionId, cart("a"), 0, 2, "r", 0L)
             val retried = source.retryEntries(parked).toList()
             retried.size.assert().isEqualTo(1)
             UndecodableMessage.isUndecodable(retried.single()).assert().isTrue()

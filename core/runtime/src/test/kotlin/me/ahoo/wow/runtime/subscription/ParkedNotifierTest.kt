@@ -37,7 +37,7 @@ class ParkedNotifierTest {
     private val notice = ParkedNotice(
         ParkedNotice.Kind.PARKED,
         testGroup("group"),
-        ParkedAggregate(SubscriptionId("shop", "sub"), cart("x"), 0, 1, "boom", 0),
+        ParkedAggregate.of(SubscriptionId("shop", "sub"), cart("x"), 0, 1, "boom", 0),
         ParkedRetrySpec(),
         0,
     )
@@ -63,7 +63,7 @@ class ParkedNotifierTest {
 
     @Test
     fun `a notice should show what a notification says, from the ledger's entry and its retry spec`() {
-        val entry = ParkedAggregate(
+        val entry = ParkedAggregate.of(
             SubscriptionId("shop", "CartSaga.onOrderCreated"),
             cart("x"),
             partition = 0,

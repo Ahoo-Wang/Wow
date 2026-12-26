@@ -106,28 +106,46 @@ class Parked(private val state: ParkedState) {
         state.holds(entry) ->
             ParkedRecorded(entry).takeIf { state.requested != null && entry.recordedAt > state.recordedAt }
 
-        // A parking at or before the one resolved: a record sent before the resolution, delivered after it.
-        state.resolved && entry.failedAt <= state.failedAt -> null
-        !state.resolved && entry.recordedAt < state.recordedAt -> null
+        state.resolved -> ParkedRecorded(entry).takeUnless { isStaleAfterResolved(entry) }
+        entry.recordedAt < state.recordedAt -> null
         else -> ParkedRecorded(entry)
     }
 
+    private fun isStaleAfterResolved(entry: ParkedEntry): Boolean {
+        val storedId = state.parkingId
+        if (entry.parkingId.isNotEmpty() && !storedId.isNullOrEmpty()) {
+            return entry.parkingId == storedId ||
+                entry.recordedAt < (state.resolvedAt ?: 0L) && entry.failedAt <= state.failedAt
+        }
+        return entry.failedAt <= state.failedAt
+    }
+
     /**
-     * Resolves the entry: the parking the resolution names ([command]`.body.resolution.failedAt`), or, undated, the one
-     * it holds. A resolution of another entry is refused, as a parking record of one is. A resolution of a parking older
-     * than the one recorded, or of one resolved already, changes nothing; one of a later parking than the one resolved
-     * (its record never arrived, or not yet) is recorded, so that parking's late record changes nothing either.
+     * Resolves the entry: the parking the resolution names ([command]`.body.resolution.parkingId` / `failedAt`), or,
+     * unnamed, the one it holds. A resolution of another entry is refused, as a parking record of one is. A resolution
+     * of a parking older than the one recorded, or of one resolved already, changes nothing; one of a later parking
+     * than the one resolved (its record never arrived, or not yet) is recorded, so that parking's late record changes
+     * nothing either.
      */
     fun onCommand(command: Command<RecordResolved>): ParkedResolved? {
         val resolution = command.body.resolution
         with(resolution) { rejectMismatched(command.ref.id, service, context, subscription, aggregate) }
-        val failedAt = resolution.failedAt
-        val stale = if (failedAt == null) {
-            state.resolved
-        } else {
-            failedAt < state.failedAt || state.resolved && failedAt == state.failedAt
+        val parkingId = resolution.parkingId?.takeIf { it.isNotEmpty() }
+        if (isStaleResolution(resolution.failedAt, parkingId, resolution.resolvedAt)) {
+            return null
         }
-        return if (stale) null else ParkedResolved(resolution.outcome, failedAt, resolution.resolvedAt)
+        return ParkedResolved(resolution.outcome, resolution.failedAt, resolution.resolvedAt, parkingId)
+    }
+
+    private fun isStaleResolution(failedAt: Long?, parkingId: String?, resolvedAt: Long): Boolean {
+        val storedId = state.parkingId
+        if (parkingId != null && !storedId.isNullOrEmpty()) {
+            if (parkingId == storedId) return state.resolved
+            val bound = if (state.resolved) state.resolvedAt ?: 0L else state.recordedAt
+            return resolvedAt < bound && (failedAt == null || failedAt <= state.failedAt)
+        }
+        if (failedAt == null) return state.resolved
+        return failedAt < state.failedAt || state.resolved && failedAt == state.failedAt
     }
 
     /** The owning service refused the last request; a resolved entry has none to refuse. */

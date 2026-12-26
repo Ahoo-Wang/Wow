@@ -75,7 +75,7 @@ class MaintenanceSkipsNodeTest {
 
     /** Parks [ref] under [subscription], as the work does when it cannot read it. */
     private suspend fun parked(subscription: SubscriptionId, at: Long = 1L): ParkedAggregate {
-        val entry = ParkedAggregate(subscription, ref, Partitioner.partitionOf(ref, PARTITIONS), 1, "skipped", at)
+        val entry = ParkedAggregate.of(subscription, ref, Partitioner.partitionOf(ref, PARTITIONS), 1, "skipped", at)
         ParkedAggregates(ledger).park(entry).changed.assert().isTrue()
         return entry
     }

@@ -19,6 +19,8 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.Parking
+import me.ahoo.wow.spi.ledger.ParkingToken
+import me.ahoo.wow.spi.ledger.token
 
 /**
  * The skips of parked aggregates in their lanes for a [SubscriptionWorker] of [subscription] in [partition]
@@ -36,10 +38,10 @@ internal class ParkedSkipRun(
     /**
      * Resolves [ref]'s ledger entry without handling what was skipped, and settles its state before [item] answers.
      *
-     * A skip that names its parking ([LaneItem.Skip.failedAt]) resolves only that one (#7412). An entry parked at
-     * another time since it was named, by a retry that failed again or by a failure after a retry resolved it, the
-     * entry this lane ran before the skip among them, stays parked: the skip answers false, and its caller's ledger
-     * write of the request finds the entry stale.
+     * A skip that names its parking ([LaneItem.Skip.parkingId]) resolves only that one (#7412). An entry parked anew
+     * since it was named, by a retry that failed again or by a failure after a retry resolved it, the entry this lane
+     * ran before the skip among them, stays parked: the skip answers false, and its caller's ledger write of the
+     * request finds the entry stale.
      *
      * A resolve that threw may have been applied (#10877), and reading the entry back does not tell: its removal may be
      * seen only later. The skip fails and the aggregate stays parked, the skip remembered ([ParkStates.skipped]): whoever
@@ -51,7 +53,10 @@ internal class ParkedSkipRun(
         var removed: ParkedAggregate? = null
         var unanswered = false
         val outcome = try {
-            val result = ParkedAggregates(ledger).resolve(subscription.id, ref, partition, item.failedAt)
+            val entries = ParkedAggregates(ledger)
+            val token = item.parkingId?.let { ParkingToken(subscription.id, ref, it, partition = partition) }
+                ?: ledger.parked(subscription.id, ref)?.token?.inPartition(partition)
+            val result = if (token != null) entries.resolve(token) else Parking.Absent
             removed = result.removedOrNull
             // In this partition and of the named parking (#8949): an entry re-homed or parked anew stays parked. So does
             // one found gone, resolved behind this worker: what it held back is not discarded, but replayed (#10760).

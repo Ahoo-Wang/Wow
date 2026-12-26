@@ -20,7 +20,9 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SubscriptionManifest
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.ParkingToken
 import me.ahoo.wow.spi.ledger.restated
+import me.ahoo.wow.spi.ledger.tokenAsRead
 import me.ahoo.wow.spi.subscription.SubscriptionId
 
 /**
@@ -116,14 +118,13 @@ internal class CompensationPlan(
 
     /** A restate operation bringing an imported entry up to its 9.x execution's current retry state. */
     internal data class Restate(
-        val revision: Long,
+        val token: ParkingToken,
         val reason: String,
         val failedAt: Long,
         val retries: Int,
         val lastRetryAt: Long?,
         val retrySpec: ParkedRetrySpec?,
         val recoverable: Recoverable,
-        val parking: Long,
     )
 
     /**
@@ -131,9 +132,7 @@ internal class CompensationPlan(
      * the entry the 9.x [execution] parks now ([parkedOf]): why it is parked and its retry state, as 9.x went on
      * retrying the execution after the import parked it. Null when [parked] is not the import's entry of [execution]
      * (another execution's, or one V10 parked or re-parked itself, whose reason has no such mark), or already says
-     * what [target] says. Keeps a failure time advanced by one millisecond to break a tie with a replaced parking
-     * (#8988), so fences naming the replaced parking still reject (#9422). Applied at the revision read, so it covers
-     * no write made since.
+     * what [target] says. Applied at the parking token and revision read, so it covers no write made since.
      */
     fun restateOf(
         parked: ParkedAggregate,
@@ -143,16 +142,14 @@ internal class CompensationPlan(
         if (originOf(parked.reason) != execution.id) {
             return null
         }
-        val failedAt = if (parked.failedAt == target.failedAt + 1) parked.failedAt else target.failedAt
         val restate = Restate(
-            revision = parked.revision,
+            token = parked.tokenAsRead,
             reason = target.reason,
-            failedAt = failedAt,
+            failedAt = target.failedAt,
             retries = target.retries,
             lastRetryAt = target.lastRetryAt,
             retrySpec = target.retrySpec,
             recoverable = target.recoverable,
-            parking = parked.failedAt,
         )
         val restated = parked.restated(
             restate.reason,

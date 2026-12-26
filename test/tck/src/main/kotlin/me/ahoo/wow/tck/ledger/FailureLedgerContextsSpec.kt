@@ -24,6 +24,9 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.ParkingToken
+import me.ahoo.wow.spi.ledger.token
+import me.ahoo.wow.spi.ledger.tokenInPartition
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.util.UUID
@@ -53,8 +56,20 @@ abstract class FailureLedgerContextsSpec {
     private val ledger: FailureLedger by lazy { createLedger() }
     private val entries: ParkedAggregates by lazy { ParkedAggregates(ledger) }
 
-    private fun entry(subscription: SubscriptionId, fromVersion: Int, reason: String = "$subscription failed") =
-        ParkedAggregate(subscription, ref, PARTITION, fromVersion, reason, FAILED_AT + fromVersion)
+    private fun entry(
+        subscription: SubscriptionId,
+        fromVersion: Int,
+        reason: String = "$subscription failed",
+        parkingId: String = "park-${subscription.context}-$fromVersion",
+    ) = ParkedAggregate.of(
+        subscription,
+        ref,
+        PARTITION,
+        fromVersion,
+        reason,
+        FAILED_AT + fromVersion,
+        parkingId = parkingId
+    )
 
     /** Both subscriptions park [ref], from different versions; returns the other's entry as stored. */
     private suspend fun bothParked(): ParkedAggregate {
@@ -99,11 +114,11 @@ abstract class FailureLedgerContextsSpec {
 
     @Test
     fun `a count and parkedSubscriptions count their own subscription's entries only`(): Unit = runBlocking {
-        bothParked()
+        val others = bothParked()
         ledger.count(board, 10).assert().isEqualTo(1)
         ledger.count(other, 10).assert().isEqualTo(1)
         ledger.parkedSubscriptions(listOf(board, other)).assert().containsExactlyInAnyOrder(board, other)
-        entries.resolveAnywhere(other, ref)
+        entries.resolve(others.token)
         ledger.count(board, 10).assert().isEqualTo(1)
         ledger.count(other, 10).assert().isEqualTo(0)
         ledger.parkedSubscriptions(listOf(board, other)).assert().containsExactly(board)
@@ -112,15 +127,16 @@ abstract class FailureLedgerContextsSpec {
     @Test
     fun `a repark and hold replace their own subscription's entry only`(): Unit = runBlocking {
         val others = bothParked()
+        val boardEntry = entry(board, 3)
         val again = entry(board, 4, reason = "failed again")
-        entries.repark(again).changed.assert().isTrue()
+        entries.repark(boardEntry.token, again).changed.assert().isTrue()
         ledger.parked(board, ref).assert().isEqualTo(again.copyWith(revision = 1))
         ledger.parked(other, ref).assert().isEqualTo(others)
         ledger.hold(board, ref).assert().isTrue()
         ledger.parked(board, ref)!!.revision.assert().isEqualTo(2L)
         ledger.parked(other, ref).assert().isEqualTo(others)
-        entries.resolveAnywhere(other, ref)
-        entries.repark(entry(other, 2)).changed.assert().isFalse()
+        entries.resolve(others.token)
+        entries.repark(others.token, entry(other, 2)).changed.assert().isFalse()
         ledger.hold(other, ref).assert().isFalse()
         ledger.parked(other, ref).assert().isNull()
     }
@@ -128,39 +144,48 @@ abstract class FailureLedgerContextsSpec {
     @Test
     fun `every amendment changes its own subscription's entry only`(): Unit = runBlocking {
         val others = bothParked()
-        val ops = listOf<suspend (SubscriptionId) -> Boolean>(
-            { entries.markRecoverable(it, ref, Recoverable.RECOVERABLE).changed },
-            { entries.applyRetrySpec(it, ref, SPEC).changed },
-            { entries.request(it, ref, LedgerRequest.SKIP).changed },
-            { entries.takeRequest(it, ref, 3).changed },
-            { entries.claimRetry(it, ref, 4, FAILED_AT + 10).changed },
-            { entries.schedule(it, ref, 5, FAILED_AT + 20).changed },
+        val boardToken = entry(board, 3).token
+        val ops = listOf<suspend (ParkingToken) -> Boolean>(
+            { entries.markRecoverable(it, Recoverable.RECOVERABLE).changed },
+            { entries.applyRetrySpec(it, SPEC).changed },
+            { entries.request(it, LedgerRequest.SKIP).changed },
+            { entries.takeRequest(it.atRevision(3)).changed },
+            { entries.claimRetry(it.atRevision(4), FAILED_AT + 10).changed },
+            { entries.schedule(it.atRevision(5), FAILED_AT + 20).changed },
             {
-                entries.restate(it, ref, 6, "restated", FAILED_AT + 30, 3, FAILED_AT + 25, SPEC, Recoverable.UNRECOVERABLE)
-                    .changed
+                entries.restate(
+                    it.atRevision(6),
+                    "restated",
+                    FAILED_AT + 30,
+                    3,
+                    FAILED_AT + 25,
+                    SPEC,
+                    Recoverable.UNRECOVERABLE,
+                ).changed
             },
         )
         ops.forEach { op ->
-            op(board).assert().isTrue()
+            op(boardToken).assert().isTrue()
             ledger.parked(other, ref).assert().isEqualTo(others)
         }
         ledger.parked(board, ref)!!.revision.assert().isEqualTo(ops.size.toLong())
-        entries.resolveAnywhere(other, ref)
-        ops.forEach { op -> op(other).assert().isFalse() }
+        entries.resolve(others.token)
+        ops.forEach { op -> op(others.token).assert().isFalse() }
         ledger.parked(board, ref)!!.revision.assert().isEqualTo(ops.size.toLong())
     }
 
     @Test
     fun `a resolve, fenced or not, removes its own subscription's entry only`(): Unit = runBlocking {
         val others = bothParked()
-        entries.resolve(board, ref, PARTITION).removedOrNull.assert().isEqualTo(entry(board, 3))
+        val boardEntry = entry(board, 3)
+        entries.resolve(boardEntry.tokenInPartition).removedOrNull.assert().isEqualTo(boardEntry)
         ledger.parked(other, ref).assert().isEqualTo(others)
-        entries.resolve(board, ref, PARTITION).removedOrNull.assert().isNull()
-        entries.resolveAnywhere(board, ref).removedOrNull.assert().isNull()
+        entries.resolve(boardEntry.tokenInPartition).removedOrNull.assert().isNull()
+        entries.resolve(boardEntry.token).removedOrNull.assert().isNull()
         ledger.parked(other, ref).assert().isEqualTo(others)
-        entries.park(entry(board, 3)).changed.assert().isTrue()
-        entries.resolveAnywhere(other, ref).removedOrNull.assert().isEqualTo(others)
-        ledger.parked(board, ref).assert().isEqualTo(entry(board, 3))
+        entries.park(boardEntry).changed.assert().isTrue()
+        entries.resolve(others.token).removedOrNull.assert().isEqualTo(others)
+        ledger.parked(board, ref).assert().isEqualTo(boardEntry)
     }
 
     protected companion object {

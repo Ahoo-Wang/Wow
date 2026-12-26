@@ -26,7 +26,6 @@ import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
-import me.ahoo.wow.kernel.lacksLessThan
 import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.runtime.access.ClaimEpochs
 import me.ahoo.wow.runtime.access.ModelMembership
@@ -37,14 +36,11 @@ import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
-import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildRequested
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
-import me.ahoo.wow.spi.snapshot.SnapshotRecord
-import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -78,7 +74,8 @@ class SnapshotMaintenance(
     private val options: SnapshotOptions = SnapshotOptions(),
     private val address: () -> String = { node },
     private val gate: ReplayGate = ReplayGate.OPEN,
-    val skips: MaintenanceSkips? = null,
+    /** Per-store skip ledgers keyed by store name (`wow.snapshot.rewrite` / `wow.snapshot.rewrite:<store>`). */
+    val skips: Map<String, MaintenanceSkips> = emptyMap(),
     private val time: TimeSource = TimeSource.Monotonic,
     private val refreshes: SnapshotRefreshes = SnapshotRefreshes(context),
     /** Shared per-context model membership; defaults to one owned by this maintenance for standalone tests. */
@@ -128,6 +125,8 @@ class SnapshotMaintenance(
     private val rebuilds = SnapshotRebuildLoop(node, leases, options, skips, kernel, membership, time) { model, ref ->
         records.recordOf(model, ref)
     }
+
+    private val targetRebuilder = SnapshotTargetRebuild(targets, records, membership, epochs, tables, ::matchesModel)
 
     init {
         if (ownsMembership) {
@@ -284,7 +283,7 @@ class SnapshotMaintenance(
     /** One run: claims, rebuilds, backfill checks. */
     suspend fun maintain() {
         round++
-        skips?.refresh()
+        skips.values.forEach { it.refresh() }
         val catchingUp = stored.any { (store, types) ->
             types.any { type -> tables[store to type]?.let { it.backfilled || it.removed } != true }
         }
@@ -322,119 +321,17 @@ class SnapshotMaintenance(
      */
     suspend fun rebuild(ref: AggregateRef) {
         val model = models[ref.type] ?: return
-        rebuildInTargets(model, ref)
+        targetRebuilder.rebuildInTargets(model, ref)
     }
 
-    /** An operator's retry of [ref], whose rewrite a rebuild skipped; true when every target was rewritten here. */
-    suspend fun retry(ref: AggregateRef): Boolean = retry(ref, failedAt = null) == RetryOutcome.RESOLVED
+    /** An operator's retry of [ref] in [store] (defaulting to [SnapshotTargets.default]); true when rewritten here. */
+    suspend fun retry(ref: AggregateRef, store: String = targets.default): Boolean =
+        retry(store, ref, parkingId = null) == RetryOutcome.RESOLVED
 
-    internal suspend fun retry(ref: AggregateRef, failedAt: Long?): RetryOutcome {
+    internal suspend fun retry(store: String, ref: AggregateRef, parkingId: String?): RetryOutcome {
         val model = models[ref.type] ?: return RetryOutcome.PARKED
-        val skips = skips ?: return RetryOutcome.PARKED
-        return skips.retry(ref, failedAt) { rebuildInTargets(model, ref) }
-    }
-
-    private suspend fun rebuildInTargets(model: AggregateModel<*>, ref: AggregateRef): Boolean {
-        if (!membership.held) {
-            throw StorageUnavailableException("Model membership is not held; cannot rebuild $ref.")
-        }
-        var read = false
-        var replayed: SnapshotRecord? = null
-        val once: suspend () -> SnapshotRecord? = {
-            if (!read) {
-                replayed = records.recordOf(model, ref)
-                read = true
-            }
-            replayed
-        }
-        var here = true
-        targets.placementOf(model.type).targets.forEach { name ->
-            here = rebuildOneTarget(name, ref, once) && here
-        }
-        return here
-    }
-
-    private suspend fun rebuildOneTarget(
-        name: String,
-        ref: AggregateRef,
-        once: suspend () -> SnapshotRecord?,
-    ): Boolean {
-        val store = storeOf(name)
-        val storeRebuilds = store.rebuilds
-        val table = storeRebuilds.table(ref.type) ?: return rewriteBeforeClaim(store, storeRebuilds, ref, once)
-        if (table.removed) return true
-        val ownClaim = matchesModel(ref.type, table)
-        epochs.learn(name to ref.type, table.epoch, ownClaim)
-        if (!ownClaim) {
-            markForeignTarget(name, store, storeRebuilds, table, ref, once)
-            return false
-        }
-        return rewriteOwnTarget(name, store, storeRebuilds, table, ref, once)
-    }
-
-    private suspend fun markForeignTarget(
-        name: String,
-        store: SnapshotStore,
-        storeRebuilds: SnapshotRebuildStore,
-        table: SnapshotTable,
-        ref: AggregateRef,
-        once: suspend () -> SnapshotRecord?,
-    ) {
-        if (!storeRebuilds.markStale(ref)) {
-            once()?.copyWith(epoch = 0)?.let { store.save(it) }
-        }
-        SnapshotTableMarks.markTable(storeRebuilds, ref.type, table)?.let { tables[name to ref.type] = it }
-    }
-
-    private suspend fun rewriteOwnTarget(
-        name: String,
-        store: SnapshotStore,
-        storeRebuilds: SnapshotRebuildStore,
-        table: SnapshotTable,
-        ref: AggregateRef,
-        once: suspend () -> SnapshotRecord?,
-    ): Boolean {
-        val stored = store.load(ref)
-        val record = once()?.copyWith(epoch = table.epoch) ?: return true
-        if (stored == null) {
-            val outcome = store.save(record)
-            if (outcome === SnapshotSaveOutcome.WrittenPending || outcome === SnapshotSaveOutcome.RefusedPending) {
-                SnapshotTableMarks.markTable(storeRebuilds, ref.type, table)?.let { tables[name to ref.type] = it }
-            }
-            return !record.incomplete
-        }
-        if (record.incomplete && keepsFrom(stored, record) && stored.access == record.access) return false
-        if (stored.tag.epoch > table.epoch) return false
-        val rewritten = storeRebuilds.rewrite(record, stored.tag)
-        if (record.incomplete) {
-            SnapshotTableMarks.markTable(storeRebuilds, ref.type, table)?.let { tables[name to ref.type] = it }
-        }
-        return rewritten && !record.incomplete
-    }
-
-    private fun keepsFrom(stored: SnapshotRecord, candidate: SnapshotRecord): Boolean =
-        stored.lacksLessThan(candidate) && stored.version >= candidate.version &&
-            stored.stateRevision >= candidate.stateRevision
-
-    private suspend fun rewriteBeforeClaim(
-        store: SnapshotStore,
-        storeRebuilds: SnapshotRebuildStore,
-        ref: AggregateRef,
-        once: suspend () -> SnapshotRecord?,
-    ): Boolean {
-        val stored = store.load(ref)
-        val record = once()?.copyWith(epoch = 0) ?: return true
-        if (stored == null) {
-            store.save(record)
-            return !record.incomplete
-        }
-        if (record.incomplete && keepsFrom(stored, record) && stored.access == record.access) return false
-        if (stored.tag.epoch > 0) {
-            storeRebuilds.markStale(ref)
-            return false
-        }
-        val rewritten = storeRebuilds.rewrite(record, stored.tag)
-        return rewritten && !record.incomplete
+        val storeSkips = skips[store] ?: return RetryOutcome.PARKED
+        return storeSkips.retry(ref, parkingId) { targetRebuilder.rebuildSingle(store, model, ref) }
     }
 
     private suspend fun rebuildRequested(entry: SubscribedEntry) {
@@ -446,9 +343,12 @@ class SnapshotMaintenance(
             .distinct()
         ids.forEach { id ->
             val ref = type.ref(stream.ref.tenantId, id)
-            var here = true
-            val rebuild: suspend () -> Unit = { here = rebuildInTargets(model, ref) }
-            skips?.attempt(ref, { here }, rebuild) ?: rebuild()
+            val once = targetRebuilder.replayOnce(model, ref)
+            targets.placementOf(model.type).targets.forEach { store ->
+                var here = true
+                val work: suspend () -> Unit = { here = targetRebuilder.rebuildTarget(store, ref, once) }
+                skips[store]?.attempt(ref, { here }, work) ?: work()
+            }
         }
     }
 

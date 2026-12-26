@@ -24,12 +24,14 @@ import me.ahoo.wow.runtime.node.CommandOutcomeStatus
 import me.ahoo.wow.runtime.node.TimerTriggerResult
 import me.ahoo.wow.runtime.node.TriggerStatus
 import me.ahoo.wow.runtime.node.TriggeredCommand
-import me.ahoo.wow.runtime.subscription.ParkTries
 import me.ahoo.wow.runtime.subscription.retryForever
 import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.ledger.ParkAttempt
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.Parking
+import me.ahoo.wow.spi.ledger.tokenInPartition
+import me.ahoo.wow.spi.ledger.tokenInPartitionAsRead
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
@@ -303,38 +305,38 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         )
     }
 
-    suspend fun retryFor(target: AggregateRef, failedAt: Long?): Int? {
+    suspend fun retryFor(target: AggregateRef, parkingId: String?): Int? {
         val now = runner.clock.millis()
-        return actOnParked(target, failedAt, now) {
+        return actOnParked(target, parkingId, now) {
             it.copyWith(status = TimerStatus.PENDING, attempts = 0, outcome = null, dueAt = now)
         }
     }
 
-    suspend fun skip(target: AggregateRef, failedAt: Long? = null): Int? =
-        actOnParked(target, failedAt, runner.clock.millis()) {
+    suspend fun skip(target: AggregateRef, parkingId: String? = null): Int? =
+        actOnParked(target, parkingId, runner.clock.millis()) {
             it.copyWith(status = TimerStatus.CANCELLED, outcome = TimerOutcomes.SKIPPED, expireFrom = null)
         }
 
     /**
      * Settles the PARKED timers of [target] with [transition] and [release]s its ledger entry. Reads the PARKED timers
-     * before the ledger entry so a timer parked anew after a named [failedAt] is checked is never loaded into the
+     * before the ledger entry so a timer parked anew after a named [parkingId] is checked is never loaded into the
      * cancel/retry batch, and relies on [me.ahoo.wow.spi.timer.TimerStore.settle]'s conditional match (with parking
      * setting `dueAt = now` on PARKED rows) to reject rows replaced after the read (#8949, #8996).
      */
     private suspend fun actOnParked(
         target: AggregateRef,
-        failedAt: Long?,
+        parkingId: String?,
         now: Long,
         transition: (Timer) -> Timer,
     ): Int? {
         val parked = runner.store.parked(target)
         val entry = runner.ledger.parked(runner.parkedSubscription, target)
-        if (failedAt != null && entry?.failedAt != failedAt) {
+        if (parkingId != null && entry?.parkingId != parkingId) {
             return null
         }
         val settled = runner.store.settle(parked.map { TimerChange(it, transition(it)) }).count { it }
         val released = entry != null && release(entry, now)
-        return if (released || settled > 0 || failedAt == null) settled else null
+        return if (released || settled > 0 || parkingId == null) settled else null
     }
 
     /**
@@ -349,15 +351,15 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
      */
     private suspend fun release(entry: ParkedAggregate, now: Long): Boolean {
         val entries = ParkedAggregates(runner.ledger)
-        val (id, target) = entry.subscription to entry.ref
+        val target = entry.ref
         var standing = entry
-        while (standing.failedAt == entry.failedAt) {
+        while (standing.parkingId == entry.parkingId) {
             val left = runner.store.parked(target).firstOrNull()
             val outcome = if (left == null) {
-                entries.resolve(id, target, standing.partition, standing.failedAt, standing.revision)
+                entries.resolve(standing.tokenInPartitionAsRead)
             } else {
-                val anew = entryOf(left, left.outcome.orEmpty(), maxOf(now, standing.failedAt + 1))
-                entries.repark(anew, standing.partition, standing.failedAt)
+                val anew = entryOf(left, left.outcome.orEmpty(), now)
+                entries.repark(standing.tokenInPartition, anew)
             }
             when (outcome) {
                 is Parking.Changed -> return true
@@ -378,8 +380,10 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
      */
     suspend fun park(part: TimerRunner.Part, timer: Timer, attempts: Int, reason: String, now: Long) {
         val entries = ParkedAggregates(runner.ledger)
-        val tries = ParkTries(runner.clock, first = now)
-        val record: suspend () -> Parking = { tries.park(entries) { entryOf(timer, reason, it) } }
+        val attempt = ParkAttempt()
+        val record: suspend () -> Parking = {
+            attempt.run { id -> entries.park(entryOf(timer, reason, runner.clock.millis(), id)) }
+        }
         if (runner.quietly("record the parked target of the timer ${timer.id}") { record() } == null) {
             // Never parked without its entry: its last attempt is made again after the backoff, and parks then.
             val backoff = runner.options.retry.backoff(attempts)
@@ -439,8 +443,19 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
     }
 
     /** The ledger entry of [timer]'s target, parked with [reason] at [now]. */
-    private fun entryOf(timer: Timer, reason: String, now: Long) =
-        ParkedAggregate(runner.parkedSubscription, timer.target, timer.partition, 1, "${timer.id}: $reason", now)
+    private fun entryOf(timer: Timer, reason: String, now: Long, parkingId: String? = null) = if (parkingId == null) {
+        ParkedAggregate.of(runner.parkedSubscription, timer.target, timer.partition, 1, "${timer.id}: $reason", now)
+    } else {
+        ParkedAggregate.of(
+            runner.parkedSubscription,
+            timer.target,
+            timer.partition,
+            1,
+            "${timer.id}: $reason",
+            now,
+            parkingId = parkingId,
+        )
+    }
 
     private companion object {
         val logger = KotlinLogging.logger(TimerRunner::class.java.name)

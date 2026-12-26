@@ -13,14 +13,13 @@
 
 package me.ahoo.wow.tck.ledger
 
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.Parking
-import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.ledger.ParkingToken
 
 /** [this] entry as stored at [revision]. */
 internal fun ParkedAggregate.at(revision: Long) = copyWith(revision = revision)
@@ -28,16 +27,16 @@ internal fun ParkedAggregate.at(revision: Long) = copyWith(revision = revision)
 /** A named change operation applied to a parked entry via [ParkedAggregates]. */
 internal class LedgerOp(
     val name: String,
-    val run: suspend (ParkedAggregates, SubscriptionId, AggregateRef) -> Parking,
+    val run: suspend (ParkedAggregates, ParkingToken) -> Parking,
 ) {
     override fun toString(): String = name
 }
 
 /** One of each operator change that applies whatever the entry's revision. */
 internal fun operatorChanges(spec: ParkedRetrySpec): List<LedgerOp> = listOf(
-    LedgerOp("MarkRecoverable") { e, sub, ref -> e.markRecoverable(sub, ref, Recoverable.RECOVERABLE) },
-    LedgerOp("ApplyRetrySpec") { e, sub, ref -> e.applyRetrySpec(sub, ref, spec) },
-    LedgerOp("Request") { e, sub, ref -> e.request(sub, ref, LedgerRequest.RETRY) },
+    LedgerOp("MarkRecoverable") { e, token -> e.markRecoverable(token, Recoverable.RECOVERABLE) },
+    LedgerOp("ApplyRetrySpec") { e, token -> e.applyRetrySpec(token, spec) },
+    LedgerOp("Request") { e, token -> e.request(token, LedgerRequest.RETRY) },
 )
 
 /** One of each revision-conditional change decided at [revision]. */
@@ -46,11 +45,19 @@ internal fun conditionalChanges(
     failedAt: Long,
     spec: ParkedRetrySpec,
 ): List<LedgerOp> = listOf(
-    LedgerOp("ClaimRetry($revision)") { e, sub, ref -> e.claimRetry(sub, ref, revision, failedAt + 1) },
-    LedgerOp("Schedule($revision)") { e, sub, ref -> e.schedule(sub, ref, revision, failedAt + 2) },
-    LedgerOp("TakeRequest($revision)") { e, sub, ref -> e.takeRequest(sub, ref, revision) },
-    LedgerOp("ClaimRequest($revision)") { e, sub, ref -> e.claimRequest(sub, ref, revision, failedAt + 3) },
-    LedgerOp("Restate($revision)") { e, sub, ref ->
-        e.restate(sub, ref, revision, "restated", failedAt + 30, 3, failedAt + 20, spec, Recoverable.UNRECOVERABLE)
+    LedgerOp("ClaimRetry($revision)") { e, token -> e.claimRetry(token.atRevision(revision), failedAt + 1) },
+    LedgerOp("Schedule($revision)") { e, token -> e.schedule(token.atRevision(revision), failedAt + 2) },
+    LedgerOp("TakeRequest($revision)") { e, token -> e.takeRequest(token.atRevision(revision)) },
+    LedgerOp("ClaimRequest($revision)") { e, token -> e.claimRequest(token.atRevision(revision), failedAt + 3) },
+    LedgerOp("Restate($revision)") { e, token ->
+        e.restate(
+            token.atRevision(revision),
+            "restated",
+            failedAt + 30,
+            3,
+            failedAt + 20,
+            spec,
+            Recoverable.UNRECOVERABLE,
+        )
     },
 )

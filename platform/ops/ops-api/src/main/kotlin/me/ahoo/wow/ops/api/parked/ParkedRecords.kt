@@ -41,13 +41,13 @@ data class EntryRetrySpec(
 )
 
 /**
- * [subscription] of [service] parks [aggregate], as its ledger holds it now: where ([fromVersion], [fromPosition]),
- * whether it can only be skipped, because its source no longer holds what it is parked from or because it records a
- * detached `accepted` command without a stored body (`wow.commands.accepted`) ([skipOnly]), why and when it
- * last failed ([reason], [failedAt]), its [retries] and the last one's start ([lastRetryAt]), the
- * [retrySpec] it is retried by and its [nextRetryAt], what an operator marked it ([recoverable]) or asked of it
- * ([request]), its [status] (`scheduled`, `exhausted` or `unrecoverable`) and when the service published it
- * ([recordedAt]); the entry's command topic is [context]'s.
+ * [subscription] of [service] parks [aggregate], as its ledger holds it now: its [parkingId] identifying this parking
+ * instance, where ([fromVersion], [fromPosition]), whether it can only be skipped, because its source no longer holds
+ * what it is parked from or because it records a detached `accepted` command without a stored body
+ * (`wow.commands.accepted`) ([skipOnly]), why and when it last failed ([reason], [failedAt]), its [retries] and the
+ * last one's start ([lastRetryAt]), the [retrySpec] it is retried by and its [nextRetryAt], what an operator marked it
+ * ([recoverable]) or asked of it ([request]), its [status] (`scheduled`, `exhausted` or `unrecoverable`) and when the
+ * service published it ([recordedAt]); the entry's command topic is [context]'s.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -69,6 +69,7 @@ class ParkedEntry @InternalWowApi constructor(
     val status: String,
     val nextRetryAt: Long? = null,
     val recordedAt: Long,
+    val parkingId: String = "",
 ) {
     override fun equals(other: Any?): Boolean =
         this === other || other is ParkedEntry && valueFields() == other.valueFields()
@@ -80,7 +81,7 @@ class ParkedEntry @InternalWowApi constructor(
             "fromVersion=$fromVersion, fromPosition=$fromPosition, skipOnly=$skipOnly, reason=$reason, " +
             "failedAt=$failedAt, retries=$retries, lastRetryAt=$lastRetryAt, retrySpec=$retrySpec, " +
             "recoverable=$recoverable, request=$request, status=$status, nextRetryAt=$nextRetryAt, " +
-            "recordedAt=$recordedAt)"
+            "recordedAt=$recordedAt, parkingId=$parkingId)"
 
     private fun valueFields(): List<Any?> = listOf(
         service,
@@ -100,6 +101,7 @@ class ParkedEntry @InternalWowApi constructor(
         status,
         nextRetryAt,
         recordedAt,
+        parkingId,
     )
 
     companion object {
@@ -127,6 +129,7 @@ class ParkedEntry @InternalWowApi constructor(
             status: String,
             nextRetryAt: Long? = null,
             recordedAt: Long,
+            parkingId: String = "",
         ): ParkedEntry = ParkedEntry(
             service = service,
             context = context,
@@ -145,13 +148,14 @@ class ParkedEntry @InternalWowApi constructor(
             status = status,
             nextRetryAt = nextRetryAt,
             recordedAt = recordedAt,
+            parkingId = parkingId,
         )
     }
 }
 
 /**
- * [subscription] of [service] no longer parks [aggregate], as of [resolvedAt]: the parking that failed at [failedAt]
- * came to [outcome] ([RETRIED], [SKIPPED], [RESOLVED] or [NOT_PARKED]).
+ * [subscription] of [service] no longer parks [aggregate], as of [resolvedAt]: the parking ([parkingId], which failed
+ * at [failedAt]) came to [outcome] ([RETRIED], [SKIPPED], [RESOLVED] or [NOT_PARKED]).
  */
 data class ParkedResolution(
     val service: String,
@@ -161,6 +165,7 @@ data class ParkedResolution(
     val failedAt: Long? = null,
     val outcome: String,
     val resolvedAt: Long,
+    val parkingId: String? = null,
 ) {
     companion object {
         const val RETRIED: String = "retried"

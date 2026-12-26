@@ -95,7 +95,7 @@ class ParkedScanBatchTest {
 
                 // 1 of 20 subscriptions has a parked entry: 1 batch probe + 1 due query, and it gets scheduled.
                 val target = subscriptions[7]
-                ParkedAggregates(backing).park(ParkedAggregate(target, cart("x"), 5, 1, "boom", clock.millis()))
+                ParkedAggregates(backing).park(ParkedAggregate.of(target, cart("x"), 5, 1, "boom", clock.millis()))
                 retries.scan(scope, subscriptions, partitions) { entries -> entries.map { null } }
                 ledger.probeCalls.get().assert().isEqualTo(2)
                 ledger.dueCalls.get().assert().isEqualTo(1)
@@ -222,7 +222,7 @@ class ParkedScanBatchTest {
 
             // 1 of 3 former members has a parked entry: 1 batch probe + 1 due call, adopts cleanly.
             val old2 = SubscriptionId("shop", "old-2")
-            ParkedAggregates(backing).park(ParkedAggregate(old2, cart("m-1"), 2, 3, "boom", 42))
+            ParkedAggregates(backing).park(ParkedAggregate.of(old2, cart("m-1"), 2, 3, "boom", 42))
             formerMembers.adopt(shared, setOf(0, 1, 2, 3)).assert().isEqualTo(mapOf("old-2" to 1))
             ledger.probeCalls.get().assert().isEqualTo(2)
             ledger.dueCalls.get().assert().isEqualTo(1)

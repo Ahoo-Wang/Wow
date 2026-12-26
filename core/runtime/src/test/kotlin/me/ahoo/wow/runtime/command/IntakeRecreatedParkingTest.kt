@@ -42,6 +42,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -149,7 +150,7 @@ class IntakeRecreatedParkingTest {
 
     /** Another writer's parking of item `i-1` in incarnation B, from version 1 and the topic's first offset. */
     private fun elsewhere() =
-        ParkedAggregate(ID, ref, partition, 1, "elsewhere", System.currentTimeMillis(), 0, fromIncarnation = B)
+        ParkedAggregate.of(ID, ref, partition, 1, "elsewhere", System.currentTimeMillis(), 0, fromIncarnation = B)
 
     private suspend fun parked(): ParkedAggregate? = inner.parked(ID, ref)
 
@@ -279,7 +280,7 @@ class IntakeRecreatedParkingTest {
         val inB = intake(b, B)
         // Another node of this incarnation replaced A's entry with its own parking first.
         onFailure = {
-            ParkedAggregates(inner).resolveAnywhere(ID, ref)
+            inner.parked(ID, ref)?.let { ParkedAggregates(inner).resolve(it.token) }
             ParkedAggregates(inner).park(elsewhere())
         }
         failing = setOf("c-2")

@@ -30,6 +30,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -294,7 +295,7 @@ class LostLedgerAnswerTest {
 
             // Another parking lands before the second skip runs; the second skip's reads still see the first parking,
             // so it reaches ParkedSkipRun, whose resolve meets the new parking and must leave it standing.
-            val newer = parking.copyWith(failedAt = parking.failedAt + 1)
+            val newer = parking.copyWith(parkingId = "newer-parking-id", failedAt = parking.failedAt + 1)
             ParkedAggregates(inner).park(newer).changed.assert().isTrue()
             removed = parking
             unseen.set(Int.MAX_VALUE)
@@ -333,6 +334,10 @@ class LostLedgerAnswerTest {
             handlesOnly(runtime, version = 3)
         }
 
+    private suspend fun resolveStanding() {
+        inner.parked(ID, X)?.let { ParkedAggregates(inner).resolve(it.token) }
+    }
+
     @Test
     fun `a skip of a parking put back is remembered though its replay cannot read the ledger`(): Unit = runBlocking {
         val runtime = runtime(scan = SCAN)
@@ -342,7 +347,7 @@ class LostLedgerAnswerTest {
         val seen = scans.get()
         eventually { scans.get() > seen }
         // Gone behind the worker, which puts it back as the next event comes, to be replayed by the next scan.
-        ParkedAggregates(inner).resolveAnywhere(ID, X)
+        resolveStanding()
         appender.append("x")
         passed(runtime)
         runtime.skipLosesItsAnswer(checkNotNull(inner.parked(ID, X)))
@@ -365,7 +370,7 @@ class LostLedgerAnswerTest {
         appender.append("x")
         passed(runtime)
 
-        ParkedAggregates(inner).resolveAnywhere(ID, X)
+        resolveStanding()
         appender.append("x")
         passed(runtime)
 
@@ -401,13 +406,13 @@ class LostLedgerAnswerTest {
             }
             val retry = async { runCatching { runtime.retry(NAME, X) } }
             reading.await()
-            if (told == Told.BY_PARKING_ANEW) ParkedAggregates(inner).resolveAnywhere(ID, X)
+            if (told == Told.BY_PARKING_ANEW) resolveStanding()
             if (told == Told.ASKED_BEFORE) ask.complete(Unit) else appender.append("x")
             passed(runtime)
             read.complete(Unit)
             retry.await().isFailure.assert().isTrue()
 
-            ParkedAggregates(inner).resolveAnywhere(ID, X)
+            resolveStanding()
             appender.append("x")
             passed(runtime)
 
@@ -437,7 +442,7 @@ class LostLedgerAnswerTest {
             beforeRead.set {
                 ask.complete(Unit)
                 passed(runtime)
-                ParkedAggregates(inner).resolveAnywhere(ID, X)
+                resolveStanding()
             }
             runtime.retry(NAME, X).assert().isEqualTo(RetryOutcome.RESOLVED)
 
@@ -451,7 +456,7 @@ class LostLedgerAnswerTest {
         val parking = parked(runtime)
         resolveMeets.set(fate)
 
-        runtime.retry(NAME, X, parking.failedAt).assert().isEqualTo(RetryOutcome.RESOLVED)
+        runtime.retry(NAME, X, parking.parkingId).assert().isEqualTo(RetryOutcome.RESOLVED)
         afterScans()
 
         handled.versionsOf("x").assert().containsExactly(1, 2)
@@ -464,7 +469,7 @@ class LostLedgerAnswerTest {
         val runtime = runtime(scan = SCAN)
         parked(runtime)
         parkMeets.set(fate)
-        ParkedAggregates(inner).resolveAnywhere(ID, X)
+        resolveStanding()
 
         eventually { handled.versionsOf("x") == listOf(1, 2) }
     }
@@ -476,7 +481,7 @@ class LostLedgerAnswerTest {
             val runtime = runtime(scan = SCAN)
             parked(runtime, held = 0)
             parkMeets.set(fate)
-            ParkedAggregates(inner).resolveAnywhere(ID, X)
+            resolveStanding()
             appender.append("x")
 
             eventually { handled.versionsOf("x") == listOf(1, 2) }

@@ -61,7 +61,7 @@ class SubscriptionOrphansTest {
             )
             ParkedAggregates(
                 ledger
-            ).park(ParkedAggregate(SubscriptionId("shop", "Old.onAdded"), cart("x1"), 0, 1, "failed", 0))
+            ).park(ParkedAggregate.of(SubscriptionId("shop", "Old.onAdded"), cart("x1"), 0, 1, "failed", 0))
             val runtime = SubscriptionRuntime(
                 CheckpointGroup.of(GROUP),
                 log,
@@ -104,7 +104,7 @@ class SubscriptionOrphansTest {
                 ),
             )
             ParkedAggregates(ledger).park(
-                ParkedAggregate(
+                ParkedAggregate.of(
                     SubscriptionId("shop", "wow.elasticsearch-sink.account"),
                     cart("x1"),
                     0,
@@ -207,7 +207,7 @@ class SubscriptionOrphansTest {
             ) {
                 ParkedAggregates(
                     ledger
-                ).park(ParkedAggregate(SubscriptionId("shop", "Old.onAdded"), cart("x$it"), 0, 1, "failed", 0))
+                ).park(ParkedAggregate.of(SubscriptionId("shop", "Old.onAdded"), cart("x$it"), 0, 1, "failed", 0))
             }
             val runtime = SubscriptionRuntime(
                 CheckpointGroup.of(GROUP),

@@ -13,7 +13,7 @@
       "description" : "One service's parked entry, as its failure ledger publishes it, and an operator's actions on it",
       "state" : {
         "schema" : "#/$defs/ops.parked",
-        "fingerprint" : "f0569e9401ed3a9e"
+        "fingerprint" : "be48aa9fec27a5e1"
       },
       "snapshot" : {
         "enabled" : true
@@ -642,6 +642,9 @@
           "type" : [ "integer", "null" ],
           "format" : "int64"
         },
+        "parkingId" : {
+          "type" : "string"
+        },
         "reason" : {
           "type" : "string"
         },
@@ -980,6 +983,9 @@
         "outcome" : {
           "type" : [ "string", "null" ]
         },
+        "parkingId" : {
+          "type" : [ "string", "null" ]
+        },
         "reason" : {
           "type" : "string"
         },
@@ -1154,6 +1160,9 @@
         "outcome" : {
           "type" : "string"
         },
+        "parkingId" : {
+          "type" : [ "string", "null" ]
+        },
         "resolvedAt" : {
           "type" : "integer",
           "format" : "int64"
@@ -1209,6 +1218,9 @@
             },
             "outcome" : {
               "type" : "string"
+            },
+            "parkingId" : {
+              "type" : [ "string", "null" ]
             },
             "resolvedAt" : {
               "type" : "integer",

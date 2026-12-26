@@ -201,8 +201,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         val firing = LateFirer()
         val progress = progressOf(group, groups)
         val ledgers = parts.flatMap { p -> p.types.map { it to SkipLedger(p.ledger, p.log.partitions) } }.toMap()
-        val rewrite = skipsOf(context, REWRITE, ledgers)
-        val maintenance = maintenanceOf(snaps, group, backends, progress, rewrite, membership)
+        val maintenance = maintenanceOf(snaps, group, backends, progress, ledgers, membership)
         val walk = skipsOf(context, WALK, ledgers)
         val stamping = stampingOf(context, models, kernel, parts, progress, backends, walk, membership, accessEpochs)
         membership.onReenter {
@@ -226,8 +225,13 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         )
     }
 
-    private fun skipsOf(context: String, work: Work, ledgers: Map<AggregateType, SkipLedger>): MaintenanceSkips =
-        MaintenanceSkips(context, work, ledgers::get, classification, observer, clock)
+    private fun skipsOf(
+        context: String,
+        work: Work,
+        ledgers: Map<AggregateType, SkipLedger>,
+        subscriptionName: String = MaintenanceSkips.subscriptionOf(work),
+    ): MaintenanceSkips =
+        MaintenanceSkips(context, work, ledgers::get, classification, observer, clock, subscriptionName)
 
     /** The bringing-in-line of [context]'s [jobs] as the node acquires their partitions; none without such a job. */
     private fun jobsOf(context: String, models: List<AggregateModel<*>>, partitions: Int, jobs: List<ScheduleJob>?) =
@@ -248,16 +252,24 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         decideTimeout = options.executor::decideTimeoutOf,
     )
 
-    /** The context's snapshot maintenance in its lease [group], when it keeps snapshots, parking with [skips]. */
+    /** The context's snapshot maintenance in its lease [group], when it keeps snapshots, parking per store. */
     private fun maintenanceOf(
         snaps: SnapshotAssembly,
         group: LeaseGroup,
         backends: ContextBackends,
         progress: List<LogProgress>,
-        skips: MaintenanceSkips,
+        ledgers: Map<AggregateType, SkipLedger>,
         membership: ModelMembership,
-    ): SnapshotMaintenance? =
-        snaps.maintenance(group, node, backends.leases, progress, options.snapshots, { address }, skips, membership)
+    ): SnapshotMaintenance? = snaps.maintenance(
+        group,
+        node,
+        backends.leases,
+        progress,
+        options.snapshots,
+        { address },
+        { subscriptionName -> skipsOf(group.name, REWRITE, ledgers, subscriptionName) },
+        membership,
+    )
 
     /**
      * The built-in subscription `wow.access` of [context] and the context's access walks, in [progress]'s lease group:

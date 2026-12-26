@@ -172,17 +172,29 @@ class ExternalParkFenceTest {
 
     @Test
     fun `#9781 a parking written after a skip resolved the one before stays parked though the skip ends during its read`():
-        Unit = runBlocking { parkedAfterSkip { it.copyWith(failedAt = it.failedAt + 1) } }
+        Unit = runBlocking {
+        parkedAfterSkip { it.copyWith(parkingId = "park-later", failedAt = it.failedAt + 1) }
+    }
 
     @Test
     fun `#9781 a later parking by a node whose clock is behind stays parked though the skip ends during its read`():
         Unit = runBlocking {
-        parkedAfterSkip { it.copyWith(failedAt = it.failedAt - 1, fromVersion = it.fromVersion + 1) }
+        parkedAfterSkip {
+            it.copyWith(
+                parkingId = "park-clock-behind",
+                failedAt = it.failedAt - 1,
+                fromVersion = it.fromVersion + 1,
+            )
+        }
     }
 
     @Test
     fun `#9781 a later parking in the same millisecond stays parked though the skip ends during its read`(): Unit =
-        runBlocking { parkedAfterSkip { it.copyWith(fromVersion = it.fromVersion + 1) } }
+        runBlocking {
+            parkedAfterSkip {
+                it.copyWith(parkingId = "park-same-ms", fromVersion = it.fromVersion + 1)
+            }
+        }
 
     @Test
     fun `#9781 a skip between the deriving park's read and its park leaves the aggregate unparked`(): Unit = runBlocking {
@@ -201,7 +213,7 @@ class ExternalParkFenceTest {
     @Test
     fun `the deriving park's read answers the entry and that the owner is elsewhere when no worker runs here`():
         Unit = runBlocking {
-        ParkedAggregates(inner).park(ParkedAggregate(ID, cart("x"), 0, 1, "failed", 1)).changed.assert().isTrue()
+        ParkedAggregates(inner).park(ParkedAggregate.of(ID, cart("x"), 0, 1, "failed", 1)).changed.assert().isTrue()
         runtime.parkedStanding(ID, cart("x")).assert().isEqualTo(inner.parked(ID, cart("x")) to true)
         runtime.parkedStanding(ID, cart("y")).assert().isEqualTo(null to false)
     }

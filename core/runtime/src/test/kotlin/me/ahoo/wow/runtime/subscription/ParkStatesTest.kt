@@ -39,7 +39,7 @@ class ParkStatesTest {
 
     /** The ledger entry of [ref] parked from version [ordinal], a log's ordinal. */
     private fun entry(ref: AggregateRef, ordinal: Int) =
-        ParkedAggregate(SubscriptionId("shop", "parking"), ref, 0, ordinal, "failed", 0)
+        ParkedAggregate.of(SubscriptionId("shop", "parking"), ref, 0, ordinal, "failed", 0)
 
     private fun parking(vararg parked: Pair<AggregateRef, Long>) =
         ParkStates(
@@ -92,11 +92,19 @@ class ParkStatesTest {
             val parking = parking(x to 3L)
             parking.running(x).assert().isNull()
             val result = CompletableDeferred<RetryOutcome>()
-            parking.retrying(x, result, failedAt = 100L)
+            parking.retrying(x, result, parkingId = "p-1")
             parking.running(x).assert().isSameAs(result)
-            parking.running(x, failedAt = 100L).assert().isSameAs(result)
-            parking.running(x, hasLedgerEntry = false, failedAt = 200L)!!.await().assert().isEqualTo(RetryOutcome.STALE)
-            parking.running(x, hasLedgerEntry = true, failedAt = 200L)!!.await().assert().isEqualTo(RetryOutcome.PARKED)
+            parking.running(x, parkingId = "p-1").assert().isSameAs(result)
+            parking.running(
+                x,
+                hasLedgerEntry = false,
+                parkingId = "p-2"
+            )!!.await().assert().isEqualTo(RetryOutcome.STALE)
+            parking.running(
+                x,
+                hasLedgerEntry = true,
+                parkingId = "p-2"
+            )!!.await().assert().isEqualTo(RetryOutcome.PARKED)
             // New entries queue behind the retry instead of being skipped; a park meanwhile is the retry's to settle.
             parking.holds(x, 9).assert().isFalse()
             parking.park(x, 1, entry(x, 1))
@@ -340,9 +348,10 @@ class ParkStatesTest {
 
     @Test
     fun `a retry that changed nothing of its parking leaves it put back and skipped as it was queued (#10877)`() {
+        val parked = entry(x, 2)
         fun retried(entry: ParkedAggregate, unchanged: Boolean = true): ParkStates.Held {
             val parking = parking(x to 2L)
-            parking.putBack(parking.heldOf(x)!!, entry(x, 2))
+            parking.putBack(parking.heldOf(x)!!, parked)
             parking.skipping(x).assert().isTrue()
             parking.skipped(x, resolved = false, unanswered = 7L)
             val result = CompletableDeferred<RetryOutcome>()
@@ -351,11 +360,11 @@ class ParkStatesTest {
             return parking.heldOf(x)!!
         }
 
-        val asItWas = retried(entry(x, 2))
+        val asItWas = retried(parked)
         asItWas.putBack.assert().isTrue()
         asItWas.skippedThrough.assert().isEqualTo(7L)
         // Handled again from there, or another parking of the aggregate, which nobody skipped.
-        listOf(retried(entry(x, 2), unchanged = false), retried(entry(x, 2).copyWith(failedAt = 1))).forEach {
+        listOf(retried(parked, unchanged = false), retried(entry(x, 2))).forEach {
             it.putBack.assert().isFalse()
             it.skippedThrough.assert().isNull()
         }

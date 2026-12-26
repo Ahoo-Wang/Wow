@@ -21,6 +21,7 @@ import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.tokenInPartition
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 
@@ -123,7 +124,7 @@ internal class FormerMemberEntries(
         val adoptedEntry = (if (moved) rehomed(checkNotNull(source.topic), entry, targetPartition) else entry)
             .copyWith(subscription = subscription.id)
         entries.adopt(adoptedEntry)
-        entries.resolve(memberId, entry.ref, entry.partition, entry.failedAt)
+        entries.resolve(entry.tokenInPartition)
         if (moved) {
             logger.warn {
                 "${subscription.name} re-homes adopted ${entry.ref} to partition $targetPartition: " +

@@ -23,6 +23,8 @@ import me.ahoo.wow.postgres.losingFirstUpdate
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.token
+import me.ahoo.wow.spi.ledger.tokenAsRead
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.tck.ledger.FailureLedgerSpec
 import org.junit.jupiter.api.Test
@@ -64,15 +66,17 @@ class PostgresFailureLedgerTest : FailureLedgerSpec() {
         orders.createSchema()
         billing.createSchema()
         val ref = AggregateType("shared", "order").ref("t", "a")
-        orders.replace(null, ParkedAggregate(PROJECTION, ref, 0, 3, "boom", 7)).assert().isTrue()
+        val ordersEntry = ParkedAggregate.of(PROJECTION, ref, 0, 3, "boom", 7)
+        val billingEntry = ParkedAggregate.of(PROJECTION, ref, 0, 5, "other", 8)
+        orders.replace(null, ordersEntry).assert().isTrue()
         billing.parked(PROJECTION, ref).assert().isNull()
         billing.list(PROJECTION).assert().isEmpty()
-        ParkedAggregates(billing).resolveAnywhere(PROJECTION, ref).removedOrNull.assert().isNull()
-        billing.replace(null, ParkedAggregate(PROJECTION, ref, 0, 5, "other", 8)).assert().isTrue()
+        ParkedAggregates(billing).resolve(ordersEntry.token).removedOrNull.assert().isNull()
+        billing.replace(null, billingEntry).assert().isTrue()
         checkNotNull(orders.parked(PROJECTION, ref)).fromVersion.assert().isEqualTo(3)
         orders.list(PROJECTION).map { it.reason }.assert().containsExactly("boom")
         orders.list(PROJECTION, after = AggregateType("shared", "a").ref("t", "a")).size.assert().isEqualTo(1)
-        checkNotNull(ParkedAggregates(orders).resolveAnywhere(PROJECTION, ref).removedOrNull)
+        checkNotNull(ParkedAggregates(orders).resolve(ordersEntry.token).removedOrNull)
             .reason.assert().isEqualTo("boom")
         checkNotNull(billing.parked(PROJECTION, ref)).reason.assert().isEqualTo("other")
     }
@@ -82,8 +86,9 @@ class PostgresFailureLedgerTest : FailureLedgerSpec() {
         val ledger = PostgresFailureLedger(PostgresFixture.dataSource, "ledger_last_retry_at")
         ledger.createSchema()
         val ref = AggregateType("ledger", "order").ref("tenant", "last-retry-" + System.nanoTime())
-        ledger.replace(null, ParkedAggregate(PROJECTION, ref, 0, 1, "failed", 7)).assert().isTrue()
-        checkNotNull(ParkedAggregates(ledger).claimRetry(PROJECTION, ref, 0, 42).afterOrNull)
+        val entry = ParkedAggregate.of(PROJECTION, ref, 0, 1, "failed", 7)
+        ledger.replace(null, entry).assert().isTrue()
+        checkNotNull(ParkedAggregates(ledger).claimRetry(entry.tokenAsRead, 42).afterOrNull)
             .lastRetryAt.assert().isEqualTo(42L)
         PostgresFixture.dataSource.connection.use { connection ->
             connection.prepareStatement("SELECT last_retry_at FROM ledger_last_retry_at WHERE aggregate_id = ?").use {
@@ -116,7 +121,8 @@ class PostgresFailureLedgerTest : FailureLedgerSpec() {
             val table = "ledger_later_values"
             val ledger = PostgresFailureLedger(PostgresFixture.dataSource, table).also { it.createSchema() }
             val ref = AggregateType("shared", "order").ref("t", "later")
-            ledger.replace(null, ParkedAggregate(PROJECTION, ref, 0, 3, "boom", 7)).assert().isTrue()
+            val entry = ParkedAggregate.of(PROJECTION, ref, 0, 3, "boom", 7)
+            ledger.replace(null, entry).assert().isTrue()
             PostgresFixture.dataSource.connection.use { connection ->
                 connection.createStatement().use {
                     it.execute("UPDATE $table SET recoverable = 'later-mark', request = 'later-request'")
@@ -138,7 +144,7 @@ class PostgresFailureLedgerTest : FailureLedgerSpec() {
             PostgresFailureLedger.unknown.warn("request", "later-request").assert().isFalse()
 
             // Updating an unrelated field via replace preserves both unrecognized wire values untouched.
-            ParkedAggregates(ledger).applyRetrySpec(PROJECTION, ref, null).afterOrNull.assert().isNotNull()
+            ParkedAggregates(ledger).applyRetrySpec(entry.token, null).afterOrNull.assert().isNotNull()
             PostgresFixture.dataSource.connection.use { connection ->
                 connection.createStatement().use {
                     it.executeQuery("SELECT recoverable, request FROM $table").use { rows ->

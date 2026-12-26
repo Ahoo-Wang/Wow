@@ -312,6 +312,7 @@ class RuntimeValuesTest {
         val failedAt: Long?,
         val outcome: String,
         val resolvedAt: Long,
+        val parkingId: String? = null,
     )
 
     private data class TransformedFromBefore(val command: String, val aggregateId: String?)

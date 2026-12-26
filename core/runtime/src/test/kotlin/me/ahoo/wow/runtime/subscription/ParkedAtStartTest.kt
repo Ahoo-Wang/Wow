@@ -36,6 +36,7 @@ import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
@@ -95,10 +96,10 @@ class ParkedAtStartTest {
             val stays = orderIn(0)
             ParkedAggregates(
                 ledger
-            ).park(ParkedAggregate(SubscriptionId(ORDER.context, NAME), moved, 0, 3, "failed", 0, 7))
+            ).park(ParkedAggregate.of(SubscriptionId(ORDER.context, NAME), moved, 0, 3, "failed", 0, 7))
             ParkedAggregates(
                 ledger
-            ).park(ParkedAggregate(SubscriptionId(ORDER.context, NAME), stays, 0, 2, "failed", 0, 5))
+            ).park(ParkedAggregate.of(SubscriptionId(ORDER.context, NAME), stays, 0, 2, "failed", 0, 5))
             val start = ParkedAtStart(source, counted, run)
             // The partition it parked in holds it as it finds it there; re-homing is the other partition's start.
             start.parkedIn(subscription, listOf(0))
@@ -118,12 +119,11 @@ class ParkedAtStartTest {
     @Test
     fun `an entry resolved after the listing is neither re-homed nor held`(): Unit = runBlocking {
         val moved = orderIn(1)
-        ParkedAggregates(
-            ledger
-        ).park(ParkedAggregate(SubscriptionId(ORDER.context, NAME), moved, 0, 3, "failed", 0, 7))
+        val entry = ParkedAggregate.of(SubscriptionId(ORDER.context, NAME), moved, 0, 3, "failed", 0, 7)
+        ParkedAggregates(ledger).park(entry)
         val start = ParkedAtStart(source, counted, run)
         start.parkedIn(subscription, listOf(0))
-        ParkedAggregates(ledger).resolveAnywhere(SubscriptionId(ORDER.context, NAME), moved)
+        ParkedAggregates(ledger).resolve(entry.token)
         start.parkedIn(subscription, listOf(1)).assert().isEmpty()
         ledger.parked(SubscriptionId(ORDER.context, NAME), moved).assert().isNull()
     }
@@ -133,7 +133,7 @@ class ParkedAtStartTest {
         val moved = orderIn(1)
         ParkedAggregates(
             ledger
-        ).park(ParkedAggregate(SubscriptionId(ORDER.context, NAME), moved, 0, 3, "failed", 0, 7))
+        ).park(ParkedAggregate.of(SubscriptionId(ORDER.context, NAME), moved, 0, 3, "failed", 0, 7))
         val start = ParkedAtStart(source, counted, run)
         failing.set(true)
         assertThrows<IllegalStateException> { runBlocking { start.parkedIn(subscription, listOf(1)) } }
@@ -161,7 +161,7 @@ class ParkedAtStartTest {
         val moved = orderIn(1)
         ParkedAggregates(
             ledger
-        ).park(ParkedAggregate(SubscriptionId(ORDER.context, NAME), moved, 0, 3, "failed", 0, 7))
+        ).park(ParkedAggregate.of(SubscriptionId(ORDER.context, NAME), moved, 0, 3, "failed", 0, 7))
         val start = ParkedAtStart(source, counted, run)
         val release = CompletableDeferred<Unit>()
         hold.set(release)
@@ -190,7 +190,7 @@ class ParkedAtStartTest {
     fun `a source whose partitions do not grow lists nothing`(): Unit = runBlocking {
         val log = InMemoryEventLog(partitions = PARTITIONS)
         val ref = cart("x")
-        ParkedAggregates(ledger).park(ParkedAggregate(SubscriptionId(ORDER.context, NAME), ref, 1, 2, "failed", 0))
+        ParkedAggregates(ledger).park(ParkedAggregate.of(SubscriptionId(ORDER.context, NAME), ref, 1, 2, "failed", 0))
         ParkedAtStart(LogSource(log), counted, run).parkedIn(subscription, listOf(1))
             .ordinals().assert().isEqualTo(mapOf(1 to mapOf(ref to 2L)))
         listings.get().assert().isEqualTo(0)
@@ -203,7 +203,7 @@ class ParkedAtStartTest {
             val subs = (1..4).map { Subscription("sub-$it", SubscriptionFilter(ORDER.context, setOf(ORDER.name))) {} }
             val targetSub = subs.first()
             (0 until 16).forEach { p ->
-                ParkedAggregates(ledger).park(ParkedAggregate(targetSub.id, cart("c-$p"), p, p + 1, "failed", 0))
+                ParkedAggregates(ledger).park(ParkedAggregate.of(targetSub.id, cart("c-$p"), p, p + 1, "failed", 0))
             }
             val firstStarted = CompletableDeferred<Unit>()
             val releaseFirst = CompletableDeferred<Unit>()
@@ -306,7 +306,7 @@ class ParkedAtStartTest {
             // 1 of 20 subscriptions has a parked entry: 1 batch probe + 1 due call (instead of 20).
             val target = subs[5]
             val ref = cart("parked-1")
-            ParkedAggregates(ledger).park(ParkedAggregate(target.id, ref, 3, 4, "boom", 10))
+            ParkedAggregates(ledger).park(ParkedAggregate.of(target.id, ref, 3, 4, "boom", 10))
             val result = start.parkedIn(subs, (0 until 8).toSet())
             result.keys.assert().containsExactly(target.id)
             result.getValue(target.id).ordinals().assert().isEqualTo(mapOf(3 to mapOf(ref to 4L)))

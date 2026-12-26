@@ -471,7 +471,7 @@ class LedgerPublisherReconcileTest {
             // Park one partition-1 entry directly so both partitions exist in the ledger.
             val p0Ref = p0Refs.first()
             val p1Ref = p1Refs.first()
-            ParkedAggregates(backingLedger).park(ParkedAggregate(ID, p1Ref, 1, 1, "partition 1", 1_700_000_000_000L))
+            ParkedAggregates(backingLedger).park(ParkedAggregate.of(ID, p1Ref, 1, 1, "partition 1", 1_700_000_000_000L))
             val allViews = ops.list(ID).entries
             allViews.forEach { ops.owns(it).assert().isEqualTo(ops.owns(it.id, it.entry.ref)) }
             ops.owns(allViews.first { it.entry.ref == p0Ref }).assert().isTrue()
@@ -489,7 +489,7 @@ class LedgerPublisherReconcileTest {
             // matching locate() / owns(id, ref), and default Runner.runs(entry) delegates to runs(name, ref).
             val sharedLedger = InMemoryFailureLedger()
             val group = testGroup("shared")
-            val entry = ParkedAggregate(ID, cart("z1"), 0, 1, "boom", 1_700_000_000_000L)
+            val entry = ParkedAggregate.of(ID, cart("z1"), 0, 1, "boom", 1_700_000_000_000L)
             ParkedAggregates(sharedLedger).park(entry)
             fun customScope(coversCart: Boolean, owns: Boolean): ParkedOps.Scope {
                 val runner = object : ParkedOps.Runner {
@@ -498,10 +498,10 @@ class LedgerPublisherReconcileTest {
                     override suspend fun retry(
                         subscription: String,
                         ref: AggregateRef,
-                        failedAt: Long?,
+                        parkingId: String?,
                     ): RetryOutcome = RetryOutcome.NOT_HERE
 
-                    override suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long): Boolean = false
+                    override suspend fun skip(subscription: String, ref: AggregateRef, parkingId: String): Boolean = false
                 }
                 return ParkedOps.Scope(
                     group = group,

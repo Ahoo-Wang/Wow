@@ -144,10 +144,7 @@ class InMemoryFailureLedger : FailureLedger {
     }
 
     private fun ParkedAggregate.matchesGuard(before: ParkedAggregate): Boolean =
-        partition == before.partition &&
-            failedAt == before.failedAt &&
-            fromVersion == before.fromVersion &&
-            revision == before.revision
+        parkingId == before.parkingId && revision == before.revision
 
     private companion object {
         /** The ledger's aggregate order: context, aggregate name, tenant, id, each by code point (#7893). */

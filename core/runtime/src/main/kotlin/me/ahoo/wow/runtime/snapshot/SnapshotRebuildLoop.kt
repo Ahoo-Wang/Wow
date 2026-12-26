@@ -51,7 +51,7 @@ internal class SnapshotRebuildLoop(
     private val node: String,
     private val leases: LeaseStore,
     private val options: SnapshotOptions,
-    private val skips: MaintenanceSkips?,
+    private val skips: Map<String, MaintenanceSkips>,
     private val kernel: Kernel,
     private val membership: ModelMembership,
     private val time: TimeSource,
@@ -269,13 +269,14 @@ internal class SnapshotRebuildLoop(
                 Rederivation.Replay -> replayAndRewrite(target, model, claim, pending)
             }
         }
-        val done = skips?.attempt(ref, resolves = { ended.resolves }, work) ?: run {
+        val storeSkips = skips[store]
+        val done = storeSkips?.attempt(ref, resolves = { ended.resolves }, work) ?: run {
             work()
             true
         }
         if (!done) return Rewrite.PARKED
         if (ended == Rewrite.NO_STREAM) {
-            if (skips?.absent(ref) == true) return Rewrite.PARKED
+            if (storeSkips?.absent(ref) == true) return Rewrite.PARKED
             logger.warn { "The log holds no stream of $ref: its snapshot in $store is left as it is." }
         }
         return ended

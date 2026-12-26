@@ -26,16 +26,18 @@ import me.ahoo.wow.runtime.cluster.ClusterChannel
 import me.ahoo.wow.runtime.cluster.ClusterChannelException
 import me.ahoo.wow.runtime.cluster.NodeAddress
 import me.ahoo.wow.runtime.cluster.ParkedNotification
-import me.ahoo.wow.runtime.subscription.ParkTries
 import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.notifyQuietly
+import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkAttempt
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.Parking
+import me.ahoo.wow.spi.ledger.tokenInPartition
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -83,11 +85,11 @@ internal class DerivingPark(
 
     /**
      * The tries made for each receipt not answered yet, by the same key: the ledger may have applied an earlier try
-     * and not said so. Each retry of the receipt parks at a failure time later than every parking it knows of (#10958)
-     * while remembering its earlier times so it still tells its own standing entry from another writer's (#10879). A
-     * restart forgets it, as it does [answered].
+     * and not said so. Each retry of the receipt parks with a fresh `parkingId` (#10958) while remembering its earlier
+     * ids so it still tells its own standing entry from another writer's (#10879). A restart forgets it, as it does
+     * [answered].
      */
-    private val unanswered = Remembered<Pair<Key, LogPosition?>, ParkTries>()
+    private val unanswered = Remembered<Pair<Key, LogPosition?>, ParkAttempt>()
 
     private data class Key(val subscription: SubscriptionId, val ref: AggregateRef, val version: Int)
 
@@ -127,8 +129,9 @@ internal class DerivingPark(
         val receipt = key to position
         val retries = synchronized(attempts) { attempts[key] ?: 0 }
         val reason = classification.reasonOf(failure)
-        val entryAt = { at: Long ->
-            ParkedAggregate(
+        val entryWith = { parkingId: String ->
+            val at = clock.millis()
+            ParkedAggregate.of(
                 subscription = subscription,
                 ref = source,
                 partition = partition,
@@ -138,13 +141,14 @@ internal class DerivingPark(
                 retries = retries,
                 lastRetryAt = if (retries > 0) at else null,
                 recoverable = Recoverable.UNKNOWN,
+                parkingId = parkingId,
             )
         }
         logger.warn(failure) {
             "Subscription $subscription parks $source from version ${execution.version} after a rejection from " +
                 "${rejected.ref}."
         }
-        val placed = placed(runtime.ledger, entryAt, receipt)
+        val placed = placed(runtime.ledger, entryWith, receipt)
         if (placed == null) {
             remember(receipt)
             return true
@@ -201,13 +205,13 @@ internal class DerivingPark(
      */
     private suspend fun placed(
         ledger: FailureLedger,
-        entryAt: (Long) -> ParkedAggregate,
+        entryWith: (String) -> ParkedAggregate,
         receipt: Pair<Key, LogPosition?>,
     ): ParkedAggregate? {
         val entries = ParkedAggregates(ledger)
-        val tries = synchronized(unanswered) { unanswered.getOrPut(receipt) { ParkTries(clock) } }
+        val attempt = synchronized(unanswered) { unanswered.getOrPut(receipt) { ParkAttempt() } }
         while (true) {
-            val stored = when (val parked = tries.park(entries, entryAt)) {
+            val stored = when (val parked = attempt.run { id -> entries.park(entryWith(id)) }) {
                 is Parking.Changed -> return checkNotNull(parked.after)
                 is Parking.Refused -> parked.held
                 Parking.Absent -> error("ParkedAggregates.park never returns Parking.Absent.")
@@ -215,9 +219,9 @@ internal class DerivingPark(
             if (isCopy(receipt) || stored.skipOnly) {
                 return null
             }
-            val anew = entryAt(tries.later())
+            val anew = entryWith(GlobalIdGenerator.UUID_V7.next())
             if (stored.fromVersion <= anew.fromVersion &&
-                entries.repark(stored.reparkedAnew(anew), stored.partition, stored.failedAt).changed
+                entries.repark(stored.tokenInPartition, stored.reparkedAnew(anew)).changed
             ) {
                 return null
             }
@@ -225,6 +229,7 @@ internal class DerivingPark(
     }
 
     private fun ParkedAggregate.reparkedAnew(entry: ParkedAggregate): ParkedAggregate = copyWith(
+        parkingId = entry.parkingId,
         reason = if (fromVersion == entry.fromVersion) entry.reason else reason,
         failedAt = entry.failedAt,
     )

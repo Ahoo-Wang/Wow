@@ -62,7 +62,7 @@ class ParkedRequestRefusedTest {
         Unit = runTest {
         ParkedAggregates(
             ledger
-        ).park(ParkedAggregate(id, ref, 0, 1, "gone", 0, skipOnly = true, request = LedgerRequest.RETRY))
+        ).park(ParkedAggregate.of(id, ref, 0, 1, "gone", 0, skipOnly = true, request = LedgerRequest.RETRY))
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         try {
             retries.scan(scope, listOf(id), setOf(0)) { entries -> entries.map { worker } }

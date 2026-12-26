@@ -28,16 +28,21 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.ParkingToken
+import me.ahoo.wow.spi.ledger.token
+import me.ahoo.wow.spi.ledger.tokenAsRead
+import me.ahoo.wow.spi.ledger.tokenInPartition
+import me.ahoo.wow.spi.ledger.tokenInPartitionAsRead
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * The parking rules [ParkedAggregates] enforces over every [FailureLedger] backend: failure-time fencing, request
- * ownership across reparks and re-homes, claimed requests, holds racing resolves, adoption merging (including
- * unrecognized future requests and recoverability marks), and concurrent races. A backend's test extends it and
- * supplies a ledger from [createLedger].
+ * The parking rules [ParkedAggregates] enforces over every [FailureLedger] backend: `parkingId` token fencing,
+ * request ownership across reparks and re-homes (including when the clock stands still or steps back), claimed
+ * requests, holds racing resolves, adoption merging (including unrecognized future requests and recoverability marks),
+ * and concurrent races. A backend's test extends it and supplies a ledger from [createLedger].
  */
 @WowSpi
 abstract class FailureLedgerParkingSpec {
@@ -49,48 +54,57 @@ abstract class FailureLedgerParkingSpec {
     private val ledger: FailureLedger by lazy { createLedger() }
     private val entries: ParkedAggregates by lazy { ParkedAggregates(ledger) }
 
-    private fun entry(fromVersion: Int, failedAt: Long, partition: Int = 0, reason: String = "failed") =
-        ParkedAggregate(subscription, ref, partition, fromVersion, reason, failedAt)
+    private fun entry(
+        fromVersion: Int,
+        failedAt: Long,
+        partition: Int = 0,
+        reason: String = "failed",
+        parkingId: String = "park-${UUID.randomUUID()}",
+    ) = ParkedAggregate.of(subscription, ref, partition, fromVersion, reason, failedAt, parkingId = parkingId)
 
     private suspend fun parked(): ParkedAggregate = checkNotNull(ledger.parked(subscription, ref))
 
     @Test
-    fun `an operator's mark, retry spec or request should apply only to the parking it names`(): Unit = runBlocking {
-        entries.park(entry(5, FAILED_AT))
-        val other = FAILED_AT + 1
-        val actions: List<suspend (Long?) -> ParkedAggregate?> = listOf(
-            { entries.markRecoverable(subscription, ref, Recoverable.UNRECOVERABLE, it).afterOrNull },
-            { entries.applyRetrySpec(subscription, ref, SPEC, it).afterOrNull },
-            { entries.request(subscription, ref, LedgerRequest.SKIP, it).afterOrNull },
-        )
-        actions.forEach { action ->
-            val before = parked()
-            action(other).assert().isNull()
-            parked().assert().isEqualTo(before)
-            action(FAILED_AT)!!.revision.assert().isEqualTo(before.revision + 1)
-            action(null)!!.revision.assert().isEqualTo(before.revision + 2)
+    fun `an operator's mark, retry spec or request should apply only to the parking token it names`(): Unit =
+        runBlocking {
+            val first = entry(5, FAILED_AT)
+            entries.park(first)
+            val other = first.copyWith(parkingId = "other-parking-id").token
+            val actions: List<suspend (ParkingToken) -> ParkedAggregate?> = listOf(
+                { entries.markRecoverable(it, Recoverable.UNRECOVERABLE).afterOrNull },
+                { entries.applyRetrySpec(it, SPEC).afterOrNull },
+                { entries.request(it, LedgerRequest.SKIP).afterOrNull },
+            )
+            actions.forEach { action ->
+                val before = parked()
+                action(other).assert().isNull()
+                parked().assert().isEqualTo(before)
+                action(first.token)!!.revision.assert().isEqualTo(before.revision + 1)
+            }
+            parked().recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+            parked().retrySpec.assert().isEqualTo(SPEC)
+            parked().request.assert().isEqualTo(LedgerRequest.SKIP)
         }
-        parked().recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
-        parked().retrySpec.assert().isEqualTo(SPEC)
-        parked().request.assert().isEqualTo(LedgerRequest.SKIP)
-    }
 
     @Test
     fun `an entry should keep the incarnation of the topic it was parked in, and one parked without it reads none`():
         Unit = runBlocking {
-        val parked = entry(5, FAILED_AT).copyWith(fromPosition = 40, fromIncarnation = INCARNATION)
-        entries.park(parked).changed.assert().isTrue()
+        val first = entry(5, FAILED_AT).copyWith(fromPosition = 40, fromIncarnation = INCARNATION)
+        entries.park(first).changed.assert().isTrue()
         parked().fromIncarnation.assert().isEqualTo(INCARNATION)
         ledger.list(subscription).single().fromIncarnation.assert().isEqualTo(INCARNATION)
-        entries.applyRetrySpec(subscription, ref, SPEC, FAILED_AT)
+        entries.applyRetrySpec(first.token, SPEC)
         parked().fromIncarnation.assert().isEqualTo(INCARNATION)
-        entries.repark(entry(3, FAILED_AT + 1).copyWith(fromPosition = 30)).changed.assert().isTrue()
+
+        val second = entry(3, FAILED_AT + 1).copyWith(fromPosition = 30)
+        entries.repark(first.token, second).changed.assert().isTrue()
         parked().fromIncarnation.assert().isNull()
-        entries.repark(
-            entry(3, FAILED_AT + 2).copyWith(fromPosition = 31, fromIncarnation = INCARNATION),
-        ).changed.assert().isTrue()
+
+        val third = entry(3, FAILED_AT + 2).copyWith(fromPosition = 31, fromIncarnation = INCARNATION)
+        entries.repark(second.token, third).changed.assert().isTrue()
         parked().fromIncarnation.assert().isEqualTo(INCARNATION)
-        entries.resolveAnywhere(subscription, ref).removedOrNull!!.fromIncarnation.assert().isEqualTo(INCARNATION)
+        entries.resolve(third.token).removedOrNull!!.fromIncarnation.assert().isEqualTo(INCARNATION)
+
         entries.park(entry(4, FAILED_AT + 3)).changed.assert().isTrue()
         parked().fromIncarnation.assert().isNull()
     }
@@ -98,111 +112,127 @@ abstract class FailureLedgerParkingSpec {
     @Test
     fun `a skip racing a repark should never be left on the parking the repark made`(): Unit = runBlocking {
         repeat(RACES) { race ->
-            val first = FAILED_AT + race * 100
-            entries.park(entry(5, first))
+            val firstTime = FAILED_AT + race * 100
+            val first = entry(5, firstTime)
+            val reparked = entry(6, firstTime, reason = "failed again")
+            entries.park(first)
             coroutineScope {
                 listOf(
-                    async(Dispatchers.Default) { entries.repark(entry(6, first + 1, reason = "failed again")) },
-                    async(Dispatchers.Default) { entries.request(subscription, ref, LedgerRequest.SKIP, first) },
+                    async(Dispatchers.Default) { entries.repark(first.token, reparked) },
+                    async(Dispatchers.Default) { entries.request(first.token, LedgerRequest.SKIP) },
                 ).awaitAll()
             }
-            parked().failedAt.assert().isEqualTo(first + 1)
+            parked().parkingId.assert().isEqualTo(reparked.parkingId)
+            parked().failedAt.assert().isEqualTo(firstTime)
             parked().request.assert().isNull()
-            entries.resolveAnywhere(subscription, ref)
+            entries.resolve(parked().token)
         }
     }
 
     @Test
-    fun `a request should be cleared by a park or repark of another failure time, and kept by a re-home`(): Unit =
+    fun `a request should be cleared by a park or repark with a new parkingId, and kept by a re-home`(): Unit =
         runBlocking {
-            entries.park(entry(5, FAILED_AT, partition = 1))
-            entries.request(subscription, ref, LedgerRequest.RETRY, FAILED_AT)
+            val first = entry(5, FAILED_AT, partition = 1)
+            entries.park(first)
+            entries.request(first.token, LedgerRequest.RETRY)
 
-            entries.repark(entry(5, FAILED_AT, partition = 3), from = 1).changed.assert().isTrue()
+            // Re-home preserves parkingId and operator request.
+            entries.repark(first.tokenInPartition, first.copyWith(partition = 3)).changed.assert().isTrue()
             parked().partition.assert().isEqualTo(3)
+            parked().parkingId.assert().isEqualTo(first.parkingId)
             parked().request.assert().isEqualTo(LedgerRequest.RETRY)
 
-            entries.park(entry(2, FAILED_AT + 20, partition = 3)).changed.assert().isTrue()
+            // Earlier version with a new parkingId clears request even when failedAt is equal or earlier.
+            val earlier = entry(2, FAILED_AT - 10, partition = 3)
+            entries.park(earlier).changed.assert().isTrue()
+            parked().parkingId.assert().isEqualTo(earlier.parkingId)
+            parked().failedAt.assert().isEqualTo(FAILED_AT - 10)
             parked().request.assert().isNull()
 
-            entries.request(subscription, ref, LedgerRequest.SKIP, FAILED_AT + 20)
-            entries.repark(entry(4, FAILED_AT + 30, partition = 3), from = 3).changed.assert().isTrue()
+            entries.request(earlier.token, LedgerRequest.SKIP)
+            val again = entry(4, FAILED_AT - 10, partition = 3)
+            entries.repark(earlier.tokenInPartition, again).changed.assert().isTrue()
+            parked().parkingId.assert().isEqualTo(again.parkingId)
             parked().request.assert().isNull()
-            parked().failedAt.assert().isEqualTo(FAILED_AT + 30)
+            parked().failedAt.assert().isEqualTo(FAILED_AT - 10)
         }
 
     @Test
     fun `a claimed request stays on its entry until claim lapses, and only one of two owners claims it`(): Unit =
         runBlocking {
-            entries.park(entry(5, FAILED_AT))
-            val requested = entries.request(subscription, ref, LedgerRequest.SKIP, FAILED_AT).afterOrNull!!
+            val first = entry(5, FAILED_AT)
+            entries.park(first)
+            val requested = entries.request(first.token, LedgerRequest.SKIP).afterOrNull!!
             val until = FAILED_AT + CLAIM
-            val claimed = entries.claimRequest(subscription, ref, requested.revision, until).afterOrNull!!
+            val claimed = entries.claimRequest(requested.tokenAsRead, until).afterOrNull!!
             claimed.assert().isEqualTo(requested.copyWith(nextAttemptAt = until, revision = requested.revision + 1))
             ledger.due(subscription, listOf(0), until - 1).assert().isEmpty()
             ledger.due(subscription, listOf(0), until).assert().containsExactly(claimed)
-            entries.claimRequest(subscription, ref, requested.revision, until + 1).afterOrNull.assert().isNull()
-            entries.resolve(subscription, ref, 0).removedOrNull.assert().isNotNull()
+            entries.claimRequest(requested.tokenAsRead, until + 1).afterOrNull.assert().isNull()
+            entries.resolve(claimed.tokenInPartition).removedOrNull.assert().isNotNull()
 
             repeat(RACES) { race ->
                 val failedAt = FAILED_AT + race * 100
-                entries.park(entry(5, failedAt))
-                val req = entries.request(subscription, ref, LedgerRequest.RETRY, failedAt).afterOrNull!!
+                val current = entry(5, failedAt)
+                entries.park(current)
+                val req = entries.request(current.token, LedgerRequest.RETRY).afterOrNull!!
                 val claims = coroutineScope {
                     (1..2).map { owner ->
                         async(Dispatchers.Default) {
-                            entries.claimRequest(subscription, ref, req.revision, failedAt + owner).afterOrNull
+                            entries.claimRequest(req.tokenAsRead, failedAt + owner).afterOrNull
                         }
                     }.awaitAll()
                 }.filterNotNull()
                 claims.size.assert().isEqualTo(1)
                 parked().assert().isEqualTo(claims.single())
-                entries.resolveAnywhere(subscription, ref)
+                entries.resolve(current.token)
             }
         }
 
     @Test
-    fun `a retry's resolve or repark naming its parking acts only while the entry is that parking`(): Unit =
+    fun `a retry's resolve or repark naming its parking token acts only while the entry is that parking`(): Unit =
         runBlocking {
-            entries.park(entry(1, FAILED_AT))
-            entries.repark(entry(1, FAILED_AT + 1, reason = "rejected again"), parking = FAILED_AT).changed.assert()
-                .isTrue()
+            val first = entry(1, FAILED_AT)
+            entries.park(first)
+            val second = entry(1, FAILED_AT, reason = "rejected again")
+            entries.repark(first.token, second).changed.assert().isTrue()
             val anew = parked()
 
-            entries.resolve(subscription, ref, 0, parking = FAILED_AT).removedOrNull.assert().isNull()
-            entries.repark(entry(2, FAILED_AT + 2, reason = "failed again"), parking = FAILED_AT).changed.assert()
-                .isFalse()
+            entries.resolve(first.tokenInPartition).removedOrNull.assert().isNull()
+            entries.repark(first.token, entry(2, FAILED_AT + 2, reason = "failed again")).changed.assert().isFalse()
             parked().assert().isEqualTo(anew)
 
-            entries.markRecoverable(subscription, ref, Recoverable.UNRECOVERABLE)
-            entries.repark(entry(1, FAILED_AT + 1), parking = FAILED_AT + 1).changed.assert().isTrue()
-            entries.resolve(subscription, ref, 0, parking = FAILED_AT + 1).removedOrNull!!.failedAt
-                .assert().isEqualTo(FAILED_AT + 1)
+            entries.markRecoverable(second.token, Recoverable.UNRECOVERABLE)
+            entries.repark(second.token, second.copyWith(reason = "same parking advanced")).changed.assert().isTrue()
+            entries.resolve(second.tokenInPartition).removedOrNull!!.parkingId
+                .assert().isEqualTo(second.parkingId)
             ledger.parked(subscription, ref).assert().isNull()
         }
 
     @Test
     fun `a hold voids a resolve at a prior revision and races cleanly with resolve (#10760)`(): Unit = runBlocking {
         ledger.hold(subscription, ref).assert().isFalse()
-        entries.park(entry(1, FAILED_AT))
-        entries.request(subscription, ref, LedgerRequest.RETRY, FAILED_AT)
-        entries.claimRequest(subscription, ref, 1, FAILED_AT + CLAIM, FAILED_AT)
+        val first = entry(1, FAILED_AT)
+        entries.park(first)
+        val requested = entries.request(first.token, LedgerRequest.RETRY).afterOrNull!!
+        entries.claimRequest(requested.tokenAsRead, FAILED_AT + CLAIM)
         val read = parked()
 
         ledger.hold(subscription, ref).assert().isTrue()
         val held = parked()
         held.assert().isEqualTo(read.at(read.revision + 1))
 
-        entries.resolve(subscription, ref, 0, FAILED_AT, read.revision).removedOrNull.assert().isNull()
-        entries.resolve(subscription, ref, 1, FAILED_AT, read.revision + 1).removedOrNull.assert().isNull()
-        entries.resolve(subscription, ref, 0, FAILED_AT + 1, read.revision + 1).removedOrNull.assert().isNull()
-        entries.resolve(subscription, ref, 0, FAILED_AT, read.revision + 1).removedOrNull.assert().isEqualTo(held)
+        entries.resolve(read.tokenInPartitionAsRead).removedOrNull.assert().isNull()
+        entries.resolve(held.token.inPartition(1).atRevision(held.revision)).removedOrNull.assert().isNull()
+        entries.resolve(held.copyWith(parkingId = "other").tokenInPartitionAsRead).removedOrNull.assert().isNull()
+        entries.resolve(held.tokenInPartitionAsRead).removedOrNull.assert().isEqualTo(held)
 
         repeat(RACES) {
-            entries.park(entry(1, FAILED_AT))
+            val current = entry(1, FAILED_AT)
+            entries.park(current)
             val (resolved, didHold) = coroutineScope {
                 val resolve = async(Dispatchers.Default) {
-                    entries.resolve(subscription, ref, 0, FAILED_AT, 0).removedOrNull
+                    entries.resolve(current.tokenInPartitionAsRead).removedOrNull
                 }
                 val hold = async(Dispatchers.Default) { ledger.hold(subscription, ref) }
                 resolve.await() to hold.await()
@@ -210,7 +240,7 @@ abstract class FailureLedgerParkingSpec {
             (resolved == null).assert().isEqualTo(didHold)
             if (didHold) {
                 parked().revision.assert().isEqualTo(1L)
-                entries.resolveAnywhere(subscription, ref)
+                entries.resolve(current.token)
             } else {
                 ledger.parked(subscription, ref).assert().isNull()
             }
@@ -218,17 +248,19 @@ abstract class FailureLedgerParkingSpec {
     }
 
     @Test
-    fun `a retry's resolve racing a park anew never removes the new parking, and equal failedAt advances (#8988)`():
+    fun `a retry's resolve racing a park anew never removes the new parking, even at equal failedAt (#8988)`():
         Unit = runBlocking {
         repeat(RACES) { race ->
-            val first = FAILED_AT + race * 100
-            entries.park(entry(1, first))
+            val ts = FAILED_AT + race * 100
+            val first = entry(1, ts)
+            val second = entry(1, ts, reason = "rejected again")
+            entries.park(first)
             val (resolved, anew) = coroutineScope {
                 val resolve = async(Dispatchers.Default) {
-                    entries.resolve(subscription, ref, 0, parking = first).removedOrNull
+                    entries.resolve(first.tokenInPartition).removedOrNull
                 }
                 val repark = async(Dispatchers.Default) {
-                    entries.repark(entry(1, first + 1, reason = "rejected again"), parking = first).changed
+                    entries.repark(first.token, second).changed
                 }
                 resolve.await() to repark.await()
             }
@@ -237,64 +269,66 @@ abstract class FailureLedgerParkingSpec {
                 ledger.parked(subscription, ref).assert().isNull()
             } else {
                 anew.assert().isTrue()
-                parked().failedAt.assert().isEqualTo(first + 1)
-                entries.resolveAnywhere(subscription, ref)
+                parked().parkingId.assert().isEqualTo(second.parkingId)
+                entries.resolve(second.token)
             }
         }
 
-        // #8988: merging an earlier version at equal failedAt advances failedAt by 1 ms and clears any request.
-        entries.park(entry(5, FAILED_AT, reason = "later"))
-        entries.request(subscription, ref, LedgerRequest.SKIP, FAILED_AT)
-        entries.park(entry(2, FAILED_AT, reason = "earlier")).changed.assert().isTrue()
+        // Merging an earlier version at equal failedAt keeps failedAt intact, replaces parkingId, and clears request.
+        val later = entry(5, FAILED_AT, reason = "later")
+        val earlier = entry(2, FAILED_AT, reason = "earlier")
+        entries.park(later)
+        entries.request(later.token, LedgerRequest.SKIP)
+        entries.park(earlier).changed.assert().isTrue()
         val merged = parked()
         merged.fromVersion.assert().isEqualTo(2)
-        merged.failedAt.assert().isEqualTo(FAILED_AT + 1)
+        merged.failedAt.assert().isEqualTo(FAILED_AT)
+        merged.parkingId.assert().isEqualTo(earlier.parkingId)
         merged.request.assert().isNull()
-        entries.resolve(subscription, ref, 0, parking = FAILED_AT).removedOrNull.assert().isNull()
-        entries.resolveAnywhere(subscription, ref, parking = FAILED_AT).removedOrNull.assert().isNull()
-        entries.repark(entry(6, FAILED_AT + 10), parking = FAILED_AT).changed.assert().isFalse()
-        entries.request(subscription, ref, LedgerRequest.SKIP, FAILED_AT).afterOrNull.assert().isNull()
+        entries.resolve(later.tokenInPartition).removedOrNull.assert().isNull()
+        entries.resolve(later.token).removedOrNull.assert().isNull()
+        entries.repark(later.token, entry(6, FAILED_AT + 10)).changed.assert().isFalse()
+        entries.request(later.token, LedgerRequest.SKIP).afterOrNull.assert().isNull()
     }
 
     @Test
     fun `applyRetrySpec and revision ops naming a parking never land on a resolved and reparked entry at rev 0 (#8969, #9385)`():
         Unit = runBlocking {
         repeat(RACES) { race ->
-            val first = FAILED_AT + race * 100
-            val second = first + 1
-            entries.park(entry(1, first, reason = "first"))
+            val ts = FAILED_AT + race * 100
+            val first = entry(1, ts, reason = "first")
+            val second = entry(2, ts, reason = "second")
+            entries.park(first)
             coroutineScope {
                 val replace = async(Dispatchers.Default) {
-                    entries.resolveAnywhere(subscription, ref, parking = first)
-                    entries.park(entry(2, second, reason = "second"))
+                    entries.resolve(first.token)
+                    entries.park(second)
                 }
                 val amend = async(Dispatchers.Default) {
-                    entries.applyRetrySpec(subscription, ref, SPEC, failedAt = first)
+                    entries.applyRetrySpec(first.token, SPEC)
                 }
                 replace.await()
                 amend.await()
             }
             val final = parked()
             final.fromVersion.assert().isEqualTo(2)
-            final.failedAt.assert().isEqualTo(second)
+            final.parkingId.assert().isEqualTo(second.parkingId)
             final.retrySpec.assert().isNull()
-            entries.resolveAnywhere(subscription, ref)
+            entries.resolve(second.token)
         }
 
-        val first = FAILED_AT
-        val second = FAILED_AT + 50
-        entries.park(entry(1, first, reason = "first")).changed.assert().isTrue()
-        entries.resolveAnywhere(subscription, ref, parking = first).removedOrNull.assert().isNotNull()
-        entries.park(
-            entry(2, second, reason = "second")
-                .copyWith(request = LedgerRequest.RETRY, recoverable = Recoverable.UNRECOVERABLE),
-        ).changed.assert().isTrue()
+        val first = entry(1, FAILED_AT, reason = "first")
+        val second = entry(2, FAILED_AT, reason = "second")
+            .copyWith(request = LedgerRequest.RETRY, recoverable = Recoverable.UNRECOVERABLE)
+        entries.park(first).changed.assert().isTrue()
+        entries.resolve(first.token).removedOrNull.assert().isNotNull()
+        entries.park(second).changed.assert().isTrue()
         val standing = parked()
-        entries.schedule(subscription, ref, 0, ParkedAggregate.NEVER, failedAt = first).changed.assert().isFalse()
-        entries.claimRetry(subscription, ref, 0, first + 10, failedAt = first).changed.assert().isFalse()
-        entries.takeRequest(subscription, ref, 0, failedAt = first).changed.assert().isFalse()
-        entries.claimRequest(subscription, ref, 0, first + CLAIM, failedAt = first).changed.assert().isFalse()
-        entries.restate(subscription, ref, 0, "stale", first, 5, first + 5, SPEC, Recoverable.RECOVERABLE, first)
+        entries.schedule(first.tokenAsRead, ParkedAggregate.NEVER).changed.assert().isFalse()
+        entries.claimRetry(first.tokenAsRead, FAILED_AT + 10).changed.assert().isFalse()
+        entries.takeRequest(first.tokenAsRead).changed.assert().isFalse()
+        entries.claimRequest(first.tokenAsRead, FAILED_AT + CLAIM).changed.assert().isFalse()
+        entries.restate(first.tokenAsRead, "stale", FAILED_AT, 5, FAILED_AT + 5, SPEC, Recoverable.RECOVERABLE)
             .changed.assert().isFalse()
         parked().assert().isEqualTo(standing)
     }
@@ -315,17 +349,18 @@ abstract class FailureLedgerParkingSpec {
         )
         entries.adopt(claimed).changed.assert().isTrue()
         parked().assert().isEqualTo(claimed.at(0))
-        entries.resolveAnywhere(subscription, ref)
+        entries.resolve(claimed.token)
 
         // Without a request, automatic schedule clears on adopt.
         val scheduled = entry(3, FAILED_AT + 5).copyWith(nextAttemptAt = FAILED_AT + CLAIM, revision = 2)
         entries.adopt(scheduled).changed.assert().isTrue()
         parked().assert().isEqualTo(scheduled.copyWith(nextAttemptAt = null, revision = 0))
-        entries.resolveAnywhere(subscription, ref)
+        entries.resolve(scheduled.token)
 
-        // Equal/later merge + redundant no-op + earlier takeover with equal failedAt bump.
-        entries.park(entry(2, FAILED_AT))
-        entries.schedule(subscription, ref, 0, ParkedAggregate.NEVER)
+        // Equal/later merge + redundant no-op + earlier takeover without bumping failedAt.
+        val standing = entry(2, FAILED_AT)
+        entries.park(standing)
+        entries.schedule(standing.tokenAsRead, ParkedAggregate.NEVER)
         entries.adopt(entry(3, FAILED_AT + 10).copyWith(request = LedgerRequest.RETRY, nextAttemptAt = until))
             .changed.assert().isTrue()
         val withRequest = parked()
@@ -345,15 +380,17 @@ abstract class FailureLedgerParkingSpec {
             .changed.assert().isFalse()
         parked().assert().isEqualTo(withMeta)
 
-        entries.adopt(entry(1, FAILED_AT, reason = "earliest").copyWith(retries = 4, lastRetryAt = FAILED_AT - 50))
-            .changed.assert().isTrue()
+        val incomingEarliest = entry(1, FAILED_AT, reason = "earliest")
+            .copyWith(retries = 4, lastRetryAt = FAILED_AT - 50)
+        entries.adopt(incomingEarliest).changed.assert().isTrue()
         val earliest = parked()
         earliest.fromVersion.assert().isEqualTo(1)
-        earliest.failedAt.assert().isEqualTo(FAILED_AT + 1)
+        earliest.failedAt.assert().isEqualTo(FAILED_AT)
+        earliest.parkingId.assert().isEqualTo(incomingEarliest.parkingId)
         earliest.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
         earliest.retrySpec.assert().isEqualTo(SPEC)
         earliest.request.assert().isNull()
-        entries.resolveAnywhere(subscription, ref)
+        entries.resolve(earliest.token)
     }
 
     @Test
@@ -373,7 +410,7 @@ abstract class FailureLedgerParkingSpec {
             merged.request.assert().isEqualTo(LedgerRequest.RETRY)
             merged.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
             merged.retrySpec.assert().isEqualTo(SPEC)
-            entries.resolveAnywhere(subscription, ref)
+            entries.resolve(merged.token)
         }
     }
 
@@ -413,10 +450,11 @@ abstract class FailureLedgerParkingSpec {
             afterEarlierUnset.unknownRequest.assert().isNull()
             afterEarlierUnset.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
             afterEarlierUnset.unknownRecoverable.assert().isEqualTo(LATER_MARK)
-            entries.resolveAnywhere(subscription, ref)
+            entries.resolve(afterEarlierUnset.token)
 
             // Adopting an unknownRecoverable onto an unset standing entry takes the unknown mark.
-            entries.park(entry(4, FAILED_AT))
+            val base = entry(4, FAILED_AT)
+            entries.park(base)
             entries.adopt(entry(4, FAILED_AT + 1).copyWith(unknownRecoverable = LATER_MARK)).changed.assert().isTrue()
             parked().let {
                 it.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
@@ -424,13 +462,13 @@ abstract class FailureLedgerParkingSpec {
             }
 
             // Explicit MarkRecoverable replaces unknownRecoverable; TakeRequest settles unknownRequest.
-            entries.markRecoverable(subscription, ref, Recoverable.RECOVERABLE).afterOrNull!!.let {
+            entries.markRecoverable(base.token, Recoverable.RECOVERABLE).afterOrNull!!.let {
                 it.recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
                 it.unknownRecoverable.assert().isNull()
             }
-            entries.adopt(entry(2, FAILED_AT + 5).copyWith(unknownRequest = LATER_REQUEST, nextAttemptAt = until))
-                .changed.assert().isTrue()
-            entries.takeRequest(subscription, ref, parked().revision).afterOrNull!!.unknownRequest.assert().isNull()
+            val earlierUnknown = entry(2, FAILED_AT + 5).copyWith(unknownRequest = LATER_REQUEST, nextAttemptAt = until)
+            entries.adopt(earlierUnknown).changed.assert().isTrue()
+            entries.takeRequest(parked().tokenAsRead).afterOrNull!!.unknownRequest.assert().isNull()
         }
 
     private companion object {

@@ -88,7 +88,7 @@ class NodeSubscriptionsTest {
             val type = AggregateType(BANK, "account")
             repeat(3) {
                 ParkedAggregates(stores.ledger).park(
-                    ParkedAggregate(SubscriptionId(BANK, "Old.onDeposit"), type.ref("t", "o-$it"), 0, 1, "x", 0)
+                    ParkedAggregate.of(SubscriptionId(BANK, "Old.onDeposit"), type.ref("t", "o-$it"), 0, 1, "x", 0)
                 )
             }
             node.start()

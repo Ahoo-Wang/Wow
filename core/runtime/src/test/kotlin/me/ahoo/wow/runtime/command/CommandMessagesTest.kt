@@ -394,10 +394,10 @@ class CommandMessagesTest {
         retried.map { entries.sourcePosition(it) }.assert().containsExactly(1L, 2L)
         retried.first().stream.version.assert().isEqualTo(1)
         entries.ordinalOf(
-            ParkedAggregate(SubscriptionId(ref.type.context, CommandIntake.NAME), ref, 0, 1, "r", 0, 1)
+            ParkedAggregate.of(SubscriptionId(ref.type.context, CommandIntake.NAME), ref, 0, 1, "r", 0, 1)
         ).assert().isEqualTo(2L)
         entries.ordinalOf(
-            ParkedAggregate(SubscriptionId(ref.type.context, CommandIntake.NAME), ref, 0, 1, "r", 0)
+            ParkedAggregate.of(SubscriptionId(ref.type.context, CommandIntake.NAME), ref, 0, 1, "r", 0)
         ).assert().isEqualTo(0L)
         entries.positionOf(ref, 1).assert().isNull()
         assertThrows<UnrecoverableException> { runBlocking { entries.retryEntries(parked(null, partition)) } }
@@ -430,7 +430,15 @@ class CommandMessagesTest {
 
     /** [ref] parked at [fromPosition] of [partition]. */
     private fun parked(fromPosition: Long?, partition: Int) =
-        ParkedAggregate(SubscriptionId(ref.type.context, CommandIntake.NAME), ref, partition, 1, "r", 0, fromPosition)
+        ParkedAggregate.of(
+            SubscriptionId(ref.type.context, CommandIntake.NAME),
+            ref,
+            partition,
+            1,
+            "r",
+            0,
+            fromPosition
+        )
 
     @Test
     fun `a receipt should reach the handler once per command id with the command's class`(): Unit = runBlocking {
