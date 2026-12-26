@@ -47,7 +47,15 @@ import kotlin.time.TimeSource
  * in the collector is excluded. Caller cancellation still propagates unchanged. Writes (`append`, `appendAll`,
  * `voidRequest`, `claimCreation`) and infinite subscription [tail]s are delegated untouched.
  *
- * Each read has the whole [timeout], but those of one load, which share it ([forLoad]).
+ * What [timeout] bounds is one of two:
+ *
+ * - **The total wait** ([ReadBound.TOTAL]), for a command's reads and `/state`'s, whose caller waits: each read has the
+ *   whole [timeout] for all its answers, but those of one load, which share it ([forLoad]). A read that runs out of it
+ *   once the log has answered fails with a [LogReadOverrunException], so a load tells a long history from a log that
+ *   gives no answer (#10696).
+ * - **The wait for each answer** ([ReadBound.PER_ANSWER]), for a state a subscription rebuilds ([perAnswer]), which no
+ *   caller waits for (#10416): a healthy log finishes a replay however long, bounded by the handler's own timeout,
+ *   while one that stops answering still fails as unavailable, which pauses the partition.
  */
 internal class BoundedEventLog private constructor(
     private val log: EventLog,
@@ -55,12 +63,22 @@ internal class BoundedEventLog private constructor(
     private val timeSource: TimeSource,
     /** What the reads of one load share ([sharing]); null when each read has its own. */
     private val shared: Budget?,
+    private val bound: ReadBound = ReadBound.TOTAL,
 ) : EventLog by log {
     constructor(log: EventLog, timeout: Duration, timeSource: TimeSource = TimeSource.Monotonic) :
         this(log, timeout, timeSource, shared = null)
 
     /** This log with one [timeout] for all the reads made of it together, for the reads of one load ([forLoad]). */
     fun sharing(): BoundedEventLog = BoundedEventLog(log, timeout, timeSource, Budget(timeout))
+
+    /** This log with the whole [timeout] for each answer of a read, for a subscription's rebuild of a state. */
+    fun perAnswer(): BoundedEventLog =
+        BoundedEventLog(log, timeout, timeSource, shared = null, bound = ReadBound.PER_ANSWER)
+
+    /** The log answered the load that shares this one ([sharing]) in a read made past it, a one-round-trip one. */
+    fun noteAnswered() {
+        shared?.answered = true
+    }
 
     /** What a read that starts now may wait. */
     private fun budget(): Budget = shared ?: Budget(timeout)
@@ -77,7 +95,7 @@ internal class BoundedEventLog private constructor(
     override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
         boundedFlow("reading the entries of $ref") { log.readEntries(ref, fromVersion, toVersion) }
 
-    /** [upstream]'s items, each waited for within what is left of the read's [budget]. */
+    /** [upstream]'s items, each waited for within what is left of the read's [budget], or its whole ([ReadBound]). */
     private fun <T : Any> boundedFlow(action: String, upstream: () -> Flow<T>): Flow<T> = flow {
         val outcome: Outcome<Unit> = coroutineScope {
             val pull = Channel<Unit>(Channel.RENDEZVOUS)
@@ -110,8 +128,10 @@ internal class BoundedEventLog private constructor(
             val result = withTimeoutOrNull(budget.left) {
                 pull.send(Unit)
                 items.receiveCatching()
-            } ?: return Drained(Outcome.Thrown(timedOut(action)), producerDone = false)
-            budget.left -= waited.elapsedNow()
+            } ?: return Drained(Outcome.Thrown(timedOut(action, budget)), producerDone = false)
+            if (bound == ReadBound.TOTAL) {
+                budget.left -= waited.elapsedNow()
+            }
             if (result.isClosed) {
                 currentCoroutineContext().ensureActive()
                 val outcome = result.exceptionOrNull()?.let { Outcome.Thrown(it) } ?: Outcome.Value(Unit)
@@ -120,6 +140,7 @@ internal class BoundedEventLog private constructor(
             when (val item = result.getOrThrow()) {
                 is Failure -> return Drained(Outcome.Thrown(item.cause), producerDone = true)
                 else -> try {
+                    budget.answered = true
                     @Suppress("UNCHECKED_CAST") // The channel carries only [Failure] and the upstream's items.
                     emit(item as T)
                 } catch (cancelled: CancellationException) {
@@ -188,15 +209,29 @@ internal class BoundedEventLog private constructor(
             ) {
                 Outcome.Thrown(failure)
             }
-        } ?: throw timedOut(action)
+        } ?: throw timedOut(action, budget)
         budget.left -= waited.elapsedNow()
+        if (outcome !is Outcome.Thrown) {
+            budget.answered = true
+        }
         return outcome.unwrap()
     }
 
-    private fun timedOut(action: String) = StorageUnavailableException("Timed out after $timeout while $action.")
+    /** Why [action] fails, its [budget] spent: an overrun of a total wait once the log answered, else an outage. */
+    private fun timedOut(action: String, budget: Budget): StorageUnavailableException {
+        val message = "Timed out after $timeout while $action."
+        return if (bound == ReadBound.TOTAL && budget.answered) {
+            LogReadOverrunException(timeout, message)
+        } else {
+            StorageUnavailableException(message)
+        }
+    }
 
     /** What is [left] of the wait for the log, of one read or of all that share it; none once it is not positive. */
-    private class Budget(var left: Duration)
+    private class Budget(var left: Duration) {
+        /** Whether the log gave an answer within it: a stream of a read, or what a point read returned. */
+        var answered: Boolean = false
+    }
 
     /** Result of [drain], noting whether the upstream producer already terminated so [read] avoids cancelling it. */
     private class Drained(val outcome: Outcome<Unit>, val producerDone: Boolean)
@@ -218,10 +253,37 @@ internal class BoundedEventLog private constructor(
     }
 }
 
+/** What the timeout of a [BoundedEventLog] bounds. */
+internal enum class ReadBound {
+    /** The wait for all the answers of a read together, or of the reads of one load. */
+    TOTAL,
+
+    /** The wait for each answer of a read, whatever those before it took. */
+    PER_ANSWER,
+}
+
+/**
+ * A read, or the reads of one load, ran out of their total [timeout] though the log had answered: the history is long,
+ * or the log slow, but it is not down. A command's load answers it as [DecideTimeoutException.load] (#10696); any other
+ * read throws it as the [StorageUnavailableException] it is.
+ */
+internal class LogReadOverrunException(val timeout: Duration, message: String) : StorageUnavailableException(message)
+
 /**
  * This log as one load of an aggregate reads it: what it reads, the first page of the tail, the streams after it, the
  * replay in place of a snapshot that does not fit, waits for the log within one timeout together. A load read in parts
- * then fails as unavailable within its caller's wait, where a timeout for each part would outlast it. A log without a
- * timeout is itself.
+ * then fails within its caller's wait, where a timeout for each part would outlast it. A log without a timeout is
+ * itself.
  */
 internal fun EventLog.forLoad(): EventLog = (this as? BoundedEventLog)?.sharing() ?: this
+
+/**
+ * This log as a subscription's rebuild of a state reads it: its timeout bounds the wait for each answer, not the read
+ * as a whole ([ReadBound.PER_ANSWER], #10416). A log without a timeout is itself.
+ */
+internal fun EventLog.perAnswer(): EventLog = (this as? BoundedEventLog)?.perAnswer() ?: this
+
+/** Tells this log, as one load reads it ([forLoad]), that a read the load made past it was answered. */
+internal fun EventLog.noteAnswered() {
+    (this as? BoundedEventLog)?.noteAnswered()
+}

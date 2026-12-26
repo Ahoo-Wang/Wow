@@ -81,6 +81,18 @@ class FailureClassificationTest {
     }
 
     @Test
+    fun `a load that overran while its log answered is recoverable, no outage and no aggregate's own failure`() {
+        // #10696: a cause would be the overrun, a StorageUnavailableException, which the walk over causes finds.
+        val overrun = DecideTimeoutException.load(AggregateType("shop", "cart").ref("tenant", "c-1"), 512, 5.seconds)
+        overrun.cause.assert().isNull()
+        overrun.bounded.assert().isFalse()
+        overrun.assert().isNotInstanceOf(AggregateOwnFailure::class.java)
+        classification.classify(overrun, null).assert().isEqualTo(FailureClass.RECOVERABLE)
+        classification.classify(IllegalStateException("wrapped", overrun), null).assert()
+            .isEqualTo(FailureClass.RECOVERABLE)
+    }
+
+    @Test
     fun `the handler's lists come first, then the classifiers given, then the built-in rules`() {
         val down = StorageUnavailableException("down")
         classification.classify(down, HandlerRetry(recoverable = listOf(StorageUnavailableException::class.java)))

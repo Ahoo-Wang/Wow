@@ -92,7 +92,7 @@ internal class Batching(
     /**
      * The batch [queued] starts, into [members]: the stream of each command it takes, decided in order on the state the
      * ones before it left. Empty when the first command cannot start one: its state, if loaded, is cached again
-     * unchanged; or when its state's load fails but for want of the store, so that it runs alone, whose load failure is
+     * unchanged; or when its state's load fails as [loadedFirst] says, so that it runs alone, whose load failure is
      * answered after a lookup of its request, as [Kernel.execute] answers it (#9791). When it throws, [members] holds
      * the members decided, which [abandon] compensates.
      */
@@ -134,19 +134,20 @@ internal class Batching(
     }
 
     /**
-     * The first command's state, loaded for [requests]; null when the load fails, but for want of the store
-     * ([StorageUnavailableException], thrown as [Kernel.execute] throws it), a cancellation or a fatal error.
+     * The first command's state, loaded for [requests]; null when the load fails, but for want of the store or of time
+     * ([DecideTimeoutException], #10696), thrown as [Kernel.execute] throws them, a cancellation or a fatal error.
      */
+    @Suppress("TooGenericExceptionCaught") // Answered by the command alone, after its request's lookup.
     private suspend fun <S : Any> loadedFirst(model: AggregateModel<S>, requests: RequestCheck): CachedState? = try {
         source.load(model, requests)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (unavailable: StorageUnavailableException) {
         throw unavailable
-    } catch (
-        @Suppress("TooGenericExceptionCaught") // Answered by the command alone, after its request's lookup.
-        failure: Throwable,
-    ) {
+    } catch (slow: DecideTimeoutException) {
+        requests.loadFailed(slow) // Throws it, so the slow load is not made again alone, unless the request committed.
+        null
+    } catch (failure: Throwable) {
         Fatals.fatalIn(failure)?.let { throw it }
         logger.debug(failure) { "A batch of ${model.type} starts nothing: its first command's state does not load." }
         null
@@ -161,10 +162,8 @@ internal class Batching(
     internal suspend fun abandon(members: BatchMembers, abandoned: Throwable) = members.closing {
         if (Fatals.fatalIn(abandoned) != null) return@closing
         members.streams.forEachIndexed { at, member ->
-            if (at == 0) {
-                member.attempt.compensate(abandoned)
-            } else {
-                member.attempt.compensateLogged(member.command, abandoned)
+            member.attempt.run {
+                if (at == 0) compensate(abandoned) else compensateLogged(member.command, abandoned)
             }
         }
     }
@@ -568,16 +567,11 @@ private suspend fun Appends.settleAppend(appended: AppendOutcome, member: BatchM
  * [block] fails with nor ending it: the caller ends it, or drops it. For an observation without a context (one nobody
  * traces) it only runs [block].
  */
-internal suspend inline fun <T> Observation.within(crossinline block: suspend () -> T): T {
-    val context = context
-    return if (context === EmptyCoroutineContext) block() else withContext(context) { block() }
-}
+internal suspend inline fun <T> Observation.within(crossinline block: suspend () -> T): T =
+    context.let { if (it === EmptyCoroutineContext) block() else withContext(it) { block() } }
 
 /** Tells this observation it failed with [failure], and ends it, as [me.ahoo.wow.spi.observation.observe] does. */
-internal fun Observation.ended(failure: Throwable) {
-    failed(failure)
-    end()
-}
+internal fun Observation.ended(failure: Throwable) = failed(failure).also { end() }
 
 /** The streams a batch takes, in order. */
 internal class BatchMembers {

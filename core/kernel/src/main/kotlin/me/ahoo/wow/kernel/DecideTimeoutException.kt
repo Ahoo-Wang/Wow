@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.TimeoutCancellationException
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -24,10 +25,12 @@ import kotlin.time.Duration
  * A command's decision did not finish in time, and the command committed nothing: its decide function and after hooks
  * ran past their bound (the aggregate type's `decide-timeout`, [DecideSlot]) and were ended ([bounded]); a store stopped
  * one of their statements at its time limit, or a query they made ran out of its time ([FrameworkCodes.QUERY_TIMEOUT],
- * in process or from a peer); or a call one of them bounded with `withTimeout` did not answer in time. The caller is
- * answered `wow.command.decide-timeout` (504): nothing was committed, so the same request may be sent again, though
- * what the decision did outside the log (a call to another system) may have been done. A subscription retries it, then
- * parks it, as any failure; the command intake takes one its bound ended for its aggregate's own failure.
+ * in process or from a peer); a call one of them bounded with `withTimeout` did not answer in time; or the state to
+ * decide on, a long history, did not load within `wow.log.read-timeout` while the log kept answering ([load], #10696).
+ * The caller is answered `wow.command.decide-timeout` (504): nothing was committed, so the same request may be sent
+ * again, though what the decision did outside the log (a call to another system) may have been done. A subscription
+ * retries it, then parks it, as any failure; the command intake takes one its bound ended for its aggregate's own
+ * failure.
  *
  * Never the caller's own cancellation, which the kernel lets through as it is (#8484).
  */
@@ -79,6 +82,19 @@ class DecideTimeoutException private constructor(
                 cause,
                 bounded = false,
             )
+
+        /**
+         * Loading [ref]'s state for a command ran past `wow.log.read-timeout` ([timeout]) at version [reached] while
+         * the log was still answering (#10696). Carries no cause: the underlying overrun is a
+         * [me.ahoo.wow.spi.StorageUnavailableException], which [FailureClassification] would otherwise classify as
+         * systemic.
+         */
+        fun load(ref: AggregateRef, reached: Int, timeout: Duration): DecideTimeoutException = DecideTimeoutException(
+            "Loading the state of $ref ran past wow.log.read-timeout ($timeout) at version $reached while the log " +
+                "was answering; the command committed nothing.",
+            cause = null,
+            bounded = false,
+        )
 
         /** [thrown], a failure of [command]'s [function], as a decision that did not finish in time; null if not. */
         fun of(thrown: Throwable, command: Class<*>, function: String): DecideTimeoutException? = when {

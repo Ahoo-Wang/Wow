@@ -34,12 +34,18 @@ import java.time.Instant
  * asked for ([reached]). A log restored to an earlier point ends there: what it held after is not told from what was
  * never committed. [replayed] and [evolved], which fold streams the caller hands them, answer null for a gap in those,
  * for the caller to report.
+ *
+ * The log's timeout bounds a read as a whole where a caller waits for it (a state at a version or a time, a trace), and
+ * each answer of the log where a subscription rebuilds a state from a base or a snapshot it hands in ([perAnswer]).
  */
 internal class StateHistory(
     private val source: StateSourcing,
     private val log: EventLog,
     private val codec: EventCodec,
 ) {
+    /** The log as a subscription's rebuild reads it (#10416): its handler's timeout bounds the read as a whole. */
+    private val rebuilds: EventLog = log.perAnswer()
+
     suspend fun <S : Any> stateAt(
         model: AggregateModel<S>,
         ref: AggregateRef,
@@ -75,8 +81,8 @@ internal class StateHistory(
     ): CachedState? {
         require(snapshot.ref.type == model.type) { "${snapshot.ref} is not a ${model.type}." }
         require(until >= snapshot.version) { "The target version $until is before ${snapshot.version}." }
-        return source.fromSnapshot(model, snapshot, restored, log.read(snapshot.ref, snapshot.version, until))
-            ?.takeIf { reached(snapshot.ref, it, until) }
+        return source.fromSnapshot(model, snapshot, restored, rebuilds.read(snapshot.ref, snapshot.version, until))
+            ?.takeIf { reached(snapshot.ref, it, until, rebuilds) }
     }
 
     fun <S : Any> replay(
@@ -143,8 +149,8 @@ internal class StateHistory(
             return base
         }
         // Folded as the log is read, never held whole: a subscription far behind its base folds a long tail.
-        return source.replay(model, ref, base, log.read(ref, base.version + 1, version), Int.MAX_VALUE)
-            .takeIf { reached(ref, it, version) }
+        return source.replay(model, ref, base, rebuilds.read(ref, base.version + 1, version), Int.MAX_VALUE)
+            .takeIf { reached(ref, it, version, rebuilds) }
     }
 
     suspend fun <S : Any> stateAt(
@@ -201,14 +207,20 @@ internal class StateHistory(
      * Whether [state], the last one a read up to [version] folded, is the one at [version]; false when the log ends
      * before it. A read that stops short of [version] in a log that goes on past it has met a version the log lost,
      * which only the stream after it shows: that fails as any other gap ([NonContiguousHistoryException]). It is one
-     * more read of the log, on such a read alone; the very next version, committed since the read, is no gap.
+     * more read of the log, on such a read alone, bounded as that read was ([source]); the very next version, committed
+     * since the read, is no gap.
      */
-    private suspend fun reached(ref: AggregateRef, state: CachedState, version: Int): Boolean {
+    private suspend fun reached(
+        ref: AggregateRef,
+        state: CachedState,
+        version: Int,
+        source: EventLog = log,
+    ): Boolean {
         if (state.version == version) {
             return true
         }
         val expected = state.version + 1
-        val next = log.read(ref, expected).firstOrNull()
+        val next = source.read(ref, expected).firstOrNull()
         if (next != null && next.version != expected) {
             throw NonContiguousHistoryException(ref, expected, next.version)
         }

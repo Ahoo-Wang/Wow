@@ -40,10 +40,15 @@ import kotlin.time.Duration.Companion.seconds
  *   ([SnapshotStore.load][me.ahoo.wow.spi.snapshot.SnapshotStore.load], or the one-round-trip read of the snapshot with
  *   its tail) before it takes it as failed and replays the log: a snapshot is only a cache, so a store that stops
  *   answering costs a replay, not the command's wait;
- * - [logReadTimeout]: how long an event log read in the command or `/state` path (tail, replay, duplicate lookup,
- *   version slot) waits before failing as unavailable ([me.ahoo.wow.spi.StorageUnavailableException]): below the wait
- *   timeout, so a slow or hung store fails cleanly within the caller's wait. The log reads that load one state (its
- *   tail's first page, the rest of a longer one, a replay) wait that long together, not each.
+ * - [logReadTimeout]: how long a read of the event log waits for it, below the wait timeout, so a slow or hung store
+ *   fails cleanly within the caller's wait. It means one of two things:
+ *     - in the command and `/state` paths (tail, replay, duplicate lookup, version slot, trace), the wait in all. The
+ *       reads that load one command's state (its tail's first page, the rest of a longer one, a replay) wait that long
+ *       together, not each. A load that runs out of it fails as `wow.command.decide-timeout` (504,
+ *       [DecideTimeoutException]) when the log had answered, and as `wow.storage.unavailable` (503,
+ *       [me.ahoo.wow.spi.StorageUnavailableException]) when it never did; any other read fails as unavailable;
+ *     - when a subscription rebuilds a state, the wait for each answer of the log: a long replay the log keeps
+ *       answering is bounded by the handler's own timeout, and a log that stops answering fails as unavailable.
  *
  * Fields may be added.
  */
@@ -84,7 +89,7 @@ class KernelOptions(
         /**
          * How long a command's or `/state`'s event log read (tail, replay, duplicate lookup) waits by default: below
          * the default wait timeout (10 seconds), matching the backends' append timeout, so a slow or hung store fails
-         * as unavailable within the wait.
+         * the read within the wait.
          */
         val DEFAULT_LOG_READ_TIMEOUT: Duration = 5.seconds
 

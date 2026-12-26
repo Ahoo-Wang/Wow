@@ -60,7 +60,7 @@ outline: deep
 - **`wow.wait.timeout`（504）：** 表示等待超时，**不代表命令失败——命令可能已经提交**。响应体中会标明已到达的最后阶段。
   - **使用完全相同的请求 ID** 安全重试：若已提交，Wow 会按幂等重复请求直接返回原始结果。
   - 等待后续阶段（`HANDLED`、Saga 跳转或 `SNAPSHOT`）依赖订阅执行，请排查链路中是否存在停放或积压的订阅（[等待结果](../concepts/waits)）。
-- **`wow.command.decide-timeout`（504）：** 决策函数运行超过 `wow.executor.decide-timeout`（默认 2 分钟）、存储中止了语句、查询超时或 `withTimeout` 块超时。**未提交任何事件。** 查看节点 `WARN` 日志定位阻塞调用；若某聚合决策确需更长耗时，单独调高 `wow.aggregates.[<context>.<aggregate>].decide-timeout`（[聚合](../guide/aggregates)）。
+- **`wow.command.decide-timeout`（504）：** 决策函数运行超过 `wow.executor.decide-timeout`（默认 2 分钟）、存储中止了语句、查询超时、`withTimeout` 块超时，或者加载聚合的长历史超过了 `wow.log.read-timeout`，而日志一直在应答。**未提交任何事件。** 查看节点 `WARN` 日志定位阻塞调用；若某聚合决策确需更长耗时，单独调高 `wow.aggregates.[<context>.<aggregate>].decide-timeout`（[聚合](../guide/aggregates)）。若消息中写的是 `wow.log.read-timeout`，请为该聚合类型启用快照，或调高这个超时（它必须小于 `wow.wait.default-timeout`）。
 - **`wow.command.unknown`（503）：** 提交结果不确定，或对 `SHARDED` 任务的命令只有部分分区实例接受了它（转发给属主超时、命令主题未确认、存储未返回追加结果、旧节点在滚动升级期间遇到由新版本通过 `@Alias` 改名后提交的重试，或新节点返回了旧节点不认识的状态）。
   - 使用**同一请求 ID** 重试始终安全（对 `SHARDED` 任务，problem 还会带上 `taken` 与 `total` 两个计数及未接受实例的原因：拒绝了该命令的实例在原因解决之前仍会给出同样的拒绝）。
   - *滚动升级 `@Alias` 改名或回滚：* 查看节点 `WARN` 日志确认未知的命令类型名（HTTP problem 的 `detail` 为通用文案）。完成滚动升级后，重试落到新节点即可自动恢复为幂等重复。若**回滚**到了改名之前的版本，集群中不再有节点认识新名称：HTTP 重试会持续返回 `503`，Saga、定时器与命令主题入口会在耗尽重试后停放。对于停放的 **Saga**（或任何滞留后续事件的条目），请升回带有 `@Alias` 认识该名称的版本并**重试**该条目——跳过停放的 Saga 会丢弃该源聚合滞留的后续事件以及处理函数尚未发出的后续命令（[失败与重试](../guide/failures#parked-aggregates)）。仅在不滞留其他事件的单条条目上（例如在事件日志中已确认提交的单条 `wow.commands` 命令或 `wow.timers.sends` 定时槽位），才可在明确该跳过会丢弃对应命令或槽位的前提下执行跳过。
@@ -78,7 +78,7 @@ outline: deep
 | `wow.aggregate.forbidden`（403） | 创建命令指向了其他属主/空间的聚合（其他命令会返回 `404 wow.aggregate.not-found`），或在访问策略下调用方可读但无权修改/创建/变更其访问属性 | 核查调用方作用域与目标 ID（[内核检查什么](../guide/ownership#what-the-kernel-checks)），或核对策略 `write` 规则与声明（[策略在哪里生效](../guide/ownership#where-a-policy-applies)） |
 | `wow.auth.forbidden`（403） | 授权器拒绝调用方执行该命令 | 检查调用方角色或授权策略 |
 | `wow.call.command-forbidden`（403） | 对端服务调用了未在其 `wow.callers` 中放行的命令 | 在目标服务的 `wow.callers` 中添加该命令 |
-| `wow.storage.unavailable`（503） | 底层存储不可达 | 排查数据库状态；用同一请求 ID 重试 |
+| `wow.storage.unavailable`（503） | 底层存储不可达，或日志读取在 `wow.log.read-timeout` 内没有得到任何应答（命令加载状态时日志持续应答但超过该时限，返回的是 `504 wow.command.decide-timeout`） | 排查数据库状态；用同一请求 ID 重试 |
 | `wow.node.standby`（503） | 节点处于迁移切换待命状态 | 在切换窗口激活节点（[部署模型](./topology#standby-for-a-migrations-cut-over)） |
 | `wow.node.starting`（503） | 节点先打开内部端口，仍在完成启动初始化（待命判定、存储 schema、主题检查） | 无需干预，Wow 客户端会自动切往其他节点；若持续不恢复请查启动日志 |
 | `wow.command.failed`（500，`"stored event '…' at revision … could not be read"`） | 状态重放时无法解码或升级历史事件（如未加 `@Upgrade` 就改名或收窄了字段） | 为指定修订号补充 `@Upgrade`（或恢复 schema 兼容），发布后重试；本次命令未提交（[事件演进](../guide/event-evolution)） |

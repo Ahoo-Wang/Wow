@@ -48,7 +48,8 @@ import tools.jackson.core.JacksonException
  * a reader that misses an aggregate another reader is rebuilding waits for that rebuild, then reads again, so the view
  * it left, at this version or the one before, is evolved rather than the log replayed again. One that replays more
  * than a page of the log runs under the node's [ReplayGate]; a gate that refuses it fails the read as a busy store,
- * which the subscription retries as backpressure. One of a page or less runs at once.
+ * which the subscription retries as backpressure. One of a page or less runs at once. The log's read timeout bounds
+ * the wait for each of its answers; the rebuild as a whole is bounded by the handler's own timeout (#10416).
  *
  * A rebuilt state is put back into the views, so the next commit of the aggregate, for this reader or another
  * behind it, evolves it with one stream rather than replaying the log again: a subscription behind the snapshot
@@ -170,8 +171,9 @@ class SharedStateReader(
             }
             null -> {
                 logRead()
-                // A subscription sees the state of every commit it handles, however long the history: no replay limit.
-                kernel.stateAt(model, ref, version, maxReplay = Int.MAX_VALUE)
+                // A subscription sees the state of every commit it handles, however long the history: no replay limit,
+                // and the log's timeout bounds each of its answers, as from any other base (#10416).
+                kernel.stateAt(model, ref, version, CachedState(model.initialState(ref), 0))
             }
         }
         checkNotNull(state) { "The log does not hold $ref@$version." }

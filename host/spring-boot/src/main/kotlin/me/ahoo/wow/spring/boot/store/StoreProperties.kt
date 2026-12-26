@@ -73,10 +73,13 @@ class LogProperties {
         HandoffOptions(probeInterval = maxPollInterval.toKotlinDuration())
 
     /**
-     * How long an event log read in the command or `/state` path (tail, replay, duplicate lookup) waits before failing
-     * as unavailable (`wow.storage.unavailable`): below `wow.wait.default-timeout`, so a slow or hung log store fails
-     * within the caller's wait. When unset, defaults to 5 seconds or half of `wow.wait.default-timeout`, whichever is
-     * shorter.
+     * How long an event log read waits: below `wow.wait.default-timeout`, so a slow or hung log store fails within the
+     * caller's wait. For a command's load of a state (its tail, the rest of a long one, a replay, all together) and for
+     * a `/state` or trace read, it bounds the total wait: a load whose log answered before the time ran out fails with
+     * `wow.command.decide-timeout` (504), and a log that gave no answer with `wow.storage.unavailable` (503). When a
+     * subscription rebuilds a state, it bounds the wait for each answer: a long replay finishes within the handler's
+     * `retry.timeout`, while a hung log still fails and pauses the partition. When unset, defaults to 5 seconds or half
+     * of `wow.wait.default-timeout`, whichever is shorter.
      */
     var readTimeout: Duration? = null
 
@@ -91,7 +94,7 @@ class LogProperties {
             "wow.log.read-timeout",
             explicit,
             "Set it above zero and below wow.wait.default-timeout ($defaultWaitTimeout), so a slow log read fails " +
-                "as unavailable within the command's wait.",
+                "within the command's wait.",
         ) {
             "A log read's timeout of $explicit is not between zero and a command's default wait of " +
                 "$defaultWaitTimeout."

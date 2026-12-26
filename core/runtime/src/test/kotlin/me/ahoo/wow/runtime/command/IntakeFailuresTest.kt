@@ -43,6 +43,7 @@ import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import tools.jackson.databind.node.JsonNodeFactory
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /** How the intake's subscription classifies a command that settled FAILED, by its code as a saga's command is. */
 class IntakeFailuresTest {
@@ -110,6 +111,19 @@ class IntakeFailuresTest {
         val store = intakeFailureOf(command.id, command.ref, failed(ResultCodes.DECIDE_TIMEOUT, limited))
         store.assert().isNotInstanceOf(AggregateOwnFailure::class.java)
         RuntimeFailures.DEFAULT.classify(store, null).assert().isEqualTo(FailureClass.RECOVERABLE)
+    }
+
+    @Test
+    fun `a load that overran while its log answered is recoverable, so the intake parks its aggregate alone`() {
+        // #10696: neither an outage, which pauses the partition, nor the hung decision its bound ended.
+        val overrun = DecideTimeoutException.load(command.ref, 512, 5.seconds)
+        val here = intakeFailureOf(command.id, command.ref, failed(ResultCodes.DECIDE_TIMEOUT, overrun))
+        // Another node's reply carries only the code.
+        val elsewhere = intakeFailureOf(command.id, command.ref, failed(ResultCodes.DECIDE_TIMEOUT))
+        for (failure in listOf(here, elsewhere)) {
+            failure.assert().isNotInstanceOf(AggregateOwnFailure::class.java)
+            RuntimeFailures.DEFAULT.classify(failure, null).assert().isEqualTo(FailureClass.RECOVERABLE)
+        }
     }
 
     @Test
