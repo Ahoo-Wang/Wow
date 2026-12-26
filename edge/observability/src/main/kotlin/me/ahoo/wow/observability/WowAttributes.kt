@@ -19,6 +19,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.runtime.subscription.ParkedNotice
+import me.ahoo.wow.spi.observation.CommandHookFailed
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -190,6 +191,14 @@ object WowMetrics {
         "The commands their aggregate's decision rejected, a business outcome rather than a failure, with or without " +
             "events; by the rejection's code.",
         tags = listOf(CONTEXT, AGGREGATE, ERROR_TYPE),
+    )
+
+    val COMMAND_HOOK_FAILURES: MetricSpec = MetricSpec.counter(
+        "wow.command.hook.failures",
+        "The onAppendFailure compensations and afterAppend actions registered by decide functions that failed, " +
+            "by kind. Each action is tried once; a failure is logged with the command and aggregate, and counted here.",
+        tags = listOf(CONTEXT, AGGREGATE, KIND),
+        values = mapOf(KIND to CommandHookFailed.Kind.entries.map { it.value }),
     )
 
     val FORWARD_FAILURES: MetricSpec = MetricSpec.counter(
@@ -547,7 +556,8 @@ object WowMetrics {
 
     /** Every metric above. */
     val ALL: List<MetricSpec> = listOf(
-        COMMAND_DURATION, COMMAND_REFUSALS, COMMAND_REJECTIONS, FORWARD_FAILURES, ROUTE_LOOKUPS, ROUTE_READS,
+        COMMAND_DURATION, COMMAND_REFUSALS, COMMAND_REJECTIONS, COMMAND_HOOK_FAILURES, FORWARD_FAILURES, ROUTE_LOOKUPS,
+        ROUTE_READS,
         WAIT_TIMEOUTS, SIGNAL_DROPS,
         EXECUTOR_IN_FLIGHT, EXECUTOR_LANES, APPEND_QUEUE_DEPTH, TAIL_READS, STATE_CACHE_LOOKUPS, STATE_CACHE_EVICTIONS,
         STATE_CACHE_INVALIDATIONS, SHARED_STATE_REBUILDS, SHARED_STATE_REBUILD_WAIT, STORE_FALLBACKS,

@@ -38,6 +38,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.observation.CommandHookFailed
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.KeyReservations
@@ -138,13 +139,18 @@ class ReservationSubscriptionTest {
         @Volatile
         var failing = false
 
+        val failedWrites = AtomicInteger()
+
         override suspend fun read(scope: ReservationScope, digest: String, majority: Boolean): String? {
             asked += digest
             return delegate.read(scope, digest, majority)
         }
 
         override suspend fun replace(scope: ReservationScope, digest: String, before: String?, after: String?): Boolean {
-            check(!failing) { "The reservation store is down." }
+            if (failing) {
+                failedWrites.incrementAndGet()
+                error("The reservation store is down.")
+            }
             return delegate.replace(scope, digest, before, after).also { if (it && after == null) freed += digest }
         }
     }
@@ -153,26 +159,33 @@ class ReservationSubscriptionTest {
     private val reservations = InMemoryReservationStore()
     private val store = RecordingStore(reservations)
     private val log = InMemoryEventLog(partitions = 2)
-
-    /** A node that dies after each commit: the subscription alone settles the keys. */
-    private val kernel = kernelOn(CrashingAfterAppend(reservations))
     private val lost = CopyOnWriteArrayList<String>()
+    private val hookFailures = CopyOnWriteArrayList<CommandHookFailed>()
     private val observer = object : Observer {
         override fun observed(event: ObservedEvent) {
             when (event) {
                 is ObservedEvent.ReservationLost -> lost += event.context
+                is CommandHookFailed -> hookFailures += event
                 else -> Unit
             }
         }
     }
+
+    /** A node that dies after each commit: the subscription alone settles the keys. */
+    private val kernel = kernelOn(CrashingAfterAppend(reservations))
     private val confirming =
         ReservationSubscription("shop", KeyReservations(store, log, clock::millis, TTL), observer)
     private val ledger = InMemoryFailureLedger()
     private val sequence = AtomicInteger()
     private val runtimes = CopyOnWriteArrayList<SubscriptionRuntime>()
 
-    private fun kernelOn(store: ReservationStore) =
-        Kernel(log, clock = clock::millis, reservations = store, options = KernelOptions(reservationTtl = TTL))
+    private fun kernelOn(store: ReservationStore) = Kernel(
+        log,
+        clock = clock::millis,
+        reservations = store,
+        observer = observer,
+        options = KernelOptions(reservationTtl = TTL),
+    )
 
     private fun runtime(
         checkpoints: CheckpointStore = InMemoryCheckpointStore(),
@@ -470,11 +483,14 @@ class ReservationSubscriptionTest {
             register("u-1", "ahoo")
             eventually { parkedReason("u-1") != null }
             row("ahoo")!!.conf.assert().isNull()
+            store.failedWrites.get().assert().isGreaterThan(0)
+            hookFailures.assert().isEmpty()
 
             store.failing = false
             runtime.retry(SystemSubscriptions.RESERVATION, user("u-1")).assert().isEqualTo(RetryOutcome.RESOLVED)
             confirmedBy("ahoo", "u-1").assert().isTrue()
             parkedReason("u-1").assert().isNull()
+            hookFailures.assert().isEmpty()
         }
 
     @Test

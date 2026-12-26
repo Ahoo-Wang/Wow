@@ -208,7 +208,7 @@ internal class Batching(
         val encode = scopes.encoder(model)
         val wait = entry.wait.beyondCommitted()
         val observation = executing ?: executing(entry, commandType.name)
-        val attempt = scopes.open(command, current, wait, encode)
+        val attempt = scopes.open(command, current, wait, encode, commandType = commandType.name)
         val prepared = try {
             observation.within {
                 preparation.prepare(
@@ -238,9 +238,10 @@ internal class Batching(
             return null
         }
         if (prepared !is Prepared.Append) {
-            attempt.compensate()
+            val done = prepared as Prepared.Done
+            attempt.compensate(done.compensationReason())
             // Refused once its events evolved the state, which may have changed in place: the state is dropped.
-            if ((prepared as Prepared.Done).evolved) members.tainted = true
+            if (done.evolved) members.tainted = true
             return null
         }
         return BatchMember(command, commandType, requests, attempt, prepared.stream, prepared.evolved, observation)
@@ -326,7 +327,7 @@ internal class Batching(
                 // Not appended: handed back, and observed by the run that settles it.
                 behindStopped(appended[at], surely) ?: run {
                     surely = true
-                    member.attempt.compensate()
+                    member.attempt.compensate(CompensationReason.NOT_APPENDED)
                     return@mapIndexed BatchOutcome.Again
                 }
             } else {

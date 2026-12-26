@@ -89,6 +89,7 @@ The spans carry the context, aggregate, tenant, command and subscription as attr
 | `wow.command.duration` | Timer | A command's execution, from taking it to its outcome, by outcome |
 | `wow.command.refusals` | Counter | Commands that ended before the kernel took them: refusals, busy lanes or nodes, unavailable stores |
 | `wow.command.rejections` | Counter | Commands their aggregate rejected, with or without events, by the rejection's code: business outcomes, not failures |
+| `wow.command.hook.failures` | Counter | `onAppendFailure` compensations and `afterAppend` actions registered by decide functions that failed, by kind (`compensation`, `after-append`) |
 | `wow.subscription.lag` | Timer | From a commit to a subscription handling it; none for a commit its filter passes over, such as one without the event a handler names |
 | `wow.subscription.backlog` | Gauge | The entries of a partition, of a log or a topic, after a subscription's position; above 0 while it still looks for the instant it starts at |
 | `wow.subscription.progress` | Gauge | A subscription's position over the partition's head, 0 to 1: a rebuild's progress; 0 while it still looks for the instant it starts at |
@@ -136,5 +137,6 @@ A rejection a saga's `@OnRejected` handler accepts, deriving nothing, is logged 
 | `wow.timer.delay` growing | Timers fire late | The node's load, the timers' store |
 | `wow.subscription.offset.gaps` above 0 | A subscription skipped or stopped at retained data | The topic's retention |
 | `wow.reservation.losses` above 0 | A commit reserved a unique key that another aggregate now holds, or nobody does; its aggregate is parked under `wow.reservation` | The error log, which names the key's namespace and both aggregates; [how to settle it](./troubleshooting#a-commit-lost-its-reserved-key) |
+| `wow.command.hook.failures` above 0 | A decide function's `onAppendFailure` compensation (`wow.kind=compensation`) or `afterAppend` action (`wow.kind=after-append`) threw; each action is tried once | The WARN log (names command id, command type, aggregate and reason) or the failed command's error log; reconcile any outside act that did not undo |
 | `wow.node.fatal.errors` above 0 | A node ran out of memory, or met another fatal error of the JVM, and handed its partitions off; it waits for its restart | Its ERROR log; the heap's size ([Kubernetes](./kubernetes#memory)) |
 | `wow.command.refusals` with `error.type=wow.command.busy` | Nodes refuse commands under load | The number of nodes, the store's latency |

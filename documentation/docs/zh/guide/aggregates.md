@@ -298,7 +298,7 @@ suspend fun onCommand(command: LendBook, queries: NodeQueryApi, scope: DecideSco
 | `reject(code, message)` | 以错误码和可选 `extensions` 拒绝命令（[拒绝与错误码](./rejections#reject-with-a-code)） |
 | `reserve(namespace, key)` / `release(namespace, key)` | 原子预留或释放跨聚合唯一键（[唯一键](./unique-keys#reserve-a-key)） |
 | `onAppendFailure { … }` / `attemptKey()` | 为外部副作用注册追加失败补偿与本次尝试唯一键（[见下文](#undo-an-outside-act)） |
-| `afterAppend { … }` | 提交成功后尽力执行的钩子（适合预热缓存；必须可靠执行的动作请放到 Saga/反应器） |
+| `afterAppend { … }` | 提交成功后尽力执行一次的钩子；失败时记录日志并计数（`wow.command.hook.failures`），不会抛出（必须可靠执行的动作请放到 Saga/反应器） |
 | `schedule(key, rule, command, target)` / `cancelSchedule(key)` | 与事件原子提交定时命令或取消定时（命令类须在 `@OnCommand(schedules = [...])` 中声明） |
 
 挂起决策内启动的并发子协程可同时调用 `DecideScope`（同一次尝试的预留共用同一个占用 ID）；决策结束后再调用 `reserve`、`release`、`schedule` 或 `cancelSchedule`，或尝试尘埃落定后再调用 `onAppendFailure`、`afterAppend` 或 `putResult`，都会立即抛出 `Misuse.State`。
@@ -331,8 +331,8 @@ suspend fun onCommand(command: PayOrder, scope: DecideScope): Decision {
 - **两类外部调用**：
   1. **可撤销调用**使用 `scope.attemptKey()`（每次尝试全新生成），防止冲突或拒绝重试时命中已被撤销调用的缓存应答。
   2. **不撤销的 Wow 客户端调用**默认自动根据当前命令和调用序号派生确定性请求 ID（[重试与幂等矩阵](../reference/retry-and-idempotency#derived-request-ids-in-decide-functions-and-service-routes)）。
-- **何时触发 `onAppendFailure`**：拒绝、`Decision.NoOp`、抛异常、版本冲突（重决前）、存储确凿拒收或检测到重复请求时，按后进先出顺序无超时等待执行。
-- **无法触发的场景**：追加结果未知（`wow.command.unknown`）或进程宕机——对不可逆外部动作应同时配置外部过期或对账机制。
+- **何时触发 `onAppendFailure`**：拒绝、`Decision.NoOp`、抛异常、版本冲突（重决前）、存储确凿拒收、请求作废、批处理未追加成员或检测到重复请求时，按后进先出顺序无超时等待执行。每个补偿或 `afterAppend` 动作只尝试一次；每次失败都计入 `wow.command.hook.failures`（`wow.kind=compensation` 或 `after-append`），非致命失败要么附加到补偿所撤销的异常上，要么记录日志（写明命令 ID、命令类型、聚合与原因）。
+- **无法触发的场景**：追加结果未知（`wow.command.unknown`）或进程宕机——对不可逆外部动作应同时配置外部过期或对账机制（同时也兜底补偿执行失败的情况）。
 - **唯一键预留（`reserve`）**：自动注册自身补偿（确凿未追加时放弃持有）。预留与释放的键随追加事件一起写入日志，由内置 `wow.reservation` 订阅按日志确认与释放，因此未知结果或追加后崩溃均不会丢失；内核在追加后也会立即释放，让被释放的键立刻空闲。仅当没有任何已追加条目记录该持有时，才在 30 秒过期后由下一次预留接管。
 - **测试**：在 `aggregateSpec` 中使用 `whenConflicted`、`expectCompensated` 与 `expectContended`（[测试领域代码](./testing)）。
 

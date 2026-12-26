@@ -750,6 +750,20 @@ public final class me/ahoo/wow/spi/log/Transport$Companion {
 	public static synthetic fun of$default (Lme/ahoo/wow/spi/log/Transport$Companion;Lme/ahoo/wow/spi/wait/WaitContext;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/spi/log/Transport;
 }
 
+public final class me/ahoo/wow/spi/observation/CommandHookFailed : me/ahoo/wow/spi/observation/ObservedEvent {
+	public final fun getKind ()Lme/ahoo/wow/spi/observation/CommandHookFailed$Kind;
+	public final fun getType ()Lme/ahoo/wow/api/aggregate/AggregateType;
+}
+
+public final class me/ahoo/wow/spi/observation/CommandHookFailed$Kind : java/lang/Enum {
+	public static final field AFTER_APPEND Lme/ahoo/wow/spi/observation/CommandHookFailed$Kind;
+	public static final field COMPENSATION Lme/ahoo/wow/spi/observation/CommandHookFailed$Kind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getValue ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/spi/observation/CommandHookFailed$Kind;
+	public static fun values ()[Lme/ahoo/wow/spi/observation/CommandHookFailed$Kind;
+}
+
 public abstract interface class me/ahoo/wow/spi/observation/Observation {
 	public static final field Companion Lme/ahoo/wow/spi/observation/Observation$Companion;
 	public static final field NONE Lme/ahoo/wow/spi/observation/Observation;

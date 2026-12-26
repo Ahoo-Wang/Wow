@@ -103,7 +103,7 @@ internal class Appends(
                 attempt.afterAppend()
             } else {
                 // The refused decision's reservations are released, as for a rejection that writes nothing.
-                attempt.compensate()
+                attempt.compensate(CompensationReason.REJECTED)
                 observer.rejected(stream.ref.type, commandType.name, rejection, attempt.command, withEvents = true)
             }
             CommandOutcome.Committed(
@@ -120,14 +120,14 @@ internal class Appends(
         }
 
         is AppendOutcome.AlreadyCommitted -> {
-            attempt.compensate()
+            attempt.compensate(CompensationReason.DUPLICATE)
             // Answered as the request-id lookup answers it: within the scope that sent it. With the recent
             // requests, a request id reused on another aggregate of the type reaches only this key.
             requests.duplicateOf(appended.existing)
         }
 
         is AppendOutcome.Conflict -> {
-            attempt.compensate()
+            attempt.compensate(CompensationReason.CONFLICT)
             // Decided again only once compensated, and only while the caller still waits.
             currentCoroutineContext().ensureActive()
             null
@@ -137,7 +137,7 @@ internal class Appends(
         is AppendOutcome.Rejected -> {
             // Nothing of this attempt was committed and nothing will be: compensated, and failed as a refusing backend
             // always failed, unless the request is committed (a retry decided again on a later state).
-            attempt.compensate()
+            attempt.compensate(CompensationReason.REFUSED)
             requests.failed(appended.cause)
         }
 
@@ -151,7 +151,7 @@ internal class Appends(
 
         // The request was voided: nothing of it is committed and nothing ever will be, so its retries meet the void too.
         AppendOutcome.Voided -> {
-            attempt.compensate()
+            attempt.compensate(CompensationReason.VOIDED)
             requests.voided()
         }
     }
