@@ -516,6 +516,14 @@ object WowMetrics {
         tags = listOf(CONTEXT),
     )
 
+    val TIMER_OVERDUE: MetricSpec = MetricSpec.gauge(
+        "wow.timer.overdue",
+        "How long the oldest timer due on this node has waited to be sent, 0 while none is overdue: a store or a " +
+            "target that fails, or timers that come due faster than they are sent.",
+        tags = listOf(CONTEXT),
+        unit = "seconds",
+    )
+
     val QUERY_DURATION: MetricSpec = MetricSpec.timer(
         "wow.query.duration",
         "A query of an aggregate type's snapshots or events, from its admission to its end.",
@@ -566,7 +574,8 @@ object WowMetrics {
         ACCESS_WALKED, MAINTENANCE_SKIPPED, ACCESS_WALK_PENDING, ACCESS_WALK_WALKED,
         SUBSCRIPTION_LAG, POSITION, BACKLOG, PROGRESS, STALLED, PARKED_AGGREGATES,
         PARKED_NOTICES, PAUSED_PARTITIONS, PAUSED_NOTICES, THROTTLED_PARTITIONS, THROTTLED_NOTICES,
-        BACKPRESSURE_REFUSALS, UNDECODABLE_MESSAGES, OFFSET_GAPS, TRIMMED_STARTS, FATAL_ERRORS, TIMER_DELAY, QUERY_DURATION, DATASET_QUERY_DURATION,
+        BACKPRESSURE_REFUSALS, UNDECODABLE_MESSAGES, OFFSET_GAPS, TRIMMED_STARTS, FATAL_ERRORS, TIMER_DELAY,
+        TIMER_OVERDUE, QUERY_DURATION, DATASET_QUERY_DURATION,
         QUERY_LIMIT_CURRENT, QUERY_PRESSURE, QUERY_LIMIT_DECREASES,
     )
 

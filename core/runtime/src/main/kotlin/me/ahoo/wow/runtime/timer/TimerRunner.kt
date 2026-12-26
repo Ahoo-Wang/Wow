@@ -16,13 +16,10 @@ package me.ahoo.wow.runtime.timer
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.FailureClassification
@@ -30,6 +27,7 @@ import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.runtime.cluster.PartitionWork
+import me.ahoo.wow.runtime.health.LoopReport
 import me.ahoo.wow.runtime.node.TimerTriggerResult
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.Fatals
@@ -43,14 +41,10 @@ import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.timer.TimerStore
 import java.time.Clock
 import java.time.Instant
-import java.util.TreeSet
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
-import kotlin.math.roundToLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.nanoseconds
-import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
@@ -132,7 +126,16 @@ class TimerRunner(
     internal val options: TimerOptions get() = loop.options
     internal val clock: Clock get() = loop.clock
     internal val scope: CoroutineScope get() = loop.scope
-    private val parts = ConcurrentHashMap<Int, Part>()
+    private val parts = ConcurrentHashMap<Int, TimerPart>()
+
+    /** How the loop's reads of the timers due in this runner's partitions go. */
+    internal val reads = LoopReport.open(scope.coroutineContext, "reads of $context")
+
+    /** How the writes of its timers go, made as timers come due or an operator acts: claims, outcomes, renewals. */
+    internal val writes = LoopReport.open(scope.coroutineContext, "writes of $context", onDemand = true)
+
+    /** How the parking of its timers goes: the ledger entry of the target, then the timer. */
+    internal val parks = LoopReport.open(scope.coroutineContext, "parks of $context", onDemand = true)
 
     /** The claims manual `@OnSchedule` job runs take on their job instances' tick timers. */
     internal val manualJobs = ManualJobClaims(this)
@@ -155,7 +158,7 @@ class TimerRunner(
 
     /** Starts sending the timers of [partition], which the node has just acquired; nothing when it does already. */
     override suspend fun startPartition(partition: Int) {
-        parts.computeIfAbsent(partition) { Part(it) }
+        parts.computeIfAbsent(partition) { TimerPart(it, loop, timeSource) }
         loop.register(this)
     }
 
@@ -166,6 +169,14 @@ class TimerRunner(
     override suspend fun stopPartition(partition: Int) {
         parts.remove(partition)?.job?.cancelAndJoin()
         flush()
+        forgetFailuresIfIdle()
+    }
+
+    /** Clears the reports once this runner owns no partition: what fails of its timers is their next owner's to tell. */
+    internal fun forgetFailuresIfIdle() {
+        if (parts.isEmpty()) {
+            listOf(reads, writes, parks).forEach(LoopReport::clear)
+        }
     }
 
     /**
@@ -196,9 +207,9 @@ class TimerRunner(
         operatorActions.fireNow(owner, key, now)
 
     /** The partition [partition] this runner sends, or null when it does not own it. */
-    internal fun partOf(partition: Int): Part? = parts[partition]
+    internal fun partOf(partition: Int): TimerPart? = parts[partition]
 
-    internal fun reserveLocal(part: Part, timerId: String): Boolean = synchronized(part) {
+    internal fun reserveLocal(part: TimerPart, timerId: String): Boolean = synchronized(part) {
         if (!part.sending.add(timerId)) {
             return false
         }
@@ -244,13 +255,11 @@ class TimerRunner(
     /** Takes [due], the timers the loop just read, into the wheel of each partition, but those being sent. */
     internal fun load(due: List<Timer>) {
         val byPartition = due.groupBy { it.partition }
-        parts.values.forEach { part ->
-            synchronized(part) {
-                part.wheel.clear()
-                byPartition[part.partition].orEmpty().filterNot { it.id in part.sending }.forEach(part.wheel::add)
-            }
-        }
+        parts.values.forEach { part -> part.load(byPartition[part.partition].orEmpty()) }
     }
+
+    /** The timers due by [now] in the partitions this runner sends, whose sending is not settled ([overdue]). */
+    internal fun due(now: Long): List<Timer> = parts.values.flatMap { it.due(now) }
 
     /**
      * Sends what is due by [now] (the clock's epoch milliseconds) in each partition, as fast as the partitions'
@@ -295,9 +304,9 @@ class TimerRunner(
         val batch = generateSequence { settling.poll() }.toList()
         if (batch.isEmpty()) return
         try {
-            quietly("write the outcomes of ${batch.size} timers") { store.settle(batch.map { it.change }) }
+            writes.attempt("write the outcomes of ${batch.size} timers") { store.settle(batch.map { it.change }) }
         } finally {
-            batch.forEach { it.part.sending.remove(it.change.loaded.id) }
+            batch.forEach { it.part.done(it.change.loaded.id) }
         }
         // A recurring timer's next slot goes straight back into the wheel; its claim fails if the write did not land.
         batch.forEach { offer(it.change.next) }
@@ -337,7 +346,7 @@ class TimerRunner(
      * node sends it again, and the next owner of the partition sends it once its claim lapses.
      */
     @Suppress("TooGenericExceptionCaught") // Rethrown once the timer is no longer marked as being sent.
-    private suspend fun fire(part: Part, timer: Timer) {
+    private suspend fun fire(part: TimerPart, timer: Timer) {
         try {
             attempt(part, timer)
         } catch (escaped: Throwable) {
@@ -345,13 +354,13 @@ class TimerRunner(
                 loop.fatals.record(Component.TIMER, context, fatal, part.partition)
                 throw fatal
             }
-            part.sending.remove(timer.id)
+            part.done(timer.id)
             throw escaped
         }
     }
 
     @Suppress("TooGenericExceptionCaught") // Whatever fails is a technical failure of this attempt.
-    private suspend fun attempt(part: Part, timer: Timer) {
+    private suspend fun attempt(part: TimerPart, timer: Timer) {
         val now = loop.clock.millis()
         if (timer.status == TimerStatus.FIRING && timer.slotDueAt > now) {
             // A lapsed claim of a slot not due yet, which only a manual run or fire takes (#8971): put back as it was,
@@ -407,7 +416,7 @@ class TimerRunner(
      * or a store that failed), and the timer is left to the next load.
      */
     private suspend fun claim(
-        part: Part,
+        part: TimerPart,
         loaded: Timer,
         current: Timer,
         now: Long,
@@ -418,11 +427,11 @@ class TimerRunner(
             dueAt = now + options.claimTtl.inWholeMilliseconds,
             expireFrom = if (preserveExpiry) current.expireFrom ?: current.dueAt else current.expireFrom,
         )
-        val won = quietly("claim the timer ${loaded.id}") {
+        val won = writes.attempt("claim the timer ${loaded.id}") {
             store.settle(listOf(TimerChange(loaded, claimed))).single()
         }
         if (won != true) {
-            part.sending.remove(loaded.id)
+            if (won == null) part.missed(loaded.id) else part.done(loaded.id)
             part.busy.remove(loaded.id)
             return null
         }
@@ -437,7 +446,7 @@ class TimerRunner(
      * message, which quotes the rule.
      */
     private suspend fun failedUnreadable(
-        part: Part,
+        part: TimerPart,
         timer: Timer,
         failure: UnreadableScheduleRuleException,
         now: Long,
@@ -461,7 +470,7 @@ class TimerRunner(
             expireFrom = null,
         )
 
-    internal fun settle(part: Part, loaded: Timer, next: Timer) {
+    internal fun settle(part: TimerPart, loaded: Timer, next: Timer) {
         settling += Settling(part, TimerChange(loaded, next))
         loop.wakeUp()
     }
@@ -474,7 +483,7 @@ class TimerRunner(
      * retried so since the last line, and its parking at ERROR, naming the part.
      */
     private suspend fun failed(
-        part: Part,
+        part: TimerPart,
         timer: Timer,
         failure: Throwable,
         now: Long,
@@ -528,65 +537,10 @@ class TimerRunner(
         operatorActions.park(part, timer.copyWith(expireFrom = keptExpiry), attempts, reason, now)
     }
 
-    @Suppress("TooGenericExceptionCaught") // A failed write is retried by the next poll.
-    internal suspend fun <T> quietly(action: String, block: suspend () -> T): T? = try {
-        block()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Exception) {
-        Fatals.fatalIn(failure)?.let { throw it }
-        logger.warn(failure) { "Failed to $action in $context." }
-        null
-    }
-
-    /** One partition's timers: those loaded and not sent yet ([wheel]), and those being sent or written ([sending]). */
-    internal inner class Part(val partition: Int) {
-        val job = SupervisorJob(loop.scope.coroutineContext[Job])
-        val scope = CoroutineScope(loop.scope.coroutineContext + job)
-        val wheel = TreeSet(DUE_ORDER)
-        val sending: MutableSet<String> = ConcurrentHashMap.newKeySet()
-
-        /** How many times in a row each timer's target refused it as busy, by timer id. */
-        val busy = ConcurrentHashMap<String, Int>()
-        val unknown = UnknownJobTicks.PartState()
-        val permits = Semaphore(options.parallelism)
-
-        /** The time between two sends at the partition's rate, none without one. */
-        private val interval: Duration =
-            options.maxFireRate?.let { (NANOS_PER_SECOND / it).roundToLong().coerceAtLeast(1).nanoseconds }
-                ?: Duration.ZERO
-
-        /** When the partition may send its next timer, by its rate. */
-        private var next: TimeMark = timeSource.markNow()
-
-        /**
-         * The first timer of the wheel, out of it with a permit taken, when it is due by [now] and the rate lets it go
-         * now; null otherwise. Called under the part's monitor.
-         */
-        fun take(now: Long): Timer? {
-            val first = wheel.firstOrNull() ?: return null
-            if (first.dueAt > now || next.hasNotPassedNow() || !permits.tryAcquire()) {
-                return null
-            }
-            return wheel.pollFirst()
-        }
-
-        /** One timer sent: the next one may go [interval] after the later of now and the previous allowance. */
-        fun fired() {
-            val now = timeSource.markNow()
-            next = (if (next.hasPassedNow()) now else next) + interval
-        }
-
-        fun untilNextFire(): Duration = (-next.elapsedNow()).coerceAtLeast(Duration.ZERO)
-    }
-
     /** A change waiting for the next [flush], of a timer of [part]. */
-    private class Settling(val part: Part, val change: TimerChange)
+    private class Settling(val part: TimerPart, val change: TimerChange)
 
     private companion object {
         val logger = KotlinLogging.logger {}
-
-        val DUE_ORDER: Comparator<Timer> = compareBy<Timer>({ it.dueAt }, { it.id })
-        const val NANOS_PER_SECOND = 1_000_000_000.0
     }
 }

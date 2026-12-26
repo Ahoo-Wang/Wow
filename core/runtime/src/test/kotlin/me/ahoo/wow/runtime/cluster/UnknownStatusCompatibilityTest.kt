@@ -43,6 +43,7 @@ import me.ahoo.wow.runtime.binding.DerivedCommands
 import me.ahoo.wow.runtime.call.SagaCalls
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.command.CommandIntake
+import me.ahoo.wow.runtime.health.LoopReport
 import me.ahoo.wow.runtime.node.CommandOutcomeStatus
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.schedule.ScheduleJobRuntime
@@ -236,7 +237,7 @@ class UnknownStatusCompatibilityTest : ClusterTestCase() {
     fun `ScheduleJobRuntime retries on an unknown status instead of counting the job in line (M1)`(): Unit =
         runBlocking {
             val attempts = AtomicInteger()
-            val logged = LoggedEvents.of<ScheduleJobRuntime>()
+            val logged = LoggedEvents.of<LoopReport>()
             ScheduleJobRuntime.send(
                 model = depositModel,
                 commands = listOf(accountRef to Deposit(1)),
@@ -261,8 +262,10 @@ class UnknownStatusCompatibilityTest : ClusterTestCase() {
                 }
             }
             attempts.get().assert().isEqualTo(2)
-            logged.use { it.messages.single() }.assert()
-                .contains("a status this node does not know: whether it committed is unknown")
+            val lines = logged.use { it.messages }.filter { "job bank." in it }
+            lines.size.assert().isEqualTo(2)
+            lines.first().assert().contains("failed to bring the instance $accountRef in line: UNKNOWN; it tries again")
+            lines.last().assert().contains("works again")
         }
 
     @Test

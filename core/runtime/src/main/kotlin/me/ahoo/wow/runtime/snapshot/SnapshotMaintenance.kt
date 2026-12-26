@@ -29,7 +29,9 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.runtime.access.ClaimEpochs
 import me.ahoo.wow.runtime.access.ModelMembership
+import me.ahoo.wow.runtime.health.RoundFailures
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.subscription.RetryOutcome
@@ -250,16 +252,7 @@ class SnapshotMaintenance(
         refreshes.start(scope) { ref -> models[ref.type]?.let { refresh(it, ref, codec, gate) } == true }
         loop = scope.launchLoop("snapshot maintenance of $context") {
             delay(options.maintenanceInterval)
-            try {
-                maintain()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (
-                @Suppress("TooGenericExceptionCaught") // A run that fails is logged; the next one tries again.
-                failure: Exception,
-            ) {
-                logger.warn(failure) { "The snapshot maintenance of $context failed; it runs again." }
-            }
+            reportRound("maintain the snapshot tables") { maintain() }
         }
     }
 
@@ -280,16 +273,29 @@ class SnapshotMaintenance(
         }
     }
 
-    /** One run: claims, rebuilds, backfill checks. */
+    /**
+     * One run: claims, rebuilds, backfill checks, table by table. A table that fails, of a store that is down say, ends
+     * its own part of the run and no other table's; the run then fails at its end, naming every table that did.
+     */
     suspend fun maintain() {
         round++
         skips.values.forEach { it.refresh() }
-        val catchingUp = stored.any { (store, types) ->
-            types.any { type -> tables[store to type]?.let { it.backfilled || it.removed } != true }
+        val failures = RoundFailures()
+        val catchingUp = catchingUp()
+        val read = if (catchingUp) failures.attempt("the log's heads") { heads() } else null
+        stored.forEach { (store, types) ->
+            types.forEach { type -> failures.attempt("$type in $store") { maintainTable(store, type) } }
         }
-        val heads = if (catchingUp) heads() else null
-        stored.forEach { (store, types) -> types.forEach { type -> maintainTable(store, type) } }
-        previousHeads = heads?.let { round to it }
+        // Heads this run could not read leave the last ones: a table is still checked against those.
+        if (read != null || !catchingUp) {
+            previousHeads = read?.let { round to it }
+        }
+        failures.throwAll()
+    }
+
+    /** Whether a table is still to be filled, as this node last saw them: only then are the log's heads read. */
+    private fun catchingUp(): Boolean = stored.any { (store, types) ->
+        types.any { type -> tables[store to type]?.let { it.backfilled || it.removed } != true }
     }
 
     private suspend fun maintainTable(store: String, type: AggregateType) {

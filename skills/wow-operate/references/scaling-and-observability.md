@@ -33,6 +33,7 @@ Endpoints (with Spring Boot Actuator): `/actuator/health/readiness`, `/actuator/
 | `topics` | Peer topic still joining (when `wow.health.topics.required: true`) | Joining with `wow.health.topics.required: false` |
 | `subscriptions` | Never fails readiness | Lag >= `10,000`, parked >= `100` or rising, paused partition, or stalled attempt (`stalled-after` 1 m) |
 | `schedules` | Never fails readiness | Undeclared `SYSTEM`/`TENANT` job ticks retrying on this node (`unknownJobs`: `<context>.<job>`); clears on hand-off or `disable-job` |
+| `loops` | Never fails readiness | A background loop whose rounds have kept failing for `wow.health.stores.down-after` (15 s), even while the store's probe answers: timers, lease and membership upkeep, snapshot maintenance, access walks, ledger publishing, job starts, sampler. Listed as `<component>/<name>/<loop>` with `failingMillis`, `failures`, `lastError`; its WARN line has the trace |
 | `sinks` | Never fails readiness | Present when the node runs sinks: failed startup preparation, unwritten `wow_catalog` rows (names tables + missing columns or exception class; absent `wow_catalog` stays `UP`), or superseded `_state_flat` view lacking expected columns (not part of readiness) |
 | `executor` | — | Running at >= 90% of `max-in-flight` |
 | `liveness` | **Fails liveness alone:** stuck for `wow.health.liveness.stall-timeout` (3 m), fatal JVM error, or an ended internal loop. Never fails for a store outage or drain | — |
@@ -58,6 +59,7 @@ Requires `wow-observability` (`wow.observability.enabled: true` by default).
 | `wow.reservation.losses` | `> 0` | A commit reserved a key that is no longer its own: `wow.reservation` parked its aggregate, unrecoverable. The ERROR log and the parked reason name the namespace and both aggregates (or that nobody holds the key), never the key. Either have the parked aggregate release the key by a command, then retry the entry; or free the key, skip the parked entry, and have the parked aggregate reserve it again by a command so `wow.reservation` confirms it into `conf` |
 | `wow.command.hook.failures` | `> 0` | A decide function's `onAppendFailure` (`wow.kind=compensation`) or `afterAppend` (`wow.kind=after-append`) hook threw; each action is tried once. Inspect the WARN log (names command id, command type, aggregate and reason) or failed command error log, and reconcile any outside act whose undo failed |
 | `wow.timer.delay` | Growing | Check node load, timers store latency, and `wow.timers.*` backlog |
+| `wow.timer.overdue` | Growing | Due timers are not sent (`wow.timer.delay` records only those that are): read `loops` in `/actuator/health/wow`, then check the timers' store and their targets |
 | `wow.command.refusals` (`error.type=wow.command.busy`) | Sustained | Check `wow.command.duration` and store append latency; scale nodes or store, or split hot aggregate |
 | `wow.query.limit.current` | Dropping repeatedly | Inspect store write pressure; consider dedicated query pool, read replica (answers may lag: `backends-triage.md`), or indexes |
 

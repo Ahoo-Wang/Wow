@@ -81,6 +81,9 @@ import kotlin.time.Duration.Companion.seconds
  *   stop the node from serving.
  * - `schedules`: unknown non-sharded `@OnSchedule` jobs whose ticks this node keeps retrying (`unknownJobs`,
  *   `<context>.<job>`, [SchedulesHealth]); `DEGRADED` while any is present, never `DOWN` and never part of readiness.
+ * - `loops`: the background loops whose rounds have failed for [HealthOptions.storeDownAfter] with none that worked
+ *   between them, though the stores may answer their probes ([LoopsHealth]); `DEGRADED` while there is one, never
+ *   `DOWN` and never part of readiness.
  * - `executor`: the commands in flight against `wow.executor.max-in-flight`, and per context the
  *   executor's commands, appends queued, and detached `accepted` counts (`retrying`, `waitingForLedger`, `overflow`);
  *   `DEGRADED` at [HealthOptions.executorSaturation] or whenever `waitingForLedger > 0` or `overflow > 0`.
@@ -250,6 +253,7 @@ class NodeHealth(
             topics(),
             subscriptions(),
             schedules(),
+            LoopsHealth.of(node.fatals, options),
             executor(),
             liveness()
         ),
@@ -557,6 +561,7 @@ class NodeHealth(
         const val TOPICS: String = "topics"
         const val SUBSCRIPTIONS: String = "subscriptions"
         const val SCHEDULES: String = "schedules"
+        const val LOOPS: String = "loops"
         const val EXECUTOR: String = "executor"
         const val LEASE_STORE: String = "leaseStore"
 

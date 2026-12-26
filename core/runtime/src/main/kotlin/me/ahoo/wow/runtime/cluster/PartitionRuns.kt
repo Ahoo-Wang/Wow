@@ -191,13 +191,12 @@ internal class PartitionRuns(
                 withTimeoutOrNull(options.drainTimeout) { gate.inFlight.awaitZero() } ?: logger.warn {
                     "$node handed off partition $partition of ${group.display} with commands still in flight."
                 }
-                quietly("close the log's sequences of partition $partition", LOG_RESOLVES) { drained(partition) }
+                runPast(node, group, "close the log's sequences of partition $partition", LOG_RESOLVES) {
+                    drained(partition)
+                }
                 stopSubscriptions(partition)
                 leaseCalls.bounded { release(partition, gate) }
-                quietly(
-                    "drop the cached states of partition $partition",
-                    STATES_DROPPED_AGAIN
-                ) { partitionChanged(partition) }
+                dropStates(partition)
                 handedOff += partition
                 gates.remove(partition, gate)
                 logger.info { "$node handed off partition $partition of ${group.display}." }
@@ -234,10 +233,15 @@ internal class PartitionRuns(
         stopTimers(partition)
         stopIntake(partition)
         stopSubscriptions(partition)
-        quietly("drop the cached states of partition $partition", STATES_DROPPED_AGAIN) { partitionChanged(partition) }
+        dropStates(partition)
         gates.remove(partition, gate)
         progressed()
     }
+
+    private suspend fun dropStates(partition: Int) =
+        runPast(node, group, "drop the cached states of partition $partition", STATES_DROPPED_AGAIN) {
+            partitionChanged(partition)
+        }
 
     /**
      * Releases [partition]'s lease, [gate] marked released first: until the gate is removed, a renewal round that finds
@@ -245,26 +249,37 @@ internal class PartitionRuns(
      */
     private suspend fun release(partition: Int, gate: PartitionGate) {
         gate.released = true
-        quietly("release partition $partition", LEASE_EXPIRES) { leases.release(group, partition, node) }
+        runPast(node, group, "release partition $partition", LEASE_EXPIRES) { leases.release(group, partition, node) }
     }
 
     private suspend fun stopTimers(partition: Int) = timers.forEach { runner ->
-        quietly("stop the timers of partition $partition", OTHERS_STOPPED) { runner.stopPartition(partition) }
+        runPast(node, group, "stop the timers of partition $partition", OTHERS_STOPPED) {
+            runner.stopPartition(partition)
+        }
     }
 
     private suspend fun stopIntake(partition: Int) =
-        quietly("stop the command intake of partition $partition", OTHERS_STOPPED) { intake?.stopPartition(partition) }
+        runPast(node, group, "stop the command intake of partition $partition", OTHERS_STOPPED) {
+            intake?.stopPartition(partition)
+        }
 
     private suspend fun stopSubscriptions(partition: Int) = coroutineScope {
         val action = "stop the subscriptions of partition $partition"
-        runtimes.forEach { launch { quietly(action, OTHERS_STOPPED) { it.stopPartition(partition) } } }
+        runtimes.forEach { launch { runPast(node, group, action, OTHERS_STOPPED) { it.stopPartition(partition) } } }
     }
 
     /** Stops the timers, the intake and the subscriptions, each failure logged: a stop leaves none of them running. */
     suspend fun stop() {
-        timers.forEach { quietly("stop the timers of ${group.display}", REST_STOPPED) { it.stop() } }
-        quietly("stop the command intake of ${group.display}", REST_STOPPED) { intake?.stop() }
-        runtimes.forEach { quietly("stop the subscriptions of ${group.display}", REST_STOPPED) { it.stop() } }
+        timers.forEach { runPast(node, group, "stop the timers of ${group.display}", REST_STOPPED) { it.stop() } }
+        runPast(node, group, "stop the command intake of ${group.display}", REST_STOPPED) { intake?.stop() }
+        runtimes.forEach {
+            runPast(
+                node,
+                group,
+                "stop the subscriptions of ${group.display}",
+                REST_STOPPED
+            ) { it.stop() }
+        }
     }
 
     /** Forgets every partition at once, as a crash would: the gates are dropped, nothing is stopped or released. */
@@ -272,9 +287,6 @@ internal class PartitionRuns(
         gates.clear()
         handedOff.clear()
     }
-
-    private suspend fun quietly(action: String, then: String, block: suspend () -> Unit) =
-        runPast(node, group, action, then, block)
 
     private companion object {
         /** What follows a stop of one of a partition's parts that failed. */
@@ -294,42 +306,45 @@ internal class PartitionRuns(
     }
 }
 
-/** What follows a round of a loop that failed. */
-internal const val NEXT_ROUND = "retrying on the next round"
-
 /**
  * Runs [block], [action] of [node] in [group]; a failure, never a cancellation, is logged at WARN with what follows it
- * ([then]) and not thrown: the next round of a loop, or what happens all the same on the way out.
+ * ([then]) and not thrown: what happens all the same. A loop's round reports itself instead
+ * ([me.ahoo.wow.runtime.health.reportRound]).
  */
-@Suppress("TooGenericExceptionCaught") // Whatever failed, what follows it is the caller's to say.
 internal suspend fun runLogged(
     node: String,
     group: LeaseGroup,
     action: String,
     then: String,
     block: suspend () -> Unit
-) {
+) = runLogged(node, group.display, action, then, block)
+
+@Suppress("TooGenericExceptionCaught") // Whatever failed, what follows it is the caller's to say.
+private suspend fun runLogged(node: String, place: String, action: String, then: String, block: suspend () -> Unit) {
     try {
         block()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
-        logger.warn(failure) { "$node failed to $action in ${group.display}; $then." }
+        logger.warn(failure) { "$node failed to $action in $place; $then." }
     }
 }
 
 /**
  * [runLogged] for a step on the way out of a partition or a group (a hand-off, a drop, a stop, a step-out, the undo of
  * a start): a cancellation of the block's own (a timeout that escaped a store's call, say) is that step's failure,
- * logged, and the way out goes on to what follows; the caller's own cancellation is thrown (#9778). A loop's round
- * keeps [runLogged]: there a cancellation the store throws ends the loop, which its watch tells.
+ * logged, and the way out goes on to what follows; the caller's own cancellation is thrown (#9778).
  */
-internal suspend fun runPast(node: String, group: LeaseGroup, action: String, then: String, block: suspend () -> Unit) {
+internal suspend fun runPast(node: String, group: LeaseGroup, action: String, then: String, block: suspend () -> Unit) =
+    runPast(node, group.display, action, then, block)
+
+/** [runPast] for a step out of [place], a context or a service, rather than of a lease group. */
+internal suspend fun runPast(node: String, place: String, action: String, then: String, block: suspend () -> Unit) {
     try {
-        runLogged(node, group, action, then, block)
+        runLogged(node, place, action, then, block)
     } catch (cancelled: CancellationException) {
         currentCoroutineContext().ensureActive()
-        logger.warn(cancelled) { "$node failed to $action in ${group.display}, with a cancellation of its own; $then." }
+        logger.warn(cancelled) { "$node failed to $action in $place, with a cancellation of its own; $then." }
     }
 }
 

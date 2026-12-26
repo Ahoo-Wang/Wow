@@ -28,14 +28,18 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.health.failingLoopNames
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AggregatePage
+import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -171,7 +175,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
     }
 
     @Test
-    fun `a run the store refuses is an error naming it, once a run, and one the store was down for a warning`(): Unit =
+    fun `a run the store refuses is an error naming it, once a run, and one the store was down for is none`(): Unit =
         runBlocking {
             val log = InMemoryEventLog()
             unstamped(log, listOf("d-1"), "sales")
@@ -204,16 +208,44 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
             fun events(level: Level) = synchronized(logged) { logged.list.filter { it.level == level }.toList() }
             eventually { events(Level.ERROR).size >= 2 }
             failure = StorageUnavailableException("MongoDB is unavailable; retry later.")
-            eventually { events(Level.WARN).isNotEmpty() }
+            // The claim under way by now may be refused still; the one after it is the outage's.
+            val down = claims.get() + 2
+            eventually { claims.get() >= down }
+            val refused = events(Level.ERROR).size
+            eventually { claims.get() >= down + 2 }
             scope.cancel()
             logger.detachAppender(logged)
             val errors = events(Level.ERROR)
             errors.forEach { it.formattedMessage.assert().endsWith("they run again: $refusal") }
-            // One line a run, each run claiming once.
-            (errors.size + events(Level.WARN).size).assert().isLessThanOrEqualTo(claims.get())
-            events(Level.WARN).first().formattedMessage.assert()
-                .isEqualTo("The access walks of office failed; they run again.")
+            // One line a run, each run claiming once; an outage is the loop's report's to tell.
+            errors.size.assert().isEqualTo(refused).isLessThanOrEqualTo(claims.get())
+            events(Level.WARN).assert().isEmpty()
         }
+
+    @Test
+    fun `runs the store keeps failing should be named in the node's loops, until one works`(): Unit = runBlocking {
+        val log = InMemoryEventLog()
+        unstamped(log, listOf("d-1"), "sales")
+        val down = AtomicBoolean(true)
+        val failing = object : WalkLog(log) {
+            override suspend fun walk(type: AggregateType): AccessWalk? {
+                if (down.get()) throw StorageUnavailableException("The walks cannot be read.")
+                return super.walk(type)
+            }
+        }
+        val walking = walkingOf(failing, options = AccessStampOptions(walkRate = 1_000_000, interval = 10.milliseconds))
+        val fatals = NodeFatals("node-1")
+        val scope = CoroutineScope(Dispatchers.Default + fatals.contextOf(Component.NODE, "background"))
+        try {
+            walking.start(scope)
+            eventually { fatals.failingLoopNames() == listOf("node/background/access walks of office") }
+
+            down.set(false)
+            eventually { fatals.failingLoops.isEmpty() }
+        } finally {
+            scope.cancel()
+        }
+    }
 
     @Test
     fun `a walk past its run's deadline is left for the next run, which goes on from its cursor`() = runTest {

@@ -22,6 +22,7 @@ import me.ahoo.wow.runtime.node.ContextNode
 import me.ahoo.wow.runtime.node.NodeSample
 import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.node.overdueTimers
 import me.ahoo.wow.runtime.node.pauses
 import me.ahoo.wow.runtime.node.runtimes
 import me.ahoo.wow.runtime.node.stalled
@@ -56,6 +57,8 @@ import kotlin.time.DurationUnit
  * - [WowMetrics.EXECUTOR_IN_FLIGHT], [WowMetrics.EXECUTOR_LANES] and [WowMetrics.APPEND_QUEUE_DEPTH], per context: the
  *   commands in its executor, the aggregates with commands in flight, and the appends queued on its partitions,
  *   which show a store slowing down before the node refuses commands as busy.
+ * - [WowMetrics.TIMER_OVERDUE], per context: how long the oldest timer due on this node has waited to be sent
+ *   (`ServiceNode.overdueTimers`), 0 while none is overdue, and no series while the node runs the timers of no partition.
  * - [WowMetrics.ACCESS_WALK_PENDING] and [WowMetrics.ACCESS_WALK_WALKED], per context and aggregate type: 1 until the
  *   access walk of the type of this node's access schema has completed, and the aggregates it has stamped, as this
  *   node last read its log ([me.ahoo.wow.runtime.access.AccessWalking.ownWalk]); while the log records another
@@ -111,6 +114,10 @@ class NodeMetrics(
             taken += gauge(WowMetrics.EXECUTOR_IN_FLIGHT, tags, context.executor.commandsInFlight.toDouble())
             taken += gauge(WowMetrics.EXECUTOR_LANES, tags, context.executor.activeLanes.toDouble())
             taken += gauge(WowMetrics.APPEND_QUEUE_DEPTH, tags, context.log.queued.toDouble())
+        }
+        node.overdueTimers.forEach { (name, overdue) ->
+            val tags = WowMetrics.TIMER_OVERDUE.tagsOf(name)
+            taken += gauge(WowMetrics.TIMER_OVERDUE, tags, overdue.toDouble(DurationUnit.SECONDS))
         }
         node.contexts.values.mapNotNull(ContextNode::accessWalking).forEach { walks(it, taken) }
         val paused = node.pauses.paused().groupingBy { subscriptionTags(it.group, it.subscription) }.eachCount()

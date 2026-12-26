@@ -28,6 +28,7 @@ import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.replay
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.replaying
 import me.ahoo.wow.runtime.snapshot.LogProgress
@@ -46,6 +47,7 @@ import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import java.util.concurrent.ConcurrentHashMap
@@ -165,28 +167,28 @@ class AccessWalking(
     /** Runs [maintain] in [scope], at once and again immediately while a walk remains on this node, else after interval. */
     fun start(scope: CoroutineScope) {
         loop = scope.launchLoop("access walks of $context") {
-            val walking = try {
-                maintain()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (
-                @Suppress("TooGenericExceptionCaught") // A run that fails is logged; the next one tries again.
-                failure: Exception,
-            ) {
-                logFailure(failure)
-                false
-            }
-            if (!walking) {
+            val walking = reportRound("advance the access walks") { maintained() }
+            if (walking != true) {
                 delay(options.interval)
             }
         }
     }
 
-    private fun logFailure(failure: Exception) {
-        if (failure is StorageUnavailableException || failure is StorageTimeoutException) {
-            logger.warn(failure) { "The access walks of $context failed; they run again." }
-        } else {
-            logger.error(failure) { "The access walks of $context failed; they run again: ${failure.message}" }
+    /** [maintain], a failure but an outage told at once and each time: only an operator mends a refusing store. */
+    private suspend fun maintained(): Boolean = try {
+        maintain()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+        tellRefusal(failure)
+        throw failure
+    }
+
+    private fun tellRefusal(failure: Exception) {
+        if (failure !is StorageUnavailableException && failure !is StorageTimeoutException) {
+            logger.error(failure.redacted()) {
+                "The access walks of $context failed; they run again: ${failure.message}"
+            }
         }
     }
 

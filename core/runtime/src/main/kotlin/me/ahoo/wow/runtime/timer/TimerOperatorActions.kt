@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
+import me.ahoo.wow.runtime.health.LoopReport
 import me.ahoo.wow.runtime.node.CommandOutcomeStatus
 import me.ahoo.wow.runtime.node.TimerTriggerResult
 import me.ahoo.wow.runtime.node.TriggerStatus
@@ -102,7 +103,7 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         key: String,
         loaded: Timer,
         probe: Timer?,
-        part: TimerRunner.Part?,
+        part: TimerPart?,
         now: Instant?,
         realNow: Long,
         effectiveInstant: Instant,
@@ -383,13 +384,13 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
      * After it, unless the store answered that it did not take (one whose answer was lost may have), [keepEntry] sees to
      * it that the entry stands, though the partition is handed off meanwhile.
      */
-    suspend fun park(part: TimerRunner.Part, timer: Timer, attempts: Int, reason: String, now: Long) {
+    suspend fun park(part: TimerPart, timer: Timer, attempts: Int, reason: String, now: Long) {
         val entries = ParkedAggregates(runner.ledger)
         val attempt = ParkAttempt()
         val record: suspend () -> Parking = {
             attempt.run { id -> entries.park(entryOf(timer, reason, attempt.nextFailedAt(runner.clock.millis()), id)) }
         }
-        if (runner.quietly("record the parked target of the timer ${timer.id}") { record() } == null) {
+        if (runner.parks.attempt("record the parked target of the timer ${timer.id}") { record() } == null) {
             // Never parked without its entry: its last attempt is made again after the backoff, and parks then.
             val backoff = runner.options.retry.backoff(attempts)
             logger.error { "The timer ${timer.id} is not parked without its ledger entry; attempting it again in $backoff." }
@@ -409,10 +410,12 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
             timer.copyWith(status = TimerStatus.PARKED, attempts = attempts, outcome = reason, dueAt = now),
         )
         withContext(NonCancellable) {
-            val written = runner.quietly("park the timer ${timer.id}") { runner.store.settle(listOf(parked)).single() }
+            val written = runner.parks.attempt("park the timer ${timer.id}") {
+                runner.store.settle(listOf(parked)).single()
+            }
             if (written != false) keepEntry(timer.target, parked.takeIf { written == null }, record)
         }
-        part.sending.remove(timer.id)
+        part.done(timer.id)
     }
 
     /**
@@ -436,13 +439,19 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
                 record()
             }
         }
-        runner.quietly(action) { keep { unanswered != null || runner.store.parked(target).isNotEmpty() } }
+        runner.parks.attempt(action) { keep { unanswered != null || runner.store.parked(target).isNotEmpty() } }
             ?: runner.scope.launch {
-                retryForever(runner.options.retry, { action }) {
-                    keep {
-                        unanswered?.let { runner.store.settle(listOf(it)) }
-                        runner.store.parked(target).isNotEmpty()
+                // Runs on whatever the runner is given, so its report is its own, until the ledger answers.
+                val report = LoopReport.open(coroutineContext, "parks of ${runner.context}")
+                try {
+                    retryForever(runner.options.retry, { action }, { report.noted(it) }) {
+                        keep {
+                            unanswered?.let { runner.store.settle(listOf(it)) }
+                            runner.store.parked(target).isNotEmpty()
+                        }
                     }
+                } finally {
+                    report.clear()
                 }
             }
     }

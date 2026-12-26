@@ -95,6 +95,7 @@ class HostHealthTest {
                 "topics",
                 "subscriptions",
                 "schedules",
+                "loops",
                 "executor",
                 "liveness",
                 "queries",

@@ -1,0 +1,200 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.timer
+
+import kotlinx.coroutines.CompletableDeferred
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.kernel.schedule.ScheduleSlots
+import me.ahoo.wow.spi.timer.Timer
+import me.ahoo.wow.spi.timer.TimerStatus
+import org.junit.jupiter.api.Test
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * How long the oldest timer due on a runner has waited to be sent ([overdue]): what a store that fails its claims, or a
+ * target that does not answer, makes grow, and what a timer the application lets expire does not.
+ */
+class OverdueTimersTest : TimerRunnerFixtures() {
+    private val timers = FlakyTimers(store)
+
+    /** The timer of [key] on [rule], whose first slot is due [due]. */
+    private fun recurring(key: String, rule: ScheduleRule.Cron, due: Long): Timer = Timer(
+        id = "${order("o-1")}#$key@1",
+        owner = order("o-1"),
+        key = key,
+        version = 1,
+        partition = 0,
+        rule = rule,
+        dueAt = due,
+        target = order("o-1"),
+        commandType = "shop.order.CancelOrder",
+        body = """{"reason":"unpaid"}""",
+    )
+
+    private fun moveTo(time: Long) {
+        clock.advance((time - clock.millis()).milliseconds)
+    }
+
+    @Test
+    fun `a runner that owns no partition should tell nothing, before the first and after the last`(): Unit =
+        runTimerTest {
+            store.put(timer("pay"))
+            timers.writesDown = true
+            val runner = runner(timers = timers)
+            runner.overdue().assert().isNull()
+
+            runner.startPartition(0)
+            runner.overdue().assert().isEqualTo(Duration.ZERO)
+            advanceRounds(2)
+            clock.advance(30.seconds)
+            runner.overdue().assert().isEqualTo(30.seconds)
+
+            runner.stopPartition(0)
+            runner.overdue().assert().isNull()
+        }
+
+    @Test
+    fun `a due timer the store does not let be claimed should grow overdue, until it is sent`(): Unit = runTimerTest {
+        timers.writesDown = true
+        store.put(timer("pay"))
+        store.put(timer("remind", dueIn = 20.seconds))
+        val runner = runner(timers = timers)
+        runner.startPartition(0)
+        advanceRounds(2)
+        runner.overdue().assert().isEqualTo(Duration.ZERO)
+
+        // The oldest of them, in each round, whether a claim of it is under way or failed.
+        repeat(3) { round ->
+            clock.advance(30.seconds)
+            advanceRounds(2)
+            runner.overdue().assert().isEqualTo(30.seconds * (round + 1))
+        }
+
+        timers.writesDown = false
+        awaitUntil { status("pay").status == TimerStatus.FIRED && status("remind").status == TimerStatus.FIRED }
+        awaitUntil { runner.overdue() == Duration.ZERO }
+        fired.size.assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `a timer whose target does not answer should grow overdue, until it does`(): Unit = runTimerTest {
+        gates["pay"] = CompletableDeferred()
+        store.put(timer("pay"))
+        val runner = runner(timers = timers)
+        runner.startPartition(0)
+        awaitUntil { fired.size == 1 }
+
+        clock.advance(40.seconds)
+        advanceRounds(3)
+        runner.overdue().assert().isEqualTo(40.seconds)
+
+        gates.getValue("pay").complete(Unit)
+        awaitUntil { runner.overdue() == Duration.ZERO }
+        fired.size.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a timer that waits for its retry should not be overdue, and be so since its slot was due once it is tried again`():
+        Unit = runTimerTest {
+        answers["pay"] = IllegalStateException("The target refuses it.")
+        store.put(timer("pay"))
+        val runner = runner(timers = timers)
+        runner.startPartition(0)
+        awaitUntil { status("pay").attempts == 1 }
+        advanceRounds(2)
+        runner.overdue().assert().isEqualTo(Duration.ZERO)
+
+        timers.writesDown = true
+        clock.advance(10.seconds)
+        advanceRounds(2)
+        runner.overdue().assert().isEqualTo(10.seconds)
+    }
+
+    @Test
+    fun `a timer the application lets expire should be left out, and the next one that has not expired told`(): Unit =
+        runTimerTest {
+            timers.writesDown = true
+            store.put(timer("pay"))
+            store.put(timer("remind", dueIn = 6.seconds))
+            val runner = runner(expiresAfter = 10.seconds, timers = timers)
+            runner.startPartition(0)
+            clock.advance(10.seconds)
+            advanceRounds(2)
+            // Not a millisecond too late: its send would still be made.
+            runner.overdue().assert().isEqualTo(10.seconds)
+
+            clock.advance(1.seconds)
+            advanceRounds(2)
+            runner.overdue().assert().isEqualTo(5.seconds)
+
+            clock.advance(1.minutes)
+            advanceRounds(2)
+            runner.overdue().assert().isEqualTo(Duration.ZERO)
+        }
+
+    @Test
+    fun `a recurring timer whose latest slot expired too should be left out, as it moves on unsent`(): Unit =
+        runTimerTest {
+            timers.writesDown = true
+            val monthly = ScheduleRule.Cron("0 0 0 1 * *")
+            val due = ScheduleSlots.firstDue(monthly, clock.millis())
+            store.put(recurring("invoice", monthly, due))
+            val runner = runner(expiresAfter = 90.seconds, timers = timers)
+            runner.startPartition(0)
+            moveTo(due + 90.seconds.inWholeMilliseconds)
+            advanceRounds(2)
+            runner.overdue().assert().isEqualTo(90.seconds)
+
+            clock.advance(30.seconds)
+            advanceRounds(2)
+
+            runner.overdue().assert().isEqualTo(Duration.ZERO)
+        }
+
+    @Test
+    fun `a recurring timer that coalesces into a slot still in time should count from the slot it missed`(): Unit =
+        runTimerTest {
+            timers.writesDown = true
+            val minutely = ScheduleRule.Cron("0 * * * * *")
+            val due = ScheduleSlots.firstDue(minutely, clock.millis())
+            store.put(recurring("poll", minutely, due))
+            val runner = runner(expiresAfter = 90.seconds, timers = timers)
+            runner.startPartition(0)
+
+            moveTo(due + 10.minutes.inWholeMilliseconds)
+            advanceRounds(2)
+
+            // Its latest slot is due right now, and is sent once the store lets it be claimed.
+            runner.overdue().assert().isEqualTo(10.minutes)
+        }
+
+    @Test
+    fun `a recurring timer whose rule this node cannot read should count, whatever its rule would say`(): Unit =
+        runTimerTest {
+            timers.writesDown = true
+            val unreadable = ScheduleRule.Cron("0 0 3 * * *", "Mars/Olympus")
+            store.put(recurring("invoice", unreadable, clock.millis()))
+            val runner = runner(expiresAfter = 10.seconds, timers = timers)
+            runner.startPartition(0)
+
+            clock.advance(1.minutes)
+            advanceRounds(2)
+
+            runner.overdue().assert().isEqualTo(1.minutes)
+        }
+}

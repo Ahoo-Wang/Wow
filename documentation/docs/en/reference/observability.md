@@ -58,6 +58,7 @@ Tags are written as `name=value`; a tag without a value takes the value its name
 | `wow.subscription.backpressure.refusals` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `error.type` | Handling attempts refused on backpressure, by problem code |
 | `wow.subscription.undecodable.messages` | Counter | `messaging.destination.name`, `wow.outcome` | Messages of a topic this version cannot decode, parked (`wow.outcome=parked`) or skipped (`wow.outcome=skipped`) |
 | `wow.timer.delay` | Timer | `wow.context` | How late a timer fires after its due time |
+| `wow.timer.overdue` | Gauge | `wow.context` | How long, in seconds, the oldest timer due on this node has waited to be sent, 0 while none is overdue; no series while the node runs the timers of no partition |
 | `wow.subscription.offset.gaps` | Counter | `messaging.destination.name` | Reads of a topic that were to start from an offset its partition no longer holds: messages lost to its retention |
 | `wow.subscription.trimmed.starts` | Counter | `messaging.destination.name` | Partitions of a topic first read from its beginning, or from an instant, whose first records were already deleted, so read from the first one retained: no offset gap, but what was deleted, a command say, is never handled |
 
@@ -135,6 +136,7 @@ With Actuator's health support on the class path, the host contributes three hea
 | `topics` | `wow.health.topics.*`: `required` |
 | `subscriptions` | `wow.health.subscriptions.*`: `lag-degraded-at`, `parked-degraded-at`; a stalled partition: the subscription's stalled-after ([configuration](./configuration#wow-subscription)) |
 | `schedules` | `DEGRADED` (never `DOWN`, never part of readiness) while this node keeps retrying ticks of an undeclared `SYSTEM` or `TENANT` job (`unknownJobs`: `<context>.<job>`) |
+| `loops` | `wow.health.stores.*`: `down-after`, `window`; `DEGRADED` (never `DOWN`, never part of readiness) while the rounds of a background loop keep failing (`<component>/<name>/<loop>` with `failingMillis`, `failures`, `lastError`) |
 | `sinks` | Present when the node runs sinks; `DEGRADED` (never `DOWN`) while a sink is not prepared, has tables whose `wow_catalog` rows could not be written, or has a superseded `_state_flat` view lacking columns expected by this version (not part of readiness) |
 | `executor` | `wow.health.executor.*`: `saturation` |
 | `liveness` | `wow.health.liveness.*`: `stall-timeout` |

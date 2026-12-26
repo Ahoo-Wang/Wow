@@ -18,6 +18,8 @@ import me.ahoo.wow.runtime.subscription.StalledPartition
 import me.ahoo.wow.runtime.subscription.SubscriptionPauses
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.ThrottledPartition
+import me.ahoo.wow.runtime.timer.overdue
+import kotlin.time.Duration
 
 /**
  * Every runtime of the node's subscriptions: each context's log groups' and its command intake's, and each topic's once
@@ -59,3 +61,13 @@ val ServiceNode.stalled: List<StalledPartition>
     get() = contexts.values.flatMap { context ->
         (context.logGroups.map { it.subscriptions } + listOfNotNull(context.intake)).flatMap { it.stalled() }
     } + topicSubscriptions.values.mapNotNull { it.runtime }.flatMap { it.stalled() }
+
+/**
+ * How long the oldest timer due on this node has waited to be sent, by context: zero when none is overdue, and no entry
+ * for a context whose timers it runs in no partition.
+ */
+@InternalWowApi
+val ServiceNode.overdueTimers: Map<String, Duration>
+    get() = contexts.mapNotNull { (name, context) ->
+        context.logGroups.mapNotNull { it.timers?.runner?.overdue() }.maxOrNull()?.let { name to it }
+    }.toMap()

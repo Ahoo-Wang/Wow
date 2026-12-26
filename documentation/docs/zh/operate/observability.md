@@ -35,6 +35,7 @@ outline: deep
 | `topics` | 它读取的另一个上下文的某个主题仍在加入中（除非 `wow.health.topics.required: false`） | 在 `wow.health.topics.required: false` 时仍在加入中 |
 | `subscriptions` | 从不 | 某个订阅落后了 `lag-degraded-at`（10,000）个条目，有 `parked-degraded-at`（100）个停放条目或比上一次采样时多，暂停了某个分区，在某个分区停滞（一次尝试已运行 `wow.subscription.stalled-after`，即 1 分钟，及以上，列在 `stalled` 下，带分区与 `stalledMillis`），在某个日志分区落后于头部且无在途条目达 1 分钟（列在 `waiting` 下，带分区与 `waitingMillis`；MongoDB 见[尾随停在没有块持有的序号上](./mongodb#a-tail-that-waits-at-a-sequence-no-block-holds)，PostgreSQL 见[管理 schema](./postgresql#manage-the-schema)），或者读不到：读取一直失败的分区列在 `failing` 下，带 `failingMillis` 与失败的类名，直到某次读取成功（没有条目可读、只是等待的读取，满 2 分钟算成功），需要你动手时还带 `remedy`；`unread` 表示读不到它的日志或主题的头部，因此落后多少未知 |
 | `schedules` | 从不 | 本节点因未声明某个非分片 `@OnSchedule` 任务（`SYSTEM` 或 `TENANT`）而持续重试其触发定时器（以 `<context>.<job>` 列在 `unknownJobs` 下）；待声明该任务的节点接手分区或所有已启用实例被停用后恢复 `UP` |
+| `loops` | 从不 | 节点某个后台循环的每一轮都在失败，已持续 `wow.health.stores.down-after`（15 秒），期间没有一轮成功：定时器、租约与成员关系的维持、快照的维护与刷新、访问标记的遍历、失败台账的发布、定时任务的启动，或节点的采样器。存储答得上探针时看不出这一点：它可能只拒绝某种写入，或缺少某张表。每个循环以 `<component>/<name>/<loop>` 列出，例如 `timer/timers/writes of sales`，带 `failingMillis`、`failures` 与 `lastError`（失败的类名），直到某一轮成功、循环停止，或它的分区被交出。有活才去尝试的循环，在最后一次失败之后最多再列 `wow.health.stores.window`（1 分钟）。节点日志说得更多：循环开始失败时一条带调用栈的 WARN，恢复时一条 INFO |
 | `sinks` | 从不 | 节点运行 Sink 时出现：某个 Sink 启动准备失败，有表的 `wow_catalog` 行未能写入（列出 Sink、表以及缺少的列或失败的异常类名；没有 `wow_catalog` 的数据库保持 `UP`），或者被更新写入者替换的 `_state_flat` 视图缺少当前版本期望的列（列出视图与缺少的列；不计入就绪检查） |
 | `executor` | | 执行器的在途量达到其上限的 `saturation`（90%），或者某个上下文有失败的 `accepted` 命令正在等待写入失败台账（`accepted.waitingForLedger > 0`），或因超出待写上限而丢失（`accepted.overflow > 0`） |
 | `liveness` | 节点卡住超过 `wow.health.liveness.stall-timeout`（3 分钟）：它的调度器没有运转，后端驱动调用的线程什么也不运行，分区的一次协调没有完成任何一步，或者在每个日志都有响应的情况下在途的命令没有完成。正在启动的节点只在它分区的一次调和这么久没有完成任何一步时失败，也就是一次永不返回的调用（失败的存储调用算一步，它让启动失败），详情为 `stalled: reconcile`、`group` 和 `stalledMillis`。或者节点遇到了[致命错误](#fatal-errors)，或者它的某个循环结束了（[见下文](#a-loop-that-ends)）：此后直到进程结束。只有这一项会让存活探针失败 | |
@@ -100,6 +101,7 @@ span 以属性的形式带着上下文、聚合、租户、命令和订阅（`wo
 | `wow.subscription.undecodable.messages` | Counter | 这个版本无法解码的主题消息 |
 | `wow.reservation.losses` | Counter | 某次提交预留了、现在却已不再持有的唯一键；每个都会让它的聚合停放在 `wow.reservation` 下 |
 | `wow.timer.delay` | Timer | 定时器在到期时间之后延迟多久触发 |
+| `wow.timer.overdue` | Gauge | 本节点最早到期的定时器已经等了多少秒还没有发出，没有逾期的则为 0 |
 | `wow.query.duration` | Timer | 一个查询，从准入到结束 |
 | `wow.query.limit.current` | Gauge | 存储当前的并发查询上限 |
 | `wow.subscription.offset.gaps` | Counter | 另一个上下文主题上的偏移量缺口（[Kafka](./kafka#reading-other-contexts-streams)） |
@@ -135,6 +137,7 @@ Saga 的 `@OnRejected` 处理函数接受、未派生任何命令的拒绝，会
 | `wow.subscription.stalled` 大于 0 | 处理函数的一次尝试已运行超过 `wow.subscription.stalled-after`（1 分钟；单个订阅的 `wow.subscriptions.[<context>.<name>].stalled-after`，任务的 `wow.schedules.<job>.stalled-after`）：一次不应答的调用，或确实需要更久的工作。分区的检查点在等它，排在它后面的条目达到 `wow.subscription.max-in-flight` 时分区不再取新条目。它的超时（默认 5 分钟）会结束它，重试用尽后停放它的聚合；吞掉中断的处理函数、或没有超时的处理函数不会结束 | 节点日志：停滞时一条 WARN 写明订阅、分区与聚合，恢复时一条；处理函数的下游；确实需要运行更久的处理函数同时调高超时与 stalled-after |
 | `wow.subscription.backlog` 持续增长 | 某个订阅落后了。如果是 Sink，而没有分区暂停、限流或停滞，它可能在等待自己的堆份额腾出空间（[Wow 推导的值](./configuration#what-wow-derives)） | 它的落后量、处理函数的延迟、节点的执行器；如果是 Sink，还有写入目标接收写入的速度，以及堆的大小：堆越大，份额越大 |
 | `wow.timer.delay` 持续增长 | 定时器触发得晚了 | 节点的负载、定时器的存储 |
+| `wow.timer.overdue` 持续增长 | 到期的定时器没有发出：它们的存储拒绝认领、目标不应答，或者到期的速度超过发送的速度。`wow.timer.delay` 只在定时器发出时记录，所以看不出这一点。过了 `wow.timers.expires-after` 的、正在等待重试的定时器不计；没有负责任何分区定时器的节点没有这个序列 | `/actuator/health/wow` 的 `loops`，它指出一直失败的是什么；定时器的存储；节点日志 |
 | `wow.subscription.offset.gaps` 大于 0 | 某个订阅跳过了数据，或停在已过保留期的数据上 | 主题的保留期 |
 | `wow.reservation.losses` 大于 0 | 某次提交预留的唯一键，现在由另一个聚合持有，或者没有人持有；它的聚合停放在 `wow.reservation` 下 | 错误日志，它指明键的命名空间与双方聚合；[如何了结](./troubleshooting#a-commit-lost-its-reserved-key) |
 | `wow.command.hook.failures` 大于 0 | 决定函数的 `onAppendFailure` 补偿（`wow.kind=compensation`）或 `afterAppend` 动作（`wow.kind=after-append`）抛出异常；每个动作只尝试一次 | WARN 日志（写明命令 ID、命令类型、聚合与原因）或失败命令的错误日志；对未撤销成功的外部动作做对账或清理 |

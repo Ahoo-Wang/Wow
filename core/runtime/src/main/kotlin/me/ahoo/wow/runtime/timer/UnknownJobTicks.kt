@@ -70,7 +70,7 @@ internal class UnknownJobTicks(private val runner: TimerRunner) {
     internal var warnings: RepeatedWarnings = RepeatedWarnings()
 
     suspend fun retry(
-        part: TimerRunner.Part,
+        part: TimerPart,
         current: Timer,
         claimed: Timer,
         unknown: UnknownJobTickException,
@@ -99,11 +99,11 @@ internal class UnknownJobTicks(private val runner: TimerRunner) {
             expireFrom = current.expireFrom ?: current.dueAt,
         )
         val written = try {
-            runner.quietly("retry the unknown-job timer ${claimed.id}") {
+            runner.writes.attempt("retry the unknown-job timer ${claimed.id}") {
                 runner.store.settle(listOf(TimerChange(claimed, next))).single()
             }
         } finally {
-            part.sending.remove(claimed.id)
+            part.done(claimed.id)
         }
         when (written) {
             false -> part.unknown.clear(claimed.owner)
@@ -113,7 +113,7 @@ internal class UnknownJobTicks(private val runner: TimerRunner) {
     }
 
     /** Clears [owner] when its tick timer (or every timer of the aggregate) is cancelled. */
-    fun cancelled(parts: Collection<TimerRunner.Part>, owner: AggregateRef, key: String?) {
+    fun cancelled(parts: Collection<TimerPart>, owner: AggregateRef, key: String?) {
         if (key != null && key != ScheduleJobs.TICK_KEY) {
             return
         }
@@ -121,7 +121,7 @@ internal class UnknownJobTicks(private val runner: TimerRunner) {
     }
 
     /** The unknown jobs the runner's owned [parts] met on their latest tries, sorted and distinct. */
-    fun names(parts: Collection<TimerRunner.Part>): Set<String> =
+    fun names(parts: Collection<TimerPart>): Set<String> =
         parts.flatMapTo(sortedSetOf()) { it.unknown.jobs.values }
 
     /** Per-partition unknown-job tracking, dropped automatically when the partition is stopped. */

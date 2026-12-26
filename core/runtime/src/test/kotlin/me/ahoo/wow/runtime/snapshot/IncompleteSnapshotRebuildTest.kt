@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.snapshot
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.runtime.health.RoundFailure
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -288,7 +289,8 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
 
             n.unreadable = busy
             repeat(5) {
-                assertThrows<StorageUnavailableException> { n.rounds(ROUND) }
+                assertThrows<RoundFailure> { n.rounds(ROUND) }.cause.assert()
+                    .isInstanceOf(StorageUnavailableException::class.java)
                 leaseIsFree()
             }
             n.unreadable = null

@@ -14,7 +14,7 @@
 package me.ahoo.wow.runtime.schedule
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -33,6 +33,8 @@ import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.runtime.command.failureOf
+import me.ahoo.wow.runtime.health.LoopReport
+import me.ahoo.wow.runtime.health.RoundFailure
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.subscription.checkStalledAfter
@@ -220,44 +222,46 @@ internal object ScheduleJobRuntime {
         forward: suspend (AggregateModel<*>, Command<*>) -> Settlement,
     ) {
         commands.forEach { (ref, body) ->
-            var attempt = 0
-            while (true) {
-                attempt++
-                val id = ids()
-                val command = Command(id, id, ref, body, operator = Operator.system(ScheduleJobs.COMPONENT))
-                val settled = attempt(model, command, forward)
-                if (settled) {
-                    break
+            val job = "job ${ref.type.context}.${ScheduleJobModel.jobOf(ref.id)}"
+            val report = LoopReport.open(currentCoroutineContext(), job)
+            try {
+                var attempt = 0
+                while (true) {
+                    attempt++
+                    val id = ids()
+                    val command = Command(id, id, ref, body, operator = Operator.system(ScheduleJobs.COMPONENT))
+                    if (report.attempt("bring the instance $ref in line") { settle(model, command, forward) } != null) {
+                        break
+                    }
+                    delay(retry.backoff(minOf(attempt, retry.maxAttempts)))
                 }
-                delay(retry.backoff(minOf(attempt, retry.maxAttempts)))
+            } finally {
+                // Settled, or handed off with the partition: its next owner brings it in line, and tells how that goes.
+                report.clear()
             }
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Whatever fails is retried: the instance must be brought in line.
-    private suspend fun attempt(
+    /** Sends [command] once: it returns once the instance settled it, and fails while a technical failure left it open. */
+    private suspend fun settle(
         model: AggregateModel<*>,
         command: Command<*>,
         forward: suspend (AggregateModel<*>, Command<*>) -> Settlement,
-    ): Boolean = try {
+    ) {
         val settlement = forward(model, command)
         if (settlement.failed) {
-            val why = failureOf(command.id, command.ref, settlement).message
-            logger.warn { "The job instance ${command.ref} is not in line yet, retrying: $why" }
-            false
-        } else {
-            settlement.rejection?.let {
-                logger.info {
-                    "The job instance ${command.ref} refused ${CommandTexts.describe(command.body)}: " +
-                        "${it.code} ${it.message}"
-                }
-            }
-            true
+            val committed = settlement.committed
+            throw RoundFailure(
+                committed.error?.code ?: committed.status.name,
+                failureOf(command.id, command.ref, settlement),
+            )
         }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Exception) {
-        logger.warn(failure) { "Bringing the job instance ${command.ref} in line failed; retrying." }
-        false
+        settlement.rejection?.let {
+            logger.info {
+                "The job instance ${command.ref} refused ${CommandTexts.describe(
+                    command.body
+                )}: ${it.code} ${it.message}"
+            }
+        }
     }
 }

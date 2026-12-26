@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.withBoundedLock
 import me.ahoo.wow.spi.observation.Observer
@@ -391,13 +392,14 @@ class PartitionOwnership internal constructor(
             release?.cancel()
             own?.complete()
         }
-        run.membership.launchLoop("reconcile") {
-            quietly("reconcile") { reconcile() }
+        run.membership.launchLoop("reconcile", onDemand = true) {
+            // One that held its acquisitions back asked the store for none: what failed before may fail still.
+            reportRound("reconcile", { !membership.acquisitions.open }) { reconcile() }
             withTimeoutOrNull(options.reconcileInterval) { wakeReconcile.receive() }
         }
         run.upkeep.launchLoop("route refresh") {
             withTimeoutOrNull(options.routeRefreshInterval) { wakeRefresh.receive() }
-            quietly("refresh routes") { refreshRoutes() }
+            reportRound("refresh the routes") { refreshRoutes() }
         }
     }
 
@@ -605,12 +607,8 @@ class PartitionOwnership internal constructor(
     private fun CoroutineScope.every(interval: Duration, action: String, block: suspend () -> Unit) =
         launchLoop(action) {
             delay(interval)
-            quietly(action, block = block)
+            reportRound(action, block)
         }
-
-    /** [block], [action] of this node in [group]; a failure is logged with what follows it, [then], and not thrown. */
-    private suspend fun quietly(action: String, then: String = NEXT_ROUND, block: suspend () -> Unit) =
-        runLogged(node, group, action, then, block)
 
     /** [block], [action] of this node on its way out of [group], as [runPast]: a failure is logged, then [then]. */
     private suspend fun onTheWayOut(action: String, then: String, block: suspend () -> Unit) =

@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.ledger
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
@@ -29,6 +30,8 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
+import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.health.failingLoopNames
 import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.runtime.subscription.Appender
 import me.ahoo.wow.runtime.subscription.ParkedNotice
@@ -40,10 +43,12 @@ import me.ahoo.wow.runtime.subscription.cart
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.token
+import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -320,6 +325,39 @@ class LedgerPublisherTest {
         runtime.stop()
     }
 
+    @Test
+    fun `scans that leave records undelivered should be named in the node's loops, until one delivers them`(): Unit =
+        runBlocking {
+            parkAll("x1", "x2")
+            val fatals = NodeFatals("node-1")
+            val down = AtomicBoolean(true)
+            val failing = LedgerPublisher(
+                SERVICE,
+                LedgerPublishing(interval = 10.milliseconds),
+                ops,
+                { wire ->
+                    if (down.get()) throw StorageUnavailableException("The broker is down.")
+                    sent += wire
+                },
+                clock,
+                context = Dispatchers.Default + fatals.contextOf(Component.LEDGER, "ops"),
+            )
+            failing.start()
+            try {
+                eventually { fatals.failingLoopNames() == listOf("ledger/ops/ledger scan of $SERVICE") }
+                // By the class of what a record failed with, not of the round that left it.
+                fatals.failingLoops.single().failing!!.error.assert()
+                    .isEqualTo(StorageUnavailableException::class.java.name)
+
+                down.set(false)
+                eventually { fatals.failingLoops.isEmpty() }
+                sent.map { it.record["aggregate"]["id"].asString() }.assert().contains("x1", "x2")
+            } finally {
+                failing.stop()
+                runtime.stop()
+            }
+        }
+
     /** A publisher whose first send of a resolution fails, as a broker down for a moment; the others are [sent]. */
     private fun failingOnce(): Pair<LedgerPublisher, AtomicLong> {
         val attempts = AtomicLong()
@@ -466,7 +504,7 @@ class LedgerPublisherTest {
             gated.refresh { deployed.get() }
             gated.open.assert().isTrue()
             sent.map { it.record["aggregate"]["id"].asString() }.assert().containsExactlyInAnyOrder("x1", "x2")
-            // A scan that fails on opening is logged; the gate stays open, and the loop scans again.
+            // A scan that fails on opening fails the round; the gate stays open, and the loop scans again.
             val unreadable = LedgerPublisher(
                 SERVICE,
                 LedgerPublishing(automatic = true),
@@ -475,10 +513,10 @@ class LedgerPublisherTest {
                 clock,
                 available = { true },
             )
-            unreadable.refresh { true }
+            assertThrows<IllegalStateException> { unreadable.refresh { true } }
             unreadable.open.assert().isTrue()
-            // A failed check keeps the gate as it is; one that finds the topic gone closes it.
-            gated.refresh { error("The broker is unreachable.") }
+            // A failed check fails the round too, and keeps the gate as it is; one that finds the topic gone closes it.
+            assertThrows<IllegalStateException> { gated.refresh { error("The broker is unreachable.") } }
             gated.open.assert().isTrue()
             gated.refresh { false }
             gated.open.assert().isFalse()

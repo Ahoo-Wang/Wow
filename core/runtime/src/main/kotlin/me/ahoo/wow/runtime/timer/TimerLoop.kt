@@ -13,8 +13,6 @@
 
 package me.ahoo.wow.runtime.timer
 
-import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -133,26 +131,16 @@ class TimerLoop(
             if (owned.isEmpty()) {
                 return@forEach
             }
-            val due = quietly("read the timers of ${runner.context}") { runner.store.due(owned, until, options.batch) }
+            val due = runner.reads.attempt("read the timers due") { runner.store.due(owned, until, options.batch) }
             due?.let(runner::load)
+            // Its last partition may have been handed off while the store was asked, and no poll follows.
+            runner.forgetFailuresIfIdle()
         }
-    }
-
-    @Suppress("TooGenericExceptionCaught") // A failed read is read again on the next poll.
-    private suspend fun <T> quietly(action: String, block: suspend () -> T): T? = try {
-        block()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Exception) {
-        Fatals.fatalIn(failure)?.let { throw it }
-        logger.warn(failure) { "Failed to $action; retrying on the next poll." }
-        null
     }
 
     private companion object {
         /** The name of the loop's work, every context's timers. */
         const val TIMERS = "timers"
-        val logger = KotlinLogging.logger {}
         val TICK = 1.milliseconds
     }
 }
