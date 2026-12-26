@@ -92,6 +92,29 @@ class MongoVersionKeyHolderTest : MongoLogFixtures() {
         }
 
     @Test
+    fun `a request key whose stream only the primary holds answers unknown, settled once a majority has it`(): Unit =
+        runBlocking {
+            val first = stream("a", 1, aggregate = order).also { other.committed(it) }
+            val hidden = hidingLog(first.requestId)
+            // A creation sent again under another aggregate id meets the first stream's request key alone: while only
+            // the primary holds the first stream, the lookup must not answer AlreadyCommitted (#10383).
+            val retry = stream("b", 1, requestId = first.requestId, aggregate = order)
+
+            hidden.append(retry).assert().isInstanceOf(AppendOutcome.Unknown::class.java)
+            filled(MongoEventLog.GAP_UNKNOWN).assert().isEqualTo(1L)
+
+            val group = hidden.appendAll(
+                listOf(Append.of(stream("c", 1, aggregate = order)), Append.of(retry)),
+            )
+            group[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            group[1].assert().isInstanceOf(AppendOutcome.Unknown::class.java)
+
+            val settled = logOf(MongoLogFixture.client).append(retry) as AppendOutcome.AlreadyCommitted
+            settled.existing.ref.assert().isEqualTo(first.ref)
+            settled.existing.requestId.assert().isEqualTo(first.requestId)
+        }
+
+    @Test
     fun `a member appended again alone that meets its own stream only the primary holds is unknown`(): Unit =
         runBlocking {
             val own = secondOfA()
