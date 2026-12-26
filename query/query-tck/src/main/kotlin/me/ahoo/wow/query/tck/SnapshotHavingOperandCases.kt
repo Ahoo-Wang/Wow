@@ -27,9 +27,11 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.EXACT_PLAIN_AGGREGATE
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
+import java.math.BigInteger
 
 /**
  * The cases of the snapshot contract ([QueryBackendSpec], which extends this class and is the one a backend's test
@@ -166,6 +168,51 @@ abstract class SnapshotHavingOperandCases internal constructor() : SnapshotValue
                 dcRow.path("dc").longValue().assert().isEqualTo(2L)
             }
         }
+
+    @Test
+    fun `whole-number sum, min and max decode into Long, Int, BigInteger and Map Long across backends (#10814)`(): Unit =
+        blocking {
+            val fixture = given(
+                listOf(
+                    snapshot("s1", """{"status":"SMALL","quantity":1}"""),
+                    snapshot("s2", """{"status":"SMALL","quantity":2}"""),
+                    snapshot("e1", """{"status":"EMPTY"}"""),
+                    snapshot("h1", """{"status":"HUGE","quantity":5000000000000000001}"""),
+                    snapshot("h2", """{"status":"HUGE","quantity":5000000000000000001}"""),
+                ),
+            )
+            val quantity = AggregationExpression.Field(QUANTITY)
+            val rows = fixture.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
+                    metrics = listOf(
+                        AggregationMetric.Numeric(AggregationFunction.SUM, quantity, TOTAL),
+                        AggregationMetric.Numeric(AggregationFunction.MIN, quantity, "low"),
+                        AggregationMetric.Numeric(AggregationFunction.MAX, quantity, "high"),
+                    ),
+                    sort = listOf(Sort(QueryField("status"), Sort.Direction.ASC)),
+                ),
+            ).associateBy { it.status() }
+            val mapper = WowJson.mapper
+            mapper.treeToValue(rows.getValue("SMALL"), WholeNumbers::class.java).assert()
+                .isEqualTo(WholeNumbers("SMALL", 3L, 1, 2L))
+            mapper.treeToValue(rows.getValue("EMPTY"), WholeNumbers::class.java).assert()
+                .isEqualTo(WholeNumbers("EMPTY", null, null, null))
+            val smallMap = mapper.treeToValue(rows.getValue("SMALL"), Map::class.java)
+            listOf(smallMap[TOTAL], smallMap["low"], smallMap["high"]).assert().containsExactly(3L, 1L, 2L)
+            val expectedHuge = if (EXACT_PLAIN_AGGREGATE in semanticDivergences) {
+                BigInteger("10000000000000000000")
+            } else {
+                BigInteger("10000000000000000002")
+            }
+            mapper.treeToValue(rows.getValue("HUGE"), HugeTotal::class.java).assert()
+                .isEqualTo(HugeTotal("HUGE", expectedHuge))
+            mapper.treeToValue(rows.getValue("HUGE"), Map::class.java)[TOTAL].assert().isEqualTo(expectedHuge)
+        }
+
+    private data class WholeNumbers(val status: String, val total: Long?, val low: Int?, val high: Long?)
+
+    private data class HugeTotal(val status: String, val total: BigInteger)
 
     private fun sum(expression: AggregationExpression, having: HavingExpression? = null) = AggregationQuery(
         groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),

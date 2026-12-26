@@ -59,6 +59,7 @@ import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.EXACT_PLAIN_AGGR
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.OUT_OF_RANGE_REFUSED
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.SUBNORMAL_REFUSED
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.TINY
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
@@ -789,6 +790,34 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
             }
             Unit
         }
+
+    @Test
+    fun `whole-number column sum, min and max decode into Long, Int and Map Long across backends (#10814)`(): Unit =
+        blocking {
+            val quantity = QueryField("quantity")
+            val rows = orders.aggregate(
+                AggregationQuery(
+                    filter = EqualFilter(TENANT_COLUMN, "t1"),
+                    groupBy = listOf(AggregationGroup.Terms(CITY, "city")),
+                    metrics = listOf(
+                        numeric(AggregationFunction.SUM, quantity, "total"),
+                        numeric(AggregationFunction.MIN, quantity, "low"),
+                        numeric(AggregationFunction.MAX, quantity, "high"),
+                    ),
+                    sort = listOf(Sort(QueryField("city"), Sort.Direction.ASC)),
+                ),
+            )
+            val mapper = WowJson.mapper
+            rows.map { mapper.treeToValue(it, CityWholeNumbers::class.java) }.assert().containsExactly(
+                CityWholeNumbers("Beijing", 4L, 1, 3L),
+                CityWholeNumbers("Hangzhou", 3L, 1, 2L),
+                CityWholeNumbers("Shanghai", 4L, 4, 4L),
+            )
+            val beijing = mapper.treeToValue(rows.first(), Map::class.java)
+            listOf(beijing["total"], beijing["low"], beijing["high"]).assert().containsExactly(4L, 1L, 3L)
+        }
+
+    private data class CityWholeNumbers(val city: String, val total: Long, val low: Int, val high: Long)
 
     @Test
     fun `a computed comparison over a decimal column`() = blocking {

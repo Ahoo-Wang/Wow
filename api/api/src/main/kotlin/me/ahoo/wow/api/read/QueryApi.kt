@@ -240,6 +240,9 @@ interface RowQueries<R : Any> {
      * names both a sort and a limit is answered with its first groups; any other that has more groups than its limit,
      * [AggregationQuery.DEFAULT_LIMIT] when it names none, is refused before its first group as
      * `wow.query.too-many-groups`.
+     *
+     * Plain-field `sum`, `min`, and `max` metrics over an integer field answer as whole numbers (`Long`, or
+     * `BigInteger` when past 64 bits; `null` when a group has no values, so callers should declare `Long?`).
      */
     fun <G : Any> aggregate(query: AggregationQuery, groupType: Class<G>): Flow<G>
 }

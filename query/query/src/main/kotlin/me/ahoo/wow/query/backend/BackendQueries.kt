@@ -47,7 +47,9 @@ import me.ahoo.wow.query.aggregation.DateBuckets
 import me.ahoo.wow.query.aggregation.EmptyAggregationValues
 import me.ahoo.wow.query.aggregation.PreviousStep
 import me.ahoo.wow.query.aggregation.groupLimit
+import me.ahoo.wow.query.aggregation.normalizeWholeNumbers
 import me.ahoo.wow.query.aggregation.outputReadings
+import me.ahoo.wow.query.aggregation.wholeNumberAliases
 import me.ahoo.wow.query.aggregation.withFilter
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryExecutionException
@@ -256,12 +258,13 @@ fun QueryBackend.aggregate(
     }
     if (plan.having) rows = rows.filter(plan::applyHaving)
     if (plan.checksTruncation) rows = rows.wholeWithin(plan.rowsLimit())
+    val wholeNumbers = query.wholeNumberAliases()
     if (plan.topN) {
         val top = plan.topRows()
         rows.collect(top::add)
-        top.result().forEach { emit(it) }
+        top.result().forEach { emit(it.normalizeWholeNumbers(wholeNumbers)) }
     } else {
-        emitAll(rows.take(plan.rowsLimit()))
+        emitAll(rows.take(plan.rowsLimit()).map { it.normalizeWholeNumbers(wholeNumbers) })
     }
 }.executing(query.timeout)
 

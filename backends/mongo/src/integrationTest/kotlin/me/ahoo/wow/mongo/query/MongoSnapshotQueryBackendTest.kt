@@ -285,7 +285,7 @@ class MongoSnapshotQueryBackendTest : QueryBackendSpec() {
             val mapper = WowJson.mapper
             val read = rows.map { mapper.treeToValue(it, Map::class.java) }
             read.map { it["total"] }.assert()
-                .isEqualTo(listOf<Any>(4, 2147483648L, BigInteger("9223372036854775808")))
+                .isEqualTo(listOf<Any>(4L, 2147483648L, BigInteger("9223372036854775808")))
             read.map { it["amount"] }.assert().isEqualTo(listOf<Any>(BigDecimal("3.00"), 3, 2))
             read.first()["mean"].assert().isEqualTo(BigDecimal("2"))
 
