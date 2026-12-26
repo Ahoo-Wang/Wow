@@ -15,6 +15,7 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetAccessRole
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
@@ -29,6 +30,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
@@ -109,6 +111,7 @@ class GovernedDatasetAccessTest {
                 spaceColumn = "space_id",
                 sensitivity = sensitivity,
                 describedColumns = baseColumns + accessCols + extraColumns,
+                tableReadMode = TableReadMode.FINAL,
             ),
         )
     }
@@ -291,7 +294,7 @@ class GovernedDatasetAccessTest {
         )
         val compiled = DatasetCompiler.compile(nonSensitiveRef, sources(), "bi", "order_stores", 1)
         val artifact = (compiled as DatasetCompilation.Compiled).artifact
-        artifact.approvals.joinToString(" ").assert().contains("REFERENCE_ONLY")
+        artifact.approvals.assert().contains(DatasetApproval.PolicyExempted("s", "org.store"))
         artifact.select.assert().doesNotContain("__access_s_")
         val storeAccess = artifact.accessSources.single { it.alias == "s" }
         storeAccess.service.assert().isEqualTo("org-service")

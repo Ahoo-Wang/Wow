@@ -14,15 +14,18 @@
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitiveValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
@@ -106,7 +109,14 @@ class DatasetRollupUnnestAndPreUnnestTest {
         val secretField = compiled.artifact.fields.first { it.name == "secret_hits" }
         secretField.sensitivity?.level.assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
         secretField.inputs.assert().containsExactly("$CREDIT_ID/state.lines.secretTag")
-        compiled.artifact.approvals.joinToString().assert().contains("cl.secretTag (CONFIDENTIAL)")
+        compiled.artifact.approvals.assert().contains(
+            DatasetApproval.SensitiveRead(
+                use = DatasetReadUse.METRIC,
+                name = "secret_hits",
+                rollup = "cr",
+                values = listOf(DatasetSensitiveValue("cl.secretTag", SensitivityLevel.CONFIDENTIAL)),
+            ),
+        )
     }
 
     @Test

@@ -13,7 +13,7 @@
       "description" : "A wide table over the catalog's sources: its definition, its versions and where each is published",
       "state" : {
         "schema" : "#/$defs/analytics-catalog.dataset",
-        "fingerprint" : "4170a217f222c00e"
+        "fingerprint" : "9b6920c0227d8843"
       },
       "snapshot" : {
         "enabled" : true
@@ -870,6 +870,143 @@
       "required" : [ "connection", "requirePublicationApproval", "requireSourceApproval", "rolesDecide" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.server.CatalogSettings"
     },
+    "analytics-catalog.DatasetApproval" : {
+      "anyOf" : [ {
+        "allOf" : [ {
+          "type" : "object",
+          "properties" : {
+            "name" : {
+              "type" : "string"
+            },
+            "rollup" : {
+              "type" : [ "string", "null" ]
+            },
+            "use" : {
+              "type" : "string",
+              "enum" : [ "JOIN_KEY", "GROUP_KEY", "COLUMN", "METRIC", "FILTER", "UNNEST" ],
+              "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse"
+            },
+            "values" : {
+              "type" : "array",
+              "items" : {
+                "type" : "object",
+                "properties" : {
+                  "level" : {
+                    "$ref" : "#/$defs/wow.query.annotation.SensitivityLevel"
+                  },
+                  "ref" : {
+                    "type" : "string"
+                  }
+                },
+                "required" : [ "level", "ref" ],
+                "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitiveValue"
+              }
+            }
+          },
+          "required" : [ "name", "use", "values" ],
+          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval$SensitiveRead"
+        }, {
+          "type" : "object",
+          "properties" : {
+            "kind" : {
+              "const" : "sensitive-read"
+            }
+          },
+          "required" : [ "kind" ]
+        } ],
+        "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval$SensitiveRead"
+      }, {
+        "allOf" : [ {
+          "type" : "object",
+          "properties" : {
+            "column" : {
+              "type" : "string"
+            },
+            "given" : {
+              "$ref" : "#/$defs/analytics-catalog.DatasetSensitivity"
+            },
+            "lineage" : {
+              "$ref" : "#/$defs/analytics-catalog.DatasetSensitivity"
+            }
+          },
+          "required" : [ "column", "given", "lineage" ],
+          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval$ProtectionLowered"
+        }, {
+          "type" : "object",
+          "properties" : {
+            "kind" : {
+              "const" : "protection-lowered"
+            }
+          },
+          "required" : [ "kind" ]
+        } ],
+        "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval$ProtectionLowered"
+      }, {
+        "allOf" : [ {
+          "type" : "object",
+          "properties" : {
+            "aggregate" : {
+              "type" : "string"
+            },
+            "alias" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "aggregate", "alias" ],
+          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval$PolicyExempted"
+        }, {
+          "type" : "object",
+          "properties" : {
+            "kind" : {
+              "const" : "policy-exempted"
+            }
+          },
+          "required" : [ "kind" ]
+        } ],
+        "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval$PolicyExempted"
+      }, {
+        "allOf" : [ {
+          "type" : "object",
+          "properties" : {
+            "alias" : {
+              "type" : "string"
+            },
+            "keys" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              }
+            }
+          },
+          "required" : [ "alias", "keys" ],
+          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval$RollupKeysOmitted"
+        }, {
+          "type" : "object",
+          "properties" : {
+            "kind" : {
+              "const" : "rollup-keys-omitted"
+            }
+          },
+          "required" : [ "kind" ]
+        } ],
+        "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval$RollupKeysOmitted"
+      }, {
+        "allOf" : [ {
+          "type" : "object",
+          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval$EveryPublication"
+        }, {
+          "type" : "object",
+          "properties" : {
+            "kind" : {
+              "const" : "every-publication"
+            }
+          },
+          "required" : [ "kind" ]
+        } ],
+        "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval$EveryPublication"
+      } ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval"
+    },
     "analytics-catalog.DatasetArtifact" : {
       "type" : "object",
       "properties" : {
@@ -942,7 +1079,7 @@
         "approvals" : {
           "type" : "array",
           "items" : {
-            "type" : "string"
+            "$ref" : "#/$defs/analytics-catalog.DatasetApproval"
           }
         },
         "columns" : {
@@ -1070,7 +1207,7 @@
           "type" : "string"
         },
         "sourceColumns" : {
-          "type" : [ "array", "null" ],
+          "type" : "array",
           "items" : {
             "$ref" : "#/$defs/analytics-catalog.SourceColumn"
           }
@@ -1092,7 +1229,7 @@
           "type" : "string"
         }
       },
-      "required" : [ "context", "database", "ddl", "fields", "name", "scope", "sources", "version", "view" ],
+      "required" : [ "context", "database", "ddl", "fields", "name", "scope", "sourceColumns", "sources", "version", "view" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact"
     },
     "analytics-catalog.DatasetColumnSemantic" : {
@@ -1398,7 +1535,6 @@
           "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets"
         }
       },
-      "x-wow-given-up" : [ "servingMode" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution"
     },
     "analytics-catalog.DatasetEnumValue" : {
@@ -1799,7 +1935,7 @@
         "requestReasons" : {
           "type" : "array",
           "items" : {
-            "type" : "string"
+            "$ref" : "#/$defs/analytics-catalog.DatasetApproval"
           }
         },
         "requested" : {
@@ -1955,7 +2091,7 @@
         "reasons" : {
           "type" : "array",
           "items" : {
-            "type" : "string"
+            "$ref" : "#/$defs/analytics-catalog.DatasetApproval"
           }
         }
       },
@@ -2273,11 +2409,7 @@
           "type" : "string"
         },
         "tableReadMode" : {
-          "anyOf" : [ {
-            "type" : "null"
-          }, {
-            "$ref" : "#/$defs/analytics-catalog.TableReadMode"
-          } ]
+          "$ref" : "#/$defs/analytics-catalog.TableReadMode"
         },
         "tableReadProblem" : {
           "type" : [ "string", "null" ]
@@ -2292,7 +2424,7 @@
           "type" : "boolean"
         }
       },
-      "required" : [ "approved", "claimed", "columns", "connection", "database", "declaredPaths", "describedColumns", "engine", "enrichmentLost", "exists", "governedBy", "kind", "missing", "pathTypes", "pending", "references", "refusals", "reviewedColumns", "sensitivity", "status", "supersededFingerprints", "table", "tableEngine", "tableUuid", "tenantless" ],
+      "required" : [ "approved", "claimed", "columns", "connection", "database", "declaredPaths", "describedColumns", "engine", "enrichmentLost", "exists", "governedBy", "kind", "missing", "pathTypes", "pending", "references", "refusals", "reviewedColumns", "sensitivity", "status", "supersededFingerprints", "table", "tableEngine", "tableReadMode", "tableUuid", "tenantless" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.domain.source.SourceState"
     },
     "analytics-catalog.source.ApproveSensitivityChange" : {
@@ -2421,11 +2553,7 @@
           "type" : "string"
         },
         "tableReadMode" : {
-          "anyOf" : [ {
-            "type" : "null"
-          }, {
-            "$ref" : "#/$defs/analytics-catalog.TableReadMode"
-          } ]
+          "$ref" : "#/$defs/analytics-catalog.TableReadMode"
         },
         "tableReadProblem" : {
           "type" : [ "string", "null" ]
@@ -2434,7 +2562,7 @@
           "type" : "string"
         }
       },
-      "required" : [ "columns", "connection", "database", "engine", "table", "tableEngine", "tableUuid" ],
+      "required" : [ "columns", "connection", "database", "engine", "table", "tableEngine", "tableReadMode", "tableUuid" ],
       "title" : "An analyst's source was drafted",
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceDrafted"
     },
@@ -2504,11 +2632,7 @@
           "type" : "string"
         },
         "tableReadMode" : {
-          "anyOf" : [ {
-            "type" : "null"
-          }, {
-            "$ref" : "#/$defs/analytics-catalog.TableReadMode"
-          } ]
+          "$ref" : "#/$defs/analytics-catalog.TableReadMode"
         },
         "tableReadProblem" : {
           "type" : [ "string", "null" ]
@@ -2517,7 +2641,7 @@
           "type" : "string"
         }
       },
-      "required" : [ "columns", "tableEngine", "tableUuid" ],
+      "required" : [ "columns", "tableEngine", "tableReadMode", "tableUuid" ],
       "title" : "A source's table changed",
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged"
     },
@@ -2628,11 +2752,7 @@
           "type" : "string"
         },
         "tableReadMode" : {
-          "anyOf" : [ {
-            "type" : "null"
-          }, {
-            "$ref" : "#/$defs/analytics-catalog.TableReadMode"
-          } ]
+          "$ref" : "#/$defs/analytics-catalog.TableReadMode"
         },
         "tableReadProblem" : {
           "type" : [ "string", "null" ]
@@ -2644,7 +2764,7 @@
           "type" : "string"
         }
       },
-      "required" : [ "columns", "connection", "database", "engine", "enrichment", "table", "tableEngine", "tableUuid", "tenantColumn" ],
+      "required" : [ "columns", "connection", "database", "engine", "enrichment", "table", "tableEngine", "tableReadMode", "tableUuid", "tenantColumn" ],
       "title" : "A trusted wow_catalog row was adopted",
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted"
     },
@@ -2882,18 +3002,6 @@
       },
       "required" : [ "ids" ],
       "x-wow-class" : "me.ahoo.wow.spi.snapshot.RebuildSnapshot"
-    }
-  },
-  "eventTombstones" : {
-    "analytics-catalog.dataset.DatasetDistributionConfigured" : {
-      "revision" : 1,
-      "fields" : {
-        "distribution.servingMode" : {
-          "type" : "string",
-          "enum" : [ "CATALOG_HOSTED", "APP_EMBEDDED" ],
-          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetServingMode"
-        }
-      }
     }
   }
 }

@@ -200,18 +200,6 @@ class DatasetPublicationWatcherTest {
             datasets[AggregateType("shop", "orders")]!!.unavailable.assert().isNull()
         }
 
-    /** Published before the catalog recorded the types of its source columns, by an earlier release candidate (#10400). */
-    @Test
-    fun `a version that does not say which types it read should be unavailable until the next one is published`(): Unit =
-        runBlocking {
-            rows = listOf(row("orders", 1, at = now, recorded = false))
-            watcher.sync().assert().isEqualTo(1)
-            datasets[AggregateType("shop", "orders")]!!.unavailable.assert().isEqualTo("needs revision")
-            rows = listOf(row("orders", 2, at = now))
-            watcher.sync().assert().isEqualTo(1)
-            datasets[AggregateType("shop", "orders")]!!.unavailable.assert().isNull()
-        }
-
     @Test
     fun `a tenantless dataset without identity should be served without a tenant`() {
         val artifact = artifact("regions", 1).copy(
@@ -569,7 +557,6 @@ class DatasetPublicationWatcherTest {
         catalogHosted: Boolean = true,
         tags: Set<String> = emptySet(),
         stableChannelVersion: Int? = null,
-        recorded: Boolean = true,
         accessSources: List<PublishedDatasetAccessSource> = emptyList(),
         metrics: List<DatasetMetric> = emptyList(),
     ): Snapshot<DatasetState> {
@@ -579,8 +566,7 @@ class DatasetPublicationWatcherTest {
             onSourcing(DatasetDrafted(context, name, definition, listOf("s")))
             (1..version).map { v ->
                 val base = artifact(name, v, context)
-                val shaped = if (v == version) base.copy(accessSources = accessSources, metrics = metrics) else base
-                if (recorded) shaped else shaped.copy(sourceColumns = null)
+                if (v == version) base.copy(accessSources = accessSources, metrics = metrics) else base
             }
                 .forEach { onSourcing(DatasetPublished(it, definition)) }
             if (!catalogHosted || tags.isNotEmpty()) {

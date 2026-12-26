@@ -14,6 +14,7 @@
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
@@ -23,16 +24,19 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricFilter
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricKind
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitiveValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
@@ -80,6 +84,7 @@ class DatasetAdvancedBinderValidationTest {
                     "state.wallets.{key}.cards.number",
                 ),
                 describedColumns = cols,
+                tableReadMode = TableReadMode.FINAL,
             ),
         )
     }
@@ -107,6 +112,7 @@ class DatasetAdvancedBinderValidationTest {
                 claimed = SourceSensitivity.claimed(sens, cols),
                 declaredPaths = emptyList(),
                 describedColumns = cols,
+                tableReadMode = TableReadMode.FINAL,
             ),
         )
     }
@@ -186,8 +192,11 @@ class DatasetAdvancedBinderValidationTest {
         )
         val compiled = DatasetCompiler.compile(definition, sources, "shop", "sens_rollup", 1)
             as DatasetCompilation.Compiled
-        compiled.artifact.approvals.any { "aggregates sensitive values" in it }.assert().isTrue()
-        compiled.artifact.approvals.any { "reads the sensitive values" in it }.assert().isTrue()
+        val card = listOf(DatasetSensitiveValue("p.card", SensitivityLevel.DISPLAY))
+        compiled.artifact.approvals.assert().containsExactlyInAnyOrder(
+            DatasetApproval.SensitiveRead(DatasetReadUse.METRIC, "max_card", rollup = "p", values = card),
+            DatasetApproval.SensitiveRead(DatasetReadUse.FILTER, "1", rollup = "p", values = card),
+        )
     }
 
     @Test
@@ -411,29 +420,37 @@ class DatasetAdvancedBinderValidationTest {
         1,
     )
 
-    private fun reasons(definition: DatasetDefinition, orders: SourceState = orderSource()): List<String> =
+    private fun reasons(definition: DatasetDefinition, orders: SourceState = orderSource()): List<DatasetApproval> =
         (compile(definition, orders) as DatasetCompilation.Compiled).artifact.approvals
 
     @Test
     fun `a rollup's sensitive group key should take an approver once, shown or not`() {
         val joined = listOf(onTenant, DatasetJoinKey("o.aggregate_id", "p.order_id"))
         val order = DatasetRollupKey("order_id", "p.order_id")
+        val pCard = listOf(DatasetSensitiveValue("p.card", SensitivityLevel.DISPLAY))
         reasons(rolledUp(listOf(tenantKey, order), joined)).assert().isEmpty()
         reasons(rolledUp(listOf(tenantKey, order, cardKey), joined)).assert().containsExactly(
-            "The join of p leaves out the rollup's groupBy keys [card], which repeats the subject's rows.",
-            "The rollup p groupBy card reads the sensitive values [p.card (DISPLAY)].",
+            DatasetApproval.RollupKeysOmitted("p", listOf("card")),
+            DatasetApproval.SensitiveRead(DatasetReadUse.GROUP_KEY, "card", rollup = "p", values = pCard),
         )
         // A key its join names already is not named twice; another key of the same value is.
         val onCard = listOf(onTenant, DatasetJoinKey("o.aggregate_id", "p.card"))
-        val join = "The join of p keys on the sensitive values [p.card (DISPLAY)]."
+        val join = DatasetApproval.SensitiveRead(DatasetReadUse.JOIN_KEY, "p", values = pCard)
         reasons(rolledUp(listOf(tenantKey, cardKey), onCard)).assert().containsExactly(join)
         reasons(rolledUp(listOf(tenantKey, cardKey, DatasetRollupKey("again", "p.card")), onCard)).assert()
-            .containsExactly(join, "The rollup p groupBy again reads the sensitive values [p.card (DISPLAY)].")
+            .containsExactly(
+                join,
+                DatasetApproval.SensitiveRead(DatasetReadUse.GROUP_KEY, "again", rollup = "p", values = pCard),
+            )
         // A key named otherwise than its value: its join names the key alone.
         val renamed = listOf(onTenant, DatasetJoinKey("o.aggregate_id", "p.k"))
         reasons(rolledUp(listOf(tenantKey, DatasetRollupKey("k", "p.card")), renamed)).assert().containsExactly(
-            "The join of p keys on the sensitive values [p.k (DISPLAY)].",
-            "The rollup p groupBy k reads the sensitive values [p.card (DISPLAY)].",
+            DatasetApproval.SensitiveRead(
+                DatasetReadUse.JOIN_KEY,
+                "p",
+                values = listOf(DatasetSensitiveValue("p.k", SensitivityLevel.DISPLAY)),
+            ),
+            DatasetApproval.SensitiveRead(DatasetReadUse.GROUP_KEY, "k", rollup = "p", values = pCard),
         )
         // Each rollup's keys are those of its own join.
         val one = rolledUp(listOf(tenantKey, cardKey), onCard)
@@ -454,8 +471,13 @@ class DatasetAdvancedBinderValidationTest {
         )
         reasons(two).assert().containsExactly(
             join,
-            "The join of q leaves out the rollup's groupBy keys [card], which repeats the subject's rows.",
-            "The rollup q groupBy card reads the sensitive values [q.card (DISPLAY)].",
+            DatasetApproval.RollupKeysOmitted("q", listOf("card")),
+            DatasetApproval.SensitiveRead(
+                DatasetReadUse.GROUP_KEY,
+                "card",
+                rollup = "q",
+                values = listOf(DatasetSensitiveValue("q.card", SensitivityLevel.DISPLAY)),
+            ),
         )
     }
 
@@ -471,6 +493,11 @@ class DatasetAdvancedBinderValidationTest {
 
     @Test
     fun `expanding a sensitive array should take an approver, and one with sensitive values inside should not`() {
+        fun unnest(alias: String, ref: String, level: SensitivityLevel) = DatasetApproval.SensitiveRead(
+            DatasetReadUse.UNNEST,
+            alias,
+            values = listOf(DatasetSensitiveValue(ref, level)),
+        )
         val expanded = DatasetDefinition(
             sources = listOf(DatasetSource("o", orderId)),
             subject = "o",
@@ -480,10 +507,10 @@ class DatasetAdvancedBinderValidationTest {
         reasons(expanded).assert().isEmpty()
         val confidential = SensitivityLevel.CONFIDENTIAL
         reasons(expanded, orderSource(FieldSensitivity("state.items.tags", confidential))).assert()
-            .containsExactly("The unnest tag expands the sensitive values [o.state.items.tags (CONFIDENTIAL)].")
+            .containsExactly(unnest("tag", "o.state.items.tags", confidential))
         val both = listOf(
-            "The unnest item expands the sensitive values [o.state.items (CONFIDENTIAL)].",
-            "The unnest tag expands the sensitive values [o.state.items.tags (CONFIDENTIAL)].",
+            unnest("item", "o.state.items", confidential),
+            unnest("tag", "o.state.items.tags", confidential),
         )
         reasons(expanded, orderSource(FieldSensitivity("state.items", confidential))).assert().isEqualTo(both)
         val reviewed = orderSource().apply {
@@ -495,14 +522,14 @@ class DatasetAdvancedBinderValidationTest {
         val marks =
             arrayOf(FieldSensitivity("state.items", display), FieldSensitivity("state.items.tags", confidential))
         reasons(expanded, orderSource(*marks)).assert().containsExactly(
-            "The unnest item expands the sensitive values [o.state.items (DISPLAY)].",
-            "The unnest tag expands the sensitive values [o.state.items.tags (CONFIDENTIAL)].",
+            unnest("item", "o.state.items", display),
+            unnest("tag", "o.state.items.tags", confidential),
         )
         // Every value of its elements confidential: a query folds the array, so that its length does not show.
         val values = listOf("sku", "phone", "tags").map { FieldSensitivity("state.items.$it", confidential) }
         val folded = orderSource(*values.toTypedArray())
         reasons(expanded.copy(unnests = expanded.unnests.take(1)), folded).assert()
-            .containsExactly("The unnest item expands the sensitive values [o.state.items (CONFIDENTIAL)].")
+            .containsExactly(unnest("item", "o.state.items", confidential))
         reasons(expanded.copy(unnests = expanded.unnests.take(1)), orderSource(*values.drop(1).toTypedArray())).assert()
             .isEmpty()
         val shown = values.drop(1).toTypedArray() + FieldSensitivity("state.items.sku", display)
@@ -510,23 +537,19 @@ class DatasetAdvancedBinderValidationTest {
         // The length of an array marked lower is protected as its values are.
         val lower = values.toTypedArray() + FieldSensitivity("state.items", display)
         reasons(expanded.copy(unnests = expanded.unnests.take(1)), orderSource(*lower)).assert()
-            .containsExactly("The unnest item expands the sensitive values [o.state.items (CONFIDENTIAL)].")
+            .containsExactly(unnest("item", "o.state.items", confidential))
         // Under a map's key, whose name the definition gives.
         val keyed = expanded.copy(unnests = listOf(DatasetUnnest("card", "o.state.wallets.main.cards")))
         reasons(keyed, orderSource(FieldSensitivity("state.wallets.{key}.cards.number", confidential))).assert()
-            .containsExactly(
-                "The unnest card expands the sensitive values [o.state.wallets.main.cards (CONFIDENTIAL)]."
-            )
+            .containsExactly(unnest("card", "o.state.wallets.main.cards", confidential))
         val main = FieldSensitivity("state.wallets.main.cards.number", confidential)
         reasons(keyed, orderSource(main)).assert()
-            .containsExactly(
-                "The unnest card expands the sensitive values [o.state.wallets.main.cards (CONFIDENTIAL)]."
-            )
+            .containsExactly(unnest("card", "o.state.wallets.main.cards", confidential))
         // The whole document, whose mark is that of the values inside it until a reviewer marks the document.
         val documents = expanded.copy(unnests = listOf(DatasetUnnest("part", "o.state")))
         reasons(documents).assert().isEmpty()
         reasons(documents, reviewed).assert()
-            .containsExactly("The unnest part expands the sensitive values [o.state (CONFIDENTIAL)].")
+            .containsExactly(unnest("part", "o.state", confidential))
     }
 
     @Test

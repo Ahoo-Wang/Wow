@@ -16,6 +16,7 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
@@ -127,8 +128,7 @@ class DatasetRollupPartialJoinTest {
     @Test
     fun `rollup joined on a subset of groupBy keys without identity compiles and requires publication approval`() {
         val definition = paymentRollupDefinition(identity = null)
-        val expectedReason =
-            "The join of pay leaves out the rollup's groupBy keys [region], which repeats the subject's rows."
+        val expectedReason = DatasetApproval.RollupKeysOmitted("pay", listOf("region"))
         val compiled = DatasetCompiler.compile(definition, orderSources, "shop", "order_region_payments", 1)
             as DatasetCompilation.Compiled
         compiled.artifact.approvals.assert().containsExactly(expectedReason)
@@ -167,14 +167,13 @@ class DatasetRollupPartialJoinTest {
         val compiled = DatasetCompiler.compile(withoutIdentity, orderSources, "shop", "dup_rollup_keys", 1)
             as DatasetCompilation.Compiled
         compiled.artifact.approvals.assert().containsExactly(
-            "The join of pay leaves out the rollup's groupBy keys [region], which repeats the subject's rows.",
+            DatasetApproval.RollupKeysOmitted("pay", listOf("region")),
         )
     }
 
     @Test
     fun `finer-grain identity covering every omitted groupBy key compiles with approval while partial coverage is refused`() {
-        val expectedReason =
-            "The join of pay leaves out the rollup's groupBy keys [region], which repeats the subject's rows."
+        val expectedReason = DatasetApproval.RollupKeysOmitted("pay", listOf("region"))
 
         val directIdentity = paymentRollupDefinition(identity = "region_id").let { def ->
             def.copy(columns = def.columns + DatasetColumn("region_id", from = "pay.region"))

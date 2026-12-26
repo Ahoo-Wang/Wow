@@ -14,17 +14,21 @@
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitiveValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableMissing
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DRAFT_ID
@@ -91,10 +95,22 @@ class DatasetBinderTest {
     fun `a computed column of sensitive values, or a lower protection than the lineage's, should take an approver`() {
         val computed = bound(column("masked", expression = "concat(substring(o.phone, 1, 3), '****')"))
         computed.columns.last().sensitivity.assert().isEqualTo(DatasetSensitivity(SensitivityLevel.DISPLAY))
-        computed.approvals.single().assert().contains("masked computes from the sensitive values [o.phone (DISPLAY)]")
+        computed.approvals.single().assert().isEqualTo(
+            DatasetApproval.SensitiveRead(
+                use = DatasetReadUse.COLUMN,
+                name = "masked",
+                values = listOf(DatasetSensitiveValue("o.phone", SensitivityLevel.DISPLAY)),
+            ),
+        )
         val lowered = bound(column("open_phone", from = "o.phone", sensitivity = DatasetSensitivity()))
         lowered.columns.last().sensitivity.assert().isNull()
-        lowered.approvals.single().assert().contains("given no protection, lower than its lineage's DISPLAY")
+        lowered.approvals.single().assert().isEqualTo(
+            DatasetApproval.ProtectionLowered(
+                column = "open_phone",
+                given = DatasetSensitivity(),
+                lineage = DatasetSensitivity(SensitivityLevel.DISPLAY, keepPrefix = 3),
+            ),
+        )
         val tighter = DatasetSensitivity(SensitivityLevel.CONFIDENTIAL, keepPrefix = 2)
         val tightened = bound(column("hidden_phone", from = "o.phone", sensitivity = tighter))
         tightened.columns.last().sensitivity.assert().isEqualTo(tighter)
@@ -106,8 +122,13 @@ class DatasetBinderTest {
                 sensitivity = DatasetSensitivity(SensitivityLevel.CONFIDENTIAL, keepPrefix = 100),
             ),
         )
-        widenedOnRaisePrefix.approvals.single().assert()
-            .contains("keeps more characters (100/0) than its lineage's (3/0)")
+        widenedOnRaisePrefix.approvals.single().assert().isEqualTo(
+            DatasetApproval.ProtectionLowered(
+                column = "wide_phone_prefix",
+                given = DatasetSensitivity(SensitivityLevel.CONFIDENTIAL, keepPrefix = 100),
+                lineage = DatasetSensitivity(SensitivityLevel.DISPLAY, keepPrefix = 3),
+            ),
+        )
         val widenedOnRaiseSuffix = bound(
             column(
                 "wide_phone_suffix",
@@ -115,8 +136,13 @@ class DatasetBinderTest {
                 sensitivity = DatasetSensitivity(SensitivityLevel.CONFIDENTIAL, keepSuffix = 2),
             ),
         )
-        widenedOnRaiseSuffix.approvals.single().assert()
-            .contains("keeps more characters (0/2) than its lineage's (3/0)")
+        widenedOnRaiseSuffix.approvals.single().assert().isEqualTo(
+            DatasetApproval.ProtectionLowered(
+                column = "wide_phone_suffix",
+                given = DatasetSensitivity(SensitivityLevel.CONFIDENTIAL, keepSuffix = 2),
+                lineage = DatasetSensitivity(SensitivityLevel.DISPLAY, keepPrefix = 3),
+            ),
+        )
         val confidential =
             bound(column("amount_level", from = "o.amount", sensitivity = DatasetSensitivity(SensitivityLevel.DISPLAY)))
         confidential.columns.last().sensitivity.assert().isEqualTo(DatasetSensitivity(SensitivityLevel.DISPLAY))
@@ -321,6 +347,7 @@ class DatasetBinderTest {
                         ),
                         declaredPaths = listOf("state.cardId"),
                         describedColumns = wow.columns + SourceColumn("aggregate_id", "String"),
+                        tableReadMode = TableReadMode.FINAL,
                     ),
                 )
             }
@@ -423,6 +450,7 @@ class DatasetBinderTest {
                     ownerColumn = "owner_id",
                     spaceColumn = "space_id",
                     describedColumns = baseColumns + extraColumns,
+                    tableReadMode = TableReadMode.FINAL,
                 ),
             )
         }

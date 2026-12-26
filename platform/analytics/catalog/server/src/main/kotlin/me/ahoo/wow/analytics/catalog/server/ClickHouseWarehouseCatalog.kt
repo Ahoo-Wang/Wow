@@ -18,7 +18,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
-import me.ahoo.wow.analytics.catalog.domain.warehouse.BatchedWarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
 import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
@@ -68,7 +67,7 @@ class ClickHouseWarehouseCatalog(
     override val databases: List<String>,
     private val metadataTtl: Duration = DEFAULT_METADATA_TTL,
     private val clock: () -> Long = System::nanoTime,
-) : BatchedWarehouseCatalog {
+) : WarehouseCatalog {
     private val catalogPresence = ClickHouseCatalogPresence(metadataTtl, clock, ::rows)
 
     /** Backing `_state` tables whose hidden-visibility warning was already logged by this catalog. */
@@ -83,7 +82,7 @@ class ClickHouseWarehouseCatalog(
 
     override val engine: String = ENGINE
 
-    override suspend fun tables(database: String): List<WarehouseTableInfo> {
+    suspend fun tables(database: String): List<WarehouseTableInfo> {
         val listed = rows(
             "SELECT name, toString(uuid) AS uuid, engine, engine_full, comment, sorting_key, " +
                 "toString(metadata_modification_time) AS modified, " +
@@ -287,9 +286,6 @@ class ClickHouseWarehouseCatalog(
 
     private fun readStateOf(mode: TableReadMode, problem: String?): String =
         if (problem == null) mode.name else "${mode.name}:$problem"
-
-    override suspend fun catalogRows(database: String, table: String): List<CatalogRow> =
-        catalogRows(database, table, tableUuid = null)
 
     override suspend fun catalogRows(database: String, table: String, tableUuid: String?): List<CatalogRow> {
         if (!catalogPresence.requireTrustworthy(database)) {
@@ -505,7 +501,7 @@ class ClickHouseWarehouseCatalog(
         throw failure
     }
 
-    override suspend fun catalogChanges(database: String): Map<String, String> {
+    suspend fun catalogChanges(database: String): Map<String, String> {
         if (!catalogPresence.isPresent(database)) {
             return emptyMap()
         }

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetChannelPromoted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
@@ -62,7 +63,7 @@ class DatasetState {
     /** The definition whose publication awaits an approver, and why it does; null when none does. */
     var requested: DatasetDefinition? = null
         private set
-    var requestReasons: List<String> = emptyList()
+    var requestReasons: List<DatasetApproval> = emptyList()
         private set
 
     /** Why the published definition needs revision, while the dataset [DatasetStatus.NEEDS_REVISION]. */
@@ -183,23 +184,15 @@ class DatasetState {
      * The artifact queries read on the catalog's default (`stable`) channel, or null when none is published or it is not
      * served ([serves]).
      */
-    fun serving(): DatasetArtifact? = resolvedVersion(DatasetDistribution.STABLE_CHANNEL)?.artifact?.takeIf(::serves)
+    fun serving(): DatasetArtifact? = resolvedVersion(DatasetDistribution.STABLE_CHANNEL)?.artifact?.takeIf { serves() }
 
     /**
-     * Whether queries read [artifact] where a channel or an application gets it: not of a dataset that is retired, or
-     * needs revision and serves its published version no more ([stillServing]), nor one that does not say which types
-     * its source columns had ([UNRECORDED]), whichever they have now.
+     * Whether queries read a resolved version of this dataset: not retired, and not needing revision once its
+     * published version stopped serving ([stillServing]).
      */
-    fun serves(artifact: DatasetArtifact): Boolean = artifact.sourceColumns != null &&
-        (status == DatasetStatus.PUBLISHED || status == DatasetStatus.NEEDS_REVISION && stillServing)
-
-    /** Why queries do not read [artifact], which [serves] refuses. */
-    fun problemsOf(artifact: DatasetArtifact): List<String> =
-        if (artifact.sourceColumns == null) listOf("$UNRECORDED $PUBLISH_AGAIN") else problems
+    fun serves(): Boolean =
+        status == DatasetStatus.PUBLISHED || status == DatasetStatus.NEEDS_REVISION && stillServing
 }
-
-/** Why no query reads a version without [DatasetArtifact.sourceColumns], the ones an earlier release candidate published. */
-internal const val UNRECORDED: String = "It was published before a version recorded the types of the source columns it reads."
 
 /** What to do of a dataset whose version is served no more for the types of its source columns; it mends no pin to it. */
 internal const val PUBLISH_AGAIN: String = "Publish the dataset again."

@@ -33,6 +33,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceStatus
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableMissing
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused
@@ -82,17 +83,17 @@ class SourceSpec {
     fun `an analyst's table should be drafted, revised, reviewed column by column and marked reviewed`() =
         spec(ORDERS_ID) {
             whenCommand(DraftSource(FakeCatalog.DATABASE, ORDERS)) {
-                expectEvents(
-                    SourceDrafted(
-                        FakeCatalog.CONNECTION,
-                        "clickhouse",
-                        FakeCatalog.DATABASE,
-                        ORDERS,
-                        "uuid-orders",
-                        "MergeTree",
-                        ORDERS_TABLE.columns,
-                    ),
+                val drafted = SourceDrafted(
+                    FakeCatalog.CONNECTION,
+                    "clickhouse",
+                    FakeCatalog.DATABASE,
+                    ORDERS,
+                    "uuid-orders",
+                    "MergeTree",
+                    ORDERS_TABLE.columns,
+                    TableReadMode.DIRECT,
                 )
+                expectEvents(drafted)
                 expectState { kind.assert().isEqualTo(SourceKind.ANALYST) }
             }
             whenCommand(MarkSourceReviewed) {
@@ -321,14 +322,24 @@ class SourceSpec {
             val wider = ORDERS_TABLE.copy(columns = ORDERS_TABLE.columns + SourceColumn("count", "UInt32"))
             catalog.put(wider)
             whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
-                expectEvents(SourceTableChanged("uuid-orders", "MergeTree", wider.columns))
+                expectEvents(
+                    SourceTableChanged("uuid-orders", "MergeTree", wider.columns, tableReadMode = TableReadMode.DIRECT),
+                )
                 expectState { status.assert().isEqualTo(SourceStatus.REVIEWED) }
             }
             // A string column added: not reviewed, so back to the draft.
             val note = wider.copy(columns = wider.columns + SourceColumn("note", "String"))
             catalog.put(note)
             whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
-                expectEvents(SourceTableChanged("uuid-orders", "MergeTree", note.columns, reopened = true))
+                expectEvents(
+                    SourceTableChanged(
+                        "uuid-orders",
+                        "MergeTree",
+                        note.columns,
+                        reopened = true,
+                        tableReadMode = TableReadMode.DIRECT,
+                    ),
+                )
                 expectState { status.assert().isEqualTo(SourceStatus.DRAFT) }
             }
             catalog.tables.remove("${FakeCatalog.DATABASE}.$ORDERS")
@@ -340,7 +351,9 @@ class SourceSpec {
             whenCommand(MarkSourceReviewed) { expectRejected(SourceRejections.TABLE_MISSING) }
             catalog.put(note)
             whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
-                expectEvents(SourceTableChanged("uuid-orders", "MergeTree", note.columns))
+                expectEvents(
+                    SourceTableChanged("uuid-orders", "MergeTree", note.columns, tableReadMode = TableReadMode.DIRECT),
+                )
                 expectState { missing.assert().isFalse() }
             }
         }
@@ -410,7 +423,15 @@ class SourceSpec {
         val untenanted = ORDERS_TABLE.copy(columns = ORDERS_TABLE.columns.filter { it.name != "tenant" })
         catalog.put(untenanted)
         whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
-            expectEvents(SourceTableChanged("uuid-orders", "MergeTree", untenanted.columns, reopened = true))
+            expectEvents(
+                SourceTableChanged(
+                    "uuid-orders",
+                    "MergeTree",
+                    untenanted.columns,
+                    reopened = true,
+                    tableReadMode = TableReadMode.DIRECT,
+                ),
+            )
             expectState { status.assert().isEqualTo(SourceStatus.DRAFT) }
         }
         whenCommand(MarkSourceReviewed) {
@@ -448,7 +469,15 @@ class SourceSpec {
                 val withoutColumn = scopedTable.copy(columns = scopedTable.columns.filter { it.name != dropped })
                 catalog.put(withoutColumn)
                 whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
-                    expectEvents(SourceTableChanged("uuid-orders", "MergeTree", withoutColumn.columns, reopened = true))
+                    expectEvents(
+                        SourceTableChanged(
+                            "uuid-orders",
+                            "MergeTree",
+                            withoutColumn.columns,
+                            reopened = true,
+                            tableReadMode = TableReadMode.DIRECT,
+                        ),
+                    )
                     expectState { status.assert().isEqualTo(SourceStatus.DRAFT) }
                 }
                 whenCommand(MarkSourceReviewed) {

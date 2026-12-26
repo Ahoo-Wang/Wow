@@ -14,6 +14,7 @@
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
@@ -29,6 +30,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
@@ -103,6 +105,7 @@ internal object MaskLineageFixtures {
                     tenantColumn = "tenant_id",
                     declaredPaths = paths.map { it.path },
                     describedColumns = base + accessCols,
+                    tableReadMode = TableReadMode.FINAL,
                     pathTypes = paths,
                 ),
             )
@@ -422,7 +425,7 @@ class DatasetMaskLineageTest {
         ) as DatasetCompilation.Compiled
         refOnlyB.artifact.accessSources.single().dependentColumns
             .assert().containsExactly("inv_code", "cost_code", "mixed_cost")
-        refOnlyB.artifact.approvals.any { "REFERENCE_ONLY" in it }.assert().isTrue()
+        refOnlyB.artifact.approvals.any { it is DatasetApproval.PolicyExempted }.assert().isTrue()
     }
 }
 

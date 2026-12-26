@@ -122,7 +122,7 @@ class DatasetRevisionServingTest {
     /** The members, their state a native JSON column now: its values are read by another expression, marked as before. */
     private fun nativeMembers(): SourceState = DatasetFixtures.members().apply {
         val native = columns.map { if (it.name == "state") it.copy(type = "JSON") else it }
-        onSourcing(SourceTableChanged(tableUuid, tableEngine, native))
+        onSourcing(SourceTableChanged(tableUuid, tableEngine, native, tableReadMode = tableReadMode))
     }
 
     /** The members, their schema declaring no value inside their state any more. */
@@ -343,13 +343,6 @@ class DatasetRevisionServingTest {
             before = mapOf(ORDERS_ID to orders()),
             now = mapOf(ORDERS_ID to orders { it != "document" }),
         ),
-        Row(
-            "a value shown in clear, marked lower since",
-            true,
-            shown,
-            before = mapOf(REGIONS_ID to regions(CONFIDENTIAL)),
-            now = mapOf(REGIONS_ID to regions(DISPLAY)),
-        ),
         Row("a shown value marked since", false, retyped = true, now = mapOf(ORDERS_ID to orders(CONFIDENTIAL))),
         Row("a computed value marked since", false, labelled, now = mapOf(REGIONS_ID to regions(DISPLAY))),
         Row(
@@ -400,14 +393,36 @@ class DatasetRevisionServingTest {
             retyped = true,
             now = mapOf(ORDERS_ID to orders()),
         ),
-        Row(
-            "a computed value marked lower since",
-            true,
-            labelled,
-            before = mapOf(REGIONS_ID to regions(CONFIDENTIAL)),
-            now = mapOf(REGIONS_ID to regions(DISPLAY)),
-        ),
     )
+
+    @TestFactory
+    fun `recompiling after a sensitivity lowering covered by prior approval should publish a new version`() =
+        listOf(
+            "a value shown in clear, marked lower since" to shown,
+            "a computed value marked lower since" to labelled,
+        ).map { (name, definition) ->
+            dynamicTest(name) {
+                val catalog = (SOURCES + (REGIONS_ID to regions(CONFIDENTIAL))).toMutableMap<String, SourceState?>()
+                val warehouse = MemoryDatasetWarehouse()
+                aggregateSpec(
+                    datasetModel(
+                        datasetSources = DatasetSources { catalog[it] },
+                        knownAggregates = KnownAggregates { _, _ -> false },
+                        datasetWarehouse = warehouse,
+                        datasetPolicy = DatasetPolicy(database = "bi", retention = 7.days),
+                    ),
+                    id = "shop.orders",
+                    tenantId = AnalyticsCatalogContext.TENANT_ID,
+                ) {
+                    givenCommands(DraftDataset("shop", "orders", definition), PublishDataset, ApproveDatasetPublication)
+                    catalog[REGIONS_ID] = regions(DISPLAY)
+                    whenCommand(RecompileDataset) {
+                        expectEventTypes(DatasetPublished::class)
+                        expectState { serving()!!.version.assert().isEqualTo(2) }
+                    }
+                }
+            }
+        }
 
     @TestFactory
     fun `a dataset that needs revision should serve what protects no less than its definition would today`() =

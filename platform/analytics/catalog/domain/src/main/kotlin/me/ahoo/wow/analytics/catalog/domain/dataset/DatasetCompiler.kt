@@ -317,7 +317,7 @@ object DatasetCompiler {
 
     private fun source(source: BoundSource, read: List<String>): String {
         val table = "${quote(source.state.database)}.${quote(source.state.table)}"
-        return if (source.state.effectiveReadMode() == TableReadMode.FINAL) {
+        return if (source.state.tableReadMode == TableReadMode.FINAL) {
             val columns = read.takeIf { it.isNotEmpty() }?.joinToString(", ") { quote(it) } ?: "*"
             "(SELECT $columns FROM $table FINAL) AS ${quote(source.alias)}"
         } else {

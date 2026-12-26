@@ -24,8 +24,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
  * types: what a query node declares each field as; empty until the publication creates the view. [select] is the
  * query the view is, which the catalog asks the warehouse to describe before it publishes a recompilation.
  * [sourceColumns] are the columns it reads of its sources, each named `<source id>/<column>`, with the type it had when
- * the version was compiled: once one has another type, the version is served no more. A version without them, which was
- * published before they were recorded (null), is served to no one until the dataset is published again.
+ * the version was compiled: once one has another type, the version is served no more.
  */
 data class DatasetArtifact(
     val context: String,
@@ -40,13 +39,13 @@ data class DatasetArtifact(
     val title: String? = null,
     val identity: String? = null,
     val eventTime: String? = null,
-    val approvals: List<String> = emptyList(),
+    val approvals: List<DatasetApproval> = emptyList(),
     val columns: List<SourceColumn> = emptyList(),
     val select: String = "",
     val accessSources: List<PublishedDatasetAccessSource> = emptyList(),
     val description: String? = null,
     val metrics: List<DatasetMetric> = emptyList(),
-    val sourceColumns: List<SourceColumn>? = null,
+    val sourceColumns: List<SourceColumn>,
 )
 
 /**

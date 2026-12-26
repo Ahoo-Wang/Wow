@@ -16,7 +16,8 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
-import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.analytics.catalog.api.dataset.showsMoreThan
+import me.ahoo.wow.analytics.catalog.api.dataset.uncovered
 
 /** Whether a published version still protects what it serves as its sources ask today, and still reads what they hold. */
 internal object DatasetExposure {
@@ -64,18 +65,18 @@ internal object DatasetExposure {
      * The source columns and typed JSON sub-paths [published] reads that have another type now than when it was
      * published, `Nullable` included (and bidirectionally when a previously text-read JSON path becomes typed or
      * reverts to `String`): ClickHouse casts what a view made for the former type gives, or computes with it, mostly
-     * without an error, and which it does is not guessed. All of a version that does not say which types they had. A
-     * physical column that is not there now has no type to compare, and fails the view itself.
+     * without an error, and which it does is not guessed. A physical column that is not there now has no type to
+     * compare, and fails the view itself.
      */
     fun retyped(published: DatasetArtifact, compiled: DatasetCompilation): List<String> {
-        val read = published.sourceColumns ?: return listOf(UNRECORDED)
+        val read = published.sourceColumns
         val nowList = when (compiled) {
             is DatasetCompilation.Invalid -> compiled.sourceColumns
-            is DatasetCompilation.Compiled -> compiled.artifact.sourceColumns.orEmpty()
+            is DatasetCompilation.Compiled -> compiled.artifact.sourceColumns
         }
         val typedNow = when (compiled) {
             is DatasetCompilation.Invalid -> compiled.typedReads
-            is DatasetCompilation.Compiled -> compiled.artifact.sourceColumns.orEmpty()
+            is DatasetCompilation.Compiled -> compiled.artifact.sourceColumns
         }
         val readMap = read.associate { it.name to it.type }
         val nowMap = nowList.associate { it.name to it.type }
@@ -186,18 +187,6 @@ internal object DatasetExposure {
 
     private val SHOWN_BY_TEXT = Regex("^( *)toString\\((.*)\\)(?= AS `[^`]*`$)")
 
-    /**
-     * The reasons [today] takes an approver for that [published] did not ([DatasetReason.covers]): one that names fewer
-     * values, or at a lower level, was approved.
-     */
-    private fun unapproved(published: DatasetArtifact, today: List<String>): List<String> {
-        val approved = published.approvals.map(DatasetReason::of)
-        return today.filterNot { text ->
-            val reason = DatasetReason.of(text)
-            approved.any { it.covers(reason) }
-        }
-    }
-
     private fun of(
         published: DatasetArtifact,
         today: DatasetProtection,
@@ -217,7 +206,7 @@ internal object DatasetExposure {
                 )
             )
         return buildList {
-            addAll(unapproved(published, today.approvals))
+            addAll(published.approvals.uncovered(today.approvals).map(::textOf))
             if (readsDiffer) add("Its view reads its sources otherwise now.")
             if (today.scope != null && today.scope != published.scope) add("Its rows are scoped otherwise now.")
             if (today.accessSources != publishedAccess) {
@@ -232,9 +221,6 @@ internal object DatasetExposure {
     }
 
     /** Whether [was] shows more of a value than [now] does. */
-    private fun loosens(now: DatasetSensitivity?, was: DatasetSensitivity?): Boolean {
-        if (now?.level == null) return false
-        if (was == null || SensitivityLevel.compare(was.level, now.level) < 0) return true
-        return was.keepPrefix > now.keepPrefix || was.keepSuffix > now.keepSuffix
-    }
+    private fun loosens(now: DatasetSensitivity?, was: DatasetSensitivity?): Boolean =
+        now != null && (was ?: DatasetSensitivity()).showsMoreThan(now)
 }

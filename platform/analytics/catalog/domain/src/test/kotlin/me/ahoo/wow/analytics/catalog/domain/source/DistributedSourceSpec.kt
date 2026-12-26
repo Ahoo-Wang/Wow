@@ -154,8 +154,8 @@ class DistributedSourceSpec {
     }
 
     @Test
-    fun `an unverified Distributed source and an unsupported rollup source should be refused as non-absent`() {
-        fun distributed(table: String, mode: TableReadMode?, problem: String? = null) = SourceState().apply {
+    fun `an unsupported Distributed source and an unsupported rollup source should be refused as non-absent`() {
+        fun distributed(table: String, mode: TableReadMode, problem: String? = null) = SourceState().apply {
             onSourcing(
                 SourceDrafted(
                     "warehouse",
@@ -174,20 +174,22 @@ class DistributedSourceSpec {
             onSourcing(SourceReviewed)
         }
 
-        val unverifiedDef = DatasetDefinition(
+        val unsupportedDef = DatasetDefinition(
             sources = listOf(DatasetSource("s", "dist")),
             subject = "s",
             columns = listOf(DatasetColumn("quantity", from = "s.quantity")),
         )
-        val unverified = DatasetCompiler.compile(
-            unverifiedDef,
-            mapOf("dist" to distributed("shop__unknown__state", null)),
+        val unsupported = DatasetCompiler.compile(
+            unsupportedDef,
+            mapOf(
+                "dist" to distributed("shop__unknown__state", TableReadMode.UNSUPPORTED, "local table cannot be inspected")
+            ),
             "shop",
             "unknown_dist",
             1,
         ) as DatasetCompilation.Invalid
-        unverified.absent.assert().isFalse()
-        unverified.problems.single().assert().contains("shop__unknown__state", "Distributed")
+        unsupported.absent.assert().isFalse()
+        unsupported.problems.single().assert().contains("shop__unknown__state", "local table cannot be inspected")
 
         val rollupDef = DatasetDefinition(
             sources = listOf(DatasetSource("s", "ok")),
@@ -215,45 +217,5 @@ class DistributedSourceSpec {
         ) as DatasetCompilation.Invalid
         rollupInvalid.absent.assert().isFalse()
         rollupInvalid.problems.first().assert().contains("shop__bad__state", "has no sharding key")
-    }
-
-    @Test
-    fun `Merge, Buffer, and Alias sources without a recorded readMode should fail closed as UNSUPPORTED with their own reason`() {
-        listOf("Merge", "Buffer", "Alias").forEach { engine ->
-            val source = SourceState().apply {
-                onSourcing(
-                    SourceDrafted(
-                        "warehouse",
-                        "clickhouse",
-                        "analytics",
-                        "shop__${engine.lowercase()}__state",
-                        "uuid-$engine",
-                        engine,
-                        listOf(SourceColumn("tenant_id", "String"), SourceColumn("quantity", "Int64")),
-                        tableReadMode = null,
-                        tableReadProblem = null,
-                    ),
-                )
-                onSourcing(SourceRevised(tenantColumn = "tenant_id"))
-                onSourcing(SourceSensitivityReviewed(listOf(FieldSensitivity("tenant_id"))))
-                onSourcing(SourceReviewed)
-            }
-            source.effectiveReadMode().assert().describedAs(engine).isEqualTo(TableReadMode.UNSUPPORTED)
-            val compiled = DatasetCompiler.compile(
-                DatasetDefinition(
-                    sources = listOf(DatasetSource("s", "fwd")),
-                    subject = "s",
-                    columns = listOf(DatasetColumn("quantity", from = "s.quantity")),
-                ),
-                mapOf("fwd" to source),
-                "shop",
-                "fwd_ds",
-                1,
-            ) as DatasetCompilation.Invalid
-            compiled.absent.assert().isFalse()
-            compiled.problems.single().assert()
-                .contains("shop__${engine.lowercase()}__state", "[$engine]", "read the table behind it instead")
-                .doesNotContain("Distributed")
-        }
     }
 }

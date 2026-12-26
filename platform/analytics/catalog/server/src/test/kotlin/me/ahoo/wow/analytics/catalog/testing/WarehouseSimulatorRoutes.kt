@@ -14,6 +14,7 @@
 package me.ahoo.wow.analytics.catalog.testing
 
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.spi.json.WowJson
 import org.springframework.context.annotation.Bean
@@ -50,7 +51,14 @@ class WarehouseSimulatorRoutes {
         POST("$PATH/tables") { request ->
             val table = WowJson.mapper.readValue(request.awaitBody<String>(), SimulatedTable::class.java)
             warehouse.put(
-                WarehouseTable(MemoryWarehouse.DATABASE, table.name, "uuid-${table.name}", "MergeTree", table.columns),
+                WarehouseTable(
+                    MemoryWarehouse.DATABASE,
+                    table.name,
+                    "uuid-${table.name}",
+                    "MergeTree",
+                    table.columns,
+                    TableReadMode.DIRECT,
+                ),
             )
             answer(mapOf("id" to "${warehouse.connection}:${MemoryWarehouse.DATABASE}:${table.name}"))
         }

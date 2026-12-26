@@ -17,8 +17,10 @@ import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceReference
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogTrust
+import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
@@ -37,16 +39,6 @@ class FakeCatalog(override val connection: String = CONNECTION) : WarehouseCatal
         tables["${table.database}.${table.name}"] = table
     }
 
-    override suspend fun tables(database: String): List<WarehouseTableInfo> =
-        tables.values.filter { it.database == database }.map {
-            WarehouseTableInfo(
-                it.name,
-                it.uuid,
-                it.tableEngine,
-                ""
-            )
-        }
-
     override suspend fun table(database: String, table: String): WarehouseTable? = tables["$database.$table"]
 
     /** The other tables that have a table's rows, by its name. */
@@ -55,12 +47,19 @@ class FakeCatalog(override val connection: String = CONNECTION) : WarehouseCatal
     override suspend fun sameRows(database: String, table: String): List<WarehouseTableName> =
         sameRows[table].orEmpty().map { WarehouseTableName(database, it) }
 
-    override suspend fun catalogRows(database: String, table: String): List<CatalogRow> = rows.filter {
-        it.database == database && (it.table == table || it.tableUuid == tables["$database.$table"]?.uuid)
+    override suspend fun catalogRows(database: String, table: String, tableUuid: String?): List<CatalogRow> = rows.filter {
+        it.database == database && (it.table == table || it.tableUuid == (tableUuid ?: tables["$database.$table"]?.uuid))
     }
 
-    override suspend fun catalogChanges(database: String): Map<String, String> =
-        rows.filter { it.database == database }.groupBy { it.table }.mapValues { (_, it) -> it.maxOf { row -> row.writtenAt } }
+    override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> = databases.associateWith { database ->
+        DatabaseWatchSnapshot(
+            tables = tables.values.filter { it.database == database }.map {
+                WarehouseTableInfo(it.name, it.uuid, it.tableEngine, "")
+            },
+            changes = rows.filter { it.database == database }.groupBy { it.table }
+                .mapValues { (_, list) -> list.maxOf { row -> row.writtenAt } },
+        )
+    }
 
     companion object {
         const val CONNECTION = "warehouse"
@@ -89,6 +88,7 @@ object SourceFixtures {
             SourceColumn("member_id", "String"),
             SourceColumn("amount", "Decimal(18, 2)"),
         ),
+        readMode = TableReadMode.DIRECT,
     )
 
     /** A Wow table: the current state of `shop.order`. */
@@ -104,6 +104,7 @@ object SourceFixtures {
             SourceColumn("space_id", "String"),
             SourceColumn("state", "String"),
         ),
+        readMode = TableReadMode.FINAL,
     )
 
     val PHONE = FieldSensitivity("state.customer.phone", SensitivityLevel.DISPLAY, keepPrefix = 3, keepSuffix = 4)

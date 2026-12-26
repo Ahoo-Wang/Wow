@@ -26,6 +26,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
 import me.ahoo.wow.analytics.catalog.api.source.SourceReviewed
 import me.ahoo.wow.analytics.catalog.api.source.SourceRevised
 import me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.SourceFixtures.CARD
@@ -130,6 +131,7 @@ object DatasetFixtures {
                     "state.customer.phone",
                 ),
                 describedColumns = columns,
+                tableReadMode = TableReadMode.FINAL,
             ),
         )
     }
@@ -151,7 +153,8 @@ object DatasetFixtures {
                 "draft",
                 "u",
                 "MergeTree",
-                emptyList()
+                emptyList(),
+                TableReadMode.DIRECT,
             ),
         )
     }
@@ -207,7 +210,16 @@ object DatasetFixtures {
         reviewed: Boolean = true,
     ): SourceState = SourceState().apply {
         onSourcing(
-            SourceDrafted(connection, "clickhouse", FakeCatalog.DATABASE, table, "uuid-$table", "MergeTree", columns)
+            SourceDrafted(
+                connection,
+                "clickhouse",
+                FakeCatalog.DATABASE,
+                table,
+                "uuid-$table",
+                "MergeTree",
+                columns,
+                TableReadMode.DIRECT,
+            )
         )
         onSourcing(SourceRevised(tenant, owner, references = references, tenantless = tenantless))
         if (sensitivity.isNotEmpty()) onSourcing(SourceSensitivityReviewed(sensitivity))

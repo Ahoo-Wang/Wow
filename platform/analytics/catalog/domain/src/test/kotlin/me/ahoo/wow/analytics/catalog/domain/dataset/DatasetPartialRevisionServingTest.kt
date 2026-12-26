@@ -16,15 +16,18 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitiveValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
@@ -36,6 +39,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
 import me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused
@@ -135,7 +139,18 @@ class DatasetPartialRevisionServingTest {
         reviewed = reviewed,
     ).apply {
         if (tableEngine != this.tableEngine) {
-            onSourcing(SourceTableChanged(tableUuid, tableEngine, this.columns))
+            onSourcing(
+                SourceTableChanged(
+                    tableUuid,
+                    tableEngine,
+                    this.columns,
+                    tableReadMode = if (tableEngine.contains("Replacing", ignoreCase = true)) {
+                        TableReadMode.FINAL
+                    } else {
+                        TableReadMode.DIRECT
+                    },
+                ),
+            )
         }
     }
 
@@ -192,6 +207,7 @@ class DatasetPartialRevisionServingTest {
                     claimed = baseState.claimed,
                     declaredPaths = baseState.declaredPaths,
                     describedColumns = cols,
+                    tableReadMode = TableReadMode.FINAL,
                 ),
             )
         }
@@ -873,7 +889,11 @@ class DatasetPartialLineageServingTest {
             1,
         ) as DatasetCompilation.Invalid
         compiled.protection.approvals.assert().contains(
-            "The join of r keys on the sensitive values [w.customer_id (CONFIDENTIAL)].",
+            DatasetApproval.SensitiveRead(
+                DatasetReadUse.JOIN_KEY,
+                "r",
+                values = listOf(DatasetSensitiveValue("w.customer_id", SensitivityLevel.CONFIDENTIAL)),
+            ),
         )
     }
 

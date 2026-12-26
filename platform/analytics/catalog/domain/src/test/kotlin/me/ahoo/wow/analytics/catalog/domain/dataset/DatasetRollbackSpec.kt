@@ -16,6 +16,7 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRequested
@@ -127,7 +128,7 @@ class DatasetRollbackSpec {
                 expectState {
                     current.assert().isEqualTo(2)
                     requested.assert().isEqualTo(DEFINITION)
-                    requestReasons.single().assert().contains("require-publication-approval")
+                    requestReasons.single().assert().isEqualTo(DatasetApproval.EveryPublication)
                 }
             }
             whenCommand(RollbackDataset(1)) { expectUnchanged() }

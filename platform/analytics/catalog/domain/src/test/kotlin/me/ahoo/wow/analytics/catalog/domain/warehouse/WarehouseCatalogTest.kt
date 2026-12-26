@@ -15,13 +15,15 @@ package me.ahoo.wow.analytics.catalog.domain.warehouse
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.FakeCatalog
 import me.ahoo.wow.analytics.catalog.domain.SourceFixtures
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 internal class WarehouseCatalogTest {
     @Test
-    fun `extension functions fall back to per-database methods for plain WarehouseCatalog`(): Unit = runBlocking {
+    fun `watchSnapshot and catalogRows expose tables, changes, and rows on WarehouseCatalog`(): Unit = runBlocking {
         val catalog = FakeCatalog()
         catalog.put(SourceFixtures.STATE_TABLE)
         val row = SourceFixtures.stateRow()
@@ -34,55 +36,33 @@ internal class WarehouseCatalogTest {
 
         catalog.catalogRows(FakeCatalog.DATABASE, SourceFixtures.STATE, SourceFixtures.STATE_TABLE.uuid)
             .assert().containsExactly(row)
+        catalog.catalogRows(FakeCatalog.DATABASE, SourceFixtures.STATE).assert().containsExactly(row)
     }
 
     @Test
-    fun `extension functions dispatch to BatchedWarehouseCatalog when implemented`(): Unit = runBlocking {
-        var watchCalls = 0
-        var seenUuid: String? = null
-        val row = SourceFixtures.stateRow()
-        val expectedSnapshot = mapOf(
-            "db" to DatabaseWatchSnapshot(
-                tables = listOf(WarehouseTableInfo("orders", "u-1", "MergeTree", "0", "fp")),
-                changes = mapOf("orders" to "t-1"),
-            ),
-        )
-        val batched = object : BatchedWarehouseCatalog, WarehouseCatalog by WarehouseCatalog.NONE {
-            override val databases: List<String> = listOf("db")
+    fun `WarehouseTable requires readProblem if and only if readMode is UNSUPPORTED`() {
+        WarehouseTable("db", "t", "u", "MergeTree", emptyList(), TableReadMode.DIRECT).readProblem.assert().isNull()
+        WarehouseTable("db", "t", "u", "ReplacingMergeTree", emptyList(), TableReadMode.FINAL)
+            .readProblem.assert().isNull()
+        WarehouseTable("db", "t", "u", "Distributed", emptyList(), TableReadMode.UNSUPPORTED, "no sharding key")
+            .readProblem.assert().isEqualTo("no sharding key")
 
-            override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> {
-                watchCalls++
-                return expectedSnapshot
-            }
-
-            override suspend fun catalogRows(database: String, table: String, tableUuid: String?): List<CatalogRow> {
-                seenUuid = tableUuid
-                return listOf(row)
-            }
+        assertThrows<IllegalArgumentException> {
+            WarehouseTable("db", "t", "u", "Distributed", emptyList(), TableReadMode.UNSUPPORTED, readProblem = null)
         }
-
-        val asBase: WarehouseCatalog = batched
-        asBase.watchSnapshot().assert().isEqualTo(expectedSnapshot)
-        watchCalls.assert().isEqualTo(1)
-        asBase.catalogRows("db", "orders", "550e8400-e29b-41d4-a716-446655440000").assert().containsExactly(row)
-        seenUuid.assert().isEqualTo("550e8400-e29b-41d4-a716-446655440000")
-    }
-
-    @Test
-    fun `fallback watchSnapshot isolates per-database failures while keeping healthy databases`(): Unit = runBlocking {
-        val partial = object : WarehouseCatalog by WarehouseCatalog.NONE {
-            override val databases: List<String> = listOf("bad", "good")
-
-            override suspend fun tables(database: String): List<WarehouseTableInfo> =
-                if (database == "bad") {
-                    throw IllegalStateException("denied")
-                } else {
-                    listOf(WarehouseTableInfo("ok", "u-1", "MergeTree", "0", "fp"))
-                }
+        assertThrows<IllegalArgumentException> {
+            WarehouseTable("db", "t", "u", "MergeTree", emptyList(), TableReadMode.DIRECT, readProblem = "unexpected")
         }
-        val snapshots = partial.watchSnapshot()
-        snapshots.getValue("bad").failure?.message.assert().isEqualTo("denied")
-        snapshots.getValue("good").failure.assert().isNull()
-        snapshots.getValue("good").tables.map { it.name }.assert().containsExactly("ok")
+        assertThrows<IllegalArgumentException> {
+            WarehouseTable(
+                "db",
+                "t",
+                "u",
+                "ReplacingMergeTree",
+                emptyList(),
+                TableReadMode.FINAL,
+                readProblem = "unexpected"
+            )
+        }
     }
 }

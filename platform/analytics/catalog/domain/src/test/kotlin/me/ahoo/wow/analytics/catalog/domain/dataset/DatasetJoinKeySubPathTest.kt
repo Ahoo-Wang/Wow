@@ -14,20 +14,24 @@
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitiveValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
@@ -87,6 +91,7 @@ class DatasetJoinKeySubPathTest {
                 claimed = claimed,
                 declaredPaths = declaredPaths,
                 describedColumns = columns,
+                tableReadMode = TableReadMode.FINAL,
             ),
         )
     }
@@ -314,7 +319,13 @@ class DatasetJoinKeySubPathTest {
             columns = listOf(DatasetColumn("po_id", from = "po.aggregate_id")),
         )
         val bound = (DatasetBinder.bind(sensitiveLeft, sources) as DatasetBinder.Result.Bound).dataset
-        bound.approvals.single().assert().contains("po.state.contact.phone (DISPLAY)")
+        bound.approvals.single().assert().isEqualTo(
+            DatasetApproval.SensitiveRead(
+                DatasetReadUse.JOIN_KEY,
+                "sup",
+                values = listOf(DatasetSensitiveValue("po.state.contact.phone", SensitivityLevel.DISPLAY)),
+            ),
+        )
 
         val refOnlySensitiveRight = DatasetDefinition(
             sources = listOf(DatasetSource("po", poId), DatasetSource("sup", supId)),
@@ -340,9 +351,13 @@ class DatasetJoinKeySubPathTest {
     fun `should name the sensitive values a join keys on whatever its access mode`() {
         val sources = mapOf(poId to poSource(), supId to supplierSource(), invId to invoiceSource())
         val phone = DatasetJoinKey("po.state.contact.phone", "sup.aggregate_id")
-        val exempt = "The join of sup exempts row-level access policy (REFERENCE_ONLY) on erp.supplier."
-        val keyed = "The join of sup keys on the sensitive values [po.state.contact.phone (DISPLAY)]."
-        fun approvals(join: DatasetJoin, unnests: List<DatasetUnnest> = emptyList()): List<String> {
+        val exempt = DatasetApproval.PolicyExempted("sup", "erp.supplier")
+        val keyed = DatasetApproval.SensitiveRead(
+            DatasetReadUse.JOIN_KEY,
+            "sup",
+            values = listOf(DatasetSensitiveValue("po.state.contact.phone", SensitivityLevel.DISPLAY)),
+        )
+        fun approvals(join: DatasetJoin, unnests: List<DatasetUnnest> = emptyList()): List<DatasetApproval> {
             val definition = DatasetDefinition(
                 sources = listOf(DatasetSource("po", poId), DatasetSource("sup", supId)),
                 subject = "po",

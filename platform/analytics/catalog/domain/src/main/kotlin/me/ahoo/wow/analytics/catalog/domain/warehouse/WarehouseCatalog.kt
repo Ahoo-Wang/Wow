@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.analytics.catalog.domain.warehouse
 
-import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
@@ -45,17 +44,15 @@ interface WarehouseCatalog {
     /** The databases whose tables are sources. */
     val databases: List<String>
 
-    /** The tables and views of [database] that may be sources, without their columns. */
-    suspend fun tables(database: String): List<WarehouseTableInfo>
-
     /** [database]'s [table] with its columns, or null when the warehouse has none of that name. */
     suspend fun table(database: String, table: String): WarehouseTable?
 
     /**
      * Every `wow_catalog` row of [database]'s [table], whoever wrote it: those that name it, and those that name another
-     * table by this one's uuid, as a table renamed since has them; none without `wow_catalog`.
+     * table by this one's uuid ([tableUuid] when already read), as a table renamed since has them; none without
+     * `wow_catalog`.
      */
-    suspend fun catalogRows(database: String, table: String): List<CatalogRow>
+    suspend fun catalogRows(database: String, table: String, tableUuid: String? = null): List<CatalogRow>
 
     /**
      * The other tables of [databases] that hold or read the rows of [database]'s [table]: those a `Distributed`
@@ -64,12 +61,8 @@ interface WarehouseCatalog {
      */
     suspend fun sameRows(database: String, table: String): List<WarehouseTableName>
 
-    /**
-     * What tells a change of the `wow_catalog` rows of each table of [database], by its name: opaque text, another one
-     * once any row of any writer that names it, or a table of the database that has the same rows ([sameRows]), is
-     * written, replaced or deleted.
-     */
-    suspend fun catalogChanges(database: String): Map<String, String>
+    /** One watch pass across all [databases]: each database's tables and `wow_catalog` change tokens. */
+    suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot>
 
     companion object {
         /** A warehouse that has no table: the service's catalog without a warehouse connection. */
@@ -78,11 +71,11 @@ interface WarehouseCatalog {
             override val connection: String = "none"
             override val engine: String = "none"
             override val databases: List<String> = emptyList()
-            override suspend fun tables(database: String): List<WarehouseTableInfo> = emptyList()
             override suspend fun table(database: String, table: String): WarehouseTable? = null
-            override suspend fun catalogRows(database: String, table: String): List<CatalogRow> = emptyList()
+            override suspend fun catalogRows(database: String, table: String, tableUuid: String?): List<CatalogRow> =
+                emptyList()
             override suspend fun sameRows(database: String, table: String): List<WarehouseTableName> = emptyList()
-            override suspend fun catalogChanges(database: String): Map<String, String> = emptyMap()
+            override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> = emptyMap()
         }
     }
 }
@@ -96,56 +89,6 @@ data class DatabaseWatchSnapshot(
     val changes: Map<String, String>,
     val failure: Exception? = null,
 )
-
-/**
- * Optional batched capabilities a [WarehouseCatalog] may implement to scan all configured databases in one pass
- * ([watchSnapshot]) and reuse a previously fetched table UUID when querying `wow_catalog` ([catalogRows]).
- */
-interface BatchedWarehouseCatalog : WarehouseCatalog {
-    /** One watch pass across all [databases]: each database's tables and `wow_catalog` change tokens. */
-    suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot>
-
-    /** Like [WarehouseCatalog.catalogRows], reusing a previously fetched [tableUuid] when present. */
-    suspend fun catalogRows(database: String, table: String, tableUuid: String?): List<CatalogRow>
-}
-
-/**
- * Reads one watch pass across all [WarehouseCatalog.databases], using [BatchedWarehouseCatalog.watchSnapshot] when
- * implemented and otherwise falling back to per-database [WarehouseCatalog.tables] and
- * [WarehouseCatalog.catalogChanges] calls, isolating non-cancellation failures per database.
- */
-suspend fun WarehouseCatalog.watchSnapshot(): Map<String, DatabaseWatchSnapshot> =
-    if (this is BatchedWarehouseCatalog) {
-        watchSnapshot()
-    } else {
-        databases.associateWith { database ->
-            try {
-                DatabaseWatchSnapshot(tables(database), catalogChanges(database))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (
-                @Suppress("TooGenericExceptionCaught") // One unreadable database never stops healthy ones.
-                failure: Exception,
-            ) {
-                DatabaseWatchSnapshot(emptyList(), emptyMap(), failure)
-            }
-        }
-    }
-
-/**
- * Reads `wow_catalog` rows for [database]'s [table], passing a previously fetched [tableUuid] to
- * [BatchedWarehouseCatalog.catalogRows] when supported.
- */
-suspend fun WarehouseCatalog.catalogRows(
-    database: String,
-    table: String,
-    tableUuid: String?,
-): List<CatalogRow> =
-    if (this is BatchedWarehouseCatalog) {
-        catalogRows(database, table, tableUuid)
-    } else {
-        catalogRows(database, table)
-    }
 
 /**
  * A table or view of the warehouse as its list says: its [name], [uuid], [tableEngine] (the kind of table, as the
@@ -175,9 +118,15 @@ data class WarehouseTable(
     val uuid: String,
     val tableEngine: String,
     val columns: List<SourceColumn>,
-    val readMode: TableReadMode? = null,
+    val readMode: TableReadMode,
     val readProblem: String? = null,
-)
+) {
+    init {
+        require((readMode == TableReadMode.UNSUPPORTED) == (readProblem != null)) {
+            "WarehouseTable requires readProblem if and only if readMode is UNSUPPORTED."
+        }
+    }
+}
 
 /**
  * One `wow_catalog` row: what the Wow Sink says of [database]'s [table] (whose uuid it

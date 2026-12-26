@@ -31,6 +31,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetModel
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
@@ -268,6 +269,7 @@ class DatasetRecompilationRaceTest {
         "u-$name",
         "MergeTree",
         columns.map { (column, type) -> SourceColumn(column, type) },
+        TableReadMode.DIRECT,
     )
 
     private fun CatalogNode.registerSource(table: WarehouseTable): String {

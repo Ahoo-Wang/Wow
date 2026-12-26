@@ -29,6 +29,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost
@@ -386,6 +387,7 @@ class SourceCatalogColumnTrustSpec {
                 ),
                 tenantColumn = "tenant_id",
                 describedColumns = describedColumns,
+                tableReadMode = TableReadMode.FINAL,
             ),
         )
     }

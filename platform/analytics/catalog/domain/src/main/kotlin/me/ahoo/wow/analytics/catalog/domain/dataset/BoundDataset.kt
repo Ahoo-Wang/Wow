@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetEnumValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
@@ -66,7 +67,7 @@ internal data class BoundDataset(
     val filters: List<DatasetExpression>,
     val identity: String?,
     val eventTime: String?,
-    val approvals: List<String>,
+    val approvals: List<DatasetApproval>,
     val unnests: List<BoundUnnest> = emptyList(),
     val rollups: List<BoundRollup> = emptyList(),
     val metrics: List<DatasetMetric> = emptyList(),

@@ -31,6 +31,7 @@ import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
 import me.ahoo.wow.analytics.catalog.api.source.SourceReference
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.FakeCatalog
@@ -79,6 +80,7 @@ class RelationScopeTest {
                 declaredPaths = declaredPaths,
                 pathTypes = pathTypes,
                 describedColumns = describedColumns,
+                tableReadMode = TableReadMode.FINAL,
             ),
         )
     }

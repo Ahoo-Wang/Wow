@@ -34,6 +34,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
 import me.ahoo.wow.analytics.catalog.api.source.SourceReviewed
 import me.ahoo.wow.analytics.catalog.api.source.SourceRevised
 import me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompilation
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
@@ -242,7 +243,18 @@ class DatasetKeepsNullTest {
                 SourceColumn("amount", "Nullable(Int64)"),
                 SourceColumn("latest", "SimpleAggregateFunction(anyLast, Nullable(String))"),
             )
-            onSourcing(SourceDrafted("warehouse", "clickhouse", DATABASE, "orders", "u", "MergeTree", columns))
+            onSourcing(
+                SourceDrafted(
+                    "warehouse",
+                    "clickhouse",
+                    DATABASE,
+                    "orders",
+                    "u",
+                    "MergeTree",
+                    columns,
+                    TableReadMode.DIRECT
+                ),
+            )
             onSourcing(SourceRevised("tenant", tenantless = false))
             onSourcing(SourceSensitivityReviewed(columns.map { FieldSensitivity(it.name) }))
             onSourcing(SourceReviewed)

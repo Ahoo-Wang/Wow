@@ -22,6 +22,7 @@ import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceReference
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogTrust
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
@@ -297,6 +298,7 @@ class AnalyticsCatalogServerTest {
             "uuid-orders",
             "MergeTree",
             listOf(SourceColumn("tenant", "String"), SourceColumn("phone", "String"), SourceColumn("total", "Int64")),
+            TableReadMode.DIRECT,
         )
         val LEDGERS = WarehouseTable(
             MemoryWarehouse.DATABASE,
@@ -304,6 +306,7 @@ class AnalyticsCatalogServerTest {
             "uuid-ledgers",
             "MergeTree",
             listOf(SourceColumn("tenant", "String"), SourceColumn("amount", "Int64")),
+            TableReadMode.DIRECT,
         )
         val INVOICES = WarehouseTable(
             MemoryWarehouse.DATABASE,
@@ -311,6 +314,7 @@ class AnalyticsCatalogServerTest {
             "uuid-invoices",
             "MergeTree",
             listOf(SourceColumn("tenant", "String"), SourceColumn("phone", "String")),
+            TableReadMode.DIRECT,
         )
         val MEMBERS = WarehouseTable(
             MemoryWarehouse.DATABASE,
@@ -318,6 +322,7 @@ class AnalyticsCatalogServerTest {
             "uuid-members",
             "MergeTree",
             listOf(SourceColumn("tenant", "UInt64"), SourceColumn("order_id", "UInt64")),
+            TableReadMode.DIRECT,
         )
         val STATE = WarehouseTable(
             MemoryWarehouse.DATABASE,
@@ -325,6 +330,7 @@ class AnalyticsCatalogServerTest {
             "uuid-state",
             "ReplacingMergeTree",
             listOf(SourceColumn("tenant_id", "String"), SourceColumn("state", "String")),
+            TableReadMode.FINAL,
         )
         val PHONE = FieldSensitivity("state.phone", SensitivityLevel.DISPLAY)
         val CARD = FieldSensitivity("state.card", SensitivityLevel.CONFIDENTIAL)

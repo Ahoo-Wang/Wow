@@ -22,7 +22,11 @@ import { memorySource } from "@ahoo-wang/wow-view-engine/testing";
 import { render } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { vi } from "vitest";
-import type { DatasetDistribution, SourceColumn } from "@/generated/index.ts";
+import type {
+  DatasetApproval,
+  DatasetDistribution,
+  SourceColumn,
+} from "@/generated/index.ts";
 import { I18nProvider, type Locale } from "@/i18n.tsx";
 import { ROUTES } from "@/router.tsx";
 import { CallerStore, type CatalogCaller } from "@/services/caller.ts";
@@ -161,13 +165,10 @@ export const DEFINITION = {
   identity: "id",
 };
 
-/**
- * What a version records of the source columns it reads. A test that sets it
- * to `null` has a version published before that record existed.
- */
-const SOURCE_COLUMNS = [
+/** What a version records of the source columns it reads. */
+const SOURCE_COLUMNS: SourceColumn[] = [
   { name: "default:shop:orders/id", type: "String" },
-] as SourceColumn[] | null;
+];
 
 /** A distribution that pins nothing, as the catalog holds one from the draft on. */
 const UNPINNED: DatasetDistribution = {
@@ -253,8 +254,13 @@ export const DATASET_ROWS = [
       requested: DEFINITION,
       problems: [],
       requestReasons: [
-        "c.phone is sensitive: computing from it takes an approver.",
-      ],
+        {
+          kind: "sensitive-read",
+          use: "COLUMN",
+          name: "masked_phone",
+          values: [{ ref: "c.phone", level: "display" }],
+        },
+      ] as DatasetApproval[],
       sources: ["default:shop:orders"],
       versions: [1, 2].map((version) => ({
         definition: DEFINITION,

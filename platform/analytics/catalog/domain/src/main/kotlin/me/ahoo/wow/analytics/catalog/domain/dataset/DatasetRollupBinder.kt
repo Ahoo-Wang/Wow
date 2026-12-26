@@ -13,8 +13,11 @@
 
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitiveValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 
@@ -23,7 +26,7 @@ internal data class BoundRollupKey(
     val name: String,
     val ref: DatasetExpression.Ref,
     val expandedRef: DatasetExpression.Ref,
-    val sensitiveRefs: List<String>,
+    val sensitiveRefs: List<DatasetSensitiveValue>,
 )
 
 /**
@@ -37,7 +40,7 @@ internal data class BoundRollupMetric(
     val expression: DatasetExpression?,
     val expandedRefs: List<DatasetExpression.Ref>,
     val sensitivity: DatasetSensitivity?,
-    val sensitiveRefs: List<String>,
+    val sensitiveRefs: List<DatasetSensitiveValue>,
 )
 
 /** A bound pre-aggregated 1:N rollup subquery joined onto the primary table under [source.alias]. */
@@ -82,10 +85,17 @@ internal data class BoundRollup(
      * Why grouping by a sensitive value takes an approver, whether the dataset shows the key or not: each of its values
      * is a row of its own. A key of [joinedOn] its join names already, unless the key has another name than its value.
      */
-    fun keyApprovals(joinedOn: Set<String>): List<String> =
+    fun keyApprovals(joinedOn: Set<String>): List<DatasetApproval> =
         groupBy.filter { it.sensitiveRefs.isNotEmpty() }
             .filterNot { it.name in joinedOn && it.expandedRef == DatasetExpression.Ref(alias, it.name) }
-            .map { "The rollup $alias groupBy ${it.name} reads the sensitive values ${it.sensitiveRefs}." }
+            .map {
+                DatasetApproval.SensitiveRead(
+                    use = DatasetReadUse.GROUP_KEY,
+                    name = it.name,
+                    rollup = alias,
+                    values = it.sensitiveRefs,
+                )
+            }
 }
 
 /**
@@ -107,7 +117,7 @@ internal object DatasetRollupBinder {
         usedGlobalAliases: MutableSet<String>,
         approvedOnly: Boolean,
         problems: DatasetProblems,
-        approvals: MutableList<String>,
+        approvals: MutableList<DatasetApproval>,
         unusable: (String, SourceState?, Boolean) -> String?,
         onSensitive: (String) -> Unit,
         onForbidden: (SourceState) -> Unit,
@@ -154,7 +164,7 @@ internal object DatasetRollupBinder {
         source: BoundSource,
         usedGlobalAliases: MutableSet<String>,
         problems: DatasetProblems,
-        approvals: MutableList<String>,
+        approvals: MutableList<DatasetApproval>,
         onSensitive: (String) -> Unit,
     ): BoundRollup {
         val what = "The rollup ${rollup.alias}"
@@ -260,7 +270,12 @@ internal object DatasetRollupBinder {
             val sens = innerScope.sensitive(expr.refs())
             if (sens.isNotEmpty()) {
                 sensitive = true
-                approvals += "$filterWhat reads the sensitive values $sens."
+                approvals += DatasetApproval.SensitiveRead(
+                    use = DatasetReadUse.FILTER,
+                    name = "${index + 1}",
+                    rollup = rollup.alias,
+                    values = sens,
+                )
             }
             val resolved = resolveRollupExpression(
                 expr = expr,
@@ -310,7 +325,7 @@ internal object DatasetRollupBinder {
         typedNumericOf: (DatasetExpression.Ref) -> String?,
         metricWhat: String,
         problems: DatasetProblems,
-        approvals: MutableList<String>,
+        approvals: MutableList<DatasetApproval>,
         markSensitive: () -> Unit,
         markInvalid: () -> Unit,
     ): BoundRollupMetric? {
@@ -351,7 +366,12 @@ internal object DatasetRollupBinder {
             val sensRefs = innerScope.sensitive(listOf(ref))
             if (sensRefs.isNotEmpty()) {
                 markSensitive()
-                approvals += "$metricWhat aggregates sensitive values $sensRefs."
+                approvals += DatasetApproval.SensitiveRead(
+                    use = DatasetReadUse.METRIC,
+                    name = metric.name,
+                    rollup = source.alias,
+                    values = sensRefs,
+                )
             }
             if (!resolved) {
                 markInvalid()
@@ -394,7 +414,12 @@ internal object DatasetRollupBinder {
         val sensRefs = innerScope.sensitive(expr.refs())
         if (sensRefs.isNotEmpty()) {
             markSensitive()
-            approvals += "$metricWhat aggregates sensitive values $sensRefs."
+            approvals += DatasetApproval.SensitiveRead(
+                use = DatasetReadUse.METRIC,
+                name = metric.name,
+                rollup = source.alias,
+                values = sensRefs,
+            )
         }
         val resolved = resolveRollupExpression(
             expr = expr,

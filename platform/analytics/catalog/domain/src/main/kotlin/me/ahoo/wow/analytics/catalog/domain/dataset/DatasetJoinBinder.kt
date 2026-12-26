@@ -13,9 +13,11 @@
 
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 
 /** Output of [DatasetJoinBinder.bindJoins]: bound joins and visible joined aliases. */
@@ -37,7 +39,7 @@ internal object DatasetJoinBinder {
         scope: RelationScope,
         maskLineage: DatasetMaskLineage,
         problems: DatasetProblems,
-        approvals: MutableList<String>,
+        approvals: MutableList<DatasetApproval>,
     ): BoundJoins {
         val joined = linkedSetOf(definition.subject)
         unnests.values.filter { it.rootSourceAlias == definition.subject }.forEach { joined += it.alias }
@@ -109,11 +111,17 @@ internal object DatasetJoinBinder {
                 DatasetRollupJoinGuard.checkJoinKeys(check, problems, approvals)
                 if (source != null && effectiveMode == JoinAccessMode.REFERENCE_ONLY) {
                     val aggregate = source.state.enrichment?.let { "${it.context}.${it.aggregate}" } ?: source.id
-                    approvals += "$what exempts row-level access policy (REFERENCE_ONLY) on $aggregate."
+                    approvals += DatasetApproval.PolicyExempted(alias = join.alias, aggregate = aggregate)
                 }
                 // Whatever the mode and even on a half-bound join: known sensitive key values require approval.
                 val sensitive = scope.sensitive(allKeyRefs)
-                if (sensitive.isNotEmpty()) approvals += "$what keys on the sensitive values $sensitive."
+                if (sensitive.isNotEmpty()) {
+                    approvals += DatasetApproval.SensitiveRead(
+                        use = DatasetReadUse.JOIN_KEY,
+                        name = join.alias,
+                        values = sensitive,
+                    )
+                }
             }
             if (joinBound) {
                 tenantProblem(source, keys, scope, rollups, subject)?.let { problems += "$what $it" }

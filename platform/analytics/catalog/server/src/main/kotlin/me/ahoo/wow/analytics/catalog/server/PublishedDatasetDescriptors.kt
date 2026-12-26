@@ -63,7 +63,7 @@ internal object PublishedDatasetDescriptors {
             ?: state.published().takeIf { state.status == DatasetStatus.RETIRED }
             ?: return null
         val unavailable = DatasetPublicationWatcher.NEEDS_REVISION.takeIf {
-            state.status != DatasetStatus.RETIRED && !state.serves(version.artifact)
+            state.status != DatasetStatus.RETIRED && !state.serves()
         }
         return fromArtifact(
             artifact = version.artifact,

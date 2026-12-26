@@ -41,6 +41,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceReviewed
 import me.ahoo.wow.analytics.catalog.api.source.SourceRevised
 import me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompilation
@@ -376,12 +377,31 @@ class DatasetTypedJsonIntegrationTest {
 
     private fun analystView(initial: List<SourceColumn>, current: List<SourceColumn>): SourceState =
         SourceState().apply {
-            onSourcing(SourceDrafted("ch", "clickhouse", VIEWS_DB, "v_invoice_summary", "uuid-v", "View", initial))
+            onSourcing(
+                SourceDrafted(
+                    "ch",
+                    "clickhouse",
+                    VIEWS_DB,
+                    "v_invoice_summary",
+                    "uuid-v",
+                    "View",
+                    initial,
+                    TableReadMode.DIRECT
+                ),
+            )
             onSourcing(SourceRevised(tenantColumn = "tenant_id"))
             onSourcing(SourceSensitivityReviewed(initial.map { FieldSensitivity(it.name) }))
             onSourcing(SourceReviewed)
             if (current != initial) {
-                onSourcing(SourceTableChanged("uuid-v", "View", current, reopened = true))
+                onSourcing(
+                    SourceTableChanged(
+                        "uuid-v",
+                        "View",
+                        current,
+                        reopened = true,
+                        tableReadMode = TableReadMode.DIRECT,
+                    ),
+                )
             }
         }
 
@@ -496,6 +516,7 @@ class DatasetTypedJsonIntegrationTest {
                     declaredPaths = paths.map { it.path },
                     describedColumns = BASE_COLS,
                     pathTypes = paths,
+                    tableReadMode = TableReadMode.FINAL,
                 ),
             )
         }

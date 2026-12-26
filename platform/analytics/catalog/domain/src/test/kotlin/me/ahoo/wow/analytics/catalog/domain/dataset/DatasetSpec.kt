@@ -16,6 +16,7 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
@@ -24,11 +25,13 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRefused
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRequested
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRetired
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevised
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevisionCleared
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRolledBack
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitiveValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetViewsDropped
@@ -43,6 +46,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset
 import me.ahoo.wow.analytics.catalog.api.source.SourceApproved
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
@@ -319,6 +323,7 @@ class DatasetSpec {
                     ),
                     declaredPaths = members.declaredPaths,
                     describedColumns = members.columns,
+                    tableReadMode = TableReadMode.FINAL,
                 ),
             )
         }
@@ -669,7 +674,7 @@ class DatasetSpec {
                 expectEventTypes(DatasetPublicationRequested::class)
                 expectState {
                     requested.assert().isEqualTo(DEFINITION)
-                    requestReasons.single().assert().contains("require-publication-approval")
+                    requestReasons.single().assert().isEqualTo(DatasetApproval.EveryPublication)
                     current.assert().isEqualTo(0)
                 }
             }
@@ -699,18 +704,21 @@ class DatasetSpec {
             whenCommand(PublishDataset) { expectEventTypes(DatasetPublicationRequested::class) }
             whenCommand(ReviseDataset(DEFINITION, title = "Orders")) { expectState { requested.assert().isNull() } }
         }
-        policy = policy.copy(approvePublications = false)
+    }
+
+    @Test
+    fun `publishing should take an approver when it computes from sensitive values`() {
+        val masked = DEFINITION.copy(columns = DEFINITION.columns + DatasetColumn("p", expression = "lower(o.phone)"))
+        val reason = DatasetApproval.SensitiveRead(
+            DatasetReadUse.COLUMN,
+            "p",
+            values = listOf(DatasetSensitiveValue("o.phone", SensitivityLevel.DISPLAY)),
+        )
         spec("shop.masked") {
-            whenCommand(
-                DraftDataset(
-                    "shop",
-                    "masked",
-                    DEFINITION.copy(columns = DEFINITION.columns + DatasetColumn("p", expression = "lower(o.phone)")),
-                ),
-            ) { expectEventTypes(DatasetDrafted::class) }
+            whenCommand(DraftDataset("shop", "masked", masked)) { expectEventTypes(DatasetDrafted::class) }
             whenCommand(PublishDataset) {
                 expectEventTypes(DatasetPublicationRequested::class)
-                expectState { requestReasons.single().assert().contains("sensitive values [o.phone (DISPLAY)]") }
+                expectState { requestReasons.single().assert().isEqualTo(reason) }
             }
             warehouse.failing = "down"
             whenCommand(ApproveDatasetPublication) { expectRejected(DatasetRejections.VIEW_FAILED) }
@@ -728,6 +736,13 @@ class DatasetSpec {
         }
     }
 
+    private companion object {
+        const val DROP_VIEWS = "analytics-catalog.dataset.DropDatasetViews"
+        val ID = AnalyticsCatalogContext.datasetIdOf("shop", "orders")
+    }
+}
+
+class DatasetPolicyTest {
     @Test
     fun `a policy should name a database and keep views a while`() {
         org.junit.jupiter.api.assertThrows<IllegalArgumentException> { DatasetPolicy(database = " ") }
@@ -742,11 +757,6 @@ class DatasetSpec {
             }
             DatasetWarehouse.NONE.drop("bi", listOf("v"))
         }
-    }
-
-    private companion object {
-        const val DROP_VIEWS = "analytics-catalog.dataset.DropDatasetViews"
-        val ID = AnalyticsCatalogContext.datasetIdOf("shop", "orders")
     }
 }
 
@@ -802,6 +812,7 @@ class DatasetMaskLineageSpec {
                     ),
                     tenantColumn = "tenant_id",
                     describedColumns = cols,
+                    tableReadMode = TableReadMode.FINAL,
                 ),
             )
         }

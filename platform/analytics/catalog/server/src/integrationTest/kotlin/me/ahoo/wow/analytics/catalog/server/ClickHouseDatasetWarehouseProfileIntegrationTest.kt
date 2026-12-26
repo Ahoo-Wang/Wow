@@ -85,6 +85,7 @@ class ClickHouseDatasetWarehouseProfileIntegrationTest {
         scope = DatasetScope(tenantless = true),
         fields = emptyList(),
         sources = listOf("src-1"),
+        sourceColumns = emptyList(),
     )
 
     @Test

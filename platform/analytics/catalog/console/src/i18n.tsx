@@ -97,6 +97,7 @@ const SHELL = {
     keepSuffix: "Keep last",
     strategy: "Strategy: {strategy}",
     protectionNone: "none",
+    protectionDisplay: "display",
     protectionConfidential: "confidential",
     protectionDisplayCounts: "display (keep first {prefix}, last {suffix})",
     protectionDisplayStrategy: "display (strategy {strategy})",
@@ -131,6 +132,30 @@ const SHELL = {
     definitionNotObject: "A definition is a JSON object.",
     requested: "Awaiting approval",
     requestReasons: "Why it takes an approver",
+    approvalJoinKey: "The join of {name} keys on sensitive values ({values}).",
+    approvalGroupKey: "groupBy {name} reads sensitive values ({values}).",
+    approvalRollupGroupKey:
+      "Rollup {rollup} groupBy {name} reads sensitive values ({values}).",
+    approvalColumn: "Column {name} computes from sensitive values ({values}).",
+    approvalMetric: "Metric {name} aggregates sensitive values ({values}).",
+    approvalRollupMetric:
+      "Rollup {rollup} metric {name} aggregates sensitive values ({values}).",
+    approvalFilter: "Filter {name} reads sensitive values ({values}).",
+    approvalRollupFilter:
+      "Rollup {rollup} filter {name} reads sensitive values ({values}).",
+    approvalUnnest: "Unnest {name} expands sensitive values ({values}).",
+    approvalRollupUnnest:
+      "Rollup {rollup} unnest {name} expands sensitive values ({values}).",
+    approvalProtectionLevel:
+      "Column {column} is given {given}, lower than its lineage's {lineage}.",
+    approvalProtectionMask:
+      "Column {column} keeps more characters ({givenPrefix}/{givenSuffix}) than its lineage's ({lineagePrefix}/{lineageSuffix}).",
+    approvalPolicyExempted:
+      "The join of {alias} exempts row-level access policy (REFERENCE_ONLY) on {aggregate}.",
+    approvalRollupKeysOmitted:
+      "The join of {alias} omits rollup groupBy keys ({keys}), repeating subject rows.",
+    approvalEveryPublication:
+      "Every publication takes an approver (wow.analytics.catalog.require-publication-approval).",
     problems: "Why it needs revision",
     versions: "Versions",
     version: "v{version}",
@@ -139,9 +164,6 @@ const SHELL = {
     pinned: "Pinned versions",
     pinnedChannel: "{name} v{version}",
     pinnedApp: "app {name} v{version}",
-    notServed: "Not served",
-    unrecorded:
-      "No query reads v{version}: it was published before a version recorded the types of the source columns it reads. Publish the dataset again.",
     rollBackTo: "Roll back to v{version}",
     rollBackAsk:
       "v{version} becomes the current version again if its definition compiles today as it was published, its view created again if it is gone; otherwise its definition is published as the next version, or awaits an approver.",
@@ -256,6 +278,7 @@ const SHELL = {
     keepSuffix: "保留后",
     strategy: "策略：{strategy}",
     protectionNone: "无",
+    protectionDisplay: "脱敏显示",
     protectionConfidential: "机密",
     protectionDisplayCounts: "脱敏显示（保留前 {prefix} 位、后 {suffix} 位）",
     protectionDisplayStrategy: "脱敏显示（策略 {strategy}）",
@@ -290,6 +313,30 @@ const SHELL = {
     definitionNotObject: "定义须是一个 JSON 对象。",
     requested: "待审批",
     requestReasons: "需要审批的原因",
+    approvalJoinKey: "连接 {name} 使用了敏感值作为连接键（{values}）。",
+    approvalGroupKey: "分组键 {name} 读取了敏感值（{values}）。",
+    approvalRollupGroupKey:
+      "预聚合 {rollup} 的分组键 {name} 读取了敏感值（{values}）。",
+    approvalColumn: "列 {name} 基于敏感值计算（{values}）。",
+    approvalMetric: "指标 {name} 聚合了敏感值（{values}）。",
+    approvalRollupMetric:
+      "预聚合 {rollup} 的指标 {name} 聚合了敏感值（{values}）。",
+    approvalFilter: "过滤条件 {name} 读取了敏感值（{values}）。",
+    approvalRollupFilter:
+      "预聚合 {rollup} 的过滤条件 {name} 读取了敏感值（{values}）。",
+    approvalUnnest: "展开 {name} 展开了敏感值（{values}）。",
+    approvalRollupUnnest:
+      "预聚合 {rollup} 的展开 {name} 展开了敏感值（{values}）。",
+    approvalProtectionLevel:
+      "列 {column} 的保护级别为{given}，低于其血缘的{lineage}。",
+    approvalProtectionMask:
+      "列 {column} 保留的字符数（前 {givenPrefix}/后 {givenSuffix}）多于其血缘（前 {lineagePrefix}/后 {lineageSuffix}）。",
+    approvalPolicyExempted:
+      "连接 {alias} 豁免了 {aggregate} 的行级访问策略（REFERENCE_ONLY）。",
+    approvalRollupKeysOmitted:
+      "连接 {alias} 省略了预聚合分组键（{keys}），会重复主体行。",
+    approvalEveryPublication:
+      "此目录的每次发布都需要审批（wow.analytics.catalog.require-publication-approval）。",
     problems: "需要修订的原因",
     versions: "版本",
     version: "v{version}",
@@ -298,9 +345,6 @@ const SHELL = {
     pinned: "固定的版本",
     pinnedChannel: "{name} v{version}",
     pinnedApp: "应用 {name} v{version}",
-    notServed: "未提供服务",
-    unrecorded:
-      "任何查询都不读取 v{version}：它发布时，版本尚不记录所读源列的类型。请重新发布此数据集。",
     rollBackTo: "回滚到 v{version}",
     rollBackAsk:
       "若 v{version} 的定义今天编译出的结果与发布时相同，它将重新成为当前版本，其视图如已不在会重新创建；否则其定义将作为下一个版本发布，或等待审批者。",

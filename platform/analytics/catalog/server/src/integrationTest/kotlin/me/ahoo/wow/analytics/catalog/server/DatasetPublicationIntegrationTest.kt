@@ -387,6 +387,7 @@ class DatasetPublicationIntegrationTest {
             scope = DatasetScope(tenant = "tenant_id"),
             fields = listOf(DatasetField("m")),
             sources = emptyList(),
+            sourceColumns = emptyList(),
         )
         assertThrows<DatasetWarehouseException> { warehouse.create(artifact) }.message
             .assert().contains("m Map(String, UInt8)")

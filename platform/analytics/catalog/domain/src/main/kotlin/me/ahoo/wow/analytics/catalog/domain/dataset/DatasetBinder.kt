@@ -13,8 +13,10 @@
 
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
@@ -83,7 +85,7 @@ internal object DatasetBinder {
             }
         }
         if (definition.sources.isEmpty()) problems += "A dataset reads one source at least."
-        val approvals = mutableListOf<String>()
+        val approvals = mutableListOf<DatasetApproval>()
         val sensitiveRollups = HashSet<String>()
         val rollups = DatasetRollupBinder.bindRollups(
             definition.rollups,
@@ -217,7 +219,7 @@ internal object DatasetBinder {
             val computed = column.from == null
             val sensitivity = parsedExpr?.let { parsed ->
                 DatasetProtection.columnSensitivity(
-                    what = what,
+                    column = column.name,
                     refs = parsed.refs(),
                     computed = computed,
                     given = column.sensitivity,
@@ -271,7 +273,11 @@ internal object DatasetBinder {
             }
             val sensitive = scope.sensitive(parsed.refs())
             if (sensitive.isNotEmpty()) {
-                approvals += "$what reads the sensitive values $sensitive."
+                approvals += DatasetApproval.SensitiveRead(
+                    use = DatasetReadUse.FILTER,
+                    name = "${index + 1}",
+                    values = sensitive,
+                )
             }
             scope.resolve(parsed, joined, what, problems)?.also { expression ->
                 DatasetPathTypes.checkTypeMismatches(expression, what, ::typedNumericOf, problems)
