@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.cluster
 
 import com.fasterxml.jackson.annotation.JsonAlias
 import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
@@ -32,6 +33,7 @@ import me.ahoo.wow.runtime.admission.Decoded
 import me.ahoo.wow.runtime.admission.Undecodable
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
+import java.math.BigDecimal
 
 /**
  * #7534 & #10484: a command's body read for a forward or from the command topic ([ClusterCodec.command]) takes a
@@ -113,6 +115,24 @@ class UnknownNullBodiesTest {
 
     data class HolderWithContextualIgnore(@JsonIgnoreProperties("tag") val move: Move)
 
+    @JsonFormat(with = [JsonFormat.Feature.ACCEPT_CASE_INSENSITIVE_PROPERTIES])
+    data class CaseInsensitiveMove(
+        val name: String,
+        @JsonUnwrapped val address: Address,
+        val tag: String? = "default-tag",
+    )
+
+    class MoveWithBodyVar(val name: String, @JsonUnwrapped val address: Address) {
+        var tag: String? = "default-tag"
+    }
+
+    data class CaseInsensitiveHolder(
+        @JsonFormat(with = [JsonFormat.Feature.ACCEPT_CASE_INSENSITIVE_PROPERTIES])
+        val move: MoveWithBodyVar,
+    )
+
+    data class MoveWithDynamicAmount(val amount: Any, @JsonUnwrapped val address: Address)
+
     data class Placed(val sku: String)
 
     class Order
@@ -125,6 +145,7 @@ class UnknownNullBodiesTest {
         decide<OuterWrap>(Creation.ALLOWED) { _, body -> Decision.events(Placed(body.id)) }
         decide<MoveGivenUp>(Creation.ALLOWED) { _, body -> Decision.events(Placed(body.name)) }
         decide<MoveOpen>(Creation.ALLOWED) { _, body -> Decision.events(Placed(body.name)) }
+        decide<MoveWithDynamicAmount>(Creation.ALLOWED) { _, body -> Decision.events(Placed(body.address.street)) }
         evolve<Placed> { }
     }
 
@@ -293,6 +314,46 @@ class UnknownNullBodiesTest {
             .violations.assert().containsExactly(
                 Violation.of("count", "out-of-range", "Out of range: -2147483648 to 2147483647."),
             )
+    }
+
+    @Test
+    fun `case-insensitive unwrapped classes keep explicit null and tree decodes preserve scale-0 decimals`() {
+        val port = CommandBodies(ClusterCodec.mapper)
+        val between = CommandBodies(ClusterCodec.mapper, unknownNullIsAbsent = true)
+
+        // Class-level @JsonFormat(ACCEPT_CASE_INSENSITIVE_PROPERTIES): "TAG": null clears default, "FUTURE": null absent.
+        val classCiBytes = CommandBody.Bytes("""{"NAME":"n","street":"s","city":"c","TAG":null}""".toByteArray())
+        val portCi = (port.decode(classCiBytes, CaseInsensitiveMove::class.java) as Decoded)
+            .value as CaseInsensitiveMove
+        portCi.tag.assert().isNull()
+
+        val fwdCiBytes = CommandBody.Bytes(
+            """{"NAME":"n","street":"s","city":"c","TAG":null,"FUTURE":null}""".toByteArray(),
+        )
+        val fwdCi = (between.decode(fwdCiBytes, CaseInsensitiveMove::class.java) as Decoded)
+            .value as CaseInsensitiveMove
+        fwdCi.assert().isEqualTo(portCi)
+
+        // Property-level @JsonFormat(ACCEPT_CASE_INSENSITIVE_PROPERTIES) on a holder of a class with body var.
+        val propCiPortBytes = CommandBody.Bytes(
+            """{"move":{"name":"n","street":"s","city":"c","TAG":null}}""".toByteArray(),
+        )
+        val propCiPort = (port.decode(propCiPortBytes, CaseInsensitiveHolder::class.java) as Decoded)
+            .value as CaseInsensitiveHolder
+        propCiPort.move.tag.assert().isNull()
+
+        val propCiBytes = CommandBody.Bytes(
+            """{"move":{"name":"n","street":"s","city":"c","TAG":null,"FUTURE":null}}""".toByteArray(),
+        )
+        val propCi = (between.decode(propCiBytes, CaseInsensitiveHolder::class.java) as Decoded)
+            .value as CaseInsensitiveHolder
+        propCi.move.tag.assert().isNull()
+
+        // Tree-decoded forward preserves WholeDecimals scale-0 BigDecimal on Any/Number properties beside @JsonUnwrapped.
+        val decimalCmd = MoveWithDynamicAmount(BigDecimal("15"), Address("s", "c"))
+        val decimalJson = """{"amount":1.5e1,"street":"s","city":"c","future":null}"""
+        val decimalRead = accepted(decimalCmd, decimalJson) as MoveWithDynamicAmount
+        decimalRead.amount.assert().isEqualTo(BigDecimal("15"))
     }
 
     @Test

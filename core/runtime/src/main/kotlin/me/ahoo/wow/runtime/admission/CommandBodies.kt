@@ -41,6 +41,7 @@ import tools.jackson.databind.deser.bean.BeanDeserializerBase
 import tools.jackson.databind.deser.std.DelegatingDeserializer
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.module.SimpleModule
+import tools.jackson.databind.node.TreeTraversingParser
 import tools.jackson.databind.util.NameTransformer
 import java.util.concurrent.ConcurrentHashMap
 
@@ -193,8 +194,10 @@ private object UnknownNullUnwrapped : SimpleModule("wow-unknown-null-unwrapped")
     private class FilterState(
         val acceptsAll: Boolean,
         private val known: Set<String> = emptySet(),
+        private val caseInsensitive: Boolean = false,
     ) {
-        fun isUnknown(name: String): Boolean = name !in known
+        fun isUnknown(name: String): Boolean =
+            (if (caseInsensitive) name.lowercase() else name) !in known
     }
 
     private class UnwrappedReader(
@@ -225,6 +228,7 @@ private object UnknownNullUnwrapped : SimpleModule("wow-unknown-null-unwrapped")
             }
             val filter = state ?: computeState(ctxt).also { state = it }
             if (filter.acceptsAll) return super.deserialize(p, ctxt)
+            if (p is TreeTraversingParser) return deserializeTree(p, start, ctxt, filter)
             val buffer = ctxt.bufferForInputBuffering(p)
             buffer.writeStartObject()
             var token = if (start == JsonToken.START_OBJECT) p.nextToken() else start
@@ -243,8 +247,33 @@ private object UnknownNullUnwrapped : SimpleModule("wow-unknown-null-unwrapped")
             return buffer.asParserOnFirstToken(ctxt).use { super.deserialize(it, ctxt) }
         }
 
+        // Preserve TreeTraversingParser so WholeDecimals keeps scale-0 decimals on Any/Number properties.
+        private fun deserializeTree(
+            p: TreeTraversingParser,
+            start: JsonToken,
+            ctxt: DeserializationContext,
+            filter: FilterState,
+        ): Any? {
+            val filtered = ctxt.nodeFactory.objectNode()
+            var token = if (start == JsonToken.START_OBJECT) p.nextToken() else start
+            while (token == JsonToken.PROPERTY_NAME) {
+                val name = p.currentName()
+                val value = p.nextToken()
+                if (value == JsonToken.VALUE_NULL && filter.isUnknown(name)) {
+                    token = p.nextToken()
+                    continue
+                }
+                filtered.set(name, ctxt.readTree(p))
+                token = p.nextToken()
+            }
+            return TreeTraversingParser(filtered, ctxt).use { parser ->
+                parser.nextToken()
+                super.deserialize(parser, ctxt)
+            }
+        }
+
         private fun computeState(ctxt: DeserializationContext): FilterState {
-            val delegate = _delegatee as BeanDeserializer
+            val delegate = _delegatee as? BeanDeserializer ?: return FilterState(acceptsAll = true)
             if (delegate.hasAnySetter() || unwrappedAcceptsAll(ctxt, unwrappedTypes, HashSet())) {
                 return FilterState(acceptsAll = true)
             }
@@ -258,7 +287,9 @@ private object UnknownNullUnwrapped : SimpleModule("wow-unknown-null-unwrapped")
                 known += prop.name
                 prop.findAliases(ctxt.config).forEach { known += it.simpleName }
             }
-            return FilterState(acceptsAll = false, known = known)
+            val caseInsensitive = delegate.isCaseInsensitive
+            val normalized = if (caseInsensitive) known.mapTo(HashSet()) { it.lowercase() } else known
+            return FilterState(acceptsAll = false, known = normalized, caseInsensitive = caseInsensitive)
         }
 
         private fun unwrappedAcceptsAll(
