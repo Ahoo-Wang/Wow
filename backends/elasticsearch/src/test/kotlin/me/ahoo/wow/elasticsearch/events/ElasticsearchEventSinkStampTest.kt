@@ -19,6 +19,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.elasticsearch.ElasticsearchBulk
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageBusyException
@@ -44,6 +45,7 @@ class ElasticsearchEventSinkStampTest {
     private fun sink(
         maxBatch: Int = ElasticsearchEventSink.DEFAULT_MAX_BATCH,
         capacity: Int = ElasticsearchEventSink.DEFAULT_CAPACITY,
+        maxBulkBytes: Int = ElasticsearchBulk.DEFAULT_MAX_BYTES,
     ) = ElasticsearchEventSink(
         index.client,
         ElasticsearchNames("p"),
@@ -52,6 +54,7 @@ class ElasticsearchEventSinkStampTest {
         null,
         capacity = capacity,
         maxBatch = maxBatch,
+        maxBulkBytes = maxBulkBytes,
     )
 
     private fun access(department: String) =
@@ -604,5 +607,45 @@ class ElasticsearchEventSinkStampTest {
         index.refusal = { 404 to "index_not_found_exception" }
         assertThrownBy<IllegalStateException> { runBlocking { stamp("eng", asOf = 2, until = 2) } }
             .hasMessageContaining(missing)
+    }
+
+    @Test
+    fun `stampAll splits stamp writes by maxBulkBytes while preserving item order and conflict retries (#10754)`():
+        Unit = runBlocking {
+        hold(1..5)
+        val doc = index.documents.getValue(id(1)).source
+        val oneBytes = ElasticsearchBulk.entryBytes(doc, id(1)).toInt()
+        // Allow at most 2 stamped documents per _bulk request so a 4-doc stamp splits into [2, 2], then last doc [1].
+        val maxBulkBytes = oneBytes * 2 + 64
+        var mutatedOnce = false
+        index.afterRead = {
+            if (!mutatedOnce) {
+                mutatedOnce = true
+                // Bump seqNo on doc 2 (which lands in chunk 2) to verify conflict tracking across chunks.
+                index.put(id(2), ElasticsearchEventDocuments.document(record(2, "sales")))
+            }
+        }
+        stamp("eng", asOf = 6, until = 6, sink = sink(maxBulkBytes = maxBulkBytes)).assert().isEqualTo(5)
+        departments(1..5).assert().containsExactly(*Array(5) { "eng" to 6 })
+        // Page 1 reads [5..1]: holds back 5, writes [4, 3] then [2, 1] (2 conflicts -> retried alone), then writes [5].
+        index.replaced().assert().containsExactly(
+            listOf(id(4), id(3)),
+            listOf(id(2), id(1)),
+            listOf(id(2)),
+            listOf(id(5)),
+        )
+    }
+
+    @Test
+    fun `stampAll preserves written count from earlier chunks when a later chunk hits circuit breaker (#10754)`():
+        Unit = runBlocking {
+        hold(1..5)
+        val doc = index.documents.getValue(id(1)).source
+        val oneBytes = ElasticsearchBulk.entryBytes(doc, id(1)).toInt()
+        val maxBulkBytes = oneBytes * 2 + 64
+        // Chunk 1 writes [4, 3] (2 written); chunk 2 ([2, 1]) is refused whole by circuit breaker -> page shrinks to 1.
+        index.refusesWhole = { index.bulks.size == 2 }
+        stamp("eng", asOf = 6, until = 6, sink = sink(maxBulkBytes = maxBulkBytes)).assert().isEqualTo(5)
+        departments(1..5).assert().containsExactly(*Array(5) { "eng" to 6 })
     }
 }

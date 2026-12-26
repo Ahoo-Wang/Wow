@@ -41,14 +41,18 @@ import kotlin.time.TimeSource
  * Transient are a request that never got an answer (a connection refused, reset or timed out: a [TransportException]
  * or an [IOException]) and an answer that says the cluster cannot take it now: `429` (rejected, a queue is full),
  * `502`, `503` (no master, shards not ready) and `504`; a `429` is a cluster at its capacity, a
- * [StorageBusyException]. An answer longer than the client holds in memory ([tooLarge]) is not: the cluster gave it, and
- * gives the same again.
+ * [StorageBusyException]. An answer longer than the client holds in memory ([tooLarge]) and a request whose body
+ * exceeds Elasticsearch's `http.max_content_length` (`413`, [isContentTooLarge]) are not: retrying the same request
+ * fails the same way.
  */
 internal object ElasticsearchFailures {
     private val TRANSIENT_STATUSES = setOf(TOO_MANY_REQUESTS, 502, 503, 504)
 
     /** The status Elasticsearch answers a write whose sequence number guard failed with. */
     const val CONFLICT = 409
+
+    /** The status Elasticsearch (or a proxy) answers a request whose body exceeds `http.max_content_length` with. */
+    const val CONTENT_TOO_LARGE = 413
 
     /** The status of a request the cluster rejected at its capacity (a full queue). */
     const val TOO_MANY_REQUESTS = 429
@@ -68,8 +72,22 @@ internal object ElasticsearchFailures {
     /** Whether [failure] is a transient failure of the cluster or the connection. */
     fun isTransient(failure: Throwable): Boolean = when (failure) {
         is ElasticsearchException -> isTransient(failure.status())
-        is TransportException, is IOException -> tooLarge(failure) == null
+        is TransportException, is IOException -> tooLarge(failure) == null && !isContentTooLarge(failure)
         else -> false
+    }
+
+    /**
+     * Whether [failure] or a cause of it is HTTP `413` (Content Too Large) — whether Elasticsearch parsed an error
+     * body ([ElasticsearchException]), returned an empty or non-JSON body ([TransportException]), or the low-level
+     * client threw [ResponseException] (#10754).
+     */
+    fun isContentTooLarge(failure: Throwable): Boolean = causes(failure).any { cause ->
+        when (cause) {
+            is ElasticsearchException -> cause.status() == CONTENT_TOO_LARGE
+            is TransportException -> cause.statusCode() == CONTENT_TOO_LARGE
+            is ResponseException -> cause.response.statusCode == CONTENT_TOO_LARGE
+            else -> false
+        }
     }
 
     /**
@@ -92,13 +110,16 @@ internal object ElasticsearchFailures {
         generateSequence(failure) { it.cause.takeIf { cause -> cause !== it } }.take(MAX_CAUSE_DEPTH)
 
     /**
-     * [failure] as a [StorageBusyException] when it is a `429`, as a [StorageUnavailableException] when it
-     * [isTransient], as a [QueryViolation.StorageUnsupported] rejection when Elasticsearch refused the query for
-     * exceeding its `maxClauseCount` ([isTooManyClauses], #8042), else as it is.
+     * [failure] as a [StorageBusyException] when it is a `429`, as a [StorageRefusedException] when it is a `413`
+     * ([isContentTooLarge], #10754), as a [StorageUnavailableException] when it [isTransient], as a
+     * [QueryViolation.StorageUnsupported] rejection when Elasticsearch refused the query for exceeding its
+     * `maxClauseCount` ([isTooManyClauses], #8042), else as it is.
      */
     fun translate(failure: Throwable): Throwable = when {
         hasStatus(failure, TOO_MANY_REQUESTS) ->
             StorageBusyException("Elasticsearch is at its capacity; retry later.", failure)
+        isContentTooLarge(failure) ->
+            StorageRefusedException("Elasticsearch refused the request: it is beyond the HTTP content limit.", failure)
         isTransient(failure) -> StorageUnavailableException("Elasticsearch is unavailable; retry later.", failure)
         isTooManyClauses(failure) -> QueryViolation.StorageUnsupported(TOO_MANY_CLAUSES).rejection()
         else -> failure
@@ -223,7 +244,7 @@ internal object ElasticsearchFailures {
      * The failure of one item of a `_bulk` request, [what] it wrote, answered [status] with error [type] (never
      * Elasticsearch's free-form `reason`, which for mapper errors carries a preview of the field's value): a
      * [StorageUnavailableException] when the cluster cannot take it now ([isTransient]), a
-     * [StorageRefusedException] when Elasticsearch refused the document ([BAD_REQUEST]), else an
+     * [StorageRefusedException] when Elasticsearch refused the document ([BAD_REQUEST] or [CONTENT_TOO_LARGE]), else an
      * [IllegalStateException].
      */
     fun itemFailure(status: Int, what: String, type: String?): RuntimeException {
@@ -231,7 +252,7 @@ internal object ElasticsearchFailures {
         return when {
             status == TOO_MANY_REQUESTS -> StorageBusyException(message)
             isTransient(status) -> StorageUnavailableException(message)
-            status == BAD_REQUEST -> StorageRefusedException(message)
+            status == BAD_REQUEST || status == CONTENT_TOO_LARGE -> StorageRefusedException(message)
             else -> IllegalStateException(message)
         }
     }

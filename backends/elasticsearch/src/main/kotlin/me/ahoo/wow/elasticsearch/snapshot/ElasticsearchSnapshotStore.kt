@@ -27,6 +27,7 @@ import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.elasticsearch.ElasticsearchBulk
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
@@ -80,7 +81,13 @@ class ElasticsearchSnapshotStore internal constructor(
     private val refresh: Refresh = Refresh.False,
     /** The store's configured name, which its warnings name. */
     private val store: String = ElasticsearchStoreProvider.TYPE,
+    /** The target UTF-8 byte ceiling of one `_bulk` request; a single larger snapshot runs alone (#10754). */
+    private val maxBulkBytes: Int = ElasticsearchBulk.DEFAULT_MAX_BYTES,
 ) : SnapshotStore, SnapshotRebuildStore {
+    init {
+        require(maxBulkBytes >= 1) { "maxBulkBytes must be at least 1, was $maxBulkBytes." }
+    }
+
     /** This store rewrites its snapshots in place: it is its own rebuild control plane. */
     override val rebuilds: SnapshotRebuildStore get() = this
 
@@ -187,14 +194,15 @@ class ElasticsearchSnapshotStore internal constructor(
 
     /**
      * Saves [snapshots]: in the rounds [SnapshotSaveOutcome.rounds] gives, each round's snapshots of
-     * one aggregate type are read with one real-time `_mget`, decided each as [save] decides, and written with one
-     * `_bulk` request, each write guarded as [save] guards one (`if_seq_no`, `if_primary_term`, or `create`): two
-     * round trips a batch instead of two a snapshot. The writes another one beat (`409`) are read, decided and written
-     * again together. A write Elasticsearch refuses alone is [SnapshotSaveOutcome.Failed]: refused as a value (`400`)
-     * with an [IllegalArgumentException], as a save would throw, and one the cluster cannot take now (`429`, `503`)
-     * with a [me.ahoo.wow.spi.StorageUnavailableException]. A type whose index cannot be made sure of (missing under
-     * `ddl: validate`, a mapping the store does not hold) fails its own snapshots, each as its [save] would; the cluster
-     * unavailable or at its capacity is thrown for the whole call.
+     * one aggregate type are read with one real-time `_mget`, decided each as [save] decides, and written in
+     * byte-bounded `_bulk` requests (normally one, split at [maxBulkBytes]; earlier chunks may already be written if a
+     * later chunk fails, and a retry is idempotent by version guard), each write guarded as [save] guards one
+     * (`if_seq_no`, `if_primary_term`, or `create`). The writes another one beat (`409`) are read, decided and written
+     * again together. A write Elasticsearch refuses alone is [SnapshotSaveOutcome.Failed]: refused as a value (`400`,
+     * `413`) with an [IllegalArgumentException], as a save would throw, and one the cluster cannot take now (`429`,
+     * `503`) with a [me.ahoo.wow.spi.StorageUnavailableException]. A type whose index cannot be made sure of (missing
+     * under `ddl: validate`, a mapping the store does not hold) fails its own snapshots, each as its [save] would; the
+     * cluster unavailable or at its capacity is thrown for the whole call.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever making sure of one type's schema throws is that type's (typeOwn).
     override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
@@ -283,32 +291,42 @@ class ElasticsearchSnapshotStore internal constructor(
     )
 
     /**
-     * Writes [writes] with one `_bulk` request, their outcomes into [outcomes]; returns the positions of those another
-     * write beat.
+     * Writes [writes] in byte-bounded `_bulk` requests ([maxBulkBytes]), their outcomes into [outcomes]; returns the
+     * positions of those another write beat.
      */
     private suspend fun writeAll(
         index: String,
         writes: List<BulkWrite>,
         outcomes: Array<SnapshotSaveOutcome?>
     ): List<Int> {
-        val request = BulkRequest.of { bulk ->
-            bulk.index(index).requireAlias(true).refresh(refresh).operations(writes.map(::operationOf))
-        }
-        val items = whenShardReady { client.bulk(request).awaitElasticsearch() }.items()
         val beaten = ArrayList<Int>()
-        items.forEachIndexed { at, item ->
-            val write = writes[at]
-            val error = item.error()
-            when {
-                error == null -> outcomes[write.position] = write.decision.result
-                item.status() == ElasticsearchFailures.CONFLICT -> beaten += write.position
-                ElasticsearchFailures.isMissingAlias(item.status(), error.type()) -> {
-                    indexes.forget(index)
-                    outcomes[write.position] = SnapshotSaveOutcome.Failed(missingAlias(index))
+        ElasticsearchBulk.forEachBatch(
+            writes,
+            maxBulkBytes,
+            { ElasticsearchBulk.entryBytes(it.decision.document, it.id) },
+        ) { chunk ->
+            val request = BulkRequest.of { bulk ->
+                bulk.index(index).requireAlias(true).refresh(refresh).operations(chunk.map(::operationOf))
+            }
+            val items = whenShardReady { client.bulk(request).awaitElasticsearch() }.items()
+            items.forEachIndexed { at, item ->
+                val write = chunk[at]
+                val error = item.error()
+                when {
+                    error == null -> outcomes[write.position] = write.decision.result
+                    item.status() == ElasticsearchFailures.CONFLICT -> beaten += write.position
+                    ElasticsearchFailures.isMissingAlias(item.status(), error.type()) -> {
+                        indexes.forget(index)
+                        outcomes[write.position] = SnapshotSaveOutcome.Failed(missingAlias(index))
+                    }
+                    else -> outcomes[write.position] = SnapshotSaveOutcome.Failed(
+                        ElasticsearchFailures.itemFailure(
+                            item.status(),
+                            "the document [${write.id}] of [$index]",
+                            error.type(),
+                        ),
+                    )
                 }
-                else -> outcomes[write.position] = SnapshotSaveOutcome.Failed(
-                    ElasticsearchFailures.itemFailure(item.status(), "the document [${write.id}] of [$index]", error.type()),
-                )
             }
         }
         return beaten
