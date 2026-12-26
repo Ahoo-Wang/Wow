@@ -19,11 +19,10 @@ import co.elastic.clients.elasticsearch._types.FieldValue
 import co.elastic.clients.elasticsearch._types.Refresh
 import co.elastic.clients.elasticsearch._types.SortOptions
 import co.elastic.clients.elasticsearch._types.SortOrder
-import co.elastic.clients.elasticsearch.core.BulkRequest
 import co.elastic.clients.elasticsearch.core.SearchRequest
-import co.elastic.clients.elasticsearch.core.bulk.BulkOperation
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -44,6 +43,7 @@ import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotNewest
+import me.ahoo.wow.spi.snapshot.SnapshotRebuildContext
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
@@ -72,8 +72,10 @@ import tools.jackson.databind.node.ObjectNode
  *
  * The claimed state revision of each index is a document of the snapshot table index ([ElasticsearchNames.snapshotTables]),
  * keyed by the snapshot index, guarded the same way and written over the record as read, so that a field a later
- * version added is kept ([ElasticsearchSnapshotTables.document]). Writes become visible to searches as [refresh] says: within the
- * index's refresh interval by default, or, with `wait_for`, once the write returns.
+ * version added is kept ([ElasticsearchSnapshotTables.document]). Snapshot writes become visible to searches as
+ * [refresh] says: within the index's refresh interval by default, or, with `wait_for`, once the write returns.
+ * Internal `wow_snapshot_table` and `markStale` writes never refresh, and background rebuild [rewrite]s running under
+ * [SnapshotRebuildContext] skip `wait_for` (live subscription rewrites keep [refresh]).
  */
 @InternalWowApi
 class ElasticsearchSnapshotStore internal constructor(
@@ -106,6 +108,7 @@ class ElasticsearchSnapshotStore internal constructor(
     private val indexes =
         ElasticsearchSnapshotIndexes(ElasticsearchIndices(client), names, context, ddl, store, ::removedUnder)
     private val documents = ElasticsearchGuardedDocuments(client, refresh, indexes::forget)
+    private val writer = ElasticsearchSnapshotWriter(client, documents, refresh, maxBulkBytes, indexes::forget)
 
     /**
      * Nothing to create up front: each aggregate type's index is created on its first use, since the store does not
@@ -174,7 +177,7 @@ class ElasticsearchSnapshotStore internal constructor(
             if (table.removed) return true
             if (ElasticsearchIndices(client).exists(alias)) return false
             val marked = ElasticsearchSnapshotTables.document(checked, table.copyWith(removed = true))
-            if (documents.write(index, alias, marked, checked)) {
+            if (documents.write(index, alias, marked, checked, refresh = Refresh.False)) {
                 logger.warn {
                     "The Elasticsearch alias [$alias] of the store $store is missing under its table's record in " +
                         "[$index]: the snapshots it held were removed, and the store serves it no more."
@@ -191,21 +194,21 @@ class ElasticsearchSnapshotStore internal constructor(
         val index = indexes.of(aggregate) ?: return SnapshotSaveOutcome.Refused
         val id = ElasticsearchNames.documentId(snapshot.ref)
         return unlessRemoved(aggregate, SnapshotSaveOutcome.Refused) {
-            documents.decide(index, id) { stored -> ElasticsearchSnapshotDecisions.saveOver(snapshot, stored) }
+            writer.saveOne(index, id, snapshot)
         }
     }
 
     /**
-     * Saves [snapshots]: in the rounds [SnapshotSaveOutcome.rounds] gives, each round's snapshots of
-     * one aggregate type are read with real-time `_mget` (normally one, split when too large), decided each as [save]
-     * decides, and written in
-     * byte-bounded `_bulk` requests (normally one, split at [maxBulkBytes]; earlier chunks may already be written if a
-     * later chunk fails, and a retry is idempotent by version guard), each write guarded as [save] guards one
-     * (`if_seq_no`, `if_primary_term`, or `create`). The writes another one beat (`409`) are read, decided and written
-     * again together. A write Elasticsearch refuses alone is [SnapshotSaveOutcome.Failed]: refused as a value (`400`,
-     * `413`) with an [IllegalArgumentException], as a save would throw, and one the cluster cannot take now (`429`,
-     * `503`) with a [me.ahoo.wow.spi.StorageUnavailableException]. A type whose index cannot be made sure of (missing
-     * under `ddl: validate`, a mapping the store does not hold) fails its own snapshots, each as its [save] would; the
+     * Saves [snapshots]: in the rounds [SnapshotSaveOutcome.rounds] gives, each round's snapshots read head metadata
+     * via real-time `_mget` (reloading full `_source` only for the rare stale-mark case), decide each as [save]
+     * decides, and write across aggregate types together in byte-bounded `_bulk` requests (normally one, split at
+     * [maxBulkBytes]; earlier chunks may already be written if a later chunk fails, and a retry is idempotent by
+     * version guard), each write guarded as [save] guards one (`if_seq_no`, `if_primary_term`, or `create`). The writes
+     * another one beat (`409`) are read, decided and written again together. A write Elasticsearch refuses alone is
+     * [SnapshotSaveOutcome.Failed]: refused as a value (`400`, `413`) with an [IllegalArgumentException], as a save
+     * would throw, and one the cluster cannot take now (`429`, `503`) with a
+     * [me.ahoo.wow.spi.StorageUnavailableException]. A type whose index cannot be made sure of (missing under
+     * `ddl: validate`, a mapping the store does not hold) fails its own snapshots, each as its [save] would; the
      * cluster unavailable or at its capacity is thrown for the whole call.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever making sure of one type's schema throws is that type's (typeOwn).
@@ -214,6 +217,7 @@ class ElasticsearchSnapshotStore internal constructor(
         val outcomes = arrayOfNulls<SnapshotSaveOutcome>(snapshots.size)
         val refused = HashMap<String, Exception>()
         SnapshotSaveOutcome.rounds(snapshots).forEach { round ->
+            val entries = ArrayList<ElasticsearchSnapshotWriter.PendingWrite>(round.size)
             round.groupBy { snapshots[it].ref.type.name }.forEach { (aggregate, positions) ->
                 // A type whose index this call could not make sure of fails alone, as its save would.
                 val index = try {
@@ -227,8 +231,17 @@ class ElasticsearchSnapshotStore internal constructor(
                 if (index == null) {
                     positions.forEach { outcomes[it] = SnapshotSaveOutcome.Refused }
                 } else {
-                    saveRound(index, positions, snapshots, outcomes)
+                    positions.forEach { position ->
+                        entries += ElasticsearchSnapshotWriter.PendingWrite(
+                            position,
+                            index,
+                            ElasticsearchNames.documentId(snapshots[position].ref),
+                        )
+                    }
                 }
+            }
+            if (entries.isNotEmpty()) {
+                writer.saveRound(entries, snapshots, outcomes)
             }
         }
         // A write that missed its index, found removed under its table's record, wrote nothing the log does not hold.
@@ -254,102 +267,6 @@ class ElasticsearchSnapshotStore internal constructor(
         return failure
     }
 
-    /** Saves the [indexes] of [batch], of distinct refs of [index], into [outcomes]. */
-    private suspend fun saveRound(
-        index: String,
-        indexes: List<Int>,
-        batch: List<SnapshotRecord>,
-        outcomes: Array<SnapshotSaveOutcome?>,
-    ) {
-        var pending = indexes
-        repeat(MAX_ATTEMPTS) {
-            val ids = pending.map { ElasticsearchNames.documentId(batch[it].ref) }
-            val stored = documents.readAll(index, ids)
-            val writes = ArrayList<BulkWrite>(pending.size)
-            pending.forEachIndexed { at, position ->
-                when (val decision = ElasticsearchSnapshotDecisions.saveOver(batch[position], stored[at])) {
-                    is Decision.Keep -> outcomes[position] = decision.result
-                    is Decision.Write -> writes += BulkWrite(position, ids[at], decision, stored[at])
-                }
-            }
-            if (writes.isEmpty()) {
-                return
-            }
-            val beaten = writeAll(index, writes, outcomes)
-            if (beaten.isEmpty()) {
-                return
-            }
-            pending = beaten
-        }
-        throw IllegalStateException(
-            "The documents of [$index] kept changing over $MAX_ATTEMPTS attempts to write them."
-        )
-    }
-
-    /** One write of a batch: the snapshot's [position] in it, its document [id], what was decided over [stored]. */
-    private class BulkWrite(
-        val position: Int,
-        val id: String,
-        val decision: Decision.Write<SnapshotSaveOutcome>,
-        val stored: Stored?,
-    )
-
-    /**
-     * Writes [writes] in byte-bounded `_bulk` requests ([maxBulkBytes]), their outcomes into [outcomes]; returns the
-     * positions of those another write beat.
-     */
-    private suspend fun writeAll(
-        index: String,
-        writes: List<BulkWrite>,
-        outcomes: Array<SnapshotSaveOutcome?>
-    ): List<Int> {
-        val beaten = ArrayList<Int>()
-        ElasticsearchBulk.forEachBatch(
-            writes,
-            maxBulkBytes,
-            { ElasticsearchBulk.entryBytes(it.decision.document, it.id) },
-        ) { chunk ->
-            val request = BulkRequest.of { bulk ->
-                bulk.index(index).requireAlias(true).refresh(refresh).operations(chunk.map(::operationOf))
-            }
-            val items = whenShardReady { client.bulk(request).awaitElasticsearch() }.items()
-            items.forEachIndexed { at, item ->
-                val write = chunk[at]
-                val error = item.error()
-                when {
-                    error == null -> outcomes[write.position] = write.decision.result
-                    item.status() == ElasticsearchFailures.CONFLICT -> beaten += write.position
-                    ElasticsearchFailures.isMissingAlias(item.status(), error.type()) -> {
-                        indexes.forget(index)
-                        outcomes[write.position] = SnapshotSaveOutcome.Failed(missingAlias(index))
-                    }
-                    else -> outcomes[write.position] = SnapshotSaveOutcome.Failed(
-                        ElasticsearchFailures.itemFailure(
-                            item.status(),
-                            "the document [${write.id}] of [$index]",
-                            error.type(),
-                        ),
-                    )
-                }
-            }
-        }
-        return beaten
-    }
-
-    private fun operationOf(write: BulkWrite): BulkOperation = BulkOperation.of { operation ->
-        val stored = write.stored
-        if (stored == null) {
-            operation.create<ObjectNode> { it.id(write.id).document(write.decision.document) }
-        } else {
-            operation.index<ObjectNode> {
-                it.id(write.id)
-                    .document(write.decision.document)
-                    .ifSeqNo(stored.seqNo)
-                    .ifPrimaryTerm(stored.primaryTerm)
-            }
-        }
-    }
-
     override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean {
         checkContext(snapshot.ref)
         if (snapshot.version < before.version || before.epoch > snapshot.epoch) {
@@ -363,7 +280,17 @@ class ElasticsearchSnapshotStore internal constructor(
             if (ElasticsearchSnapshotDocuments.tagOf(stored.source) != before) {
                 return@unlessRemoved false
             }
-            documents.write(index, id, ElasticsearchSnapshotDocuments.written(snapshot, stored.source), stored)
+            // Background rebuild scans explicitly refresh before scanning pending snapshots; skip wait-for stalls only
+            // when called under SnapshotRebuildContext so live subscription mismatch rewrites still honor wait-for.
+            val inBackgroundRebuild = currentCoroutineContext()[SnapshotRebuildContext.Key] != null
+            val rewriteRefresh = if (refresh == Refresh.WaitFor && inBackgroundRebuild) Refresh.False else refresh
+            documents.write(
+                index,
+                id,
+                ElasticsearchSnapshotDocuments.written(snapshot, stored.source),
+                stored,
+                refresh = rewriteRefresh,
+            )
         }
     }
 
@@ -371,7 +298,12 @@ class ElasticsearchSnapshotStore internal constructor(
         checkContext(ref)
         val index = indexes.of(ref.type.name) ?: return false
         return unlessRemoved(ref.type.name, false) {
-            documents.decide(index, ElasticsearchNames.documentId(ref), ElasticsearchSnapshotDecisions::markStaleOver)
+            documents.decide(
+                index,
+                ElasticsearchNames.documentId(ref),
+                refresh = Refresh.False,
+                decide = ElasticsearchSnapshotDecisions::markStaleOver,
+            )
         }
     }
 
@@ -499,7 +431,13 @@ class ElasticsearchSnapshotStore internal constructor(
         if (current != before) {
             return false
         }
-        val written = documents.write(index, id, ElasticsearchSnapshotTables.document(stored, after), stored)
+        val written = documents.write(
+            index,
+            id,
+            ElasticsearchSnapshotTables.document(stored, after),
+            stored,
+            refresh = Refresh.False,
+        )
         if (written) {
             if (after.removed) {
                 indexes.removed(type.name)

@@ -18,6 +18,8 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /**
  * The snapshot rebuild control plane of a [SnapshotStore], its own port: every store offers it through
@@ -271,4 +273,16 @@ class SnapshotTable @InternalWowApi constructor(
             marks,
         )
     }
+}
+
+/**
+ * Coroutine context marker attached by `SnapshotRebuildLoop` around background [SnapshotRebuildStore.rewrite] calls so
+ * backends that delay writes for search visibility (such as Elasticsearch `refresh: wait-for`) do not stall background
+ * rebuilds while still honoring `wait-for` on live subscription rewrites.
+ */
+@InternalWowApi
+object SnapshotRebuildContext : AbstractCoroutineContextElement(Key) {
+    /** Key for [SnapshotRebuildContext] in a [CoroutineContext]. */
+    @InternalWowApi
+    object Key : CoroutineContext.Key<SnapshotRebuildContext>
 }

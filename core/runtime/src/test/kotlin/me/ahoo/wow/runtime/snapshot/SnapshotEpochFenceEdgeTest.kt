@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.snapshot
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
@@ -39,6 +40,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotRebuildContext
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
@@ -493,6 +495,29 @@ class SnapshotEpochFenceEdgeTest {
                 sub.subscription.decoder.decode(stream, me.ahoo.wow.spi.log.LogPosition(0, 1L), null),
             )
         }
+    }
+
+    @Test
+    fun `SnapshotRebuildLoop attaches SnapshotRebuildContext when calling rewrite`(): Unit = runBlocking {
+        val log = InMemoryEventLog(1)
+        val leases = InMemoryLeaseStore()
+        val backing = InMemorySnapshotStore()
+        val m1 = model(revision = 1)
+        val ref = commit(log, m1, "a", "sales")
+        backing.save(codec.snapshotOf(m1, ref, Document("a").apply { department = "sales" }, 1, Scope("alice"), 0, 0))
+        val observed = ArrayList<Boolean>()
+        val recording = object : SnapshotStore by backing, SnapshotRebuildStore by backing {
+            override val rebuilds: SnapshotRebuildStore get() = this
+
+            override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean {
+                observed += (currentCoroutineContext()[SnapshotRebuildContext.Key] != null)
+                return backing.rewrite(snapshot, before)
+            }
+        }
+        val maint = maintenanceOf(log, recording, leases, m1)
+        maint.prepare()
+        maint.maintain()
+        observed.assert().containsExactly(true)
     }
 
     private companion object {

@@ -19,6 +19,7 @@ import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.AGGREGA
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.CLAIM_EPOCH
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.SCHEMA_FINGERPRINT
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.STALE_VERSION
+import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.STATE_REVISION
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.TENANT_ID
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.VERSION
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
@@ -43,10 +44,17 @@ internal object ElasticsearchSnapshotDecisions {
         STALE_VERSION,
     )
 
-    /**
-     * What a save of [snapshot] decides over [stored], delegating to [SnapshotSaveDecision.decide].
-     */
-    fun saveOver(snapshot: SnapshotRecord, stored: Stored?): Decision<SnapshotSaveOutcome> {
+    /** The document fields `save` and `saveAll` read first to decide writes without transferring full `_source`. */
+    val SAVE_HEAD_FIELDS: List<String> = listOf(
+        AGGREGATE_ID,
+        VERSION,
+        STATE_REVISION,
+        CLAIM_EPOCH,
+        STALE_VERSION,
+    )
+
+    /** Decides what [snapshot] should do over [stored]'s head metadata alone (without requiring full `_source`). */
+    fun saveDecisionOf(snapshot: SnapshotRecord, stored: Stored?): SnapshotSaveDecision {
         val head = stored?.source?.let { source ->
             StoredHead(
                 version = ElasticsearchSnapshotDocuments.versionOf(source),
@@ -55,7 +63,14 @@ internal object ElasticsearchSnapshotDecisions {
                 staleVersion = ElasticsearchSnapshotDocuments.staleVersionOf(source),
             )
         }
-        return when (val decision = SnapshotSaveDecision.decide(head, snapshot)) {
+        return SnapshotSaveDecision.decide(head, snapshot)
+    }
+
+    /**
+     * What a save of [snapshot] decides over [stored] (full `_source`), delegating to [saveDecisionOf].
+     */
+    fun saveOver(snapshot: SnapshotRecord, stored: Stored?): Decision<SnapshotSaveOutcome> =
+        when (val decision = saveDecisionOf(snapshot, stored)) {
             is SnapshotSaveDecision.Write -> Decision.Write(
                 ElasticsearchSnapshotDocuments.document(snapshot, decision.staleVersion),
                 decision.outcome,
@@ -68,7 +83,6 @@ internal object ElasticsearchSnapshotDecisions {
 
             is SnapshotSaveDecision.Keep -> Decision.Keep(decision.outcome)
         }
-    }
 
     /** Marks [stored] stale at `max(stored.staleVersion, stored.version)`, or keeps absent. */
     fun markStaleOver(stored: Stored?): Decision<Boolean> {
