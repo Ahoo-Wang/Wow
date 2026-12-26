@@ -14,7 +14,7 @@
 import { useCallback } from 'react';
 import type { SavedViewTarget } from '../../runtime/index.js';
 import type { LeaveBlockReason } from './chainLeave.js';
-import type { HeldView } from './heldView.js';
+import { hasIdOrigin, type HeldView } from './heldView.js';
 
 /** What the workbench holds about which view is open, and the guard it asks. */
 export interface SwitchingOptions {
@@ -38,7 +38,7 @@ export interface SwitchingOptions {
   /** Applies the leave guard's whole rule to the live state. */
   leaveReason(): LeaveBlockReason;
   /** Lets go of answered own writes across the live chain before a direct switch. */
-  letGoAnswered(): void;
+  letGoAnswered(includeOrigin?: boolean): void;
 }
 
 /**
@@ -70,30 +70,39 @@ export function useSwitching({
   const choose = useCallback(
     // Opening another view releases this one's runtime and the draft goes
     // with it, so the switch is asked about before it happens. The saved
-    // view already open as it is — nothing held over it, nothing handed
-    // over to it — is no switch: a question still up about leaving it, a
-    // route that went elsewhere and came back, is taken away (#5490).
-    (id: string | null) =>
-      id === chosen && held === null && handed === null
-        ? withdraw()
-        : request(() => {
-            hold(null);
-            setHanded(null);
-            setChosen(id);
-          }),
-    [chosen, held, handed, request, withdraw, hold, setHanded, setChosen],
+    // view already open as it is — nothing held over it — is no switch: a
+    // question still up about leaving it, a route that went elsewhere and
+    // came back, is taken away (#5490). Returning to the already-open by-id
+    // view (including from a drilled chain rooted at it) keeps its hand-over
+    // intact rather than dropping scopeFilter without reopening the runtime.
+    (id: string | null) => {
+      if (id === chosen && held === null) {
+        withdraw();
+        return;
+      }
+      const keepsById = id === openId && (held === null || hasIdOrigin(held));
+      request(() => {
+        hold(null);
+        if (!keepsById) setHanded(null);
+        setChosen(id);
+      });
+    },
+    [chosen, openId, held, request, withdraw, hold, setHanded, setChosen],
   );
   const tryChoose = useCallback(
     (id: string | null): LeaveBlockReason => {
       const reason = leaveReason();
       if (reason !== null) return reason;
-      if (id === openId && heldRef.current === null) {
+      const currentHeld = heldRef.current;
+      if (id === openId && (currentHeld === null || hasIdOrigin(currentHeld))) {
+        if (currentHeld !== null) letGoAnswered(false);
         withdraw();
+        hold(null);
         setHanded(handed);
         setChosen(id);
         return null;
       }
-      letGoAnswered();
+      letGoAnswered(true);
       withdraw();
       hold(null);
       setHanded(null);

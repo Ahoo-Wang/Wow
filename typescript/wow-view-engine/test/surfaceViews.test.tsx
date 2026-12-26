@@ -544,14 +544,14 @@ describe('switchView follows the leave guard on system and drilled views (#10470
     engine.dispose();
   });
 
-  it('keeps scopeFilter and untouched hand-over state when switchView names the already-open handed view, and honors same-tick switch back', async () => {
+  it('keeps scopeFilter and untouched hand-over state when switchView names the already-open handed view (directly or from a drilled view), and honors same-tick switch back', async () => {
     const viewA: ViewInstance = {
       id: 'a',
       definitionId: 'orders',
       title: 'Saved a',
       scope: 'personal',
       revision: '1',
-      config: recordConfig(),
+      config: analysisConfig(),
     };
     const viewB: ViewInstance = {
       id: 'b',
@@ -611,11 +611,9 @@ describe('switchView follows the leave guard on system and drilled views (#10470
       expect(current!.runtime.getSnapshot().dirty).toBe(true);
     });
     expect(surface().unsavedWork?.()).toBe(false);
-    expect((surface().runtime as RecordViewRuntime).scopeFilter).toEqual(
-      scopeFilter,
-    );
+    expect(surface().runtime.scopeFilter).toEqual(scopeFilter);
 
-    // Same-tick switch to 'b' then back to already-open handed 'a' stays on 'a' with scope and untouched draft intact.
+    // 1. Same-tick switch to 'b' then back to already-open handed 'a' stays on 'a' with scope and untouched draft intact.
     let backToA: unknown;
     await act(async () => {
       await surface().switchView!('b');
@@ -629,15 +627,45 @@ describe('switchView follows the leave guard on system and drilled views (#10470
     await waitFor(() =>
       expect(surface().runtime.getSnapshot().saved?.id).toBe('a'),
     );
-    expect((surface().runtime as RecordViewRuntime).scopeFilter).toEqual(
-      scopeFilter,
-    );
-    expect(
-      (surface().runtime as RecordViewRuntime).getSnapshot().draft.filter,
-    ).toEqual(handedFilter);
+    expect(surface().runtime.scopeFilter).toEqual(scopeFilter);
+    expect(surface().runtime.getSnapshot().draft).toMatchObject({
+      filter: handedFilter,
+    });
     expect(surface().unsavedWork?.()).toBe(false);
 
-    // Subsequent switch to 'b' still succeeds because 'a' remained untouched.
+    // 2. Drill out of handed analysis 'a', then switchView('a') back -> keeps scopeFilter, handed filter, and untouched state.
+    act(() => {
+      const a = surface();
+      if (a.kind !== 'analysis') throw new Error('expected analysis');
+      a.explore?.drill?.(
+        [{ field: 'warehouse', operator: FilterOperator.EQ, value: 'CN' }],
+        'Drill CN',
+        'CN',
+      );
+    });
+    await waitFor(() => expect(surface().kind).toBe('record'));
+    expect(surface().unsavedWork?.()).toBe(false);
+
+    let drillBackToA: unknown;
+    await act(async () => {
+      drillBackToA = await surface().switchView!('a');
+    });
+    expect(drillBackToA).toEqual({
+      ok: true,
+      instanceId: 'a',
+      title: 'Saved a',
+    });
+    await waitFor(() => {
+      expect(surface().kind).toBe('analysis');
+      expect(surface().runtime.getSnapshot().saved?.id).toBe('a');
+    });
+    expect(surface().runtime.scopeFilter).toEqual(scopeFilter);
+    expect(surface().runtime.getSnapshot().draft).toMatchObject({
+      filter: handedFilter,
+    });
+    expect(surface().unsavedWork?.()).toBe(false);
+
+    // 3. Subsequent switch to 'b' still succeeds because 'a' remained untouched.
     let toB: unknown;
     await act(async () => {
       toB = await surface().switchView!('b');

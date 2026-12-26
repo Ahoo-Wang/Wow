@@ -63,7 +63,7 @@ export interface WorkbenchLeave {
   /** Applies the guard's whole rule to the live state (`unknown_write` before `dirty`). */
   leaveReason(): LeaveBlockReason;
   /** Lets go of answered own writes across the live chain before a direct switch. */
-  letGoAnswered(): void;
+  letGoAnswered(includeOrigin?: boolean): void;
   /** Leaves the whole chain, letting go of answered own writes first. */
   request(next: () => void): void;
   /** Leaves through the host's route without pre-settling answered writes. */
@@ -229,13 +229,13 @@ export function useWorkbenchLeave({
     [permissionsOf, heldRef, byIdRuntime, handedDraft],
   );
   const letGoAnswered = useCallback(
-    () =>
-      abandonAnsweredOwn(
-        engine,
-        liveRuntimes(heldRef.current, byIdRuntime),
-        sent,
-        commands,
-      ),
+    (includeOrigin = true) => {
+      const currentHeld = heldRef.current;
+      const runtimes = includeOrigin
+        ? liveRuntimes(currentHeld, byIdRuntime)
+        : heldChain(currentHeld).map(view => view.runtime);
+      abandonAnsweredOwn(engine, runtimes, sent, commands);
+    },
     [engine, heldRef, byIdRuntime, sent, commands],
   );
 

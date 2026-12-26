@@ -428,6 +428,10 @@ describe('dashboard_control keeps the user’s unsaved dashboard', () => {
     expect(reverted.ok).toBe(true);
 
     const rec = await recordSurface();
+    const go = vi.fn();
+    rec.registry.setHostContext({
+      router: { location: { pathname: '/', search: '', state: null }, go },
+    });
     rec.registry.updateSurface({
       ...bindingOf(rec.registry, 'orders'),
       unsavedWork: () => true,
@@ -437,6 +441,13 @@ describe('dashboard_control keeps the user’s unsaved dashboard', () => {
       reset: true,
     });
     expect(reset.ok).toBe(true);
+    const nav = await rec.run('view_explore', {
+      targetId: 'orders',
+      action: 'navigate',
+      navigation: { path: '/other' },
+    });
+    expect(nav.code).toBe('blocked_dirty');
+    expect(go).not.toHaveBeenCalled();
   });
 });
 
