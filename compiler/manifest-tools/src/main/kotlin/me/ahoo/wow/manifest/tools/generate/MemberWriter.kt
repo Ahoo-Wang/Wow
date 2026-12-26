@@ -1,0 +1,138 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools.generate
+
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import me.ahoo.wow.manifest.tools.model.DescribedMember
+import me.ahoo.wow.manifest.tools.schema.MapKeys
+import tools.jackson.databind.node.ObjectNode
+import java.lang.reflect.AnnotatedElement
+import java.util.Optional
+import kotlin.reflect.KType
+
+/**
+ * What a schema is written of when it is a property's: the [member], the [type] of its value, its declared one or one
+ * of those it may be, and its [annotations]. [argument] is the index of the type argument whose annotations bound the
+ * value, an `Optional`'s or an item's; an [isItem] is an element or a value of the property's container.
+ */
+internal class MemberValue(
+    val member: DescribedMember,
+    val type: SchemaType,
+    val annotations: MemberAnnotations,
+    val argument: Int? = null,
+    val isItem: Boolean = false,
+) {
+    /** An item of this container, of the type [item], the argument [index] of the container's. */
+    fun itemOf(item: SchemaType, index: Int): MemberValue = MemberValue(member, item, annotations, index, isItem = true)
+}
+
+/** Writes the properties of an object: what each holds, or null, and the words, bounds and keywords of its own. */
+internal class MemberWriter(private val writer: SchemaWriter) {
+    val presence = Presence(writer.inputs.models)
+    private val metadata = MemberMetadata(writer.inputs.states, presence, ::referencesOf)
+    private val values = ValueWriter(writer)
+
+    /** The schema of the property [held] is. */
+    fun write(held: ObjectMember): ObjectNode {
+        val member = held.member
+        val annotations = MemberAnnotations(member)
+        val declared = writer.declared.declares(member)
+        val options = optionsOf(held, annotations, declared)
+        val nullable = !declared && References.isReference(held.type) || presence.takesNull(member, held.type.raw) ||
+            ValidationBounds.isAlwaysNull(annotations)
+        val values = options.map { MemberValue(member, it, annotations, argumentOf(held.type, it)) }
+        values.singleOrNull()?.let { return write(it, nullable) }
+        val schema = Json.node()
+        val alternatives = schema.putArray(SchemaMerging.ANY_OF)
+        if (nullable) alternatives.addObject().put(SchemaMerging.TYPE, SchemaMerging.NULL)
+        values.forEach { alternatives.add(write(it, nullable = false)) }
+        return schema
+    }
+
+    /** The types a value of the property is described as: a reference's referent, else its own, else its subtypes. */
+    private fun optionsOf(held: ObjectMember, annotations: MemberAnnotations, declared: Boolean): List<SchemaType> {
+        val type = held.type
+        val marked = SchemaTypes.marked(type, held.member.kotlinType)
+        if (!declared) writer.containers.referentOf(marked ?: type)?.let { return listOf(it) }
+        if (writer.unions.isUnion(type.raw)) return listOf(type)
+        marked?.let { return listOf(it) }
+        val listed = annotations.jackson(JsonSubTypes::class.java)
+        val subtypes = if (listed == null) writer.unions.subtypesOf(type) else writer.unions.subtypesOf(type, listed)
+        return subtypes.ifEmpty { listOf(type) }
+    }
+
+    /** The argument of the `Optional` [declared] is whose annotations bound [value], its referent; null for none. */
+    private fun argumentOf(declared: SchemaType, value: SchemaType): Int? =
+        0.takeIf { declared.raw == Optional::class.java && declared.arguments.firstOrNull()?.raw == value.raw }
+
+    private fun write(value: MemberValue, nullable: Boolean): ObjectNode {
+        val words = metadata.of(value)
+        val written = writtenOf(value)
+        val schema = Json.node()
+        if (written != null) {
+            // A schema that says nothing is one part of the property's, which its words stand beside.
+            if (written.schema.isEmpty) {
+                schema.putArray(SchemaMerging.ALL_OF).add(written.schema)
+            } else {
+                schema.setAll(written.schema)
+            }
+            if (written.described) {
+                SchemaMerging.mergeMissing(schema, words)
+                SchemaMerging.mergeMissing(schema, writer.wordsOf(value.type, schema))
+            }
+            return if (nullable) SchemaMerging.nullable(schema) else schema
+        }
+        val place = when {
+            words.isEmpty -> schema
+            value.type.isCollection -> schema.also { SchemaMerging.mergeMissing(it, words) }
+            else -> Json.node().also { schema.putArray(SchemaMerging.ALL_OF).add(it).add(words) }
+        }
+        writer.write(place, value.type, nullable) { item ->
+            if (value.isItem) writer.reference(item) else write(value.itemOf(item, 0), nullable = false)
+        }
+        return schema
+    }
+
+    /** The property's value where not its type alone tells what is written; null where it does. */
+    private fun writtenOf(value: MemberValue): Written? {
+        val type = value.type
+        val member = value.member
+        writer.unions.identifiedOf(type, value.annotations) { metadata.of(value) }?.let { return it }
+        writer.declared.of(member, type.raw)?.let { return Written(it) }
+        if (!value.isItem) {
+            val authored = MapKeys.hasKeySerializer(annotationsOf(member))
+            writer.containers.containerOf(type, valueTypeOf(member), authored)?.let { return Written(it) }
+        }
+        return values.unboxedOf(member, type.raw)
+    }
+
+    /** The Kotlin type of the property's value: of what it refers to when it is a reference. */
+    private fun valueTypeOf(member: DescribedMember): KType? {
+        val held = SchemaTypes.memberType(SchemaTypes.of(member.described), member.member)
+        val declared = member.kotlinType
+        return if (References.isReference(held)) declared?.arguments?.singleOrNull()?.type else declared
+    }
+
+    private fun annotationsOf(member: DescribedMember): List<Annotation> =
+        (listOf(member.member) + member.getters).distinct()
+            .flatMap { (it as AnnotatedElement).annotations.asList() } + MapKeys.parameterAnnotationsOf(member)
+
+    /** The values of the map a property holds, which its schema refers to beside the map's own; null for none. */
+    private fun referencesOf(value: MemberValue): ObjectNode? {
+        if (!value.type.isMap || writer.declared.declares(value.member)) return null
+        writer.containers.referencesOf(value.type)?.let { return it }
+        val item = SchemaTypes.argumentFor(value.type, Map::class.java, 1)
+        return if (item.isAny) null else write(value.itemOf(item, 1), nullable = false)
+    }
+}

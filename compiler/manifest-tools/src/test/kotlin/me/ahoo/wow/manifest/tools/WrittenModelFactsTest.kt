@@ -199,14 +199,25 @@ class WrittenModelFactsTest {
                 "me.ahoo.wow.manifest.tools.probe.",
                 "me.ahoo.wow.manifest.tools.schema.",
                 "me.ahoo.wow.manifest.tools.codegen.",
+                "me.ahoo.wow.manifest.tools.generate.",
+                "com.github.victools.",
+                "com.fasterxml.classmate.",
             ),
-        ).assert().describedAs("tools/model must stay acyclic below probe, schema, and codegen").isEmpty()
+        ).assert().describedAs("tools/model must stay acyclic and victools-free").isEmpty()
         violations(
             "probe",
             listOf(
                 "me.ahoo.wow.manifest.tools.schema.",
                 "me.ahoo.wow.manifest.tools.codegen.",
+                "me.ahoo.wow.manifest.tools.generate.",
             ),
-        ).assert().describedAs("tools/probe must stay acyclic below schema and codegen").isEmpty()
+        ).assert().describedAs("tools/probe must stay acyclic below schema, codegen, and generate").isEmpty()
+        violations(
+            "generate",
+            listOf(
+                "com.github.victools.",
+                "com.fasterxml.classmate.",
+            ),
+        ).assert().describedAs("tools/generate must not depend on victools or classmate").isEmpty()
     }
 }

@@ -69,10 +69,14 @@ internal class WriteOnlyMarks {
      * back (#7852).
      */
     fun readOnly(field: FieldScope): Boolean {
-        val type = field.declarationDetails.schemaTargetType.erasedType
-        val name = field.declaredName
-        return written(type, name) && !read(type, name)
+        return readOnly(field.declarationDetails.schemaTargetType.erasedType, field.declaredName)
     }
+
+    /** Whether Wow's JSON writes the property of the field [name] of [type] and does not read it back. */
+    fun readOnly(type: Class<*>, name: String): Boolean = written(type, name) && !read(type, name)
+
+    /** Whether Wow's JSON reads the property of the field [name] of [type] and writes none of it. */
+    fun writeOnly(type: Class<*>, name: String): Boolean = !written(type, name) && read(type, name)
 
     /**
      * Whether [field]'s property is write-only in the class being described. A write-only mark of a property Wow's

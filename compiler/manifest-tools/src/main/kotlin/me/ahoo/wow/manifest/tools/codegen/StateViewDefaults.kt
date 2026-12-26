@@ -14,10 +14,11 @@
 package me.ahoo.wow.manifest.tools.codegen
 
 import com.fasterxml.jackson.annotation.JsonProperty
-import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.tools.model.KotlinMembers
+import me.ahoo.wow.manifest.tools.model.DescribedMember
+import me.ahoo.wow.manifest.tools.schema.described
+import java.lang.reflect.AnnotatedElement
 import java.math.BigDecimal
 import java.math.BigInteger
 import kotlin.reflect.KClass
@@ -114,33 +115,32 @@ internal object StateViewDefaults {
         },
     )
 
+    /** The `default` of the property [member] is ([jsonPropertyDefault]). */
+    fun jsonPropertyDefault(member: MemberScope<*, *>): Any? =
+        jsonPropertyDefault(member.described(), member.type.erasedType)
+
     /**
      * Extracts a typed JSON Schema `default` value from `@JsonProperty(defaultValue = …)` on [member] (field,
-     * getter, or Kotlin constructor parameter); null when no non-empty `defaultValue` is declared or when the
-     * declared text does not parse as the member's type.
+     * getter, or Kotlin constructor parameter), which the JVM holds as [type]; null when no non-empty `defaultValue`
+     * is declared or when the declared text does not parse as the member's type.
      */
-    fun jsonPropertyDefault(member: MemberScope<*, *>): Any? {
-        val raw = defaultValueAnnotationOf(member)?.takeIf { it.isNotEmpty() } ?: return null
-        val target = (KotlinMembers.typeOf(member)?.classifier as? KClass<*>)?.java ?: member.type.erasedType
-        return parseDefault(raw, target)
+    fun jsonPropertyDefault(member: DescribedMember, type: Class<*>): Any? {
+        val raw = defaultValueAnnotationOf(member) ?: return null
+        return parseDefault(raw, (member.kotlinType?.classifier as? KClass<*>)?.java ?: type)
     }
 
-    private fun defaultValueAnnotationOf(member: MemberScope<*, *>): String? {
-        member.getAnnotationConsideringFieldAndGetter(JsonProperty::class.java)?.defaultValue
-            ?.takeIf { it.isNotEmpty() }?.let { return it }
-        KotlinMembers.gettersOf(member).firstNotNullOfOrNull { getter ->
-            getter.getAnnotation(JsonProperty::class.java)?.defaultValue?.takeIf { it.isNotEmpty() }
-        }?.let { return it }
-        if (member is FieldScope) {
-            val declaring = member.declaringType.erasedType
-            val ctorParam = declaring.declaredConstructors.asSequence()
-                .flatMap { it.parameters.asSequence() }
-                .firstOrNull { it.name == member.declaredName }
-            ctorParam?.getAnnotation(JsonProperty::class.java)?.defaultValue
-                ?.takeIf { it.isNotEmpty() }?.let { return it }
-        }
-        return null
+    private fun defaultValueAnnotationOf(member: DescribedMember): String? {
+        val sites = sequenceOf<AnnotatedElement?>(member.field, member.beanGetter) + member.getters +
+            sequence { yield(member.field?.let { constructorParameterOf(member.declaring, it.name) }) }
+        return sites.filterNotNull()
+            .firstNotNullOfOrNull { site ->
+                site.getAnnotation(JsonProperty::class.java)?.defaultValue?.takeIf { it.isNotEmpty() }
+            }
     }
+
+    private fun constructorParameterOf(declaring: Class<*>, name: String): AnnotatedElement? =
+        declaring.declaredConstructors.asSequence().flatMap { it.parameters.asSequence() }
+            .firstOrNull { it.name == name }
 
     private fun parseDefault(raw: String, type: Class<*>): Any? =
         PARSERS[type]?.invoke(raw) ?: when {

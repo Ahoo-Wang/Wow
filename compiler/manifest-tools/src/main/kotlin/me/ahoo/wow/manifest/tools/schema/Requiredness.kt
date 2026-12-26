@@ -17,6 +17,7 @@ import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.MethodScope
 import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.DescribedMember
 import me.ahoo.wow.manifest.tools.model.KotlinCreators
 import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import me.ahoo.wow.manifest.tools.model.WrittenModelWalkHelpers
@@ -75,8 +76,19 @@ internal class Requiredness(private val models: WrittenModels) {
     /** Jackson's description of each class as Wow's JSON reads it, by class. */
     private val described = ConcurrentHashMap<Class<*>, DescribedClass>()
 
-    /** Whether a body may not leave [field] out, as Wow's JSON reads the class being described. */
-    fun required(field: FieldScope): Boolean {
+    fun required(field: FieldScope): Boolean = required(field.described())
+
+    fun required(method: MethodScope): Boolean = required(method.described())
+
+    fun readOnly(method: MethodScope): Boolean = readOnly(method.described())
+
+    fun takesNull(member: MemberScope<*, *>): Boolean = takesNull(member.described(), member.type.erasedType)
+
+    /** Whether a body may not leave the property [member] is out, as Wow's JSON reads the class being described. */
+    fun required(member: DescribedMember): Boolean =
+        if (member.field == null) requiredGetter(member) else requiredField(member)
+
+    private fun requiredField(field: DescribedMember): Boolean {
         val property = propertyOf(field)
         val parameter = property.constructorParameter ?: return ofClassBody(field) && !isSuppressed(field)
         return requiredParameter(field, property, parameter)
@@ -87,7 +99,7 @@ internal class Requiredness(private val models: WrittenModels) {
      * `readOnly`, whereas one read by a `@JsonCreator`, a mix-in creator (such as Kotlin's closed ranges) or a setter
      * is not (#8048).
      */
-    fun readOnly(method: MethodScope): Boolean = readPropertyOf(method) == null
+    fun readOnly(method: DescribedMember): Boolean = readPropertyOf(method) == null
 
     /**
      * Whether a body may not leave the method-backed property [method] out: a computed property (read-only) is always
@@ -95,15 +107,15 @@ internal class Requiredness(private val models: WrittenModels) {
      * Wow's JSON reads back follows its creator parameter when a creator takes it, and is optional when set only
      * through a setter (#8048).
      */
-    fun required(method: MethodScope): Boolean {
+    private fun requiredGetter(method: DescribedMember): Boolean {
         val property = readPropertyOf(method)
-            ?: return KotlinMembers.typeOf(method)?.isMarkedNullable == false && !isSuppressed(method)
+            ?: return method.kotlinType?.isMarkedNullable == false && !isSuppressed(method)
         val parameter = property.constructorParameter ?: return false
         return requiredParameter(method, property, parameter)
     }
 
     private fun requiredParameter(
-        member: MemberScope<*, *>,
+        member: DescribedMember,
         property: BeanPropertyDefinition,
         parameter: AnnotatedParameter,
     ): Boolean {
@@ -114,34 +126,33 @@ internal class Requiredness(private val models: WrittenModels) {
     }
 
     /**
-     * Whether [member]'s value takes `null` as Wow's JSON reads and writes it (#7706): a Kotlin property's by its
-     * type, a platform type (one inferred from Java's, `String!`) taking it; a Java field a Kotlin class's creator takes
-     * by that parameter's type; any other Java property's unless it is a primitive. A Java reference takes `null`
-     * whatever marks it (Jakarta's `@NotNull`, JSpecify's `@NonNull` or `@NullMarked`, JetBrains'): Wow's JSON reads one
-     * a body leaves out, or gives `null`, as `null` and writes it back so, and nothing refuses it for an event or a
-     * state. A value never `null` is a primitive, or a Kotlin class's non-null property or parameter.
+     * Whether [member]'s value, which the JVM holds as [type], takes `null` as Wow's JSON reads and writes it (#7706):
+     * a Kotlin property's by its type, a platform type (one inferred from Java's, `String!`) taking it; a Java field a
+     * Kotlin class's creator takes by that parameter's type; any other Java property's unless it is a primitive. A Java
+     * reference takes `null` whatever marks it (Jakarta's `@NotNull`, JSpecify's `@NonNull` or `@NullMarked`,
+     * JetBrains'): Wow's JSON reads one a body leaves out, or gives `null`, as `null` and writes it back so, and
+     * nothing refuses it for an event or a state. A value never `null` is a primitive, or a Kotlin class's non-null
+     * property or parameter.
      */
-    fun takesNull(member: MemberScope<*, *>): Boolean {
-        KotlinMembers.typeOf(member)?.let { return KotlinMembers.takesNull(it) }
-        if (member is FieldScope) {
+    fun takesNull(member: DescribedMember, type: Class<*> = member.type): Boolean {
+        member.kotlinType?.let { return KotlinMembers.takesNull(it) }
+        if (member.field != null) {
             propertyOf(member).constructorParameter?.let { kotlinParameterOf(member, it) }
                 ?.let { return it.type.isMarkedNullable }
         }
-        return !member.type.erasedType.isPrimitive
+        return !type.isPrimitive
     }
 
     /** The property Jackson reads [field] as in the class being described, not the one that declares the field. */
-    private fun propertyOf(field: FieldScope): BeanPropertyDefinition {
-        val type = field.declarationDetails.schemaTargetType.erasedType
-        return describedOf(type).readProperty(field.declaredName) ?: error(
-            "Wow's JSON reads no property of ${type.name} for its field ${field.declaredName}, which the " +
+    private fun propertyOf(field: DescribedMember): BeanPropertyDefinition =
+        describedOf(field.described).readProperty(field.name) ?: error(
+            "Wow's JSON reads no property of ${field.described.name} for its field ${field.name}, which the " +
                 "schema describes: whether a body may leave it out cannot be told as Wow's JSON reads it.",
         )
-    }
 
     /** The property Wow's JSON reads for [method] in the class being described, matched by wire name; null if none. */
-    private fun readPropertyOf(method: MethodScope): BeanPropertyDefinition? =
-        describedOf(method.declarationDetails.schemaTargetType.erasedType).readUnder(method.name)
+    private fun readPropertyOf(method: DescribedMember): BeanPropertyDefinition? =
+        describedOf(method.described).readUnder(method.schemaName)
 
     private fun describedOf(type: Class<*>): DescribedClass = described.computeIfAbsent(type) { DescribedClass(it) }
 
@@ -150,11 +161,11 @@ internal class Requiredness(private val models: WrittenModels) {
      * creator of a Kotlin class being described (the module reads a Kotlin class's creators alone), through the Kotlin
      * function the module maps it to. Null for a Java class's creator, which Jackson reads.
      */
-    private fun kotlinParameterOf(member: MemberScope<*, *>, parameter: AnnotatedParameter): KParameter? {
-        val described = member.declarationDetails.schemaTargetType.erasedType
+    private fun kotlinParameterOf(member: DescribedMember, parameter: AnnotatedParameter): KParameter? {
+        val described = member.described
         if (!described.isKotlin()) return null
         return KotlinCreators.parameterOf(parameter) ?: error(
-            "The Kotlin module maps the creator of ${described.name} that takes ${member.declaredName} " +
+            "The Kotlin module maps the creator of ${described.name} that takes ${member.member.name} " +
                 "(${parameter.owner.member}) to no Kotlin parameter, so whether a body may leave it out cannot be " +
                 "told as Wow's JSON reads it.",
         )
@@ -164,40 +175,32 @@ internal class Requiredness(private val models: WrittenModels) {
      * Whether [field] is a non-null Kotlin property of a class body, which Wow's JSON always writes: not one the
      * primary constructor of its class declares. A platform type counts as non-null, as Kotlin types it.
      */
-    private fun ofClassBody(field: FieldScope): Boolean {
-        val property = KotlinMembers.propertyOf(field) ?: return false
-        if (property.returnType.isMarkedNullable) return false
-        val parameters = field.declaringType.erasedType.kotlin.primaryConstructor?.parameters.orEmpty()
-        return parameters.none { it.name == field.declaredName }
+    private fun ofClassBody(field: DescribedMember): Boolean {
+        val type = field.kotlinType ?: return false
+        if (type.isMarkedNullable) return false
+        val parameters = field.declaring.kotlin.primaryConstructor?.parameters.orEmpty()
+        return parameters.none { it.name == field.name }
     }
 
     /**
-     * Whether Wow's JSON may omit [field] when writing its class (`@JsonInclude` other than `ALWAYS`), a write-only one
-     * when the mapper that sends a body writes the class. The model holds no property only read of a class that a
+     * Whether Wow's JSON may omit [member] when writing its class (`@JsonInclude` other than `ALWAYS`), a write-only
+     * one when the mapper that sends a body writes the class. The model holds no property only read of a class that a
      * deserializer of its own or a converter reads, so [CommandBodyJson.inclusions] says it of that one's: the request
      * of a service's route, as `WrittenSchemaParity` refuses a command read so.
      */
-    private fun isSuppressed(field: FieldScope): Boolean {
-        val described = field.declarationDetails.schemaTargetType.erasedType
-        val owner = writtenObjectOf(described)
-        val property = owner?.properties?.firstOrNull { it.internalName == field.declaredName }
-            ?: owner?.property(field.name)
+    private fun isSuppressed(member: DescribedMember): Boolean {
+        val owner = writtenObjectOf(member.described)
+        val property = member.field?.let { held -> owner?.properties?.firstOrNull { it.internalName == held.name } }
+            ?: owner?.property(member.schemaName)
         if (property != null) return property.suppressed != WrittenNode.Suppressed.NEVER
-        return isSuppressedByCommandBody(described, field)
+        return member.field != null && isSuppressedByCommandBody(member)
     }
 
-    private fun isSuppressedByCommandBody(described: Class<*>, field: FieldScope): Boolean {
-        val readName = describedOf(described).readPropertyFor(field.declaredName)?.name ?: field.name
-        val inclusion = attempt { CommandBodyJson.inclusions(StateJson.mapper.constructType(described))[readName] }
-            ?: return false
+    private fun isSuppressedByCommandBody(field: DescribedMember): Boolean {
+        val readName = describedOf(field.described).readPropertyFor(field.name)?.name ?: field.schemaName
+        val type = StateJson.mapper.constructType(field.described)
+        val inclusion = attempt { CommandBodyJson.inclusions(type)[readName] } ?: return false
         return WrittenModelWalkHelpers.suppressedFrom(inclusion.valueInclusion) != WrittenNode.Suppressed.NEVER
-    }
-
-    /** Whether Wow's JSON may omit [method] when writing its class (`@JsonInclude` other than `ALWAYS`). */
-    private fun isSuppressed(method: MethodScope): Boolean {
-        val owner = writtenObjectOf(method.declarationDetails.schemaTargetType.erasedType) ?: return false
-        val property = owner.property(method.name) ?: return false
-        return property.suppressed != WrittenNode.Suppressed.NEVER
     }
 
     private fun writtenObjectOf(described: Class<*>): WrittenNode.Object? {

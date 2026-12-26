@@ -120,11 +120,14 @@ internal object JsonReading {
     }
 
     /** Says in [attributes], the schema of [field]'s property, that the property's own annotations change how it is read. */
-    fun describe(attributes: ObjectNode, field: FieldScope) {
-        val type = field.declaringTypeMembers.allTypesAndOverrides().first().type.erasedType
+    fun describe(attributes: ObjectNode, field: FieldScope) =
+        describe(attributes, field.described().described, field.declaredName)
+
+    /** Says in [attributes], the schema of the property the [field] of [type] holds, what its own annotations say. */
+    fun describe(attributes: ObjectNode, type: Class<*>, field: String) {
         val described = DescribedClass(type, StateJson.mapper)
         val property = described.readProperties
-            .firstOrNull { it.internalName == field.declaredName || it.field?.name == field.declaredName } ?: return
+            .firstOrNull { it.internalName == field || it.field?.name == field } ?: return
         val member = property.mutator ?: property.getter ?: return
         val introspector = config.annotationIntrospector
         val listed = described.listed(property)
