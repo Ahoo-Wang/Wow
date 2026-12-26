@@ -20,8 +20,8 @@ Ask for JSON (`Accept: application/json`); `list` can stream as server-sent even
 - `dynamic[]`: fields under the keys of a map, written with `{key}` in place of the key (`state.labels.{key}`), carrying `sensitivity` (`level`, `comparable`, `aggregationFilterable`) when the map or its values are marked `@Sensitive`.
 - `record`: `identity`, `paging` (`list`, `paged`, `cursor`), `defaultScope`, `rootOperators` (operators that name no field: `id`, `aggregate-id`, `tenant-id`, `owner-id`, `space-id`, `deletion`, …), `search` (`modes`: those of a `search` that names no field; `fields`: the record's fields a `search` may name; absent where the model offers none), `stream` (`resumable`: whether a streamed `list` resumes).
 - `limits`: list, page, page window, filter nodes and values, sort fields, aggregation limits. They win over anything remembered.
-- `analysis`: metric kinds, `approximate`, `expressions`, `having`, `sort`, `dense`, `dateUnits`, `dateParts`, `dateDiffUnits`, `windows`.
-- `constraints[]`: `cursor-unique-sort`, `count-requires-filter` (a count or paged total must not match everything), `aggregate-required` (an `events` query must name the aggregate), `starts-with-requires-prefix`, `parallel-array-sort`, `null-or-empty-as-missing`, `array-equality`.
+- `analysis`: metric kinds, `approximate`, `expressions`, `having`, `sort`, `dense`, `dateUnits`, `dateParts`, `dateDiffUnits`, `windows`, `rounding` (optional list of `{arithmetic, functions, fields}` naming plain-field metrics computed in `double` or `decimal128`).
+- `constraints[]`: `cursor-unique-sort`, `count-requires-filter` (a count or paged total must not match everything), `aggregate-required` (an `events` query must name the aggregate), `starts-with-requires-prefix`, `parallel-array-sort`, `null-or-empty-as-missing`, `array-equality`, `overlong-keyword-skipped` (fields whose index skips strings past its keyword length limit), `computed-overflow-omitted` (computed expression values past a double's range are omitted as no value).
 
 ## Fields by model
 

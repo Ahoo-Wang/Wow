@@ -18,7 +18,6 @@ import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SchemaDialect
-import me.ahoo.wow.manifest.SchemaProperties
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.single
@@ -241,7 +240,7 @@ internal class ManifestSchemaReader(
                     DeclarationValue.Set(UnorderedText(format))
                 else -> DeclarationValue.Unset
             },
-            bigInteger = if (format in SchemaProperties.LONG_FORMATS) false else null,
+            integerWidth = integerWidthOf(format),
         )
     }
 
@@ -490,7 +489,9 @@ private fun QueryFieldDeclaration.settled(field: String): QueryFieldDeclaration 
         removed,
         valueTypes = types,
         // Any integer, as the build and the ClickHouse Sink read it, unless a part names a Long's format or its values.
-        bigInteger = bigInteger ?: (types == DeclarationValue.Set(setOf(QueryValueType.INTEGER)) && values.isEmpty()),
+        integerWidth = integerWidth ?: IntegerWidth.UNBOUNDED.takeIf {
+            types == DeclarationValue.Set(setOf(QueryValueType.INTEGER)) && values.isEmpty()
+        },
         unqueried = unqueried.mapValues { (name, property) -> property.settled("$field.$name") },
         properties = properties.mapSet { it.mapValues { (name, property) -> property.settled("$field.$name") } },
         items = items.mapSet { it?.settled(field) },

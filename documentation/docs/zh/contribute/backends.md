@@ -61,6 +61,7 @@ override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts
                 topN = SupportMode.RESIDUAL,
                 denseFill = SupportMode.RESIDUAL,
             ),
+            omitsComputedOverflow = true,
         ),
     )
 }

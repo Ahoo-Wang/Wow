@@ -96,6 +96,7 @@ public abstract class me/ahoo/wow/query/tck/DatasetAggregationCases : me/ahoo/wo
 	public final fun groups without a sort refuse more than their limit, and come back whole within it ()V
 	public final fun having filters groups before the metric sort and limit ()V
 	public final fun negative zero and positive zero merge across terms, histogram and distinct count ()V
+	public final fun plain decimal, wide integer and float columns match declared numeric rounding ()V
 	public final fun previous moves the range in the filter of the metric it reads ()V
 	public final fun previous reads the earlier period over the shifted range ()V
 	public final fun running windows follow their order within each partition, alike in the storage and in the core ()V
@@ -591,6 +592,7 @@ public abstract class me/ahoo/wow/query/tck/SnapshotHavingOperandCases : me/ahoo
 	public final fun a HAVING operand past a double meets an exact sum as the number its text spells ()V
 	public final fun a sum of whole numbers past 2^63 keeps its digits, and a HAVING operand meets it so ()V
 	public final fun computed expressions normalize negative zero to positive zero across terms, histogram and distinct count ()V
+	public final fun plain decimal and wide integer aggregations match declared numeric rounding ()V
 	public final fun whole-number sum, min and max decode into Long, Int, BigInteger and Map Long across backends (#10814) ()V
 }
 

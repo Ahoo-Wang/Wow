@@ -250,6 +250,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.resolve.ResolvedField` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.MaskRule` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.QuerySensitivityPolicy` | class | `wow-query` |
+| `me.ahoo.wow.query.schema.NumericArithmetic` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.QueryStorageType` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.LogicalQuerySchema` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.QueryPathSegment` | interface | `wow-query` |

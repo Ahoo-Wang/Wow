@@ -115,6 +115,10 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
             .map { it.logicalPath() }.distinct()
             .mapNotNull { path -> schema.field(QueryField(path))?.let(::field) }
         val sortedFields = fields.sortedBy { it.path }
+        val sortedDynamic = paths.keys.filter { it.keyCount != 0 && it.segments.last() != QueryPathSegment.Item }
+            .distinctBy { it.logicalPath() }
+            .mapNotNull(::dynamic)
+            .sortedBy { it.pattern }
         // A cursor orders by the model's unique key last, so every field of it must order a cursor.
         val cursorFields = fields.filter { it.sort.cursor }.mapTo(hashSetOf()) { it.path }
         val cursor = identity != null && schema.cursorUniqueKey().all { it.path in cursorFields }
@@ -124,18 +128,20 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
             timeZone = timeZone.id,
             record = record(fields, cursor),
             limits = limits(defaultListSize),
-            analysis = analysis(),
+            analysis = analysis(sortedFields, sortedDynamic),
             fields = sortedFields,
             elements = fields.filter { it.path in elementFields }.map {
                 val aggregatable = allowExpensive && !elementFields.getValue(it.path).purelyProtected
                 ElementDescriptor(it.path, filter = true, aggregate = aggregatable, search = elementSearch(it.path))
             },
             // Resolved like fields: one entry per logical pattern, array items implicit.
-            dynamic = paths.keys.filter { it.keyCount != 0 && it.segments.last() != QueryPathSegment.Item }
-                .distinctBy { it.logicalPath() }
-                .mapNotNull(::dynamic)
-                .sortedBy { it.pattern },
-            constraints = constraints(cursor, parallelArraySortFields(fields), absentAsMissingFields(fields)),
+            dynamic = sortedDynamic,
+            constraints = constraints(
+                cursor,
+                parallelArraySortFields(fields),
+                absentAsMissingFields(fields),
+                overlongKeywordFieldsOf(schema, sortedFields, sortedDynamic, dynamicFieldSchemas),
+            ),
             metrics = metrics(),
             access = datasetAccess(sortedFields),
         )
@@ -188,6 +194,7 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
     }
 
     private val elementFields = mutableMapOf<String, QueryFieldSchema>()
+    private val dynamicFieldSchemas = mutableMapOf<String, QueryFieldSchema>()
 
     /** Describes [field] with its capabilities, or `null` when it has none and cannot be projected. */
     private fun field(field: QueryFieldSchema): FieldDescriptor? {
@@ -237,8 +244,10 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
         )
     }
 
-    private fun exactNumberOf(field: QueryFieldSchema, semantic: QuerySemanticType?): Boolean? =
-        dataset?.exactNumbers?.get(field.logicalField) ?: if (semantic is NumericFormat) true else null
+    private fun exactNumberOf(field: QueryFieldSchema, semantic: QuerySemanticType?): Boolean? = when {
+        field.floating -> false
+        else -> dataset?.exactNumbers?.get(field.logicalField) ?: if (semantic is NumericFormat) true else null
+    }
 
     private fun maskName(mask: QueryMask): String = when (mask) {
         QueryMask.FULL -> "full"
@@ -290,8 +299,10 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
         val effective = field.effective
         val excludedKeys = List(path.keyCount) { slot -> exclusions[slot].orEmpty().sorted() }
             .takeIf { slots -> slots.any { it.isNotEmpty() } }
+        val pattern = path.logicalPath()
+        dynamicFieldSchemas[pattern] = field
         return DynamicFieldDescriptor(
-            pattern = path.logicalPath(),
+            pattern = pattern,
             types = value.typesInOrder(),
             kind = value.kind,
             nullable = value.nullable,
@@ -395,7 +406,10 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
         )
     }
 
-    private fun analysis(): AnalysisDescriptor {
+    private fun analysis(
+        fields: List<FieldDescriptor>,
+        dynamic: List<DynamicFieldDescriptor>,
+    ): AnalysisDescriptor {
         // A metric, HAVING, metric sort or dense fill the storage declares NONE is rejected at admission, so it is
         // not listed; neither is an expensive metric on an entry that refuses expensive operations, DERIVED among
         // them (the budget refuses every derived metric there).
@@ -423,6 +437,7 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
             windows = WindowFunction.entries.filter { allowExpensive && support.window(it) != SupportMode.NONE },
             // Expanding elements is itself expensive (the budget refuses it otherwise).
             rootGroups = allowExpensive && support.rootGroups != SupportMode.NONE,
+            rounding = roundingDescriptorOf(schema, fields, dynamic, dynamicFieldSchemas),
         )
     }
 
@@ -458,6 +473,7 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
         cursor: Boolean,
         parallelArraySort: List<String>,
         absentAsMissing: List<String>,
+        overlongKeywordSkipped: List<String>,
     ): List<ConstraintDescriptor> = listOfNotNull(
         ConstraintDescriptor(ConstraintDescriptor.PARALLEL_ARRAY_SORT, fields = parallelArraySort)
             .takeIf { parallelArraySort.size > 1 },
@@ -465,6 +481,10 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
             .takeIf { absentAsMissing.isNotEmpty() },
         ConstraintDescriptor(ConstraintDescriptor.ARRAY_EQUALITY)
             .takeIf { schema.storage.arrayEquality == SupportMode.NONE },
+        ConstraintDescriptor(ConstraintDescriptor.OVERLONG_KEYWORD_SKIPPED, fields = overlongKeywordSkipped)
+            .takeIf { overlongKeywordSkipped.isNotEmpty() },
+        ConstraintDescriptor(ConstraintDescriptor.COMPUTED_OVERFLOW_OMITTED)
+            .takeIf { allowExpensive && schema.storage.omitsComputedOverflow },
         identity?.takeIf { cursor }?.let {
             ConstraintDescriptor(
                 ConstraintDescriptor.CURSOR_UNIQUE_SORT,

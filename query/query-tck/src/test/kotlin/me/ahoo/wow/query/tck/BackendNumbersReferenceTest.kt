@@ -69,8 +69,24 @@ class BackendNumbersReferenceTest {
         }.keys
         refusing.assert().containsExactly("PostgreSQL")
         PAGES.keys.forEach { page ->
-            File(root, page).readLines().filter { "`wow.query.out-of-range`" in it }.assert().describedAs(page)
-                .hasSize(1).allMatch { line -> refusing.all { it in line } }
+            val lines = File(root, page).readLines()
+            lines.filter { "`wow.query.out-of-range`" in it }.assert().describedAs(page)
+                .hasSize(1).allMatch { line ->
+                    refusing.all { it in line } && "`computed-overflow-omitted`" in line
+                }
+        }
+    }
+
+    @Test
+    fun `each page names analysis rounding for double and decimal128 backends`() {
+        PAGES.keys.forEach { page ->
+            val text = File(root, page).readText()
+            text.assert().describedAs(page)
+                .contains("`analysis.rounding`")
+                .contains("`double`")
+                .contains("`decimal128`")
+                .contains("MongoDB")
+                .contains("ClickHouse")
         }
     }
 

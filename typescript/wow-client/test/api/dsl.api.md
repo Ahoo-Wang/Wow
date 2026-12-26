@@ -201,6 +201,7 @@ export interface AnalysisDescriptor {
     hidesGroups?: boolean;
     metrics: (AggregationMetricType | (string & {}))[];
     rootGroups?: boolean;
+    rounding?: NumericRoundingDescriptor[];
     sort: AnalysisSortDescriptor;
     windows?: (WindowFunction | (string & {}))[];
 }
@@ -1052,6 +1053,15 @@ export interface NumericAggregationMetric<FIELDS extends string = string> {
 }
 
 // @public
+export type NumericArithmetic = (typeof NumericArithmetics)[keyof typeof NumericArithmetics] | (string & {});
+
+// @public
+export const NumericArithmetics: Readonly<{
+    readonly DOUBLE: "double";
+    readonly DECIMAL128: "decimal128";
+}>;
+
+// @public
 export interface NumericDecimal {
     scale: number;
     type: typeof QuerySemanticTypes.DECIMAL;
@@ -1068,6 +1078,13 @@ export type NumericMoney = {
     currency?: undefined;
     currencyField: string;
 });
+
+// @public
+export interface NumericRoundingDescriptor {
+    arithmetic: NumericArithmetic;
+    fields: string[];
+    functions: (AggregationFunction | (string & {}))[];
+}
 
 // @public
 function orFilter<FIELDS extends string>(operands: readonly ElementFilterExpression<FIELDS>[]): ElementLogicalFilter<FIELDS>;
@@ -1215,6 +1232,8 @@ export const QueryConstraintTypes: Readonly<{
     readonly PARALLEL_ARRAY_SORT: "parallel-array-sort";
     readonly NULL_OR_EMPTY_AS_MISSING: "null-or-empty-as-missing";
     readonly ARRAY_EQUALITY: "array-equality";
+    readonly OVERLONG_KEYWORD_SKIPPED: "overlong-keyword-skipped";
+    readonly COMPUTED_OVERFLOW_OMITTED: "computed-overflow-omitted";
     readonly AGGREGATE_REQUIRED: "aggregate-required";
 }>;
 

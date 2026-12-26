@@ -1,6 +1,6 @@
 {
   "model" : "snapshot",
-  "version" : "sha256:cad038d33c8d9085be67f01c7bbfd0915e40aea67607a55c0aaa11a6fa5edb72",
+  "version" : "sha256:5cd2c0a5aed3d0e673cc2cad80dc2463a37ae9aceabd1daee1dd09eaa2f3da9b",
   "timeZone" : "UTC",
   "record" : {
     "identity" : "aggregateId",
@@ -1318,6 +1318,8 @@
     }
   } ],
   "constraints" : [ {
+    "type" : "computed-overflow-omitted"
+  }, {
     "type" : "cursor-unique-sort",
     "appended" : "aggregateId",
     "fields" : [ "tenantId", "aggregateId" ]

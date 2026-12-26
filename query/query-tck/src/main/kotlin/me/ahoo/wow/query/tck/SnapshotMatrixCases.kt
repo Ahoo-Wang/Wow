@@ -413,7 +413,9 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotHavingOperan
             ),
         )
         fun label(value: String): String = if (value == overlong) "overlong(${value.length})" else value
-        val expected = if (OVERLONG_KEYWORD_SKIPPED in semanticDivergences) {
+        val overlongSkipped = OVERLONG_KEYWORD_SKIPPED in semanticDivergences
+        RoundingContract.assertOverlongFlag(fixture.schema, NAME, overlongSkipped)
+        val expected = if (overlongSkipped) {
             SnapshotMatrixKnown.OVERLONG_KEYWORD_SKIPPED_ANSWER
         } else {
             SnapshotMatrixKnown.expected(SnapshotMatrixKnown.OVERLONG_KEYWORD_ANY_EDGE.key)

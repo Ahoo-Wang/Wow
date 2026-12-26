@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "dataset",
-  "version" : "sha256:bab11d15a0e2b24e8c74d3972b00d8ccbb5beac4ff643caa3e38925c9d22c139",
+  "version" : "sha256:fffea60cdefe219f5e529042bf009e2baf998dddba707d0a5f53c4ab15c6806c",
   "timeZone" : "Z",
   "record" : {
     "identity" : "order_id",
@@ -167,6 +167,8 @@ Files from the user's project, shown inline:
   "elements" : [ ],
   "dynamic" : [ ],
   "constraints" : [ {
+    "type" : "computed-overflow-omitted"
+  }, {
     "type" : "cursor-unique-sort",
     "appended" : "order_id",
     "fields" : [ "tenant_id", "order_id" ]

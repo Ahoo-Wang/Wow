@@ -15,6 +15,7 @@ package me.ahoo.wow.query.schema
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import tools.jackson.databind.JsonNode
@@ -58,12 +59,20 @@ class QueryValueSchema @InternalWowApi constructor(
     removedNames: Set<String> = emptySet(),
     unqueried: Map<String, QueryValueSchema> = emptyMap(),
     /**
-     * Whether this integer may be past a `Long`, a `BigInteger` or a `ULong` (the Manifest's `format: bigint`, or an
-     * integer of no format): a storage whose index holds 64 bits serves no operation there that reads its value.
+     * The declared width of an integer value (`INT32`, `INT64`, or `UNBOUNDED` for `BigInteger`/`ULong`/unformatted
+     * integers); `null` when not stated.
      */
     @property:InternalWowApi
-    val bigInteger: Boolean = false,
+    val integerWidth: IntegerWidth? = null,
 ) {
+    /**
+     * Whether this integer may be past a `Long`, a `BigInteger` or a `ULong`: a storage whose index holds 64 bits
+     * serves no operation there that reads its value.
+     */
+    @InternalWowApi
+    val bigInteger: Boolean
+        get() = integerWidth == IntegerWidth.UNBOUNDED
+
     /**
      * This object's properties whose names no query path takes (`名字`, `a.b`), by their schemas: no field of the
      * model, each held to its schema by a masked value's walk (`DeclaredOnly`, #7827) as a named property is.
@@ -189,27 +198,51 @@ class QueryFieldBindingTemplate @InternalWowApi constructor(
 
 /**
  * What a storage serves at one logical path, as its adapter reports it ([of]): the [bindings], the location each
- * capability it can execute reads, and where a projection takes the value from ([projectionPath]) and a response
- * returns it ([responsePath]), `null` where the storage cannot project or return it.
+ * capability it can execute reads, where a projection takes the value from ([projectionPath]) and a response
+ * returns it ([responsePath]), `null` where the storage cannot project or return it, which plain-field numeric
+ * aggregations round ([rounding]), whether the stored value is itself a binary float ([floating]), and whether the
+ * index leaves out strings past its length cap ([skipsOverlong]).
  */
 @WowSpi
 class QueryValueBindings @InternalWowApi constructor(
     bindings: Map<QueryCapability, QueryFieldBindingTemplate> = emptyMap(),
     val projectionPath: QueryPathTemplate? = null,
     val responsePath: QueryPathTemplate? = null,
+    rounding: Map<AggregationFunction, NumericArithmetic> = emptyMap(),
+    val floating: Boolean = false,
+    val skipsOverlong: Boolean = false,
 ) {
     val bindings: Map<QueryCapability, QueryFieldBindingTemplate> = java.util.Collections.unmodifiableMap(
         LinkedHashMap(bindings)
     )
+    val rounding: Map<AggregationFunction, NumericArithmetic> = java.util.Collections.unmodifiableMap(
+        LinkedHashMap(rounding)
+    )
+
+    init {
+        require(ROUNDABLE_AGGREGATION_FUNCTIONS.containsAll(this.rounding.keys)) {
+            "Only $ROUNDABLE_AGGREGATION_FUNCTIONS can declare storage rounding: ${this.rounding.keys}."
+        }
+    }
 
     companion object {
-        /** The [bindings] of each capability, with the [projectionPath] and [responsePath], if any. */
+        /** The [bindings] of each capability, with projection/response paths and precision/overlong storage facts. */
         @JvmStatic
         @JvmOverloads
         fun of(
             bindings: Map<QueryCapability, QueryFieldBindingTemplate>,
             projectionPath: QueryPathTemplate? = null,
             responsePath: QueryPathTemplate? = null,
-        ): QueryValueBindings = QueryValueBindings(bindings, projectionPath, responsePath)
+            rounding: Map<AggregationFunction, NumericArithmetic> = emptyMap(),
+            floating: Boolean = false,
+            skipsOverlong: Boolean = false,
+        ): QueryValueBindings = QueryValueBindings(
+            bindings,
+            projectionPath,
+            responsePath,
+            rounding,
+            floating,
+            skipsOverlong,
+        )
     }
 }

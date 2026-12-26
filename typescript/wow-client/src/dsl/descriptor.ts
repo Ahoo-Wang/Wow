@@ -30,6 +30,7 @@ import type {
   AggregationDateUnit,
 } from './aggregation/groups.js';
 import type {
+  AggregationFunction,
   AggregationMetric,
   AggregationMetricType,
 } from './aggregation/metrics.js';
@@ -122,6 +123,17 @@ export const QueryConstraintTypes = Object.freeze({
    */
   ARRAY_EQUALITY: 'array-equality',
   /**
+   * On the constraint's `fields`, the storage index leaves out string values
+   * past its keyword length limit (such as Elasticsearch's 8,191-character
+   * `ignore_above`), so filters, sorts and `TERMS` groups skip overlong values.
+   */
+  OVERLONG_KEYWORD_SKIPPED: 'overlong-keyword-skipped',
+  /**
+   * Model-wide, without `fields`: a computed expression value past the finite
+   * range of a double is omitted as "no value" rather than refusing the query.
+   */
+  COMPUTED_OVERFLOW_OMITTED: 'computed-overflow-omitted',
+  /**
    * The queries of an events model must name their aggregates: the
    * constraint's `fields` are the one field to name them by, `aggregateId`.
    * The service lists it where events are visible only per aggregate, and
@@ -129,6 +141,21 @@ export const QueryConstraintTypes = Object.freeze({
    */
   AGGREGATE_REQUIRED: 'aggregate-required',
 } as const);
+
+/**
+ * Finite-precision numeric arithmetics named in `analysis.rounding`. The set
+ * is open: a server may add another arithmetic in a minor release.
+ */
+export const NumericArithmetics = Object.freeze({
+  /** IEEE-754 binary64 floating point (~15 significant decimal digits). */
+  DOUBLE: 'double',
+  /** IEEE-754 decimal128 floating point (34 significant decimal digits). */
+  DECIMAL128: 'decimal128',
+} as const);
+
+/** A numeric arithmetic name: one of {@link NumericArithmetics}, or one a server added. */
+export type NumericArithmetic =
+  (typeof NumericArithmetics)[keyof typeof NumericArithmetics] | (string & {});
 
 /** A constraint's type: one of {@link QueryConstraintTypes}, or one a server added. */
 export type QueryConstraintType =
@@ -332,6 +359,27 @@ export interface AnalysisDescriptor {
    * out.
    */
   hidesGroups?: boolean;
+  /**
+   * Plain-field numeric aggregations (`sum`, `avg`, `min`, `max`) that this
+   * backend computes in a finite-precision arithmetic whose results can differ
+   * from exact arithmetic over stored values; `having` comparisons on listed
+   * metrics run in the same arithmetic. Absent when every plain-field metric
+   * is exact.
+   */
+  rounding?: NumericRoundingDescriptor[];
+}
+
+/**
+ * One group of fields and plain-field numeric aggregation functions computed
+ * in finite-precision `arithmetic` (`double` or `decimal128`).
+ */
+export interface NumericRoundingDescriptor {
+  /** The finite-precision arithmetic used (`double` or `decimal128`). */
+  arithmetic: NumericArithmetic;
+  /** The plain-field numeric aggregation functions computed in `arithmetic`. */
+  functions: (AggregationFunction | (string & {}))[];
+  /** Logical field paths (or dynamic `{key}` patterns) affected. */
+  fields: string[];
 }
 
 /** A rule about combinations that no single capability shows. */

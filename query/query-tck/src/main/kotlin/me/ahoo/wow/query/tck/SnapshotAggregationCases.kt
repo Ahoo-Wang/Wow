@@ -43,6 +43,7 @@ import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.schema.NumericArithmetic
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
@@ -574,6 +575,10 @@ abstract class SnapshotAggregationCases internal constructor() : SnapshotKeysetC
             val row = fixture.aggregate(
                 AggregationQuery(MatchAllFilter, metrics = functions.map { numeric(it, it.name.lowercase()) }),
             ).single()
+            (fixture.schema.field(AMOUNT)?.rounding?.get(AggregationFunction.SUM) == NumericArithmetic.DOUBLE)
+                .assert()
+                .describedAs("state.amount SUM DOUBLE rounding must match EXACT_PLAIN_AGGREGATE")
+                .isEqualTo(EXACT_PLAIN_AGGREGATE in semanticDivergences)
             val answered = functions.map { row.path(it.name.lowercase()).decimalValue() }
             answered.zip(plainAggregates()).forEach { (value, wanted) ->
                 value.assert().describedAs("$row").isEqualByComparingTo(wanted)
@@ -626,6 +631,9 @@ abstract class SnapshotAggregationCases internal constructor() : SnapshotKeysetC
             val fixture = given(
                 listOf(snapshot("tenth", """{"amount":0.1}"""), snapshot("two", """{"amount":2}""")),
             )
+            fixture.schema.storage.omitsComputedOverflow.assert()
+                .describedAs("storage.omitsComputedOverflow must match OUT_OF_RANGE_REFUSED absence")
+                .isEqualTo(OUT_OF_RANGE_REFUSED !in semanticDivergences)
             val beyond = computed(AggregationExpressionOperator.MULTIPLY, OVER)
             val under = AggregationExpression.Binary(
                 AggregationExpressionOperator.MULTIPLY,

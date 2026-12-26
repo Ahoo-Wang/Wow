@@ -318,6 +318,7 @@ private fun StorageSupport.withAggregation(aggregation: AggregationSupport) = St
     datasetAccess,
     nullElementSort,
     datasetSources,
+    omitsComputedOverflow,
 )
 
 /** This schema with every window computed by the core, so a spec can hold the storage's native windows to it. */

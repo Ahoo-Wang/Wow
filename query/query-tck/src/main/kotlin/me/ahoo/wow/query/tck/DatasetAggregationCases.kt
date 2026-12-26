@@ -49,6 +49,7 @@ import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.schema.NumericArithmetic
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
@@ -780,6 +781,10 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
                 AggregationQuery(MatchAllFilter, metrics = functions.map { numeric(it, AMOUNT, it.name.lowercase()) }),
             ).single()
             val exact = EXACT_PLAIN_AGGREGATE !in semanticDivergences
+            (decimals.schema.field(AMOUNT)?.rounding?.get(AggregationFunction.SUM) == NumericArithmetic.DOUBLE)
+                .assert()
+                .describedAs("amount SUM DOUBLE rounding must match EXACT_PLAIN_AGGREGATE")
+                .isEqualTo(!exact)
             val wanted = if (exact) {
                 listOf("0.3", "0.15", "0.1", "0.2")
             } else {
@@ -820,6 +825,59 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
     private data class CityWholeNumbers(val city: String, val total: Long, val low: Int, val high: Long)
 
     @Test
+    fun `plain decimal, wide integer and float columns match declared numeric rounding`() = blocking {
+        assertColumnRounding(
+            "wide_decimals",
+            "amount",
+            DatasetColumn.Type.DECIMAL,
+            listOf(BigDecimal("9999999999999999.97"), BigDecimal("9999999999999999.99")),
+            RoundingContract.WIDE_DECIMAL_EXACT,
+        )
+        assertColumnRounding(
+            "wide_integers",
+            "quantity",
+            DatasetColumn.Type.INTEGER,
+            listOf(9007199254740993L, 9007199254740997L),
+            RoundingContract.WIDE_INTEGER_EXACT,
+        )
+        assertColumnRounding(
+            "float_rounding",
+            "score",
+            DatasetColumn.Type.FLOAT,
+            listOf(0.1, 0.2),
+            RoundingContract.FLOAT_EXACT,
+        )
+    }
+
+    private suspend fun assertColumnRounding(
+        table: String,
+        column: String,
+        type: DatasetColumn.Type,
+        values: List<Any>,
+        exact: Map<AggregationFunction, BigDecimal>,
+    ) {
+        val loaded = target(
+            DatasetTable(
+                name = table,
+                columns = listOf(
+                    DatasetColumn(ID, DatasetColumn.Type.STRING),
+                    DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                    DatasetColumn(column, type),
+                ),
+                rows = values.mapIndexed { i, v -> mapOf(ID to "r$i", TENANT_COLUMN.path to "t1", column to v) },
+            ),
+        )
+        val field = QueryField(column)
+        val row = loaded.aggregate(
+            AggregationQuery(
+                MatchAllFilter,
+                metrics = RoundingContract.PLAIN_FUNCTIONS.map { numeric(it, field, it.name.lowercase()) },
+            ),
+        ).single()
+        RoundingContract.assertRounding(loaded.schema, field, row, exact, setOf(NumericArithmetic.DOUBLE))
+    }
+
+    @Test
     fun `a computed comparison over a decimal column`() = blocking {
         // As on the snapshot model: 0.1 × 3.0 is over 0.3 and 0.3 ÷ 0.1 under 3 in doubles, neither in decimals.
         val decimals = target(TENTHS)
@@ -856,6 +914,9 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
         blocking {
             // As on the snapshot model: 2 × 1e308 is no value, either amount times 1e-200 twice underflows to 0.
             val decimals = target(TENTH_AND_TWO)
+            decimals.schema.storage.omitsComputedOverflow.assert()
+                .describedAs("storage.omitsComputedOverflow must match OUT_OF_RANGE_REFUSED absence")
+                .isEqualTo(OUT_OF_RANGE_REFUSED !in semanticDivergences)
             val beyond = computed(AggregationExpressionOperator.MULTIPLY, 1.0E308)
             val under = AggregationExpression.Binary(
                 AggregationExpressionOperator.MULTIPLY,

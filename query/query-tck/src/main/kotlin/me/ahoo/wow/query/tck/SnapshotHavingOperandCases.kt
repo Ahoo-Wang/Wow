@@ -22,9 +22,11 @@ import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ComparisonOperator
+import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.query.schema.NumericArithmetic
 import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.EXACT_PLAIN_AGGREGATE
 import me.ahoo.wow.spi.json.WowJson
@@ -42,6 +44,51 @@ import java.math.BigInteger
  */
 @WowSpi
 abstract class SnapshotHavingOperandCases internal constructor() : SnapshotValueComparisonCases() {
+    @Test
+    fun `plain decimal and wide integer aggregations match declared numeric rounding`(): Unit = blocking {
+        val fixture = given(
+            listOf(
+                snapshot("w1", """{"status":"W","amount":9999999999999999.97}"""),
+                snapshot("w2", """{"status":"W","amount":9999999999999999.99}"""),
+                snapshot("n1", """{"status":"N","quantity":9007199254740993}"""),
+                snapshot("n2", """{"status":"N","quantity":9007199254740997}"""),
+                snapshot("x1", """{"status":"X","amount":9999999999999999999999999999999999}"""),
+                snapshot("x2", """{"status":"X","amount":9999999999999999999999999999999999}"""),
+            ),
+        )
+        fun rowFor(status: String, field: QueryField<*>) = blocking {
+            fixture.aggregate(
+                AggregationQuery(
+                    filter = EqualFilter(STATUS, status),
+                    metrics = RoundingContract.PLAIN_FUNCTIONS.map {
+                        AggregationMetric.Numeric(it, AggregationExpression.Field(field), it.name.lowercase())
+                    },
+                ),
+            ).single()
+        }
+        RoundingContract.assertRounding(
+            fixture.schema,
+            AMOUNT,
+            rowFor("W", AMOUNT),
+            RoundingContract.WIDE_DECIMAL_EXACT,
+            setOf(NumericArithmetic.DOUBLE),
+        )
+        RoundingContract.assertRounding(
+            fixture.schema,
+            QUANTITY,
+            rowFor("N", QUANTITY),
+            RoundingContract.WIDE_INTEGER_EXACT,
+            setOf(NumericArithmetic.DOUBLE),
+        )
+        RoundingContract.assertRounding(
+            fixture.schema,
+            AMOUNT,
+            rowFor("X", AMOUNT),
+            RoundingContract.DECIMAL128_EXACT,
+            setOf(NumericArithmetic.DOUBLE, NumericArithmetic.DECIMAL128),
+        )
+    }
+
     @Test
     fun `a HAVING operand past a double meets an exact sum as the number its text spells`(): Unit = blocking {
         val fixture = given(

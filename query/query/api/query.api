@@ -1154,6 +1154,14 @@ public final class me/ahoo/wow/query/schema/MaskStrategyResolver$Companion {
 	public final fun of (Ljava/util/Map;)Lme/ahoo/wow/query/schema/MaskStrategyResolver;
 }
 
+public final class me/ahoo/wow/query/schema/NumericArithmetic : java/lang/Enum {
+	public static final field DECIMAL128 Lme/ahoo/wow/query/schema/NumericArithmetic;
+	public static final field DOUBLE Lme/ahoo/wow/query/schema/NumericArithmetic;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/query/schema/NumericArithmetic;
+	public static fun values ()[Lme/ahoo/wow/query/schema/NumericArithmetic;
+}
+
 public final class me/ahoo/wow/query/schema/PagingSupport {
 	public static final field Companion Lme/ahoo/wow/query/schema/PagingSupport$Companion;
 	public fun equals (Ljava/lang/Object;)Z
@@ -1577,18 +1585,27 @@ public final class me/ahoo/wow/query/schema/QueryStorageType$Companion {
 public final class me/ahoo/wow/query/schema/QueryValueBindings {
 	public static final field Companion Lme/ahoo/wow/query/schema/QueryValueBindings$Companion;
 	public final fun getBindings ()Ljava/util/Map;
+	public final fun getFloating ()Z
 	public final fun getProjectionPath ()Lme/ahoo/wow/query/schema/QueryPathTemplate;
 	public final fun getResponsePath ()Lme/ahoo/wow/query/schema/QueryPathTemplate;
+	public final fun getRounding ()Ljava/util/Map;
+	public final fun getSkipsOverlong ()Z
 	public static final fun of (Ljava/util/Map;)Lme/ahoo/wow/query/schema/QueryValueBindings;
 	public static final fun of (Ljava/util/Map;Lme/ahoo/wow/query/schema/QueryPathTemplate;)Lme/ahoo/wow/query/schema/QueryValueBindings;
 	public static final fun of (Ljava/util/Map;Lme/ahoo/wow/query/schema/QueryPathTemplate;Lme/ahoo/wow/query/schema/QueryPathTemplate;)Lme/ahoo/wow/query/schema/QueryValueBindings;
+	public static final fun of (Ljava/util/Map;Lme/ahoo/wow/query/schema/QueryPathTemplate;Lme/ahoo/wow/query/schema/QueryPathTemplate;Ljava/util/Map;)Lme/ahoo/wow/query/schema/QueryValueBindings;
+	public static final fun of (Ljava/util/Map;Lme/ahoo/wow/query/schema/QueryPathTemplate;Lme/ahoo/wow/query/schema/QueryPathTemplate;Ljava/util/Map;Z)Lme/ahoo/wow/query/schema/QueryValueBindings;
+	public static final fun of (Ljava/util/Map;Lme/ahoo/wow/query/schema/QueryPathTemplate;Lme/ahoo/wow/query/schema/QueryPathTemplate;Ljava/util/Map;ZZ)Lme/ahoo/wow/query/schema/QueryValueBindings;
 }
 
 public final class me/ahoo/wow/query/schema/QueryValueBindings$Companion {
 	public final fun of (Ljava/util/Map;)Lme/ahoo/wow/query/schema/QueryValueBindings;
 	public final fun of (Ljava/util/Map;Lme/ahoo/wow/query/schema/QueryPathTemplate;)Lme/ahoo/wow/query/schema/QueryValueBindings;
 	public final fun of (Ljava/util/Map;Lme/ahoo/wow/query/schema/QueryPathTemplate;Lme/ahoo/wow/query/schema/QueryPathTemplate;)Lme/ahoo/wow/query/schema/QueryValueBindings;
-	public static synthetic fun of$default (Lme/ahoo/wow/query/schema/QueryValueBindings$Companion;Ljava/util/Map;Lme/ahoo/wow/query/schema/QueryPathTemplate;Lme/ahoo/wow/query/schema/QueryPathTemplate;ILjava/lang/Object;)Lme/ahoo/wow/query/schema/QueryValueBindings;
+	public final fun of (Ljava/util/Map;Lme/ahoo/wow/query/schema/QueryPathTemplate;Lme/ahoo/wow/query/schema/QueryPathTemplate;Ljava/util/Map;)Lme/ahoo/wow/query/schema/QueryValueBindings;
+	public final fun of (Ljava/util/Map;Lme/ahoo/wow/query/schema/QueryPathTemplate;Lme/ahoo/wow/query/schema/QueryPathTemplate;Ljava/util/Map;Z)Lme/ahoo/wow/query/schema/QueryValueBindings;
+	public final fun of (Ljava/util/Map;Lme/ahoo/wow/query/schema/QueryPathTemplate;Lme/ahoo/wow/query/schema/QueryPathTemplate;Ljava/util/Map;ZZ)Lme/ahoo/wow/query/schema/QueryValueBindings;
+	public static synthetic fun of$default (Lme/ahoo/wow/query/schema/QueryValueBindings$Companion;Ljava/util/Map;Lme/ahoo/wow/query/schema/QueryPathTemplate;Lme/ahoo/wow/query/schema/QueryPathTemplate;Ljava/util/Map;ZZILjava/lang/Object;)Lme/ahoo/wow/query/schema/QueryValueBindings;
 }
 
 public final class me/ahoo/wow/query/schema/QueryValueDomainsKt {
@@ -2254,6 +2271,7 @@ public final class me/ahoo/wow/query/schema/StorageSupport {
 	public final fun getDatasetAccess ()Lme/ahoo/wow/query/schema/SupportMode;
 	public final fun getDatasetSources ()Lme/ahoo/wow/query/schema/SupportMode;
 	public final fun getNullElementSort ()Lme/ahoo/wow/query/schema/SupportMode;
+	public final fun getOmitsComputedOverflow ()Z
 	public final fun getPaging ()Lme/ahoo/wow/query/schema/PagingSupport;
 	public final fun getParallelArraySort ()Lme/ahoo/wow/query/schema/SupportMode;
 	public fun hashCode ()I
@@ -2266,6 +2284,7 @@ public final class me/ahoo/wow/query/schema/StorageSupport {
 	public static final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;)Lme/ahoo/wow/query/schema/StorageSupport;
 	public static final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;)Lme/ahoo/wow/query/schema/StorageSupport;
 	public static final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;)Lme/ahoo/wow/query/schema/StorageSupport;
+	public static final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Z)Lme/ahoo/wow/query/schema/StorageSupport;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -2279,7 +2298,8 @@ public final class me/ahoo/wow/query/schema/StorageSupport$Companion {
 	public final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;)Lme/ahoo/wow/query/schema/StorageSupport;
 	public final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;)Lme/ahoo/wow/query/schema/StorageSupport;
 	public final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;)Lme/ahoo/wow/query/schema/StorageSupport;
-	public static synthetic fun of$default (Lme/ahoo/wow/query/schema/StorageSupport$Companion;Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;ILjava/lang/Object;)Lme/ahoo/wow/query/schema/StorageSupport;
+	public final fun of (Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Z)Lme/ahoo/wow/query/schema/StorageSupport;
+	public static synthetic fun of$default (Lme/ahoo/wow/query/schema/StorageSupport$Companion;Lme/ahoo/wow/query/schema/PagingSupport;Lme/ahoo/wow/query/schema/AggregationSupport;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/AbsentValues;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;Lme/ahoo/wow/query/schema/SupportMode;ZILjava/lang/Object;)Lme/ahoo/wow/query/schema/StorageSupport;
 }
 
 public final class me/ahoo/wow/query/schema/SupportMode : java/lang/Enum {
