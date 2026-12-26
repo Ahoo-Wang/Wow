@@ -27,6 +27,7 @@ import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -236,6 +237,45 @@ class ClickHouseAggregationRangeTest {
         val clickHouseField = target.backend.aggregate(admittedField).toList().described()
         clickHouseField.assert().contains("bucket=null count=2")
         clickHouseField.size.assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `negative zero float columns merge in terms and histogram without losing non-finite guards (#11281)`():
+        Unit = runBlocking {
+        val negZeroBits = "reinterpretAsFloat64(toUInt64(${(-0.0).toRawBits().toULong()}))"
+        val target = table("range_neg_zero_f64", "Float64", listOf(negZeroBits, "0.0", "1.5"))
+        val termsQuery = AggregationQuery(
+            groupBy = listOf(AggregationGroup.Terms(alias = "k", expression = AggregationExpression.Field(AMOUNT))),
+            metrics = listOf(AggregationMetric.Count("n")),
+            sort = listOf(Sort(QueryField("k"), Sort.Direction.ASC)),
+        )
+        val termsRows = target.backend.aggregate(QueryAdmission.Trusted.aggregate(termsQuery, target.schema())).toList()
+        termsRows.assert().hasSize(2)
+        termsRows.first().path("k").decimalValue().assert().isEqualByComparingTo(BigDecimal.ZERO)
+        termsRows.first().path("n").longValue().assert().isEqualTo(2L)
+
+        val histQuery = AggregationQuery(
+            groupBy = listOf(AggregationGroup.Histogram(field = AMOUNT, alias = "b", interval = 1.0)),
+            metrics = listOf(AggregationMetric.Count("n")),
+            sort = listOf(Sort(QueryField("b"), Sort.Direction.ASC)),
+        )
+        val histRows = target.backend.aggregate(QueryAdmission.Trusted.aggregate(histQuery, target.schema())).toList()
+        histRows.assert().hasSize(2)
+        histRows.first().path("b").decimalValue().assert().isEqualByComparingTo(BigDecimal.ZERO)
+        histRows.first().path("n").longValue().assert().isEqualTo(2L)
+
+        // NaN, +Inf and -Inf remain refused even with -0.0 normalization applied.
+        listOf("nan", "inf", "-inf").forEach { special ->
+            val bad = table("range_special_${special.replace("-", "neg")}", "Float64", listOf(special, "1.0"))
+            val distinctQuery = AggregationQuery(
+                metrics = listOf(AggregationMetric.DistinctCount(AggregationExpression.Field(AMOUNT), "d")),
+            )
+            runCatching {
+                bad.backend.aggregate(QueryAdmission.Trusted.aggregate(distinctQuery, bad.schema())).toList()
+            }.exceptionOrNull().assert().describedAs("distinct $special")
+                .isInstanceOf(QueryExecutionException::class.java)
+                .hasMessage("Aggregation metric [d] must be finite.")
+        }
     }
 
     /** SUM, AVG and COUNT of an `amount` column of the [native] type holding [values]. */

@@ -156,7 +156,7 @@ internal class ClickHouseAggregationCompiler(
         this is AggregationGroup.DateHistogram || this is AggregationGroup.DatePart
 
     private fun group(group: AggregationGroup): String = when (group) {
-        is AggregationGroup.Terms -> group.expression?.let(filters::expression) ?: run {
+        is AggregationGroup.Terms -> group.expression?.let { TypedColumn.canonicalFloat64(filters.expression(it)) } ?: run {
             val column = filters.column(checkNotNull(group.field))
             group.missingKey?.let { "ifNull($column, ${parameters.bind(it, "String")})" } ?: column
         }
@@ -168,11 +168,12 @@ internal class ClickHouseAggregationCompiler(
 
     /**
      * A double-valued histogram bucket: `floor(input / step) * step`, normalized to `NULL` when the bucket leaves
-     * the double range (`+inf`, `-inf`, `nan`) so both overflow directions join the single `NULL` group (#9423).
+     * the double range (`+inf`, `-inf`, `nan`) so both overflow directions join the single `NULL` group (#9423),
+     * with `-0.0` canonicalized to `+0.0` (#11281).
      */
     private fun histogram(input: String, interval: Double): String {
         val step = interval.sqlLiteral()
-        return "ifNotFinite(floor($input / $step) * $step, NULL)"
+        return TypedColumn.canonicalFloat64("ifNotFinite(floor($input / $step) * $step, NULL)")
     }
 
     /**
@@ -304,7 +305,7 @@ internal class ClickHouseAggregationCompiler(
             is AggregationMetric.Count -> condition?.let { "countIf($it)" } ?: "count()"
             is AggregationMetric.Numeric -> numeric(metric, condition)
             is AggregationMetric.DistinctCount -> {
-                val input = metric.expression.nativeInput()
+                val input = distinctInput(metric.expression)
                 condition?.let { "uniqExactIf($input, $it)" } ?: "uniqExact($input)"
             }
             is AggregationMetric.Percentile -> {
@@ -429,6 +430,15 @@ internal class ClickHouseAggregationCompiler(
      */
     private fun AggregationExpression.nativeInput(): String =
         if (this is AggregationExpression.Field) filters.column(field) else filters.expression(this)
+
+    /** Distinct-count input: canonicalizes `-0.0` to `+0.0` on float columns and computed float expressions (#11281). */
+    private fun distinctInput(expression: AggregationExpression): String = when (expression) {
+        is AggregationExpression.Field -> {
+            val field = expression.field
+            filters.columnOf(field).canonicalFloat(filters.column(field))
+        }
+        else -> TypedColumn.canonicalFloat64(filters.expression(expression))
+    }
 
     /** Null propagates; a division by zero is NULL. */
     private fun derived(expression: DerivedExpression): String = when (expression) {

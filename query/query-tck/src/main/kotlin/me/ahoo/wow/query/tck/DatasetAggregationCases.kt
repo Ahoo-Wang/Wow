@@ -39,6 +39,7 @@ import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.NotEqualFilter
+import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RunningFunction
@@ -369,6 +370,161 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
             17 to 1L,
         )
         Unit
+    }
+
+    @Test
+    fun `date histograms on a repeated midnight key day and month buckets at the first midnight`() = blocking {
+        // America/Havana 2020-11-01 fell back from 01:00 CDT (-04:00) to 00:00 CST (-05:00), repeating midnight on
+        // the 1st of the month; Asia/Amman 2021-10-29 repeated midnight east of Greenwich (+03:00 -> +02:00).
+        val repeated = target(REPEATED_MIDNIGHT)
+        suspend fun buckets(unit: AggregationDateUnit, zone: String, ids: List<String>) = repeated.aggregate(
+            AggregationQuery(
+                filter = InFilter(QueryField(ID), ids),
+                groupBy = listOf(AggregationGroup.DateHistogram(CREATED_AT, "bucket", unit, zone)),
+                metrics = listOf(AggregationMetric.Count("count")),
+                sort = listOf(Sort(QueryField("bucket"), Sort.Direction.ASC)),
+            ),
+        ).map { Instant.ofEpochMilli(it.path("bucket").longValue()).toString() to it.path("count").longValue() }
+
+        buckets(AggregationDateUnit.DAY, "America/Havana", listOf("h1", "h2", "h3")).assert().containsExactly(
+            "2020-11-01T04:00:00Z" to 2L,
+            "2020-11-15T05:00:00Z" to 1L,
+        )
+        buckets(AggregationDateUnit.MONTH, "America/Havana", listOf("h1", "h2", "h3")).assert().containsExactly(
+            "2020-11-01T04:00:00Z" to 3L,
+        )
+        buckets(AggregationDateUnit.DAY, "Asia/Amman", listOf("a1", "a2")).assert().containsExactly(
+            "2021-10-28T21:00:00Z" to 2L,
+        )
+        Unit
+    }
+
+    @Test
+    fun `negative zero and positive zero merge across terms, histogram and distinct count`() = blocking {
+        val zeros = target(SIGNED_ZEROS)
+        val product = AggregationExpression.Binary(
+            AggregationExpressionOperator.MULTIPLY,
+            AggregationExpression.Field(AMOUNT),
+            AggregationExpression.Field(QueryField("quantity")),
+        )
+        assertSignedZeroGroups(zeros, product)
+        assertSignedZeroDistinct(zeros, product)
+        assertSignedZeroInFilters(zeros)
+        Unit
+    }
+
+    private suspend fun assertSignedZeroGroups(zeros: Target, product: AggregationExpression) {
+        val nullableScore = QueryField("nullable_score")
+        val ratio = QueryField("ratio")
+        val nullableRatio = QueryField("nullable_ratio")
+
+        fun keyOf(row: ObjectNode, alias: String): BigDecimal? {
+            val node = row.path(alias)
+            if (node.isNull) return null
+            val decimal = node.decimalValue()
+            return if (decimal.compareTo(BigDecimal.ZERO) == 0) BigDecimal.ZERO else decimal.stripTrailingZeros()
+        }
+
+        suspend fun groupedCounts(group: AggregationGroup): List<Pair<BigDecimal?, Long>> = zeros.aggregate(
+            AggregationQuery(
+                groupBy = listOf(group),
+                metrics = listOf(AggregationMetric.Count("n")),
+                sort = listOf(Sort(QueryField(group.alias), Sort.Direction.ASC)),
+            ),
+        ).map { keyOf(it, group.alias) to it.path("n").longValue() }
+
+        val nonNullExpected = listOf(BigDecimal.ZERO to 2L, BigDecimal("1.5") to 1L, BigDecimal("2") to 1L)
+        val nonNullHistExpected = listOf(BigDecimal.ZERO to 2L, BigDecimal.ONE to 1L, BigDecimal("2") to 1L)
+        val nullableExpected = listOf(null to 1L, BigDecimal.ZERO to 2L, BigDecimal("1.5") to 1L)
+        val nullableHistExpected = listOf(null to 1L, BigDecimal.ZERO to 2L, BigDecimal.ONE to 1L)
+
+        // TERMS over computed expression (0 * -3 = -0.0 vs 0 * 3 = +0.0) and Float64 / Float32 columns.
+        groupedCounts(AggregationGroup.Terms(alias = "k", expression = product))
+            .assert().describedAs("terms product").containsExactlyElementsOf(nonNullExpected)
+        groupedCounts(AggregationGroup.Terms(alias = "k", expression = AggregationExpression.Field(SCORE)))
+            .assert().describedAs("terms Float64").containsExactlyElementsOf(nonNullExpected)
+        groupedCounts(AggregationGroup.Terms(alias = "k", expression = AggregationExpression.Field(nullableScore)))
+            .assert().describedAs("terms Nullable(Float64)").containsExactlyElementsOf(nullableExpected)
+        groupedCounts(AggregationGroup.Terms(alias = "k", expression = AggregationExpression.Field(ratio)))
+            .assert().describedAs("terms Float32").containsExactlyElementsOf(nonNullExpected)
+        groupedCounts(AggregationGroup.Terms(alias = "k", expression = AggregationExpression.Field(nullableRatio)))
+            .assert().describedAs("terms Nullable(Float32)").containsExactlyElementsOf(nullableExpected)
+
+        // HISTOGRAM over computed expression and stored Float64 / Float32 columns (nullable and non-nullable).
+        groupedCounts(AggregationGroup.Histogram(alias = "b", interval = 1.0, expression = product))
+            .assert().describedAs("histogram product").containsExactlyElementsOf(nonNullHistExpected)
+        groupedCounts(AggregationGroup.Histogram(field = SCORE, alias = "b", interval = 1.0))
+            .assert().describedAs("histogram Float64").containsExactlyElementsOf(nonNullHistExpected)
+        groupedCounts(AggregationGroup.Histogram(field = nullableScore, alias = "b", interval = 1.0))
+            .assert().describedAs("histogram Nullable(Float64)").containsExactlyElementsOf(nullableHistExpected)
+        groupedCounts(AggregationGroup.Histogram(field = ratio, alias = "b", interval = 1.0))
+            .assert().describedAs("histogram Float32").containsExactlyElementsOf(nonNullHistExpected)
+        groupedCounts(AggregationGroup.Histogram(field = nullableRatio, alias = "b", interval = 1.0))
+            .assert().describedAs("histogram Nullable(Float32)").containsExactlyElementsOf(nullableHistExpected)
+    }
+
+    private suspend fun assertSignedZeroDistinct(zeros: Target, product: AggregationExpression) {
+        val nullableScore = QueryField("nullable_score")
+        val ratio = QueryField("ratio")
+        val nullableRatio = QueryField("nullable_ratio")
+        val excludeZ3 = NotEqualFilter(QueryField(ID), "z3")
+        val distinctRow = zeros.aggregate(
+            AggregationQuery(
+                metrics = listOf(
+                    AggregationMetric.DistinctCount(product, "d_expr"),
+                    AggregationMetric.DistinctCount(product, "d_expr_filtered", filter = excludeZ3),
+                    AggregationMetric.DistinctCount(AggregationExpression.Field(SCORE), "d_f64"),
+                    AggregationMetric.DistinctCount(
+                        AggregationExpression.Field(SCORE),
+                        "d_f64_filtered",
+                        filter = excludeZ3,
+                    ),
+                    AggregationMetric.DistinctCount(AggregationExpression.Field(nullableScore), "d_nf64"),
+                    AggregationMetric.DistinctCount(AggregationExpression.Field(ratio), "d_f32"),
+                    AggregationMetric.DistinctCount(AggregationExpression.Field(nullableRatio), "d_nf32"),
+                ),
+            ),
+        ).single()
+        distinctRow.path("d_expr").longValue().assert().describedAs("distinct product").isEqualTo(3L)
+        distinctRow.path("d_expr_filtered").longValue().assert().describedAs("distinct product filtered").isEqualTo(2L)
+        distinctRow.path("d_f64").longValue().assert().describedAs("distinct Float64").isEqualTo(3L)
+        distinctRow.path("d_f64_filtered").longValue().assert().describedAs("distinct Float64 filtered").isEqualTo(2L)
+        distinctRow.path("d_nf64").longValue().assert().describedAs("distinct Nullable(Float64)").isEqualTo(2L)
+        distinctRow.path("d_f32").longValue().assert().describedAs("distinct Float32").isEqualTo(3L)
+        distinctRow.path("d_nf32").longValue().assert().describedAs("distinct Nullable(Float32)").isEqualTo(2L)
+    }
+
+    private suspend fun assertSignedZeroInFilters(zeros: Target) {
+        val nullableScore = QueryField("nullable_score")
+        val ratio = QueryField("ratio")
+        val nullableRatio = QueryField("nullable_ratio")
+        listOf(
+            "Float64" to SCORE,
+            "Nullable(Float64)" to nullableScore,
+            "Float32" to ratio,
+            "Nullable(Float32)" to nullableRatio,
+        ).forEach { (label, field) ->
+            zeros.count(InFilter(field, listOf(0.0))).assert().describedAs("$label IN [0]").isEqualTo(2L)
+            zeros.count(NotInFilter(field, listOf(0.0))).assert().describedAs("$label NOT_IN [0]").isEqualTo(2L)
+        }
+        val filtered = zeros.aggregate(
+            AggregationQuery(
+                metrics = listOf(
+                    AggregationMetric.DistinctCount(
+                        AggregationExpression.Field(SCORE),
+                        "d_f64",
+                        filter = NotInFilter(SCORE, listOf(0.0)),
+                    ),
+                    AggregationMetric.DistinctCount(
+                        AggregationExpression.Field(ratio),
+                        "d_f32",
+                        filter = NotInFilter(ratio, listOf(0.0)),
+                    ),
+                ),
+            ),
+        ).single()
+        filtered.path("d_f64").longValue().assert().describedAs("Float64 NOT_IN [0] distinct").isEqualTo(2L)
+        filtered.path("d_f32").longValue().assert().describedAs("Float32 NOT_IN [0] distinct").isEqualTo(2L)
     }
 
     @Test
@@ -949,6 +1105,84 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
 
         /** Three orders of [DatasetQueryBackendSpec.ORDERS], their amounts 0.1, 0.2 and 0.3. */
         val TENTHS by lazy { amounts("tenths", "tenth" to "0.1", "fifth" to "0.2", "threeTenths" to "0.3") }
+
+        /**
+         * Rows pairing `-0.0` and `+0.0` in both computed expressions (`amount * quantity`) and stored `Float64` /
+         * `Float32` columns (nullable and non-nullable), alongside non-zero rows so sparse column encoders keep raw
+         * sign bits (#11281).
+         */
+        val SIGNED_ZEROS = DatasetTable(
+            name = "signed_zeros",
+            columns = listOf(
+                DatasetColumn(ID, DatasetColumn.Type.STRING),
+                DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                DatasetColumn(AMOUNT.path, DatasetColumn.Type.DECIMAL),
+                DatasetColumn("quantity", DatasetColumn.Type.INTEGER),
+                DatasetColumn(SCORE.path, DatasetColumn.Type.FLOAT),
+                DatasetColumn("nullable_score", DatasetColumn.Type.FLOAT, nullable = true),
+                DatasetColumn("ratio", DatasetColumn.Type.FLOAT32),
+                DatasetColumn("nullable_ratio", DatasetColumn.Type.FLOAT32, nullable = true),
+            ),
+            rows = listOf(
+                mapOf(
+                    ID to "z1",
+                    TENANT_COLUMN.path to "t1",
+                    AMOUNT.path to BigDecimal("0.00"),
+                    "quantity" to -3L,
+                    SCORE.path to -0.0,
+                    "nullable_score" to -0.0,
+                    "ratio" to -0.0,
+                    "nullable_ratio" to -0.0,
+                ),
+                mapOf(
+                    ID to "z2",
+                    TENANT_COLUMN.path to "t1",
+                    AMOUNT.path to BigDecimal("0.00"),
+                    "quantity" to 3L,
+                    SCORE.path to 0.0,
+                    "nullable_score" to 0.0,
+                    "ratio" to 0.0,
+                    "nullable_ratio" to 0.0,
+                ),
+                mapOf(
+                    ID to "z3",
+                    TENANT_COLUMN.path to "t1",
+                    AMOUNT.path to BigDecimal("1.50"),
+                    "quantity" to 1L,
+                    SCORE.path to 1.5,
+                    "nullable_score" to 1.5,
+                    "ratio" to 1.5,
+                    "nullable_ratio" to 1.5,
+                ),
+                mapOf(
+                    ID to "z4",
+                    TENANT_COLUMN.path to "t1",
+                    AMOUNT.path to BigDecimal("2.00"),
+                    "quantity" to 1L,
+                    SCORE.path to 2.0,
+                    "nullable_score" to null,
+                    "ratio" to 2.0,
+                    "nullable_ratio" to null,
+                ),
+            ),
+        )
+
+        /** Instants spanning historical repeated midnights in America/Havana (2020-11-01) and Asia/Amman (2021-10-29). */
+        val REPEATED_MIDNIGHT = DatasetTable(
+            name = "repeated_midnight",
+            columns = listOf(
+                DatasetColumn(ID, DatasetColumn.Type.STRING),
+                DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                DatasetColumn(CREATED_AT.path, DatasetColumn.Type.DATE),
+            ),
+            rows = listOf(
+                "h1" to "2020-11-01T04:30:00Z",
+                "h2" to "2020-11-01T05:30:00Z",
+                "h3" to "2020-11-15T12:00:00Z",
+                "a1" to "2021-10-28T21:30:00Z",
+                "a2" to "2021-10-28T22:30:00Z",
+            ).map { (id, at) -> mapOf(ID to id, TENANT_COLUMN.path to "t1", CREATED_AT.path to Instant.parse(at)) },
+        )
 
         /** A table named [name] of orders of [DatasetQueryBackendSpec.ORDERS], each its id and amount from [orders]. */
         fun amounts(name: String, vararg orders: Pair<String, String>) = DatasetTable(

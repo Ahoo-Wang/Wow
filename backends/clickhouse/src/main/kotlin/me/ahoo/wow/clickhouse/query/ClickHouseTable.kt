@@ -123,6 +123,16 @@ internal class TypedColumn(val column: ClickHouseColumn) {
     fun double(value: String): String =
         if (wideDecimal) "JSONExtractFloat(concat(toString($value), 'e0'))" else "toFloat64($value)"
 
+    /**
+     * [value], of this column's type, with `-0.0` normalized to `+0.0` for float columns without widening `Float32`;
+     * non-float columns stay untouched (#11281).
+     */
+    fun canonicalFloat(value: String): String = when {
+        family != ClickHouseTypeFamily.FLOAT -> value
+        baseType == "Float32" -> "if($value = 0, toFloat32(0), $value)"
+        else -> canonicalFloat64(value)
+    }
+
     /** The type an operand of this column is bound as: its base type, except where the text form differs. */
     val parameterType: String
         get() = when (family) {
@@ -133,24 +143,27 @@ internal class TypedColumn(val column: ClickHouseColumn) {
 
     override fun toString(): String = "TypedColumn($name $type)"
 
-    private companion object {
-        const val LOW_CARDINALITY = "LowCardinality("
-        const val NULLABLE = "Nullable("
-        const val ARRAY = "Array("
-        val INTEGER_TYPES = Regex("U?Int(8|16|32|64|128|256)")
+    companion object {
+        /** Normalizes IEEE-754 `-0.0` to `+0.0` on a `Float64` / `Nullable(Float64)` expression (#11281). */
+        fun canonicalFloat64(expression: String): String = "($expression + toFloat64(0))"
 
-        val STRING_TYPES = setOf("String", "UUID")
-        val FLOAT_TYPES = setOf("Float32", "Float64")
-        val DATE_TYPES = setOf("Date", "Date32")
-        val DATE_TIME64 = Regex("""DateTime64\((\d+)(,.*)?\)""")
-        val CANONICAL_UUID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-        val ENUM_LABEL = Regex("""'((?:[^'\\]|\\.)*)'\s*=\s*-?\d+""")
-        val DECIMAL_PS = Regex("""Decimal\((\d+),\s*(\d+)\)""")
-        val DECIMAL_N = Regex("""Decimal(32|64|128|256)\((\d+)\)""")
-        const val DECIMAL128 = 128
-        val DECIMAL_PRECISION = mapOf(32 to 9, 64 to 18, DECIMAL128 to 38, 256 to 76)
+        private const val LOW_CARDINALITY = "LowCardinality("
+        private const val NULLABLE = "Nullable("
+        private const val ARRAY = "Array("
+        private val INTEGER_TYPES = Regex("U?Int(8|16|32|64|128|256)")
 
-        fun familyOf(baseType: String): ClickHouseTypeFamily = when {
+        private val STRING_TYPES = setOf("String", "UUID")
+        private val FLOAT_TYPES = setOf("Float32", "Float64")
+        private val DATE_TYPES = setOf("Date", "Date32")
+        private val DATE_TIME64 = Regex("""DateTime64\((\d+)(,.*)?\)""")
+        private val CANONICAL_UUID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+        private val ENUM_LABEL = Regex("""'((?:[^'\\]|\\.)*)'\s*=\s*-?\d+""")
+        private val DECIMAL_PS = Regex("""Decimal\((\d+),\s*(\d+)\)""")
+        private val DECIMAL_N = Regex("""Decimal(32|64|128|256)\((\d+)\)""")
+        private const val DECIMAL128 = 128
+        private val DECIMAL_PRECISION = mapOf(32 to 9, 64 to 18, DECIMAL128 to 38, 256 to 76)
+
+        private fun familyOf(baseType: String): ClickHouseTypeFamily = when {
             baseType in STRING_TYPES || baseType.startsWith("FixedString(") -> ClickHouseTypeFamily.STRING
             baseType.startsWith("Enum8(") || baseType.startsWith("Enum16(") -> ClickHouseTypeFamily.ENUM
             INTEGER_TYPES.matches(baseType) -> ClickHouseTypeFamily.INTEGER
@@ -164,13 +177,13 @@ internal class TypedColumn(val column: ClickHouseColumn) {
         }
 
         /** `Array(String)` or `Array(FixedString(n))`, optionally of `LowCardinality`; never of `Nullable`. */
-        fun stringArray(type: String): Boolean {
+        private fun stringArray(type: String): Boolean {
             if (!type.startsWith(ARRAY) || !type.endsWith(")")) return false
             val element = unwrap(unwrap(type, ARRAY), LOW_CARDINALITY)
             return element == "String" || element.startsWith("FixedString(")
         }
 
-        fun unwrap(type: String, wrapper: String): String {
+        private fun unwrap(type: String, wrapper: String): String {
             val wrapped = type.startsWith(wrapper) && type.endsWith(")")
             return if (wrapped) type.substring(wrapper.length, type.length - 1) else type
         }
