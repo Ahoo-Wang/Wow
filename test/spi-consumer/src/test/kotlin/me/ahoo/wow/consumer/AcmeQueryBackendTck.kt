@@ -34,7 +34,7 @@ import org.junit.jupiter.api.assertThrows
  * aggregate's declarations ([indexPlan]).
  */
 class AcmeQueryBackendTck : QueryBackendSpec() {
-    // The in-memory reference behind Acme's adapter: the reference's column of the matrix.
+    // The in-memory reference behind Acme's adapter, matching the reference rounding table.
     override val matrixColumn: String = "memory"
 
     private val storage = InMemoryQueryStorage()

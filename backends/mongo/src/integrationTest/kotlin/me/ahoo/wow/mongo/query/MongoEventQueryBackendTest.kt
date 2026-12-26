@@ -44,8 +44,6 @@ import java.util.Base64
 
 /** The events backend contract against MongoDB (decision D235): each test's fresh context is a fresh log. */
 class MongoEventQueryBackendTest : EventQueryBackendSpec() {
-    override val matrixColumn: String = "mongo"
-
     override suspend fun store(streams: List<Append>) {
         val log = MongoLogFixture.log(PARTITIONS, type.context, listOf(type.name))
         streams.forEach { entry ->

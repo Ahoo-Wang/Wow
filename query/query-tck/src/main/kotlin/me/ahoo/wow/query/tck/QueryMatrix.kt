@@ -16,10 +16,6 @@ package me.ahoo.wow.query.tck
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryRequestException
-import me.ahoo.wow.test.matrix.Cell
-import me.ahoo.wow.test.matrix.KnownDifference
-import me.ahoo.wow.test.matrix.Matrix
-import me.ahoo.wow.test.matrix.MatrixKey
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
@@ -77,68 +73,21 @@ internal fun canonical(node: JsonNode): String = when {
     else -> node.toString()
 }
 
-/**
- * Wow's own columns of the backend matrix (#7612): the keys its backends' test classes give as their `matrixColumn`,
- * and the only columns a table of known differences may list, since a cell is checked only where a backend runs its
- * column (a query-tck test holds every entry to them).
- */
-internal object WowColumns {
-    const val MEMORY = "memory"
-    const val POSTGRES = "postgres"
-    const val MONGO = "mongo"
-    const val ELASTICSEARCH = "elasticsearch"
-    const val CLICKHOUSE = "clickhouse"
-
-    val ALL: Set<String> = setOf(MEMORY, POSTGRES, MONGO, ELASTICSEARCH, CLICKHOUSE)
-}
-
-/** A row of a spec's matrix, by its stable key: the cell names and the table of known differences use it. */
-internal class QueryMatrixRow(override val key: String) : MatrixKey
-
-/** A column of a spec's matrix: a backend, by the key its test class gives. */
-internal class QueryMatrixColumn(override val key: String) : MatrixKey
+/** A row of a spec's matrix, by its stable key. */
+internal class QueryMatrixRow(val key: String)
 
 /**
- * Runs the cell of [row] in [column]: [answer] judged against [expected], unless [known] lists the cell, which then
- * must still answer as listed; a cell [outOfContract] names is not judged. A store failure passes no rule.
+ * Runs the cell of [row]: [answer] judged against [expected]; a cell [outOfContract] names is not judged. A store
+ * failure passes no rule.
  */
 internal fun matrixCell(
     row: QueryMatrixRow,
-    column: String,
-    known: List<KnownDifference<QueryAnswer>>,
     expected: QueryAnswer,
     outOfContract: String? = null,
     answer: () -> QueryAnswer,
 ) {
-    Matrix(
-        rows = listOf(row),
-        columns = listOf(QueryMatrixColumn(column)),
-        known = known.filter { it.row == row.key && it.column == column },
-        rule = { _, _, given -> judge(row, expected, given) },
-        answer = { _, _ -> outOfContract?.let { Cell.OutOfContract(it) } ?: Cell.Answered(answer()) },
-    ).cells().single().run()
-}
-
-/**
- * Checks [known], the entries of [column], against [rows] and the rule, through the frame's own [Matrix.checkKnown]
- * over this one column: each names a row and the column, and lists an answer the rule refuses for its row ([expected]).
- */
-internal fun checkColumnTable(
-    rows: List<QueryMatrixRow>,
-    column: String,
-    known: List<KnownDifference<QueryAnswer>>,
-    expected: (QueryMatrixRow) -> QueryAnswer,
-) {
-    Matrix(
-        rows = rows,
-        columns = listOf(QueryMatrixColumn(column)),
-        known = known.filter { it.column == column },
-        rule = { row, _, given -> judge(row, expected(row), given) },
-        answer = { _, _ -> error("checkKnown runs no cell") },
-    ).checkKnown()
-}
-
-private fun judge(row: QueryMatrixRow, expected: QueryAnswer, given: QueryAnswer) {
+    if (outOfContract != null) return
+    val given = answer()
     if (given is QueryAnswer.Failed || given != expected) {
         throw AssertionError("[${row.key}] expected $expected, answered $given")
     }

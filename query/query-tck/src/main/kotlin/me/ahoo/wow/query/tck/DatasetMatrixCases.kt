@@ -34,27 +34,20 @@ import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.ID
-import me.ahoo.wow.test.matrix.KnownDifference
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
 
 /**
  * The dataset rows of the query backends' matrix (#7612), as [SnapshotMatrixCases] holds the snapshots': each row a
- * test of its own on a table of its own, each cell judged against the row's expected answer unless [KNOWN] lists it.
- * The column is the backend's [matrixColumn].
+ * test of its own on a table of its own, each cell judged against the row's expected answer.
  */
 @WowSpi
 abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCases() {
     @Test
-    fun `matrix - the known differences name its rows and this column, each an answer the rule refuses`() {
-        checkColumnTable(ROWS, matrixColumn, KNOWN) { EXPECTED.getValue(it.key) }
-    }
-
-    @Test
     fun `matrix - a NUL and an unpaired surrogate in a literal match on a string column`() = blocking {
         val target = target(table("matrix_literals", DatasetColumn.Type.STRING, "aXb", "Beta"))
         val name = QueryField(VALUE)
-        matrixCell(LITERALS, matrixColumn, KNOWN, EXPECTED.getValue(LITERALS.key)) {
+        matrixCell(LITERALS, EXPECTED.getValue(LITERALS.key)) {
             blocking {
                 answerOf {
                     SnapshotMatrixKnown.LITERALS.flatMap { (label, text) ->
@@ -94,7 +87,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
             // One value of backslashes, each two characters once the client escapes it: past a parameter's bound.
             "backslash in" to listOf("Beta", "\\".repeat(BACKSLASHES)),
         )
-        matrixCell(LONG_LIST, matrixColumn, KNOWN, expected) {
+        matrixCell(LONG_LIST, expected) {
             blocking {
                 answerOf {
                     lists.map { (label, values) ->
@@ -116,7 +109,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         )
         val integers = target(table("matrix_integers", DatasetColumn.Type.INTEGER, 7L, 1L))
         val value = QueryField(VALUE)
-        matrixCell(HISTOGRAM, matrixColumn, KNOWN, EXPECTED.getValue(HISTOGRAM.key)) {
+        matrixCell(HISTOGRAM, EXPECTED.getValue(HISTOGRAM.key)) {
             blocking {
                 answerOf {
                     // A column in decimals, an integer column too; a group over an expression in doubles.
@@ -156,7 +149,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         val target = target(ties)
         val value = QueryField(VALUE)
         val rank = QueryField(RANK)
-        matrixCell(TIES, matrixColumn, KNOWN, EXPECTED.getValue(TIES.key)) {
+        matrixCell(TIES, EXPECTED.getValue(TIES.key)) {
             blocking {
                 answerOf {
                     target.aggregate(
@@ -182,7 +175,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         // ClickHouse scales a sum of 1000.00 up to 75 digits and overflows to a wrong answer.
         val thousand = target(table("matrix_having_tiny", DatasetColumn.Type.DECIMAL, BigDecimal(1000)))
         val ones = target(table("matrix_having_ones", DatasetColumn.Type.INTEGER, 1L, 1L, 1L))
-        matrixCell(HAVING, matrixColumn, KNOWN, EXPECTED.getValue(HAVING.key)) {
+        matrixCell(HAVING, EXPECTED.getValue(HAVING.key)) {
             blocking {
                 answerOf {
                     // The groups each HAVING keeps: the exact sum is below 10^16, the double it rounds to.
@@ -342,7 +335,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         )
         val target = target(nulls)
         val value = QueryField(VALUE)
-        matrixCell(NULL_GROUP, matrixColumn, KNOWN, EXPECTED.getValue(NULL_GROUP.key)) {
+        matrixCell(NULL_GROUP, EXPECTED.getValue(NULL_GROUP.key)) {
             blocking {
                 answerOf {
                     listOf(
@@ -408,8 +401,6 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         const val TEN_POW_77 = 1.0E77
         const val TEN_POW_80 = 1.0E80
 
-        val ROWS = listOf(LITERALS, HISTOGRAM, NULL_GROUP, TIES, HAVING, LONG_LIST)
-
         val EXPECTED: Map<String, QueryAnswer> = mapOf(
             LITERALS.key to SnapshotMatrixKnown.expected(SnapshotMatrixKnown.LITERAL_CONTROLS.key),
             HISTOGRAM.key to QueryAnswer.Rows(
@@ -458,8 +449,5 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
             // ANY and FIRST: r1's value, the least id; LAST: r4's, the greatest.
             TIES.key to QueryAnswer.Rows(listOf("{any:\"M\",first:\"M\",last:\"Z\"}")),
         )
-
-        /** The cells that answer otherwise on `main`, each with its issue and the answer it gives there. */
-        val KNOWN: List<KnownDifference<QueryAnswer>> = emptyList()
     }
 }

@@ -101,12 +101,10 @@ abstract class DatasetQueryFixtures internal constructor() {
     protected open val semanticDivergences: Set<String> = emptySet()
 
     /**
-     * This backend's column in the backend matrix ([DatasetMatrixCases], #7612): the key Wow's tables of known differences
-     * list a cell under, one of Wow's own columns. A backend outside Wow keeps its class name and lists none, so each
-     * of its cells must give the row's expected answer: the same for every backend, or read from the backend's own
-     * binding where the row's answer depends on what the store says (a sort no index leads is refused where the
-     * field's `SORT` binding says `indexed == false`), or from what the backend declares in `semanticDivergences` (a
-     * store that refuses before any request what it cannot run, such as a search under OR, #7592).
+     * Identifies one of Wow's own query backends (`memory`, `postgres`, `mongo`, `elasticsearch`, `clickhouse`) when
+     * the spec checks the backend's compiled rounding declarations against the query-language reference table and
+     * distinguishes stored floating-point columns from in-memory reference doubles. A backend outside Wow keeps its
+     * class name, and those repository-only reference-table checks are skipped.
      */
     protected open val matrixColumn: String = javaClass.simpleName
 

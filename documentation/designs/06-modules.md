@@ -68,7 +68,7 @@
 | `test/` | `test-dsl` | 测试 DSL，只依赖内核 |
 | | `test-query` `test-spring-boot` | 处理器规格里真实的内存查询；为测试起一个真的服务。各成一个，`test-dsl` 才不带上查询引擎与宿主 |
 | | `tck` `tck-containers` | 端口的合同测试；容器另放，跑合同测试不必有 Docker |
-| | `test-matrix` | 矩阵套件共用的框架；`query-tck` 用它，所以也发布 |
+| | `test-matrix` | 矩阵套件共用的框架（仅测试依赖，已发布） |
 | `migration/` | `migrate-data` | 9.x 数据的导入，见 [07](07-migration.md) |
 
 `test/` 里其余的都不发布。`architecture` 守本页的规则。`simulation` 让几个节点的内核共用一份日志，跑在带种子的虚拟时间上，再按历史查对错。`spi-consumer` 是第三方的样子：不 opt in 任何标记，只凭公开端口写一个快照存储，跑通合同测试；日志端口只靠 §7 的闭包规则。`mutations` 把修过的缺陷放回当前代码，看该红的套件红不红，手动跑。端到端在 `:eshop-e2e`。

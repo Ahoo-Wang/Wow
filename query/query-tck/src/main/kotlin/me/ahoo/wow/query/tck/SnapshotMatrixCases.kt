@@ -74,8 +74,7 @@ import org.junit.jupiter.api.Test
  * The snapshot rows of the query backends' matrix (#7612): the verified findings of the reader notes S, R and T, each a
  * query every snapshot backend answers alike, or refuses alike at admission where its store may not answer it, never
  * with a store failure. Each row is a test of its own, on its own records; the cell asserts the row's expected answer,
- * the one its issue decided, unless [SnapshotMatrixKnown] lists the cell, which must then still answer as listed until
- * its issue is fixed. The column is the backend's [matrixColumn].
+ * the one its issue decided.
  */
 @WowSpi
 abstract class SnapshotMatrixCases internal constructor() : SnapshotHavingOperandCases() {
@@ -84,15 +83,8 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotHavingOperan
         expected: QueryAnswer = SnapshotMatrixKnown.expected(row.key),
         outOfContract: String? = null,
         answer: suspend () -> List<String>,
-    ) = matrixCell(row, matrixColumn, SnapshotMatrixKnown.ENTRIES, expected, outOfContract) {
+    ) = matrixCell(row, expected, outOfContract) {
         blocking { answerOf(answer) }
-    }
-
-    @Test
-    fun `matrix - the known differences name its rows and this column, each an answer the rule refuses`() {
-        checkColumnTable(SnapshotMatrixKnown.ROWS, matrixColumn, SnapshotMatrixKnown.ENTRIES) { row ->
-            SnapshotMatrixKnown.expected(row.key)
-        }
     }
 
     @Test

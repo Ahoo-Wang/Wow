@@ -31,21 +31,14 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.tck.EventQueryBackendSpec.Companion.T0
 import me.ahoo.wow.query.tck.EventQueryBackendSpec.Companion.TENANT
 import me.ahoo.wow.spi.json.query.EventStreamFields
-import me.ahoo.wow.test.matrix.KnownDifference
 import org.junit.jupiter.api.Test
 
 /**
  * The `events` model's rows of the query backends' matrix (#7612), as [SnapshotMatrixCases] holds the snapshots':
- * each row a test of its own on its own streams, each cell judged against the row's expected answer unless [KNOWN]
- * lists it. The column is the backend's [matrixColumn].
+ * each row a test of its own on its own streams, each cell judged against the row's expected answer.
  */
 @WowSpi
 abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
-    @Test
-    fun `matrix - the known differences name its rows and this column, each an answer the rule refuses`() {
-        checkColumnTable(ROWS, matrixColumn, KNOWN) { EXPECTED.getValue(it.key) }
-    }
-
     @Test
     fun `matrix - exists and not-exists of a stream's owner, space, operator and access`() = blocking {
         val fixture = given(
@@ -62,7 +55,7 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
                 ),
             ),
         )
-        matrixCell(STREAM_FIELDS, matrixColumn, KNOWN, EXPECTED.getValue(STREAM_FIELDS.key)) {
+        matrixCell(STREAM_FIELDS, EXPECTED.getValue(STREAM_FIELDS.key)) {
             blocking {
                 answerOf {
                     FIELDS.flatMap { name ->
@@ -111,7 +104,7 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
                 stream("a", 1, T0, listOf(event("OrderCreated", "{}")), tenantId = OTHER_TENANT),
             ),
         )
-        matrixCell(TIES_ACROSS_TENANTS, matrixColumn, KNOWN, EXPECTED.getValue(TIES_ACROSS_TENANTS.key)) {
+        matrixCell(TIES_ACROSS_TENANTS, EXPECTED.getValue(TIES_ACROSS_TENANTS.key)) {
             blocking {
                 answerOf {
                     val command = QueryField(EventStreamFields.COMMAND_ID)
@@ -143,7 +136,7 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
             ),
         )
         val tag = QueryField("body.meta.tag")
-        matrixCell(FREE_OBJECT_OTHER_TYPE, matrixColumn, KNOWN, EXPECTED.getValue(FREE_OBJECT_OTHER_TYPE.key)) {
+        matrixCell(FREE_OBJECT_OTHER_TYPE, EXPECTED.getValue(FREE_OBJECT_OTHER_TYPE.key)) {
             blocking {
                 answerOf {
                     listOf("x", "5").map { value ->
@@ -178,8 +171,6 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
         val FREE_OBJECT_OTHER_TYPE = QueryMatrixRow("free-object-other-type")
 
         const val OTHER_TENANT = "tenant2"
-
-        val ROWS = listOf(STREAM_FIELDS, TIES_ACROSS_TENANTS, FREE_OBJECT_OTHER_TYPE)
 
         val FIELDS = listOf(
             EventStreamFields.OWNER_ID,
@@ -222,8 +213,5 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
                 ),
             ),
         )
-
-        /** The cells that answer otherwise on `main`, each with its issue and the answer it gives there. */
-        val KNOWN: List<KnownDifference<QueryAnswer>> = emptyList()
     }
 }

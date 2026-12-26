@@ -24,8 +24,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /** The in-memory reference events backend passes the events backend contract (decision D235). */
 class InMemoryEventQueryBackendTest : EventQueryBackendSpec() {
-    override val matrixColumn: String = "memory"
-
     private val streams = CopyOnWriteArrayList<EventStreamRecord>()
     private val storage = InMemoryEventQueryStorage({ type -> streams.filter { it.ref.type == type } })
 

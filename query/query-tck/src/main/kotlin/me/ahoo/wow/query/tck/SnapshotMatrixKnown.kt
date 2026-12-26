@@ -17,12 +17,9 @@ import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.spi.json.query.SnapshotFields
-import me.ahoo.wow.test.matrix.KnownDifference
 
 /**
- * The rows of the snapshot matrix ([SnapshotMatrixCases]), the answer each expects, and the table of known
- * differences: a cell that answers otherwise on `main`, keyed by its row and column, with the issue that holds it and
- * the answer it gives, which its cell asserts until the issue's fix removes the entry.
+ * The rows of the snapshot matrix ([SnapshotMatrixCases]) and the answer each expects.
  *
  * The expected answer is the one the row's issue decided; where its issue decided none, the in-memory reference's,
  * as #7612's pull request named it.
@@ -114,31 +111,6 @@ internal object SnapshotMatrixKnown {
         SnapshotFields.FIRST_OPERATOR,
     )
 
-    val ROWS: List<QueryMatrixRow> = listOf(
-        ELEMENT_EXPANSION,
-        NULL_GROUP,
-        NULL_GROUP_DERIVED,
-        DECIMAL_HISTOGRAM,
-        TIES_BY_KEY,
-        ANY_IN_ELEMENTS,
-        EDGE_TIES_IN_ELEMENTS,
-        HAVING_EXACTNESS,
-        HAVING_SPREAD_PERCENTILE_DOUBLES,
-        OVERLONG_KEYWORD_ANY_EDGE,
-        HAVING_DECIMAL_OPERAND,
-        SEARCH_TERMS,
-        SEARCH_UNDER_OR,
-        LITERAL_CONTROLS,
-        NUL_OPERANDS,
-        LONG_LISTS,
-        NUL_MISSING_KEY,
-        KEYSET_NULLS,
-        UNINDEXED_SORT,
-        EQ_NULL,
-        OFFSET_PAST_CLOCK,
-        SNAPSHOT_FIELDS,
-    )
-
     /** A search where the schema grants no full-text terms: refused at admission. */
     val SEARCH_REFUSED = QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.MODEL_SEARCH_UNSUPPORTED)
 
@@ -151,7 +123,7 @@ internal object SnapshotMatrixKnown {
     /** The literal operands of [LITERAL_CONTROLS], each with its label. */
     val LITERALS: List<Pair<String, String>> = listOf("nul" to "a\u0000b", "surrogate" to "a\uD800b")
 
-    /** The answer the cell of [row] expects, the same in every column. */
+    /** The answer the cell of [row] expects on every backend. */
     fun expected(row: String): QueryAnswer = EXPECTED.getValue(row)
 
     private val EXPECTED: Map<String, QueryAnswer> = mapOf(
@@ -330,7 +302,4 @@ internal object SnapshotMatrixKnown {
     )
 
     private fun rows(vararg rows: String) = QueryAnswer.Rows(rows.toList())
-
-    /** The cells that answer otherwise on `main`, each with its issue and the answer it gives there. */
-    val ENTRIES: List<KnownDifference<QueryAnswer>> = emptyList()
 }
