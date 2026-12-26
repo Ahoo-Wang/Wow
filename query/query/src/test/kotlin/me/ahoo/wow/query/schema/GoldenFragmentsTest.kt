@@ -158,7 +158,7 @@ class GoldenFragmentsTest {
             ).schema()
         }
         val descriptor = schema.describe(null, null)
-        val masks = PayloadMasks(manifest, strategies = ManifestFixtures.STRATEGIES)
+        val masks = PayloadMasks(manifest, strategies = ManifestFixtures.STRATEGIES).apply { requireCompiled() }
         return ReadSnapshot(type, descriptor, schema, masks)
     }
 
@@ -166,42 +166,36 @@ class GoldenFragmentsTest {
         when (name) {
             "CsMasked" -> {
                 val raw = WowJson.mapper.readTree("""{"note":"keep-me","opensAt":"09:30:00","pin":"secret-pin"}""")
-                val masked = snapshot.masks.state(snapshot.type, raw.deepCopy(), revealsDisplay = false) as ObjectNode
-                masked.get("note").asString().assert().isEqualTo("keep-me")
-                masked.get("opensAt").asString().assert().isEqualTo("09:30:00")
-                masked.toString().assert().doesNotContain("secret-pin")
-                val revealed = snapshot.masks.state(snapshot.type, raw.deepCopy(), revealsDisplay = true) as ObjectNode
-                revealed.toString().assert().doesNotContain("secret-pin")
+                val expected = WowJson.mapper.readTree("""{"note":"keep-me","opensAt":"09:30:00","pin":"**********"}""")
+                snapshot.masks.state(snapshot.type, raw.deepCopy(), revealsDisplay = false).assert().isEqualTo(expected)
+                snapshot.masks.state(snapshot.type, raw.deepCopy(), revealsDisplay = true).assert().isEqualTo(expected)
             }
             "CsAccess" -> {
                 val raw = WowJson.mapper.readTree("""{"r":"visible","w":"write-only-secret"}""")
-                val masked = snapshot.masks.event(
-                    snapshot.type,
-                    "Note",
-                    1,
-                    raw.deepCopy(),
-                    revealsDisplay = false,
-                ) as ObjectNode
-                masked.get("r").asString().assert().isEqualTo("visible")
-                masked.has("w").assert().isFalse()
-                masked.toString().assert().doesNotContain("write-only-secret")
+                val expected = WowJson.mapper.readTree("""{"r":"visible"}""")
+                snapshot.masks.event(snapshot.type, "Note", 1, raw.deepCopy(), revealsDisplay = false)
+                    .assert().isEqualTo(expected)
+                snapshot.masks.event(snapshot.type, "Note", 1, raw.deepCopy(), revealsDisplay = true)
+                    .assert().isEqualTo(expected)
             }
             "OrderState" -> {
-                val raw = orderStateSample()
-                val masked = snapshot.masks.state(snapshot.type, raw.deepCopy(), revealsDisplay = false) as ObjectNode
-                masked.get("note").asString().assert().isEqualTo("plain-note")
-                masked.get("email").asString().assert().isEqualTo("[redacted]")
-                val secrets = listOf(
-                    "alice@example.com",
-                    "13800138000",
-                    "13900139000",
-                    "pass-secret",
-                    "tok-secret",
-                )
-                secrets.forEach { secret ->
-                    masked.toString().assert().doesNotContain(secret)
-                }
+                snapshot.masks.state(snapshot.type, orderStateSample(), revealsDisplay = false)
+                    .assert().isEqualTo(expectedOrderState(revealsDisplay = false))
+                snapshot.masks.state(snapshot.type, orderStateSample(), revealsDisplay = true)
+                    .assert().isEqualTo(expectedOrderState(revealsDisplay = true))
             }
+        }
+    }
+
+    private fun expectedOrderState(revealsDisplay: Boolean): ObjectNode = orderStateSample().apply {
+        (get("address") as ObjectNode).put("street", "*******")
+        (get("shipping") as ObjectNode).put("street", "*******")
+        put("backupPhone", "***********")
+        put("password", "***********")
+        put("token", "**********")
+        if (!revealsDisplay) {
+            put("email", "[redacted]")
+            put("phone", "138****8000")
         }
     }
 
@@ -218,13 +212,17 @@ class GoldenFragmentsTest {
         val maskedPayload = when (name) {
             "CsMasked" -> {
                 val raw = WowJson.mapper.readTree("""{"note":"keep-me","opensAt":"09:30:00","pin":"secret-pin"}""")
-                snapshot.masks.state(snapshot.type, raw, revealsDisplay = false).toString()
+                listOf(false, true).joinToString("|") { reveal ->
+                    snapshot.masks.state(snapshot.type, raw.deepCopy(), revealsDisplay = reveal).toString()
+                }
             }
             "CsAccess" -> {
                 val raw = WowJson.mapper.readTree("""{"r":"visible","w":"write-only-secret"}""")
                 snapshot.masks.event(snapshot.type, "Note", 1, raw, revealsDisplay = false).toString()
             }
-            "OrderState" -> snapshot.masks.state(snapshot.type, orderStateSample(), revealsDisplay = false).toString()
+            "OrderState" -> listOf(false, true).joinToString("|") { reveal ->
+                snapshot.masks.state(snapshot.type, orderStateSample(), revealsDisplay = reveal).toString()
+            }
             else -> ""
         }
         return listOf(descriptorJson, values, indexes, aliases, maskedPayload).joinToString("\n---\n")
@@ -247,13 +245,13 @@ class GoldenFragmentsTest {
           "phone":"13800138000",
           "placedAt":"2026-01-01",
           "productIds":["p-1"],
-          "rate":"1.25",
+          "rate":1.25,
           "shippedAt":"2026-01-02T10:00:00Z",
           "shipping":{"city":"Beijing","street":"Changan"},
           "timeout":30,
-          "tip":"5.00",
+          "tip":5.0,
           "token":"tok-secret",
-          "total":"100.00"
+          "total":100.0
         }
         """.trimIndent(),
     ) as ObjectNode
@@ -268,7 +266,18 @@ class GoldenFragmentsTest {
 
     private fun fieldSig(v: QueryValueSchema): String {
         val types = v.valueTypes.map { it.toString() }.sorted().joinToString(",")
-        return "${v.kind.name}[$types] nullable=${v.nullable} required=${v.required} semantic=${v.semanticType}"
+        val extra = buildList {
+            v.maskRule?.let { add("mask=${it.level}:${it.mask}") }
+            v.enumValues?.let { values -> add("enum=${values.map { it.toString() }.sorted()}") }
+            if (v.alternatives.isNotEmpty()) {
+                val alts = v.alternatives.map {
+                    "${it.kind.name}[${it.valueTypes.map { t -> t.toString() }.sorted().joinToString(",")}]"
+                }.sorted()
+                add("alts=$alts")
+            }
+        }.joinToString(" ")
+        val base = "${v.kind.name}[$types] nullable=${v.nullable} required=${v.required} semantic=${v.semanticType}"
+        return if (extra.isEmpty()) base else "$base $extra"
     }
 
     private fun valueSummary(path: String, v: QueryValueSchema): String = listOf(
@@ -457,9 +466,9 @@ class GoldenFragmentsTest {
                 "state.tags.Item" to "SCALAR[string] nullable=false required=false semantic=null",
             ),
             "CsDeclared" to mapOf(
-                "state.slot" to "UNION[] nullable=false required=true semantic=null",
+                "state.slot" to "UNION[] nullable=false required=true semantic=null alts=[SCALAR[integer], SCALAR[string]]",
             ),
-            "CsEnum" to mapOf("state.letter" to "SCALAR[string] nullable=false required=true semantic=null"),
+            "CsEnum" to mapOf("state.letter" to """SCALAR[string] nullable=false required=true semantic=null enum=["A", "B"]"""),
             "CsIgnoral" to mapOf("state.a" to "SCALAR[string] nullable=false required=true semantic=null"),
             "CsInclusion" to mapOf("state.a" to "SCALAR[string] nullable=true required=false semantic=null"),
             "CsKeyed" to mapOf(
@@ -469,7 +478,7 @@ class GoldenFragmentsTest {
             "CsMasked" to mapOf(
                 "state.note" to "SCALAR[string] nullable=false required=true semantic=null",
                 "state.opensAt" to "SCALAR[string] nullable=false required=true semantic=null",
-                "state.pin" to "SCALAR[string] nullable=false required=true semantic=null",
+                "state.pin" to "SCALAR[string] nullable=false required=true semantic=null mask=CONFIDENTIAL:Keep(prefix=0, suffix=0)",
             ),
             "CsOpenObject" to mapOf(
                 "state.*" to "UNKNOWN[] nullable=true required=false semantic=null",
@@ -485,8 +494,8 @@ class GoldenFragmentsTest {
                 "state.x" to "SCALAR[string] nullable=false required=true semantic=null",
             ),
             "CsSealedUnion" to mapOf(
-                "state.shape" to "UNION[] nullable=false required=true semantic=null",
-                "state.shape.kind" to "UNION[] nullable=true required=false semantic=null",
+                "state.shape" to "UNION[] nullable=false required=true semantic=null alts=[OBJECT[object], OBJECT[object]]",
+                "state.shape.kind" to "UNION[] nullable=true required=false semantic=null alts=[SCALAR[string], SCALAR[string]]",
                 "state.shape.radius" to "SCALAR[integer] nullable=false required=true semantic=null",
                 "state.shape.side" to "SCALAR[integer] nullable=false required=true semantic=null",
             ),
@@ -496,8 +505,8 @@ class GoldenFragmentsTest {
             ),
             "CsTree" to mapOf("state.node" to "UNKNOWN[] nullable=true required=true semantic=null"),
             "CsTupleUnion" to mapOf(
-                "state.piece" to "UNION[] nullable=false required=true semantic=null",
-                "state.piece.Item" to "UNION[] nullable=false required=false semantic=null",
+                "state.piece" to "UNION[] nullable=false required=true semantic=null alts=[ARRAY[], ARRAY[]]",
+                "state.piece.Item" to "UNION[] nullable=false required=false semantic=null alts=[UNION[], UNION[]]",
                 "state.piece.Item.file" to "SCALAR[integer] nullable=false required=true semantic=null",
                 "state.piece.Item.rank" to "SCALAR[integer] nullable=false required=true semantic=null",
             ),
@@ -508,26 +517,26 @@ class GoldenFragmentsTest {
             ),
             "CsWords" to mapOf(
                 "state.label" to "SCALAR[string] nullable=false required=false semantic=null",
-                "state.priority" to "SCALAR[string] nullable=false required=false semantic=null",
+                "state.priority" to """SCALAR[string] nullable=false required=false semantic=null enum=["HIGH", "LOW"]""",
             ),
             "OrderState" to mapOf(
                 "state.address" to "OBJECT[object] nullable=false required=true semantic=null",
                 "state.address.city" to "SCALAR[string] nullable=false required=true semantic=null",
-                "state.address.street" to "SCALAR[string] nullable=false required=true semantic=null",
-                "state.backupPhone" to "SCALAR[string] nullable=false required=true semantic=null",
+                "state.address.street" to "SCALAR[string] nullable=false required=true semantic=null mask=CONFIDENTIAL:Keep(prefix=0, suffix=0)",
+                "state.backupPhone" to "SCALAR[string] nullable=false required=true semantic=null mask=CONFIDENTIAL:Keep(prefix=0, suffix=0)",
                 "state.buyer" to "SCALAR[string] nullable=false required=true semantic=null",
                 "state.buyerId" to "SCALAR[string] nullable=false required=true semantic=Reference(contextName=shop, aggregateName=member, contextNameField=null, aggregateNameField=null, tenantField=null)",
                 "state.createdAt" to "SCALAR[integer] nullable=false required=true semantic=Epoch(timeUnit=SECONDS)",
                 "state.currency" to "SCALAR[string] nullable=false required=true semantic=null",
-                "state.email" to "SCALAR[string] nullable=true required=false semantic=null",
+                "state.email" to "SCALAR[string] nullable=true required=false semantic=null mask=DISPLAY:Strategy(name=me.ahoo.wow.manifest.tools.QueryKeywordsTest\$Redact)",
                 "state.lines" to "ARRAY[] nullable=false required=true semantic=null",
                 "state.lines.Item" to "OBJECT[object] nullable=false required=false semantic=null",
                 "state.lines.Item.quantity" to "SCALAR[decimal] nullable=false required=true semantic=Decimal(scale=3)",
                 "state.lines.Item.sku" to "SCALAR[string] nullable=false required=true semantic=null",
                 "state.note" to "SCALAR[string] nullable=false required=true semantic=null",
                 "state.paid" to "SCALAR[decimal] nullable=false required=true semantic=Money(currency=null, currencyField=currency, scale=2)",
-                "state.password" to "SCALAR[string] nullable=false required=true semantic=null",
-                "state.phone" to "SCALAR[string] nullable=false required=true semantic=null",
+                "state.password" to "SCALAR[string] nullable=false required=true semantic=null mask=CONFIDENTIAL:Keep(prefix=0, suffix=0)",
+                "state.phone" to "SCALAR[string] nullable=false required=true semantic=null mask=DISPLAY:Keep(prefix=3, suffix=4)",
                 "state.placedAt" to "SCALAR[string] nullable=false required=true semantic=Date",
                 "state.productIds" to "ARRAY[] nullable=false required=true semantic=null",
                 "state.productIds.Item" to "SCALAR[string] nullable=false required=false semantic=Reference(contextName=catalog, aggregateName=product, contextNameField=null, aggregateNameField=null, tenantField=null)",
@@ -535,10 +544,10 @@ class GoldenFragmentsTest {
                 "state.shippedAt" to "SCALAR[string] nullable=true required=false semantic=Formatted(pattern=yyyy-MM-dd HH:mm:ss)",
                 "state.shipping" to "OBJECT[object] nullable=true required=false semantic=null",
                 "state.shipping.city" to "SCALAR[string] nullable=false required=true semantic=null",
-                "state.shipping.street" to "SCALAR[string] nullable=false required=true semantic=null",
+                "state.shipping.street" to "SCALAR[string] nullable=false required=true semantic=null mask=CONFIDENTIAL:Keep(prefix=0, suffix=0)",
                 "state.timeout" to "SCALAR[integer] nullable=false required=true semantic=TimeSpan(timeUnit=SECONDS)",
                 "state.tip" to "SCALAR[decimal] nullable=false required=true semantic=Money(currency=JPY, currencyField=null, scale=1)",
-                "state.token" to "SCALAR[string] nullable=false required=true semantic=null",
+                "state.token" to "SCALAR[string] nullable=false required=true semantic=null mask=CONFIDENTIAL:Keep(prefix=0, suffix=0)",
                 "state.total" to "SCALAR[decimal] nullable=false required=true semantic=Money(currency=CNY, currencyField=null, scale=2)",
             ),
         )
