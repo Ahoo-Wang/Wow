@@ -19,6 +19,7 @@ import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.ContextManifest
@@ -43,6 +44,7 @@ import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.ser.std.ToStringSerializer
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.Instant
 import java.util.Optional
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicInteger
@@ -62,6 +64,13 @@ class DeclaredTypeProbeFidelityTest {
     }
 
     data class PhoneContact(override val label: String) : Contact
+
+    open class ContactHolder(
+        @get:JsonDeserialize(`as` = PhoneContact::class)
+        open val contact: Contact,
+    )
+
+    class InheritedContactAsState(val id: String, contact: Contact) : ContactHolder(contact)
 
     class PropertyAsState(
         val id: String,
@@ -340,6 +349,256 @@ class DeclaredTypeProbeFidelityTest {
         lateinit var extra: String
     }
 
+    class Iban private constructor(val text: String, val country: String) {
+        @JsonValue
+        fun wire(): String = text
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun parse(text: String): Iban = Iban(text, text.take(2))
+        }
+    }
+
+    data class ProductCode(val brand: String, val sku: String) {
+        @JsonValue
+        fun wire(): String = "$brand-$sku"
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun parse(text: String): ProductCode = text.split("-", limit = 2).let { ProductCode(it[0], it[1]) }
+        }
+    }
+
+    class HyphenCodeWriter : ValueSerializer<String>() {
+        override fun serialize(value: String, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString("PFX-$value")
+        }
+    }
+
+    class HyphenCodeReader : ValueDeserializer<String>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): String {
+            val parts = p.string.split("-")
+            require(parts.size == 2 && parts[0] == "PFX") { "expected single hyphen" }
+            return parts[1]
+        }
+    }
+
+    class ValidValueObjectsState(
+        val id: String = "i",
+        val iban: Iban = Iban.parse("DE89"),
+        val product: ProductCode = ProductCode("ACME", "42"),
+        val protectedJava: JavaProtectedNull = JavaProtectedNull("ok"),
+    ) {
+        @get:JsonSerialize(using = HyphenCodeWriter::class)
+        @set:JsonDeserialize(using = HyphenCodeReader::class)
+        var tag: String = "init"
+    }
+
+    data class PlainMoney(val currency: String, val cents: Long)
+
+    class CentsOnlyWriter : ValueSerializer<PlainMoney>() {
+        override fun serialize(value: PlainMoney, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeNumber(value.cents)
+        }
+    }
+
+    class UsdOnlyReader : ValueDeserializer<PlainMoney>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): PlainMoney =
+            PlainMoney("USD", p.longValue)
+    }
+
+    class OrderLossyPriceState(
+        val id: String,
+        @get:JsonSerialize(using = CentsOnlyWriter::class)
+        @param:JsonDeserialize(using = UsdOnlyReader::class)
+        val price: PlainMoney,
+    )
+
+    class ConstStringReader : ValueDeserializer<String>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): String {
+            p.string
+            return "CONSTANT"
+        }
+    }
+
+    data class UnwrappedInner(
+        @get:JsonSerialize(using = HyphenCodeWriter::class)
+        @param:JsonDeserialize(using = ConstStringReader::class)
+        val code: String,
+    )
+
+    class UnwrappedConstPropertyState(
+        val id: String,
+        @field:JsonUnwrapped
+        @param:JsonUnwrapped
+        val inner: UnwrappedInner,
+    )
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    @JsonSubTypes(JsonSubTypes.Type(WrapperConstState::class, name = "wrapped"))
+    data class WrapperConstState(
+        val id: String,
+        @get:JsonSerialize(using = HyphenCodeWriter::class)
+        @param:JsonDeserialize(using = ConstStringReader::class)
+        val code: String,
+    )
+
+    class WrapperConstHolder(val id: String, val item: WrapperConstState)
+
+    class ConstZeroWriter : ValueSerializer<BigDecimal>() {
+        override fun serialize(value: BigDecimal, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString("0.00")
+        }
+    }
+
+    class ConstDecimalState(
+        val id: String,
+        @get:JsonSerialize(using = ConstZeroWriter::class)
+        @param:JsonDeserialize(using = TwoScaleReader::class)
+        val amount: BigDecimal,
+    )
+
+    class PrivateOpaque private constructor(private val raw: String) {
+        fun wire(): String = raw
+
+        companion object {
+            fun of(raw: String): PrivateOpaque = PrivateOpaque(raw)
+        }
+    }
+
+    class PrivateOpaqueWriter : ValueSerializer<PrivateOpaque>() {
+        override fun serialize(value: PrivateOpaque, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.wire())
+        }
+    }
+
+    class PrivateOpaqueReader : ValueDeserializer<PrivateOpaque>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): PrivateOpaque =
+            PrivateOpaque.of(p.string)
+    }
+
+    class PrivateOpaquePropertyState(
+        val id: String,
+        @get:JsonSerialize(using = PrivateOpaqueWriter::class)
+        @param:JsonDeserialize(using = PrivateOpaqueReader::class)
+        val tag: PrivateOpaque,
+    )
+
+    class MutableLossyPriceState(val id: String = "i") {
+        @get:JsonSerialize(using = CentsOnlyWriter::class)
+        @set:JsonDeserialize(using = UsdOnlyReader::class)
+        var price: PlainMoney = PlainMoney("EUR", 10L)
+    }
+
+    class BodyVarDefaultProbeNumberState(val id: String = "i") {
+        @get:JsonFormat(shape = JsonFormat.Shape.STRING, radix = 16)
+        @set:JsonDeserialize(using = DeclaredTypeProbeEdgesTest.WrongDecimalReader::class)
+        var value: Long = 23L
+    }
+
+    enum class TagLevel { LOW, HIGH }
+
+    class LossyEnumVar(val code: String) {
+        var level: TagLevel = TagLevel.LOW
+
+        @JsonValue
+        fun wire(): String = code
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(code: String): LossyEnumVar = LossyEnumVar(code)
+        }
+    }
+
+    class LossyEnumVarState(val id: String, val tag: LossyEnumVar)
+
+    sealed interface TagKind
+    data class NamedTagKind(val label: String) : TagKind
+
+    data class LossyAbstractMember(val kind: TagKind, val code: String) {
+        @JsonValue
+        fun wire(): String = code
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(code: String): LossyAbstractMember = LossyAbstractMember(NamedTagKind("fixed"), code)
+        }
+    }
+
+    class LossyAbstractMemberState(val id: String, val tag: LossyAbstractMember)
+
+    class PropMismatchReader : ValueDeserializer<String>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): String {
+            val raw = p.string
+            if (!raw.startsWith("OK-")) {
+                ctxt.reportInputMismatch<String>(String::class.java, "expected OK- prefix")
+            }
+            return raw
+        }
+    }
+
+    class PrivateOwnerPropMismatch private constructor(
+        val id: String,
+        @param:JsonDeserialize(using = PropMismatchReader::class)
+        val tag: String,
+    )
+
+    class PrivateOwnerPropMismatchState(val id: String, val owner: PrivateOwnerPropMismatch)
+
+    class ValidatedPublicToken(val code: String) {
+        @JsonValue
+        fun wire(): String = code
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(code: String): ValidatedPublicToken {
+                require(code.endsWith("1")) { "must end with 1" }
+                return ValidatedPublicToken(code)
+            }
+        }
+    }
+
+    object UnitMarker
+    data class DeepLeaf(val v: String)
+    data class DeepMid(val leaf: DeepLeaf)
+    data class DeepTop(val mid: DeepMid)
+
+    class UndecidedMembersValue(val code: String, val marker: UnitMarker, val deep: DeepTop) {
+        var ignored: String
+            get() = "fixed"
+            set(_) = Unit
+
+        @JsonValue
+        fun wire(): String = code
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(code: String): UndecidedMembersValue =
+                UndecidedMembersValue(code, UnitMarker, DeepTop(DeepMid(DeepLeaf(code))))
+        }
+    }
+
+    class UndecidedMemberShapesState(
+        val id: String,
+        val validated: ValidatedPublicToken,
+        val undecided: UndecidedMembersValue,
+    )
+
+    class ClockedOwnerBrokenPropState(
+        val id: String,
+        @get:JsonFormat(shape = JsonFormat.Shape.STRING, radix = 16)
+        @param:JsonDeserialize(using = DeclaredTypeProbeEdgesTest.WrongDecimalReader::class)
+        val value: Long,
+    ) {
+        val readAt: Instant get() = Instant.ofEpochMilli(COUNTER.incrementAndGet().toLong())
+    }
+
     private fun responseFragment(type: Class<*>): Manifest = Manifest(
         contexts = listOf(
             ContextManifest(
@@ -364,6 +623,12 @@ class DeclaredTypeProbeFidelityTest {
             WrittenModels(),
             warnings::add,
         ).complete(stateFragment(PropertyAsState::class.java)).defs.assert().isNotEmpty()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(Contact::class.java.name to objectSchema),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(InheritedContactAsState::class.java)).defs.assert().isNotEmpty()
         warnings.assert().isEmpty()
 
         SchemaIntrospector(
@@ -451,6 +716,13 @@ class DeclaredTypeProbeFidelityTest {
         assertThrows<IllegalStateException> {
             SchemaIntrospector(
                 javaClass.classLoader,
+                mapOf("${BodyVarDefaultProbeNumberState::class.java.name}#value" to stringSchema),
+            ).complete(stateFragment(BodyVarDefaultProbeNumberState::class.java))
+        }.message.assert().contains("read back a different value than it wrote")
+
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(
+                javaClass.classLoader,
                 mapOf(
                     PropBrokenShape::class.java.name to objectSchema,
                     PropBrokenLeaf::class.java.name to objectSchema,
@@ -500,6 +772,30 @@ class DeclaredTypeProbeFidelityTest {
                 mapOf(LossyToString::class.java.name to stringSchema),
             ).complete(stateFragment(LossyToStringState::class.java))
         }.message.assert().contains("does not preserve mutable member seen")
+
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(LossyEnumVar::class.java.name to stringSchema),
+            ).complete(stateFragment(LossyEnumVarState::class.java))
+        }.message.assert().contains("does not preserve mutable member level")
+
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(LossyAbstractMember::class.java.name to stringSchema),
+            ).complete(stateFragment(LossyAbstractMemberState::class.java))
+        }.message.assert().contains("does not preserve member kind")
+
+        val propMismatchWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${PrivateOwnerPropMismatch::class.java.name}#tag" to stringSchema),
+            WrittenModels(),
+            propMismatchWarnings::add,
+        ).complete(stateFragment(PrivateOwnerPropMismatchState::class.java))
+        propMismatchWarnings.assert().hasSize(1)
+        propMismatchWarnings.single().assert().contains("${PrivateOwnerPropMismatch::class.java.name}#tag")
     }
 
     @Test
@@ -527,6 +823,87 @@ class DeclaredTypeProbeFidelityTest {
             warnings::add,
         ).complete(stateFragment(LateinitOwnerState::class.java)).defs.assert().isNotEmpty()
         warnings.assert().isEmpty()
+    }
+
+    @Test
+    fun `private-ctor derived fields, hyphen-joined value objects, and public-ctor Java canonicalizing values build cleanly`() {
+        val warnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                Iban::class.java.name to stringSchema,
+                ProductCode::class.java.name to stringSchema,
+                JavaProtectedNull::class.java.name to stringSchema,
+                "${ValidValueObjectsState::class.java.name}#tag" to stringSchema,
+            ),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(ValidValueObjectsState::class.java)).defs.assert().isNotEmpty()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                ValidatedPublicToken::class.java.name to stringSchema,
+                UndecidedMembersValue::class.java.name to stringSchema,
+            ),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(UndecidedMemberShapesState::class.java)).defs.assert().isNotEmpty()
+        warnings.assert().isEmpty()
+    }
+
+    @Test
+    fun `property-level member loss, unwrapped constant reader, and broken property beside a clock getter are all refused`() {
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${OrderLossyPriceState::class.java.name}#price" to """{"type":"integer","format":"int64"}"""),
+            ).complete(stateFragment(OrderLossyPriceState::class.java))
+        }.message.assert().contains("does not preserve member currency")
+
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${MutableLossyPriceState::class.java.name}#price" to """{"type":"integer","format":"int64"}"""),
+            ).complete(stateFragment(MutableLossyPriceState::class.java))
+        }.message.assert().contains("does not preserve member currency")
+
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${ConstDecimalState::class.java.name}#amount" to stringSchema),
+            ).complete(stateFragment(ConstDecimalState::class.java))
+        }.message.assert().contains("read back a different value than it wrote")
+
+        val opaqueWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${PrivateOpaquePropertyState::class.java.name}#tag" to stringSchema),
+            WrittenModels(),
+            opaqueWarnings::add,
+        ).complete(stateFragment(PrivateOpaquePropertyState::class.java))
+        opaqueWarnings.assert().hasSize(1)
+        opaqueWarnings.single().assert().contains("${PrivateOpaquePropertyState::class.java.name}#tag")
+
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${UnwrappedInner::class.java.name}#code" to stringSchema),
+            ).complete(stateFragment(UnwrappedConstPropertyState::class.java))
+        }.message.assert().contains("read back a different value than it wrote")
+
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${WrapperConstState::class.java.name}#code" to stringSchema),
+            ).complete(stateFragment(WrapperConstHolder::class.java))
+        }.message.assert().contains("read back a different value than it wrote")
+
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${ClockedOwnerBrokenPropState::class.java.name}#value" to stringSchema),
+            ).complete(stateFragment(ClockedOwnerBrokenPropState::class.java))
+        }.message.assert().contains("read back a different value than it wrote")
     }
 
     companion object {

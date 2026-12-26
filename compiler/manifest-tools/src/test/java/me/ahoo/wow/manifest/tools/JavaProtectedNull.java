@@ -34,7 +34,7 @@ public class JavaProtectedNull {
     protected JavaProtectedNull() {
     }
 
-    private JavaProtectedNull(String code) {
+    public JavaProtectedNull(String code) {
         this.code = code;
     }
 
@@ -53,6 +53,38 @@ public class JavaProtectedNull {
         @Override
         public JavaProtectedNull deserialize(JsonParser p, DeserializationContext ctxt) {
             return new JavaProtectedNull(p.getString());
+        }
+    }
+
+    /** Java class with only a protected no-arg constructor leaving a required field null (#10389). */
+    @JsonSerialize(using = OnlyProtectedWriter.class)
+    @JsonDeserialize(using = OnlyProtectedReader.class)
+    public static class OnlyProtected {
+        private String code;
+
+        protected OnlyProtected() {
+        }
+
+        private OnlyProtected(String code) {
+            this.code = code;
+        }
+
+        public String getCode() {
+            return code;
+        }
+    }
+
+    public static class OnlyProtectedWriter extends ValueSerializer<OnlyProtected> {
+        @Override
+        public void serialize(OnlyProtected value, JsonGenerator gen, SerializationContext ctxt) {
+            gen.writeString(value.code.toUpperCase());
+        }
+    }
+
+    public static class OnlyProtectedReader extends ValueDeserializer<OnlyProtected> {
+        @Override
+        public OnlyProtected deserialize(JsonParser p, DeserializationContext ctxt) {
+            return new OnlyProtected(p.getString());
         }
     }
 

@@ -311,7 +311,7 @@ class DeclaredTypeProbeEdgesTest {
 
     class ConstantTokenState(val id: String, val token: ConstantToken)
 
-    class JavaProtectedNullState(val id: String, val held: JavaProtectedNull)
+    class JavaProtectedNullState(val id: String, val held: JavaProtectedNull.OnlyProtected)
 
     class LinkageReader : ValueDeserializer<LinkageBroken>() {
         override fun deserialize(p: JsonParser, ctxt: DeserializationContext): LinkageBroken {
@@ -500,12 +500,15 @@ class DeclaredTypeProbeEdgesTest {
         val javaWarnings = mutableListOf<String>()
         SchemaIntrospector(
             javaClass.classLoader,
-            mapOf(JavaProtectedNull::class.java.name to stringSchema),
+            mapOf(JavaProtectedNull.OnlyProtected::class.java.name to stringSchema),
             WrittenModels(),
             javaWarnings::add,
         ).complete(stateFragment(JavaProtectedNullState::class.java))
         javaWarnings.assert().hasSize(1)
-        javaWarnings.single().assert().contains(JavaProtectedNull::class.java.name, "NullPointerException")
+        javaWarnings.single().assert().contains(
+            JavaProtectedNull.OnlyProtected::class.java.name,
+            "NullPointerException",
+        )
 
         UnprobedClasses.reasonOf(StateJson.mapper.constructType(DeclaredTypeProbeTest.StackBroken::class.java))
             .assert().isNotNull().contains("overflowed the stack while writing")
