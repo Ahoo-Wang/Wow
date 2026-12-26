@@ -14,7 +14,14 @@
 package me.ahoo.wow.query.tck
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.schema.NumericArithmetic
 import me.ahoo.wow.query.schema.QueryModelSchema
@@ -107,6 +114,27 @@ internal object RoundingContract {
             .describedAs("${field.path} skipsOverlong must match OVERLONG_KEYWORD_SKIPPED")
             .isEqualTo(expected)
     }
+
+    fun derivedOverflowQuery(
+        amount: QueryField<*>,
+        operand: DerivedExpression,
+        groupBy: List<AggregationGroup> = emptyList(),
+        factor: Double = 1.0E308,
+    ): AggregationQuery = AggregationQuery(
+        MatchAllFilter,
+        groupBy = groupBy,
+        metrics = listOf(
+            AggregationMetric.Numeric(AggregationFunction.SUM, AggregationExpression.Field(amount), "total"),
+            AggregationMetric.Derived(
+                "scaled",
+                DerivedExpression.Binary(
+                    AggregationExpressionOperator.MULTIPLY,
+                    operand,
+                    DerivedExpression.Constant(factor),
+                ),
+            ),
+        ),
+    )
 
     private fun toleranceFor(exact: BigDecimal, arithmetic: NumericArithmetic): Pair<BigDecimal, BigDecimal> =
         when (arithmetic) {

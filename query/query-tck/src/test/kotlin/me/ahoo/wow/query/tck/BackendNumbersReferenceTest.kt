@@ -103,25 +103,38 @@ class BackendNumbersReferenceTest {
 
         assertInMemoryCompiledSchema(en.getValue("memory"))
         assertPostgresDatasetBinding(en.getValue("postgres"))
-        assertAdapterMap(
-            "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/query/MongoQuerySchemaAdapter.kt",
-            "DECIMAL128_ROUNDING",
-            en.getValue("mongo").getValue(RoundingFieldKind.DECIMAL),
+
+        val mongoSource = File(root, MONGO_ADAPTER).readText()
+        val mongoExpected = parseAdapterMap(mongoSource, MONGO_ADAPTER, "DECIMAL128_ROUNDING")
+        mongoSource.assert().describedAs("$MONGO_ADAPTER must include bigInteger in usesDecimal128Arithmetic")
+            .contains("scalar.bigInteger")
+        en.getValue("mongo").assert().isEqualTo(
+            mapOf(
+                RoundingFieldKind.DECIMAL to mongoExpected,
+                RoundingFieldKind.UNBOUNDED_INTEGER to mongoExpected,
+            ),
         )
-        assertAdapterMap(
-            "backends/elasticsearch/src/main/kotlin/me/ahoo/wow/elasticsearch/query/schema/ElasticsearchValueFacts.kt",
-            "DOUBLE_PLAIN_ROUNDING",
-            en.getValue("elasticsearch").getValue(RoundingFieldKind.DECIMAL),
+
+        val esSource = File(root, ES_ADAPTER).readText()
+        val esExpected = parseAdapterMap(esSource, ES_ADAPTER, "DOUBLE_PLAIN_ROUNDING")
+        en.getValue("elasticsearch").assert().isEqualTo(
+            mapOf(
+                RoundingFieldKind.DECIMAL to esExpected,
+                RoundingFieldKind.WIDE_INTEGER to esExpected,
+                RoundingFieldKind.UNBOUNDED_INTEGER to esExpected,
+            ),
         )
-        assertAdapterMap(
-            "backends/clickhouse/src/main/kotlin/me/ahoo/wow/clickhouse/query/ClickHouseQuerySchemaAdapter.kt",
-            "FLOAT_ROUNDING",
-            en.getValue("clickhouse").getValue(RoundingFieldKind.FLOAT),
-        )
-        assertAdapterMap(
-            "backends/clickhouse/src/main/kotlin/me/ahoo/wow/clickhouse/query/ClickHouseQuerySchemaAdapter.kt",
-            "AVG_DOUBLE_ROUNDING",
-            en.getValue("clickhouse").getValue(RoundingFieldKind.DECIMAL),
+
+        val chSource = File(root, CH_ADAPTER).readText()
+        val chFloat = parseAdapterMap(chSource, CH_ADAPTER, "FLOAT_ROUNDING")
+        val chAvg = parseAdapterMap(chSource, CH_ADAPTER, "AVG_DOUBLE_ROUNDING")
+        en.getValue("clickhouse").assert().isEqualTo(
+            mapOf(
+                RoundingFieldKind.FLOAT to chFloat,
+                RoundingFieldKind.DECIMAL to chAvg,
+                RoundingFieldKind.WIDE_INTEGER to chAvg,
+                RoundingFieldKind.UNBOUNDED_INTEGER to chAvg,
+            ),
         )
     }
 
@@ -261,18 +274,16 @@ class BackendNumbersReferenceTest {
         capabilities = capabilities,
     )
 
-    private fun assertAdapterMap(
+    private fun parseAdapterMap(
+        source: String,
         relativePath: String,
         constantName: String,
-        expected: Map<AggregationFunction, NumericArithmetic>,
-    ) {
-        val source = File(root, relativePath).readText()
+    ): Map<AggregationFunction, NumericArithmetic> {
         val match = Regex("""$constantName\b[^{=]*=\s*mapOf\(([^)]+)\)""").find(source)
         match.assert().describedAs("$relativePath: $constantName").isNotNull()
-        val parsed = ENTRY_PATTERN.findAll(match!!.groupValues[1]).associate { entry ->
+        return ENTRY_PATTERN.findAll(match!!.groupValues[1]).associate { entry ->
             AggregationFunction.valueOf(entry.groupValues[1]) to NumericArithmetic.valueOf(entry.groupValues[2])
         }
-        parsed.assert().describedAs("$relativePath: $constantName matches query-language.md table").isEqualTo(expected)
     }
 
     /** A row, by the start of its first cell on each page. */
@@ -282,6 +293,11 @@ class BackendNumbersReferenceTest {
 
     private companion object {
         const val ROOT = "wow-test.repository.root"
+        const val MONGO_ADAPTER = "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/query/MongoQuerySchemaAdapter.kt"
+        const val ES_ADAPTER =
+            "backends/elasticsearch/src/main/kotlin/me/ahoo/wow/elasticsearch/query/schema/ElasticsearchValueFacts.kt"
+        const val CH_ADAPTER =
+            "backends/clickhouse/src/main/kotlin/me/ahoo/wow/clickhouse/query/ClickHouseQuerySchemaAdapter.kt"
 
         val ENTRY_PATTERN = Regex("""AggregationFunction\.(\w+)\s+to\s+NumericArithmetic\.(\w+)""")
 

@@ -955,10 +955,20 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
                 MatchAllFilter,
                 metrics = listOf(AggregationMetric.Numeric(AggregationFunction.SUM, beyond, "sum")),
             )
+            val derivedOverflow = RoundingContract.derivedOverflowQuery(AMOUNT, DerivedExpression.MetricRef("total"))
+            val windowedOverflow = RoundingContract.derivedOverflowQuery(
+                AMOUNT,
+                DerivedExpression.Total("total"),
+                listOf(AggregationGroup.Terms(CITY, "city")),
+            )
+            decimals.aggregate(windowedOverflow).all { it.path("scaled").isNull }.assert()
+                .describedAs("windowed derived overflow turns into null on every backend")
+                .isTrue()
             val outcomes: List<suspend () -> Any> = listOf(
                 { ids(beyond, ComparisonOperator.GT, 0.0) },
                 { ids(under, ComparisonOperator.EQ, 0.0) },
                 { decimals.aggregate(sum).single().path("sum").decimalValue() },
+                { decimals.aggregate(derivedOverflow).single().path("scaled").isNull },
             )
             if (OUT_OF_RANGE_REFUSED in semanticDivergences) {
                 outcomes.forEach { outcome ->
@@ -971,6 +981,7 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
             outcomes[0]().assert().isEqualTo(listOf("tenth"))
             (outcomes[1]() as List<*>).assert().containsExactlyInAnyOrder("tenth", "two")
             (outcomes[2]() as BigDecimal).assert().isEqualByComparingTo(BigDecimal("1.0000000000000001E307"))
+            outcomes[3]().assert().isEqualTo(true)
         }
 
     @Test

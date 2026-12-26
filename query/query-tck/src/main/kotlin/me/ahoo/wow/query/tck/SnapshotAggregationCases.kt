@@ -29,6 +29,7 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.DeletionFilter
 import me.ahoo.wow.api.query.DeletionState
+import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
@@ -629,7 +630,10 @@ abstract class SnapshotAggregationCases internal constructor() : SnapshotKeysetC
             // A backend that fails its statement for either refuses the query instead (PostgreSQL's float8), with the
             // code that says so.
             val fixture = given(
-                listOf(snapshot("tenth", """{"amount":0.1}"""), snapshot("two", """{"amount":2}""")),
+                listOf(
+                    snapshot("tenth", """{"status":"A","amount":0.1}"""),
+                    snapshot("two", """{"status":"A","amount":2}"""),
+                ),
             )
             fixture.schema.storage.omitsComputedOverflow.assert()
                 .describedAs("storage.omitsComputedOverflow must match OUT_OF_RANGE_REFUSED absence")
@@ -644,10 +648,25 @@ abstract class SnapshotAggregationCases internal constructor() : SnapshotKeysetC
                 MatchAllFilter,
                 metrics = listOf(AggregationMetric.Numeric(AggregationFunction.SUM, beyond, "sum")),
             )
+            val derivedOverflow = RoundingContract.derivedOverflowQuery(
+                AMOUNT,
+                DerivedExpression.MetricRef("total"),
+                factor = OVER,
+            )
+            val windowedOverflow = RoundingContract.derivedOverflowQuery(
+                AMOUNT,
+                DerivedExpression.Total("total"),
+                listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
+                OVER,
+            )
+            fixture.aggregate(windowedOverflow).single().path("scaled").isNull.assert()
+                .describedAs("windowed derived overflow turns into null on every backend")
+                .isTrue()
             val outcomes: List<suspend () -> Any> = listOf(
                 { fixture.ids(ExpressionFilter(beyond, ComparisonOperator.GT, 0.0)) },
                 { fixture.ids(ExpressionFilter(under, ComparisonOperator.EQ, 0.0)) },
                 { fixture.aggregate(sum).single().path("sum").decimalValue() },
+                { fixture.aggregate(derivedOverflow).single().path("scaled").isNull },
             )
             if (OUT_OF_RANGE_REFUSED in semanticDivergences) {
                 outcomes.forEach { outcome ->
@@ -660,6 +679,7 @@ abstract class SnapshotAggregationCases internal constructor() : SnapshotKeysetC
             outcomes[0]().assert().isEqualTo(listOf("tenth"))
             (outcomes[1]() as List<*>).assert().containsExactlyInAnyOrder("tenth", "two")
             (outcomes[2]() as BigDecimal).assert().isEqualByComparingTo(BigDecimal("1.0000000000000001E307"))
+            outcomes[3]().assert().isEqualTo(true)
         }
 
     @Test

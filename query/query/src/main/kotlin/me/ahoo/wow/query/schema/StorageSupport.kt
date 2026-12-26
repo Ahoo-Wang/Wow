@@ -201,10 +201,10 @@ class StorageSupport @InternalWowApi constructor(
      */
     val datasetSources: SupportMode = datasetAccess,
     /**
-     * Whether a record-level computed expression (`expression` filter, expression group, or expression metric) whose
-     * value exceeds the finite range of a double is omitted as "no value" rather than refusing the query
-     * (`wow.query.out-of-range`). `false` by default so a storage that omits must state it. Derived metrics and
-     * windows over aggregated groups are evaluated by the core on every backend.
+     * Whether a computed expression (`expression` filter, expression group, expression metric, or a derived metric
+     * without a window) whose value exceeds the finite range of a double is omitted as "no value" rather than refusing
+     * the query (`wow.query.out-of-range`). `false` by default so a storage that omits must state it. A derived metric
+     * that reads a window turns non-finite values into `null` on every backend.
      */
     val omitsComputedOverflow: Boolean = false,
 ) {

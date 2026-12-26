@@ -19,10 +19,13 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.WindowFunction
+import me.ahoo.wow.query.schema.IntegerWidth
 import me.ahoo.wow.query.schema.LogicalQuerySchema
+import me.ahoo.wow.query.schema.NumericArithmetic
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryPathSegment
@@ -232,5 +235,46 @@ class MongoQuerySchemaAdapterTest {
         } finally {
             blocked.countDown()
         }
+    }
+
+    @Test
+    fun `decimal and unbounded integer fields declare decimal128 rounding while bounded integers declare none`() {
+        val logical = LogicalQuerySchema(
+            QueryValueSchema(
+                QueryValueKind.OBJECT,
+                properties = linkedMapOf(
+                    "amount" to QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.DECIMAL)),
+                    "big" to QueryValueSchema(
+                        QueryValueKind.SCALAR,
+                        valueTypes = setOf(QueryValueType.INTEGER),
+                        integerWidth = IntegerWidth.UNBOUNDED,
+                    ),
+                    "count64" to QueryValueSchema(
+                        QueryValueKind.SCALAR,
+                        valueTypes = setOf(QueryValueType.INTEGER),
+                        integerWidth = IntegerWidth.INT64,
+                    ),
+                    "count32" to QueryValueSchema(
+                        QueryValueKind.SCALAR,
+                        valueTypes = setOf(QueryValueType.INTEGER),
+                        integerWidth = IntegerWidth.INT32,
+                    ),
+                ),
+            ),
+        )
+        val facts = MongoQuerySchemaAdapter.facts(logical, emptyList(), null)
+        val expected = mapOf(
+            AggregationFunction.SUM to NumericArithmetic.DECIMAL128,
+            AggregationFunction.AVG to NumericArithmetic.DECIMAL128,
+        )
+        fun roundingOf(name: String) = facts.bindings.entries.single {
+            it.key.segments == listOf(QueryPathSegment.Property(name))
+        }.value.rounding
+
+        roundingOf("amount").assert().isEqualTo(expected)
+        roundingOf("big").assert().isEqualTo(expected)
+        roundingOf("count64").assert().isEmpty()
+        roundingOf("count32").assert().isEmpty()
+        facts.storage.omitsComputedOverflow.assert().isTrue()
     }
 }

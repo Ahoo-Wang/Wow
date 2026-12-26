@@ -262,14 +262,14 @@ outline: deep
 }
 ```
 
-计算值在每个后端上都是双精度，正如 `AggregationExpression` 所声明的：`expression` 过滤、基于表达式的指标或分组，以及派生指标。所以 `amount * 3 > 0.3` 会匹配 `amount` 为 0.1 的记录，因为 0.1 × 3 是 0.30000000000000004；`amount / 0.1 < 3` 会匹配 0.3。需要精确的地方（如金额），比较存储的字段，而不是计算值：在每个存储十进制数的后端上，字段与值的比较都是精确的。超出双精度范围的记录级计算表达式（`expression` 过滤、表达式分组或表达式指标）是无值（在允许表达式时由描述符约束 `computed-overflow-omitted` 声明），下溢的计算值是 0；只有 PostgreSQL 例外，它会拒绝该查询（`wow.query.out-of-range`），下溢也是如此；聚合分组之上的派生指标与窗口由核心计算，在每个后端上都会把非有限值转为 `null`。作为常量或比较值的次正规双精度数（小于 2.2250738585072014E-308 的非零值），除 ClickHouse 外的每个后端都会计算；ClickHouse 读不了这种值，会拒绝该查询（`storage-unsupported`）。
+计算值在每个后端上都是双精度，正如 `AggregationExpression` 所声明的：`expression` 过滤、基于表达式的指标或分组，以及派生指标。所以 `amount * 3 > 0.3` 会匹配 `amount` 为 0.1 的记录，因为 0.1 × 3 是 0.30000000000000004；`amount / 0.1 < 3` 会匹配 0.3。需要精确的地方（如金额），比较存储的字段，而不是计算值：在每个存储十进制数的后端上，字段与值的比较都是精确的。超出双精度范围的计算值（`expression` 过滤、表达式分组、表达式指标，或不读窗口的派生指标）是无值（在允许表达式时由描述符约束 `computed-overflow-omitted` 声明），下溢的计算值是 0；只有 PostgreSQL 例外，它会拒绝该查询（`wow.query.out-of-range`），下溢也是如此；读取窗口的派生指标在每个后端上都会把非有限值转为 `null`。作为常量或比较值的次正规双精度数（小于 2.2250738585072014E-308 的非零值），除 ClickHouse 外的每个后端都会计算；ClickHouse 读不了这种值，会拒绝该查询（`storage-unsupported`）。
 
 普通字段的聚合按存储的十进制数计算，只有后端按有限精度计算的地方例外；各后端在描述符的 `analysis.rounding` 中列出受影响的字段、函数与精度（`double` 或 `decimal128`）：
 
 | 计算 | 按存储的十进制数 | 按双精度 |
 | --- | --- | --- |
 | 普通字段的 `sum`、`avg`、`min` 和 `max` | 内存、PostgreSQL（十进制数与整数）、MongoDB（有界整数及 `min`、`max`；十进制数与无界整数的 `sum` 与 `avg` 舍入到 34 位 `decimal128`）、Elasticsearch（32 位整数）、ClickHouse（32 位及以下整数；`Decimal` 列与更宽整数的 `sum`、`min`、`max`） | Elasticsearch（十进制数与非 32 位整数）、PostgreSQL（浮点列的 `sum` 与 `avg`）、ClickHouse（`Decimal` 列与超过 32 位整数的 `avg`；浮点列的 `sum` 与 `avg`） |
-| 指标的 `having` 比较：2^53 + 1 的和大于 2^53，并等于操作数 `9007199254740993` | 内存、PostgreSQL（十进制数与整数）、MongoDB、ClickHouse（计数，或整数列、`Decimal` 列的 `sum`、`min`、`max`），以及每个后端上的计数，各自与操作数文本所写的数比较 | Elasticsearch 的 `sum`、`avg`、`min`、`max`（32 位整数除外），以及每个按双精度计算的指标（PostgreSQL：浮点列的 `sum` 与 `avg`；ClickHouse：`avg`、浮点列的 `sum` 与 `avg`），各自与操作数的双精度值比较 |
+| 指标的 `having` 比较：2^53 + 1 的和大于 2^53，并等于操作数 `9007199254740993` | 内存、PostgreSQL（十进制数与整数）、MongoDB、ClickHouse（计数，或整数列、`Decimal` 列的 `sum`、`min`、`max`），以及每个后端上的计数，各自与操作数文本所写的数比较 | Elasticsearch 的 `sum`、`avg`、`min`、`max`，以及每个按双精度计算的指标（PostgreSQL：浮点列的指标；ClickHouse：`avg`、浮点列的指标），各自与操作数的双精度值比较 |
 | 普通字段上 `histogram` 的键：10.50 在 `interval` 为 0.07 时是 10.50 | 内存、PostgreSQL（十进制数与整数）、MongoDB、ClickHouse（`Decimal` 或整数列） | Elasticsearch、PostgreSQL（浮点列）、ClickHouse（浮点列） |
 
 各后端声明的 `analysis.rounding`：
