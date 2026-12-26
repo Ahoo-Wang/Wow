@@ -100,6 +100,9 @@ class PostgresFailureLedgerTablesTest {
             every { getLong("next_attempt_at") } returns 0L
             every { getLong("revision") } returns 1L
             every { getString("from_incarnation") } returns null
+            every { getBoolean("parked") } returns true
+            every { getLong("skipped_from") } returns 0L
+            every { getString("awaited") } returns null
         }
 
         val unknown = PostgresFailureLedger.entryOf(rowWith("later-request", "later-mark"))

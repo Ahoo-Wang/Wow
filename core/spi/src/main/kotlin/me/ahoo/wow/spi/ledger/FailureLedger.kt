@@ -35,10 +35,15 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  * so two subscriptions of one name in two contexts never see, count, amend or resolve each other's entries.
  *
  * The ledger lives in the failing service's own storage; wow-ops only aggregates it. A store decides no transition
- * rule: it reads an entry ([parked]), replaces it conditionally ([replace]), records that a worker holds back an entry
+ * rule: it reads an entry ([row]), replaces it conditionally ([replace]), records that a worker holds back an entry
  * behind whichever parking stands ([hold]), and serves ordered scans and counts ([list], [due], [count],
- * [parkedSubscriptions]). Every parking, adoption, repark, resolution and amendment rule is Wow's own over these
- * operations, so every backend shares the same semantics.
+ * [parkedSubscriptions]). Every parking, adoption, repark, resolution, amendment and collection rule is Wow's own over
+ * these operations, so every backend shares the same semantics.
+ *
+ * An entry may outlive its parking ([ParkedAggregate.parked] is false): it then parks nothing, and keeps what an
+ * operator skipped or what is awaited of a retry's commands until that is of no more use. There is still one entry per
+ * subscription and aggregate, so the aggregate's next failure takes it over. Whoever asks what is parked does not see
+ * it ([parked], [list], [count], [hold]); whoever looks after a partition does ([row], [due], [parkedSubscriptions]).
  *
  * Every stored change of an entry gives it the next [ParkedAggregate.revision], and every new parking gives it a
  * distinct [ParkedAggregate.parkingId]. [replace] guards updates and deletes by `(parkingId, revision)` of `before`
@@ -65,13 +70,21 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  */
 @WowSpi
 interface FailureLedger {
-    /** The entry parking [ref] for [subscription], if any. */
-    suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate?
+    /** The entry of [ref] for [subscription], if any: one that parks the aggregate, or what remains of a parking. */
+    suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate?
+
+    /**
+     * The entry parking [ref] for [subscription], if any: [row], unless what it reads parks nothing. A ledger that
+     * delegates to another and changes what [row] reads overrides this too, since delegation bypasses it.
+     */
+    suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+        row(subscription, ref)?.takeIf { it.parked }
 
     /**
      * Replaces the entry [before] with [after] in one atomic step:
      *
-     * - `null -> after`: inserts [after] only when no entry exists for `(after.subscription, after.ref)`.
+     * - `null -> after`: inserts [after] only when no entry exists for `(after.subscription, after.ref)`, one that
+     *   parks nothing ([ParkedAggregate.parked] is false) included.
      * - `before -> null`: deletes the entry only while it still matches [before]'s `(parkingId, revision)`.
      * - `before -> after`: replaces the entry (including placement columns) only while it still matches [before]'s
      *   `(parkingId, revision)`. Rejects key mutations (`before.subscription != after.subscription ||
@@ -89,7 +102,8 @@ interface FailureLedger {
     /**
      * Records that a worker holds back an entry behind whichever parking of [ref] stands for [subscription]:
      * unconditionally increments `revision` by 1 in one round trip without touching any other column, invalidating
-     * concurrent revision-fenced resolves.
+     * concurrent revision-fenced resolves. An entry that parks nothing holds nothing back: it is left as it is, in the
+     * same step.
      *
      * Throwing means the write's outcome is unknown; a backend never returns `false` when its write may have landed.
      *
@@ -100,7 +114,8 @@ interface FailureLedger {
     /**
      * Up to [limit] aggregates [subscription] has parked, ordered by aggregate (context, aggregate name, tenant, id,
      * each compared by code point), starting after [after] (exclusive; null from the start), only [tenantId]'s when
-     * given. Pass the last entry's ref as [after] to read the next page.
+     * given. Pass the last entry's ref as [after] to read the next page. An entry that parks nothing is left out, and
+     * takes no place in a page.
      */
     suspend fun list(
         subscription: SubscriptionId,
@@ -115,6 +130,10 @@ interface FailureLedger {
      * operator since the owner last looked) or not after [now]; at [ParkedAggregate.NEVER], every entry of
      * [partitions], as a node that acquires a partition reads them.
      *
+     * The same rule serves the entries that park nothing, so a caller tells them apart by [ParkedAggregate.parked]. One
+     * that only keeps what was skipped has no next attempt: every scan returns it, to take it off once the stored
+     * checkpoint has passed it. One that awaits receipts is returned once the time it waits is over.
+     *
      * Ordered by [ParkedAggregate.partition] ascending, then [ParkedAggregate.nextAttemptAt] ascending with `null`
      * (unscheduled) first, then aggregate ([list]'s code-point order), starting after [after] (exclusive; null from
      * the start): pass the last entry's cursor ([DueCursor.of]) as [after] to read the next page.
@@ -127,20 +146,18 @@ interface FailureLedger {
         limit: Int = DEFAULT_PAGE,
     ): List<ParkedAggregate>
 
-    /** How many aggregates [subscription] has parked, counted up to [max]: [max] when there are more. */
+    /**
+     * How many aggregates [subscription] has parked, counted up to [max]: [max] when there are more. An entry that
+     * parks nothing is not counted.
+     */
     suspend fun count(subscription: SubscriptionId, max: Int): Int
 
     /**
-     * The subset of [subscriptions] that hold at least one parked entry in this ledger, regardless of partition or
-     * schedule. Defaults to probing each distinct subscription with [count]; backends may override this to answer in
-     * a single round trip.
+     * The subset of [subscriptions] that hold at least one entry in this ledger, regardless of partition or schedule,
+     * and whether or not it parks its aggregate: what a node asks before it reads each subscription's entries ([due]),
+     * so one that only keeps what was skipped is not passed over. Answered in as few round trips as the store needs.
      */
-    suspend fun parkedSubscriptions(subscriptions: Collection<SubscriptionId>): Set<SubscriptionId> {
-        if (subscriptions.isEmpty()) {
-            return emptySet()
-        }
-        return subscriptions.distinct().filterTo(LinkedHashSet()) { count(it, 1) > 0 }
-    }
+    suspend fun parkedSubscriptions(subscriptions: Collection<SubscriptionId>): Set<SubscriptionId>
 
     companion object {
         /** The page size of [list] and [due] when none is given. */

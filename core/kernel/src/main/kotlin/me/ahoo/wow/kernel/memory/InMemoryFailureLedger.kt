@@ -33,7 +33,7 @@ class InMemoryFailureLedger : FailureLedger {
     private val lock = Mutex()
     private val subscriptions = HashMap<SubscriptionId, TreeMap<AggregateRef, ParkedAggregate>>()
 
-    override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+    override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
         lock.withLock { subscriptions[subscription]?.get(ref) }
 
     override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
@@ -80,7 +80,7 @@ class InMemoryFailureLedger : FailureLedger {
 
     override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean = lock.withLock {
         val parked = subscriptions[subscription] ?: return@withLock false
-        val existing = parked[ref] ?: return@withLock false
+        val existing = parked[ref]?.takeIf { it.parked } ?: return@withLock false
         parked[ref] = existing.copyWith(revision = existing.revision + 1)
         true
     }
@@ -90,7 +90,9 @@ class InMemoryFailureLedger : FailureLedger {
         after: AggregateRef?,
         limit: Int,
         tenantId: String?,
-    ): List<ParkedAggregate> = page(subscription, after, limit) { tenantId == null || it.ref.tenantId == tenantId }
+    ): List<ParkedAggregate> = page(subscription, after, limit) {
+        it.parked && (tenantId == null || it.ref.tenantId == tenantId)
+    }
 
     override suspend fun due(
         subscription: SubscriptionId,
@@ -116,7 +118,7 @@ class InMemoryFailureLedger : FailureLedger {
 
     override suspend fun count(subscription: SubscriptionId, max: Int): Int {
         require(max >= 1) { "At least one parked entry is counted." }
-        return lock.withLock { minOf(subscriptions[subscription]?.size ?: 0, max) }
+        return lock.withLock { minOf(subscriptions[subscription]?.values?.count { it.parked } ?: 0, max) }
     }
 
     override suspend fun parkedSubscriptions(subscriptions: Collection<SubscriptionId>): Set<SubscriptionId> {

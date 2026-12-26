@@ -665,7 +665,35 @@
         "revision" : {
           "$numberLong" : "0"
         },
-        "from_incarnation" : "inc-1"
+        "from_incarnation" : "inc-1",
+        "parked" : true,
+        "skipped" : {
+          "from" : {
+            "$numberLong" : "7"
+          },
+          "through" : {
+            "$numberLong" : "120"
+          }
+        },
+        "awaited" : {
+          "version" : {
+            "$numberInt" : "5"
+          },
+          "retries" : {
+            "$numberInt" : "1"
+          },
+          "automatic" : true,
+          "commands" : [ "cmd-1", "cmd-2" ],
+          "receipt" : {
+            "partition" : {
+              "$numberInt" : "4"
+            },
+            "position" : {
+              "$numberLong" : "41"
+            },
+            "incarnation" : "topic-1"
+          }
+        }
       }
     }
   }

@@ -53,11 +53,12 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The [FailureLedger] of one service on MongoDB (documentation/designs/04-subscriptions.md §2), in the service's
- * own database: one document per parked (subscription, aggregate), keyed by a unique index on (service, subscription
- * context, subscription, context, aggregate name, tenant, id). The key starts with [service], the service the ledger
- * is of, then the subscription's context and name ([SubscriptionId]): services that share a database, and
- * subscriptions of one name in two contexts, see and modify only their own entries. The collection's layout is
- * recorded as format [FORMAT] ([MongoFormat]); a collection of another format is refused, not converted.
+ * own database: one document per (subscription, aggregate) that is parked, or whose parking left something behind
+ * ([MongoLedgerRemains]), keyed by a unique index on (service, subscription context, subscription, context, aggregate
+ * name, tenant, id). The key starts with [service], the service the ledger is of, then the subscription's context and
+ * name ([SubscriptionId]): services that share a database, and subscriptions of one name in two contexts, see and
+ * modify only their own entries. The collection's layout is recorded as format [FORMAT] ([MongoFormat]); a collection
+ * of another format is refused, not converted.
  *
  * Every write is one single-document operation: [replace] inserts if absent via a hinted `$setOnInsert` upsert
  * (under `ddl: none` the first insert makes sure of the key, [MongoUniqueKeys]), deletes under the two-field guard
@@ -102,7 +103,7 @@ class MongoFailureLedger(
         INDEXES.forEach { MongoFormat.index(ledger, it, ddl) }
     }
 
-    override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? = dispatcher.mongo {
+    override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? = dispatcher.mongo {
         ledger.find(keyFilter(subscription, ref)).first()?.let { entryOf(it) }
     }
 
@@ -142,6 +143,7 @@ class MongoFailureLedger(
             .append(NEXT_ATTEMPT_AT, after.nextAttemptAt)
             .append(REVISION, after.revision)
         after.fromIncarnation?.let { fields.append(FROM_INCARNATION, it) }
+        MongoLedgerRemains.appendTo(fields, after)
         val options = UpdateOptions().upsert(true).hintString(LEDGER_KEY)
         keys.hinted(ledger) {
             try {
@@ -161,6 +163,7 @@ class MongoFailureLedger(
         val updates = ArrayList<Bson>()
         appendPlacementUpdates(updates, before, after)
         appendRetryAndOperatorUpdates(updates, before, after)
+        updates += MongoLedgerRemains.updates(before, after)
         if (before.revision != after.revision || updates.isEmpty()) {
             updates += Updates.set(REVISION, after.revision)
         }
@@ -218,7 +221,8 @@ class MongoFailureLedger(
     }
 
     override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean = dispatcher.mongo {
-        ledger.updateOne(keyFilter(subscription, ref), NEXT_REVISION).matchedCount == 1L
+        val parking = Filters.and(keyFilter(subscription, ref), MongoLedgerRemains.IS_PARKED)
+        ledger.updateOne(parking, NEXT_REVISION).matchedCount == 1L
     }
 
     override suspend fun list(
@@ -230,7 +234,7 @@ class MongoFailureLedger(
         subscription,
         after,
         limit,
-        listOfNotNull(tenantId?.let { Filters.eq(TENANT_ID, it) }),
+        listOfNotNull(tenantId?.let { Filters.eq(TENANT_ID, it) }, MongoLedgerRemains.IS_PARKED),
     )
 
     override suspend fun parkedSubscriptions(subscriptions: Collection<SubscriptionId>): Set<SubscriptionId> {
@@ -280,7 +284,8 @@ class MongoFailureLedger(
     override suspend fun count(subscription: SubscriptionId, max: Int): Int {
         require(max >= 1) { "At least one parked entry is counted." }
         return dispatcher.mongo {
-            ledger.countDocuments(Filters.and(of(subscription)), CountOptions().limit(max)).toInt()
+            val parked = Filters.and(of(subscription) + MongoLedgerRemains.IS_PARKED)
+            ledger.countDocuments(parked, CountOptions().limit(max)).toInt()
         }
     }
 
@@ -366,6 +371,9 @@ class MongoFailureLedger(
             revision = document.getLong(REVISION),
             unknownRequest = storedRequest?.takeIf { request == null },
             unknownRecoverable = storedRecoverable.takeIf { knownRecoverable == null },
+            parked = document.getBoolean(MongoLedgerRemains.PARKED),
+            skipped = MongoLedgerRemains.skippedOf(document),
+            awaited = MongoLedgerRemains.awaitedOf(document),
         )
     }
 
@@ -395,7 +403,8 @@ class MongoFailureLedger(
          * The layout version of the collection: an entry is keyed by service and by its subscription's context and
          * name (`subscription_context`), in the key and both indexes; it holds its partition, its next attempt and its
          * revision; an applied spec's claim TTL is `claim_ttl_millis`, an operator's request to retry `RETRY`;
-         * `skip_only` is whether the source no longer holds what the entry is parked from.
+         * `skip_only` is whether the source no longer holds what the entry is parked from; `parked` is whether it holds
+         * its aggregate back, `skipped` and `awaited` what it keeps besides ([MongoLedgerRemains]).
          */
         const val FORMAT = 1
         const val LEDGER_KEY = "ledger_key"

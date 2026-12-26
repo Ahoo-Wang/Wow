@@ -58,9 +58,12 @@ class ReparkRecoverabilityTest {
                 }
             }
 
-        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            row(subscription, ref)?.takeIf { it.parked }
+
+        override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
             check(!readFails.getAndSet(false)) { "The connection broke again." }
-            return inner.parked(subscription, ref)
+            return inner.row(subscription, ref)
         }
     }
     private val started = CopyOnWriteArrayList<SubscriptionRuntime>()

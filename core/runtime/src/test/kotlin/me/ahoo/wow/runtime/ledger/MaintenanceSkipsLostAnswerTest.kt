@@ -65,9 +65,12 @@ class MaintenanceSkipsLostAnswerTest {
 
         fun onRead(vararg failures: Throwable) = synchronized(readFailures) { readFailures.addAll(failures) }
 
-        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            row(subscription, ref)?.takeIf { it.parked }
+
+        override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
             synchronized(readFailures) { readFailures.removeFirstOrNull() }?.let { throw it }
-            return inner.parked(subscription, ref)
+            return inner.row(subscription, ref)
         }
 
         override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {

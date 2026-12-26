@@ -44,6 +44,10 @@ internal class PostgresFailureLedgerTables(val name: String) {
             from_incarnation text,
             skip_only boolean NOT NULL DEFAULT false,
             $RETRY_COLUMNS,
+            parked boolean NOT NULL DEFAULT true,
+            skipped_from bigint,
+            skipped_through bigint,
+            awaited text,
             CONSTRAINT "$primaryKey" PRIMARY KEY ($KEY)
         )
     """.trimIndent()
@@ -61,37 +65,41 @@ internal class PostgresFailureLedgerTables(val name: String) {
         "CREATE INDEX IF NOT EXISTS \"$tenantIndex\" ON $table ($SUBSCRIPTION_COLUMNS, $TENANT_ORDER)",
     )
 
-    /** Inserts a new parked entry if absent: key (7), place (8), retry state (8), revision (1). */
+    /**
+     * Inserts a new entry if absent: key (7), place (8), retry state (8), revision (1), and what it holds besides its
+     * parking (4).
+     */
     val insert = """
-        INSERT INTO $table ($KEY, $PLACE, $RETRY_STATE, revision)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO $table ($KEY, $PLACE, $RETRY_STATE, revision, $REMAINS)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT ($KEY) DO NOTHING
     """.trimIndent()
 
-    /** Deletes a parked entry while its two guard fields still match: key (7), guard (2). */
+    /** Deletes an entry while its two guard fields still match: key (7), guard (2). */
     val delete = "DELETE FROM $table WHERE $MATCH AND $GUARD"
 
-    /** Updates only the changed columns of a parked entry while its two guard fields still match. */
+    /** Updates only the changed columns of an entry while its two guard fields still match. */
     fun update(assignments: List<String>): String =
         "UPDATE $table SET ${assignments.joinToString(", ")} WHERE $MATCH AND $GUARD"
 
     /** Says that an entry is held back behind whichever parking is there: bumps revision alone (HOT-eligible). */
-    val hold = "UPDATE $table SET revision = revision + 1 WHERE $MATCH"
+    val hold = "UPDATE $table SET revision = revision + 1 WHERE $MATCH AND parked"
 
-    val parked = "SELECT * FROM $table WHERE $MATCH"
+    /** An entry by its key, whether or not it parks its aggregate. */
+    val row = "SELECT * FROM $table WHERE $MATCH"
 
-    val listFirst = "SELECT * FROM $table WHERE $OF_SUBSCRIPTION ORDER BY $ORDER LIMIT ?"
+    val listFirst = "SELECT * FROM $table WHERE $OF_SUBSCRIPTION AND parked ORDER BY $ORDER LIMIT ?"
 
     val listAfter =
-        "SELECT * FROM $table WHERE $OF_SUBSCRIPTION AND ($ORDER) > (?, ?, ?, ?) ORDER BY $ORDER LIMIT ?"
+        "SELECT * FROM $table WHERE $OF_SUBSCRIPTION AND ($ORDER) > (?, ?, ?, ?) AND parked ORDER BY $ORDER LIMIT ?"
 
     /** A tenant's first page: the service, the subscription's context and name, the tenant, the limit. */
     val listTenantFirst =
-        "SELECT * FROM $table WHERE $OF_SUBSCRIPTION AND tenant_id = ? ORDER BY $ORDER LIMIT ?"
+        "SELECT * FROM $table WHERE $OF_SUBSCRIPTION AND tenant_id = ? AND parked ORDER BY $ORDER LIMIT ?"
 
     /** A tenant's next page: the key read last, the tenant, the limit. */
     val listTenantAfter = "SELECT * FROM $table WHERE $OF_SUBSCRIPTION AND ($ORDER) > (?, ?, ?, ?) " +
-        "AND tenant_id = ? ORDER BY $ORDER LIMIT ?"
+        "AND tenant_id = ? AND parked ORDER BY $ORDER LIMIT ?"
 
     /**
      * What is due in sorted distinct partitions, ordered by partition ascending, then `next_attempt_at` ascending with
@@ -161,9 +169,12 @@ internal class PostgresFailureLedgerTables(val name: String) {
     """.trimIndent()
 
     /** Counts up to a bound: the service, the subscription's context and name, the bound. */
-    val count = "SELECT count(*) FROM (SELECT 1 FROM $table WHERE $OF_SUBSCRIPTION LIMIT ?) AS parked"
+    val count = "SELECT count(*) FROM (SELECT 1 FROM $table WHERE $OF_SUBSCRIPTION AND parked LIMIT ?) AS counted"
 
-    /** Probes which of the given subscriptions hold at least one parked entry in one round trip via the primary key. */
+    /**
+     * Probes which of the given subscriptions hold at least one entry, whether or not it parks its aggregate, in one
+     * round trip via the primary key.
+     */
     val parkedSubscriptions = """
         SELECT s.ctx, s.sub
         FROM unnest(?::text[], ?::text[]) AS s(ctx, sub)
@@ -178,7 +189,8 @@ internal class PostgresFailureLedgerTables(val name: String) {
          * The layout version of the table: an entry is keyed by service and by its subscription's context and name
          * (`subscription_context`, `subscription`), in the key and both indexes; it holds its partition, its next
          * attempt and its revision; an applied spec's claim TTL is `retry_claim_ttl_millis`, an operator's request to
-         * retry `RETRY`; `skip_only` is whether the source no longer holds what the entry is parked from.
+         * retry `RETRY`; `skip_only` is whether the source no longer holds what the entry is parked from; `parked` is
+         * whether it holds its aggregate back, and [REMAINS] what it keeps besides, or once it does not.
          */
         const val FORMAT = 1
 
@@ -208,6 +220,12 @@ internal class PostgresFailureLedgerTables(val name: String) {
             "parking_id, partition, from_version, reason, failed_at, from_position, skip_only, from_incarnation"
         private const val RETRY_STATE = "retries, last_retry_at, retry_max_retries, retry_initial_backoff_millis, " +
             "retry_claim_ttl_millis, recoverable, request, next_attempt_at"
+
+        /**
+         * Whether the entry parks its aggregate, the first ordinal and the last sequence of what was skipped (both null
+         * when nothing was), and what is awaited, a JSON object ([PostgresAwaitedReceipts]) no statement looks into.
+         */
+        private const val REMAINS = "parked, skipped_from, skipped_through, awaited"
 
         private val IDENTIFIER = Regex("[a-z_][a-z0-9_]{0,62}")
         private const val ORDER = "context, aggregate, tenant_id, aggregate_id"

@@ -638,6 +638,9 @@ class ParkedRoutesTest {
     fun `a ledger that is unavailable is a problem the client retries after a while (R2_3-8)`() {
         val down = object : FailureLedger by ledger {
             override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+                row(subscription, ref)?.takeIf { it.parked }
+
+            override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
                 throw StorageUnavailableException(
                     "The Elasticsearch index [wow_orders_v1] has no active primary shard.",
                 )

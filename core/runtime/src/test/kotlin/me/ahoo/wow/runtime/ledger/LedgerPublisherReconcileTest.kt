@@ -563,9 +563,12 @@ class LedgerPublisherReconcileTest {
         private val pointReads: AtomicInteger,
         private val listCalls: AtomicInteger,
     ) : FailureLedger by delegate {
-        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            row(subscription, ref)?.takeIf { it.parked }
+
+        override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
             pointReads.incrementAndGet()
-            return delegate.parked(subscription, ref)
+            return delegate.row(subscription, ref)
         }
 
         override suspend fun list(

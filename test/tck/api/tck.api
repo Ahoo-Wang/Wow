@@ -161,7 +161,7 @@ protected final class me/ahoo/wow/tck/ledger/FailureLedgerContextsSpec$Companion
 	public final fun getSPEC ()Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;
 }
 
-public abstract class me/ahoo/wow/tck/ledger/FailureLedgerParkingSpec {
+public abstract class me/ahoo/wow/tck/ledger/FailureLedgerParkingSpec : me/ahoo/wow/tck/ledger/FailureLedgerRemainsSpec {
 	public fun <init> ()V
 	public final fun a claimed request stays on its entry until claim lapses, and only one of two owners claims it ()V
 	public final fun a hold voids a resolve at a prior revision and races cleanly with resolve (#10760) ()V
@@ -176,6 +176,23 @@ public abstract class me/ahoo/wow/tck/ledger/FailureLedgerParkingSpec {
 	public final fun applyRetrySpec and revision ops naming a parking never land on a resolved and reparked entry at rev 0 (#8969, #9385) ()V
 	public final fun concurrent disjoint adoptions merge all operator fields atomically (#8961) ()V
 	protected abstract fun createLedger ()Lme/ahoo/wow/spi/ledger/FailureLedger;
+}
+
+public abstract class me/ahoo/wow/tck/ledger/FailureLedgerRemainsSpec {
+	public fun <init> ()V
+	public final fun a hold and a skip of one parking never both succeed ()V
+	public final fun a rejection goes on with the retries its execution spent, and its copy changes nothing ()V
+	public final fun a rejection that races the end of its retry parks with the retries spent, whichever comes first ()V
+	public final fun a replace changes what remains under the same guard, and an insert is refused by it ()V
+	public final fun a retry hands over what it awaits, and the last receipt takes the entry off ()V
+	public final fun a skip leaves a marker that the aggregate's next failure carries on ()V
+	public final fun a subscription whose entries park nothing is still one that holds entries ()V
+	public final fun an entry that parks nothing is neither parked, listed, counted nor held ()V
+	protected abstract fun createLedger ()Lme/ahoo/wow/spi/ledger/FailureLedger;
+	public final fun every scan finds what was skipped, and what is awaited once its time is over ()V
+	public final fun receipts that come at once each take their own command off ()V
+	public final fun what remains is taken off one by one, or at once, only as it was read ()V
+	public final fun what was skipped and what is awaited are stored and read back whole, parked or not ()V
 }
 
 public abstract class me/ahoo/wow/tck/ledger/FailureLedgerSpec {

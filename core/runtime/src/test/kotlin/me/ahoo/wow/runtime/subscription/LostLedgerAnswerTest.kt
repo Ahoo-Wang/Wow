@@ -105,10 +105,13 @@ class LostLedgerAnswerTest {
             return inner.due(subscription, partitions, now, after, limit)
         }
 
-        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            row(subscription, ref)?.takeIf { it.parked }
+
+        override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
             removed?.takeIf { unseen.getAndDecrement() > 0 }?.let { return it }
             beforeRead.getAndSet(null)?.invoke()
-            return inner.parked(subscription, ref)
+            return inner.row(subscription, ref)
         }
 
         override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean = when {

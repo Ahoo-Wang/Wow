@@ -65,6 +65,13 @@ import kotlin.time.Duration
  * ([me.ahoo.wow.spi.transport.PartitionedSource.incarnation]): null for a log, and for a source that tells none. The
  * ledger stores and returns it; what an entry of another incarnation means is its subscription's to decide.
  *
+ * [parked] is whether the entry holds its aggregate back. One that does not is what remains of a parking that ended:
+ * what an operator skipped ([skipped]), what is awaited of the commands a retry sent ([awaited]), or both. It holds
+ * nothing back and no operator sees it, and the partition's owner takes it off once it is of no more use: what was
+ * skipped, once the stored checkpoint has passed it; what is awaited, at [nextAttemptAt] at the latest, for receipts
+ * that never come ([nextAttemptAt] is null when nothing is awaited). It keeps the [parkingId] of the parking that
+ * ended; the aggregate's next failure parks it under another. An entry that parks its aggregate may carry both as well.
+ *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
@@ -107,6 +114,12 @@ class ParkedAggregate @InternalWowApi constructor(
      */
     val unknownRecoverable: String? = null,
     val parkingId: String = GlobalIdGenerator.UUID_V7.next(),
+    /** Whether the entry holds its aggregate back; false for what remains of a parking that ended. */
+    val parked: Boolean = true,
+    /** What an operator skipped of the aggregate in [partition], of the topic's [fromIncarnation]. */
+    val skipped: SkippedRange? = null,
+    /** What is awaited of the commands a retry of the aggregate sent to other contexts. */
+    val awaited: AwaitedReceipts? = null,
 ) {
     init {
         require(parkingId.isNotBlank()) { "A parking id is never blank." }
@@ -132,6 +145,9 @@ class ParkedAggregate @InternalWowApi constructor(
                 (unknownRecoverable.isNotBlank() && WireNames.entryOf<Recoverable>(unknownRecoverable) == null),
         ) {
             "An unknown recoverable must be a non-blank wire name not in Recoverable, not \"$unknownRecoverable\"."
+        }
+        require(parked || skipped != null || awaited != null) {
+            "An entry that does not park its aggregate holds what was skipped, what is awaited, or both."
         }
     }
 
@@ -183,6 +199,9 @@ class ParkedAggregate @InternalWowApi constructor(
         fromIncarnation: String? = this.fromIncarnation,
         unknownRequest: String? = this.unknownRequest,
         unknownRecoverable: String? = this.unknownRecoverable,
+        parked: Boolean = this.parked,
+        skipped: SkippedRange? = this.skipped,
+        awaited: AwaitedReceipts? = this.awaited,
     ): ParkedAggregate =
         ParkedAggregate(
             subscription,
@@ -204,6 +223,9 @@ class ParkedAggregate @InternalWowApi constructor(
             unknownRequest,
             unknownRecoverable,
             parkingId,
+            parked,
+            skipped,
+            awaited,
         )
 
     override fun toString(): String =
@@ -213,7 +235,10 @@ class ParkedAggregate @InternalWowApi constructor(
             "recoverable=$recoverable, request=$request, nextAttemptAt=$nextAttemptAt, revision=$revision, " +
             "fromIncarnation=$fromIncarnation" +
             (unknownRequest?.let { ", unknownRequest=$it" }.orEmpty()) +
-            (unknownRecoverable?.let { ", unknownRecoverable=$it" }.orEmpty()) + ")"
+            (unknownRecoverable?.let { ", unknownRecoverable=$it" }.orEmpty()) +
+            (if (parked) "" else ", parked=false") +
+            (skipped?.let { ", skipped=$it" }.orEmpty()) +
+            (awaited?.let { ", awaited=$it" }.orEmpty()) + ")"
 
     companion object {
         /** The [nextAttemptAt] of an entry that is not retried automatically: never due until it changes. */
@@ -249,6 +274,9 @@ class ParkedAggregate @InternalWowApi constructor(
             unknownRequest: String? = null,
             unknownRecoverable: String? = null,
             parkingId: String = GlobalIdGenerator.UUID_V7.next(),
+            parked: Boolean = true,
+            skipped: SkippedRange? = null,
+            awaited: AwaitedReceipts? = null,
         ): ParkedAggregate =
             ParkedAggregate(
                 subscription,
@@ -270,6 +298,9 @@ class ParkedAggregate @InternalWowApi constructor(
                 unknownRequest,
                 unknownRecoverable,
                 parkingId,
+                parked,
+                skipped,
+                awaited,
             )
     }
 }

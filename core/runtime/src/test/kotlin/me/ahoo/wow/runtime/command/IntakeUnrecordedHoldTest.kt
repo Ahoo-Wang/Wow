@@ -503,14 +503,17 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         val retryReads = AtomicInteger()
         val armed = AtomicBoolean(false)
         val ledger = object : FailureLedger by innerLedger {
-            override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+            override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+                row(subscription, ref)?.takeIf { it.parked }
+
+            override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
                 // Read #1 = placeOf, #2 = worker.retry (sets State.Retrying), #3 = ParkedRetryRun.currentEntry
                 // (after State.Retrying is set, before retryEntries reads offsets.end).
                 if (armed.get() && ref == this@IntakeUnrecordedHoldTest.ref && retryReads.incrementAndGet() == 3) {
                     currentEntryReached.complete(Unit)
                     currentEntryContinue.await()
                 }
-                return innerLedger.parked(subscription, ref)
+                return innerLedger.row(subscription, ref)
             }
         }
         val options = fastNodeOptions(maxAttempts = 1).let {

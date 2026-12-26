@@ -397,6 +397,9 @@ internal class FakeStore(
             }
 
             override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+                row(subscription, ref)?.takeIf { it.parked }
+
+            override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
                 storage.parked[subscription to ref]
         },
     )

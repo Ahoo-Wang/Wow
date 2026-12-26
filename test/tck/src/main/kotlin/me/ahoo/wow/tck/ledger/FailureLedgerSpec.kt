@@ -46,6 +46,7 @@ import kotlin.time.Duration.Companion.minutes
 /**
  * The [FailureLedger] contract (documentation/designs/04-subscriptions.md §2) every backend passes: raw row storage
  * (`parked`, `replace`, `hold`, `list`, `due`, `count`, `parkedSubscriptions`) and [ParkedAggregates] rules over it.
+ * What an entry that parks nothing is to each of them, `row` included, is [FailureLedgerRemainsSpec]'s.
  * A backend's test extends it and supplies a ledger from [createLedger].
  */
 @WowSpi

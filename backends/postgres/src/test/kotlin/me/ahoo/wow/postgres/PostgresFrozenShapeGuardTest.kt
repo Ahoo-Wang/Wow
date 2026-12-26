@@ -26,6 +26,7 @@ import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.postgres.ledger.PostgresAwaitedReceipts
 import me.ahoo.wow.postgres.ledger.PostgresFailureLedgerTables
 import me.ahoo.wow.postgres.reservation.PostgresReservationStore
 import me.ahoo.wow.postgres.reservation.PostgresReservationTables
@@ -40,6 +41,8 @@ import me.ahoo.wow.postgres.timer.PostgresTimerTables
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.ledger.AwaitedReceipts
+import me.ahoo.wow.spi.ledger.ReceiptMark
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.KeyChanges
@@ -68,7 +71,8 @@ import kotlin.io.path.writeText
  * - Complete DDL statements (tables, columns, types, collations, nullability, defaults, PK/UNIQUE/CHECK constraints,
  *   and partial/secondary indexes) for every store table.
  * - Write-side raw row bindings and JSON payloads (log events/headers/access/operator/causation, `access_walk`,
- *   reservation holds, snapshot `schedules`/operators, timer `rule`/`body`/`headers`/`status`/`outcome`).
+ *   reservation holds, snapshot `schedules`/operators, timer `rule`/`body`/`headers`/`status`/`outcome`, the failure
+ *   ledger's `awaited`).
  * - Stored wire names for enum columns (`TimerStatus`, `Recoverable`, `LedgerRequest`, `SnapshotFill`).
  * - Identifier truncation and hashing (`PostgresIdentifiers.limited`).
  *
@@ -118,6 +122,7 @@ class PostgresFrozenShapeGuardTest {
             "reservation_write" to captureReservationWrites(),
             "snapshot_json_write" to sampleSnapshotJsonWrite(),
             "timer_write" to captureTimerWrite(),
+            "failure_ledger_awaited" to sampleAwaitedReceipts(),
             "wire_enum_values" to linkedMapOf(
                 "timer_status" to TimerStatus.entries.associate { it.name to WireNames.of(it) },
                 "recoverable" to Recoverable.entries.associate { it.name to WireNames.of(it) },
@@ -157,6 +162,21 @@ class PostgresFrozenShapeGuardTest {
         ),
         "operator" to WowJson.mapper.readTree(
             PostgresOperators.encode(Operator("u-42", "t1", actedElsewhere = true)),
+        ),
+    )
+
+    private fun sampleAwaitedReceipts(): Map<String, Any?> = linkedMapOf(
+        "pending" to PostgresAwaitedReceipts.textOf(
+            AwaitedReceipts(version = 3, retries = 2, automatic = true, commands = linkedSetOf("cmd-2", "cmd-1")),
+        ),
+        "answered" to PostgresAwaitedReceipts.textOf(
+            AwaitedReceipts(
+                version = 3,
+                retries = 2,
+                automatic = true,
+                commands = emptySet(),
+                receipt = ReceiptMark(partition = 4, position = 41, incarnation = "topic-1"),
+            ),
         ),
     )
 

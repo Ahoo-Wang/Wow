@@ -42,12 +42,13 @@ import kotlin.time.Duration.Companion.minutes
  * The parking rules [ParkedAggregates] enforces over every [FailureLedger] backend: `parkingId` token fencing,
  * request ownership across reparks and re-homes (including when the clock stands still or steps back), claimed
  * requests, holds racing resolves, adoption merging (including unrecognized future requests and recoverability marks),
- * and concurrent races. A backend's test extends it and supplies a ledger from [createLedger].
+ * and concurrent races; and, as [FailureLedgerRemainsSpec], what an entry keeps besides its parking or once it ended.
+ * A backend's test extends it and supplies a ledger from [createLedger].
  */
 @WowSpi
-abstract class FailureLedgerParkingSpec {
+abstract class FailureLedgerParkingSpec : FailureLedgerRemainsSpec() {
     /** A ledger. Ledgers may share storage: each test uses subscriptions of its own. */
-    protected abstract fun createLedger(): FailureLedger
+    abstract override fun createLedger(): FailureLedger
 
     private val subscription = SubscriptionId(CONTEXT, "sub-" + UUID.randomUUID())
     private val ref: AggregateRef = AggregateType(CONTEXT, "order").ref("tenant", "a")

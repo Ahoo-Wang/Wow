@@ -151,7 +151,10 @@ class ParkedReplayTest {
             else -> inner.replace(before, after)
         }
 
-        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            row(subscription, ref)?.takeIf { it.parked }
+
+        override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
             if (ref == cart("x")) {
                 onCheck?.let { hold ->
                     onCheck = null
@@ -162,7 +165,7 @@ class ParkedReplayTest {
                 failReadOf = null
                 error("The ledger is unavailable.")
             }
-            val found = inner.parked(subscription, ref)
+            val found = inner.row(subscription, ref)
             if (ref == cart("x")) {
                 afterRead?.invoke(found)
                 if (afterCheck != null && skipReads-- <= 0) {

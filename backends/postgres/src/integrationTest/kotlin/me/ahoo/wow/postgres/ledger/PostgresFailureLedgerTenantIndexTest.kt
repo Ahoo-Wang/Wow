@@ -76,8 +76,9 @@ class PostgresFailureLedgerTenantIndexTest {
         listOf(first, after).forEach { plan ->
             plan.assert().contains("Index Scan using ${table}__tenant on").doesNotContain("Sort")
         }
-        // The next page seeks to the key read last: its comparison is an index condition, no filter.
-        after.assert().contains("ROW(context, aggregate, tenant_id, aggregate_id) > ROW(").doesNotContain("Filter")
+        // The next page seeks to the key read last: its comparison is an index condition; `parked` is a filter.
+        after.assert().contains("ROW(context, aggregate, tenant_id, aggregate_id) > ROW(")
+        after.lines().map { it.trim() }.filter { "Filter" in it }.assert().containsExactly("Filter: parked")
     }
 
     /** The plan of [sql], its text parameters [values] then a limit, when neither a sequential scan nor a sort may answer it. */

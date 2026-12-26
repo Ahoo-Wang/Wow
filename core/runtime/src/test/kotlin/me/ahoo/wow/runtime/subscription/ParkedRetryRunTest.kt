@@ -71,9 +71,12 @@ class ParkedRetryRunTest {
     private var onRead: suspend (Int) -> Unit = {}
     private val reads = AtomicInteger()
     private val ledger = object : FailureLedger by inner {
-        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            row(subscription, ref)?.takeIf { it.parked }
+
+        override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
             if (ref == cart("x")) onRead(reads.incrementAndGet())
-            return inner.parked(subscription, ref)
+            return inner.row(subscription, ref)
         }
     }
 

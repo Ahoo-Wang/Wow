@@ -89,12 +89,15 @@ class AtOnceSkipStaleTest {
     private var hidden = false
 
     private val ledger = object : FailureLedger by inner {
-        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            row(subscription, ref)?.takeIf { it.parked }
+
+        override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
             if (ref == cart("x")) {
                 xReads.incrementAndGet()
                 if (hidden) return null
             }
-            val found = inner.parked(subscription, ref)
+            val found = inner.row(subscription, ref)
             if (ref == cart("x") && holdAt.get() >= 0 && holdAt.getAndDecrement() == 0) {
                 readHeld.complete(Unit)
                 proceed.await()

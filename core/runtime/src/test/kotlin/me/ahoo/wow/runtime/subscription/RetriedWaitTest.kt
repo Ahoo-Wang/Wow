@@ -421,12 +421,15 @@ class RetriedWaitTest {
         val pauseAtCurrent = CompletableDeferred<Unit>()
         val resumeCurrent = CompletableDeferred<Unit>()
         val pausingLedger = object : FailureLedger by ledger {
-            override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+            override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+                row(subscription, ref)?.takeIf { it.parked }
+
+            override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
                 if (reads.incrementAndGet() == 3) {
                     pauseAtCurrent.complete(Unit)
                     resumeCurrent.await()
                 }
-                return ledger.parked(subscription, ref)
+                return ledger.row(subscription, ref)
             }
         }
         val projection = Subscription.coalescing(SAGA, SubscriptionFilter("shop"), FunctionKind.PROJECT) { entry ->

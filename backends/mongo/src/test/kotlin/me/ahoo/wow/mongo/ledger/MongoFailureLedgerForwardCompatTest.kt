@@ -92,6 +92,7 @@ class MongoFailureLedgerForwardCompatTest {
         .append(MongoFailureLedger.REQUEST, request)
         .append(MongoFailureLedger.NEXT_ATTEMPT_AT, null)
         .append(MongoFailureLedger.REVISION, 1L)
+        .append(MongoLedgerRemains.PARKED, true)
 
     @Test
     fun `parked keeps unknown request and unknown recoverable distinct and replace diffs columns`(): Unit =
@@ -149,7 +150,9 @@ class MongoFailureLedgerForwardCompatTest {
             every { updateOne(capture(filter), capture(update)) } returns UpdateResult.acknowledged(1L, 1L, null)
         }
         ledger(collection).hold(subscription, ref).assert().isTrue()
-        filter.captured.toBsonDocument().toJson().assert().doesNotContain("revision", "failed_at")
+        filter.captured.toBsonDocument().toJson().assert()
+            .contains(""""parked": true""")
+            .doesNotContain("revision", "failed_at")
         update.captured.toBsonDocument().toJson().assert()
             .contains("\$inc", "revision")
             .doesNotContain("retry_spec", "recoverable", "request")

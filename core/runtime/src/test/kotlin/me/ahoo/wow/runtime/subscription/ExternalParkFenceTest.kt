@@ -67,7 +67,10 @@ class ExternalParkFenceTest {
             }
 
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
-            inner.parked(subscription, ref).also { afterRead?.also { afterRead = null }?.invoke() }
+            row(subscription, ref)?.takeIf { it.parked }
+
+        override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            inner.row(subscription, ref).also { afterRead?.also { afterRead = null }?.invoke() }
 
         override suspend fun due(
             subscription: SubscriptionId,

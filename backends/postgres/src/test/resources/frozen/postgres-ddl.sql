@@ -169,6 +169,10 @@ recoverable text NOT NULL DEFAULT 'unknown',
 request text,
 next_attempt_at bigint,
 revision bigint NOT NULL DEFAULT 0,
+            parked boolean NOT NULL DEFAULT true,
+            skipped_from bigint,
+            skipped_through bigint,
+            awaited text,
             CONSTRAINT "wow_failure_ledger__pkey" PRIMARY KEY (service, subscription_context, subscription, context, aggregate, tenant_id, aggregate_id)
         );
 
