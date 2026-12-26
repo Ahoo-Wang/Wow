@@ -25,9 +25,11 @@ import me.ahoo.wow.spi.observation.ObservedEvent
  * The background loops of a node (RT-5). Each one runs through [launchLoop] or [launchWorker], which hold the property
  * the node's liveness rests on: no loop ends while its scope runs without the node going not-live.
  *
- * A round handles its own failures, as each loop always did: it logs one and waits as it says, so a loop's timing is
- * its round's alone. Whatever escapes a round while the loop's scope is still active ends the loop, for nothing
- * restarts it, and is recorded by the node's [NodeFatals], told through the scope's context ([NodeFatals.contextOf]):
+ * A round handles its own failures and waits as it says, so a loop's timing is its round's alone. It tells how it went
+ * through the [LoopReport] its loop carries ([reportRound]), so a loop whose rounds keep failing is named by the node's
+ * `loops` health ([LoopsHealth]). Whatever escapes a round while the loop's scope is still active ends the loop, for
+ * nothing restarts it, and is recorded by the node's [NodeFatals], told through the scope's context
+ * ([NodeFatals.contextOf]):
  *
  * - a fatal error ([NodeFatals.isFatal]) as any other fatal error: the node steps out and its liveness is `DOWN`;
  * - anything else (an `Error` such as a failed initializer, a linkage error, an assertion or a stack overflow in the
@@ -48,9 +50,12 @@ import me.ahoo.wow.spi.observation.ObservedEvent
  * A scope built without a node's [NodeFatals] (a part built on its own, in a test) logs the end at ERROR.
  */
 
-/** Runs [round] in this scope again and again, until the scope stops; see the file description for what ends it. */
-internal fun CoroutineScope.launchLoop(loop: String, round: suspend () -> Unit): Job =
-    launchWorker(loop) {
+/**
+ * Runs [round] in this scope again and again, until the scope stops; see the file description for what ends it. A loop
+ * whose rounds wait to be given work is [onDemand] ([LoopReport.onDemand]).
+ */
+internal fun CoroutineScope.launchLoop(loop: String, onDemand: Boolean = false, round: suspend () -> Unit): Job =
+    launchWorker(loop, onDemand) {
         round()
         true
     }
@@ -59,21 +64,30 @@ internal fun CoroutineScope.launchLoop(loop: String, round: suspend () -> Unit):
  * Runs [round] in this scope again and again while it returns true, as a lane that ends once its channel closes, and
  * until the scope stops; see the file description for what ends it otherwise.
  */
-internal fun CoroutineScope.launchWorker(loop: String, round: suspend () -> Boolean): Job = launch {
-    try {
-        var going = true
-        while (going && isActive) {
-            going = round()
+internal fun CoroutineScope.launchWorker(
+    loop: String,
+    onDemand: Boolean = false,
+    round: suspend () -> Boolean,
+): Job {
+    val report = LoopReport.open(coroutineContext, loop, onDemand)
+    val running = launch(report) {
+        try {
+            var going = true
+            while (going && isActive) {
+                going = round()
+            }
+        } catch (cancelled: CancellationException) {
+            if (!isActive) {
+                throw cancelled
+            }
+            // Not the loop's own stop: a cancellation that escaped a round, as of a timeout.
+            NodeFatals.ended(coroutineContext, loop, cancelled)
+        } catch (@Suppress("TooGenericExceptionCaught") escaped: Throwable) {
+            NodeFatals.ended(coroutineContext, loop, escaped)
         }
-    } catch (cancelled: CancellationException) {
-        if (!isActive) {
-            throw cancelled
-        }
-        // Not the loop's own stop: a cancellation that escaped a round, as of a timeout.
-        NodeFatals.ended(coroutineContext, loop, cancelled)
-    } catch (@Suppress("TooGenericExceptionCaught") escaped: Throwable) {
-        NodeFatals.ended(coroutineContext, loop, escaped)
     }
+    running.invokeOnCompletion { report.clear() }
+    return running
 }
 
 /**

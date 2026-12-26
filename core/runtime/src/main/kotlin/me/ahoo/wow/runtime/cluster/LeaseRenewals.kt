@@ -23,6 +23,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.health.launchWorker
+import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -83,12 +84,13 @@ internal class LeaseRenewals(
      */
     fun launchIn(scope: CoroutineScope, steppedOut: () -> Boolean, ended: suspend (String) -> Unit): Job {
         val owner = scope.coroutineContext.job
-        val loop = scope.launchWorker("lease renewals") {
+        val loop = scope.launchWorker("lease renewals", onDemand = true) {
             if (steppedOut()) {
                 return@launchWorker false
             }
             val started = timeSource.markNow()
-            runLogged(node, group, "renew leases", NEXT_ROUND) { renew() }
+            // One with no lease left to renew, all of them lost to failed renewals say, does not show that they work.
+            reportRound("renew the leases", Round::asked) { renew().also { round -> round.failure?.let { throw it } } }
             delay(options.renewInterval - started.elapsedNow())
             true
         }
@@ -112,8 +114,9 @@ internal class LeaseRenewals(
      * overdue by then holds the node's acquisitions back, as [loseOverdue] does. A released lease is not asked.
      */
     @Suppress("TooGenericExceptionCaught") // A failed renewal is retried on the next round.
-    suspend fun renew() {
+    suspend fun renew(): Round {
         val started = timeSource.markNow()
+        var thrown: Exception? = null
         // A lease left unrenewed too long is taken as lost here, not renewed.
         val overdue = loseOverdue()
         // A lease this node released, or is releasing, is no longer renewed: it ends released, or expires by its TTL.
@@ -130,9 +133,7 @@ internal class LeaseRenewals(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                logger.warn(
-                    failure
-                ) { "$node failed to renew ${held.size} leases of ${group.display}; retrying on the next round." }
+                thrown = failure
                 null
             }
             var woke = false
@@ -163,7 +164,11 @@ internal class LeaseRenewals(
             }
         }
         report(RenewalRound(group, node, held.size + overdue, lost, failed, started.elapsedNow()))
+        return Round(asked = held.isNotEmpty(), thrown)
     }
+
+    /** What came of a round ([renew]), for the loop's report: whether it [asked] the store, and what the call threw. */
+    class Round(val asked: Boolean, val failure: Exception?)
 
     /**
      * How [partition]'s lease fared in a round asked at [asked]: [renewed] the partitions renewed, null on a failure, in

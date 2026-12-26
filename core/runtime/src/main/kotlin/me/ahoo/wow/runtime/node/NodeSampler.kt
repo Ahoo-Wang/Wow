@@ -14,7 +14,6 @@
 package me.ahoo.wow.runtime.node
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,11 +25,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.runtime.health.RoundFailures
 import me.ahoo.wow.runtime.health.StoreActivity
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.runtime.subscription.SubscriptionPosition
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
+import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import java.util.concurrent.ConcurrentHashMap
@@ -96,13 +98,30 @@ class NodeSampler(
             return
         }
         running = CoroutineScope(context + SupervisorJob()).launchLoop("sampler") {
-            sample()
+            reportRound("tell the readers of the node's sample") { told(take()).throwAll() }
             delay(interval)
         }
     }
 
     /** Takes one sample, keeps it as [latest] and tells every listener of it. */
     suspend fun sample(): NodeSample {
+        val sample = take()
+        told(sample).failure()?.let { failure ->
+            logger.debug(failure.redacted()) {
+                "Node ${node.node} told not every reader of its sample: ${failure.message}."
+            }
+        }
+        return sample
+    }
+
+    /** Tells every listener of [sample], in order, a failing one isolated from the others: which of them failed. */
+    private suspend fun told(sample: NodeSample): RoundFailures {
+        val failures = RoundFailures()
+        listeners.forEachIndexed { index, listener -> failures.attempt("listener ${index + 1}") { listener(sample) } }
+        return failures
+    }
+
+    private suspend fun take(): NodeSample {
         val made = ConcurrentHashMap.newKeySet<String>()
         val sample = if (node.state == ServiceNode.State.RUNNING) {
             val unreadHeads = ConcurrentHashMap.newKeySet<CheckpointGroup>()
@@ -116,7 +135,6 @@ class NodeSampler(
         // A read the node no longer makes (a group handed off, a node stopped) is not failing any more.
         failing.keys.retainAll(made)
         latest = sample
-        listeners.forEach { listener -> quietly("tell a listener of its sample") { listener(sample) } }
         return sample
     }
 
@@ -205,17 +223,6 @@ class NodeSampler(
         logger.warn(failure) {
             "Node ${node.node} $what, and tries again every $interval; until it can, the node's health leaves it " +
                 "out and its gauges keep their last values."
-        }
-    }
-
-    @Suppress("TooGenericExceptionCaught") // A listener that fails is told the next sample anyway.
-    private suspend fun quietly(action: String, block: suspend () -> Unit) {
-        try {
-            block()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            logger.debug(failure) { "Node ${node.node} failed to $action; sampling again in $interval." }
         }
     }
 

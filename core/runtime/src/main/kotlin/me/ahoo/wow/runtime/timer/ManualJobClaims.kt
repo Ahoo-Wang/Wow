@@ -58,7 +58,7 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
             return ManualTimerClaim.None
         }
         val part = runner.partOf(loaded.partition)
-        if (part != null && !runner.reserveLocal(part, loaded.id)) {
+        if (part != null && !runner.reserveLocal(part, loaded)) {
             return ManualTimerClaim.InProgress
         }
         val claim = loaded.copyWith(
@@ -66,11 +66,13 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
             dueAt = realNow + options.claimTtl.inWholeMilliseconds,
         )
         var won = false
+        var threw = true
         try {
             won = store.settle(listOf(TimerChange(loaded, claim))).single()
+            threw = false
         } finally {
             if (!won) {
-                part?.sending?.remove(loaded.id)
+                runner.releaseLocal(part, loaded.id, if (threw) loaded else null)
             }
         }
         if (!won) {
@@ -119,7 +121,7 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
                 dueAt = runner.clock.millis() + options.claimTtl.inWholeMilliseconds,
             )
             val written = withContext(NonCancellable) {
-                runner.quietly("renew the claim of the timer ${from.id}") {
+                runner.writes.attempt("renew the claim of the timer ${from.id}") {
                     store.settle(listOf(TimerChange(from, renewed))).single()
                 }
             }
@@ -157,7 +159,7 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
         val owner = claim.loaded.owner
         val key = claim.loaded.key
         val current = withContext(NonCancellable) {
-            runner.quietly("read the claimed timer ${claim.loaded.id}") { Optional(store.find(owner, key)) }
+            runner.writes.attempt("read the claimed timer ${claim.loaded.id}") { Optional(store.find(owner, key)) }
         } ?: return ManualClaimState.UNKNOWN
         val timer = current.value
         return when {
@@ -185,6 +187,7 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
         withContext(NonCancellable) { released(claim, advance, realNow) }
 
     private suspend fun released(claim: ManualTimerClaim.Held, advance: Boolean, realNow: Long): Boolean {
+        var offered: Timer? = null
         try {
             val next = if (advance) {
                 runCatching { ScheduleSlots.afterFired(claim.claimed, realNow) }.getOrNull()
@@ -194,16 +197,19 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
                 runner.restoredPending(claim.loaded)
             }
             repeat(2) {
-                val written = runner.quietly("release the claim of the timer ${claim.loaded.id}") {
+                val written = runner.writes.attempt("release the claim of the timer ${claim.loaded.id}") {
                     store.settle(listOf(TimerChange(claim.claimed, next))).single()
                 }
                 when (written) {
                     true -> {
-                        runner.offer(next)
+                        offered = next
                         return true
                     }
 
-                    null -> return true
+                    null -> {
+                        offered = next
+                        return true
+                    }
 
                     false -> when (heldNow(claim)) {
                         ManualClaimState.HELD -> Unit // Released from that row at once.
@@ -214,7 +220,7 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
             }
             return true
         } finally {
-            claim.part?.sending?.remove(claim.loaded.id)
+            runner.releaseLocal(claim.part, claim.loaded.id, offered)
         }
     }
 
@@ -233,7 +239,7 @@ internal sealed interface ManualTimerClaim {
     data object Lapsed : ManualTimerClaim
 
     /** The claim [ManualJobClaims.claim] won, renewed while the run lasts ([ManualJobClaims.withClaim]). */
-    class Held(val loaded: Timer, claimed: Timer, val part: TimerRunner.Part?) : ManualTimerClaim {
+    class Held(val loaded: Timer, claimed: Timer, val part: TimerPart?) : ManualTimerClaim {
         /** The claimed row as the store last confirmed it: each renewal moves its deadline. */
         @Volatile
         var claimed: Timer = claimed
@@ -276,7 +282,7 @@ internal sealed interface ManualTimerClaim {
 /** What the store holds of a manual run's claimed timer after a write from the confirmed row did not take. */
 private enum class ManualClaimState { HELD, GONE, LOST, UNKNOWN }
 
-/** A read's answer, null included: [TimerRunner.quietly]'s null is a failed read. */
+/** A read's answer, null included: the report's null ([TimerRunner.writes]) is a failed read. */
 private class Optional<T>(val value: T?)
 
 /**

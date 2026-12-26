@@ -27,7 +27,9 @@ import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.timer.Timer
+import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.timer.TimerStore
 import org.junit.jupiter.api.AfterEach
@@ -40,6 +42,25 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+
+/** [timers], whose reads of what is due, or whose writes, fail while a test says so, as an unreachable table's do. */
+class FlakyTimers(private val timers: TimerStore) : TimerStore by timers {
+    @Volatile
+    var readsDown = false
+
+    @Volatile
+    var writesDown = false
+
+    override suspend fun due(partitions: Set<Int>, until: Long, perPartition: Int): List<Timer> {
+        if (readsDown) throw StorageUnavailableException("The timers cannot be read.")
+        return timers.due(partitions, until, perPartition)
+    }
+
+    override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
+        if (writesDown) throw StorageUnavailableException("The timers cannot be written.")
+        return timers.settle(changes)
+    }
+}
 
 /**
  * Timers over an in-memory store and ledger, on a clock that stands still until a test moves it, sent by a firer

@@ -17,7 +17,14 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.caller.Operator
@@ -37,19 +44,25 @@ import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
+import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.health.failingLoopNames
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
+import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /** The startup of the SYSTEM jobs (decision D198): each instance's command sent until it settles. */
 class ScheduleJobRuntimeTest {
@@ -102,6 +115,42 @@ class ScheduleJobRuntimeTest {
             )
             sent.map { it.id }.distinct().size.assert().isEqualTo(4)
             sent.first().operator.assert().isEqualTo(Operator.system(ScheduleJobs.COMPONENT))
+        }
+
+    @Test
+    fun `an instance that stays out of line should be named, until it settles or its partition is handed off`(): Unit =
+        runBlocking {
+            val fatals = NodeFatals("node-1")
+            val scope = CoroutineScope(
+                Dispatchers.Default + SupervisorJob() + fatals.contextOf(Component.TIMER, "jobs:shop")
+            )
+            val down = AtomicBoolean(true)
+            val named = listOf("timer/jobs:shop/job shop.nightly")
+            fun sending() = scope.launch {
+                ScheduleJobRuntime.send(model, listOf(ref to EnableJob("nightly")), retry, { "id" }) { _, _ ->
+                    if (down.get()) {
+                        settlement(CommandResult.Status.FAILED, "wow.storage.unavailable")
+                    } else {
+                        settlement(CommandResult.Status.SUCCEEDED)
+                    }
+                }
+            }
+            try {
+                val settling = sending()
+                eventually { fatals.failingLoopNames() == named }
+                down.set(false)
+                withTimeout(5.seconds) { settling.join() }
+                fatals.failingLoops.assert().isEmpty()
+
+                // The partition's next owner tells how it goes there.
+                down.set(true)
+                val handedOff = sending()
+                eventually { fatals.failingLoopNames() == named }
+                handedOff.cancelAndJoin()
+                fatals.failingLoops.assert().isEmpty()
+            } finally {
+                scope.cancel()
+            }
         }
 
     @Test

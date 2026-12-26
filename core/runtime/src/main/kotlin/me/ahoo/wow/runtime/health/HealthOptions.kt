@@ -27,7 +27,8 @@ import kotlin.time.Duration.Companion.seconds
  * - [storeDownAfter]: how long a store must keep failing, with no success since, before it is `DOWN`; failing for
  *   less, `DEGRADED`. A failure is a call or a probe that failed, or a probe that timed out (after this long, at least
  *   a second); a probe still under way is not one. With zero, a store is `DOWN` at its first failure, never because a
- *   sample is pending. [storeWindow]: a store with a failure this recent is `DEGRADED`.
+ *   sample is pending. [storeWindow]: a store with a failure this recent is `DEGRADED`. Both judge the node's background
+ *   loops too ([LoopsHealth]): one whose rounds have failed for [storeDownAfter] is `DEGRADED`, never `DOWN`.
  * - [handoverGrace]: a lease group whose owned partitions differ from the node's share for longer is `DEGRADED`, and
  *   `DOWN` when the node owns none of a share that is not empty (a hand-over within it is normal).
  * - [topicsRequired]: whether a topic the node is still joining makes it not ready.

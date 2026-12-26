@@ -78,6 +78,7 @@ class NodeHealthTest : NodeHealthFixtures() {
                 NodeHealth.TOPICS,
                 NodeHealth.SUBSCRIPTIONS,
                 NodeHealth.SCHEDULES,
+                NodeHealth.LOOPS,
                 NodeHealth.EXECUTOR,
                 NodeHealth.LIVENESS,
             )

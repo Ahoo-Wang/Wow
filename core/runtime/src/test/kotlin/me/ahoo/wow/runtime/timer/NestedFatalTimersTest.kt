@@ -167,7 +167,7 @@ class NestedFatalTimersTest : TimerRunnerFixtures() {
     fun `below what a write of the runner failed with`(): Unit = runBlocking {
         val runner = runner()
         suspend fun written(failure: Throwable): Result<String?> =
-            runCatching { runner.quietly<String>("write") { throw failure } }
+            runCatching { runner.writes.attempt<String>("write") { throw failure } }
         carrying(fatal).forEach { written(it).exceptionOrNull().assert().isSameAs(fatal) }
         written(overflown()).getOrThrow().assert().isNull()
         val cancelled = cancelledByFatal()

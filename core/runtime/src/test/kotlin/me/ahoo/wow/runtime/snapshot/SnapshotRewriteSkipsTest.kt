@@ -33,6 +33,7 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.cancelledByFatal
 import me.ahoo.wow.runtime.carrying
+import me.ahoo.wow.runtime.health.RoundFailure
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.SkipLedger
 import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
@@ -227,7 +228,8 @@ class SnapshotRewriteSkipsTest {
             maintenance.prepare()
             store.failure = StorageUnavailableException("The snapshot store is down.")
 
-            assertThrows<StorageUnavailableException> { runBlocking { maintenance.maintain() } }
+            assertThrows<RoundFailure> { runBlocking { maintenance.maintain() } }.cause.assert()
+                .isInstanceOf(StorageUnavailableException::class.java)
 
             store.memory.table(type)!!.rebuilding.assert().isTrue()
             ledger.count(parked, 10).assert().isZero()
@@ -437,7 +439,8 @@ class SnapshotRewriteSkipsTest {
             val maintenance = maintenance(model(2, poisoned = true), store, skips = false)
             maintenance.prepare()
 
-            assertThrows<UnreplayableHistoryException> { runBlocking { maintenance.maintain() } }
+            assertThrows<RoundFailure> { runBlocking { maintenance.maintain() } }.cause.assert()
+                .isInstanceOf(UnreplayableHistoryException::class.java)
 
             store.table(type)!!.rebuilding.assert().isTrue()
         }

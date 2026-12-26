@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
@@ -29,6 +30,7 @@ import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.node.fastNodeOptions
+import me.ahoo.wow.runtime.node.overdueTimers
 import me.ahoo.wow.runtime.node.pauses
 import me.ahoo.wow.runtime.node.stalled
 import me.ahoo.wow.runtime.node.throttled
@@ -43,13 +45,17 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.timer.Timer
+import me.ahoo.wow.spi.timer.TimerChange
+import me.ahoo.wow.spi.timer.TimerStore
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
-/** The gauges [NodeMetrics] samples: parked entries, and where each subscription of the log stands. */
+/** The gauges [NodeMetrics] samples: parked entries, where each subscription of the log stands, and overdue timers. */
 class NodeMetricsTest {
     private val telemetry = Telemetry()
     private val memory = InMemoryBackends(2)
@@ -69,10 +75,15 @@ class NodeMetricsTest {
     @Volatile
     private var foreign: AccessWalk? = null
 
+    /** While set, the sales context's timers can be read but not claimed, as those of a store that refuses writes. */
+    @Volatile
+    private var timersReadOnly = false
+
     private val backends = BackendFactory { context ->
         val opened = memory.backends(context)
         val ledger = opened.ledger
         val log = opened.log
+        val timers = checkNotNull(opened.timers)
         // Still the log whose aggregates the node walks: a log that is not leaves the access walk undone.
         val walks = checkNotNull(log.accessWalks)
         opened.copyWith(
@@ -109,6 +120,12 @@ class NodeMetricsTest {
                 override suspend fun count(subscription: SubscriptionId, max: Int): Int {
                     check(!broken) { "The ledger is unreachable." }
                     return ledger.count(subscription, max)
+                }
+            },
+            timers = object : TimerStore by timers {
+                override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
+                    if (timersReadOnly) throw StorageUnavailableException("The timers cannot be written.")
+                    return timers.settle(changes)
                 }
             },
         )
@@ -306,6 +323,56 @@ class NodeMetricsTest {
             gauge(WowMetrics.THROTTLED_PARTITIONS.name, *board).assert().containsOnly(0.0)
             node.parked.list(SubscriptionId(SALES, BOARD)).entries.assert().isEmpty()
         }
+
+    @Test
+    fun `a sample should gauge how long the oldest due timer waits, 0 once sent, and nothing without partitions`(): Unit =
+        runBlocking {
+            val metrics = NodeMetrics(node, telemetry.meters, NodeSampler(node))
+            val sales = arrayOf(WowMetrics.CONTEXT, SALES)
+            metrics.sample()
+            gauge(WowMetrics.TIMER_OVERDUE.name, *sales).assert().isEmpty()
+
+            node.start()
+            eventually { node.overdueTimers.isNotEmpty() }
+            metrics.sample()
+            gauge(WowMetrics.TIMER_OVERDUE.name, *sales).assert().containsExactly(0.0)
+
+            // The store answers every read, its health probe's too, but takes no claim: the timer is never sent.
+            timersReadOnly = true
+            cancelSince(30.seconds)
+            eventually { node.overdueTimers[SALES]?.isPositive() == true }
+            metrics.sample()
+            gauge(WowMetrics.TIMER_OVERDUE.name, *sales).single().assert().isGreaterThanOrEqualTo(30.0)
+
+            timersReadOnly = false
+            eventually { node.overdueTimers[SALES] == Duration.ZERO }
+            metrics.sample()
+            gauge(WowMetrics.TIMER_OVERDUE.name, *sales).assert().containsExactly(0.0)
+
+            node.stop()
+            metrics.sample()
+            gauge(WowMetrics.TIMER_OVERDUE.name, *sales).assert().isEmpty()
+        }
+
+    /** Schedules a cancellation of an order, which was due [ago]. */
+    private suspend fun cancelSince(ago: Duration) {
+        val order = ORDER.ref("t", "o-1")
+        val due = System.currentTimeMillis() - ago.inWholeMilliseconds
+        checkNotNull(node.context(SALES).backends.timers).put(
+            Timer(
+                id = "$order#cancel@1",
+                owner = order,
+                key = "cancel",
+                version = 1,
+                partition = 0,
+                rule = ScheduleRule.At(due),
+                dueAt = due,
+                target = order,
+                commandType = orderModel().commandTypes.first { it.type == CancelOrder::class.java }.name,
+                body = "{}",
+            ),
+        )
+    }
 
     @Test
     fun `a node that no longer runs a partition removes its gauges, and the parked count with partition 0`(): Unit =

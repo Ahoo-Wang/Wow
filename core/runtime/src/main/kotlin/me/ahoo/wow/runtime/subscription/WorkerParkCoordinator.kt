@@ -106,7 +106,7 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
             worker.options.parked.specOf(entry),
             entry.failedAt,
         )
-        worker.lanes.launch { worker.notifier.notifyQuietly(notice) }
+        worker.lanes.launch { worker.notifier.notifyIsolated(notice) }
     }
 
     /**

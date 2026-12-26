@@ -293,15 +293,14 @@ class ScheduleOps internal constructor(
     ) {
         val restored = runner.restoredPending(claim.loaded).copyWith(outcome = reason)
         withContext(NonCancellable) {
+            var offered: me.ahoo.wow.spi.timer.Timer? = null
             try {
-                val written = runner.quietly("put back the failed tick timer ${claim.loaded.id}") {
+                val written = runner.writes.attempt("put back the failed tick timer ${claim.loaded.id}") {
                     runner.store.settle(listOf(TimerChange(claim.claimed, restored))).single()
                 }
-                if (written == true) {
-                    runner.offer(restored)
-                }
+                if (written != false) offered = restored
             } finally {
-                claim.part?.sending?.remove(claim.loaded.id)
+                runner.releaseLocal(claim.part, claim.loaded.id, offered)
             }
         }
     }

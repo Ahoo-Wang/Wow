@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
+import me.ahoo.wow.runtime.health.LoopReport
 import me.ahoo.wow.runtime.node.CommandOutcomeStatus
 import me.ahoo.wow.runtime.node.TimerTriggerResult
 import me.ahoo.wow.runtime.node.TriggerStatus
@@ -74,7 +75,7 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
             )
         }
         val part = runner.partOf(loaded.partition)
-        if (part != null && !runner.reserveLocal(part, loaded.id)) {
+        if (part != null && !runner.reserveLocal(part, loaded)) {
             return TimerTriggerResult(
                 status = TriggerStatus.IN_PROGRESS,
                 owner = owner,
@@ -102,50 +103,56 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         key: String,
         loaded: Timer,
         probe: Timer?,
-        part: TimerRunner.Part?,
+        part: TimerPart?,
         now: Instant?,
         realNow: Long,
         effectiveInstant: Instant,
     ): TimerTriggerResult {
         var claimed: Timer? = null
         var sent: TimerFireResult? = null
+        var offered: Timer? = null
         val restored = runner.restoredPending(loaded)
         try {
             val claim = claimOf(loaded, realNow)
             if (!runner.store.settle(listOf(TimerChange(loaded, claim))).single()) {
-                return raceLostResult(owner, key, effectiveInstant, runner.store.find(owner, key), realNow)
+                val current = runner.store.find(owner, key)
+                offered = current?.takeIf { it.status == TimerStatus.PENDING }
+                return raceLostResult(owner, key, effectiveInstant, current, realNow)
             }
             claimed = claim
             val firedResult = fireDetailed(claim, now?.toEpochMilli(), realNow).also { sent = it }
             if (firedResult.failed != null) {
-                val failed = putBack(claim, restored, reasonOf(firedResult))
+                val reason = reasonOf(firedResult)
+                val failed = putBack(claim, restored, reason)
                 claimed = null
-                runner.offer(failed)
+                offered = failed
                 return TimerTriggerResult(
                     status = TriggerStatus.FAILED,
                     owner = owner,
                     key = key,
                     now = effectiveInstant,
                     timerId = loaded.id,
-                    timerStatus = failed.status,
+                    timerStatus = failed?.status ?: restored.status,
                     commands = listOf(firedResult.command),
-                    reason = failed.outcome,
+                    reason = failed?.outcome ?: reason,
                 )
             }
             val next = runner.fired(claim, checkNotNull(firedResult.outcome).value, runner.clock.millis(), probe)
             if (!runner.store.settle(listOf(TimerChange(claim, next))).single()) {
                 claimed = null
+                val current = runner.store.find(owner, key)
+                offered = current?.takeIf { it.status == TimerStatus.PENDING }
                 return raceLostResult(
                     owner,
                     key,
                     effectiveInstant,
-                    runner.store.find(owner, key),
+                    current,
                     runner.clock.millis(),
                     listOf(firedResult.command),
                 )
             }
             claimed = null
-            runner.offer(next)
+            offered = next
             return TimerTriggerResult(
                 status = TriggerStatus.EXECUTED,
                 owner = owner,
@@ -156,11 +163,11 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
                 commands = listOf(firedResult.command),
             )
         } catch (cancelled: CancellationException) {
-            claimed?.let { putBackAfter(cancelled, it, restored) }
+            offered = putBackAfter(cancelled, claimed, restored)
             throw cancelled
         } catch (failure: Exception) {
             Fatals.fatalIn(failure)?.let { throw it }
-            claimed?.let { putBackAfter(failure, it, restored) }
+            offered = putBackAfter(failure, claimed, restored)
             return TimerTriggerResult(
                 status = TriggerStatus.FAILED,
                 owner = owner,
@@ -172,7 +179,7 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
                 reason = runner.classification.reasonOf(failure),
             )
         } finally {
-            part?.sending?.remove(loaded.id)
+            runner.releaseLocal(part, loaded.id, offered)
         }
     }
 
@@ -186,16 +193,23 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
      * be unknown, so a manual run of the slot waits for the slot's own tick (#9014). Never cut by the fire's
      * cancellation (its caller gone), which may come after its send reached the target.
      */
-    private suspend fun putBack(claimed: Timer, restored: Timer, reason: String): Timer =
-        restored.copyWith(outcome = reason).also {
-            withContext(NonCancellable) { runner.store.settle(listOf(TimerChange(claimed, it))) }
+    private suspend fun putBack(claimed: Timer, restored: Timer, reason: String): Timer? {
+        val next = restored.copyWith(outcome = reason)
+        val written = withContext(NonCancellable) {
+            runner.store.settle(listOf(TimerChange(claimed, next))).single()
         }
+        return next.takeIf { written }
+    }
 
     /** [putBack] after [failure], which the fire ends with whatever this one fails with but a fatal error. */
-    private suspend fun putBackAfter(failure: Exception, claimed: Timer, restored: Timer) {
-        runCatching { putBack(claimed, restored, runner.classification.reasonOf(failure)) }
-            .onFailure { failed -> Fatals.fatalIn(failed)?.let { throw it } }
-    }
+    private suspend fun putBackAfter(failure: Exception, claimed: Timer?, restored: Timer): Timer? =
+        if (claimed == null) {
+            restored
+        } else {
+            runCatching { putBack(claimed, restored, runner.classification.reasonOf(failure)) }
+                .onFailure { failed -> Fatals.fatalIn(failed)?.let { throw it } }
+                .getOrElse { restored }
+        }
 
     /** Why a fire failed: its command's error, else its failure as the node classifies it. */
     private fun reasonOf(fired: TimerFireResult): String =
@@ -383,13 +397,13 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
      * After it, unless the store answered that it did not take (one whose answer was lost may have), [keepEntry] sees to
      * it that the entry stands, though the partition is handed off meanwhile.
      */
-    suspend fun park(part: TimerRunner.Part, timer: Timer, attempts: Int, reason: String, now: Long) {
+    suspend fun park(part: TimerPart, timer: Timer, attempts: Int, reason: String, now: Long) {
         val entries = ParkedAggregates(runner.ledger)
         val attempt = ParkAttempt()
         val record: suspend () -> Parking = {
             attempt.run { id -> entries.park(entryOf(timer, reason, attempt.nextFailedAt(runner.clock.millis()), id)) }
         }
-        if (runner.quietly("record the parked target of the timer ${timer.id}") { record() } == null) {
+        if (runner.parks.attempt("record the parked target of the timer ${timer.id}") { record() } == null) {
             // Never parked without its entry: its last attempt is made again after the backoff, and parks then.
             val backoff = runner.options.retry.backoff(attempts)
             logger.error { "The timer ${timer.id} is not parked without its ledger entry; attempting it again in $backoff." }
@@ -409,10 +423,12 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
             timer.copyWith(status = TimerStatus.PARKED, attempts = attempts, outcome = reason, dueAt = now),
         )
         withContext(NonCancellable) {
-            val written = runner.quietly("park the timer ${timer.id}") { runner.store.settle(listOf(parked)).single() }
+            val written = runner.parks.attempt("park the timer ${timer.id}") {
+                runner.store.settle(listOf(parked)).single()
+            }
             if (written != false) keepEntry(timer.target, parked.takeIf { written == null }, record)
         }
-        part.sending.remove(timer.id)
+        part.done(timer.id)
     }
 
     /**
@@ -436,13 +452,19 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
                 record()
             }
         }
-        runner.quietly(action) { keep { unanswered != null || runner.store.parked(target).isNotEmpty() } }
+        runner.parks.attempt(action) { keep { unanswered != null || runner.store.parked(target).isNotEmpty() } }
             ?: runner.scope.launch {
-                retryForever(runner.options.retry, { action }) {
-                    keep {
-                        unanswered?.let { runner.store.settle(listOf(it)) }
-                        runner.store.parked(target).isNotEmpty()
+                // Runs on whatever the runner is given, so its report is its own, until the ledger answers.
+                val report = LoopReport.open(coroutineContext, "parks of ${runner.context}")
+                try {
+                    retryForever(runner.options.retry, { action }, { report.noted(it) }) {
+                        keep {
+                            unanswered?.let { runner.store.settle(listOf(it)) }
+                            runner.store.parked(target).isNotEmpty()
+                        }
                     }
+                } finally {
+                    report.clear()
                 }
             }
     }

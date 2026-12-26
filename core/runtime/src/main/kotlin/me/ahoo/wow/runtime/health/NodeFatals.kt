@@ -25,6 +25,7 @@ import me.ahoo.wow.spi.observation.Observer
 import java.time.Clock
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -58,6 +59,8 @@ class NodeFatals(
     val node: String,
     private val observer: Observer = Observer.NONE,
     private val clock: Clock = Clock.systemUTC(),
+    /** The monotonic time (nanoseconds) the failures of the node's loops are measured on ([LoopReport]). */
+    internal val nanos: () -> Long = System::nanoTime,
 ) {
     /** Whether it keeps what it records: false for [NONE] alone. */
     private val keeps: Boolean get() = this !== NONE
@@ -87,6 +90,21 @@ class NodeFatals(
 
     /** How many of the node's loops ended. */
     internal val endedCount: Int get() = endedLoops.get()
+
+    private val failing: MutableSet<LoopReport> = ConcurrentHashMap.newKeySet()
+
+    /** The reports of the node's loops whose last round failed; a loop that works holds none. */
+    internal val failingLoops: List<LoopReport> get() = failing.toList()
+
+    /** Keeps [report], whose loop's last round failed, until one works or the loop stops ([loopWorks]). */
+    internal fun loopFailing(report: LoopReport) {
+        if (keeps) failing += report
+    }
+
+    /** Drops [report]: its loop's last round worked, or the loop stopped. */
+    internal fun loopWorks(report: LoopReport) {
+        failing -= report
+    }
 
     /** Calls [listener], once, with the node's first fatal error, at once when it met one already. */
     fun listen(listener: (NodeFatal) -> Unit) {
@@ -202,7 +220,7 @@ class NodeFatals(
         "${component.value} $name" + (partition?.let { " partition $it" } ?: "")
 
     /** The part of the node a coroutine scope runs, which [handler] records a fatal error as, and [fatals] its own. */
-    private class NodeLoop(
+    internal class NodeLoop(
         val fatals: NodeFatals,
         val component: ObservedEvent.Fatal.Component,
         val name: String,

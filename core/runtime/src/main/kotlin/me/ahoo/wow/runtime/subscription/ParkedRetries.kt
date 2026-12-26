@@ -330,7 +330,7 @@ internal class ParkedRetries(
             "Subscription ${entry.subscription} spent the ${spec.maxRetries} retries of ${entry.ref}: it waits for " +
                 "an operator."
         }
-        notifier.notifyQuietly(ParkedNotice(ParkedNotice.Kind.EXHAUSTED, group(), exhausted, spec, clock.millis()))
+        notifier.notifyIsolated(ParkedNotice(ParkedNotice.Kind.EXHAUSTED, group(), exhausted, spec, clock.millis()))
     }
 }
 

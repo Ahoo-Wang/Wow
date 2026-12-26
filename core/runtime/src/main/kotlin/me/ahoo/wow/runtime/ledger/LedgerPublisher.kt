@@ -35,7 +35,9 @@ import me.ahoo.wow.api.ledger.LedgerResolution
 import me.ahoo.wow.api.ledger.LedgerRetrySpec
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.runtime.cluster.CommandWire
+import me.ahoo.wow.runtime.health.RoundFailure
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.runtime.node.ParkedKey
 import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.runtime.node.ParkedView
@@ -44,6 +46,7 @@ import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.json.CommandBodyJson
+import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.security.MessageDigest
 import java.time.Clock
@@ -188,6 +191,9 @@ class LedgerPublisher internal constructor(
 
     private class Unsent(val record: LedgerResolution, val requestId: String)
 
+    /** What the records the [scan] under way could not send failed with; null between scans. Under [lock]. */
+    private var undelivered: MutableList<Exception>? = null
+
     /** Hears when an entry parks or spends its retries, and publishes it as it now stands. */
     val notifier: ParkedNotifier = ParkedNotifier { notice: ParkedNotice ->
         parked(ParkedView(notice.entry, notice.spec, notice.group))
@@ -248,37 +254,57 @@ class LedgerPublisher internal constructor(
      * that has left the ledger since; an entry an operator's action is acting on is the action's to publish.
      */
     suspend fun scan() {
+        if (open) scanned()
+    }
+
+    /** [scan], a round of a loop: it fails when it left records undelivered, which the next one sends again. */
+    private suspend fun scanRound() {
         if (!open) return
-        lock.withLock {
-            // An ops-only host (such as ops-server) skips ledger reads completely while no operator answer is tracked.
-            if (published.isEmpty() && unsent.isEmpty() && parked.subscriptions.all { it.context == options.context }) {
-                return
-            }
-            val seen = HashSet<ParkedKey>()
-            var after: ParkedKey? = null
-            do {
-                val page = parked.list(after = after, limit = ParkedOps.MAX_LIMIT)
-                page.entries.forEach { view ->
-                    val key = ParkedKey(view.id, view.entry.ref)
-                    if (view.context == options.context && key !in published) return@forEach
-                    if (view.context == options.context || parked.owns(view)) {
-                        seen += key
-                        if (!acting.containsKey(key)) {
-                            publishParked(view)
-                        }
+        val undelivered = scanned()
+        undelivered.firstOrNull()?.let { throw RoundFailure("${undelivered.size} records left undelivered", it) }
+    }
+
+    /** Publishes what [scan] says; returns what each record it could not send failed with. */
+    private suspend fun scanned(): List<Exception> = lock.withLock {
+        val failed = ArrayList<Exception>()
+        undelivered = failed
+        try {
+            publishStanding()
+        } finally {
+            undelivered = null
+        }
+        failed
+    }
+
+    private suspend fun publishStanding() {
+        // An ops-only host (such as ops-server) skips ledger reads completely while no operator answer is tracked.
+        if (published.isEmpty() && unsent.isEmpty() && parked.subscriptions.all { it.context == options.context }) {
+            return
+        }
+        val seen = HashSet<ParkedKey>()
+        var after: ParkedKey? = null
+        do {
+            val page = parked.list(after = after, limit = ParkedOps.MAX_LIMIT)
+            page.entries.forEach { view ->
+                val key = ParkedKey(view.id, view.entry.ref)
+                if (view.context == options.context && key !in published) return@forEach
+                if (view.context == options.context || parked.owns(view)) {
+                    seen += key
+                    if (!acting.containsKey(key)) {
+                        publishParked(view)
                     }
                 }
-                after = page.next
-            } while (after != null)
-            (unsent.keys - acting.keys).forEach { key ->
-                val resolution = unsent.getValue(key)
-                val body = mapOf(Ledger.RESOLUTION to resolution.record)
-                if (trySend(key, Ledger.RECORD_RESOLVED, body, resolution.requestId)) {
-                    unsent.remove(key)
-                }
             }
-            reconcileUnseen(seen)
+            after = page.next
+        } while (after != null)
+        (unsent.keys - acting.keys).forEach { key ->
+            val resolution = unsent.getValue(key)
+            val body = mapOf(Ledger.RESOLUTION to resolution.record)
+            if (trySend(key, Ledger.RECORD_RESOLVED, body, resolution.requestId)) {
+                unsent.remove(key)
+            }
         }
+        reconcileUnseen(seen)
     }
 
     private suspend fun reconcileUnseen(seen: Set<ParkedKey>) {
@@ -316,18 +342,14 @@ class LedgerPublisher internal constructor(
         check(loop == null) { "The ledger of $service is published already." }
         available?.let { ask ->
             gate = CoroutineScope(context).launchLoop("ops availability of $service") {
-                refresh(ask)
+                reportRound("check whether ${options.context} takes the ledger, and publish it once it does") {
+                    refresh(ask)
+                }
                 delay(availability)
             }
         }
         loop = CoroutineScope(context).launchLoop("ledger scan of $service") {
-            try {
-                scan()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
-                logger.warn(failure) { "Failed to scan the ledger of $service for ${options.context}." }
-            }
+            reportRound("publish the ledger to ${options.context}") { scanRound() }
             delay(options.interval)
         }
     }
@@ -340,17 +362,13 @@ class LedgerPublisher internal constructor(
         loop = null
     }
 
-    /** Asks [ask] whether the ops context can take the records, opening or closing the gate; scans once it opens. */
-    @Suppress("TooGenericExceptionCaught") // A failed check keeps the gate as it is; the next one asks again.
+    /**
+     * Asks [ask] whether the ops context can take the records, opening or closing the gate; scans once it opens. A
+     * check that fails keeps the gate as it is, and the next one asks again; a scan that fails is the scans' to make
+     * again.
+     */
     internal suspend fun refresh(ask: suspend () -> Boolean) {
-        val now = try {
-            ask()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            logger.warn(failure) { "Failed to check whether ${options.context} takes the ledger of $service." }
-            return
-        }
+        val now = ask()
         if (now == open) {
             return
         }
@@ -362,13 +380,7 @@ class LedgerPublisher internal constructor(
                 open = true
             }
             logger.info { "${options.context} takes the failure ledger now: $service publishes it (the ops publication)." }
-            try {
-                scan()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                logger.warn(failure) { "Failed to scan the ledger of $service for ${options.context}." }
-            }
+            scanRound()
         } else {
             open = false
             logger.info { "${options.context} does not take the failure ledger: $service stops publishing it." }
@@ -495,7 +507,15 @@ class LedgerPublisher internal constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
-            logger.warn(failure) { "Failed to publish $command of ${key.ref} by ${key.subscription} to $target." }
+            val what = { "Failed to publish $command of ${key.ref} by ${key.subscription} to $target." }
+            // A scan's round tells of its records together, once while they keep failing.
+            val scan = undelivered
+            if (scan == null) {
+                logger.warn(failure.redacted(), what)
+            } else {
+                scan += failure
+                logger.debug(failure.redacted(), what)
+            }
             false
         }
     }

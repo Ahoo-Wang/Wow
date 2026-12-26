@@ -55,12 +55,12 @@ class ParkedNotifierTest {
                 ParkedNotifier { heard += "third" },
             ),
         )
-        notifier.notifyQuietly(notice)
+        notifier.notifyIsolated(notice)
         heard.assert().containsExactly("first", "third")
         ParkedNotifier.of(emptyList()).assert().isSameAs(ParkedNotifier.NONE)
         val single = ParkedNotifier { }
         ParkedNotifier.of(listOf(single)).assert().isSameAs(single)
-        ParkedNotifier.NONE.notifyQuietly(notice)
+        ParkedNotifier.NONE.notifyIsolated(notice)
         ParkedNotifier.NONE.notify(notice)
     }
 
@@ -90,7 +90,7 @@ class ParkedNotifierTest {
         val heard = CopyOnWriteArrayList<String>()
         val timingOut = ParkedNotifier { withTimeout(1) { awaitCancellation() } }
         val notifier = ParkedNotifier.of(listOf(timingOut, ParkedNotifier { heard += "second" }))
-        runCatching { notifier.notifyQuietly(notice) }.exceptionOrNull().assert().isNull()
+        runCatching { notifier.notifyIsolated(notice) }.exceptionOrNull().assert().isNull()
         heard.assert().containsExactly("second")
     }
 
@@ -102,7 +102,7 @@ class ParkedNotifierTest {
             ParkedNotifier {
                 started.complete(Unit)
                 awaitCancellation()
-            }.notifyQuietly(notice)
+            }.notifyIsolated(notice)
             after = true
         }
         started.await()
@@ -116,10 +116,10 @@ class ParkedNotifierTest {
         listOf(NotImplementedError("TODO"), StackOverflowError("deep")).forEach { error ->
             val heard = CopyOnWriteArrayList<String>()
             val erring = ParkedNotifier { throw error }
-            runCatching { erring.notifyQuietly(notice) }.exceptionOrNull().assert()
+            runCatching { erring.notifyIsolated(notice) }.exceptionOrNull().assert()
                 .describedAs(error.javaClass.name).isNull()
             val notifier = ParkedNotifier.of(listOf(erring, ParkedNotifier { heard += "second" }))
-            runCatching { notifier.notifyQuietly(notice) }.exceptionOrNull().assert()
+            runCatching { notifier.notifyIsolated(notice) }.exceptionOrNull().assert()
                 .describedAs(error.javaClass.name).isNull()
             heard.assert().describedAs(error.javaClass.name).containsExactly("second")
         }
@@ -128,17 +128,17 @@ class ParkedNotifierTest {
     @Test
     fun `a notifier's fatal error is thrown as it is`(): Unit = runBlocking {
         val fatal = OutOfMemoryError("heap")
-        runCatching { ParkedNotifier { throw fatal }.notifyQuietly(notice) }.exceptionOrNull().assert().isSameAs(fatal)
+        runCatching { ParkedNotifier { throw fatal }.notifyIsolated(notice) }.exceptionOrNull().assert().isSameAs(fatal)
     }
 
     @Test
     fun `a fatal error below what a notifier throws is thrown, any other failure swallowed`(): Unit = runBlocking {
         carrying(OutOfMemoryError("heap")).forEach { failure ->
-            runCatching { ParkedNotifier { throw failure }.notifyQuietly(notice) }.exceptionOrNull().assert()
+            runCatching { ParkedNotifier { throw failure }.notifyIsolated(notice) }.exceptionOrNull().assert()
                 .describedAs(failure.toString()).isInstanceOf(OutOfMemoryError::class.java).hasMessage("heap")
         }
         listOf(overflown(), cancelledByFatal()).forEach { failure ->
-            runCatching { ParkedNotifier { throw failure }.notifyQuietly(notice) }.exceptionOrNull().assert()
+            runCatching { ParkedNotifier { throw failure }.notifyIsolated(notice) }.exceptionOrNull().assert()
                 .describedAs(failure.toString()).isNull()
         }
     }
@@ -155,7 +155,7 @@ class ParkedNotifierTest {
         }
         runCatching {
             coroutineScope {
-                single.notifyQuietly(notice)
+                single.notifyIsolated(notice)
                 yield()
                 callerContinued = true
             }
@@ -183,7 +183,7 @@ class ParkedNotifierTest {
                 },
             ),
         )
-        runCatching { coroutineScope { chain.notifyQuietly(notice) } }.exceptionOrNull().assert().isNull()
+        runCatching { coroutineScope { chain.notifyIsolated(notice) } }.exceptionOrNull().assert().isNull()
         heard.assert().containsExactly("third")
     }
 
@@ -200,7 +200,7 @@ class ParkedNotifierTest {
                 },
             ),
         )
-        runCatching { coroutineScope { chain.notifyQuietly(notice) } }.exceptionOrNull().assert().isNull()
+        runCatching { coroutineScope { chain.notifyIsolated(notice) } }.exceptionOrNull().assert().isNull()
         heard.assert().containsExactly("second")
     }
 
@@ -214,7 +214,7 @@ class ParkedNotifierTest {
                 throw directFatal
             }
         }
-        runCatching { direct.notifyQuietly(notice) }.exceptionOrNull()
+        runCatching { direct.notifyIsolated(notice) }.exceptionOrNull()
             .assert().isSameAs(directFatal)
 
         val suppressedFatal = OutOfMemoryError("suppressed child oom")
@@ -233,7 +233,7 @@ class ParkedNotifierTest {
                 throw IllegalStateException("first child failure")
             }
         }
-        runCatching { suppressed.notifyQuietly(notice) }.exceptionOrNull()
+        runCatching { suppressed.notifyIsolated(notice) }.exceptionOrNull()
             .assert().isSameAs(suppressedFatal)
     }
 }

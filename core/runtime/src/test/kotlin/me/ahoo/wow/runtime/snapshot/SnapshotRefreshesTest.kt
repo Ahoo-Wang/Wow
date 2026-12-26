@@ -228,7 +228,8 @@ class SnapshotRefreshesTest {
     /** A store that is down fails up to a thousand of them, one after another. */
     @Test
     fun `the failures of one outage are warned of once, until a snapshot is written again`(): Unit = runBlocking {
-        val logger = LoggerFactory.getLogger(SnapshotRefreshes::class.java) as Logger
+        // The refreshes' own lines, and those of their loop's report.
+        val logger = LoggerFactory.getLogger("me.ahoo.wow.runtime") as Logger
         val level = logger.level
         logger.level = Level.DEBUG
         val events = try {
@@ -245,7 +246,7 @@ class SnapshotRefreshesTest {
                     }
                 }
                 offer("unreplayable", "down-1", "down-2", "cancelled", "left", "down-3", "good-1", "down-4", "good-2")
-                eventually { "good-2" in written }
+                eventually { logged.events.count { it.level == Level.INFO && "works again" in it.formattedMessage } == 2 }
                 logged.events.filter { it.level.isGreaterOrEqual(Level.DEBUG) }
             }
         } finally {
@@ -259,7 +260,9 @@ class SnapshotRefreshesTest {
                 Level.DEBUG to "down-2",
                 Level.DEBUG to "cancelled",
                 Level.DEBUG to "down-3",
+                Level.INFO to null,
                 Level.WARN to "down-4",
+                Level.INFO to null,
             )
     }
 

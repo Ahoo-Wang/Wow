@@ -58,6 +58,7 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 | `wow.subscription.backpressure.refusals` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `error.type` | 因背压被拒绝的处理尝试，按 problem 错误码 |
 | `wow.subscription.undecodable.messages` | Counter | `messaging.destination.name`, `wow.outcome` | 某个 topic 中当前版本无法解码的消息，被停放（`wow.outcome=parked`）或跳过（`wow.outcome=skipped`） |
 | `wow.timer.delay` | Timer | `wow.context` | 定时器在到期时间之后多晚触发 |
+| `wow.timer.overdue` | Gauge | `wow.context` | 该节点能读到的最早到期定时器已等待发送多少秒（含退避重试中的定时器），读正常且没有逾期的则为 0；节点没有负责任何分区的定时器，或读取失败且无已知逾期定时器时没有这个序列（读取失败由 `loops` 的 `reads of <context>` 报出） |
 | `wow.subscription.offset.gaps` | Counter | `messaging.destination.name` | 读取 topic 时要从分区已不再保留的 offset 开始的次数：消息因保留期而丢失 |
 | `wow.subscription.trimmed.starts` | Counter | `messaging.destination.name` | 第一次从头或从某个时刻读 topic 时，最初的记录已被删除、因而从最早保留的一条读起的分区数：不是偏移量缺口，但被删除的内容（例如命令）不会再被处理 |
 
@@ -135,6 +136,7 @@ tracer 名为 `me.ahoo.wow`，版本为 Wow 的版本。从到达的东西开始
 | `topics` | `wow.health.topics.*`：`required` |
 | `subscriptions` | `wow.health.subscriptions.*`：`lag-degraded-at`、`parked-degraded-at`；停滞的分区：订阅的 stalled-after（[配置](./configuration#wow-subscription)） |
 | `schedules` | 本节点持续重试未声明的 `SYSTEM` 或 `TENANT` 任务触发时为 `DEGRADED`（从不 `DOWN`，不计入就绪；`unknownJobs` 列 `<context>.<job>`） |
+| `loops` | `wow.health.stores.*`：`down-after`、`window`；某个后台循环的每一轮都在失败时为 `DEGRADED`（从不 `DOWN`，不计入就绪；`<component>/<name>/<loop>` 带 `failingMillis`、`failures`、`lastError`） |
 | `sinks` | 节点运行 Sink 时出现；某个 Sink 未准备完成、有表的 `wow_catalog` 行未能写入，或被更新写入者替换的 `_state_flat` 视图缺少当前版本期望的列（不计入就绪检查）时为 `DEGRADED`（从不 `DOWN`） |
 | `executor` | `wow.health.executor.*`：`saturation` |
 | `liveness` | `wow.health.liveness.*`：`stall-timeout` |
