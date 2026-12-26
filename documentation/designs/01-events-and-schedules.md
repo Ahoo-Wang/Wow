@@ -29,11 +29,11 @@ Manifest 说读得到、Jackson 或它的某个版本却略过或重放覆写的
 - 守住：`EventReadsTest` `PassedOverNamesTest` `ScheduledCommandReadsTest`
 - 来历：#10338、#11000
 
-### 事件与命令的 any-setter 只收无损 JSON 形状
+### 事件与命令的 any-setter 只收 `JsonNode` 或 `Any?`
 
-开放类在 Manifest 里写成 `additionalProperties: true`，不记也不比对 `@JsonAnySetter` 的值类型。若它收业务对象、`Set`、`Double`、`Date`、枚举或自定义编解码，删字段、改计算属性、去重或舍入都会悄悄丢数据。所以事件与命令（不含挂载/系统命令与状态）的 `@JsonAnySetter` 在构建时只放行无损 JSON 形状（`String`/`Any?` 键配 `Any?`、`JsonNode`、`String`、`Boolean`、整数、`BigDecimal` 及其列表/数组/Map/纯值类）；否则改按 `Any?`/`JsonNode` 读，或改用普通 `Map<String, V>` 属性。
+开放类在 Manifest 里写成 `additionalProperties: true`，不记也不比对 `@JsonAnySetter` 的值类型。若它收任何具体类型（业务对象、容器、标量或值类），删字段、改计算属性或日后收窄类型（如 `String` 改 `Int?`）都会绕过兼容检查。所以事件与常规命令（不含挂载/系统命令与状态）的 `@JsonAnySetter` 在构建时只放行 `String`/`Any?` 键配 `JsonNode` 或 `Any?`；否则优先改按 `JsonNode` 读（用 `Any?` 时仅限纯 JSON 值，勿放领域对象），或改用普通 `Map<String, V>` 属性。
 
-- 没取：把值类型写进 `additionalProperties` 的 schema（破坏 `allOf` 子类型与类型标识校验、读写类型不对称、`@JsonAppend`、OpenAPI 索引签名与生成器修订号）
+- 没取：把值类型写进 `additionalProperties` 的 schema（破坏 `allOf` 子类型与类型标识校验、读写类型不对称、`@JsonAppend`、OpenAPI 索引签名与生成器修订号）；放行标量/列表/值类（允许之间收窄却不被兼容检查发现）
 - 守住：`AnySetterValuesTest`
 - 来历：#11115
 

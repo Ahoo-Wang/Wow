@@ -13,10 +13,12 @@
 
 package me.ahoo.wow.manifest.tools
 
-import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
 import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonIncludeProperties
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
@@ -39,8 +41,10 @@ import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.core.JsonGenerator
 import tools.jackson.core.JsonParser
+import tools.jackson.core.TreeNode
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.KeyDeserializer
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
@@ -50,7 +54,6 @@ import tools.jackson.databind.node.ObjectNode
 import tools.jackson.databind.ser.std.StdSerializer
 import tools.jackson.databind.util.StdConverter
 import java.math.BigDecimal
-import java.math.BigInteger
 import java.time.Instant
 import java.util.Date
 import java.util.Optional
@@ -58,7 +61,8 @@ import kotlin.time.Duration
 
 /**
  * An event's or decided command's `@JsonAnySetter` is written as `additionalProperties: true` in the Manifest, so its
- * value type is neither compared nor recorded: only lossless JSON shapes may stand there (#11115).
+ * value type is neither compared nor recorded: only `JsonNode`/`TreeNode` or `Any?` (with `String`/`Any?` keys and no
+ * custom deserializer, type id, or key filter) may stand there (#11115).
  */
 class AnySetterValuesTest {
     class DummyState {
@@ -66,7 +70,8 @@ class AnySetterValuesTest {
             private set
     }
 
-    data class Pack(val id: String, val qty: Int = 0)
+    /** Exact shapes from #11115: constructor-param and method any-setters holding a bean whose field is lost or computed. */
+    data class Pack(val id: String, val qty: Int)
 
     data class PackWithoutQty(val id: String)
 
@@ -74,19 +79,16 @@ class AnySetterValuesTest {
         val qty: Int get() = 1
     }
 
-    /** Constructor-parameter any-setter — the exact shape reported in #11115. */
     data class NotedByParam(val id: String, @JsonAnySetter val more: Map<String, Pack> = emptyMap()) {
         @JsonAnyGetter
         fun entries(): Map<String, Pack> = more
     }
 
-    /** Constructor-parameter any-setter whose value type dropped `qty`. */
     data class NotedLostQty(val id: String, @JsonAnySetter val more: Map<String, PackWithoutQty> = emptyMap()) {
         @JsonAnyGetter
         fun entries(): Map<String, PackWithoutQty> = more
     }
 
-    /** Method any-setter whose value type computes `qty`. */
     class NotedComputedQty(val id: String) {
         private val held = LinkedHashMap<String, PackComputedQty>()
 
@@ -99,16 +101,14 @@ class AnySetterValuesTest {
         }
     }
 
-    /** Field any-setter paired with any-getter. */
+    /** Field `@JsonAnySetter`. */
     class NotedByField(val id: String) {
         @field:JsonAnySetter
-        val more: MutableMap<String, Pack> = LinkedHashMap()
-
-        @JsonAnyGetter
-        fun entries(): Map<String, Pack> = more
+        @get:JsonAnyGetter
+        var more: MutableMap<String, Pack> = LinkedHashMap()
     }
 
-    /** Factory `@JsonCreator` parameter any-setter. */
+    /** `@JsonCreator` factory parameter `@JsonAnySetter`. */
     class NotedByFactory private constructor(val id: String, private val held: Map<String, Pack>) {
         @JsonAnyGetter
         fun more(): Map<String, Pack> = held
@@ -116,66 +116,146 @@ class AnySetterValuesTest {
         companion object {
             @JvmStatic
             @JsonCreator
-            fun of(id: String, @JsonAnySetter more: Map<String, Pack>): NotedByFactory = NotedByFactory(id, more)
+            fun create(
+                @JsonProperty("id") id: String,
+                @JsonAnySetter more: Map<String, Pack>,
+            ): NotedByFactory = NotedByFactory(id, more)
         }
     }
 
-    /** Builder-read class whose builder has an any-setter taking `Pack`. */
+    /** `@JsonDeserialize(builder = ...)` whose builder has `@JsonAnySetter`. */
     @JsonDeserialize(builder = NotedByBuilder.Builder::class)
     class NotedByBuilder(val id: String, private val held: Map<String, Pack>) {
         @JsonAnyGetter
-        fun more(): Map<String, Pack> = held
+        fun entries(): Map<String, Pack> = held
 
-        @JsonPOJOBuilder(withPrefix = "with")
+        @JsonPOJOBuilder(withPrefix = "")
         class Builder {
             var id: String = ""
             private val held = LinkedHashMap<String, Pack>()
 
-            fun withId(id: String): Builder = apply { this.id = id }
-
             @JsonAnySetter
-            fun put(name: String, value: Pack) {
+            fun put(name: String, value: Pack): Builder {
                 held[name] = value
+                return this
             }
 
             fun build(): NotedByBuilder = NotedByBuilder(id, held)
         }
     }
 
-    /** Generic holder whose any-setter takes its type parameter `T`. */
-    data class GenericAny<T>(val id: String, @JsonAnySetter val more: Map<String, T> = emptyMap()) {
+    /** Generic holder bound to a concrete type parameter. */
+    open class GenericAny<T>(val id: String) {
+        private val held = LinkedHashMap<String, T>()
+
         @JsonAnyGetter
-        fun entries(): Map<String, T> = more
+        fun more(): Map<String, T> = held
+
+        @JsonAnySetter
+        fun put(name: String, value: T) {
+            held[name] = value
+        }
     }
 
-    data class EventWithGenericPack(val box: GenericAny<Pack>)
+    data class EventWithGenericPack(val id: String, val holder: GenericAny<Pack>)
 
-    data class EventWithGenericString(val box: GenericAny<String>)
+    data class EventWithGenericJsonNode(val id: String, val holder: GenericAny<JsonNode>)
 
-    data class EventWithListPackAny(val boxes: List<NotedByParam>)
+    /** Nested reachability: List, Optional, Map, @JsonUnwrapped, @JvmInline value class, polymorphic subtype. */
+    data class EventWithListPackAny(val id: String, val items: List<NotedByParam>)
 
-    data class EventWithOptionalPackAny(val box: Optional<NotedByParam>)
+    data class EventWithOptionalPackAny(val id: String, val opt: Optional<NotedByParam>)
 
-    data class EventWithUnwrappedPackAny(val tag: String, @field:JsonUnwrapped val box: NotedByParam)
+    data class EventWithMapOfNoted(val id: String, val nested: Map<String, NotedByParam>)
+
+    data class EventWithUnwrappedPackAny(val outerId: String, @get:JsonUnwrapped val inner: NotedByParam)
 
     @JvmInline
-    value class WrappedPackAny(val box: NotedByParam)
+    value class WrapNoted(val noted: NotedByParam)
 
-    data class EventWithValueClassPackAny(val wrapped: WrappedPackAny)
+    data class EventWithValueClassPackAny(val id: String, val wrapped: WrapNoted)
 
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
     @JsonSubTypes(
-        JsonSubTypes.Type(Poly.WithAny::class, name = "any"),
-        JsonSubTypes.Type(Poly.Plain::class, name = "plain"),
+        JsonSubTypes.Type(value = PolyPlain::class, name = "plain"),
+        JsonSubTypes.Type(value = PolyPackAny::class, name = "pack"),
     )
-    sealed interface Poly {
-        data class WithAny(val box: NotedByParam) : Poly
-        data class Plain(val id: String) : Poly
+    sealed interface Poly
+
+    data class PolyPlain(val id: String) : Poly
+
+    data class PolyPackAny(val id: String, @JsonAnySetter val more: Map<String, Pack> = emptyMap()) : Poly {
+        @JsonAnyGetter
+        fun entries(): Map<String, Pack> = more
     }
 
-    data class EventWithPolyPackAny(val poly: Poly)
+    data class EventWithPolyPackAny(val id: String, val poly: Poly)
 
+    /** Typed scalars, containers, value classes, and lossy types — all refused so no narrowing can go unseen. */
     enum class Flag { A, B }
+
+    @JvmInline
+    value class Code(val raw: String)
+
+    class AnyString(val id: String) {
+        private val held = LinkedHashMap<String, String>()
+
+        @JsonAnyGetter
+        fun more(): Map<String, String> = held
+
+        @JsonAnySetter
+        fun put(name: String, value: String) {
+            held[name] = value
+        }
+    }
+
+    class AnyNullableInt(val id: String) {
+        private val held = LinkedHashMap<String, Int?>()
+
+        @JsonAnyGetter
+        fun more(): Map<String, Int?> = held
+
+        @JsonAnySetter
+        fun put(name: String, value: Int?) {
+            held[name] = value
+        }
+    }
+
+    class AnyBigDecimal(val id: String) {
+        private val held = LinkedHashMap<String, BigDecimal>()
+
+        @JsonAnyGetter
+        fun more(): Map<String, BigDecimal> = held
+
+        @JsonAnySetter
+        fun put(name: String, value: BigDecimal) {
+            held[name] = value
+        }
+    }
+
+    class AnyListOfString(val id: String) {
+        private val held = LinkedHashMap<String, List<String>>()
+
+        @JsonAnyGetter
+        fun more(): Map<String, List<String>> = held
+
+        @JsonAnySetter
+        fun put(name: String, value: List<String>) {
+            held[name] = value
+        }
+    }
+
+    class AnyMapOfAny(val id: String) {
+        private val held = LinkedHashMap<String, Map<String, Any?>>()
+
+        @JsonAnyGetter
+        fun more(): Map<String, Map<String, Any?>> = held
+
+        @JsonAnySetter
+        fun put(name: String, value: Map<String, Any?>) {
+            held[name] = value
+        }
+    }
 
     class AnySet(val id: String) {
         private val held = LinkedHashMap<String, Set<String>>()
@@ -225,6 +305,12 @@ class AnySetterValuesTest {
         }
     }
 
+    class AnyDuration(val id: String) {
+        @field:JsonAnySetter
+        @get:JsonAnyGetter
+        var more: Map<String, Duration> = emptyMap()
+    }
+
     class AnyEnum(val id: String) {
         private val held = LinkedHashMap<String, Flag>()
 
@@ -249,25 +335,19 @@ class AnySetterValuesTest {
         }
     }
 
+    class AnyCode(val id: String) {
+        @field:JsonAnySetter
+        @get:JsonAnyGetter
+        var more: Map<String, Code> = emptyMap()
+    }
+
     class AnyNonStringKey(val id: String) {
         @field:JsonAnySetter
         @get:JsonAnyGetter
-        var more: MutableMap<Int, String> = LinkedHashMap()
+        var more: MutableMap<Int, Any?> = LinkedHashMap()
     }
 
-    class AnyNestedLossy(val id: String) {
-        private val held = LinkedHashMap<String, List<Set<String>>>()
-
-        @JsonAnyGetter
-        fun more(): Map<String, List<Set<String>>> = held
-
-        @JsonAnySetter
-        fun put(name: String, value: List<Set<String>>) {
-            held[name] = value
-        }
-    }
-
-    /** `@JsonDeserialize(contentAs = Pack::class)` narrows `Any?` entries to `Pack` on deserialization. */
+    /** Custom deserializers, converters, type info, subtypes, and key filters directly on `@JsonAnySetter`. */
     class AnyContentAsPack(val id: String) {
         @field:JsonAnySetter
         @field:JsonDeserialize(contentAs = Pack::class)
@@ -277,50 +357,72 @@ class AnySetterValuesTest {
         fun entries(): Map<String, Any?> = more
     }
 
-    class CustomValueDeser : StdDeserializer<String>(String::class.java) {
-        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): String = p.string
+    class CustomAnyDeser : StdDeserializer<Any>(Any::class.java) {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Any = p.string
     }
 
-    class AnyCustomValueDeser(val id: String) {
-        private val held = LinkedHashMap<String, String>()
+    class CustomKeyDeser : KeyDeserializer() {
+        override fun deserializeKey(key: String, ctxt: DeserializationContext): Any = key
+    }
+
+    class IdentityAnyConverter : StdConverter<Any?, Any?>() {
+        override fun convert(value: Any?): Any? = value
+    }
+
+    class AnyUsingDeser(val id: String) {
+        private val held = LinkedHashMap<String, Any?>()
 
         @JsonAnyGetter
-        fun more(): Map<String, String> = held
+        fun more(): Map<String, Any?> = held
 
         @JsonAnySetter
-        @JsonDeserialize(using = CustomValueDeser::class)
-        fun put(name: String, value: String) {
+        @JsonDeserialize(using = CustomAnyDeser::class)
+        fun put(name: String, value: Any?) {
             held[name] = value
         }
     }
 
-    @JvmInline
-    value class FormattedCode(val raw: String) {
-        @JsonValue
-        fun json(): String = "c-$raw"
+    class AnyContentUsingDeser(val id: String) {
+        @field:JsonAnySetter
+        @field:JsonDeserialize(contentUsing = CustomAnyDeser::class)
+        val more: MutableMap<String, Any?> = LinkedHashMap()
 
-        companion object {
-            @JvmStatic
-            @JsonCreator
-            fun of(json: String): FormattedCode = FormattedCode(json.removePrefix("c-"))
+        @JsonAnyGetter
+        fun entries(): Map<String, Any?> = more
+    }
+
+    class AnyKeyUsingDeser(val id: String) {
+        @field:JsonAnySetter
+        @field:JsonDeserialize(keyUsing = CustomKeyDeser::class)
+        val more: MutableMap<String, Any?> = LinkedHashMap()
+
+        @JsonAnyGetter
+        fun entries(): Map<String, Any?> = more
+    }
+
+    class AnyConverterMethod(val id: String) {
+        private val held = LinkedHashMap<String, Any?>()
+
+        @JsonAnyGetter
+        fun more(): Map<String, Any?> = held
+
+        @JsonAnySetter
+        @JsonDeserialize(converter = IdentityAnyConverter::class)
+        fun put(name: String, value: Any?) {
+            held[name] = value
         }
     }
 
-    class AnyFormattedCode(val id: String) {
+    class AnyContentConverterField(val id: String) {
         @field:JsonAnySetter
-        @get:JsonAnyGetter
-        var more: Map<String, FormattedCode> = emptyMap()
+        @field:JsonDeserialize(contentConverter = IdentityAnyConverter::class)
+        val more: MutableMap<String, Any?> = LinkedHashMap()
+
+        @JsonAnyGetter
+        fun entries(): Map<String, Any?> = more
     }
 
-    class NotedConverter : StdConverter<NotedByParam, ConvertedEvent>() {
-        override fun convert(value: NotedByParam): ConvertedEvent = ConvertedEvent(value.id)
-    }
-
-    @JsonDeserialize(converter = NotedConverter::class)
-    data class ConvertedEvent(val id: String)
-
-    /** `@JsonTypeInfo` on the `@JsonAnySetter` itself turns `Any?` entries into polymorphic beans (`Pack`). */
-    class AnyPolymorphicMethod(val id: String) {
+    class AnyTypeInfoOnly(val id: String) {
         private val held = LinkedHashMap<String, Any?>()
 
         @JsonAnyGetter
@@ -328,10 +430,40 @@ class AnySetterValuesTest {
 
         @JsonAnySetter
         @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+        fun put(name: String, value: Any?) {
+            held[name] = value
+        }
+    }
+
+    class AnySubTypesOnly(val id: String) {
+        private val held = LinkedHashMap<String, Any?>()
+
+        @JsonAnyGetter
+        fun more(): Map<String, Any?> = held
+
+        @JsonAnySetter
         @JsonSubTypes(JsonSubTypes.Type(value = Pack::class, name = "pack"))
         fun put(name: String, value: Any?) {
             held[name] = value
         }
+    }
+
+    class AnyIncludePropertiesOnSetter(val id: String) {
+        @field:JsonAnySetter
+        @field:JsonIncludeProperties("id")
+        val more: MutableMap<String, Any?> = LinkedHashMap()
+
+        @JsonAnyGetter
+        fun entries(): Map<String, Any?> = more
+    }
+
+    class AnyIgnorePropertiesOnSetter(val id: String) {
+        @field:JsonAnySetter
+        @field:JsonIgnoreProperties("qty")
+        val more: MutableMap<String, Any?> = LinkedHashMap()
+
+        @JsonAnyGetter
+        fun entries(): Map<String, Any?> = more
     }
 
     /** Creator parameter `@JsonAnySetter` takes precedence over a method `@JsonAnySetter` in Jackson. */
@@ -344,72 +476,17 @@ class AnySetterValuesTest {
         fun put(name: String, value: Any?) = Unit
     }
 
-    class PrefixCodeSer : StdSerializer<SerializedCode>(SerializedCode::class.java) {
-        override fun serialize(value: SerializedCode, gen: JsonGenerator, ctxt: SerializationContext) {
-            gen.writeString("c-${value.raw}")
-        }
-    }
-
-    @JsonSerialize(using = PrefixCodeSer::class)
-    @JvmInline
-    value class SerializedCode(val raw: String)
-
-    class AnySerializedCode(val id: String) {
-        @field:JsonAnySetter
-        @get:JsonAnyGetter
-        var more: Map<String, SerializedCode> = emptyMap()
-    }
-
-    class TruncatingCodeDeser : StdDeserializer<BundledCode>(BundledCode::class.java) {
-        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): BundledCode =
-            BundledCode(p.string.take(1))
-    }
-
-    @Retention(AnnotationRetention.RUNTIME)
-    @JacksonAnnotationsInside
-    @JsonDeserialize(using = TruncatingCodeDeser::class)
-    annotation class BundledDeser
-
-    @BundledDeser
-    @JvmInline
-    value class BundledCode(val raw: String)
-
-    class AnyBundledCode(val id: String) {
-        @field:JsonAnySetter
-        @get:JsonAnyGetter
-        var more: Map<String, BundledCode> = emptyMap()
-    }
-
-    class InterfaceCodeDeser : StdDeserializer<InterfaceCoded>(InterfaceCoded::class.java) {
-        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): InterfaceCoded =
-            InterfaceCoded(p.string.take(1))
-    }
-
-    @JsonDeserialize(using = InterfaceCodeDeser::class)
-    interface CodedMarker
-
-    @JvmInline
-    value class InterfaceCoded(val raw: String) : CodedMarker
-
-    class AnyInterfaceCoded(val id: String) {
-        @field:JsonAnySetter
-        @get:JsonAnyGetter
-        var more: Map<String, InterfaceCoded> = emptyMap()
-    }
-
-    class AnyDuration(val id: String) {
-        @field:JsonAnySetter
-        @get:JsonAnyGetter
-        var more: Map<String, Duration> = emptyMap()
-    }
-
-    /** Property-level `@JsonDeserialize(as = ...)` and `contentAs = ...` reaching a bean with an any-setter. */
+    /** Property-level `@JsonDeserialize(as / contentAs / converter)` and narrower creator param reaching an any-setter. */
     data class EventWithDeserializeAs(val id: String, @param:JsonDeserialize(`as` = NotedByParam::class) val box: Any)
 
     data class EventWithDeserializeContentAs(
         val id: String,
         @param:JsonDeserialize(contentAs = NotedByParam::class) val items: List<Any>,
     )
+
+    class EventWithNarrowParam(val id: String, body: NotedByParam) {
+        val body: Any = body
+    }
 
     /** Non-sealed polymorphic base whose unlisted `defaultImpl` carries a typed `@JsonAnySetter`. */
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind", defaultImpl = UnlistedDefaultNoted::class)
@@ -428,7 +505,14 @@ class AnySetterValuesTest {
 
     data class EventWithDefaultImplAny(val id: String, val shape: OpenShape)
 
-    /** Class-level converter whose input is a container holding a bean with a typed `@JsonAnySetter`. */
+    /** Class-level and property-level deserialization converters reaching beans with typed `@JsonAnySetter`. */
+    class NotedConverter : StdConverter<NotedByParam, ConvertedEvent>() {
+        override fun convert(value: NotedByParam): ConvertedEvent = ConvertedEvent(value.id)
+    }
+
+    @JsonDeserialize(converter = NotedConverter::class)
+    data class ConvertedEvent(val id: String)
+
     class MapNotedConverter : StdConverter<Map<String, NotedByParam>, ConvertedMapEvent>() {
         override fun convert(value: Map<String, NotedByParam>): ConvertedMapEvent =
             ConvertedMapEvent(value.keys.firstOrNull().orEmpty())
@@ -437,22 +521,19 @@ class AnySetterValuesTest {
     @JsonDeserialize(converter = MapNotedConverter::class)
     data class ConvertedMapEvent(val id: String)
 
-    /** `@JsonValue` returning a map beside a delegating creator that reads `NotedByParam`. */
-    class DelegatingJsonValueHolder
-    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
-    constructor(private val noted: NotedByParam) {
-        @JsonValue
-        fun json(): Map<String, Any?> = mapOf("id" to noted.id) + noted.more
+    class NotedToStringConverter : StdConverter<NotedByParam, String>() {
+        override fun convert(value: NotedByParam): String = value.id
     }
 
-    data class EventWithDelegatingJsonValue(val id: String, val holder: DelegatingJsonValueHolder)
+    data class EventWithPropertyConverter(
+        val id: String,
+        @param:JsonDeserialize(converter = NotedToStringConverter::class) val tag: String,
+    )
 
-    /** Ordinary `Map<String, NotedByParam>` reaching a bean with a typed `@JsonAnySetter`. */
-    data class EventWithMapOfNoted(val id: String, val nested: Map<String, NotedByParam>)
-
-    /** Constructor parameter typed `NotedByParam` while getter exposes `Any`. */
-    class EventWithNarrowParam(val id: String, body: NotedByParam) {
-        val body: Any = body
+    class CommandWithWriteOnlyConverter(val id: String) {
+        @set:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        @set:JsonDeserialize(converter = NotedToStringConverter::class)
+        var secret: String? = null
     }
 
     /** `@JsonDeserialize(as = ...)` on a base class redirecting to a concrete subclass with a Pack `@JsonAnySetter`. */
@@ -471,24 +552,52 @@ class AnySetterValuesTest {
         }
     }
 
-    class AnyAnyKey(val id: String) {
-        private val held = LinkedHashMap<String, String>()
+    /** Custom-written (`@JsonValue`, `@JsonSerialize(using/converter)`) classes read property-by-property or via creator. */
+    class DelegatingJsonValueHolder
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    constructor(private val noted: NotedByParam) {
+        @JsonValue
+        fun json(): Map<String, Any?> = mapOf("id" to noted.id) + noted.more
+    }
 
-        @JsonAnyGetter
-        fun entries(): Map<String, String> = held
+    data class EventWithDelegatingJsonValue(val id: String, val holder: DelegatingJsonValueHolder)
 
-        @JsonAnySetter
-        fun put(name: Any?, value: String) {
-            held[name.toString()] = value
+    class PropertiesJsonValueAny
+    @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
+    constructor(
+        @param:JsonProperty("id") val id: String,
+        @param:JsonAnySetter val more: Map<String, Pack> = emptyMap(),
+    ) {
+        @JsonValue
+        fun json(): Map<String, Any?> = mapOf("id" to id) + more
+    }
+
+    data class EventWithPropertiesJsonValueAny(val id: String, val holder: PropertiesJsonValueAny)
+
+    class CustomWrittenAnySerializer : StdSerializer<CustomWrittenAny>(CustomWrittenAny::class.java) {
+        override fun serialize(value: CustomWrittenAny, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartObject()
+            gen.writeStringProperty("id", value.id)
+            value.more.forEach { (k, v) -> gen.writePOJOProperty(k, v) }
+            gen.writeEndObject()
         }
     }
 
-    /** Allowed lossless value types. */
-    data class AnyObject(val id: String, @JsonAnySetter val more: Map<String, Any?> = emptyMap()) {
-        @JsonAnyGetter
-        fun entries(): Map<String, Any?> = more
+    @JsonSerialize(using = CustomWrittenAnySerializer::class)
+    data class CustomWrittenAny(val id: String, @JsonAnySetter val more: Map<String, Pack> = emptyMap())
+
+    data class EventWithCustomWrittenAny(val id: String, val holder: CustomWrittenAny)
+
+    class CustomConvertedAnyWriter : StdConverter<CustomConvertedAny, Map<String, Any?>>() {
+        override fun convert(value: CustomConvertedAny): Map<String, Any?> = mapOf("id" to value.id) + value.more
     }
 
+    @JsonSerialize(converter = CustomConvertedAnyWriter::class)
+    data class CustomConvertedAny(val id: String, @JsonAnySetter val more: Map<String, Pack> = emptyMap())
+
+    data class EventWithCustomConvertedAny(val id: String, val holder: CustomConvertedAny)
+
+    /** Allowed untyped `@JsonAnySetter` shapes: `JsonNode`/`TreeNode` and `Any?` with `String`/`Any?` keys. */
     data class AnyJsonNode(val id: String, @JsonAnySetter val more: Map<String, JsonNode> = emptyMap()) {
         @JsonAnyGetter
         fun entries(): Map<String, JsonNode> = more
@@ -502,60 +611,33 @@ class AnySetterValuesTest {
         fun entries(): Map<String, JsonNode> = more.properties().associate { it.key to it.value }
     }
 
-    @JvmInline
-    value class Code(val raw: String)
-
-    data class AnyScalarsAndContainers(
-        val id: String,
-        @JsonAnySetter @get:JsonAnyGetter val more: Map<String, List<Map<String, BigDecimal>>> = emptyMap(),
-    )
-
-    class AnyCode(val id: String) {
-        @field:JsonAnySetter
-        @get:JsonAnyGetter
-        var more: Map<String, Code> = emptyMap()
-    }
-
-    class AnyStringArray(val id: String) {
-        private val held = LinkedHashMap<String, Array<String>>()
+    class AnyTreeNodeMethod(val id: String) {
+        private val held = LinkedHashMap<String, JsonNode>()
 
         @JsonAnyGetter
-        fun more(): Map<String, Array<String>> = held
+        fun more(): Map<String, JsonNode> = held
 
         @JsonAnySetter
-        fun put(name: String, value: Array<String>) {
-            held[name] = value
+        fun put(name: String, value: TreeNode) {
+            held[name] = value as JsonNode
         }
     }
 
-    class AnyBigInt(val id: String) {
-        private val held = LinkedHashMap<String, BigInteger>()
-
+    data class AnyObject(val id: String, @JsonAnySetter val more: Map<String, Any?> = emptyMap()) {
         @JsonAnyGetter
-        fun more(): Map<String, BigInteger> = held
-
-        @JsonAnySetter
-        fun put(name: String, value: BigInteger) {
-            held[name] = value
-        }
+        fun entries(): Map<String, Any?> = more
     }
 
-    class AnyCollection(val id: String) {
-        private val held = LinkedHashMap<String, Collection<String>>()
+    class AnyAnyKey(val id: String) {
+        private val held = LinkedHashMap<String, Any?>()
 
         @JsonAnyGetter
-        fun more(): Map<String, Collection<String>> = held
+        fun entries(): Map<String, Any?> = held
 
         @JsonAnySetter
-        fun put(name: String, value: Collection<String>) {
-            held[name] = value
+        fun put(name: Any?, value: Any?) {
+            held[name.toString()] = value
         }
-    }
-
-    class AnyUInt(val id: String) {
-        @field:JsonAnySetter
-        @get:JsonAnyGetter
-        var more: Map<String, UInt> = emptyMap()
     }
 
     /** Computed getter returning a bean with an any-setter is never read back by Jackson. */
@@ -588,7 +670,11 @@ class AnySetterValuesTest {
         ),
     )
 
-    private fun commandManifest(type: Class<*>, mounted: Boolean = false): Manifest = Manifest(
+    private fun commandManifest(
+        type: Class<*>,
+        mounted: Boolean = false,
+        system: Boolean = false,
+    ): Manifest = Manifest(
         contexts = listOf(
             ContextManifest(
                 "shop",
@@ -597,7 +683,12 @@ class AnySetterValuesTest {
                         "order",
                         state = StateManifest(Manifest.schemaRef(DummyState::class.java.name)),
                         commands = listOf(
-                            CommandManifest("Note", schema = Manifest.schemaRef(type.name), mounted = mounted),
+                            CommandManifest(
+                                "Note",
+                                schema = Manifest.schemaRef(type.name),
+                                mounted = mounted,
+                                system = system,
+                            ),
                         ),
                     ),
                 ),
@@ -645,108 +736,194 @@ class AnySetterValuesTest {
         ),
     )
 
-    @TestFactory
-    fun `an event any-setter with a lossy or fielded value type is refused at build`(): List<DynamicTest> = listOf(
-        "constructor parameter with Pack (#11115)" to NotedByParam::class.java,
-        "constructor parameter whose Pack dropped qty (#11115)" to NotedLostQty::class.java,
-        "method any-setter whose Pack computes qty (#11115)" to NotedComputedQty::class.java,
-        "field any-setter with Pack" to NotedByField::class.java,
-        "@JsonCreator factory parameter any-setter" to NotedByFactory::class.java,
-        "builder any-setter" to NotedByBuilder::class.java,
-        "generic holder bound to Pack" to EventWithGenericPack::class.java,
-        "nested in List" to EventWithListPackAny::class.java,
-        "nested in Optional" to EventWithOptionalPackAny::class.java,
-        "nested in @JsonUnwrapped" to EventWithUnwrappedPackAny::class.java,
-        "nested in @JvmInline value class" to EventWithValueClassPackAny::class.java,
-        "nested in polymorphic subtype" to EventWithPolyPackAny::class.java,
-        "Set<String> drops duplicates silently" to AnySet::class.java,
-        "Double rounds decimals silently" to AnyDouble::class.java,
-        "Date truncates nanoseconds silently" to AnyDate::class.java,
-        "Instant parsed temporal" to AnyInstant::class.java,
-        "Enum" to AnyEnum::class.java,
-        "ByteArray" to AnyByteArray::class.java,
-        "non-String key" to AnyNonStringKey::class.java,
-        "List<Set<String>> nested lossy" to AnyNestedLossy::class.java,
-        "@JsonDeserialize(contentAs = Pack::class)" to AnyContentAsPack::class.java,
-        "@JsonDeserialize(using = ...) on any-setter" to AnyCustomValueDeser::class.java,
-        "value class with custom @JsonValue/@JsonCreator" to AnyFormattedCode::class.java,
-        "@JsonDeserialize(converter = ...) reading a bean with Pack any-setter" to ConvertedEvent::class.java,
-        "@JsonTypeInfo/@JsonSubTypes on any-setter method" to AnyPolymorphicMethod::class.java,
-        "creator param any-setter beats method any-setter" to AnyParamBeatsMethod::class.java,
-        "value class with @JsonSerialize(using = ...)" to AnySerializedCode::class.java,
-        "value class with @JacksonAnnotationsInside @JsonDeserialize" to AnyBundledCode::class.java,
-        "value class inheriting interface @JsonDeserialize" to AnyInterfaceCoded::class.java,
-        "kotlin.time.Duration value class" to AnyDuration::class.java,
-        "property @JsonDeserialize(as = NotedByParam)" to EventWithDeserializeAs::class.java,
-        "property @JsonDeserialize(contentAs = NotedByParam)" to EventWithDeserializeContentAs::class.java,
-        "unlisted @JsonTypeInfo(defaultImpl = ...) with Pack any-setter" to EventWithDefaultImplAny::class.java,
-        "class converter reading Map<String, NotedByParam>" to ConvertedMapEvent::class.java,
-        "@JsonValue with delegating creator reading NotedByParam" to EventWithDelegatingJsonValue::class.java,
-        "nested in ordinary Map<String, NotedByParam>" to EventWithMapOfNoted::class.java,
-        "constructor param typed NotedByParam with Any getter" to EventWithNarrowParam::class.java,
-        "class-level @JsonDeserialize(as = SubWithPackAny)" to BaseRedirectedToAny::class.java,
-    ).map { (name, type) ->
-        dynamicTest(name) {
-            val overrides = mapOf(
-                FormattedCode::class.java.name to """{"type":"string"}""",
-                SerializedCode::class.java.name to """{"type":"string"}""",
-                BundledCode::class.java.name to """{"type":"string"}""",
-                InterfaceCoded::class.java.name to """{"type":"string"}""",
-                Duration::class.java.name to """{"type":"string"}""",
-                DelegatingJsonValueHolder::class.java.name to """{"type":"object","additionalProperties":true}""",
+    private data class RefusalCase(val name: String, val type: Class<*>, val expectedDetail: String)
+
+    private val refusalOverrides = mapOf(
+        Code::class.java.name to """{"type":"string"}""",
+        Duration::class.java.name to """{"type":"string"}""",
+        DelegatingJsonValueHolder::class.java.name to """{"type":"object","additionalProperties":true}""",
+        PropertiesJsonValueAny::class.java.name to """{"type":"object","additionalProperties":true}""",
+        CustomWrittenAny::class.java.name to """{"type":"object","additionalProperties":true}""",
+        CustomConvertedAny::class.java.name to """{"type":"object","additionalProperties":true}""",
+    )
+
+    private fun eventRefusalTests(cases: List<RefusalCase>): List<DynamicTest> = cases.map { case ->
+        dynamicTest(case.name) {
+            val message = assertThrows<IllegalStateException> {
+                introspect(eventManifest(case.type), refusalOverrides)
+            }.message.orEmpty()
+            message.assert().contains(
+                "shop.order event Noted (${case.type.name}): ${case.expectedDetail}",
+                "read the entries as JsonNode",
+                "Map<String, V>",
             )
-            assertThrows<IllegalStateException> { introspect(eventManifest(type), overrides) }
-                .message.assert().contains("@JsonAnySetter", "Any? or JsonNode", "Map<String,")
         }
     }
 
+    private fun takes(owner: Class<*>, typeName: String): String = "@JsonAnySetter of ${owner.name} takes $typeName"
+
+    private fun packCase(name: String, type: Class<*>, owner: Class<*> = type): RefusalCase =
+        RefusalCase(name, type, takes(owner, Pack::class.java.name))
+
+    private fun takesCase(name: String, type: Class<*>, valueType: String): RefusalCase =
+        RefusalCase(name, type, takes(type, valueType))
+
+    private fun customCase(name: String, type: Class<*>): RefusalCase =
+        RefusalCase(name, type, "@JsonAnySetter of ${type.name} uses a custom deserializer")
+
+    private fun filterCase(name: String, type: Class<*>): RefusalCase =
+        RefusalCase(name, type, "@JsonAnySetter of ${type.name} filters entry keys")
+
     @TestFactory
-    fun `a decided command any-setter with a lossy or fielded value type is refused at build`(): List<DynamicTest> =
+    fun `event any-setter member forms and nested reachability paths are refused`(): List<DynamicTest> =
+        eventRefusalTests(
+            listOf(
+                packCase("constructor param Pack (#11115)", NotedByParam::class.java),
+                takesCase("param PackWithoutQty", NotedLostQty::class.java, PackWithoutQty::class.java.name),
+                takesCase("method PackComputedQty", NotedComputedQty::class.java, PackComputedQty::class.java.name),
+                packCase("field Pack", NotedByField::class.java),
+                packCase("@JsonCreator factory param", NotedByFactory::class.java),
+                packCase("builder any-setter", NotedByBuilder::class.java, NotedByBuilder.Builder::class.java),
+                packCase("generic holder bound to Pack", EventWithGenericPack::class.java, GenericAny::class.java),
+                packCase("nested in List", EventWithListPackAny::class.java, NotedByParam::class.java),
+                packCase("nested in Optional", EventWithOptionalPackAny::class.java, NotedByParam::class.java),
+                packCase("nested in Map", EventWithMapOfNoted::class.java, NotedByParam::class.java),
+                packCase("nested in @JsonUnwrapped", EventWithUnwrappedPackAny::class.java, NotedByParam::class.java),
+                packCase("nested in value class", EventWithValueClassPackAny::class.java, NotedByParam::class.java),
+                packCase("nested in polymorphic subtype", EventWithPolyPackAny::class.java, PolyPackAny::class.java),
+                packCase("creator param beats method", AnyParamBeatsMethod::class.java),
+                packCase("property @JsonDeserialize(as)", EventWithDeserializeAs::class.java, NotedByParam::class.java),
+                packCase("property contentAs", EventWithDeserializeContentAs::class.java, NotedByParam::class.java),
+                packCase("narrower creator param", EventWithNarrowParam::class.java, NotedByParam::class.java),
+                packCase("unlisted defaultImpl", EventWithDefaultImplAny::class.java, UnlistedDefaultNoted::class.java),
+                packCase("class @JsonDeserialize(as)", BaseRedirectedToAny::class.java, SubWithPackAny::class.java),
+            ),
+        )
+
+    @TestFactory
+    fun `event any-setter typed scalars, containers, value classes, and non-String keys are refused`():
+        List<DynamicTest> = eventRefusalTests(
         listOf(
-            "aggregate command with constructor parameter Pack" to commandManifest(NotedByParam::class.java),
-            "aggregate command with computed Pack" to commandManifest(NotedComputedQty::class.java),
-            "aggregate command with Set<String>" to commandManifest(AnySet::class.java),
-            "context job command with Pack" to contextJobCommandManifest(NotedByParam::class.java),
-        ).map { (name, manifest) ->
+            takesCase("String", AnyString::class.java, "java.lang.String"),
+            takesCase("nullable Int", AnyNullableInt::class.java, "java.lang.Integer"),
+            takesCase("BigDecimal", AnyBigDecimal::class.java, "java.math.BigDecimal"),
+            takesCase("List<String>", AnyListOfString::class.java, "java.util.List<java.lang.String>"),
+            takesCase("Map<String, Any?>", AnyMapOfAny::class.java, "java.util.Map<java.lang.String,java.lang.Object>"),
+            takesCase("Set<String>", AnySet::class.java, "java.util.Set<java.lang.String>"),
+            takesCase("Double", AnyDouble::class.java, "double"),
+            takesCase("Date", AnyDate::class.java, "java.util.Date"),
+            takesCase("Instant", AnyInstant::class.java, "java.time.Instant"),
+            takesCase("Duration", AnyDuration::class.java, "kotlin.time.Duration"),
+            takesCase("Enum", AnyEnum::class.java, Flag::class.java.name),
+            takesCase("ByteArray", AnyByteArray::class.java, "[B"),
+            takesCase("plain value class Code", AnyCode::class.java, Code::class.java.name),
+            RefusalCase(
+                "non-String key",
+                AnyNonStringKey::class.java,
+                "@JsonAnySetter of ${AnyNonStringKey::class.java.name} takes key type java.lang.Integer",
+            ),
+        ),
+    )
+
+    @TestFactory
+    fun `event any-setter custom deserializers, key filters, converters, and custom writers are refused`():
+        List<DynamicTest> = eventRefusalTests(
+        listOf(
+            packCase("@JsonDeserialize(contentAs = Pack)", AnyContentAsPack::class.java),
+            customCase("@JsonDeserialize(using)", AnyUsingDeser::class.java),
+            customCase("@JsonDeserialize(contentUsing)", AnyContentUsingDeser::class.java),
+            customCase("@JsonDeserialize(keyUsing)", AnyKeyUsingDeser::class.java),
+            customCase("@JsonDeserialize(converter)", AnyConverterMethod::class.java),
+            customCase("@JsonDeserialize(contentConverter)", AnyContentConverterField::class.java),
+            customCase("@JsonTypeInfo alone", AnyTypeInfoOnly::class.java),
+            customCase("@JsonSubTypes alone", AnySubTypesOnly::class.java),
+            filterCase("@JsonIncludeProperties on setter", AnyIncludePropertiesOnSetter::class.java),
+            filterCase("@JsonIgnoreProperties on setter", AnyIgnorePropertiesOnSetter::class.java),
+            packCase("class converter NotedByParam", ConvertedEvent::class.java, NotedByParam::class.java),
+            packCase("class converter Map<NotedByParam>", ConvertedMapEvent::class.java, NotedByParam::class.java),
+            packCase("property converter", EventWithPropertyConverter::class.java, NotedByParam::class.java),
+            packCase("@JsonValue delegating", EventWithDelegatingJsonValue::class.java, NotedByParam::class.java),
+            packCase(
+                "@JsonValue properties",
+                EventWithPropertiesJsonValueAny::class.java,
+                PropertiesJsonValueAny::class.java,
+            ),
+            packCase("@JsonSerialize(using)", EventWithCustomWrittenAny::class.java, CustomWrittenAny::class.java),
+            packCase(
+                "@JsonSerialize(converter)",
+                EventWithCustomConvertedAny::class.java,
+                CustomConvertedAny::class.java,
+            ),
+        ),
+    )
+
+    @TestFactory
+    fun `a decided command any-setter reading typed values is refused at build`(): List<DynamicTest> {
+        val pack = Pack::class.java.name
+        return listOf(
+            Triple(
+                "aggregate command with constructor parameter Pack",
+                commandManifest(NotedByParam::class.java),
+                "shop.order command Note (${NotedByParam::class.java.name}): " +
+                    "@JsonAnySetter of ${NotedByParam::class.java.name} takes $pack",
+            ),
+            Triple(
+                "aggregate command with computed Pack",
+                commandManifest(NotedComputedQty::class.java),
+                "shop.order command Note (${NotedComputedQty::class.java.name}): " +
+                    "@JsonAnySetter of ${NotedComputedQty::class.java.name} takes ${PackComputedQty::class.java.name}",
+            ),
+            Triple(
+                "aggregate command with typed String",
+                commandManifest(AnyString::class.java),
+                "shop.order command Note (${AnyString::class.java.name}): " +
+                    "@JsonAnySetter of ${AnyString::class.java.name} takes java.lang.String",
+            ),
+            Triple(
+                "aggregate command write-only property converter reading NotedByParam",
+                commandManifest(CommandWithWriteOnlyConverter::class.java),
+                "shop.order command Note (${CommandWithWriteOnlyConverter::class.java.name}): " +
+                    "@JsonAnySetter of ${NotedByParam::class.java.name} takes $pack",
+            ),
+            Triple(
+                "context job command with Pack",
+                contextJobCommandManifest(NotedByParam::class.java),
+                "shop command Sweep (${NotedByParam::class.java.name}): " +
+                    "@JsonAnySetter of ${NotedByParam::class.java.name} takes $pack",
+            ),
+        ).map { (name, manifest, expected) ->
             dynamicTest(name) {
                 assertThrows<IllegalStateException> { introspect(manifest) }
-                    .message.assert().contains("@JsonAnySetter", "Any? or JsonNode", "Map<String,")
+                    .message.orEmpty().assert()
+                    .contains(expected, "read the entries as JsonNode", "Map<String, V>")
             }
-        }
-
-    @TestFactory
-    fun `lossless any-setter types on events and commands build cleanly`(): List<DynamicTest> {
-        val overrides = mapOf(
-            Code::class.java.name to """{"type":"string"}""",
-            UInt::class.java.name to """{"type":"integer","format":"int64"}""",
-        )
-        return listOf(
-            "Any?" to AnyObject::class.java,
-            "JsonNode" to AnyJsonNode::class.java,
-            "ObjectNode field" to AnyObjectNodeField::class.java,
-            "List<Map<String, BigDecimal>>" to AnyScalarsAndContainers::class.java,
-            "plain @JvmInline value class of String" to AnyCode::class.java,
-            "Array<String>" to AnyStringArray::class.java,
-            "BigInteger" to AnyBigInt::class.java,
-            "Collection<String>" to AnyCollection::class.java,
-            "UInt" to AnyUInt::class.java,
-            "Map<Any?, String> keys" to AnyAnyKey::class.java,
-            "generic holder bound to String" to EventWithGenericString::class.java,
-            "computed getter returning NotedByParam" to EventWithComputedAny::class.java,
-        ).flatMap { (name, type) ->
-            listOf(
-                dynamicTest("event: $name") { introspect(eventManifest(type), overrides) },
-                dynamicTest("command: $name") { introspect(commandManifest(type), overrides) },
-            )
         }
     }
 
     @TestFactory
-    fun `states, route payloads, and mounted commands with typed any-setters still build`(): List<DynamicTest> = listOf(
+    fun `JsonNode and Any any-setter types on events and commands build cleanly`(): List<DynamicTest> = listOf(
+        "JsonNode" to AnyJsonNode::class.java,
+        "ObjectNode field" to AnyObjectNodeField::class.java,
+        "TreeNode method" to AnyTreeNodeMethod::class.java,
+        "Any?" to AnyObject::class.java,
+        "Any? key with Any? value" to AnyAnyKey::class.java,
+        "generic holder bound to JsonNode" to EventWithGenericJsonNode::class.java,
+        "computed getter returning NotedByParam" to EventWithComputedAny::class.java,
+    ).flatMap { (name, type) ->
+        listOf(
+            dynamicTest("event: $name") { introspect(eventManifest(type)) },
+            dynamicTest("command: $name") { introspect(commandManifest(type)) },
+        )
+    }
+
+    @TestFactory
+    fun `states, route payloads, mounted commands, and system commands with typed any-setters still build`():
+        List<DynamicTest> = listOf(
         "state" to stateManifest(NotedByParam::class.java),
         "route request" to routeManifest(request = NotedByParam::class.java),
         "route response" to routeManifest(response = NotedByParam::class.java),
         "mounted command" to commandManifest(NotedByParam::class.java, mounted = true),
+        "system command" to commandManifest(NotedByParam::class.java, system = true),
     ).map { (name, manifest) ->
         dynamicTest(name) { introspect(manifest) }
     }
@@ -763,12 +940,17 @@ class AnySetterValuesTest {
     }
 
     @Test
-    fun `StateJson mapper proves why Pack, Set, and Double lose data while Any and JsonNode keep it`() {
+    fun `StateJson mapper proves why typed any-setters lose data silently while JsonNode keeps it`() {
         val dropped = StateJson.mapper.readValue("""{"id":"i","k":{"id":"p","qty":7}}""", NotedLostQty::class.java)
         dropped.more["k"].assert().isEqualTo(PackWithoutQty("p"))
 
         val computed = StateJson.mapper.readValue("""{"id":"i","k":{"id":"p","qty":7}}""", NotedComputedQty::class.java)
         computed.more()["k"]!!.qty.assert().isEqualTo(1)
+
+        // Narrowing Map<String, String> -> Map<String, Int?> silently turns stored "" into null without throwing.
+        val coerced = StateJson.mapper.readValue("""{"id":"i","k":""}""", AnyNullableInt::class.java)
+        coerced.more().containsKey("k").assert().isTrue()
+        coerced.more()["k"].assert().isNull()
 
         val set = StateJson.mapper.readValue("""{"id":"i","k":["a","a","b"]}""", AnySet::class.java)
         set.more()["k"].assert().containsExactlyInAnyOrder("a", "b")
@@ -778,5 +960,11 @@ class AnySetterValuesTest {
 
         val kept = StateJson.mapper.readValue("""{"id":"i","k":{"id":"p","qty":7}}""", AnyJsonNode::class.java)
         kept.more["k"]!!.path("qty").intValue().assert().isEqualTo(7)
+
+        val propJsonValue = StateJson.mapper.readValue(
+            """{"id":"i","k":{"id":"p","qty":7}}""",
+            PropertiesJsonValueAny::class.java,
+        )
+        propJsonValue.more["k"].assert().isEqualTo(Pack("p", 7))
     }
 }

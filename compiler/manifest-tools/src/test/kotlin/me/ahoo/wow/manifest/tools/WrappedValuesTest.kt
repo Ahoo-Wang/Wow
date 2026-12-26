@@ -140,7 +140,7 @@ class WrappedValuesTest {
                 val outcome = outcomeOf(place.payload, payload, place.declared)
                 if (place.payload == WvPartEntries::class.java && payload != ValueClassPayload.STATE) {
                     outcome.orEmpty().assert().describedAs("${place.payload.simpleName} as $payload")
-                        .contains("@JsonAnySetter", "Any? or JsonNode")
+                        .contains("@JsonAnySetter", "JsonNode")
                 } else {
                     outcome.assert().describedAs("${place.payload.simpleName} as $payload").isNull()
                 }

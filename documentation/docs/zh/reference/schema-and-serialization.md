@@ -52,14 +52,14 @@ outline: deep
 - 非只写的 Kotlin `private val`；
 - 有 setter 但无 getter 的属性，或构造器（builder）中构建结果类没有 getter 的属性；
 - 缺少配对 `@JsonAnyGetter` 的 `@JsonAnySetter`（类本身或其嵌套值均检查）；
-- 事件或聚合/上下文作业命令（不含挂载命令、系统命令、状态与服务路由载荷）上值类型非无损 JSON 形状的 `@JsonAnySetter`（即使声明 `schemaOverrides` 也会拒绝）：因为 Manifest 对开放类只写 `additionalProperties: true`，兼容检查看不到条目类上删字段或改为计算属性，也看不到 `Set`、`Double`、`Date`、`Instant`、`Duration`、枚举或自定义编解码带来的静默丢值。此类 `@JsonAnySetter` 仅允许 `String`/`Any?` 键配 `Any?`、`JsonNode`/`TreeNode`、`String`、`Boolean`、整数、`BigDecimal`，或其普通列表/集合、数组（不含 `ByteArray`）、`String` 键 Map 与纯 `@JvmInline value class` 包装（不得带自定义序列化/反序列化器、`@JsonTypeInfo`、`@JsonValue` 或 `@JsonCreator`）。注意：在两个允许类型之间改型（如 `BigDecimal` 改为 `Int`）因 `additionalProperties: true` 不变，构建期无法察觉，但历史记录在重放时会显式报错而非静默丢字段。可改为按 `Any?` 或 `JsonNode` 读取（JSON 与 schema 不变，无需新修订号），或改用普通 `Map<String, V>` 属性让兼容检查比对 `V`（JSON 结构改变：事件需升 `@Revision` + `@Upgrade`，定时命令需另立新命令）；
+- 事件或常规命令（聚合命令或上下文作业命令，不含挂载命令、系统命令、状态与服务路由载荷）上值类型不是 `JsonNode`/`TreeNode` 或 `Any?`、键类型不是 `String`/`Any?`，或带有自定义反序列化器、转换器、类型标识或 `@JsonIncludeProperties`/`@JsonIgnoreProperties` 键过滤的 `@JsonAnySetter`（即使声明 `schemaOverrides` 也会拒绝）：因为 Manifest 对开放类只写 `additionalProperties: true`，兼容检查看不到条目类上删字段或改为计算属性、看不到值类型收窄（如 `String` 改为 `Int?`、`BigDecimal` 改为 `Int`）或枚举变动，也看不到 `Set`、`Double`、`Date`、`Instant`、`Duration` 或自定义编解码带来的静默丢值。请改为按 `JsonNode` 读取（或仅在每个条目都已是纯 JSON 标量、列表或 Map 时改用 `Any?`——切勿存入领域对象，因为 `Map` 协变会导致内存中对象与重放解码后的 Map 行为分叉；JSON 与 schema 不变，无需新修订号），或改用普通 `Map<String, V>` 属性让兼容检查比对 `V`（JSON 结构改变：事件需升 `@Revision` + `@Upgrade`，定时命令需另立新命令）；
 - Wow 无法反序列化的类型（如 Kotlin 函数类型，Jackson 会写出 `{}` 但无法构造）；
 - 任意深度的内部类（Kotlin `inner class`、Java 非 `static` 嵌套类）——请改为静态/普通嵌套类。
 
 **事件专属规则**：
 - 事件禁止使用只写属性（`@JsonProperty(access = WRITE_ONLY)`）；命令允许使用，因为节点重写的命令体会保留只写属性。
 - 提交节点直接用内存中的事件对象演进状态，而后续重放则读取反序列化后的 JSON。因此事件同时禁止任何经构造传入或构造后赋值、但既不写出也不读回（`@JsonIgnore`、`@JsonIgnoreProperties`、`@JvmField @Transient`）或只写不读（`@JsonProperty(access = READ_ONLY)` 含构造参数、`@JsonIgnoreProperties(allowGetters = true)`、无 `@JsonAnySetter` 的 `@JsonAnyGetter`）的成员，也禁止首次访问时才赋值的缓存字段（`private var`、Java `transient`）。请改用计算属性、`by lazy` 或基于构造参数计算的 `val`。Java 构造函数计算的 `final` 字段（无排除注解时）允许通过。
-- 使用自定义反序列化器、转换器或委托创建器（delegating creator）的类将整体放行，不再深入检查。值类或 `@JsonValue` 类写出的内容在其类按该值读回时按直接持有同等检查（除非由自定义反序列化器或转换器读取）；由 `@JsonAnySetter` 按该类型读回的 `@JsonAnyGetter` 条目亦然。
+- 使用自定义反序列化器、转换器或委托创建器（delegating creator）的类将整体放行，不再深入检查，但 `@JsonAnySetter` 值类型校验仍会跟进反序列化转换器与委托创建器。值类或 `@JsonValue` 类写出的内容在其类按该值读回时按直接持有同等检查（除非由自定义反序列化器或转换器读取）；由 `@JsonAnySetter` 按该类型读回的 `@JsonAnyGetter` 条目亦然。
 
 ### 状态与快照往返探测 {#states-and-snapshot-round-trip-probing}
 

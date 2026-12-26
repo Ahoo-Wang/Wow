@@ -13,64 +13,55 @@
 
 package me.ahoo.wow.manifest.tools.probe
 
-import com.fasterxml.jackson.annotation.JsonCreator
+import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.model.WrittenObjectWalk
-import me.ahoo.wow.manifest.tools.model.isValueClass
+import me.ahoo.wow.manifest.tools.model.attempt
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.core.TreeNode
-import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.deser.bean.BeanDeserializerBase
+import tools.jackson.databind.deser.impl.ObjectIdValueProperty
 import tools.jackson.databind.introspect.Annotated
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.AnnotatedMethod
-import java.lang.reflect.Modifier
-import java.math.BigDecimal
-import java.math.BigInteger
-import java.util.ArrayList
 import java.util.Collections
-import java.util.HashMap
 import java.util.IdentityHashMap
-import java.util.LinkedHashMap
-import java.util.LinkedList
-import java.util.TreeMap
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
  * Refuses an event or a decided command whose `@JsonAnySetter` reads entries into a type the Manifest does not
  * describe (#11115). An open class writes `additionalProperties: true`, so the compatibility check never sees a field
- * removed or turned computed on an entry's class, nor a lossy container/scalar (`Set`, `Double`, `Date`, `Duration`,
- * etc.).
+ * removed or turned computed on an entry's class, nor any narrowing between typed values (`String` -> `Int`,
+ * `BigDecimal` -> `Int`, `Set`, `Double`, `Date`, enums, or custom codecs).
  *
- * Only lossless JSON shapes are allowed on an event's or decided command's `@JsonAnySetter`: `String`/`Any?` keys with
- * `Any?`, `JsonNode`/`TreeNode`, `String`, `Boolean`, integer types, `BigDecimal`, or plain `List`/`Collection`,
- * arrays (except `ByteArray`), `String`-keyed `Map`, and plain `@JvmInline value class` wrappers of them. States, route
- * payloads, and mounted/system commands are not refused.
+ * Only `JsonNode`/`TreeNode` and `Any?` entry values (with `String`/`Any?` keys and no custom deserializer, type info,
+ * or key filter on the `@JsonAnySetter`) are allowed on an event or decided command, so no later narrowing can go
+ * unseen. States, route payloads, and mounted/system commands are not refused.
  */
 internal object AnySetterValues {
     /** Fails, naming each, on any disallowed `@JsonAnySetter` reached by a read-back event or decided command. */
     fun refuse(fragment: Manifest, types: Map<String, Class<*>>, models: WrittenModels) {
         val roots = eventsOf(fragment, types) + decidedCommandsOf(fragment, types)
         val found = roots.flatMap { (label, read) ->
-            readBackObjectsOf(models.of(read, StateJson.mapper, StateJson.mapper), models)
-                .filter { it.readsProperties && !UnheldEventMembers.isPlatform(it.type.rawClass) && it.anySetter != null }
+            targetsOf(models.of(read, StateJson.mapper, StateJson.mapper), models)
                 .mapNotNull(::problemOf)
                 .distinct()
                 .map { "$label: $it" }
         }
         check(found.isEmpty()) {
-            "Events or commands whose @JsonAnySetter reads values the Manifest does not describe, so a lost field, " +
-                "duplicate, precision loss or format change would go unnoticed and drop stored data without a word: " +
+            "Events or commands whose @JsonAnySetter reads typed values the Manifest does not describe, so a lost " +
+                "field, narrowing, or format change would go unnoticed and drop or break stored data: " +
                 "${found.joinToString("; ")}. " +
-                "An event's or command's @JsonAnySetter may take only String keys and Any?, JsonNode, String, " +
-                "Boolean, integer types, BigDecimal, or lists, arrays, String-keyed maps and plain value " +
-                "classes of them. Either read the entries as Any? or JsonNode (same JSON and schema, no new " +
-                "revision), or hold them in an ordinary Map<String, V> property whose value schema the compatibility " +
-                "check compares (changes the JSON: an event needs a new @Revision with @Upgrade; a scheduled command " +
-                "needs a new command)."
+                "An event's or decided command's @JsonAnySetter may take only String keys and JsonNode or Any? " +
+                "values, with no custom deserializer, type id, or key filter. Either read the entries as JsonNode " +
+                "(or as Any? only when every entry is already a plain JSON primitive, list, or map — never a domain " +
+                "object; same JSON and schema, no new revision), or hold them in an ordinary Map<String, V> property " +
+                "whose value schema the compatibility check compares (changes the JSON: an event needs a new " +
+                "@Revision with @Upgrade; a scheduled command needs a new command)."
         }
     }
 
@@ -85,23 +76,30 @@ internal object AnySetterValues {
 
     private fun decidedCommandEntries(
         owner: String,
-        commands: List<me.ahoo.wow.manifest.CommandManifest>,
+        commands: List<CommandManifest>,
         types: Map<String, Class<*>>,
     ): List<Pair<String, Class<*>>> =
         commands.filter { !it.mounted && !it.system }.mapNotNull { command ->
             types[Manifest.schemaKey(command.schema)]?.let { "$owner command ${command.name} (${it.name})" to it }
         }
 
-    /** Objects of [model] actually deserialized by Jackson (skipping computed getters and custom-read properties). */
-    private fun readBackObjectsOf(model: WrittenModel, models: WrittenModels): List<Node.Object> =
-        ReadBackWalk(models).also { it.walk(model, model.root, null) }.reached
+    private data class Target(
+        val type: JavaType,
+        val readerClass: Class<*>,
+        val deserializer: BeanDeserializerBase? = null,
+    )
+
+    /** Read-back beans carrying an `@JsonAnySetter` reached from [model] (skipping computed getters). */
+    private fun targetsOf(model: WrittenModel, models: WrittenModels): List<Target> =
+        ReadBackWalk(models).also { it.walk(model, model.root, null) }.targets
 
     private class ReadBackWalk(private val models: WrittenModels) {
-        val reached = mutableListOf<Node.Object>()
+        val targets = mutableListOf<Target>()
         private val reading: DeserializationContext = StateJson.mapper._deserializationContext()
         private val seen = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
         private val wrapped = EnteredValues()
         private val walkedTypes = HashSet<JavaType>()
+        private val walkedDeserializers = HashSet<JavaType>()
 
         fun walk(current: WrittenModel, node: Node, property: Node.Property?) {
             when (node) {
@@ -126,7 +124,26 @@ internal object AnySetterValues {
             if (WrappedValues.isReadBack(node, property)) {
                 WrappedValues.insideOf(current, node)?.let { walk(current, it, null) }
             }
+            walkBeanReader(node.type)
             walkDeserializedInput(node.type)
+        }
+
+        private fun walkBeanReader(type: JavaType) {
+            if (!walkedDeserializers.add(type)) return
+            val deserializer = attempt {
+                reading.findContextualValueDeserializer(type, null)
+            } as? BeanDeserializerBase ?: return
+            val creators = deserializer.valueInstantiator ?: return
+            val readsProps = !creators.canCreateUsingDelegate() &&
+                (creators.canCreateFromObjectWith() || creators.canCreateUsingDefault())
+            if (!readsProps) return
+            if (deserializer.hasAnySetter() && !UnheldEventMembers.isPlatform(type.rawClass)) {
+                targets += Target(type, deserializer.handledType(), deserializer)
+            }
+            (deserializer.properties().asSequence() + deserializer.creatorProperties().asSequence())
+                .filterNot { it is ObjectIdValueProperty }
+                .distinctBy { it.name }
+                .forEach { walkJavaType(it.type) }
         }
 
         private fun walkJavaType(type: JavaType) {
@@ -137,19 +154,38 @@ internal object AnySetterValues {
 
         private fun walkObject(current: WrittenModel, owner: Node.Object) {
             if (!seen.add(owner)) return
-            reached += owner
             if (!owner.readsProperties) {
                 owner.convertedFrom?.let(::walkJavaType)
                 walkDeserializedInput(owner.type)
                 return
             }
+            val anySetter = owner.anySetter
+            if (anySetter != null && !UnheldEventMembers.isPlatform(owner.type.rawClass)) {
+                targets += Target(owner.type, anySetter)
+            }
             owner.properties.forEach { property ->
                 if (property.read == null) return@forEach
+                walkPropertyConverters(property)
                 if (property.readWhole) {
                     property.convertedFrom?.let(::walkJavaType)
                 } else {
                     walk(current, property.node, property)
                     walkReadOverrides(property)
+                }
+            }
+        }
+
+        private fun walkPropertyConverters(property: Node.Property) {
+            val intro = reading.annotationIntrospector
+            val config = reading.config
+            property.members.forEach { member ->
+                val defs = listOfNotNull(
+                    intro.findDeserializationConverter(config, member),
+                    intro.findDeserializationContentConverter(config, member),
+                )
+                defs.forEach { def ->
+                    val inputType = reading.converterInstance(member, def).getInputType(reading.typeFactory)
+                    walkJavaType(inputType)
                 }
             }
         }
@@ -196,26 +232,28 @@ internal object AnySetterValues {
         }
     }
 
-    private fun problemOf(owner: Node.Object): String? {
-        val readerClass = owner.anySetter ?: return null
+    private fun problemOf(target: Target): String? {
         val reading = StateJson.mapper._deserializationContext()
-        val setter = WrittenObjectWalk.anySetterMemberOf(reading, owner.type)
-            ?: return "@JsonAnySetter of ${readerClass.name} has an unreadable value type"
+        val setter = checkNotNull(WrittenObjectWalk.anySetterMemberOf(reading, target.type, target.deserializer)) {
+            "Expected @JsonAnySetter member on ${target.readerClass.name}"
+        }
         if (hasCustomDeserialization(reading, setter)) {
-            return "@JsonAnySetter of ${readerClass.name} uses a custom deserializer"
+            return "@JsonAnySetter of ${target.readerClass.name} uses a custom deserializer"
+        }
+        if (hasKeyFilter(reading, setter)) {
+            return "@JsonAnySetter of ${target.readerClass.name} filters entry keys"
         }
         val base = if (setter is AnnotatedMethod) setter.getParameterType(setter.parameterCount - 1) else setter.type
         val resolved = reading.annotationIntrospector.refineDeserializationType(reading.config, setter, base)
         val keyType = keyTypeOf(setter, resolved)
-        if (keyType != null && !isAllowedMapKey(keyType)) {
-            return "@JsonAnySetter of ${readerClass.name} takes key type ${keyType.toCanonical()}"
+        if (keyType != null && keyType.rawClass !in ALLOWED_MAP_KEYS) {
+            return "@JsonAnySetter of ${target.readerClass.name} takes key type ${keyType.toCanonical()}"
         }
-        val valueType = valueTypeOf(owner, setter, resolved)
-            ?: return "@JsonAnySetter of ${readerClass.name} has an unknown value type"
-        return if (isAllowed(reading, valueType, emptySet())) {
+        val valueType = valueTypeOf(setter, resolved)
+        return if (isAllowedValue(valueType.rawClass)) {
             null
         } else {
-            "@JsonAnySetter of ${readerClass.name} takes ${valueType.toCanonical()}"
+            "@JsonAnySetter of ${target.readerClass.name} takes ${valueType.toCanonical()}"
         }
     }
 
@@ -225,9 +263,9 @@ internal object AnySetterValues {
         else -> resolved.keyType
     }
 
-    private fun valueTypeOf(owner: Node.Object, setter: AnnotatedMember, resolved: JavaType): JavaType? = when {
+    private fun valueTypeOf(setter: AnnotatedMember, resolved: JavaType): JavaType = when {
         setter is AnnotatedMethod || TreeNode::class.java.isAssignableFrom(resolved.rawClass) -> resolved
-        else -> resolved.contentType ?: owner.anySetterValue?.type
+        else -> resolved.contentType
     }
 
     private fun hasCustomDeserialization(reading: DeserializationContext, setter: AnnotatedMember): Boolean {
@@ -245,105 +283,18 @@ internal object AnySetterValues {
         return markers.isNotEmpty()
     }
 
-    private fun isAllowed(reading: DeserializationContext, type: JavaType, seen: Set<JavaType>): Boolean {
-        if (type in seen) return false
-        val next = seen + type
-        val raw = type.rawClass
-        return when {
-            isAllowedLeaf(raw) -> true
-            raw.isValueClass() -> allowedValueClass(reading, type, next)
-            else -> isAllowedContainer(reading, type, next)
-        }
-    }
-
-    private fun isAllowedLeaf(raw: Class<*>): Boolean =
-        raw == Any::class.java || TreeNode::class.java.isAssignableFrom(raw) || raw in ALLOWED_SCALARS
-
-    private fun isAllowedContainer(reading: DeserializationContext, type: JavaType, seen: Set<JavaType>): Boolean {
-        val raw = type.rawClass
-        return when {
-            raw.isArray -> raw != ByteArray::class.java && isAllowed(reading, type.contentType, seen)
-            raw in PLAIN_LISTS -> isAllowed(reading, type.contentType, seen)
-            raw in PLAIN_MAPS -> isAllowedMapKey(type.keyType) && isAllowed(reading, type.contentType, seen)
-            else -> false
-        }
-    }
-
-    private fun isAllowedMapKey(keyType: JavaType): Boolean = keyType.rawClass in ALLOWED_MAP_KEYS
-
-    private fun allowedValueClass(reading: DeserializationContext, type: JavaType, seen: Set<JavaType>): Boolean {
-        val raw = type.rawClass
-        if (raw.name.startsWith("kotlin.")) return raw in UNSIGNED_INTEGERS
-        val desc = reading.introspectBeanDescription(type)
-        if (hasCustomValueCodec(reading, desc, type)) return false
-        val field = raw.declaredFields.first { !Modifier.isStatic(it.modifiers) }
-        val held = StateJson.mapper.typeFactory.resolveMemberType(field.genericType, type.bindings)
-        return isAllowed(reading, held, seen)
-    }
-
-    private fun hasCustomValueCodec(reading: DeserializationContext, desc: BeanDescription, type: JavaType): Boolean {
-        val classInfo = desc.classInfo
-        val deserConfig = reading.config
-        val serConfig = StateJson.mapper.serializationConfig()
-        val deserIntro = reading.annotationIntrospector
-        val serIntro = serConfig.annotationIntrospector
-        val codecs = listOfNotNull(
-            deserIntro.findPolymorphicTypeInfo(deserConfig, classInfo),
-            deserIntro.findDeserializer(deserConfig, classInfo),
-            deserIntro.findDeserializationConverter(deserConfig, classInfo),
-            deserIntro.refineDeserializationType(deserConfig, classInfo, type).takeIf { it != type },
-            serIntro.findSerializer(serConfig, classInfo),
-            serIntro.findSerializationConverter(serConfig, classInfo),
-            serIntro.refineSerializationType(serConfig, classInfo, type).takeIf { it != type },
-            desc.findJsonValueAccessor()?.takeIf { it.name != "unbox-impl" },
-        )
-        return codecs.isNotEmpty() || hasCustomCreator(reading, desc)
-    }
-
-    private fun hasCustomCreator(reading: DeserializationContext, desc: BeanDescription): Boolean {
+    private fun hasKeyFilter(reading: DeserializationContext, setter: AnnotatedMember): Boolean {
         val intro = reading.annotationIntrospector
-        return WrittenObjectWalk.allCreatorsOf(desc).any { creator ->
-            val mode = intro.findCreatorAnnotation(reading.config, creator.creator())
-            mode != null && mode != JsonCreator.Mode.DISABLED
-        }
+        val config = reading.config
+        val filters = listOfNotNull(
+            intro.findPropertyInclusionByName(config, setter).included,
+            intro.findPropertyIgnoralByName(config, setter).ignored.takeIf { it.isNotEmpty() },
+        )
+        return filters.isNotEmpty()
     }
+
+    private fun isAllowedValue(raw: Class<*>): Boolean =
+        raw == Any::class.java || TreeNode::class.java.isAssignableFrom(raw)
 
     private val ALLOWED_MAP_KEYS: Set<Class<*>> = setOf(String::class.java, Any::class.java)
-
-    private val UNSIGNED_INTEGERS: Set<Class<*>> = setOf(
-        UByte::class.java,
-        UShort::class.java,
-        UInt::class.java,
-        ULong::class.java,
-    )
-
-    private val ALLOWED_SCALARS: Set<Class<*>> = setOf(
-        String::class.java,
-        Boolean::class.javaPrimitiveType!!,
-        Boolean::class.javaObjectType,
-        Byte::class.javaPrimitiveType!!,
-        Byte::class.javaObjectType,
-        Short::class.javaPrimitiveType!!,
-        Short::class.javaObjectType,
-        Int::class.javaPrimitiveType!!,
-        Int::class.javaObjectType,
-        Long::class.javaPrimitiveType!!,
-        Long::class.javaObjectType,
-        BigInteger::class.java,
-        BigDecimal::class.java,
-    )
-
-    private val PLAIN_LISTS: Set<Class<*>> = setOf(
-        Collection::class.java,
-        List::class.java,
-        ArrayList::class.java,
-        LinkedList::class.java,
-    )
-
-    private val PLAIN_MAPS: Set<Class<*>> = setOf(
-        Map::class.java,
-        LinkedHashMap::class.java,
-        HashMap::class.java,
-        TreeMap::class.java,
-    )
 }

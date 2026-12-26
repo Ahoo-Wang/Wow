@@ -654,7 +654,7 @@ class ValueClassNestingTest {
     /** Events and commands whose `@JsonAnySetter` is held to lossless JSON shapes (#11115). */
     private val anySetterRefused = listOf(ValueClassPayload.EVENT, ValueClassPayload.COMMAND)
 
-    /** Kept for value-class nesting, while events/commands refuse non-lossless `@JsonAnySetter` values (#11115). */
+    /** Kept for value-class nesting, while events/commands refuse typed `@JsonAnySetter` values (#11115). */
     private fun keptExceptStoredAnySetter(value: Any, vararg declared: Class<*>): List<DynamicTest> {
         val type = value.javaClass
         val schemas = declared.associate { it.name to ANY_OBJECT }
@@ -662,7 +662,7 @@ class ValueClassNestingTest {
             DynamicTest.dynamicTest("${type.simpleName}, ${payload.name.lowercase()}") {
                 val outcome = outcomeOf(type, payload, schemas)
                 if (payload in anySetterRefused) {
-                    outcome.orEmpty().assert().contains("@JsonAnySetter", "Any? or JsonNode")
+                    outcome.orEmpty().assert().contains("@JsonAnySetter", "JsonNode")
                 } else {
                     outcome.assert().describedAs("refused").isNull()
                 }
@@ -674,6 +674,9 @@ class ValueClassNestingTest {
 
     private fun keptAnyCodes(): List<DynamicTest> =
         keptExceptStoredAnySetter(AnyCodes("1").also { it.more = mapOf("a" to Code("t")) }, Code::class.java)
+
+    private fun keptAnyByText(): List<DynamicTest> =
+        keptExceptStoredAnySetter(AnyByText("1").also { it.put("a", "c-t") }, Code::class.java)
 
     private fun keptAnyBoxes(): List<DynamicTest> =
         keptExceptStoredAnySetter(AnyBoxes("1").also { it.more = mapOf("a" to Box(Card("4111"))) }, Box::class.java)
@@ -730,8 +733,7 @@ class ValueClassNestingTest {
                 place = more(AnyTyped::class.java),
                 isRead = true,
             ),
-            kept(AnyByText("1").also { it.put("a", "c-t") }, Code::class.java),
-        ).flatMap { it.tests() } + keptAnyCodes() + keptAnyBoxes()
+        ).flatMap { it.tests() } + keptAnyCodes() + keptAnyByText() + keptAnyBoxes()
     }
 
     @TestFactory

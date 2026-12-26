@@ -68,7 +68,7 @@ outline: deep
 - **放弃字段**：在类上标注 `@JsonIgnoreProperties("note")`（若保留为计算属性，则写 `allowGetters = true`）。`ignoreUnknown = true` 未指名字段，不满足要求。放弃后该字段名在本修订号内不可再复用。（放弃名称只对存储的事件和持有它的定时器有效：若命令共用该值类，调用方继续传该字段仍会以 `unknown-property` 被拒绝。）
 - **重命名字段**：在普通 Jackson 类的新属性（类型必须完全一致）上标注 `@JsonAlias("note")`（保留旧名的 getter 供内部调用时须标 `@get:JsonIgnore`，但 Java record 与含 `@JsonAnySetter` 的类上须直接删去）。设定后在本修订号内不可移除、移动、回退或二次重命名。
 
-事件或命令（无论是否定时）里 Manifest 说会读取的名称，若 Jackson 或它的某个版本会略过或重放时覆写（如 `@JsonIncludeProperties` 漏列旧名或 `@JsonUnwrapped` 成员的名称、在 Map 属性/类或 `@JsonAnySetter` 类上使用 `@JsonIncludeProperties`、record 上 `@JsonIgnore` getter 遮蔽旧名、`@JsonAnySetter` 旁未列入 `@JsonIgnoreProperties` 的被忽略属性，或类自己写出却不读的旧名），构建将直接报错。将 Map/开放对象改为封闭类，或将 `@JsonAnySetter` 属性改为未放弃的计算属性，必须提升 `@Revision`。构建同时拒绝事件或命令上以 `additionalProperties: true` 无法描述的非无损类型读取条目的 `@JsonAnySetter`（见[Schema 与序列化](./schema-and-serialization#commands-and-events)）。
+事件或命令（无论是否定时）里 Manifest 说会读取的名称，若 Jackson 或它的某个版本会略过或重放时覆写（如 `@JsonIncludeProperties` 漏列旧名或 `@JsonUnwrapped` 成员的名称、在 Map 属性/类或 `@JsonAnySetter` 类上使用 `@JsonIncludeProperties`、record 上 `@JsonIgnore` getter 遮蔽旧名、`@JsonAnySetter` 旁未列入 `@JsonIgnoreProperties` 的被忽略属性，或类自己写出却不读的旧名），构建将直接报错。将 Map/开放对象改为封闭类，或将 `@JsonAnySetter` 属性改为未放弃的计算属性，必须提升 `@Revision`。构建同时拒绝事件或常规命令上以 `JsonNode` / `Any?` 之外的类型（`additionalProperties: true` 无法描述）读取条目的 `@JsonAnySetter`（见[Schema 与序列化](./schema-and-serialization#commands-and-events)）。
 
 ### 滚动升级期间新增事件字段 {#adding-fields-during-rolling-upgrades}
 

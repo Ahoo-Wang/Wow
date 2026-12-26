@@ -174,9 +174,8 @@ internal class WrittenObjectWalk(private val scope: WalkScope, private val walk:
     }
 
     /**
-     * A value the any-setter of [reader] takes, the class read as [readType] or that class's builder: a method's last
-     * parameter, a `TreeNode` field/parameter, or a value of the map a field or a creator's parameter is; null where
-     * its type says none.
+     * A value the any-setter of [readType] (or its builder) takes: a method's last parameter, a `TreeNode`
+     * field/parameter, or a value of the map a field or a creator's parameter is; null where its type says none.
      */
     private fun anySetterValueOf(
         readType: JavaType,
