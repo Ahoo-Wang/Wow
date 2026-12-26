@@ -338,7 +338,7 @@ describe('view_explore coverage (exploreView, exploreDrill, exploreExport)', () 
 
     unregNav();
 
-    // Register surface with switchView (ok, dirty, and refused)
+    // Register surface with switchView (ok, dirty, unknown_write, and refused)
     const switchView = vi
       .fn()
       .mockResolvedValueOnce({
@@ -350,6 +350,11 @@ describe('view_explore coverage (exploreView, exploreDrill, exploreExport)', () 
         ok: false,
         blockedBy: 'dirty',
         message: 'Unsaved edits present.',
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        blockedBy: 'unknown_write',
+        message: 'Current view has a write with an unknown outcome.',
       })
       .mockResolvedValueOnce({
         ok: false,
@@ -378,6 +383,17 @@ describe('view_explore coverage (exploreView, exploreDrill, exploreExport)', () 
     )) as ToolJsonObject;
     expect(swDirty.ok).toBe(false);
     expect(swDirty.code).toBe('blocked_dirty');
+    expect(swDirty.blockedBy).toBe('dirty');
+
+    const swUnknown = (await explore.execute(
+      { action: 'open_view', navigation: { instanceId: 'v-next' } },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(swUnknown.ok).toBe(false);
+    expect(swUnknown.code).toBe('refused');
+    expect(swUnknown.blockedBy).toBe('unknown_write');
+    expect(String(swUnknown.hint)).toContain('unknown outcome');
+    expect(String(swUnknown.hint)).not.toContain('verify instanceId');
 
     const swRefused = (await explore.execute(
       { action: 'open_view', navigation: { instanceId: 'v-next' } },

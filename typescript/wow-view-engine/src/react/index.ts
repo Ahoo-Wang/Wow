@@ -146,11 +146,8 @@ export type {
   ViewManagerAbilities,
 } from './manager/abilities.js';
 export type { ManagedWording } from './manager/wording.js';
-export {
-  type WorkbenchController,
-  type WorkbenchOptions,
-  useWorkbench,
-} from './useWorkbench.js';
+export { type WorkbenchController, useWorkbench } from './useWorkbench.js';
+export type { WorkbenchOptions } from './workbench/options.js';
 export {
   type DrillTarget,
   type HeldView,

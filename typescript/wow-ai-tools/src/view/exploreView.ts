@@ -301,11 +301,14 @@ async function handleNavigationAction(
     const baseHint =
       switched.blockedBy === 'dirty'
         ? UNSAVED_WORK_HINT
-        : 'Inspect available saved views via view_inspect(include: ["views"]) and verify instanceId.';
+        : switched.blockedBy === 'unknown_write'
+          ? 'A write to this view has an unknown outcome; ask the user to retry or abandon it in the interface (or resolve it via view_manage(action: "resolve_conflict")) before switching views.'
+          : 'Inspect available saved views via view_inspect(include: ["views"]) and verify instanceId.';
     return toolError(
       switched.blockedBy === 'dirty' ? 'blocked_dirty' : 'refused',
       switched.message,
       {
+        ...(switched.blockedBy ? { blockedBy: switched.blockedBy } : {}),
         ...(gaps ? viewListingFields(gaps) : {}),
         hint: [baseHint, ...(gaps ? viewListingWarnings(gaps) : [])].join(' '),
       },

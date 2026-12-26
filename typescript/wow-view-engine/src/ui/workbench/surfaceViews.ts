@@ -21,19 +21,23 @@ const NOUNS = { view: 'View', dashboard: 'Dashboard' } as const;
 
 /**
  * The views a mounted workbench offers its host: their list, how that list
- * stands, and the switch to one of them, which leaves unsaved changes only
- * when it is told to throw them away.
+ * stands, whether leaving would lose work, and the switch to one of them,
+ * which follows the workbench's live leave guard and never discards unsaved
+ * work or an unknown write.
  */
 export function surfaceViews(
   workbench: WorkbenchController,
-  runtime: { getSnapshot(): { readonly dirty: boolean }; revert(): void },
   definitionId: string,
   noun: keyof typeof NOUNS,
-): Pick<MountedSurfaceBase, 'listViews' | 'viewListState' | 'switchView'> {
+): Pick<
+  MountedSurfaceBase,
+  'listViews' | 'viewListState' | 'switchView' | 'unsavedWork'
+> {
   return {
     listViews: () => workbench.list.items,
     viewListState: () => workbench.list,
-    switchView: (targetInstanceId, options) => {
+    unsavedWork: () => workbench.leaveReason() !== null,
+    switchView: targetInstanceId => {
       const target = workbench.list.items.find(
         item => item.id === targetInstanceId,
       );
@@ -44,16 +48,21 @@ export function surfaceViews(
           message: `${NOUNS[noun]} "${targetInstanceId}" was not found in "${definitionId}".`,
         });
       }
-      const { dirty } = runtime.getSnapshot();
-      if (dirty && options?.forceDiscardDirty !== true) {
+      const blocked = workbench.tryChoose(targetInstanceId);
+      if (blocked === 'unknown_write') {
+        return Promise.resolve({
+          ok: false,
+          blockedBy: 'unknown_write',
+          message: `Current ${noun} has a write with an unknown outcome.`,
+        });
+      }
+      if (blocked === 'dirty') {
         return Promise.resolve({
           ok: false,
           blockedBy: 'dirty',
           message: `Current ${noun} has unsaved changes.`,
         });
       }
-      if (dirty) runtime.revert();
-      workbench.choose(targetInstanceId);
       return Promise.resolve({
         ok: true,
         instanceId: target.id,

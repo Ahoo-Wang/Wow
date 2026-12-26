@@ -16,11 +16,13 @@
  * their list, what that list lacks (#10460), and the switch to one of them.
  */
 
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FilterOperator } from '@ahoo-wang/wow-client/dsl';
 import {
   MemoryViewStore,
   ViewEngine,
+  ViewStoreError,
   emptyDashboardConfig,
   type RecordViewRuntime,
   type ViewInstance,
@@ -35,6 +37,7 @@ import {
   ViewHost,
 } from '../src/ui/index.js';
 import {
+  analysisConfig,
   ordersDefinition,
   overviewDefinition,
   recordConfig,
@@ -65,7 +68,12 @@ describe.each(SURFACES)(
     async function mounted({
       maxListedViews = 100,
       isDown = false,
-    }: { maxListedViews?: number; isDown?: boolean } = {}) {
+      instanceId,
+    }: {
+      maxListedViews?: number;
+      isDown?: boolean;
+      instanceId?: string;
+    } = {}) {
       const store = new MemoryViewStore({
         instances: [saved('a'), saved('b')],
       });
@@ -99,15 +107,21 @@ describe.each(SURFACES)(
       };
       render(
         <ViewHost engine={engine} surfaceHost={host}>
-          <Workbench definitionId={definitionId} />
+          <Workbench
+            definitionId={definitionId}
+            {...(instanceId ? { instanceId } : {})}
+          />
         </ViewHost>,
       );
       const surface = () => current as MountedViewSurface | null;
       await waitFor(() => {
         expect(surface()).not.toBeNull();
         expect(surface()!.viewListState!().status).not.toBe('loading');
+        if (instanceId) {
+          expect(surface()!.runtime.getSnapshot().saved?.id).toBe(instanceId);
+        }
       });
-      return { engine, list, surface: () => surface()! };
+      return { engine, store, list, surface: () => surface()! };
     }
 
     it('are listed whole, and nothing is said to be missing', async () => {
@@ -148,7 +162,7 @@ describe.each(SURFACES)(
     });
 
     it('are switched between, but not over unsaved changes', async () => {
-      const { surface } = await mounted();
+      const { surface } = await mounted({ instanceId: 'a' });
       const to = async (id: string) => {
         let answer: unknown;
         await act(async () => {
@@ -173,17 +187,352 @@ describe.each(SURFACES)(
         blockedBy: 'dirty',
         message: `Current ${noun.toLowerCase()} has unsaved changes.`,
       });
+      expect(surface().unsavedWork?.()).toBe(true);
       expect(runtime.getSnapshot().dirty).toBe(true);
+      expect(screen.queryByRole('alertdialog')).toBeNull();
 
       act(() => runtime.revert());
+      expect(surface().unsavedWork?.()).toBe(false);
       expect(await to('b')).toEqual({
         ok: true,
         instanceId: 'b',
         title: 'Saved b',
       });
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      await waitFor(() =>
+        expect(surface().runtime.getSnapshot().saved?.id).toBe('b'),
+      );
+    });
+
+    it('refuses a switch with unknown_write on a clean view whose rename ended unknown, without raising a dialog', async () => {
+      const { engine, store, surface } = await mounted({ instanceId: 'a' });
+      vi.spyOn(store, 'rename').mockRejectedValueOnce(
+        new ViewStoreError('UNAVAILABLE', 'timeout'),
+      );
+      await act(async () => {
+        await engine.rename('a', 'Renamed').catch(() => undefined);
+      });
+      await waitFor(() =>
+        expect(surface().runtime.getSnapshot().write?.kind).toBe('unknown'),
+      );
+      expect(surface().runtime.getSnapshot().dirty).toBe(false);
+      expect(surface().unsavedWork?.()).toBe(true);
+
+      let answer: unknown;
+      await act(async () => {
+        answer = await surface().switchView!('b');
+      });
+      expect(answer).toEqual({
+        ok: false,
+        blockedBy: 'unknown_write',
+        message: `Current ${noun.toLowerCase()} has a write with an unknown outcome.`,
+      });
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(surface().runtime.getSnapshot().saved?.id).toBe('a');
+    });
+
+    it('reports unknown_write ahead of dirty when both hold', async () => {
+      const { engine, store, surface } = await mounted({ instanceId: 'a' });
+      const { runtime } = surface();
+      act(() =>
+        runtime.kind === 'dashboard'
+          ? runtime.edit({ refresh: { interval: 60 } })
+          : (runtime as RecordViewRuntime).edit({ pageSize: 15 }),
+      );
+      vi.spyOn(store, 'rename').mockRejectedValueOnce(
+        new ViewStoreError('UNAVAILABLE', 'timeout'),
+      );
+      await act(async () => {
+        await engine.rename('a', 'Renamed').catch(() => undefined);
+      });
+      await waitFor(() =>
+        expect(surface().runtime.getSnapshot().write?.kind).toBe('unknown'),
+      );
+      expect(runtime.getSnapshot().dirty).toBe(true);
+
+      let answer: unknown;
+      await act(async () => {
+        answer = await surface().switchView!('b');
+      });
+      expect(answer).toEqual({
+        ok: false,
+        blockedBy: 'unknown_write',
+        message: `Current ${noun.toLowerCase()} has a write with an unknown outcome.`,
+      });
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(surface().runtime.getSnapshot().saved?.id).toBe('a');
+    });
+
+    it('switches without a dialog when a dirty draft is reverted right before switchView', async () => {
+      const { surface } = await mounted({ instanceId: 'a' });
+      const { runtime } = surface();
+      act(() =>
+        runtime.kind === 'dashboard'
+          ? runtime.edit({ refresh: { interval: 60 } })
+          : (runtime as RecordViewRuntime).edit({ pageSize: 15 }),
+      );
+      await waitFor(() => expect(surface().unsavedWork?.()).toBe(true));
+
+      // Revert and switch in the same turn before React re-renders the leave guard.
+      let answer: unknown;
+      await act(async () => {
+        runtime.revert();
+        answer = await surface().switchView!('b');
+      });
+      expect(answer).toEqual({
+        ok: true,
+        instanceId: 'b',
+        title: 'Saved b',
+      });
+      expect(screen.queryByRole('alertdialog')).toBeNull();
       await waitFor(() =>
         expect(surface().runtime.getSnapshot().saved?.id).toBe('b'),
       );
     });
   },
 );
+
+describe('switchView follows the leave guard on system and drilled views (#10470)', () => {
+  async function mountedData(instanceId: string) {
+    const store = new MemoryViewStore();
+    const engine = new ViewEngine({
+      resources: resourcesOf(
+        [
+          ordersDefinition({
+            views: [
+              { id: 'all', title: 'All orders', config: recordConfig() },
+              { id: 'by-wh', title: 'By WH', config: analysisConfig() },
+            ],
+          }),
+        ],
+        () => testSource(),
+      ),
+      store,
+    });
+    let current: MountedViewSurface | null = null;
+    const host: ViewSurfaceHost = {
+      setHostContext: () => undefined,
+      registerSurface: binding => {
+        current = binding;
+        return () => undefined;
+      },
+      updateSurface: binding => {
+        current = binding;
+      },
+    };
+    render(
+      <ViewHost engine={engine} surfaceHost={host}>
+        <DataWorkbench definitionId="orders" instanceId={instanceId} />
+      </ViewHost>,
+    );
+    const surface = () => current as MountedViewSurface | null;
+    await waitFor(() => {
+      expect(surface()).not.toBeNull();
+      expect(surface()!.viewListState!().status).not.toBe('loading');
+      expect(surface()!.runtime.getSnapshot().saved?.id).toBe(instanceId);
+    });
+    return { engine, surface: () => surface()! };
+  }
+
+  it('switches past a looked-only edit (pageSize) on a system view without refusing as dirty', async () => {
+    const { engine, surface } = await mountedData('system:orders:all');
+    act(() => {
+      (surface().runtime as RecordViewRuntime).edit({ pageSize: 15 });
+    });
+    expect(surface().runtime.getSnapshot().dirty).toBe(true);
+    expect(surface().unsavedWork?.()).toBe(false);
+
+    let answer: unknown;
+    await act(async () => {
+      answer = await surface().switchView!('system:orders:by-wh');
+    });
+    expect(answer).toEqual({
+      ok: true,
+      instanceId: 'system:orders:by-wh',
+      title: 'By WH',
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() =>
+      expect(surface().runtime.getSnapshot().saved?.id).toBe(
+        'system:orders:by-wh',
+      ),
+    );
+    engine.dispose();
+  });
+
+  it('switches past an untouched drilled view, and refuses once the drilled view is edited', async () => {
+    const { engine, surface } = await mountedData('system:orders:by-wh');
+    const analysis = surface();
+    if (analysis.kind !== 'analysis') throw new Error('expected analysis');
+    act(() => {
+      analysis.explore?.drill?.(
+        [{ field: 'warehouse', operator: FilterOperator.EQ, value: 'CN' }],
+        'Drill CN',
+        'CN',
+      );
+    });
+    await waitFor(() => {
+      const s = surface();
+      expect(s.kind).toBe('record');
+      expect(s.kind === 'record' && s.explore?.canBack).toBe(true);
+    });
+
+    // Newly drilled view has dirty === true (unsaved), yet is untouched -> guard lets it go.
+    expect(surface().runtime.getSnapshot().dirty).toBe(true);
+    expect(surface().unsavedWork?.()).toBe(false);
+
+    let answer: unknown;
+    await act(async () => {
+      answer = await surface().switchView!('system:orders:all');
+    });
+    expect(answer).toEqual({
+      ok: true,
+      instanceId: 'system:orders:all',
+      title: 'All orders',
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() =>
+      expect(surface().runtime.getSnapshot().saved?.id).toBe(
+        'system:orders:all',
+      ),
+    );
+
+    // Drill again and edit the drilled view -> switchView refuses as dirty without a dialog.
+    await act(async () => {
+      await surface().switchView!('system:orders:by-wh');
+    });
+    await waitFor(() => expect(surface().kind).toBe('analysis'));
+    act(() => {
+      const a = surface();
+      if (a.kind !== 'analysis') throw new Error('expected analysis');
+      a.explore?.drill?.(
+        [{ field: 'warehouse', operator: FilterOperator.EQ, value: 'CN' }],
+        'Drill CN',
+        'CN',
+      );
+    });
+    await waitFor(() => expect(surface().kind).toBe('record'));
+    act(() => {
+      (surface().runtime as RecordViewRuntime).edit({ pageSize: 5 });
+    });
+    expect(surface().unsavedWork?.()).toBe(true);
+
+    await act(async () => {
+      answer = await surface().switchView!('system:orders:all');
+    });
+    expect(answer).toEqual({
+      ok: false,
+      blockedBy: 'dirty',
+      message: 'Current view has unsaved changes.',
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    engine.dispose();
+  });
+
+  it('reports unknown_write from the origin underneath a dirty drilled view and clears answered own writes on a clean switch', async () => {
+    const savedAnalysis: ViewInstance = {
+      id: 'ana-1',
+      definitionId: 'orders',
+      title: 'My Analysis',
+      scope: 'personal',
+      revision: '1',
+      config: analysisConfig(),
+    };
+    const savedRecord: ViewInstance = {
+      id: 'rec-2',
+      definitionId: 'orders',
+      title: 'My Records',
+      scope: 'personal',
+      revision: '1',
+      config: recordConfig(),
+    };
+    const store = new MemoryViewStore({
+      instances: [savedAnalysis, savedRecord],
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => testSource()),
+      store,
+    });
+    let current: MountedViewSurface | null = null;
+    const host: ViewSurfaceHost = {
+      setHostContext: () => undefined,
+      registerSurface: binding => {
+        current = binding;
+        return () => undefined;
+      },
+      updateSurface: binding => {
+        current = binding;
+      },
+    };
+    render(
+      <ViewHost engine={engine} surfaceHost={host}>
+        <DataWorkbench definitionId="orders" instanceId="ana-1" />
+      </ViewHost>,
+    );
+    const surface = () => current as MountedViewSurface;
+    await waitFor(() => {
+      expect(current).not.toBeNull();
+      expect(current!.viewListState!().status).not.toBe('loading');
+      expect(current!.runtime.getSnapshot().saved?.id).toBe('ana-1');
+    });
+
+    // Clean switch to the already-open view succeeds without dialog.
+    let sameView: unknown;
+    await act(async () => {
+      sameView = await surface().switchView!('ana-1');
+    });
+    expect(sameView).toEqual({
+      ok: true,
+      instanceId: 'ana-1',
+      title: 'My Analysis',
+    });
+
+    // Drill from ana-1 and edit the drilled view (dirty), while ana-1 underneath gets an unknown rename.
+    act(() => {
+      const a = surface();
+      if (a.kind !== 'analysis') throw new Error('expected analysis');
+      a.explore?.drill?.(
+        [{ field: 'warehouse', operator: FilterOperator.EQ, value: 'CN' }],
+        'Drill CN',
+        'CN',
+      );
+    });
+    await waitFor(() => expect(surface().kind).toBe('record'));
+    act(() => {
+      (surface().runtime as RecordViewRuntime).edit({ pageSize: 5 });
+    });
+    vi.spyOn(store, 'rename').mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'timeout'),
+    );
+    await act(async () => {
+      await engine.rename('ana-1', 'Renamed').catch(() => undefined);
+    });
+    expect(surface().unsavedWork?.()).toBe(true);
+
+    let answer: unknown;
+    await act(async () => {
+      answer = await surface().switchView!('rec-2');
+    });
+    expect(answer).toEqual({
+      ok: false,
+      blockedBy: 'unknown_write',
+      message: 'Current view has a write with an unknown outcome.',
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    // Abandoning the unknown write on the origin leaves the edited drilled view still blocked as dirty.
+    for (const [id] of engine.pendingWrites()) {
+      act(() => engine.abandonWrite({ id }));
+    }
+    await act(async () => {
+      answer = await surface().switchView!('rec-2');
+    });
+    expect(answer).toEqual({
+      ok: false,
+      blockedBy: 'dirty',
+      message: 'Current view has unsaved changes.',
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    engine.dispose();
+  });
+});

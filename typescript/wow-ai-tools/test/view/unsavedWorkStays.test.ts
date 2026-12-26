@@ -72,20 +72,16 @@ async function recordSurface() {
     store: new MemoryViewStore(),
   });
   const runtime = (await engine.open('system:orders:all')) as RecordViewRuntime;
-  // A switch that discards the draft when, and only when, it is told to.
+  // A switch that refuses while the draft is dirty.
   const switchView = vi.fn(
-    (
-      instanceId: string,
-      options?: { readonly forceDiscardDirty?: boolean },
-    ): Promise<WorkbenchSwitchResult> => {
-      if (runtime.getSnapshot().dirty && options?.forceDiscardDirty !== true) {
+    (instanceId: string): Promise<WorkbenchSwitchResult> => {
+      if (runtime.getSnapshot().dirty) {
         return Promise.resolve({
           ok: false,
           blockedBy: 'dirty',
           message: 'Current view has unsaved changes.',
         });
       }
-      runtime.revert();
       return Promise.resolve({ ok: true, instanceId, title: instanceId });
     },
   );

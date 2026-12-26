@@ -773,9 +773,7 @@ export interface SurfaceBindingBase {
         readonly label?: string;
     };
     readonly surfaceRole: SurfaceRole;
-    readonly switchView?: (instanceId: string, options?: {
-        readonly forceDiscardDirty?: boolean;
-    }) => Promise<WorkbenchSwitchResult>;
+    readonly switchView?: (instanceId: string) => Promise<WorkbenchSwitchResult>;
     readonly targetId: string;
     readonly textWords?: Readonly<Record<string, string | undefined>>;
     readonly title?: string;

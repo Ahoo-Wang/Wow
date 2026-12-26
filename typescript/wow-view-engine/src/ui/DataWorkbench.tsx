@@ -570,9 +570,7 @@ function useDataWorkbenchSurfaceRegistration({
       surfaceRole: 'workbench' as const,
       engine,
       ...(wording ? { textWords: wording } : {}),
-      ...surfaceViews(workbench, runtime, definitionId, 'view'),
-      unsavedWork: () =>
-        workbench.leave.blocking ?? runtime.getSnapshot().dirty,
+      ...surfaceViews(workbench, definitionId, 'view'),
       explore: {
         canBack: workbench.held !== null,
         canReturnToDashboard: workbench.dashboardOrigin !== null,

@@ -29,6 +29,26 @@ export interface LettingGoOptions {
 }
 
 /**
+ * Lets go of any answered (`conflict` or `rejected`) outcome the view's own
+ * commands left (`sent`), never an `unknown`.
+ */
+export function abandonAnsweredOwn(
+  engine: ViewEngine,
+  runtimes: readonly (AnyViewRuntime | null)[],
+  sent: ReadonlySet<string>,
+  commands: Pick<SaveCommands, 'abandon'>,
+): void {
+  const pending = engine.pendingWrites();
+  for (const runtime of runtimes) {
+    const reported = runtime?.getSnapshot().write;
+    if (!reported || blocksNewIntent(reported)) continue;
+    const write = pending.get(reported.requestId);
+    if (write && !blocksNewIntent(write) && sent.has(write.requestId))
+      commands.abandon(write);
+  }
+}
+
+/**
  * The workbench's `request`: the leave guard's, letting go of any answered
  * (`conflict` or `rejected`) outcome the view's own commands left as it
  * switches away (#8104).
@@ -52,14 +72,7 @@ export function useLettingGo({
   const request = useCallback(
     (next: () => void) =>
       requestOff(() => {
-        const pending = engine.pendingWrites();
-        for (const runtime of runtimes) {
-          const reported = runtime?.getSnapshot().write;
-          if (!reported || blocksNewIntent(reported)) continue;
-          const write = pending.get(reported.requestId);
-          if (write && !blocksNewIntent(write) && sent.has(write.requestId))
-            abandon(write);
-        }
+        abandonAnsweredOwn(engine, runtimes, sent, { abandon });
         next();
       }),
     [requestOff, runtimes, engine, abandon, sent],

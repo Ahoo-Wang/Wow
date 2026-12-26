@@ -230,15 +230,10 @@ export interface SurfaceBindingBase {
   };
   /**
    * Optional callback switching the active view. A view with unsaved changes
-   * is not left (`blockedBy: 'dirty'`), unless the caller passes
-   * `forceDiscardDirty`, which throws the reader's changes away without
-   * asking them: only a caller that has asked the reader passes it. The
-   * built-in tools never do.
+   * (`blockedBy: 'dirty'`) or a pending write whose outcome is unknown
+   * (`blockedBy: 'unknown_write'`) is not left.
    */
-  readonly switchView?: (
-    instanceId: string,
-    options?: { readonly forceDiscardDirty?: boolean },
-  ) => Promise<WorkbenchSwitchResult>;
+  readonly switchView?: (instanceId: string) => Promise<WorkbenchSwitchResult>;
   /** Optional drill/follow-up/navigation bridge. */
   readonly explore?: WorkbenchExploreBridge;
   /** Optional current page path and label metadata. */

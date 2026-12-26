@@ -13,15 +13,20 @@
 
 import { useCallback } from 'react';
 import type { SavedViewTarget } from '../../runtime/index.js';
+import type { LeaveBlockReason } from './chainLeave.js';
 import type { HeldView } from './heldView.js';
 
 /** What the workbench holds about which view is open, and the guard it asks. */
 export interface SwitchingOptions {
   /** The pin: the view opened by id, `null` for the effective default. */
   chosen: string | null;
+  /** What is open now: the explicit choice, or the effective default. */
+  openId: string | null;
   setChosen(id: string | null): void;
   /** A view held here, made from nothing or drilled. */
   held: HeldView | null;
+  /** Live ref to the held chain, updated synchronously by `hold(...)`. */
+  heldRef: { readonly current: HeldView | null };
   hold(view: HeldView | null): void;
   /** A saved view a board handed over (D26 Q30). */
   handed: SavedViewTarget | null;
@@ -30,25 +35,36 @@ export interface SwitchingOptions {
   request(next: () => void): void;
   /** The leave guard's `cancel`: takes its question away. */
   withdraw(): void;
+  /** Applies the leave guard's whole rule to the live state. */
+  leaveReason(): LeaveBlockReason;
+  /** Lets go of answered own writes across the live chain before a direct switch. */
+  letGoAnswered(): void;
 }
 
 /**
- * The two ways the workbench changes which view is open: `choose`, a switch
- * to a view by id, asked about through the leave guard; and `openHanded`, a
- * saved view a board handed over, which the hand-over has already asked
- * about. Both let go of a held view and of a hand-over the switch replaces.
+ * The ways the workbench changes which view is open: `choose`, a switch to a
+ * view by id asked about through the leave guard; `tryChoose`, a programmatic
+ * switch judged against the live leave guard without raising a dialog; and
+ * `openHanded`, a saved view a board handed over, which the hand-over has
+ * already asked about. All let go of a held view and of a hand-over the
+ * switch replaces.
  */
 export function useSwitching({
   chosen,
+  openId,
   setChosen,
   held,
+  heldRef,
   hold,
   handed,
   setHanded,
   request,
   withdraw,
+  leaveReason,
+  letGoAnswered,
 }: SwitchingOptions): {
   choose(id: string | null): void;
+  tryChoose(id: string | null): LeaveBlockReason;
   openHanded(target: SavedViewTarget): void;
 } {
   const choose = useCallback(
@@ -67,6 +83,35 @@ export function useSwitching({
           }),
     [chosen, held, handed, request, withdraw, hold, setHanded, setChosen],
   );
+  const tryChoose = useCallback(
+    (id: string | null): LeaveBlockReason => {
+      const reason = leaveReason();
+      if (reason !== null) return reason;
+      if (id === openId && heldRef.current === null && handed === null) {
+        withdraw();
+        if (id !== chosen) setChosen(id);
+        return null;
+      }
+      letGoAnswered();
+      withdraw();
+      hold(null);
+      setHanded(null);
+      setChosen(id);
+      return null;
+    },
+    [
+      leaveReason,
+      openId,
+      chosen,
+      heldRef,
+      handed,
+      letGoAnswered,
+      withdraw,
+      hold,
+      setHanded,
+      setChosen,
+    ],
+  );
   const openHanded = useCallback(
     (target: SavedViewTarget) => {
       hold(null);
@@ -75,5 +120,5 @@ export function useSwitching({
     },
     [hold, setHanded, setChosen],
   );
-  return { choose, openHanded };
+  return { choose, tryChoose, openHanded };
 }
