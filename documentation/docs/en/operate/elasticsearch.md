@@ -154,7 +154,33 @@ The access attributes are mapped the same way, by their declared kinds: a string
 
 The task runs at `reindex-requests-per-second` documents a second, 1,000 by default, in as many slices as the index has shards. At the default a million documents take about 17 minutes, and ten million about 3 hours. Lower it for a cluster under load; raise it, or set `0` for no limit, when the field is needed sooner.
 
-The store logs the task's id as it starts, `Elasticsearch index [<index>] mapped [<fields>]: … task [<node>:<id>]`. The node that mapped the field then follows the task: a query of the index has it looked at, at most once each 10 seconds, apart from the query, which neither waits for the look nor fails with it. It logs the task's clean end, `Elasticsearch index [<index>] indexed its earlier documents again for [<fields>]`, and the queries by the new field are complete from then on. A task that failed, was cancelled, timed out or is gone, and a rewrite that could not start, is logged at WARN with the index, the fields and when it runs again: after a refresh, at a query of the index once a back-off has passed, 10 seconds at first and doubling with each failure of the same rewrite, up to 10 minutes. A look at the task that fails, a read refused for want of the cluster privilege `monitor` among them, is logged at WARN the same way, and the rewrite stays owed. So does a mapping that not every node acknowledged yet, or one whose call failed after the cluster applied it: the rewrite runs at a later look, once the index is read to map the field. A task that a document fails because its value does not fit the new mapping is logged once at ERROR, naming the document, and not run again: every run would meet that document. The documents the task did not reach are then not found by the new field until each is written again, or the index is rebuilt ([Rebuild](#rebuild)). The owed fields are persisted in the index mapping's `_meta.wow_rewrite` (alongside `wow_index` and `wow_format`, ignored by layout checks and `ddl: validate`) when the fields are mapped, and removed once the rewrite ends cleanly or is given up after a document refusal (keeping any fields owed concurrently by another node; if clearing `_meta.wow_rewrite` fails, clearing is retried at a later look without running `_update_by_query` again). If a node stops while its rewrite is still unfinished, those fields stay in `_meta.wow_rewrite`, and the next node that loads the schema under `ddl: auto` (a restarted node or a peer) resumes the rewrite and clears the persisted debt once it finishes. Follow the task, and change its rate while it runs, with Elasticsearch's own APIs:
+The store logs the task's id as it starts, `Elasticsearch index [<index>] mapped [<fields>]: … task [<node>:<id>]`. Every node that loads the schema follows that task, whichever node started it: a query of the index has it looked at, at most once each 10 seconds on each node, apart from the query, which neither waits for the look nor fails with it. The node that finds it ended clean logs `Elasticsearch index [<index>] indexed its earlier documents again for [<fields>]`, and the queries by the new field are complete from then on.
+
+**One task runs, however many nodes load the schema**: a rolling release of ten nodes indexes the documents again once, at `reindex-requests-per-second`, not ten times over. The nodes agree on it through the index, whose mapping records what is owed and which run is under way in `_meta.wow_rewrite`, beside `wow_index` and `wow_format` (the layout checks and `ddl: validate` ignore it):
+
+```json
+{
+    "fields": ["state.name", "state.code"],
+    "covers": ["state.name"],
+    "task": "<node>:<id>"
+}
+```
+
+- `fields` are the fields that owe a rewrite. The entry goes once none does.
+- `covers` are the fields the run under way settles. A field another release maps meanwhile joins `fields` alone, and gets one run of its own once this one has ended.
+- `task` is the task every node follows. Before a node starts one, a `claim` stands in its place: the node writes its claim, waits two seconds, and starts the task only if its claim still stands. A claim that stays the same for three minutes is that of a node that stopped, and another node takes the run over.
+
+Elasticsearch replaces a mapping's `_meta` whole and compares nothing, so a mapping request held up for longer than those two seconds can still lead to a second task. It indexes the same documents again as they are, which costs time and nothing else; the node whose task is not the one recorded names it at WARN, so that you can cancel it.
+
+A task that failed, was cancelled, timed out or is gone, and a rewrite that could not start, is logged at WARN with the index, the fields and when it runs again: after a refresh, at a query of the index once a back-off has passed, 10 seconds at first and doubling with each failure of the same rewrite, up to 10 minutes. A look at the task that fails, a read refused for want of the cluster privilege `monitor` among them, is logged at WARN the same way, and the rewrite stays owed. So does a mapping that not every node acknowledged yet, or one whose call failed after the cluster applied it: the rewrite runs at a later look, once the index is read to owe it. If a node stops while the rewrite is unfinished, the next node that loads the schema under `ddl: auto` (a restarted node or a peer) follows its task, or runs the rewrite where no task runs. If the entry cannot be cleared once the task ended, clearing it is retried at a later look, without another task.
+
+A task that stops at a document whose value does not fit the new mapping is not run again: every run would meet that document. One node goes on in pages, at the same rate, which skip such documents and index every other one again; it renews its `claim` each minute as it goes, so no other node starts a run beside it. It logs once at ERROR how many documents were refused, naming the first ten. Those are not found by the new field until each is written again, or the index is rebuilt ([Rebuild](#rebuild)).
+
+The mapping and its rewrite use the account of the store's queries, that of its `query-client` where it has one. Under `ddl: auto` that account needs, beside `read`, the privileges `write` and `manage` on the index, to index its documents again, refresh it and write its mapping, and the cluster privilege `monitor`, to read the task.
+
+A 10.0 release candidate recorded the owed fields as a bare array. That is not carried over: an index left with one owes nothing any more. If its rewrite had not ended when you upgraded, run `POST <index>/_update_by_query?conflicts=proceed` once yourself.
+
+Follow the task, and change its rate while it runs, with Elasticsearch's own APIs:
 
 ```bash
 curl "$ELASTICSEARCH_URL/_tasks/<node>:<id>"

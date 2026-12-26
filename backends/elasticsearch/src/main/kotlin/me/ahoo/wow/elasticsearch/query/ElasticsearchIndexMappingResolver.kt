@@ -176,13 +176,13 @@ internal data class ElasticsearchIndexMapping private constructor(
     /** Whether the name resolves to several physical indices (an alias over rollover indices, a data stream). */
     val multiIndex: Boolean = false,
 ) {
+    /** What the index records of the rewrite it owes and of its run, `_meta.wow_rewrite`; null when it owes none. */
+    internal val rewriteMeta: RewriteMeta?
+        get() = RewriteMeta.read(meta[ElasticsearchIndices.META_REWRITE])
+
     /** The payload fields whose rewrite of earlier documents is persisted as owed in `_meta.wow_rewrite` (#8958). */
     internal val owedRewrites: List<String>
-        get() = meta[ElasticsearchIndices.META_REWRITE]
-            ?.takeIf { it.isArray }
-            ?.mapNotNull { it.takeIf(JsonNode::isString)?.stringValue() }
-            ?.distinct()
-            .orEmpty()
+        get() = rewriteMeta?.fields.orEmpty()
 
     internal fun find(field: String): ElasticsearchMappedField? {
         fields[field]?.let { return it }
@@ -249,16 +249,10 @@ internal data class ElasticsearchIndexMapping private constructor(
             val common = fields.mapValues { (_, field) ->
                 field.copy(multiFields = field.multiFields.filterTo(linkedSetOf()) { it in fields })
             }
-            val mergedOwed = mappings.values.flatMap { it.owedRewrites }.distinct()
+            val mergedRewrite = RewriteMeta.merged(mappings.values.mapNotNull { it.rewriteMeta })
             val mergedMeta = LinkedHashMap(first.meta).apply {
-                if (mergedOwed.isEmpty()) {
-                    remove(ElasticsearchIndices.META_REWRITE)
-                } else {
-                    put(
-                        ElasticsearchIndices.META_REWRITE,
-                        JsonNodeFactory.instance.arrayNode().also { array -> mergedOwed.forEach(array::add) },
-                    )
-                }
+                remove(ElasticsearchIndices.META_REWRITE)
+                mergedRewrite?.let { put(ElasticsearchIndices.META_REWRITE, it.toJson()) }
             }
             // A request on the name maps every index behind it, so the one with the least room says what fits.
             val fullest = mappings.values.minBy { it.fieldLimit - it.fieldCount }
@@ -359,18 +353,15 @@ internal data class ElasticsearchIndexMapping private constructor(
         private val JSONP_MAPPER: JsonpMapper = JacksonJsonpMapper()
 
         /**
-         * Builds a mapping `_meta` object from [base], keeping every existing entry (`wow_index`, `wow_format`, ...)
-         * and setting [ElasticsearchIndices.META_REWRITE] to [fields] when non-empty or omitting it when empty (#8958).
+         * Builds a mapping `_meta` object from [existingMeta], keeping every other entry (`wow_index`, `wow_format`,
+         * ...) and setting [ElasticsearchIndices.META_REWRITE] to [rewrite], or omitting it when nothing is owed (#8958).
          */
-        internal fun metaWithRewrites(base: Map<String, JsonNode>, fields: List<String>): ObjectNode =
+        internal fun metaWithRewrite(existingMeta: Map<String, JsonNode>, rewrite: RewriteMeta?): ObjectNode =
             JsonNodeFactory.instance.objectNode().also { node ->
-                base.forEach { (key, value) ->
+                existingMeta.forEach { (key, value) ->
                     if (key != ElasticsearchIndices.META_REWRITE) node.set(key, value)
                 }
-                val distinct = fields.distinct()
-                if (distinct.isNotEmpty()) {
-                    node.putArray(ElasticsearchIndices.META_REWRITE).also { array -> distinct.forEach(array::add) }
-                }
+                rewrite?.normalized()?.let { node.set(ElasticsearchIndices.META_REWRITE, it.toJson()) }
             }
     }
 }

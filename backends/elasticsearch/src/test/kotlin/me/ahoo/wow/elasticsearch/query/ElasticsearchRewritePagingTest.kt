@@ -1,0 +1,177 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.elasticsearch.query
+
+import ch.qos.logback.classic.Level
+import co.elastic.clients.elasticsearch.tasks.GetTasksResponse
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.elasticsearch.query.RewriteFixture.Companion.INDEX
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import java.io.IOException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * How one node goes on once a rewrite's task stopped at a document that does not fit the mapping (#8959): in pages,
+ * which skip such documents and log them, under a claim it renews as it goes (#10755).
+ */
+@Timeout(value = 30, unit = TimeUnit.SECONDS)
+class ElasticsearchRewritePagingTest {
+    private val cluster = RewriteFixture()
+    private val time = cluster.time
+    private val rewrites = cluster.rewrites
+
+    @AfterEach
+    fun tearDown() = cluster.close()
+
+    @Test
+    fun `a task a document did not fit the mapping of goes on in pages and logs the refused documents (#8959)`() {
+        cluster.answer(
+            taskStatus(
+                response = """{"failures":[{"index":"i","id":"7","status":429,"cause":{"type":"rejected"}},""" +
+                    """{"index":"i","id":"8","status":400,"cause":{"type":"mapper","reason":"not a date"}}]}""",
+            ),
+        )
+        cluster.owe("state.name")
+        time += 10.seconds
+        val errors = rewriteLogs(Level.ERROR) { cluster.look() }
+
+        rewrites.owes(INDEX).assert().isFalse()
+        cluster.records.record.assert().isNull()
+        cluster.pagedCalls.get().assert().isEqualTo(1)
+        errors.single().assert()
+            .contains("[$INDEX]", "[state.name]", "indexed 5 documents", "skipped 1 refused documents")
+            .contains("document [8] (status 400, mapper)")
+            // Elasticsearch's reason quotes a preview of the value: it is never logged (#9828).
+            .doesNotContain("not a date")
+            .contains("not run again", "written again", "rebuilt", "sink generation")
+        time += 10.minutes
+        cluster.look()
+        cluster.started.size.assert().isEqualTo(1)
+        cluster.pagedCalls.get().assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a transient failure in pages goes on in pages without another task (#8959)`() {
+        var attempts = 0
+        cluster.paged = {
+            attempts++
+            if (attempts == 1) throw IOException("bulk 429")
+            PagedRewriteResult(updated = 12, refusedCount = 0)
+        }
+        cluster.answer(taskStatus(response = REFUSED_RESPONSE))
+        cluster.owe("state.name")
+        time += 10.seconds
+        rewriteLogs(Level.WARN) { cluster.look() }.assert().isNotEmpty()
+        rewrites.owes(INDEX).assert().isTrue()
+        cluster.started.size.assert().isEqualTo(1)
+        cluster.pagedCalls.get().assert().isEqualTo(1)
+
+        // After the back-off the look goes straight on in pages, and finishes cleanly with no document refused.
+        time += 10.seconds
+        val infos = rewriteLogs(Level.INFO) { cluster.look() }
+        rewrites.owes(INDEX).assert().isFalse()
+        cluster.started.size.assert().isEqualTo(1)
+        cluster.pagedCalls.get().assert().isEqualTo(2)
+        infos.any { "12 updated" in it }.assert().isTrue()
+    }
+
+    @Test
+    fun `a field mapped while pages run is owed still once they end, and gets a run of its own (#8959)`(): Unit =
+        runBlocking {
+            val entered = CompletableFuture<Unit>()
+            val release = CompletableFuture<Unit>()
+            cluster.paged = {
+                entered.complete(Unit)
+                release.join()
+                PagedRewriteResult(updated = 1, completed = true)
+            }
+            cluster.answer(taskStatus(response = REFUSED_RESPONSE))
+            cluster.map("state.name").join()
+            time += 10.seconds
+            val older = checkNotNull(rewrites.follow(INDEX))
+            entered.join()
+            // The pages were claimed for state.name alone: the newer debt waits, and starts nothing beside them.
+            cluster.map("state.age").join()
+            cluster.started.size.assert().isEqualTo(1)
+            cluster.records.record?.covers.assert().isEqualTo(listOf("state.name"))
+            release.complete(Unit)
+            older.join()
+            rewrites.owes(INDEX).assert().isTrue()
+            cluster.records.record.assert().isEqualTo(RewriteMeta(listOf("state.age")))
+
+            time += 10.seconds
+            rewrites.follow(INDEX)?.join()
+            cluster.started.assert().containsExactly(listOf("state.name"), listOf("state.age"))
+        }
+
+    @Test
+    fun `a task found refused after a field was mapped again goes on in pages for both`(): Unit = runBlocking {
+        val held = CompletableFuture<GetTasksResponse>()
+        cluster.answers += { held }
+        cluster.answer(taskStatus(completed = false))
+        cluster.map("state.name").join()
+        time += 10.seconds
+        val older = checkNotNull(rewrites.follow(INDEX))
+        while (cluster.reads.get() == 0) yield()
+        cluster.map("state.age").join()
+
+        held.complete(taskStatus(response = REFUSED_RESPONSE))
+        older.join()
+        // The pages began after state.age was mapped, so they covered it: the newer debt finds nothing recorded.
+        cluster.records.record.assert().isNull()
+        rewrites.owes(INDEX).assert().isTrue()
+        time += 10.seconds
+        rewrites.follow(INDEX)?.join()
+        rewrites.owes(INDEX).assert().isFalse()
+        listOf(cluster.started.size, cluster.pagedCalls.get()).assert().containsExactly(1, 1)
+    }
+
+    @Test
+    fun `pages renew their claim once each minute, and stop once another node has the run (#10755)`() {
+        val claims = mutableListOf<String?>()
+        val theirs = RewriteMeta(listOf("state.name"), covers = listOf("state.name"), claim = "another-node")
+        val went = mutableListOf<Boolean>()
+        cluster.paged = { onPage ->
+            repeat(3) {
+                went += onPage()
+                claims += cluster.records.record?.claim
+                time += 30.seconds
+            }
+            // Another node took this one for stopped: the next renewal finds the claim is not its own any more.
+            cluster.records.record = theirs
+            time += 60.seconds
+            went += onPage()
+            PagedRewriteResult(updated = 1, completed = false)
+        }
+        cluster.answer(taskStatus(response = REFUSED_RESPONSE))
+        cluster.owe("state.name")
+        time += 10.seconds
+        cluster.look()
+
+        went.assert().containsExactly(true, true, true, false)
+        // Read at 0 s, 30 s and 60 s: renewed at the third.
+        claims[1].assert().isEqualTo(claims[0])
+        claims[2].assert().isNotNull().isNotEqualTo(claims[0])
+        // The run it lost is not settled: the claim of the node that has it stands, and is followed.
+        cluster.records.record.assert().isEqualTo(theirs)
+        rewrites.owes(INDEX).assert().isTrue()
+    }
+}

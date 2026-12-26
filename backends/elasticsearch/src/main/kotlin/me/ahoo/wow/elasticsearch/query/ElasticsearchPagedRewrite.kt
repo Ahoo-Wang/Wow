@@ -26,6 +26,7 @@ import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
@@ -82,17 +83,18 @@ internal class ElasticsearchPagedRewrite(
 
     /**
      * Refreshes [index], scans every document via PIT + `search_after`, and re-indexes each page with `_bulk`.
-     * Stops early with [PagedRewriteResult.completed] = `false` if [active] returns `false` (for example, when a newer
-     * mapping superseded this rewrite). Any transient bulk failure (status other than 400 or 409) or incomplete search
-     * throws so the caller backs off and retries.
+     * [onPage] is called before each page, and at least once each [MAX_PAUSE_MILLIS] while the rate holds the next one
+     * back, so its caller can renew a claim on the rewrite; once it returns `false` (another node took the rewrite
+     * over, say), this one stops early with [PagedRewriteResult.completed] = `false`. Any transient bulk failure
+     * (status other than 400 or 409) or incomplete search throws so the caller backs off and retries.
      */
-    suspend fun rewrite(index: String, active: () -> Boolean = { true }): PagedRewriteResult {
+    suspend fun rewrite(index: String, onPage: suspend () -> Boolean = { true }): PagedRewriteResult {
         val refresh = client.indices().refresh { it.index(index) }.awaitElasticsearch()
         val failed = refresh.shards()?.failed()?.toInt() ?: 0
         check(failed == 0) { "its refresh failed on $failed shard copies" }
         val pointInTime = ElasticsearchPointInTime(client, index, keepAlive)
         return pointInTime.withSession { session ->
-            scanPages(index, pointInTime, session, active)
+            scanPages(index, pointInTime, session, onPage)
         }
     }
 
@@ -100,12 +102,12 @@ internal class ElasticsearchPagedRewrite(
         index: String,
         pointInTime: ElasticsearchPointInTime,
         session: ElasticsearchPointInTime.Session,
-        active: () -> Boolean,
+        onPage: suspend () -> Boolean,
     ): PagedRewriteResult {
         val progress = Progress()
         var searchAfter: List<FieldValue> = emptyList()
         while (true) {
-            if (!active()) return progress.result(completed = false)
+            if (!onPage()) return progress.result(completed = false)
             val started = timeSource.markNow()
             val hits = fetchPage(index, pointInTime, session, searchAfter)
             if (hits.isEmpty()) break
@@ -114,7 +116,7 @@ internal class ElasticsearchPagedRewrite(
             searchAfter = hits.last().sort().also {
                 check(it.isNotEmpty()) { "Paged rewrite search_after cursor of [$index] must not be empty." }
             }
-            throttle(hits.size, started)
+            if (!throttle(hits.size, started, onPage)) return progress.result(completed = false)
         }
         return progress.result(completed = true)
     }
@@ -173,13 +175,21 @@ internal class ElasticsearchPagedRewrite(
         }
     }
 
-    private suspend fun throttle(count: Int, started: kotlin.time.TimeMark) {
-        if (rewriteRate <= 0) return
+    /**
+     * Holds the next page back until the page of [count] documents [started] keeps the rate, calling [onPage] between
+     * the parts of a long pause: whether to go on.
+     */
+    private suspend fun throttle(count: Int, started: TimeMark, onPage: suspend () -> Boolean): Boolean {
+        if (rewriteRate <= 0) return true
         val targetMillis = (count * MILLIS_PER_SECOND) / rewriteRate
-        val remaining = targetMillis - started.elapsedNow().inWholeMilliseconds
-        if (remaining > 0) {
-            pause(remaining)
+        var remaining = targetMillis - started.elapsedNow().inWholeMilliseconds
+        while (remaining > MAX_PAUSE_MILLIS) {
+            pause(MAX_PAUSE_MILLIS)
+            if (!onPage()) return false
+            remaining -= MAX_PAUSE_MILLIS
         }
+        if (remaining > 0) pause(remaining)
+        return true
     }
 
     private fun operationOf(hit: Hit<ObjectNode>): BulkOperation? {
@@ -213,6 +223,9 @@ internal class ElasticsearchPagedRewrite(
     internal companion object {
         const val DEFAULT_PAGE_SIZE = 200
         const val DEFAULT_MAX_REPORTED_REFUSED = 10
+
+        /** The longest a low rate pauses a rewrite at once: half as long as a claim on it stands before its renewal. */
+        const val MAX_PAUSE_MILLIS = 30_000L
         private const val BAD_REQUEST = 400
         private const val MILLIS_PER_SECOND = 1_000L
 

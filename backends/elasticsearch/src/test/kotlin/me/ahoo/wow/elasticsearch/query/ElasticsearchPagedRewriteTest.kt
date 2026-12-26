@@ -203,6 +203,38 @@ class ElasticsearchPagedRewriteTest {
     }
 
     @Test
+    fun `a pause a low rate makes long is cut, so the caller is asked between its parts whether to go on (#10755)`(): Unit =
+        runBlocking {
+            // Seventy documents at one a second hold the next page back for longer than a claim goes without a renewal.
+            fun client() = mockClient(
+                pages = listOf(pageOf((1L..70L).map { hitOf("d$it", it) }), pageOf(emptyList())),
+                bulks = listOf(bulkOf(*(1..70).map { bulkItem("d$it", 200) }.toTypedArray())),
+            )
+            val pauses = mutableListOf<Long>()
+            fun pager() = ElasticsearchPagedRewrite(
+                client = client(),
+                rewriteRate = 1,
+                pageSize = 70,
+                timeSource = TestTimeSource(),
+                pause = { pauses += it },
+            )
+
+            var asked = 0
+            pager().rewrite(INDEX) { ++asked > 0 }.completed.assert().isTrue()
+            pauses.assert().containsExactly(30_000L, 30_000L, 10_000L)
+            // Before each of the two pages, and after each full part of the pause between them.
+            asked.assert().isEqualTo(4)
+
+            // Another node took the rewrite over during the pause: the next page is not read.
+            pauses.clear()
+            asked = 0
+            val stopped = pager().rewrite(INDEX) { ++asked < 3 }
+            stopped.completed.assert().isFalse()
+            stopped.updated.assert().isEqualTo(70L)
+            pauses.assert().containsExactly(30_000L, 30_000L)
+        }
+
+    @Test
     fun `handles empty index, hits without id or source, unlimited rate, and early stop when superseded`(): Unit =
         runBlocking {
             val emptyClient = mockClient(listOf(pageOf(emptyList())))
