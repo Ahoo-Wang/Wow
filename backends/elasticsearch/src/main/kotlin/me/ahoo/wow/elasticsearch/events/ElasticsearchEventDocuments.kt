@@ -136,6 +136,44 @@ internal object ElasticsearchEventDocuments {
             if (this.epoch != epoch) return this.epoch < epoch
             return this.access != access
         }
+
+        /** Whether these attributes are strictly after ([version], [epoch]) in lexicographical order. */
+        fun isAfter(version: Int, epoch: Int): Boolean =
+            asOf != null && (asOf > version || (asOf == version && this.epoch > epoch))
+
+        /**
+         * Whether the documents up to one that holds [held], or that tells nothing of them (null), still owe these
+         * attributes, those of the record at [version]: as [owes] tells, but for those of its own commit at the same
+         * epoch, which changed nothing when they are equal.
+         */
+        fun owes(held: Stamped?, version: Int): Boolean {
+            if (access == null || asOf == null) return false
+            return held == null || (
+                held.owes(access, asOf, epoch) &&
+                    (asOf > version || held.epoch != epoch || held.access != access)
+                )
+        }
+
+        /**
+         * Whether the document of the record at [version], [there] already, still owes these attributes: when it holds
+         * none or those of an earlier `(version, epoch)` pair. Of its own version and epoch it keeps those it holds: a
+         * walk may have stamped it since the record was read.
+         */
+        fun owesOwn(there: Stamped, version: Int): Boolean =
+            (there.asOf == null || isAfter(version, there.epoch)) && owes(there, version)
+    }
+
+    /**
+     * The attributes the document of [record] is to hold: the record's, or, when that document was [there] already,
+     * those of the latest `(asOf, epoch)` pair among them, the ones it holds and those [before] it.
+     */
+    fun latestOf(record: StateEventRecord, there: Stamped?, before: Stamped?): Stamped {
+        val ownVersion = record.accessVersion ?: record.version
+        val ownEpoch = record.accessEpoch
+        val later = if (there == null) emptyList() else listOfNotNull(there, before)
+        return later.filter { it.isAfter(ownVersion, ownEpoch) }
+            .maxWithOrNull(compareBy<Stamped> { checkNotNull(it.asOf) }.thenBy { it.epoch })
+            ?: Stamped(record.access, record.accessVersion, record.accessEpoch)
     }
 
     /** What [document], or its part of [STAMPED], holds. */

@@ -22,6 +22,7 @@ import co.elastic.clients.elasticsearch.core.SearchRequest
 import co.elastic.clients.elasticsearch.core.bulk.BulkOperation
 import co.elastic.clients.elasticsearch.core.search.Hit
 import kotlinx.coroutines.delay
+import me.ahoo.wow.elasticsearch.ElasticsearchBulk
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import tools.jackson.databind.node.ObjectNode
@@ -73,12 +74,14 @@ internal class ElasticsearchPagedRewrite(
     private val maxReportedRefused: Int = DEFAULT_MAX_REPORTED_REFUSED,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val pause: suspend (Long) -> Unit = { delay(it) },
+    private val maxBulkBytes: Int = ElasticsearchBulk.DEFAULT_MAX_BYTES,
 ) {
     init {
         require(pageSize in 1..DEFAULT_SEARCH_BATCH_SIZE) {
             "pageSize must be between 1 and $DEFAULT_SEARCH_BATCH_SIZE."
         }
         require(maxReportedRefused >= 1) { "maxReportedRefused must be at least 1." }
+        require(maxBulkBytes >= 1) { "maxBulkBytes must be at least 1, was $maxBulkBytes." }
     }
 
     /**
@@ -105,14 +108,20 @@ internal class ElasticsearchPagedRewrite(
         onPage: suspend () -> Boolean,
     ): PagedRewriteResult {
         val progress = Progress()
+        var maxPageSize = pageSize
         var searchAfter: List<FieldValue> = emptyList()
         while (true) {
             if (!onPage()) return progress.result(completed = false)
+            val size = maxPageSize
             val started = timeSource.markNow()
-            val hits = fetchPage(index, pointInTime, session, searchAfter)
+            val hits = orTooMuch(size) { fetchPage(index, pointInTime, session, searchAfter, size) }
+            if (hits == null) {
+                maxPageSize = smallerPage(size)
+                continue
+            }
             if (hits.isEmpty()) break
             applyBulk(index, hits, progress)
-            if (hits.size < pageSize) break
+            if (hits.size < size) break
             searchAfter = hits.last().sort().also {
                 check(it.isNotEmpty()) { "Paged rewrite search_after cursor of [$index] must not be empty." }
             }
@@ -126,10 +135,11 @@ internal class ElasticsearchPagedRewrite(
         pointInTime: ElasticsearchPointInTime,
         session: ElasticsearchPointInTime.Session,
         searchAfter: List<FieldValue>,
+        size: Int,
     ): List<Hit<ObjectNode>> {
         val request = SearchRequest.of { req ->
             req.query { q -> q.matchAll { it } }
-                .size(pageSize)
+                .size(size)
                 .seqNoPrimaryTerm(true)
                 .allowPartialSearchResults(false)
                 .trackTotalHits { it.enabled(false) }
@@ -151,26 +161,28 @@ internal class ElasticsearchPagedRewrite(
     private suspend fun applyBulk(index: String, hits: List<Hit<ObjectNode>>, progress: Progress) {
         val operations = hits.mapNotNull(::operationOf)
         if (operations.isEmpty()) return
-        val bulk = client.bulk(BulkRequest.of { it.index(index).operations(operations) }).awaitElasticsearch()
-        for (item in bulk.items()) {
-            val error = item.error()
-            when {
-                error == null -> progress.updated++
-                item.status() == ElasticsearchFailures.CONFLICT -> progress.conflicts++
-                item.status() == BAD_REQUEST -> {
-                    progress.refusedCount++
-                    if (progress.refusedSamples.size < maxReportedRefused) {
-                        progress.refusedSamples += RefusedDocument(
-                            item.id(),
-                            item.status(),
-                            error.type(),
-                        )
+        ElasticsearchBulk.forEachBatch(operations, maxBulkBytes, ElasticsearchBulk::operationBytes) { chunk ->
+            val bulk = client.bulk(BulkRequest.of { it.index(index).operations(chunk) }).awaitElasticsearch()
+            for (item in bulk.items()) {
+                val error = item.error()
+                when {
+                    error == null -> progress.updated++
+                    item.status() == ElasticsearchFailures.CONFLICT -> progress.conflicts++
+                    item.status() == BAD_REQUEST -> {
+                        progress.refusedCount++
+                        if (progress.refusedSamples.size < maxReportedRefused) {
+                            progress.refusedSamples += RefusedDocument(
+                                item.id(),
+                                item.status(),
+                                error.type(),
+                            )
+                        }
                     }
+                    else -> error(
+                        "Paged rewrite bulk item [${item.id()}] on [$index] failed " +
+                            "(status ${item.status()}, ${error.type()}).",
+                    )
                 }
-                else -> error(
-                    "Paged rewrite bulk item [${item.id()}] on [$index] failed " +
-                        "(status ${item.status()}, ${error.type()}).",
-                )
             }
         }
     }

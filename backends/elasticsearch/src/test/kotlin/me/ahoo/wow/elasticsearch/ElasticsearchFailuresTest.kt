@@ -16,9 +16,18 @@ package me.ahoo.wow.elasticsearch
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.ErrorCause
 import co.elastic.clients.elasticsearch._types.ErrorResponse
+import co.elastic.clients.transport.TransportException
+import co.elastic.clients.transport.http.TransportHttpClient
+import co.elastic.clients.transport.rest5_client.low_level.Response
+import co.elastic.clients.transport.rest5_client.low_level.ResponseException
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockk
+import io.mockk.runs
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.apache.hc.core5.http.ContentTooLongException
 import org.junit.jupiter.api.Test
@@ -47,6 +56,75 @@ class ElasticsearchFailuresTest {
         }
         ElasticsearchFailures.translate(IOException("reset")).assert()
             .isInstanceOf(StorageUnavailableException::class.java)
+    }
+
+    @Test
+    fun `HTTP 413 content too large is non-transient across every client exception shape (#10754)`() {
+        val es413 = ElasticsearchException(
+            "es/bulk",
+            ErrorResponse.of { response ->
+                response.status(413).error { it.type("content_too_large").reason("request body too large") }
+            },
+        )
+        val transport413 = transportException(413)
+        val response413 = responseException(413)
+        val wrappedTransport = IOException("bulk failed", transport413)
+        val wrappedResponse = IOException("bulk failed", response413)
+        val wrappedEs = IOException("bulk failed", es413)
+        val transportWrappingResponse413 = transportException(500, cause = response413)
+
+        listOf(
+            es413,
+            transport413,
+            response413,
+            wrappedTransport,
+            wrappedResponse,
+            wrappedEs,
+            transportWrappingResponse413,
+        ).forEach { failure ->
+            ElasticsearchFailures.isContentTooLarge(failure).assert().isTrue()
+            ElasticsearchFailures.isTransient(failure).assert().isFalse()
+            val translated = ElasticsearchFailures.translate(failure)
+            translated.assert()
+                .isInstanceOf(StorageRefusedException::class.java)
+                .isNotInstanceOf(StorageUnavailableException::class.java)
+            translated.cause.assert().isSameAs(failure)
+        }
+
+        // Transient transport/response statuses remain transient.
+        listOf(transportException(503), responseException(503)).forEach { failure ->
+            ElasticsearchFailures.isContentTooLarge(failure).assert().isFalse()
+            ElasticsearchFailures.isTransient(failure).assert().isTrue()
+            ElasticsearchFailures.translate(failure).assert().isInstanceOf(StorageUnavailableException::class.java)
+        }
+
+        // A 413 item status is refused (unrecoverable, non-transient).
+        ElasticsearchFailures.isTransient(ElasticsearchFailures.CONTENT_TOO_LARGE).assert().isFalse()
+        ElasticsearchFailures.itemFailure(ElasticsearchFailures.CONTENT_TOO_LARGE, "the document [a]", "too_large")
+            .assert()
+            .isInstanceOf(StorageRefusedException::class.java)
+            .isNotInstanceOf(StorageUnavailableException::class.java)
+    }
+
+    private fun transportException(status: Int, cause: Throwable? = null): TransportException {
+        val response = mockk<TransportHttpClient.Response> {
+            every { node() } returns null
+            every { statusCode() } returns status
+            every { close() } just runs
+        }
+        return if (cause == null) {
+            TransportException(response, "HTTP $status", "es/bulk")
+        } else {
+            TransportException(response, "HTTP $status", "es/bulk", cause)
+        }
+    }
+
+    private fun responseException(status: Int): ResponseException {
+        val response = mockk<Response> { every { statusCode } returns status }
+        return mockk<ResponseException> {
+            every { this@mockk.response } returns response
+            every { cause } returns null
+        }
     }
 
     @Test

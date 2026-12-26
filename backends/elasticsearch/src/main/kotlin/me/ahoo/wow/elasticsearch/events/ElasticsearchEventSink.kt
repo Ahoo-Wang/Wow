@@ -27,6 +27,7 @@ import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.elasticsearch.ElasticsearchBulk
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.ElasticsearchIndexRefusedException
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
@@ -55,10 +56,11 @@ import java.util.IdentityHashMap
  * sink subscription hands it as one stream document ([ElasticsearchEventDocuments]) of the type's events index
  * ([ElasticsearchNames.events], [ElasticsearchEventIndex]), which the `events` queries of an Elasticsearch store read.
  *
- * - **Batch**: one `_bulk` request per [write], every record a `create` of its document. The sink subscription hands
- *   [write] the records of every aggregate's commits waiting together, at most [maxBatch] ([Sink.maxBatch]), so a
- *   sustained load is written in a few large requests instead of one per commit, and one stamp per aggregate whose
- *   attributes changed serves the whole write.
+ * - **Batch**: byte-bounded `_bulk` requests per [write] (normally one, split at [maxBulkBytes]), every record a
+ *   `create` of its document. The sink subscription hands [write] the records of every aggregate's commits waiting
+ *   together, at most [maxBatch] ([Sink.maxBatch]), so a sustained load is written in a few large requests instead of
+ *   one per commit, and one stamp per aggregate whose attributes changed serves the whole write. When a later chunk
+ *   fails, records written by earlier chunks stay durable and a retry's `create` of them is idempotent (`409`).
  * - **Idempotent by id**: a document's id is the commit's identity ([ElasticsearchNames.streamId]: tenant, aggregate
  *   id and version), and a record written before is answered `409` by its `create`, which counts as written: a
  *   record written again adds no document and leaves its events as they are, whether a retry, a replay or an old owner
@@ -71,7 +73,7 @@ import java.util.IdentityHashMap
  *   store's other writes fail ([ElasticsearchFailures.itemFailure]), the item a retry may get past soonest deciding:
  *   an unavailable cluster (`502`, `503`, `504`, a connection failure) as a [StorageUnavailableException], which the
  *   runtime classifies systemic; a rejection (`429`, a full queue) as a [StorageBusyException], backpressure; a
- *   document refused (`400`) as a [StorageRefusedException], which parks its aggregate; any other as an
+ *   document refused (`400`, `413`) as a [StorageRefusedException], which parks its aggregate; any other as an
  *   [IllegalStateException]. A conflict a stamp did not get past fails as a [StorageUnavailableException] too, where
  *   the store's guarded writes answer it themselves: the stamp's retry reads the document again. The records a failed
  *   write wrote stay; the retry's `create`s of them answer `409`.
@@ -79,7 +81,7 @@ import java.util.IdentityHashMap
  * - **Access attributes**: a document holds the attributes of the latest version ([StateEventRecord.accessVersion]),
  *   also when its record is read again or a stamp was cut short. After a write, a record stamps its attributes over
  *   the aggregate's earlier documents ([stampAll], the last such record of each aggregate only) when the stream before
- *   it still owes them ([owes]): its commit changed them, or the log had them stamped as of a later version when it
+ *   it still owes them ([Stamped.owes]): its commit changed them, or the log had them stamped as of a later version when it
  *   was read, and that stream holds an earlier one's. That stream is the record before it in the write, the last one
  *   this Sink wrote of the aggregate ([capacity] of them remembered, none while an access walk may stamp), or else its
  *   document ([Held.tellsOfEarlier]). A record whose document was there already looks at that one too, since its `409`
@@ -107,7 +109,7 @@ class ElasticsearchEventSink internal constructor(
     private val ddl: Ddl,
     private val refresh: Refresh?,
     private val capacity: Int = DEFAULT_CAPACITY,
-    /** The most records one write takes, one `_bulk` request: see [Sink.maxBatch]. */
+    /** The most records one write takes, sent in byte-bounded `_bulk` requests: see [Sink.maxBatch]. */
     override val maxBatch: Int = DEFAULT_MAX_BATCH,
     /** One-shot advisory server version check run on first preparation. */
     private val checkServerVersion: suspend () -> Unit = {},
@@ -115,11 +117,14 @@ class ElasticsearchEventSink internal constructor(
     private val processor: String = ElasticsearchEventSinks.PROCESSOR,
     /** Host checkpoint lookup, used to refuse recreating an index removed under an advanced checkpoint. */
     private val sinkCheckpoints: SinkCheckpoints? = null,
+    /** The target UTF-8 byte ceiling of one `_bulk` request; a single larger document runs alone (#10754). */
+    private val maxBulkBytes: Int = ElasticsearchBulk.DEFAULT_MAX_BYTES,
 ) : Sink,
     AccessStamps,
     PreparableSink {
     init {
         require(maxBatch >= 1) { "A write takes at least one record." }
+        require(maxBulkBytes >= 1) { "maxBulkBytes must be at least 1, was $maxBulkBytes." }
     }
 
     /** The type's events index. */
@@ -170,7 +175,7 @@ class ElasticsearchEventSink internal constructor(
         val changed = LinkedHashMap<AggregateRef, AccessStamp>()
         records.forEach { record ->
             val there = own[record]
-            val latest = latestOf(record, there, before[record.ref])
+            val latest = ElasticsearchEventDocuments.latestOf(record, there, before[record.ref])
             val ownOwes = there != null && latest.owesOwn(there, record.version)
             if (ownOwes || (record.version > 1 && latest.owes(before[record.ref], record.version))) {
                 val until = if (ownOwes) record.version + 1 else record.version
@@ -194,44 +199,6 @@ class ElasticsearchEventSink internal constructor(
         }
         stampAll(changed.values.toList())
     }
-
-    /**
-     * The attributes the document of [record] is to hold: the record's, or, when that document was [there] already,
-     * those of the latest `(asOf, epoch)` pair among them, the ones it holds and those [before] it.
-     */
-    private fun latestOf(record: StateEventRecord, there: Stamped?, before: Stamped?): Stamped {
-        val ownVersion = record.accessVersion ?: record.version
-        val ownEpoch = record.accessEpoch
-        val later = if (there == null) emptyList() else listOfNotNull(there, before)
-        return later.filter { it.isAfter(ownVersion, ownEpoch) }
-            .maxWithOrNull(compareBy<Stamped> { checkNotNull(it.asOf) }.thenBy { it.epoch })
-            ?: Stamped(record.access, record.accessVersion, record.accessEpoch)
-    }
-
-    /** Whether these attributes are strictly after ([version], [epoch]) in lexicographical order. */
-    private fun Stamped.isAfter(version: Int, epoch: Int): Boolean =
-        asOf != null && (asOf > version || (asOf == version && this.epoch > epoch))
-
-    /**
-     * Whether the documents up to one that holds [held], or that tells nothing of them (null), still owe these
-     * attributes, those of the record at [version]: as [Stamped.owes] tells, but for those of its own commit at the
-     * same epoch, which changed nothing when they are equal.
-     */
-    private fun Stamped.owes(held: Stamped?, version: Int): Boolean {
-        if (access == null || asOf == null) return false
-        return held == null || (
-            held.owes(access, asOf, epoch) &&
-                (asOf > version || held.epoch != epoch || held.access != access)
-            )
-    }
-
-    /**
-     * Whether the document of the record at [version], [there] already, still owes these attributes: when it holds none
-     * or those of an earlier `(version, epoch)` pair. Of its own version and epoch it keeps those it holds: a walk may
-     * have stamped it since the record was read.
-     */
-    private fun Stamped.owesOwn(there: Stamped, version: Int): Boolean =
-        (there.asOf == null || isAfter(version, there.epoch)) && owes(there, version)
 
     private fun behind(record: StateEventRecord) = StorageUnavailableException(
         "The copy of [$index] that was read lacks ${ElasticsearchNames.streamId(record.ref, record.version)}, " +
@@ -292,9 +259,10 @@ class ElasticsearchEventSink internal constructor(
     /**
      * Writes each of [stamps] over its documents, at most [MAX_STAMP_PAGE] at a time and never more than [maxBatch]: read
      * whole by their ids ([ElasticsearchNames.streamId]) in one `mget`, and those that still owe the stamp
-     * ([Stamped.owes]) written back whole in one `_bulk` request. Returns how many it wrote. A commit's numbers have
-     * to read as committed, so none is a partial or a scripted update, for which Elasticsearch writes the `_source`
-     * anew with its decimals as doubles.
+     * ([Stamped.owes]) written back whole in byte-bounded `_bulk` requests (normally one, split at [maxBulkBytes];
+     * earlier chunks stay written if a later chunk fails, and a retry skips them). Returns how many it wrote. A commit's
+     * numbers have to read as committed, so none is a partial or a scripted update, for which Elasticsearch writes the
+     * `_source` anew with its decimals as doubles.
      *
      * - **Every write that returned**: a document is read in real time, searchable or not, and one not found is asked
      *   for on its primary, since the copy that was read may be behind. So a stamp writes every stream of its range
@@ -364,12 +332,22 @@ class ElasticsearchEventSink internal constructor(
         lasts: MutableMap<AggregateRef, StreamStamp>?,
         runs: Int = 0,
     ): Int {
-        // What the page holds back counts once its request was taken: refused whole, the page is read anew.
+        // What the page holds back counts once every chunk is taken; earlier chunks may have written before a later
+        // chunk is refused as too large, so their written count is kept while the page is retried in smaller ones.
         val held = lasts?.let(::LinkedHashMap)
+        var partialWritten = 0
         val answers = orTooMuch(page.size) {
             val writes = writesOf(page, held)
-            if (writes.isEmpty()) emptyList() else writes.keys.zip(bulk(writes.values.toList(), "access stamps"))
-        } ?: return page.chunked(smallerPage(page.size)).sumOf { stampPage(it, lasts, runs) }
+            if (writes.isEmpty()) {
+                emptyList()
+            } else {
+                writes.keys.zip(
+                    bulk(writes.values.toList(), "access stamps") { chunkItems ->
+                        partialWritten += chunkItems.count { it.error() == null && !it.asked() }
+                    },
+                )
+            }
+        } ?: return partialWritten + page.chunked(smallerPage(page.size)).sumOf { stampPage(it, lasts, runs) }
         lasts?.putAll(held.orEmpty())
         // A document whose write another one beat, or whose primary holds it though the read did not find it.
         val again = answers.filter { (_, item) -> (item.error() == null) == item.asked() }.map { it.first }
@@ -433,12 +411,29 @@ class ElasticsearchEventSink internal constructor(
     }
 
     /**
-     * Sends [operations], which write [what], in one `_bulk` request at the store's refresh; its items, each done,
-     * beaten by another write (`409`) or of a document the index does not hold. Any other fails the request as the
-     * class says, a missing alias first.
+     * Sends [operations], which write [what], in byte-bounded `_bulk` requests ([maxBulkBytes]) at the store's refresh;
+     * returns all items in input order, each done, beaten by another write (`409`) or of a document the index does not
+     * hold. Any other fails the request as the class says, a missing alias first.
      */
-    private suspend fun bulk(operations: List<BulkOperation>, what: String): List<BulkResponseItem> {
+    private suspend fun bulk(
+        operations: List<BulkOperation>,
+        what: String,
+        onChunk: (List<BulkResponseItem>) -> Unit = {},
+    ): List<BulkResponseItem> {
         prepare()
+        if (operations.size == 1) {
+            return bulkChunk(operations, what)
+        }
+        val items = ArrayList<BulkResponseItem>(operations.size)
+        ElasticsearchBulk.forEachBatch(operations, maxBulkBytes, ElasticsearchBulk::operationBytes) { chunk ->
+            val chunkItems = bulkChunk(chunk, what)
+            onChunk(chunkItems)
+            items.addAll(chunkItems)
+        }
+        return items
+    }
+
+    private suspend fun bulkChunk(operations: List<BulkOperation>, what: String): List<BulkResponseItem> {
         val request = BulkRequest.of { bulk ->
             bulk.index(index).requireAlias(true)
             refresh?.let(bulk::refresh)
@@ -469,7 +464,7 @@ class ElasticsearchEventSink internal constructor(
      */
     private fun rankOf(status: Int): Int = when (status) {
         ElasticsearchFailures.TOO_MANY_REQUESTS -> RANK_REJECTED
-        ElasticsearchFailures.BAD_REQUEST -> RANK_REFUSED
+        ElasticsearchFailures.BAD_REQUEST, ElasticsearchFailures.CONTENT_TOO_LARGE -> RANK_REFUSED
         else -> if (ElasticsearchFailures.isTransient(status)) RANK_UNAVAILABLE else RANK_OTHER
     }
 

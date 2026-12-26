@@ -23,9 +23,13 @@ import co.elastic.clients.elasticsearch.core.bulk.OperationType
 import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient
 import co.elastic.clients.elasticsearch.indices.GetMappingRequest
 import co.elastic.clients.elasticsearch.indices.GetMappingResponse
+import co.elastic.clients.transport.TransportException
+import co.elastic.clients.transport.http.TransportHttpClient
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.runs
 import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
@@ -34,6 +38,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.elasticsearch.ElasticsearchBulk
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
 import me.ahoo.wow.spi.Ddl
@@ -113,6 +118,85 @@ class ElasticsearchEventSinkTest {
         assertThrownBy<IllegalArgumentException> {
             ElasticsearchEventSink(client, ElasticsearchNames("p"), type, Ddl.NONE, null, maxBatch = 0)
         }
+        assertThrownBy<IllegalArgumentException> {
+            ElasticsearchEventSink(client, ElasticsearchNames("p"), type, Ddl.NONE, null, maxBulkBytes = 0)
+        }
+    }
+
+    @Test
+    fun `write splits large batches by maxBulkBytes, preserves item order, and runs oversized single records alone`():
+        Unit = runBlocking {
+        val index = EventsIndexFake()
+        val small = record("o1", 1)
+        val smallBytes = ElasticsearchBulk.entryBytes(
+            ElasticsearchEventDocuments.document(small),
+            ElasticsearchNames.streamId(small.ref, small.version),
+        ).toInt()
+        val maxBulkBytes = smallBytes * 2 + 32
+        val chunkedSink = ElasticsearchEventSink(
+            index.client,
+            ElasticsearchNames("p"),
+            type,
+            Ddl.NONE,
+            null,
+            maxBulkBytes = maxBulkBytes,
+        )
+        val huge = StateEventRecord.of(
+            type.ref("tenant", "huge"),
+            1,
+            commandId = "c-huge-1",
+            requestId = "r-huge-1",
+            commandType = "shop.order.Place",
+            commitTime = 1_005L,
+            events = listOf(
+                StateEventPayload.of(
+                    "shop.order.Placed",
+                    1,
+                    WowJson.mapper.readTree("""{"blob":"${"x".repeat(maxBulkBytes)}"}"""),
+                ),
+            ),
+            scope = Scope("owner", null),
+        )
+        // Pre-seed o3@1 so its 409 in chunk 2 verifies 1:1 records.zip(items) alignment across chunks.
+        index.put("6:tenant:o3@1", ElasticsearchEventDocuments.document(record("o3", 1)))
+
+        chunkedSink.write(listOf(record("o1", 1), record("o2", 1), record("o3", 1), huge, record("o4", 1)))
+
+        index.bulks.map { req -> req.operations().map { it.create<ObjectNode>().id() } }.assert().containsExactly(
+            listOf("6:tenant:o1@1", "6:tenant:o2@1"),
+            listOf("6:tenant:o3@1"),
+            listOf("6:tenant:huge@1"),
+            listOf("6:tenant:o4@1"),
+        )
+        index.documents.keys.assert().containsExactlyInAnyOrder(
+            "6:tenant:o1@1",
+            "6:tenant:o2@1",
+            "6:tenant:o3@1",
+            "6:tenant:huge@1",
+            "6:tenant:o4@1",
+        )
+        // o3@1 conflicted in chunk 2 and triggered a look at its existing document.
+        index.looks().assert().containsExactly(listOf("6:tenant:o3@1"))
+    }
+
+    @Test
+    fun `HTTP 413 on bulk translates to StorageRefusedException and ranks alongside 400 (#10754)`() {
+        val response413 = mockk<TransportHttpClient.Response> {
+            every { node() } returns null
+            every { statusCode() } returns 413
+            every { close() } just runs
+        }
+        val transport413 = TransportException(response413, "Content Too Large", "es/bulk")
+        every { client.bulk(any<BulkRequest>()) } returns CompletableFuture.failedFuture(transport413)
+        assertThrownBy<StorageRefusedException> {
+            runBlocking { sink.write(listOf(record("o1", 1))) }
+        }.isNotInstanceOf(StorageUnavailableException::class.java).hasCause(transport413)
+
+        // Item-level 413 ranks ahead of 500 as RANK_REFUSED.
+        answer(item("6:tenant:o1@1", 500, "exception"), item("6:tenant:o1@2", 413, "content_too_large"))
+        assertThrownBy<StorageRefusedException> {
+            runBlocking { sink.write(listOf(record("o1", 1), record("o1", 2))) }
+        }.hasMessageContaining("answered 413").hasMessageContaining("content_too_large")
     }
 
     @Test

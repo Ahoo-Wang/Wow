@@ -14,7 +14,9 @@
 package me.ahoo.wow.elasticsearch.query
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
+import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.ErrorCause
+import co.elastic.clients.elasticsearch._types.ErrorResponse
 import co.elastic.clients.elasticsearch._types.FieldValue
 import co.elastic.clients.elasticsearch.core.BulkRequest
 import co.elastic.clients.elasticsearch.core.BulkResponse
@@ -36,10 +38,13 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.elasticsearch.ElasticsearchBulk
+import org.apache.hc.core5.http.ContentTooLongException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
+import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.function.Function
 import kotlin.time.TestTimeSource
@@ -274,6 +279,9 @@ class ElasticsearchPagedRewriteTest {
         assertThrows<IllegalArgumentException> {
             ElasticsearchPagedRewrite(mockClient(emptyList()), maxReportedRefused = 0)
         }
+        assertThrows<IllegalArgumentException> {
+            ElasticsearchPagedRewrite(mockClient(emptyList()), maxBulkBytes = 0)
+        }
         assertThrows<IllegalStateException> {
             ElasticsearchPagedRewrite(mockClient(emptyList(), refreshFailed = 1)).rewrite(INDEX)
         }
@@ -304,6 +312,106 @@ class ElasticsearchPagedRewriteTest {
             refusedCount = 1,
             refusedSamples = listOf(RefusedDocument("x", 400, "mapper")),
         ).describeRefused().assert().isEqualTo("document [x] (status 400, mapper)")
+    }
+
+    @Test
+    fun `shrinks page size on ContentTooLongException and circuit breaker and scans until hits are below current size (#10754)`():
+        Unit = runBlocking {
+        val allHits = (1L..5L).map { hitOf("d$it", it) }
+        val requestedSizes = mutableListOf<Int>()
+        val client = mockClient(emptyList())
+        var cursor = 0
+        every { client.search(any<SearchRequest>(), ObjectNode::class.java) } answers {
+            val req = firstArg<SearchRequest>()
+            val size = checkNotNull(req.size())
+            requestedSizes += size
+            when {
+                size >= 20 -> CompletableFuture.failedFuture(
+                    IOException(ContentTooLongException("entity content is too long [200] for buffer limit [100]")),
+                )
+                size > 2 -> CompletableFuture.failedFuture(
+                    ElasticsearchException(
+                        "es/search",
+                        ErrorResponse.of { res ->
+                            res.status(429).error { it.type("circuit_breaking_exception").reason("too much") }
+                        },
+                    ),
+                )
+                else -> {
+                    val slice = allHits.drop(cursor).take(size)
+                    cursor += slice.size
+                    CompletableFuture.completedFuture(pageOf(slice))
+                }
+            }
+        }
+        every { client.bulk(any<BulkRequest>()) } answers {
+            val ops = firstArg<BulkRequest>().operations()
+            val items = ops.map { bulkItem(checkNotNull(it.index<ObjectNode>().id()), 200) }
+            CompletableFuture.completedFuture(BulkResponse.of { it.took(1).errors(false).items(items) })
+        }
+
+        val result = ElasticsearchPagedRewrite(client, rewriteRate = -1, pageSize = 200).rewrite(INDEX)
+        result.completed.assert().isTrue()
+        result.updated.assert().isEqualTo(5L)
+        // 200 -> 20 (ContentTooLong) -> 2 (circuit breaker) -> scans 2, 2, 1 (does not stop early after 2 < 200!).
+        requestedSizes.assert().containsExactly(200, 20, 2, 2, 2)
+
+        // When size is already 1, ContentTooLongException is rethrown instead of looping.
+        val singleTooLong = mockClient(emptyList())
+        every { singleTooLong.search(any<SearchRequest>(), ObjectNode::class.java) } returns
+            CompletableFuture.failedFuture(ContentTooLongException("single doc too long"))
+        assertThrows<ContentTooLongException> {
+            ElasticsearchPagedRewrite(singleTooLong, rewriteRate = -1, pageSize = 1).rewrite(INDEX)
+        }
+    }
+
+    @Test
+    fun `applyBulk splits a page into byte-bounded bulk chunks and accumulates outcomes across chunks (#10754)`():
+        Unit = runBlocking {
+        fun sizedHit(id: String, sortVal: Long, pad: Int): Hit<ObjectNode> = Hit.of { b ->
+            b.index(INDEX).id(id).seqNo(sortVal).primaryTerm(1L).sort(listOf(FieldValue.of(sortVal)))
+                .source(nodes.objectNode().put("id", id).put("pad", "x".repeat(pad)))
+        }
+        val h1 = sizedHit("d1", 1, 200)
+        val h2 = sizedHit("d2", 2, 200)
+        val h3 = sizedHit("d3", 3, 200)
+        val huge = sizedHit("huge", 4, 1_500)
+        val h5 = sizedHit("d5", 5, 200)
+        val normalBytes = ElasticsearchBulk.entryBytes(h1.source(), h1.id()).toInt()
+        // Allow at most 2 normal docs per _bulk request; `huge` runs alone.
+        val maxBulkBytes = normalBytes * 2 + 32
+
+        val capturedBulks = mutableListOf<BulkRequest>()
+        val client = mockClient(
+            pages = listOf(pageOf(listOf(h1, h2, h3, huge, h5))),
+            bulks = listOf(
+                bulkOf(bulkItem("d1", 200), bulkItem("d2", 400, "mapper_parsing_exception")),
+                bulkOf(bulkItem("d3", 409, "version_conflict_engine_exception")),
+                bulkOf(bulkItem("huge", 200)),
+                bulkOf(bulkItem("d5", 400, "mapper_parsing_exception")),
+            ),
+            capturedBulks = capturedBulks,
+        )
+
+        val result = ElasticsearchPagedRewrite(
+            client = client,
+            rewriteRate = -1,
+            pageSize = 10,
+            maxReportedRefused = 1,
+            maxBulkBytes = maxBulkBytes,
+        ).rewrite(INDEX)
+
+        result.completed.assert().isTrue()
+        result.updated.assert().isEqualTo(2L)
+        result.conflicts.assert().isEqualTo(1L)
+        result.refusedCount.assert().isEqualTo(2L)
+        result.refusedSamples.size.assert().isEqualTo(1)
+        capturedBulks.map { req -> req.operations().map { it.index<ObjectNode>().id() } }.assert().containsExactly(
+            listOf("d1", "d2"),
+            listOf("d3"),
+            listOf("huge"),
+            listOf("d5"),
+        )
     }
 
     private companion object {
