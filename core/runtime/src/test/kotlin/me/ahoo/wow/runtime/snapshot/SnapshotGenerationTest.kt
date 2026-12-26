@@ -244,6 +244,7 @@ class SnapshotGenerationTest {
         checkNotNull(memory.table(type)).backfilled.assert().isFalse()
         running.maintain()
         checkNotNull(memory.table(type)).backfilled.assert().isFalse()
+        atHeads(primary)
         atHeads("$backfill@2")
         running.maintain()
         checkNotNull(memory.table(type)).let {

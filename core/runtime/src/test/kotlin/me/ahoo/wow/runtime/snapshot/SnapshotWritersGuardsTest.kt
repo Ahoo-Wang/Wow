@@ -144,13 +144,43 @@ class SnapshotWritersGuardsTest {
             table("b").backfilled.assert().isFalse()
             promoted.rebuilding(type).assert().isTrue()
 
-            // Another commit lands while `old-1` was live, then `old-1` stops and the backfill passes the new head.
+            // Another commit lands while `old-1` was live, then `old-1` stops and both backfill and store subscription
+            // pass the new head.
             commit()
             old.membership.leave()
+            atHeads(SNAPSHOT)
             atHeads("wow.snapshot:b#counter@2")
             repeat(2) { promoted.maintain() }
             table("b").backfilled.assert().isTrue()
             promoted.rebuilding(type).assert().isFalse()
+        }
+
+    @Test
+    fun `a backfill started during a rolling restart waits for the store subscription to catch up too`(): Unit =
+        runBlocking {
+            commit()
+            val old = node("old-1", default = "a")
+            old.prepare()
+            atHeads(SNAPSHOT)
+            repeat(2) { old.maintain() }
+
+            // Rolling restart adds copy `b` while `old-1` is still live: `firstFill` chooses BACKFILL even though
+            // `wow.snapshot:b` has no checkpoints yet.
+            val rolling = node("new-1", default = "a", copy = "b")
+            rolling.prepare().map { it.name }.assert().containsExactly("wow.snapshot:b#counter")
+            old.membership.leave()
+
+            // Backfill reaches heads first while `wow.snapshot:b` is still behind: table must stay rebuilding.
+            atHeads("wow.snapshot:b#counter")
+            repeat(2) { rolling.maintain() }
+            table("b").backfilled.assert().isFalse()
+            rolling.rebuilding(type).assert().isTrue()
+
+            // Once `wow.snapshot:b` also reaches heads, the table is marked backfilled.
+            atHeads("$SNAPSHOT:b")
+            repeat(2) { rolling.maintain() }
+            table("b").backfilled.assert().isTrue()
+            rolling.rebuilding(type).assert().isFalse()
         }
 
     @Test

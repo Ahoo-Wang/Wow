@@ -321,15 +321,18 @@ abstract class SnapshotRebuildSpec {
         first.stop()
 
         // `b` becomes the default store while the counter stays on `a`, whose subscription is now `wow.snapshot:a`:
-        // it has no checkpoint, so it reads the log from its start, writing nothing back, as `a` is caught up.
+        // it has no checkpoint, so it reads the log from its start, reporting rebuilding until it catches up.
         val changed = start("node-2", revision = 1, snapshot = B, own = A)
         changed.context(context).snapshotMaintenance!!.targets.primarySubscriptionOf(type).assert()
             .isEqualTo("wow.snapshot:$A")
+        changed.snapshotStatus.rebuilding(type).assert().isTrue()
         val log = stores.getValue(A).checkpoints
         val group = changed.context(context).subscriptions.group
         eventually { log.list(group, "wow.snapshot:$A").size == changed.context(context).log.partitions }
-        table(A).backfilled.assert().isTrue()
-        changed.snapshotStatus.rebuilding(type).assert().isFalse()
+        eventually {
+            maintain(changed)
+            table(A).backfilled && !changed.snapshotStatus.rebuilding(type)
+        }
         IDS.forEach { snapshot(A, it)!!.assertCounter(revision = 1, version = 1, total = 3, adds = 0) }
         add(changed, IDS.first(), 1, wait = null).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         snapshot(A, IDS.first())!!.version.assert().isEqualTo(2)

@@ -30,8 +30,9 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
- * Unified per-context model membership in [leases] (`<context>#model`), advertising `<aggregate>@<stateRevision>/<accessSchemaHash>`
- * for every aggregate model this node serves with one O(1) heartbeat per context.
+ * Unified per-context model membership in [leases] (`<context>#model`), advertising
+ * `<aggregate>@<stateRevision>/<accessSchemaHash>` for every aggregate model this node serves and any extra tags (such
+ * as `snapshot:<aggregate>/<store>/<0|1>` for active snapshot writers) with one O(1) heartbeat per context.
  *
  * [held] becomes `false` once two thirds of [ttl] have elapsed since the start of the last successful heartbeat (or
  * before entering / after leaving), gating snapshot saves, non-loop rewrites, and [ClaimEpochs].

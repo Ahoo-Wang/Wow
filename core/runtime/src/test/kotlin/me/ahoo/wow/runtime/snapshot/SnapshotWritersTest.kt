@@ -304,6 +304,7 @@ class SnapshotWritersTest {
         table("a").backfilled.assert().describedAs("the heads were read while it was live").isFalse()
         raised.maintain()
         table("a").backfilled.assert().describedAs("the backfill has entries left").isFalse()
+        atHeads(SNAPSHOT)
         atHeads(backfill)
         raised.maintain()
         table("a").backfilled.assert().isTrue()
@@ -503,7 +504,7 @@ class SnapshotWritersTest {
         }
 
     @Test
-    fun `a former default store that keeps the type reads the log itself, with nothing filled again`(): Unit =
+    fun `a former default store that keeps the type answers rebuilding until its own subscription catches up`(): Unit =
         runBlocking {
             commit()
             ran(node("node-1", "a"), SNAPSHOT)
@@ -512,9 +513,14 @@ class SnapshotWritersTest {
             val changed = node("node-2", "b", own = "a")
             changed.counterBackfills().assert().isEmpty()
 
-            table("a").assert().isEqualTo(filled)
-            changed.rebuilding(type).assert().isFalse()
+            table("a").assert().isEqualTo(filled.copyWith(backfilled = false, fill = SnapshotFill.SUBSCRIPTION))
+            changed.rebuilding(type).assert().isTrue()
             recorded().assert().isEqualTo(mapOf(("a" to 0) to 2L, ("a" to 1) to 1L))
+
+            atHeads("wow.snapshot:a")
+            repeat(2) { changed.maintain() }
+            table("a").backfilled.assert().isTrue()
+            changed.rebuilding(type).assert().isFalse()
         }
 
     @Test

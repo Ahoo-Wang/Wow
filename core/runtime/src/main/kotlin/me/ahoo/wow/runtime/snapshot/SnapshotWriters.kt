@@ -142,7 +142,7 @@ internal class SnapshotRefills(
     private val backfills: SnapshotBackfills,
 ) {
     /**
-     * [writer]'s [table] as it is to be filled, in the store: at a new generation when it [needsBackfill] (or as
+     * [writer]'s [table] as it is to be filled, in the store: at a new generation when a backfill is needed (or as
      * `backfilled = false` under [SnapshotFill.SUBSCRIPTION] when its subscription has no checkpoint yet and no live
      * member lacks it), else as it stands. While [otherWrites], its other subscription wrote it until now and holds
      * what is before its checkpoints, so a backfill goes on from those, unless it parked an aggregate, whose snapshot
@@ -183,8 +183,6 @@ internal class SnapshotRefills(
     /**
      * What [refilled] writes to the store for [current], or null when [current] needs no change:
      * - a removed table waits for an operator's raised generation; an unfinished backfill already covers every commit;
-     * - a former default store demoted to own/copy while still default (`otherWrites && !writer.default`) with no
-     *   checkpoint on its new subscription was already caught up and keeps today's behaviour;
      * - when [writer]'s subscription has checkpoints or another live member lacks [writer], a new-generation backfill
      *   fills the gap (seeded from [writer.other] when [otherWrites] and nothing is parked);
      * - otherwise, when [current] was marked backfilled, clearing `backfilled` under `SUBSCRIPTION` keeps queries
@@ -200,9 +198,6 @@ internal class SnapshotRefills(
             return null
         }
         val started = backfills.started(writer.subscription)
-        if (!started && otherWrites && !writer.default) {
-            return null
-        }
         if (!started && !lacked) {
             return if (current.backfilled) {
                 Plan(current.copyWith(backfilled = false, fill = SnapshotFill.SUBSCRIPTION), from = null, seed = null)

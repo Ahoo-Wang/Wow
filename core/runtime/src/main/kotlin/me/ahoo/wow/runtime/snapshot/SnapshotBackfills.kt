@@ -131,12 +131,14 @@ internal class SnapshotBackfills(
     }
 
     /**
-     * Marks [type]'s [table] in [store] backfilled ([mark]) once the subscription its record names reached, in every
-     * partition of every log group, the [heads] that group's log had at the previous run, by its [LogProgress]: the
-     * groups share one [LogProgress.group]. And, for a backfill, once it holds no aggregate parked in any group's
-     * ledger. A parked aggregate's entries count as done for the checkpoint, its snapshot never written, and the mark
-     * ends the backfill ([backfillOf]'s `active`): its retry would then resolve the entry and write nothing. So the
-     * table stays rebuilding until each is retried, and written, or skipped.
+     * Marks [type]'s [table] in [store] backfilled ([mark]) once the subscription its record names — and, for a
+     * backfill, [store]'s own snapshot subscription too, so marking never turns off the backfill while the store's own
+     * subscription still trails the log — reached, in every partition of every log group, the [heads] that group's log
+     * had at the previous run, by its [LogProgress]: the groups share one [LogProgress.group]. And, for a backfill,
+     * once it holds no aggregate parked in any group's ledger. A parked aggregate's entries count as done for the
+     * checkpoint, its snapshot never written, and the mark ends the backfill ([backfillOf]'s `active`): its retry
+     * would then resolve the entry and write nothing. So the table stays rebuilding until each is retried, and written,
+     * or skipped.
      */
     suspend fun check(
         store: String,
@@ -146,11 +148,15 @@ internal class SnapshotBackfills(
         mark: suspend () -> SnapshotTable?,
     ) {
         val subscription = fillerOf(store, type, table)
-        val reached = progress.all { group ->
-            (0 until group.log.partitions).all { partition ->
-                val head = heads[group to partition] ?: return@all true
-                val saved = group.checkpoints.loadCheckpoint(group.checkpointGroup, subscription, partition)
-                (saved?.position ?: 0L) >= head
+        val own = targets.subscriptionOf(store)
+        val required = if (subscription == own) listOf(subscription) else listOf(subscription, own)
+        val reached = required.all { name ->
+            progress.all { group ->
+                (0 until group.log.partitions).all { partition ->
+                    val head = heads[group to partition] ?: return@all true
+                    val saved = group.checkpoints.loadCheckpoint(group.checkpointGroup, name, partition)
+                    (saved?.position ?: 0L) >= head
+                }
             }
         }
         if (reached && table.fill == SnapshotFill.BACKFILL && parkedBy(store, type, subscription)) {
