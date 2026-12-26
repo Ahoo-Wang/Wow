@@ -197,7 +197,8 @@ class ElasticsearchSnapshotStore internal constructor(
 
     /**
      * Saves [snapshots]: in the rounds [SnapshotSaveOutcome.rounds] gives, each round's snapshots of
-     * one aggregate type are read with one real-time `_mget`, decided each as [save] decides, and written in
+     * one aggregate type are read with real-time `_mget` (normally one, split when too large), decided each as [save]
+     * decides, and written in
      * byte-bounded `_bulk` requests (normally one, split at [maxBulkBytes]; earlier chunks may already be written if a
      * later chunk fails, and a retry is idempotent by version guard), each write guarded as [save] guards one
      * (`if_seq_no`, `if_primary_term`, or `create`). The writes another one beat (`409`) are read, decided and written
@@ -382,6 +383,29 @@ class ElasticsearchSnapshotStore internal constructor(
     }
 
     /**
+     * Loads [refs] in real time: per aggregate type, one `GET` for a single ref or real-time `_mget` (normally one,
+     * chunked/bisected when too large) for multiple refs, sequentially across types to bound connection usage.
+     */
+    override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> {
+        if (refs.isEmpty()) return emptyMap()
+        refs.forEach { checkContext(it) }
+        val distinct = LinkedHashSet(refs)
+        val found = LinkedHashMap<AggregateRef, SnapshotRecord>(distinct.size)
+        distinct.groupBy { it.type }.forEach { (type, theirs) ->
+            val index = indexes.of(type.name) ?: return@forEach
+            val docs = if (theirs.size == 1) {
+                listOf(documents.read(index, ElasticsearchNames.documentId(theirs.single())))
+            } else {
+                documents.readAll(index, theirs.map(ElasticsearchNames::documentId))
+            }
+            theirs.forEachIndexed { at, ref ->
+                docs[at]?.let { ElasticsearchSnapshotDocuments.snapshot(type, it.source) }?.let { found[ref] = it }
+            }
+        }
+        return found
+    }
+
+    /**
      * A search, which sees a write once a refresh made it searchable: a scan from the first (no [after]) refreshes the
      * index before it reads, so it lists every write that returned before it, and its pages after read what that refresh
      * made searchable at least ([SnapshotRebuildStore.pending]). It refreshes whatever this store's own `refresh`: the
@@ -406,7 +430,7 @@ class ElasticsearchSnapshotStore internal constructor(
                 .allowPartialSearchResults(false)
                 .trackTotalHits { it.enabled(false) }
                 .source { it.filter { filter -> filter.includes(ElasticsearchSnapshotDecisions.PENDING_FIELDS) } }
-                .sort(ascending(TENANT_ID), ascending(AGGREGATE_ID))
+                .sort(sort(TENANT_ID, SortOrder.Asc), sort(AGGREGATE_ID, SortOrder.Asc))
             after?.let { search.searchAfter(FieldValue.of(it.tenantId), FieldValue.of(it.id)) }
             search
         }
@@ -497,7 +521,7 @@ class ElasticsearchSnapshotStore internal constructor(
                 .size(1)
                 .allowPartialSearchResults(false)
                 .trackTotalHits { it.enabled(false) }
-                .sort(descending(LAST_EVENT_TIME), descending(VERSION))
+                .sort(sort(LAST_EVENT_TIME, SortOrder.Desc), sort(VERSION, SortOrder.Desc))
         }
         val response = try {
             refreshForNewest(index)
@@ -546,17 +570,12 @@ class ElasticsearchSnapshotStore internal constructor(
         }
     }
 
-    private fun ascending(field: String): SortOptions = SortOptions.of {
-        it.field { sort -> sort.field(field).order(SortOrder.Asc) }
+    private fun sort(field: String, order: SortOrder): SortOptions = SortOptions.of {
+        it.field { sort -> sort.field(field).order(order) }
     }
 
-    private fun descending(field: String): SortOptions = SortOptions.of {
-        it.field { sort -> sort.field(field).order(SortOrder.Desc) }
-    }
-
-    private fun checkContext(ref: AggregateRef) {
+    private fun checkContext(ref: AggregateRef) =
         require(ref.type.context == context) { "$ref is not in context $context." }
-    }
 
     internal companion object {
         /** [writesInFlight] with `refresh: wait_for`. */

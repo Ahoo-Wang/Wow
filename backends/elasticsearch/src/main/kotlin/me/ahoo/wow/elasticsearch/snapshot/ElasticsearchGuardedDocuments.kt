@@ -20,6 +20,7 @@ import co.elastic.clients.elasticsearch._types.Refresh
 import co.elastic.clients.elasticsearch.core.GetRequest
 import co.elastic.clients.elasticsearch.core.IndexRequest
 import co.elastic.clients.elasticsearch.core.MgetRequest
+import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.whenShardReady
@@ -108,12 +109,47 @@ internal class ElasticsearchGuardedDocuments(
     }
 
     /**
-     * Reads the documents [ids] of [index] in real time with one request, each as [read] does; a document the request
-     * could not read is read alone.
+     * Reads the documents [ids] of [index] in real time in batched `_mget` requests (chunked to [maxIds] and bisected
+     * when a response exceeds the client/cluster memory limit), each as [read] does: a missing index returns nulls
+     * without per-document retries, and any other per-document failure falls back to [read].
      */
-    suspend fun readAll(index: String, ids: List<String>): List<Stored?> {
+    suspend fun readAll(index: String, ids: List<String>, maxIds: Int = DEFAULT_MAX_MGET_IDS): List<Stored?> {
+        require(maxIds >= 1) { "maxIds must be at least 1, was $maxIds." }
+        if (ids.isEmpty()) return emptyList()
+        if (ids.size <= maxIds) return readAllChunk(index, ids)
+        val result = ArrayList<Stored?>(ids.size)
+        var start = 0
+        while (start < ids.size) {
+            val end = minOf(start + maxIds, ids.size)
+            result.addAll(readAllChunk(index, ids.subList(start, end)))
+            start = end
+        }
+        return result
+    }
+
+    private suspend fun readAllChunk(index: String, ids: List<String>): List<Stored?> {
         val request = MgetRequest.of { it.index(index).ids(ids).realtime(true) }
-        val docs = whenShardReady { client.mget(request, ObjectNode::class.java).awaitElasticsearch() }.docs()
+        val docs = try {
+            whenShardReady { client.mget(request, ObjectNode::class.java).awaitElasticsearch() }.docs()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+            when {
+                ElasticsearchFailures.isIndexNotFound(failure) -> return List(ids.size) { null }
+                ids.size > 1 && (
+                    ElasticsearchFailures.isTooMuchAtOnce(failure) ||
+                        ElasticsearchFailures.isContentTooLarge(failure)
+                    ) -> {
+                    val mid = ids.size / 2
+                    return readAllChunk(index, ids.subList(0, mid)) +
+                        readAllChunk(index, ids.subList(mid, ids.size))
+                }
+                else -> throw failure
+            }
+        }
+        check(docs.size == ids.size) {
+            "Elasticsearch _mget for [$index] returned ${docs.size} items for ${ids.size} requested ids."
+        }
         return docs.mapIndexed { at, item ->
             if (item.isResult) {
                 val result = item.result()
@@ -121,15 +157,22 @@ internal class ElasticsearchGuardedDocuments(
                     Stored(
                         checkNotNull(result.source()),
                         checkNotNull(result.seqNo()),
-                        checkNotNull(result.primaryTerm())
+                        checkNotNull(result.primaryTerm()),
                     )
                 } else {
                     null
                 }
+            } else if (ElasticsearchFailures.isIndexNotFound(item.failure().error().type())) {
+                null
             } else {
                 read(index, ids[at])
             }
         }
+    }
+
+    internal companion object {
+        /** Maximum document ids per `_mget` request before chunking into sequential batches. */
+        const val DEFAULT_MAX_MGET_IDS = 1_000
     }
 }
 
