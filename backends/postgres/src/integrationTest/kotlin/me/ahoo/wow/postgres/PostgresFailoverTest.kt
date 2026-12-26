@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
@@ -41,68 +42,29 @@ import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
 import java.sql.DriverManager
+import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * A commit on PostgreSQL outlives the promotion of a synchronous standby (#10383).
  *
  * Uses two dedicated PostgreSQL containers on a private network (primary + synchronous streaming standby). During
- * concurrent single and group appends, the standby is cut off (`primary_conninfo` emptied and reloaded), the primary
- * is killed (`SIGKILL`), and the standby is promoted (`pg_promote`): every acknowledged commit is present on the
- * promoted standby at its version, every unknown append appears once or not at all, and no unwritable append landed.
+ * concurrent single and group appends, the standby is cut off (`primary_conninfo` emptied and reloaded), the test
+ * observes active appends blocking on `SyncRep`, the primary is killed (`SIGKILL`), and the standby is promoted
+ * (`pg_promote`): every acknowledged commit is present on the promoted standby at its version, every unknown append
+ * appears once or not at all, and no unwritable append landed.
  */
 class PostgresFailoverTest {
     @Test
-    @Suppress("LongMethod") // Two-container synchronous standby failover verification modeled on MongoFailoverTest.
     fun `single and group commits outlive the promotion of a synchronous standby`(): Unit = runBlocking {
         Network.newNetwork().use { network ->
-            val primary = PostgreSQLContainer(WowContainers.POSTGRES_IMAGE)
-                .withNetwork(network)
-                .withNetworkAliases(PRIMARY_ALIAS)
-                .withDatabaseName(DB)
-                .withUsername(USER)
-                .withPassword(PASSWORD)
-                .withCommand(
-                    "postgres",
-                    "-c", "wal_level=replica",
-                    "-c", "max_wal_senders=4",
-                    "-c", "max_replication_slots=4",
-                    "-c", "synchronous_commit=on",
-                    "-c", "listen_addresses=*",
-                )
-            val standby = GenericContainer(DockerImageName.parse(WowContainers.POSTGRES_IMAGE))
-                .withNetwork(network)
-                .withNetworkAliases(STANDBY_ALIAS)
-                .withExposedPorts(PG_PORT)
-                .withEnv("PGDATA", "/var/lib/postgresql/data")
-                .withCreateContainerCmdModifier { cmd ->
-                    cmd.withEntrypoint(
-                        "sh",
-                        "-ec",
-                        """
-                        if command -v su-exec >/dev/null 2>&1; then RUN_AS="su-exec postgres"; else RUN_AS="gosu postgres"; fi
-                        mkdir -p "${'$'}PGDATA"
-                        chown -R postgres:postgres "${'$'}PGDATA"
-                        chmod 700 "${'$'}PGDATA"
-                        rm -rf "${'$'}PGDATA"/*
-                        until PGPASSWORD=$PASSWORD ${'$'}RUN_AS pg_basebackup -h $PRIMARY_ALIAS -p $PG_PORT -U $USER -D "${'$'}PGDATA" -Fp -Xs -P -R; do
-                          sleep 0.2
-                        done
-                        sed -i "s|primary_conninfo = '\(.*\)'|primary_conninfo = '\1 application_name=$STANDBY_NAME'|" "${'$'}PGDATA/postgresql.auto.conf"
-                        exec ${'$'}RUN_AS postgres -c hot_standby=on -c listen_addresses=*
-                        """.trimIndent(),
-                    )
-                }
-                .waitingFor(Wait.forListeningPort())
-
-            primary.start()
-            try {
+            primaryContainer(network).use { primary ->
+                primary.start()
                 allowReplication(primary)
-                standby.start()
-                try {
+                standbyContainer(network).use { standby ->
+                    standby.start()
                     val primaryUrl = primary.jdbcUrl
                     val standbyUrl = "jdbc:postgresql://${standby.host}:${standby.getMappedPort(PG_PORT)}/$DB"
                     awaitStandbyReady(standbyUrl)
@@ -111,88 +73,160 @@ class PostgresFailoverTest {
 
                     val context = PostgresFixture.newContext("pg-failover")
                     val type = AggregateType(context, "order")
-                    val committed = ConcurrentHashMap.newKeySet<String>()
-                    val unknown = ConcurrentHashMap.newKeySet<String>()
-                    val failed = ConcurrentHashMap.newKeySet<String>()
-                    val appended = AtomicInteger()
-                    val primaryKilled = AtomicBoolean(false)
-
-                    pool(primaryUrl).use { primaryPool ->
-                        val log = PostgresEventLog(
-                            primaryPool,
-                            context,
-                            1,
-                            options = PostgresEventLogOptions(appendTimeout = APPEND_TIMEOUT),
-                        ).also {
-                            it.createSchema()
-                            it.createTable(type.name)
-                        }
-
-                        coroutineScope {
-                            val writers = (0 until WRITERS).map { writer ->
-                                async(Dispatchers.IO) {
-                                    for (round in 0 until ROUNDS) {
-                                        if (primaryKilled.get()) break
-                                        val singleId = "s-$writer-$round"
-                                        record(singleId, log.append(stream(type, singleId)), committed, unknown, failed)
-                                        if (primaryKilled.get()) break
-                                        val g1 = "g-$writer-$round-a"
-                                        val g2 = "g-$writer-$round-b"
-                                        val group = log.appendAll(
-                                            listOf(Append.of(stream(type, g1)), Append.of(stream(type, g2))),
-                                        )
-                                        record(g1, group[0], committed, unknown, failed)
-                                        record(g2, group[1], committed, unknown, failed)
-                                        appended.incrementAndGet()
-                                    }
-                                }
-                            }
-                            withTimeout(SETUP_TIMEOUT) {
-                                while (appended.get() < WRITERS * ROUNDS / 4) delay(POLL_MS)
-                            }
-                            cutOffStandby(standbyUrl)
-                            // Allow writers to issue post-cut appends while primary still accepts connections: with
-                            // synchronous_commit=on they block until primary dies; with local they would commit and vanish.
-                            delay(POST_CUT_WINDOW_MS)
-                            killPrimary(primary)
-                            primaryKilled.set(true)
-                            promoteStandby(standbyUrl)
-                            writers.awaitAll()
-                        }
-                    }
-
-                    pool(standbyUrl).use { promotedPool ->
-                        val promotedLog = PostgresEventLog(
-                            promotedPool,
-                            context,
-                            1,
-                            options = PostgresEventLogOptions(appendTimeout = APPEND_TIMEOUT),
-                        )
-                        promotedLog.append(stream(type, AFTER))
-                            .assert().isInstanceOf(AppendOutcome.Committed::class.java)
-                        committed += AFTER
-                        (committed.size > 1).assert().isTrue()
-
-                        val tailed = withTimeout(TAIL_TIMEOUT) {
-                            promotedLog.tail(0).map { it.stream.ref.id }.transformWhile { id ->
-                                emit(id)
-                                id != AFTER
-                            }.toList()
-                        }
-                        tailed.toSet().size.assert().isEqualTo(tailed.size)
-                        tailed.toSet().assert().containsAll(committed)
-                        (tailed.toSet() - committed).assert().allMatch { it in unknown }
-                        tailed.filter { it in failed }.assert().isEmpty()
-                        committed.forEach { id ->
-                            promotedLog.read(type.ref("tenant", id)).toList().map { it.version }
-                                .assert().containsExactly(1)
-                        }
-                    }
-                } finally {
-                    standby.stop()
+                    val run = appendAcross(primary, primaryUrl, standbyUrl, context, type)
+                    verifyPromoted(standbyUrl, context, type, run)
                 }
-            } finally {
-                runCatching { primary.stop() }
+            }
+        }
+    }
+
+    private fun primaryContainer(network: Network): PostgreSQLContainer =
+        PostgreSQLContainer(WowContainers.POSTGRES_IMAGE)
+            .withNetwork(network)
+            .withNetworkAliases(PRIMARY_ALIAS)
+            .withDatabaseName(DB)
+            .withUsername(USER)
+            .withPassword(PASSWORD)
+            .withCommand(
+                "postgres",
+                "-c", "wal_level=replica",
+                "-c", "max_wal_senders=4",
+                "-c", "max_replication_slots=4",
+                "-c", "synchronous_commit=on",
+                "-c", "listen_addresses=*",
+            )
+
+    private fun standbyContainer(network: Network): GenericContainer<*> =
+        GenericContainer(DockerImageName.parse(WowContainers.POSTGRES_IMAGE))
+            .withNetwork(network)
+            .withNetworkAliases(STANDBY_ALIAS)
+            .withExposedPorts(PG_PORT)
+            .withEnv("PGDATA", "/var/lib/postgresql/data")
+            .withCreateContainerCmdModifier { cmd ->
+                cmd.withEntrypoint(
+                    "sh",
+                    "-ec",
+                    """
+                    if command -v su-exec >/dev/null 2>&1; then RUN_AS="su-exec postgres"; else RUN_AS="gosu postgres"; fi
+                    mkdir -p "${'$'}PGDATA"
+                    chown -R postgres:postgres "${'$'}PGDATA"
+                    chmod 700 "${'$'}PGDATA"
+                    rm -rf "${'$'}PGDATA"/*
+                    until PGPASSWORD=$PASSWORD ${'$'}RUN_AS pg_basebackup -h $PRIMARY_ALIAS -p $PG_PORT -U $USER -D "${'$'}PGDATA" -Fp -Xs -P -R; do
+                      sleep 0.2
+                    done
+                    sed -i "s|primary_conninfo = '\(.*\)'|primary_conninfo = '\1 application_name=$STANDBY_NAME'|" "${'$'}PGDATA/postgresql.auto.conf"
+                    exec ${'$'}RUN_AS postgres -c hot_standby=on -c listen_addresses=*
+                    """.trimIndent(),
+                )
+            }
+            .waitingFor(Wait.forListeningPort())
+
+    private data class FailoverRun(
+        val committed: MutableSet<String>,
+        val unknown: Set<String>,
+        val failed: Set<String>,
+        val blockedOnSyncRep: Boolean,
+    )
+
+    private suspend fun appendAcross(
+        primary: PostgreSQLContainer,
+        primaryUrl: String,
+        standbyUrl: String,
+        context: String,
+        type: AggregateType,
+    ): FailoverRun {
+        val committed = ConcurrentHashMap.newKeySet<String>()
+        val unknown = ConcurrentHashMap.newKeySet<String>()
+        val failed = ConcurrentHashMap.newKeySet<String>()
+        val primaryKilled = AtomicBoolean(false)
+        var blockedOnSyncRep = false
+
+        pool(primaryUrl).use { primaryPool ->
+            val log = PostgresEventLog(
+                primaryPool,
+                context,
+                1,
+                options = PostgresEventLogOptions(appendTimeout = APPEND_TIMEOUT),
+            ).also {
+                it.createSchema()
+                it.createTable(type.name)
+            }
+
+            coroutineScope {
+                val writers = (0 until WRITERS).map { writer ->
+                    async(Dispatchers.IO) {
+                        for (round in 0 until MAX_ROUNDS) {
+                            if (primaryKilled.get()) break
+                            val singleId = "s-$writer-$round"
+                            record(singleId, log.append(stream(type, singleId)), committed, unknown, failed)
+                            if (primaryKilled.get()) break
+                            val g1 = "g-$writer-$round-a"
+                            val g2 = "g-$writer-$round-b"
+                            val group = log.appendAll(
+                                listOf(Append.of(stream(type, g1)), Append.of(stream(type, g2))),
+                            )
+                            record(g1, group[0], committed, unknown, failed)
+                            record(g2, group[1], committed, unknown, failed)
+                        }
+                    }
+                }
+                withTimeout(SETUP_TIMEOUT) {
+                    while (!hasSingleAndGroupCommits(committed)) delay(POLL_MS)
+                }
+                cutOffStandby(standbyUrl)
+                // Wait until at least one writer blocks on SyncRep against the cut-off standby:
+                // proves appends crossed the cut (and fails fast under synchronous_commit=local).
+                blockedOnSyncRep = awaitSyncRepWaiter(primaryUrl)
+                killPrimary(primary)
+                primaryKilled.set(true)
+                promoteStandby(standbyUrl)
+                writers.awaitAll()
+            }
+        }
+        return FailoverRun(committed, unknown, failed, blockedOnSyncRep)
+    }
+
+    private fun hasSingleAndGroupCommits(committed: Set<String>): Boolean =
+        committed.size >= MIN_COMMITS_BEFORE_CUT &&
+            committed.any { it.startsWith("s-") } &&
+            committed.any { it.startsWith("g-") }
+
+    private suspend fun verifyPromoted(
+        standbyUrl: String,
+        context: String,
+        type: AggregateType,
+        run: FailoverRun,
+    ) {
+        run.committed.any { it.startsWith("s-") }.assert().isTrue()
+        run.committed.any { it.startsWith("g-") }.assert().isTrue()
+
+        pool(standbyUrl).use { promotedPool ->
+            val promotedLog = PostgresEventLog(
+                promotedPool,
+                context,
+                1,
+                options = PostgresEventLogOptions(appendTimeout = APPEND_TIMEOUT),
+            )
+            promotedLog.append(stream(type, AFTER))
+                .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            run.committed += AFTER
+
+            val tailed = withTimeout(TAIL_TIMEOUT) {
+                promotedLog.tail(0).map { it.stream.ref.id }.transformWhile { id ->
+                    emit(id)
+                    id != AFTER
+                }.toList()
+            }
+            tailed.toSet().size.assert().isEqualTo(tailed.size)
+            tailed.toSet().assert().containsAll(run.committed)
+            run.blockedOnSyncRep.assert().isTrue()
+            run.unknown.isNotEmpty().assert().isTrue()
+            (tailed.toSet() - run.committed).assert().allMatch { it in run.unknown }
+            tailed.filter { it in run.failed }.assert().isEmpty()
+            run.committed.forEach { id ->
+                promotedLog.read(type.ref("tenant", id)).toList().map { it.version }
+                    .assert().containsExactly(1)
             }
         }
     }
@@ -253,12 +287,25 @@ class PostgresFailoverTest {
         }
     }
 
+    private suspend fun awaitSyncRepWaiter(primaryUrl: String): Boolean =
+        withTimeoutOrNull(SYNC_REP_WAIT_TIMEOUT) {
+            while (
+                queryLong(
+                    primaryUrl,
+                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'SyncRep'",
+                ) == 0L
+            ) {
+                delay(POLL_MS)
+            }
+            true
+        } ?: false
+
     private fun killPrimary(primary: PostgreSQLContainer) {
         primary.dockerClient.killContainerCmd(primary.containerId).exec()
     }
 
     private suspend fun promoteStandby(standbyUrl: String) {
-        execSql(standbyUrl, "SELECT pg_promote(true, 30)")
+        execSql(standbyUrl, "SELECT pg_promote(false)")
         withTimeout(SETUP_TIMEOUT) {
             while (queryBoolean(standbyUrl, "SELECT pg_is_in_recovery()")) {
                 delay(POLL_MS)
@@ -273,13 +320,20 @@ class PostgresFailoverTest {
             password = PASSWORD
             maximumPoolSize = WRITERS + 2
             connectionTimeout = POOL_CONNECT_MS
-            addDataSourceProperty("connectTimeout", "2")
-            addDataSourceProperty("socketTimeout", "3")
+            addDataSourceProperty("connectTimeout", JDBC_CONNECT_SECONDS)
+            addDataSourceProperty("socketTimeout", JDBC_SOCKET_SECONDS)
         },
     )
 
+    private fun adminProperties(): Properties = Properties().apply {
+        setProperty("user", USER)
+        setProperty("password", PASSWORD)
+        setProperty("connectTimeout", JDBC_CONNECT_SECONDS)
+        setProperty("socketTimeout", JDBC_SOCKET_SECONDS)
+    }
+
     private fun execSql(jdbcUrl: String, vararg statements: String) {
-        DriverManager.getConnection(jdbcUrl, USER, PASSWORD).use { connection ->
+        DriverManager.getConnection(jdbcUrl, adminProperties()).use { connection ->
             connection.createStatement().use { statement ->
                 statements.forEach(statement::execute)
             }
@@ -287,7 +341,7 @@ class PostgresFailoverTest {
     }
 
     private fun queryBoolean(jdbcUrl: String, sql: String): Boolean =
-        DriverManager.getConnection(jdbcUrl, USER, PASSWORD).use { connection ->
+        DriverManager.getConnection(jdbcUrl, adminProperties()).use { connection ->
             connection.createStatement().use { statement ->
                 statement.executeQuery(sql).use { rs ->
                     rs.next()
@@ -297,7 +351,7 @@ class PostgresFailoverTest {
         }
 
     private fun queryLong(jdbcUrl: String, sql: String): Long =
-        DriverManager.getConnection(jdbcUrl, USER, PASSWORD).use { connection ->
+        DriverManager.getConnection(jdbcUrl, adminProperties()).use { connection ->
             connection.createStatement().use { statement ->
                 statement.executeQuery(sql).use { rs ->
                     rs.next()
@@ -342,11 +396,14 @@ class PostgresFailoverTest {
         val PG_PORT = PostgreSQLContainer.POSTGRESQL_PORT
         const val AFTER = "after"
         const val WRITERS = 4
-        const val ROUNDS = 20
+        const val MAX_ROUNDS = 10_000
+        const val MIN_COMMITS_BEFORE_CUT = 6
         const val POLL_MS = 50L
-        const val POST_CUT_WINDOW_MS = 300L
         const val POOL_CONNECT_MS = 3_000L
+        const val JDBC_CONNECT_SECONDS = "2"
+        const val JDBC_SOCKET_SECONDS = "3"
         val APPEND_TIMEOUT = 3.seconds
+        val SYNC_REP_WAIT_TIMEOUT = 2.seconds
         val SETUP_TIMEOUT = 30.seconds
         val TAIL_TIMEOUT = 30.seconds
     }
