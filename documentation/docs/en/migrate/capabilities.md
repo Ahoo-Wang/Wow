@@ -93,7 +93,7 @@ Each row shows how a 9.x capability lands in V10:
 | Reading one aggregate's event stream | Kept | The `events` query model. |
 | Recovering or skipping failed processing | Replaced | Per-aggregate parking and failure ledger, managed through the ops service. |
 | Targeted replay of a version range; resending state events in bulk | 10.x | Until then, retry parked aggregates or rebuild a whole subscription. |
-| Re-dispatching stored events to one handler (`DomainEventCompensator`) as a backfill | Replaced | A newly named handler starting from the beginning of its stream reads history once. See [Rebuild and Replay](../operate/replay). |
+| Re-dispatching stored events to one handler (`DomainEventCompensator`) as a backfill | Replaced | An `@OnSchedule` saga job that returns the commands and is run on demand, or a new projection for a read model: a saga or reactor passes over imported history regardless of `start`. See [Processors](./source#processors). |
 | Domain and state event buses | Replaced | The log is the bus; other contexts read published streams on Kafka. See [The log is the bus](../concepts/event-log). |
 | Creating collections and indexes | Kept | Managed by the stores' DDL setting. |
 
@@ -125,7 +125,7 @@ Each row shows how a 9.x capability lands in V10:
 | Query schema overrides on the classpath (`META-INF/wow/query-schema`) | Dropped | Schema derives from state classes; move overrides to field annotations on state. Custom-serialized types declare their wire shape in `wow { schemaOverrides }` ([A type written by a custom serializer](../guide/manifest#a-type-written-by-a-custom-serializer)). |
 | Implementing or subclassing query types (`IPagedList`) | Dropped | V10 query types are final classes created via factories or the DSL. |
 | Query field annotations (`@Sensitive`, `@QueryAlias`, `@QueryReference`, …) | Kept | `@QueryReference` members are now `aggregate` and `context` (formerly `aggregateName` and `contextName`); `@QueryReference("member")` is unchanged. |
-| Masking sensitive fields in queries and state reads | Kept | — |
+| Masking sensitive fields in queries and state reads | Kept | `@Mask`, `@KeepMask`, and custom `@Masking` annotations (deprecated in 9.x) are gone—replace each with `@Sensitive(SensitivityLevel.DISPLAY, mask = …)` rather than deleting it, or the field is served unmasked. Filtering or sorting on a `DISPLAY` field is refused unless `wow.query.sensitivity.display-comparable` is `true` (default `false` in V10, `true` in 9.x). |
 | ABAC query policies, CoSec `abac.` attributes | Replaced | Access attributes and access policies ([Write an access policy](../guide/ownership#write-an-access-policy)); `wow.query.abac.*` is refused at startup. |
 | Query policy SPI and scopes | Replaced | Scopes are kept. Rules refusing a caller become `ReadAuthorizer` beans; row-narrowing rules become access policies; `QueryPolicy` is Wow's own. |
 | Snapshot queries on MongoDB and Elasticsearch | Kept | PostgreSQL as well. |

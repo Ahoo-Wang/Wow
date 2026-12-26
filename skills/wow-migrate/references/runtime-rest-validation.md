@@ -21,7 +21,7 @@ A passing gate never substitutes for a later gate. A smoke test through temporar
 
 ## Prove the target runtime platform
 
-1. Compare the pinned Wow tag, BOM, official project template, selected Wow modules (on a pre-V10 target, the starter and its capabilities), published Gradle/Maven metadata, and their actual runtime dependencies.
+1. Compare the pinned Wow tag, BOM, official project template, selected Wow modules, published Gradle/Maven metadata, and their actual runtime dependencies.
 2. Inspect whether the target Spring Boot release split an auto-configuration package into a separate module. For every critical auto-configuration class referenced by the selected Wow modules, identify the artifact that owns the class in that Boot version.
 3. Verify the owning artifact is present in the launched application's final `runtimeClasspath`; compile classpath or successful compilation is insufficient.
 4. When a class is missing, record the referencing Wow artifact/class, missing class, expected owning artifact, dependency path, and why it was absent. Use the real application module and configuration, for example:
@@ -43,8 +43,8 @@ First determine whether the supported unmodified local/test startup can run with
 For an isolated retry:
 
 1. Prefer an existing project-owned test/local profile.
-2. If none exists, derive temporary command-line/property overrides from the pinned target's actual `@ConfigurationProperties`, tests, and official template. Switch Wow command/event/state buses, event store, and snapshot store to available in-memory implementations only when the target version proves those options.
-3. Disable Kafka, a pre-V10 target's PrepareKey, service discovery, external configuration, schedulers/consumers that write, and third-party business calls using existing supported flags or test beans. Do not invent property names.
+2. If none exists, derive temporary command-line/property overrides from the pinned target's actual `@ConfigurationProperties`, tests, and official template. `wow.backend: memory` runs one node on in-memory stores, and V10 has no buses to switch; use it only when the pinned target proves it.
+3. Disable Kafka, service discovery, external configuration, schedulers/consumers that write, and third-party business calls using existing supported flags or test beans. Do not invent property names.
 4. Bind only to loopback and use non-conflicting temporary HTTP/JMX settings. Do not hide a real application failure by suppressing unrelated auto-configuration without proving the boundary.
 5. Do not read or print secret values or complete configuration files. Inspect key names/schema or redacted output; report plaintext credentials as a rotation requirement.
 6. Do not write application data or call external APIs without an exact target and explicit authorization. If safe isolation cannot be proved, stop that gate and record `MISSING EVIDENCE`.
@@ -61,7 +61,7 @@ For an application with an HTTP surface, issue real requests against the started
 - `/actuator/health`, `/actuator/health/liveness`, and `/actuator/health/readiness` when Actuator/probes are selected and exposed; explain which external dependency makes health `DOWN` instead of rewriting it as a false pass;
 - `/v3/api-docs` and the enabled Swagger UI route when OpenAPI/Swagger is selected;
 - OpenAPI application name, published application version, path count, and critical paths, compared with an explicit baseline or expectation rather than a fixed universal count;
-- one Wow-generated query/state endpoint as the target serves it (a V10 host's public port, with `wow-http`; a pre-V10 target, when its WebFlux/OpenAPI capability is selected); use a command endpoint only with an authorized isolated write target;
+- one Wow-generated query/state endpoint on the V10 host's public port; use a command endpoint only with an authorized isolated write target;
 - one application-owned Controller endpoint when one exists and is confirmed read-only or its side effects are explicitly authorized;
 - one read-only query when the application exposes one;
 - missing query, path, and body inputs; malformed body; and validation failures for each applicable REST binding contract;

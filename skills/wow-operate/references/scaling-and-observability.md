@@ -58,7 +58,7 @@ Requires `wow-observability` (`wow.observability.enabled: true` by default).
 | `wow.reservation.losses` | `> 0` | A commit reserved a key that is no longer its own: `wow.reservation` parked its aggregate, unrecoverable. The ERROR log and the parked reason name the namespace and both aggregates (or that nobody holds the key), never the key. Either have the parked aggregate release the key by a command, then retry the entry; or free the key, skip the parked entry, and have the parked aggregate reserve it again by a command so `wow.reservation` confirms it into `conf` |
 | `wow.timer.delay` | Growing | Check node load, timers store latency, and `wow.timers.*` backlog |
 | `wow.command.refusals` (`error.type=wow.command.busy`) | Sustained | Check `wow.command.duration` and store append latency; scale nodes or store, or split hot aggregate |
-| `wow.query.limit.current` | Dropping repeatedly | Inspect store write pressure; consider dedicated query pool, read replica, or indexes |
+| `wow.query.limit.current` | Dropping repeatedly | Inspect store write pressure; consider dedicated query pool, read replica (answers may lag: `backends-triage.md`), or indexes |
 
 ### Command timeouts & structured logs
 

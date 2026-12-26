@@ -218,7 +218,7 @@ fun onOrderSubmitted(
   - 返回 `Unit`：放行一切错误码——仅当 Saga 各函数无顺序依赖时安全，否则乱序到达导致的拒绝会被静默吞掉（仅记 `INFO`）。
   - 补偿不会再被补偿：`@OnRejected` 或 `@OnCommitted` 派生的命令若再次被拒，会直接停放聚合而不进入处理函数，因此多步交接中每一步需补偿的命令都应由 `@OnEvent` 派生。
 - **派生请求 ID、访问属性与跨上下文流。** 9.x Saga 在派生命令上设置的字面 `requestId` 仅作为本次执行内的业务键，不再直接充当命令请求 ID（[构建命令](../guide/sagas#build-the-commands)）。读取 9.x 标签的 Saga 改为读取 `event.state` 上的访问属性。消费其他上下文事件的处理器通过对方 `*-api` jar 订阅其发布的事件流（[发布与消费事件流](../guide/published-streams)）。
-- **历史回填与定时作业。** 9.x `DomainEventCompensator` 回填改为新建一个带 `@OnEvent(start = OnEvent.Start.BEGINNING)` 的处理函数（[重建与重放](../operate/replay)）；派生命令的 Simba 或 `@Scheduled` 作业迁至 `@OnSchedule`（[定时命令](../guide/scheduling)）。
+- **历史回填与定时作业。** 派生命令的 Simba 或 `@Scheduled` 周期作业迁至 `@OnSchedule`（[定时命令](../guide/scheduling)）。9.x `DomainEventCompensator` 回填不能移植为新建一个带 `start = BEGINNING` 的处理函数：无论怎样声明 `start`，Saga 或反应器都会跳过从 9.x 导入的历史，且没有任何日志或停放条目（[启动 V10 并切换流量](./data#_8-start-v10-and-switch-traffic)）。发命令的回填应移植为 Saga 的 `@OnSchedule` 作业，由它返回命令并按需触发，通过 `context.queries.trusted().unbounded()` 读取（其他列表和页都有上限；跨租户范围、`targetTenant` 与按需触发见[定时作业](#scheduled-jobs)）。如果派生命令携带 `@Sensitive(DISPLAY)` 字段，须再链式调用 `.revealed()`，否则读出的是脱敏值；`CONFIDENTIAL` 字段从不显露，需从别处获取。由于每次运行以及作业自身的 cron 都会用新 ID 重发命令，目标须保持幂等（对已生效命令不做改变或拒绝），给作业设置低频 cron（如 `cron = "@yearly"`），并在后续版本移除。填充读模型的回填则是投影，无需这些：新投影会从头读取导入的历史（[重建与重放](../operate/replay)）。
 
 ### 定时作业 {#scheduled-jobs}
 
