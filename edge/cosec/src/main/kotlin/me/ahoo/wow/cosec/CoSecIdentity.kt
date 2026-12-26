@@ -14,6 +14,7 @@
 package me.ahoo.wow.cosec
 
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.caller.CredentialKind
 import me.ahoo.wow.spi.json.WowJson
 import java.time.Duration
 import java.time.Instant
@@ -21,12 +22,12 @@ import java.util.Base64
 import java.util.UUID
 
 /**
- * The identity a CoSec gateway forwards in `CoSec-Identity` once it has verified a person's token and permitted the
+ * The identity a CoSec gateway forwards in `CoSec-Identity` once it has verified a credential and permitted the
  * request: what a local client or an end-to-end test sends a service behind one (`wow.cosec.mode: gateway`), which
  * believes the header as it comes. [subject] of [tenant] with [roles] in the scope [app] and [space] (empty for none
- * and the default space), its token valid for [ttl] from the moment the header is written. The credential is a
- * person's (`auth.kind` `person`, CoSec 8.0.0-beta.9's `IDN-44`), as a user's sign-in is: a header without the member
- * is read as a workload's.
+ * and the default space), its token valid for [ttl] from the moment the header is written. [credentialKind] defaults
+ * to [CredentialKind.PERSON] (`auth.kind` `person`, CoSec 8.0.0-beta.9's `IDN-44`), as a user's sign-in is; pass
+ * [CredentialKind.WORKLOAD] for a workload or API key identity.
  *
  * ```kotlin
  * val headers = CoSecIdentity("alice", listOf("buyer")).headers() // {"CoSec-Identity": "eyJ2Ijox…"}
@@ -52,6 +53,7 @@ class CoSecIdentity(
     val space: String = "",
     val ttl: Duration = Duration.ofHours(1),
     val attributes: Map<String, List<String>> = emptyMap(),
+    val credentialKind: CredentialKind = CredentialKind.PERSON,
 ) {
     init {
         attributes.forEach { (key, values) ->
@@ -78,7 +80,7 @@ class CoSecIdentity(
             "roles" to roles.distinct(),
             "auth" to linkedMapOf(
                 "method" to "jwt",
-                "kind" to "person",
+                "kind" to credentialKind.value,
                 "jti" to UUID.randomUUID().toString(),
                 "exp" to now.plus(ttl).epochSecond,
             ),

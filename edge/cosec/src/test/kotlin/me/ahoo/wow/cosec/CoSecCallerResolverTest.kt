@@ -20,6 +20,7 @@ import me.ahoo.cosec.testkit.webflux.CoSecTestBindings
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.CredentialKind
 import me.ahoo.wow.api.wire.WowHeaders
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -148,9 +149,23 @@ class CoSecCallerResolverTest {
 
     @Test
     fun `an attribute of the principal named as one CoSec gives the caller is not a claim`() {
-        callerOf("alice;acme;editor;;roles=admin,app=other,dept=, =x")!!.attributes.assert().isEqualTo(
-            mapOf(Caller.ROLES to listOf("editor")),
-        )
+        val token = "alice;acme;editor;;roles=admin,app=other,credentialKind=person,dept=, =x"
+        callerOf(token)!!.attributes.assert().isEqualTo(mapOf(Caller.ROLES to listOf("editor")))
+    }
+
+    @Test
+    fun `credential kind propagates from CoSec credentials and cannot be overridden by principal attributes`() {
+        callerOf("alice;acme;;;;person")!!.credentialKind.assert().isEqualTo(CredentialKind.PERSON)
+        callerOf("bot;acme;;;;workload")!!.credentialKind.assert().isEqualTo(CredentialKind.WORKLOAD)
+        callerOf("ak-1;acme;;;;api-key")!!.credentialKind.assert().isEqualTo(CredentialKind.WORKLOAD)
+        callerOf("alice;acme")!!.credentialKind.assert().isNull()
+        resolver.callerOf(handBuilt("alice"))!!.credentialKind.assert().isNull()
+        // Principal attribute named credentialKind cannot override a workload credential or forge a kind when unstated.
+        callerOf("bot;acme;;;credentialKind=person;workload")!!.credentialKind.assert()
+            .isEqualTo(CredentialKind.WORKLOAD)
+        callerOf("ak-1;acme;;;credentialKind=person;api-key")!!.credentialKind.assert()
+            .isEqualTo(CredentialKind.WORKLOAD)
+        callerOf("alice;acme;;;credentialKind=workload")!!.credentialKind.assert().isNull()
     }
 
     @Test

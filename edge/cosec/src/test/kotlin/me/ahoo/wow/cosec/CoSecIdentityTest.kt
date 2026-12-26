@@ -19,6 +19,7 @@ import me.ahoo.cosec.spi.identity.Identity
 import me.ahoo.cosec.spi.identity.IdentityFormatException
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.caller.CredentialKind
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -127,5 +128,18 @@ class CoSecIdentityTest {
         }
         val boundary = CoSecIdentity("alice", attributes = mapOf("k" to listOf("a".repeat(1024)))).header()
         IdentityCodec.decode(boundary).claims["k"].assert().isEqualTo("a".repeat(1024))
+    }
+
+    @Test
+    fun `CoSecIdentity writes workload credential kind that CoSec decodes as WORKLOAD`() {
+        val header = CoSecIdentity(
+            subject = "ak-sync",
+            roles = listOf("openapi-reader"),
+            tenant = "acme",
+            credentialKind = CredentialKind.WORKLOAD,
+        ).header()
+        val raw = WowJson.mapper.readTree(Base64.getUrlDecoder().decode(header))
+        raw.path("auth").path("kind").stringValue().assert().isEqualTo("workload")
+        IdentityCodec.decode(header).credential.kind.assert().isEqualTo(Identity.Credential.Kind.WORKLOAD)
     }
 }

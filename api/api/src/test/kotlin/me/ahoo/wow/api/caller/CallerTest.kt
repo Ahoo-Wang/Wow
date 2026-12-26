@@ -68,6 +68,44 @@ class CallerTest {
     }
 
     @Test
+    fun `a caller's credential kind is its credentialKind attribute, given once and matched exactly`() {
+        val person = Caller.of(subject = "alice", credentialKind = CredentialKind.PERSON)
+        person.credentialKind.assert().isEqualTo(CredentialKind.PERSON)
+        person.attributes[Caller.CREDENTIAL_KIND].assert().containsExactly("person")
+        person.assert().isEqualTo(
+            Caller.of(subject = "alice", attributes = mapOf(Caller.CREDENTIAL_KIND to listOf("person"))),
+        )
+        person.toString().assert().contains(Caller.CREDENTIAL_KIND).doesNotContain("person")
+
+        val workload = Caller.of(subject = "ak-1", roles = listOf("reader"), credentialKind = CredentialKind.WORKLOAD)
+        workload.credentialKind.assert().isEqualTo(CredentialKind.WORKLOAD)
+        workload.roles.assert().containsExactly("reader")
+        workload.attributes[Caller.CREDENTIAL_KIND].assert().containsExactly("workload")
+
+        Caller.ANONYMOUS.credentialKind.assert().isNull()
+        Caller.ofService("billing").credentialKind.assert().isNull()
+
+        listOf(
+            emptyList(),
+            listOf(""),
+            listOf("PERSON"),
+            listOf("WORKLOAD"),
+            listOf("user"),
+            listOf("person", "workload"),
+        ).forEach { raw ->
+            Caller.of(subject = "alice", attributes = mapOf(Caller.CREDENTIAL_KIND to raw))
+                .credentialKind.assert().describedAs("raw=$raw").isNull()
+        }
+
+        assertThrownBy<IllegalArgumentException> {
+            Caller.of(
+                attributes = mapOf(Caller.CREDENTIAL_KIND to listOf("person")),
+                credentialKind = CredentialKind.WORKLOAD,
+            )
+        }
+    }
+
+    @Test
     fun `a system operator names its component`() {
         Operator.system("timers").assert().isEqualTo(Operator("system:timers", Caller.DEFAULT_TENANT))
         Operator.system("ledger", "t1").tenantId.assert().isEqualTo("t1")

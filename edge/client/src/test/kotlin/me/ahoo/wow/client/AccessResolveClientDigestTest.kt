@@ -21,6 +21,7 @@ import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.CredentialKind
 import org.junit.jupiter.api.Test
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicInteger
@@ -321,6 +322,10 @@ class AccessResolveClientDigestTest {
         "role-order" to (
             Caller.of(tenantId = "t-1", subject = "u-1", roles = listOf("analyst", "auditor")) to
                 Caller.of(tenantId = "t-1", subject = "u-1", roles = listOf("auditor", "analyst"))
+            ),
+        "credential-kind" to (
+            Caller.of(tenantId = "t-1", subject = "u-1", credentialKind = CredentialKind.PERSON) to
+                Caller.of(tenantId = "t-1", subject = "u-1", credentialKind = CredentialKind.WORKLOAD)
             ),
     )
 }
