@@ -65,6 +65,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -178,6 +179,7 @@ class SnapshotShapeFreshnessTest {
                 sampler2.snapshots(itemType).assert().isEqualTo(FreshnessSignal.UNKNOWN)
 
                 failClean.set(false)
+                clock2.addAndGet(10.seconds.inWholeNanoseconds)
                 sampler2.sample()
                 sampler2.snapshots(itemType).assert().isEqualTo(FreshnessSignal.LAGGING)
             } finally {
@@ -307,7 +309,7 @@ class SnapshotShapeFreshnessTest {
                     }
                 }
             }
-            val clock = AtomicLong(0L)
+            val clockOffset = AtomicLong(0L)
             val node = nodeOf(log, checkpoints, InMemoryFailureLedger(), flaky, stateRevision = 1)
             advanceCheckpoint(checkpoints, node, ref, log.partitions, seq)
             val sampler = ReadFreshnessSampler(
@@ -315,7 +317,7 @@ class SnapshotShapeFreshnessTest {
                 interval = 25.milliseconds,
                 shapeCheckInterval = 60.milliseconds,
                 shapeReadTimeout = 500.milliseconds,
-                nanos = clock::get,
+                nanos = { System.nanoTime() + clockOffset.get() },
             )
             sampler.snapshots(itemType).assert().isEqualTo(FreshnessSignal.REBUILDING)
 
@@ -329,7 +331,7 @@ class SnapshotShapeFreshnessTest {
                 awaitCondition { sampler.snapshots(itemType) == FreshnessSignal.LAGGING }
 
                 // Advance past sampleTtl: expired shape sample degrades to UNKNOWN until refreshed.
-                clock.addAndGet(5.seconds.inWholeNanoseconds)
+                clockOffset.addAndGet(5.seconds.inWholeNanoseconds)
                 sampler.snapshots(itemType).assert().isEqualTo(FreshnessSignal.UNKNOWN)
 
                 // Marking table removed ends outdated via signal() / notifyIfEnded() -> CURRENT.
@@ -428,6 +430,187 @@ class SnapshotShapeFreshnessTest {
             .isEqualTo(FreshnessSignal.LAGGING)
     }
 
+    @Test
+    fun `slow timeout backs off beyond retryInterval while quick failures double and recover`(): Unit = runBlocking {
+        val log = InMemoryEventLog(partitions = 1)
+        val checkpoints = InMemoryCheckpointStore()
+        val snapshots = InMemorySnapshotStore()
+        val ref = itemType.ref("t1", "i-1")
+        val seq = appendOpened(log, ref, "desk")
+        val v1Fp = StateJson.fingerprint(ItemV1State::class.java)
+        snapshots.save(snapshotOf(ref, v1Fp, """{"title":"desk"}"""))
+
+        val clock = AtomicLong(0L)
+        val mode = AtomicInteger(0) // 0 = slow timeout, 1 = quick fail, 2 = succeed
+        val calls = AtomicInteger(0)
+        val probeSnap = object : SnapshotStore by snapshots {
+            override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by snapshots.rebuilds {
+                override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean {
+                    if (type != itemType) return snapshots.rebuilds.outdated(type, fingerprint)
+                    calls.incrementAndGet()
+                    when (mode.get()) {
+                        0 -> {
+                            clock.addAndGet(2.minutes.inWholeNanoseconds)
+                            throw StorageUnavailableException("scan timed out")
+                        }
+                        1 -> throw StorageUnavailableException("quick blip")
+                        else -> return snapshots.rebuilds.outdated(type, fingerprint)
+                    }
+                }
+            }
+        }
+        val node = nodeOf(log, checkpoints, InMemoryFailureLedger(), probeSnap, stateRevision = 1)
+        advanceCheckpoint(checkpoints, node, ref, log.partitions, seq)
+        val sampler = ReadFreshnessSampler(
+            node = node,
+            interval = 10.seconds,
+            shapeCheckInterval = 1.hours,
+            shapeReadTimeout = 2.minutes,
+            nanos = clock::get,
+        )
+        try {
+            node.start()
+            awaitCondition { !node.snapshotStatus.rebuilding(itemType) }
+            // Slow timeout (2m) backs off to 8m (4 * 2m), NOT 10s!
+            sampler.sample()
+            calls.get().assert().isEqualTo(1)
+            sampler.snapshots(itemType).assert().isEqualTo(FreshnessSignal.UNKNOWN)
+
+            clock.addAndGet(1.minutes.inWholeNanoseconds)
+            sampler.sample()
+            calls.get().assert().isEqualTo(1)
+
+            // Past 8m backoff, quick failure (0ns elapsed) doubles from 10s -> 20s (2nd failure).
+            mode.set(1)
+            clock.addAndGet(7.minutes.inWholeNanoseconds)
+            sampler.sample()
+            calls.get().assert().isEqualTo(2)
+            clock.addAndGet(10.seconds.inWholeNanoseconds)
+            sampler.sample()
+            calls.get().assert().isEqualTo(2)
+
+            // Past 20s backoff, recovery succeeds -> LAGGING.
+            mode.set(2)
+            clock.addAndGet(10.seconds.inWholeNanoseconds)
+            sampler.sample()
+            calls.get().assert().isEqualTo(3)
+            sampler.snapshots(itemType).assert().isEqualTo(FreshnessSignal.LAGGING)
+        } finally {
+            node.stop()
+        }
+    }
+
+    @Test
+    fun `primary with query copy scans only the copy store and never scans primary`(): Unit = runBlocking {
+        val log = InMemoryEventLog(partitions = 1)
+        val checkpoints = InMemoryCheckpointStore()
+        val primaryInner = InMemorySnapshotStore()
+        val copyInner = InMemorySnapshotStore()
+        val primaryCalls = AtomicInteger(0)
+        val copyCalls = AtomicInteger(0)
+        val primary = countingStore(primaryInner, itemType, primaryCalls)
+        val copy = countingStore(copyInner, itemType, copyCalls)
+        val ref = itemType.ref("t1", "i-1")
+        val seq = appendOpened(log, ref, "desk")
+        val v1Fp = StateJson.fingerprint(ItemV1State::class.java)
+        val v2Fp = StateJson.fingerprint(ItemV2State::class.java)
+        primaryInner.save(snapshotOf(ref, v2Fp, """{"title":"desk","category":"office"}"""))
+        copyInner.save(snapshotOf(ref, v1Fp, """{"title":"desk"}"""))
+
+        val placement = me.ahoo.wow.runtime.snapshot.SnapshotPlacement(ContextBackends.DEFAULT_STORE, "search")
+        val targets = SnapshotTargets(
+            default = ContextBackends.DEFAULT_STORE,
+            stores = mapOf(ContextBackends.DEFAULT_STORE to primary, "search" to copy),
+            placements = mapOf(itemType to placement),
+        )
+        val node = nodeOf(log, checkpoints, InMemoryFailureLedger(), targets = targets, stateRevision = 1)
+        val group = CheckpointGroup.of(node.contexts.getValue(CONTEXT).group)
+        val partition = Partitioner.partitionOf(ref, log.partitions)
+        checkpoints.saveAll(
+            group,
+            listOf(
+                Checkpoint.of(SystemSubscriptions.SNAPSHOT, partition, seq),
+                Checkpoint.of(targets.querySubscriptionOf(itemType), partition, seq),
+            ),
+        )
+        val sampler = ReadFreshnessSampler(node, shapeCheckInterval = 1.hours)
+        try {
+            node.start()
+            awaitCondition { !node.snapshotStatus.rebuilding(itemType) }
+            sampler.sample()
+            primaryCalls.get().assert().isEqualTo(0)
+            copyCalls.get().assert().isEqualTo(1)
+            sampler.snapshots(itemType).assert().isEqualTo(FreshnessSignal.LAGGING)
+        } finally {
+            node.stop()
+        }
+    }
+
+    @Test
+    fun `waking one aggregate type does not drift a sibling type past checkInterval`(): Unit = runBlocking {
+        val orderType = AggregateType(CONTEXT, "order")
+        val snapshots = InMemorySnapshotStore()
+        val itemCalls = AtomicInteger(0)
+        val orderCalls = AtomicInteger(0)
+        val counted = object : SnapshotStore by snapshots {
+            override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by snapshots.rebuilds {
+                override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean {
+                    when (type) {
+                        itemType -> itemCalls.incrementAndGet()
+                        orderType -> orderCalls.incrementAndGet()
+                    }
+                    return snapshots.rebuilds.outdated(type, fingerprint)
+                }
+            }
+        }
+        val log = InMemoryEventLog(partitions = 1)
+        val checkpoints = InMemoryCheckpointStore()
+        val ref = itemType.ref("t1", "i-1")
+        val seq = appendOpened(log, ref, "desk")
+        snapshots.save(snapshotOf(ref, StateJson.fingerprint(ItemV1State::class.java), """{"title":"desk"}"""))
+        val orderModel = aggregate<ItemV2State>(CONTEXT, "order") {
+            initial { ItemV2State() }
+            decide<OpenItem>(Creation.REQUIRED) { _, cmd -> Decision.events(ItemOpened(cmd.title)) }
+            evolve<ItemOpened> { title = it.title }
+        }
+        val node = nodeOf(
+            log = log,
+            checkpoints = checkpoints,
+            ledger = InMemoryFailureLedger(),
+            snapshots = counted,
+            stateRevision = 1,
+            extraModels = listOf(orderModel),
+        )
+        advanceCheckpoint(checkpoints, node, ref, log.partitions, seq)
+        val clock = AtomicLong(0L)
+        val sampler = ReadFreshnessSampler(node, shapeCheckInterval = 1.hours, nanos = clock::get)
+        try {
+            node.start()
+            awaitCondition { !node.snapshotStatus.rebuilding(itemType) && !node.snapshotStatus.rebuilding(orderType) }
+            sampler.sample()
+            itemCalls.get().assert().isEqualTo(1)
+            orderCalls.get().assert().isEqualTo(1)
+
+            // At +30m, item's table bumps epoch and re-checks item only; order stays at 1 call.
+            clock.addAndGet(30.minutes.inWholeNanoseconds)
+            val table = checkNotNull(snapshots.rebuilds.table(itemType))
+            snapshots.rebuilds.replace(itemType, table, table.copyWith(epoch = table.epoch + 1)).assert().isTrue()
+            val maintenance = checkNotNull(node.contexts.getValue(CONTEXT).snapshotMaintenance)
+            maintenance.refreshTables(ContextBackends.DEFAULT_STORE)
+            sampler.sample()
+            itemCalls.get().assert().isEqualTo(2)
+            orderCalls.get().assert().isEqualTo(1)
+
+            // At +60m (30m after item's wake), order is still due on its original 1h cadence while item is not yet due.
+            clock.addAndGet(30.minutes.inWholeNanoseconds)
+            sampler.sample()
+            itemCalls.get().assert().isEqualTo(2)
+            orderCalls.get().assert().isEqualTo(2)
+        } finally {
+            node.stop()
+        }
+    }
+
     private fun snapshotOf(
         ref: me.ahoo.wow.api.aggregate.AggregateRef,
         schemaFingerprint: String,
@@ -491,13 +674,29 @@ class SnapshotShapeFreshnessTest {
         predicate().assert().isTrue()
     }
 
+    private fun countingStore(
+        inner: InMemorySnapshotStore,
+        watched: AggregateType,
+        counter: AtomicInteger,
+    ): SnapshotStore =
+        object : SnapshotStore by inner {
+            override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by inner.rebuilds {
+                override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean {
+                    if (type == watched) counter.incrementAndGet()
+                    return inner.rebuilds.outdated(type, fingerprint)
+                }
+            }
+        }
+
     private fun nodeOf(
         log: EventLog,
         checkpoints: CheckpointStore,
         ledger: InMemoryFailureLedger,
-        snapshots: SnapshotStore,
+        snapshots: SnapshotStore? = null,
         stateRevision: Int,
         leases: InMemoryLeaseStore = InMemoryLeaseStore(),
+        targets: SnapshotTargets? = null,
+        extraModels: List<me.ahoo.wow.kernel.AggregateModel<*>> = emptyList(),
     ): ServiceNode {
         val model = aggregate<ItemV2State>(CONTEXT, "item") {
             stateRevision(stateRevision)
@@ -508,19 +707,21 @@ class SnapshotShapeFreshnessTest {
                 category = "default"
             }
         }
+        val resolvedTargets = targets ?: SnapshotTargets.single(checkNotNull(snapshots), ContextBackends.DEFAULT_STORE)
+        val allModels = listOf(model) + extraModels
         return ServiceNode(
             service = "shop-service",
             node = "n-$stateRevision",
             address = "127.0.0.1:909$stateRevision",
-            models = listOf(model),
-            manifest = itemManifest(),
+            models = allModels,
+            manifest = itemManifest(allModels.map { it.type.name }),
             backends = {
                 ContextBackends(
                     log = log,
                     checkpoints = checkpoints,
                     leases = leases,
                     ledger = ledger,
-                    snapshots = SnapshotTargets.single(snapshots, ContextBackends.DEFAULT_STORE),
+                    snapshots = resolvedTargets,
                 )
             },
             channel = LoopbackClusterChannel(),
@@ -528,14 +729,14 @@ class SnapshotShapeFreshnessTest {
         )
     }
 
-    private fun itemManifest(): Manifest = Manifest(
+    private fun itemManifest(aggregateNames: List<String> = listOf("item")): Manifest = Manifest(
         service = ServiceInfo("shop-service"),
         contexts = listOf(
             ContextManifest(
                 CONTEXT,
-                aggregates = listOf(
+                aggregates = aggregateNames.map { name ->
                     AggregateManifest(
-                        name = "item",
+                        name = name,
                         state = StateManifest(Manifest.schemaRef("ItemV2State")),
                         commands = listOf(
                             CommandManifest(
@@ -543,10 +744,10 @@ class SnapshotShapeFreshnessTest {
                                 schema = Manifest.schemaRef("OpenItem"),
                                 creation = Creation.REQUIRED,
                             ),
-                        ) + Lifecycle.COMMANDS.keys.map { SystemCommands.lifecycle(CONTEXT, "item", it) },
+                        ) + Lifecycle.COMMANDS.keys.map { SystemCommands.lifecycle(CONTEXT, name, it) },
                         events = listOf(EventManifest("ItemOpened", schema = Manifest.schemaRef("ItemOpened"))),
-                    ),
-                ),
+                    )
+                },
             ),
         ),
         defs = listOf("ItemV2State", "OpenItem", "ItemOpened").associateWith { mapOf("type" to "object") } +

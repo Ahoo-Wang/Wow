@@ -45,6 +45,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -129,14 +130,15 @@ class ReadFreshnessSampler(
             }
             ctx.snapshotMaintenance?.let { maintenance ->
                 maintenance.stores().forEach { store ->
+                    val hasQueryTypes = maintenance.queryTypesOf(store).isNotEmpty()
                     scope.launchLoop("freshness:tables:${ctx.context}:$store") {
                         reportRound("sample standby snapshot tables of ${ctx.context}/$store") {
                             sampleStandbyTables(ctx, store)
-                            shapeFreshness.notifyIfEnded(ctx.context, maintenance, store)
+                            if (hasQueryTypes) shapeFreshness.notifyIfEnded(ctx.context, maintenance, store)
                         }
                         delay(interval)
                     }
-                    shapeFreshness.launchIn(scope, ctx.context, maintenance, store)
+                    if (hasQueryTypes) shapeFreshness.launchIn(scope, ctx.context, maintenance, store)
                 }
             }
         }
@@ -169,7 +171,9 @@ class ReadFreshnessSampler(
                     maintenance.stores().forEach { store ->
                         launch {
                             sampleStandbyTables(ctx, store)
-                            shapeFreshness.sampleDue(maintenance, store)
+                            if (maintenance.queryTypesOf(store).isNotEmpty()) {
+                                shapeFreshness.sampleDue(maintenance, store)
+                            }
                         }
                     }
                 }
@@ -557,7 +561,7 @@ class ReadFreshnessSampler(
         val DEFAULT_LAG_WINDOW: Duration = 60.seconds
         val DEFAULT_READ_TIMEOUT: Duration = 5.seconds
         val DEFAULT_SHAPE_CHECK_INTERVAL: Duration = 1.hours
-        val DEFAULT_SHAPE_READ_TIMEOUT: Duration = 30.seconds
+        val DEFAULT_SHAPE_READ_TIMEOUT: Duration = 2.minutes
 
         /** Valid UTF-8 non-blank Unicode code point near the top of the code-point space for per-type index seeks. */
         private val HIGH_KEY: String = String(Character.toChars(0x10FFFD)).repeat(4)

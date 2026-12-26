@@ -24,17 +24,20 @@ import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.nanoseconds
 
 /**
- * Tracks whether each snapshot store holds any snapshot whose stripped `schema_fingerprint` differs from this node's
- * state model (#10343).
+ * Tracks whether each query snapshot store holds any snapshot whose stripped `schema_fingerprint` differs from this
+ * node's state model (#10343).
  *
- * Runs once on startup and hourly thereafter in an isolated background loop per `(context, store)`. Until a store's
- * check answers (or after a failed/expired check), [signal] returns [FreshnessSignal.UNKNOWN] and retries on
- * [retryInterval]; when an outdated shape is found, [signal] returns [FreshnessSignal.LAGGING] (`behind`). Once a
- * raised revision, completed rebuild, or table removal settles the table, [signal] and [notifyIfEnded] wake the
- * store's loop immediately and report [FreshnessSignal.UNKNOWN] until the re-check confirms `false` ->
- * [FreshnessSignal.CURRENT].
+ * Runs once on startup and every [checkInterval] (1 hour by default) thereafter in an isolated background loop per
+ * `(context, store)`, scanning only aggregate types whose snapshot queries read from that store. Until a type's check
+ * answers (or after a failed/expired check), [signal] returns [FreshnessSignal.UNKNOWN]; failures back off
+ * exponentially toward [checkInterval] (jumping straight to a longer backoff after slow/timed-out scans so a large
+ * table never triggers back-to-back full scans). When an outdated shape is found, [signal] returns
+ * [FreshnessSignal.LAGGING] (`behind`). Once a raised revision, completed rebuild, or table removal settles the table,
+ * [signal] and [notifyIfEnded] wake the store's loop immediately and report [FreshnessSignal.UNKNOWN] until the
+ * re-check confirms `false` -> [FreshnessSignal.CURRENT].
  */
 internal class SnapshotShapeFreshness(
     private val checkInterval: Duration,
@@ -51,27 +54,24 @@ internal class SnapshotShapeFreshness(
     /** Launches one isolated startup + hourly shape-check loop for `(context, store)` in [scope]. */
     fun launchIn(scope: CoroutineScope, context: String, maintenance: SnapshotMaintenance, store: String) {
         val wake = wakeChannel(context, store)
-        var force = false
         scope.launchLoop("freshness:shape:$context:$store") {
-            var allReadable = true
+            var wait = checkInterval
             reportRound("sample snapshot shapes of $context/$store") {
-                allReadable = sampleStore(maintenance, store, force = force)
+                wait = sampleStore(maintenance, store)
             }
-            val wait = if (allReadable) checkInterval else minOf(retryInterval, checkInterval)
-            val woken = withTimeoutOrNull(wait) { wake.receive() }
-            force = woken == null && allReadable
+            withTimeoutOrNull(wait) { wake.receive() }
         }
     }
 
-    /** Samples every due type of `(maintenance, store)` (first run, unreadable, hourly due, or table ended outdated). */
+    /** Samples every due query type of `(maintenance, store)`. */
     suspend fun sampleDue(maintenance: SnapshotMaintenance, store: String) {
-        sampleStore(maintenance, store, force = false)
+        sampleStore(maintenance, store)
     }
 
-    /** Wakes the shape loop for `(context, store)` when any outdated type's cached table has sealed or been removed. */
+    /** Wakes the shape loop for `(context, store)` when any outdated query type's cached table has settled/removed. */
     fun notifyIfEnded(context: String, maintenance: SnapshotMaintenance, store: String) {
         val tables = maintenance.tables()
-        val ended = maintenance.typesOf(store).any { type ->
+        val ended = maintenance.queryTypesOf(store).any { type ->
             val sample = samples[ShapeKey(store, type)]
             sample != null && sample.readable && sample.outdated && tableEndedOutdated(sample, tables[store to type])
         }
@@ -92,33 +92,87 @@ internal class SnapshotShapeFreshness(
         return FreshnessSignal.LAGGING
     }
 
-    private suspend fun sampleStore(maintenance: SnapshotMaintenance, store: String, force: Boolean): Boolean {
-        var allReadable = true
-        for (type in maintenance.typesOf(store)) {
-            if (isStopped()) return allReadable
+    /**
+     * Samples every due query type of `(maintenance, store)` and returns the duration until the earliest next due check
+     * among the store's query types (preventing one type's wake or retry from drifting another type's schedule).
+     */
+    private suspend fun sampleStore(maintenance: SnapshotMaintenance, store: String): Duration {
+        val types = maintenance.queryTypesOf(store)
+        for (type in types) {
+            if (isStopped()) return checkInterval
             val key = ShapeKey(store, type)
             val tableBefore = maintenance.tables()[store to type]
             val existing = samples[key]
-            if (!force && existing != null && !isDue(existing, tableBefore)) continue
+            val before = nanos()
+            if (existing != null && !isDue(existing, tableBefore, before)) continue
             val result = read("check snapshot shape of ${type.name} in $store", readTimeout) {
                 maintenance.outdatedShape(store, type)
             }
-            samples[key] = ShapeSample(
-                sampledAt = nanos(),
-                readable = result != null,
-                outdated = result == true,
-                table = tableBefore,
-            )
-            if (result == null) {
-                allReadable = false
-            }
+            val now = nanos()
+            samples[key] = nextSample(existing, result, now, now - before, tableBefore)
         }
-        return allReadable
+        return nextWait(store, types, nanos())
     }
 
-    private fun isDue(sample: ShapeSample, table: SnapshotTable?): Boolean {
-        if (!sample.readable || nanos() - sample.sampledAt >= checkInterval.inWholeNanoseconds) return true
-        return sample.outdated && tableEndedOutdated(sample, table)
+    private fun nextSample(
+        existing: ShapeSample?,
+        result: Boolean?,
+        now: Long,
+        elapsedNanos: Long,
+        tableBefore: SnapshotTable?,
+    ): ShapeSample {
+        if (result != null) {
+            return ShapeSample(
+                sampledAt = now,
+                nextCheckAt = now + checkInterval.inWholeNanoseconds,
+                failures = 0,
+                readable = true,
+                outdated = result,
+                table = tableBefore,
+            )
+        }
+        val failures = (existing?.failures ?: 0) + 1
+        val slowThreshold = minOf(retryInterval.inWholeNanoseconds, readTimeout.inWholeNanoseconds / 2)
+        val slow = elapsedNanos >= slowThreshold
+        val base = if (slow) {
+            val slowBase = maxOf(elapsedNanos.nanoseconds * SLOW_BACKOFF_FACTOR, retryInterval * SLOW_BACKOFF_FACTOR)
+            minOf(slowBase, checkInterval)
+        } else {
+            minOf(retryInterval, checkInterval)
+        }
+        val backoff = scaleBackoff(base, failures - 1)
+        return ShapeSample(
+            sampledAt = now,
+            nextCheckAt = now + backoff.inWholeNanoseconds,
+            failures = failures,
+            readable = false,
+            outdated = false,
+            table = tableBefore,
+        )
+    }
+
+    private fun scaleBackoff(base: Duration, doublings: Int): Duration {
+        var delay = base
+        repeat(minOf(doublings, MAX_BACKOFF_DOUBLINGS)) {
+            if (delay >= checkInterval) return checkInterval
+            delay = minOf(delay * 2, checkInterval)
+        }
+        return delay
+    }
+
+    private fun nextWait(store: String, types: Set<AggregateType>, now: Long): Duration {
+        var earliest = Long.MAX_VALUE
+        for (type in types) {
+            val dueAt = samples[ShapeKey(store, type)]?.nextCheckAt ?: now
+            if (dueAt < earliest) earliest = dueAt
+        }
+        val remaining = (earliest - now).coerceAtLeast(1L)
+        return minOf(remaining.nanoseconds, checkInterval)
+    }
+
+    private fun isDue(sample: ShapeSample, table: SnapshotTable?, now: Long): Boolean {
+        if (now >= sample.nextCheckAt) return true
+        return sample.readable && sample.outdated && tableEndedOutdated(sample, table)
     }
 
     private fun isExpired(sampledAt: Long): Boolean = nanos() - sampledAt > sampleTtl.inWholeNanoseconds
@@ -138,8 +192,15 @@ internal class SnapshotShapeFreshness(
 
     private class ShapeSample(
         val sampledAt: Long,
+        val nextCheckAt: Long,
+        val failures: Int,
         val readable: Boolean,
         val outdated: Boolean,
         val table: SnapshotTable?,
     )
+
+    private companion object {
+        const val SLOW_BACKOFF_FACTOR = 4
+        const val MAX_BACKOFF_DOUBLINGS = 10
+    }
 }

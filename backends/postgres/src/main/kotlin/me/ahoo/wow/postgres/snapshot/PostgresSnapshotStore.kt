@@ -28,12 +28,15 @@ import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNDEFINED_TABLE
 import me.ahoo.wow.postgres.PostgresStoreProvider
+import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.UnknownStoredValues
 import me.ahoo.wow.postgres.autoCommitted
+import me.ahoo.wow.postgres.inReadTransaction
 import me.ahoo.wow.postgres.inTransaction
 import me.ahoo.wow.postgres.jdbc
 import me.ahoo.wow.postgres.jdbcRead
 import me.ahoo.wow.postgres.query.maximumPoolSize
+import me.ahoo.wow.postgres.runCleanup
 import me.ahoo.wow.query.backend.compareCodePoints
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -596,26 +599,49 @@ class PostgresSnapshotStore(
         if (type.name in removed) {
             return@jdbcRead false
         }
-        dataSource.autoCommitted { connection ->
-            val tables = PostgresSnapshotTables(context, type.name)
-            if (PostgresFormat.finds(connection, PostgresSnapshotTables.TABLES) &&
-                tables.recorded(connection)?.removed == true
-            ) {
-                removed.found(type.name)
-                return@autoCommitted false
-            }
-            try {
-                connection.prepareStatement(tables.outdated).use { query ->
-                    query.setString(1, fingerprint)
-                    query.executeQuery().use { rows -> rows.next() }
+        dataSource.connection.use { connection ->
+            withOutdatedTimeout(connection) {
+                inReadTransaction(connection, statementMillis = OUTDATED_SERVER_TIMEOUT_MS) { bound ->
+                    val tables = PostgresSnapshotTables(context, type.name)
+                    if (PostgresFormat.finds(bound, PostgresSnapshotTables.TABLES) &&
+                        tables.recorded(bound)?.removed == true
+                    ) {
+                        removed.found(type.name)
+                        return@inReadTransaction false
+                    }
+                    try {
+                        bound.prepareStatement(tables.outdated).use { query ->
+                            query.setString(1, fingerprint)
+                            query.executeQuery().use { rows -> rows.next() }
+                        }
+                    } catch (failure: SQLException) {
+                        if (failure.sqlState == UNDEFINED_TABLE) {
+                            false
+                        } else {
+                            throw failure
+                        }
+                    }
                 }
-            } catch (failure: SQLException) {
-                if (failure.sqlState == UNDEFINED_TABLE) {
-                    false
-                } else {
-                    throw PostgresFailures.translate(failure)
-                }
             }
+        }
+    }
+
+    /**
+     * Gives [outdated] a bounded 2-minute client network timeout (matching `ReadFreshnessSampler.DEFAULT_SHAPE_READ_TIMEOUT`)
+     * so a large healthy table is not cut short by the 30 s `operation-timeout`, restoring the connection's original
+     * timeout on exit.
+     */
+    private inline fun <T> withOutdatedTimeout(connection: Connection, block: () -> T): T {
+        val original = connection.networkTimeout
+        connection.setNetworkTimeout(PostgresTimeouts.DIRECT, OUTDATED_CLIENT_TIMEOUT_MS)
+        var primary: Throwable? = null
+        try {
+            return block()
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            runCleanup(primary) { connection.setNetworkTimeout(PostgresTimeouts.DIRECT, original) }
         }
     }
 
@@ -757,6 +783,9 @@ class PostgresSnapshotStore(
                 put(key, reader.treeToValue(rule, ScheduleRule::class.java))
             }
         }
+
+        private const val OUTDATED_CLIENT_TIMEOUT_MS = 120_000
+        private const val OUTDATED_SERVER_TIMEOUT_MS = 115_000L
     }
 }
 

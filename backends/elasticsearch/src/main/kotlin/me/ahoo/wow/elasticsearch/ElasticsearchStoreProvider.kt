@@ -292,7 +292,15 @@ internal class ElasticsearchStore(
     override val holdsLogs: Boolean get() = false
 
     override fun openSnapshots(context: String): Opened<SnapshotStore> =
-        ElasticsearchSnapshotStore(client, names, context, ddl = config.ddl, refresh = refresh, store = name)
+        ElasticsearchSnapshotStore(
+            client,
+            names,
+            context,
+            ddl = config.ddl,
+            refresh = refresh,
+            store = name,
+            operationTimeout = operationTimeout,
+        )
             .let {
                 Opened.of(it) {
                     runBlocking { checkServerVersionOnce() }

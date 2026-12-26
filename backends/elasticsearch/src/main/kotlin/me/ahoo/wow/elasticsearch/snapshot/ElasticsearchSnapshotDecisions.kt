@@ -138,32 +138,35 @@ internal object ElasticsearchSnapshotDecisions {
 
     /**
      * Ephemeral runtime-field search asking [index] for one snapshot whose `schema_fingerprint` (stripped of
-     * [SnapshotRecord.WITHOUT]) differs from [fingerprint], without touching index mappings (#10343).
+     * [SnapshotRecord.WITHOUT]) differs from [fingerprint], bounded server-side by [timeoutMillis] and without
+     * touching index mappings (#10343).
      */
-    fun outdatedSearch(index: String, fingerprint: String): SearchRequest = SearchRequest.of { search ->
-        search.index(index)
-            .size(1)
-            .allowPartialSearchResults(false)
-            .trackTotalHits { it.enabled(false) }
-            .source { it.fetch(false) }
-            .runtimeMappings(
-                OUTDATED_RUNTIME_FIELD,
-                RuntimeField.of { field ->
-                    field.type(RuntimeFieldType.Boolean)
-                        .script(
-                            Script.of { script ->
-                                script.lang(ScriptLanguage.Painless)
-                                    .source { it.scriptString(OUTDATED_SCRIPT) }
-                                    .params(
-                                        mapOf(
-                                            "fingerprint" to JsonData.of(fingerprint),
-                                            "without" to JsonData.of(SnapshotRecord.WITHOUT),
-                                        ),
-                                    )
-                            },
-                        )
-                },
-            )
-            .query { q -> q.term { t -> t.field(OUTDATED_RUNTIME_FIELD).value(true) } }
-    }
+    fun outdatedSearch(index: String, fingerprint: String, timeoutMillis: Long): SearchRequest =
+        SearchRequest.of { search ->
+            search.index(index)
+                .size(1)
+                .timeout("${timeoutMillis}ms")
+                .allowPartialSearchResults(false)
+                .trackTotalHits { it.enabled(false) }
+                .source { it.fetch(false) }
+                .runtimeMappings(
+                    OUTDATED_RUNTIME_FIELD,
+                    RuntimeField.of { field ->
+                        field.type(RuntimeFieldType.Boolean)
+                            .script(
+                                Script.of { script ->
+                                    script.lang(ScriptLanguage.Painless)
+                                        .source { it.scriptString(OUTDATED_SCRIPT) }
+                                        .params(
+                                            mapOf(
+                                                "fingerprint" to JsonData.of(fingerprint),
+                                                "without" to JsonData.of(SnapshotRecord.WITHOUT),
+                                            ),
+                                        )
+                                },
+                            )
+                    },
+                )
+                .query { q -> q.term { t -> t.field(OUTDATED_RUNTIME_FIELD).value(true) } }
+        }
 }

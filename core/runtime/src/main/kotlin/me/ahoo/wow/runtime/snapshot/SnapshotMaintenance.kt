@@ -180,8 +180,9 @@ class SnapshotMaintenance(
     /** The snapshot store names managed by this maintenance. */
     internal fun stores(): Set<String> = stored.keys
 
-    /** The aggregate types stored in [store]. */
-    internal fun typesOf(store: String): Set<AggregateType> = stored.getValue(store)
+    /** The aggregate types whose snapshot queries read from [store]. */
+    internal fun queryTypesOf(store: String): Set<AggregateType> =
+        stored.getValue(store).filterTo(LinkedHashSet()) { targets.placementOf(it).query == store }
 
     /** The current model's state schema fingerprint for [type], without any `LeftOutFields` suffix. */
     internal fun fingerprintOf(type: AggregateType): String = codec.stateSchemaFingerprint(models.getValue(type))

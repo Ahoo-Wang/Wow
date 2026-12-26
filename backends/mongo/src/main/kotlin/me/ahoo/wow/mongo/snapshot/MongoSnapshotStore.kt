@@ -70,6 +70,7 @@ import org.bson.BsonString
 import org.bson.Document
 import org.bson.conversions.Bson
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 
 /**
@@ -446,7 +447,13 @@ class MongoSnapshotStore(
             ),
         )
         val filter = Document("\$expr", Document("\$ne", listOf(base, fingerprint)))
-        database.getCollection(name).find(filter).projection(Projections.include(ID)).limit(1).first() != null
+        database.getCollection(name)
+            .withTimeout(OUTDATED_CLIENT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .find(filter)
+            .maxTime(OUTDATED_SERVER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .projection(Projections.include(ID))
+            .limit(1)
+            .first() != null
     }
 
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.
@@ -578,5 +585,7 @@ class MongoSnapshotStore(
         const val ID = "_id"
         internal const val KEY_TENANT = "t"
         internal const val KEY_AGGREGATE = "a"
+        private const val OUTDATED_CLIENT_TIMEOUT_MS = 120_000L
+        private const val OUTDATED_SERVER_TIMEOUT_MS = 115_000L
     }
 }

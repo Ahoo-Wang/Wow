@@ -616,6 +616,14 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
             val fpMapping = checkNotNull(after.properties()["schema_fingerprint"]?.keyword())
             fpMapping.index().assert().isEqualTo(false)
             fpMapping.docValues()?.enabled().assert().isEqualTo(false)
+
+            // F8: outdated on a missing type creates neither alias nor concrete index.
+            val unmade = AggregateType(context, "unmade_outdated")
+            val unmadeIndex = ElasticsearchFixture.names.snapshots(context, unmade.name)
+            store.rebuilds.outdated(unmade, current).assert().isFalse()
+            ElasticsearchFixture.client.indices().exists { it.index(unmadeIndex) }.get().value().assert().isFalse()
+            ElasticsearchFixture.client.indices().exists { it.index(ElasticsearchIndices.concreteOf(unmadeIndex)) }
+                .get().value().assert().isFalse()
         }
 
     private companion object {

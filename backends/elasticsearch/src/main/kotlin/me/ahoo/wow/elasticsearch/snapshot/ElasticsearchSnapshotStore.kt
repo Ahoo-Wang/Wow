@@ -31,6 +31,7 @@ import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
+import me.ahoo.wow.elasticsearch.ElasticsearchTimeouts
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.query.requireComplete
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.AGGREGATE_ID
@@ -51,6 +52,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.snapshot.SnapshotTag
 import tools.jackson.databind.node.ObjectNode
+import kotlin.time.Duration
 
 /**
  * The [SnapshotStore] of one bounded context on Elasticsearch (documentation/designs/03-log-and-snapshot.md §3).
@@ -88,6 +90,8 @@ class ElasticsearchSnapshotStore internal constructor(
     private val store: String = ElasticsearchStoreProvider.TYPE,
     /** The target UTF-8 byte ceiling of one `_bulk` request; a single larger snapshot runs alone (#10754). */
     private val maxBulkBytes: Int = ElasticsearchBulk.DEFAULT_MAX_BYTES,
+    /** Store operation timeout; [outdated] sets a server-side search timeout slightly below this bound. */
+    private val operationTimeout: Duration = ElasticsearchTimeouts.OPERATION,
 ) : SnapshotStore, SnapshotRebuildStore {
     init {
         require(maxBulkBytes >= 1) { "maxBulkBytes must be at least 1, was $maxBulkBytes." }
@@ -490,7 +494,8 @@ class ElasticsearchSnapshotStore internal constructor(
         if (isRemovedPersisted(type.name, index)) {
             return false
         }
-        val request = ElasticsearchSnapshotDecisions.outdatedSearch(index, fingerprint)
+        val serverTimeoutMs = maxOf(1_000L, operationTimeout.inWholeMilliseconds - OUTDATED_TIMEOUT_MARGIN_MS)
+        val request = ElasticsearchSnapshotDecisions.outdatedSearch(index, fingerprint, serverTimeoutMs)
         val response = try {
             refreshForNewest(index)
             whenShardReady { client.search(request, ObjectNode::class.java).awaitElasticsearch() }
@@ -550,6 +555,8 @@ class ElasticsearchSnapshotStore internal constructor(
 
         /** How many times a write is decided again before the store gives up: each retry means another write landed. */
         const val MAX_ATTEMPTS = 128
+
+        private const val OUTDATED_TIMEOUT_MARGIN_MS = 2_000L
     }
 }
 
