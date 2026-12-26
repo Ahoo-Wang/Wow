@@ -1,0 +1,370 @@
+{
+  "documents" : {
+    "wow_events__shop__order--1" : [ {
+      "_id" : "2:t1:ord-1@1",
+      "_source" : {
+        "access" : {
+          "owner" : "u-owner",
+          "space" : "sp-1",
+          "region" : "eu",
+          "tags" : [ "vip" ],
+          "rank" : 4200000000,
+          "vip" : true,
+          "nullableAttr" : null
+        },
+        "access_as_of_epoch" : 1,
+        "access_null" : [ "nullableAttr" ],
+        "access_present" : {
+          "owner" : true,
+          "rank" : true,
+          "region" : true,
+          "space" : true,
+          "tags" : true,
+          "vip" : true
+        },
+        "access_version" : 2,
+        "aggregate_id" : "ord-1",
+        "command_id" : "cmd-1",
+        "command_type" : "shop.order.Place",
+        "commit_time" : 1760950800000,
+        "events" : [ {
+          "name" : "shop.order.Placed",
+          "revision" : 1,
+          "body" : {
+            "item" : "Widget",
+            "amount" : 19.50
+          }
+        } ],
+        "operator" : {
+          "acted_elsewhere" : false,
+          "id" : "u-first",
+          "tenant_id" : "t1"
+        },
+        "owner_id" : "u-owner",
+        "request_id" : "req-1",
+        "space_id" : "sp-1",
+        "tenant_id" : "t1",
+        "version" : 1
+      }
+    }, {
+      "_id" : "2:t1:ord-1@2",
+      "_source" : {
+        "access" : {
+          "owner" : "u-owner",
+          "space" : "sp-1",
+          "region" : "eu",
+          "tags" : [ "vip" ],
+          "rank" : 4200000000,
+          "vip" : true,
+          "nullableAttr" : null
+        },
+        "access_as_of_epoch" : 1,
+        "access_null" : [ "nullableAttr" ],
+        "access_present" : {
+          "owner" : true,
+          "rank" : true,
+          "region" : true,
+          "space" : true,
+          "tags" : true,
+          "vip" : true
+        },
+        "access_version" : 2,
+        "aggregate_id" : "ord-1",
+        "command_id" : "cmd-2",
+        "command_type" : "shop.order.Pay",
+        "commit_time" : 1760950801000,
+        "events" : [ {
+          "name" : "shop.order.Paid",
+          "revision" : 1,
+          "body" : {
+            "amount" : 19.50,
+            "note" : "card"
+          }
+        }, {
+          "name" : "wow.schedule.ScheduleSet",
+          "revision" : 1,
+          "body" : {
+            "key" : "at-check",
+            "rule" : {
+              "type" : "at",
+              "epochMillis" : 1760950890000
+            },
+            "target" : {
+              "type" : {
+                "context" : "shop",
+                "name" : "order"
+              },
+              "tenantId" : "t1",
+              "id" : "ord-1"
+            },
+            "commandType" : "shop.order.Verify",
+            "command" : {
+              "check" : true
+            }
+          }
+        } ],
+        "operator" : {
+          "acted_elsewhere" : true,
+          "id" : "u-op",
+          "tenant_id" : "t1"
+        },
+        "owner_id" : "u-owner",
+        "request_id" : "req-2",
+        "space_id" : "sp-1",
+        "tenant_id" : "t1",
+        "version" : 2
+      }
+    }, {
+      "_id" : "2:t1:ord-min@1",
+      "_source" : {
+        "aggregate_id" : "ord-min",
+        "command_id" : "cmd-min-1",
+        "command_type" : "shop.order.Audit",
+        "commit_time" : 1760950803000,
+        "events" : [ {
+          "name" : "shop.order.Audited",
+          "revision" : 1,
+          "body" : {
+            "bigNumber" : 9007199254740993,
+            "flag" : true,
+            "nothing" : null,
+            "items" : [ "a", "b" ]
+          }
+        } ],
+        "operator" : null,
+        "owner_id" : null,
+        "request_id" : "req-min-1",
+        "space_id" : null,
+        "tenant_id" : "t1",
+        "version" : 1
+      }
+    }, {
+      "_id" : "64:tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt:id-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/233ff583983e241be67655204c1ee068d7b962dc0619e46e295810dcac2291ab",
+      "_source" : {
+        "access" : {
+          "owner" : "u-owner",
+          "space" : "sp-1",
+          "region" : "us"
+        },
+        "access_as_of_epoch" : 1,
+        "access_null" : [ ],
+        "access_present" : {
+          "owner" : true,
+          "region" : true,
+          "space" : true
+        },
+        "access_version" : 1,
+        "aggregate_id" : "id-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "command_id" : "cmd-long-1",
+        "command_type" : "shop.order.Place",
+        "commit_time" : 1760950804000,
+        "events" : [ {
+          "name" : "shop.order.Placed",
+          "revision" : 1,
+          "body" : {
+            "item" : "Bounded",
+            "amount" : 5.00
+          }
+        } ],
+        "operator" : {
+          "acted_elsewhere" : false,
+          "id" : "u-first",
+          "tenant_id" : "t1"
+        },
+        "owner_id" : "u-owner",
+        "request_id" : "req-long-1",
+        "space_id" : "sp-1",
+        "tenant_id" : "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+        "version" : 1
+      }
+    } ],
+    "wow_snapshot__shop__order--1" : [ {
+      "_id" : "2:t1:ord-1",
+      "_source" : {
+        "access" : {
+          "region" : "eu",
+          "tags" : [ "vip" ],
+          "rank" : 4200000000,
+          "vip" : true,
+          "nullableAttr" : null
+        },
+        "access_null" : [ "nullableAttr" ],
+        "access_present" : {
+          "rank" : true,
+          "region" : true,
+          "tags" : true,
+          "vip" : true
+        },
+        "aggregate_id" : "ord-1",
+        "claim_epoch" : 3,
+        "deleted" : false,
+        "first_event_time" : 1760950800000,
+        "first_operator" : {
+          "acted_elsewhere" : false,
+          "id" : "u-first",
+          "tenant_id" : "t1"
+        },
+        "last_event_time" : 1760950801000,
+        "operator" : {
+          "acted_elsewhere" : true,
+          "id" : "u-op",
+          "tenant_id" : "t1"
+        },
+        "owner_id" : "u-owner",
+        "schedules" : [ {
+          "key" : "remind",
+          "rule" : {
+            "type" : "cron",
+            "expression" : "0 0 9 * * *",
+            "timeZone" : "UTC",
+            "misfire" : "catch-up"
+          }
+        }, {
+          "key" : "expire",
+          "rule" : {
+            "type" : "after",
+            "millis" : 60000
+          }
+        }, {
+          "key" : "at-check",
+          "rule" : {
+            "type" : "at",
+            "epochMillis" : 1760950890000
+          }
+        } ],
+        "schema_fingerprint" : "fp-order-v1",
+        "space_id" : "sp-1",
+        "stale_version" : 2,
+        "state" : {
+          "item" : "Widget",
+          "total" : 19.50,
+          "paid" : 19.50,
+          "note" : "card"
+        },
+        "state_revision" : 2,
+        "tenant_id" : "t1",
+        "version" : 2
+      }
+    }, {
+      "_id" : "2:t1:ord-2",
+      "_source" : {
+        "access" : { },
+        "access_null" : [ ],
+        "access_present" : { },
+        "aggregate_id" : "ord-2",
+        "claim_epoch" : 3,
+        "deleted" : true,
+        "first_event_time" : 1760950800000,
+        "first_operator" : null,
+        "last_event_time" : 1760950800000,
+        "operator" : null,
+        "owner_id" : null,
+        "schedules" : [ ],
+        "schema_fingerprint" : "fp-order-v1",
+        "space_id" : null,
+        "state" : {
+          "item" : "Canceled",
+          "total" : 0.00,
+          "paid" : 0.00,
+          "note" : ""
+        },
+        "state_revision" : 2,
+        "tenant_id" : "t1",
+        "version" : 1
+      }
+    }, {
+      "_id" : "2:t1:ord-min",
+      "_source" : {
+        "access" : { },
+        "access_null" : [ ],
+        "access_present" : { },
+        "aggregate_id" : "ord-min",
+        "claim_epoch" : 0,
+        "deleted" : false,
+        "first_event_time" : 1760950803000,
+        "first_operator" : null,
+        "last_event_time" : 1760950803000,
+        "operator" : null,
+        "owner_id" : null,
+        "schedules" : [ ],
+        "schema_fingerprint" : "fp-order-v1",
+        "space_id" : null,
+        "state" : {
+          "bigNumber" : 9007199254740993,
+          "flag" : true,
+          "nothing" : null,
+          "items" : [ "a", "b" ]
+        },
+        "state_revision" : 1,
+        "tenant_id" : "t1",
+        "version" : 1
+      }
+    }, {
+      "_id" : "64:tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt:id-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/7e53c07df0e0fdf9401d79048263a9b68832e000898e8575482374065457e9a2",
+      "_source" : {
+        "access" : {
+          "region" : "us"
+        },
+        "access_null" : [ ],
+        "access_present" : {
+          "region" : true
+        },
+        "aggregate_id" : "id-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "claim_epoch" : 3,
+        "deleted" : false,
+        "first_event_time" : 1760950804000,
+        "first_operator" : {
+          "acted_elsewhere" : false,
+          "id" : "u-first",
+          "tenant_id" : "t1"
+        },
+        "last_event_time" : 1760950804000,
+        "operator" : {
+          "acted_elsewhere" : false,
+          "id" : "u-first",
+          "tenant_id" : "t1"
+        },
+        "owner_id" : "u-owner",
+        "schedules" : [ ],
+        "schema_fingerprint" : "fp-order-v1",
+        "space_id" : "sp-1",
+        "state" : {
+          "item" : "Bounded",
+          "total" : 5.00,
+          "paid" : 5.00,
+          "note" : "long-id"
+        },
+        "state_revision" : 2,
+        "tenant_id" : "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+        "version" : 1
+      }
+    } ],
+    "wow_snapshot_table--1" : [ {
+      "_id" : "wow_snapshot__shop__legacy",
+      "_source" : {
+        "access_schema" : "v1-schema",
+        "backfilled" : true,
+        "epoch" : 2,
+        "fill" : "subscription",
+        "generation" : 1,
+        "marks" : 0,
+        "rebuilding" : false,
+        "removed" : true,
+        "revision" : 1
+      }
+    }, {
+      "_id" : "wow_snapshot__shop__order",
+      "_source" : {
+        "access_schema" : "v2-schema",
+        "backfilled" : false,
+        "epoch" : 3,
+        "fill" : "backfill",
+        "generation" : 2,
+        "marks" : 1,
+        "rebuilding" : true,
+        "removed" : false,
+        "revision" : 2
+      }
+    } ]
+  }
+}

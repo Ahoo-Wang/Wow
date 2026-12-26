@@ -1,0 +1,358 @@
+{
+  "indices" : {
+    "wow_events__shop__order--1" : {
+      "aliases" : {
+        "wow_events__shop__order" : {
+          "is_write_index" : true
+        }
+      },
+      "settings" : {
+        "index.mapping.ignore_malformed" : "true"
+      },
+      "mappings" : {
+        "_meta" : {
+          "wow_format" : 1,
+          "wow_index" : "events"
+        },
+        "date_detection" : false,
+        "dynamic" : "false",
+        "dynamic_templates" : [ {
+          "access_strings" : {
+            "mapping" : {
+              "type" : "keyword"
+            },
+            "match_mapping_type" : "string",
+            "path_match" : "access.*"
+          }
+        } ],
+        "numeric_detection" : false,
+        "properties" : {
+          "access" : {
+            "dynamic" : "true",
+            "properties" : {
+              "owner" : {
+                "type" : "keyword"
+              },
+              "rank" : {
+                "type" : "long"
+              },
+              "region" : {
+                "type" : "keyword"
+              },
+              "space" : {
+                "type" : "keyword"
+              },
+              "tags" : {
+                "type" : "keyword"
+              },
+              "vip" : {
+                "type" : "boolean"
+              }
+            }
+          },
+          "access_as_of_epoch" : {
+            "type" : "integer"
+          },
+          "access_null" : {
+            "type" : "keyword"
+          },
+          "access_present" : {
+            "dynamic" : "true",
+            "properties" : {
+              "owner" : {
+                "type" : "boolean"
+              },
+              "rank" : {
+                "type" : "boolean"
+              },
+              "region" : {
+                "type" : "boolean"
+              },
+              "space" : {
+                "type" : "boolean"
+              },
+              "tags" : {
+                "type" : "boolean"
+              },
+              "vip" : {
+                "type" : "boolean"
+              }
+            }
+          },
+          "access_version" : {
+            "type" : "integer"
+          },
+          "aggregate_id" : {
+            "type" : "keyword"
+          },
+          "command_id" : {
+            "type" : "keyword"
+          },
+          "command_type" : {
+            "ignore_above" : 8191,
+            "type" : "keyword"
+          },
+          "commit_time" : {
+            "type" : "long"
+          },
+          "events" : {
+            "properties" : {
+              "body" : {
+                "dynamic" : "false",
+                "type" : "object"
+              },
+              "name" : {
+                "ignore_above" : 8191,
+                "type" : "keyword"
+              },
+              "revision" : {
+                "type" : "integer"
+              }
+            },
+            "type" : "nested"
+          },
+          "operator" : {
+            "properties" : {
+              "acted_elsewhere" : {
+                "type" : "boolean"
+              },
+              "id" : {
+                "type" : "keyword"
+              },
+              "tenant_id" : {
+                "type" : "keyword"
+              }
+            }
+          },
+          "owner_id" : {
+            "type" : "keyword"
+          },
+          "request_id" : {
+            "type" : "keyword"
+          },
+          "space_id" : {
+            "type" : "keyword"
+          },
+          "tenant_id" : {
+            "type" : "keyword"
+          },
+          "version" : {
+            "type" : "integer"
+          }
+        }
+      }
+    },
+    "wow_snapshot__shop__order--1" : {
+      "aliases" : {
+        "wow_snapshot__shop__order" : {
+          "is_write_index" : true
+        }
+      },
+      "settings" : {
+        "index.mapping.ignore_malformed" : "true"
+      },
+      "mappings" : {
+        "_meta" : {
+          "wow_format" : 1,
+          "wow_index" : "snapshot"
+        },
+        "date_detection" : false,
+        "dynamic" : "false",
+        "dynamic_templates" : [ {
+          "access_strings" : {
+            "mapping" : {
+              "type" : "keyword"
+            },
+            "match_mapping_type" : "string",
+            "path_match" : "access.*"
+          }
+        } ],
+        "numeric_detection" : false,
+        "properties" : {
+          "access" : {
+            "dynamic" : "true",
+            "properties" : {
+              "rank" : {
+                "type" : "long"
+              },
+              "region" : {
+                "type" : "keyword"
+              },
+              "tags" : {
+                "type" : "keyword"
+              },
+              "vip" : {
+                "type" : "boolean"
+              }
+            }
+          },
+          "access_null" : {
+            "type" : "keyword"
+          },
+          "access_present" : {
+            "dynamic" : "true",
+            "properties" : {
+              "rank" : {
+                "type" : "boolean"
+              },
+              "region" : {
+                "type" : "boolean"
+              },
+              "tags" : {
+                "type" : "boolean"
+              },
+              "vip" : {
+                "type" : "boolean"
+              }
+            }
+          },
+          "aggregate_id" : {
+            "type" : "keyword"
+          },
+          "claim_epoch" : {
+            "type" : "integer"
+          },
+          "deleted" : {
+            "type" : "boolean"
+          },
+          "first_event_time" : {
+            "type" : "long"
+          },
+          "first_operator" : {
+            "properties" : {
+              "acted_elsewhere" : {
+                "type" : "boolean"
+              },
+              "id" : {
+                "type" : "keyword"
+              },
+              "tenant_id" : {
+                "type" : "keyword"
+              }
+            }
+          },
+          "last_event_time" : {
+            "type" : "long"
+          },
+          "operator" : {
+            "properties" : {
+              "acted_elsewhere" : {
+                "type" : "boolean"
+              },
+              "id" : {
+                "type" : "keyword"
+              },
+              "tenant_id" : {
+                "type" : "keyword"
+              }
+            }
+          },
+          "owner_id" : {
+            "type" : "keyword"
+          },
+          "schedules" : {
+            "dynamic" : "false",
+            "properties" : {
+              "key" : {
+                "ignore_above" : 8191,
+                "type" : "keyword"
+              },
+              "rule" : {
+                "properties" : {
+                  "epochMillis" : {
+                    "type" : "long"
+                  },
+                  "expression" : {
+                    "ignore_above" : 8191,
+                    "type" : "keyword"
+                  },
+                  "millis" : {
+                    "type" : "long"
+                  },
+                  "misfire" : {
+                    "type" : "keyword"
+                  },
+                  "timeZone" : {
+                    "type" : "keyword"
+                  },
+                  "type" : {
+                    "type" : "keyword"
+                  }
+                }
+              }
+            },
+            "type" : "nested"
+          },
+          "schema_fingerprint" : {
+            "doc_values" : false,
+            "index" : false,
+            "type" : "keyword"
+          },
+          "space_id" : {
+            "type" : "keyword"
+          },
+          "stale_version" : {
+            "type" : "integer"
+          },
+          "state" : {
+            "dynamic" : "false",
+            "type" : "object"
+          },
+          "state_revision" : {
+            "type" : "integer"
+          },
+          "tenant_id" : {
+            "type" : "keyword"
+          },
+          "version" : {
+            "type" : "integer"
+          }
+        }
+      }
+    },
+    "wow_snapshot_table--1" : {
+      "aliases" : {
+        "wow_snapshot_table" : {
+          "is_write_index" : true
+        }
+      },
+      "settings" : { },
+      "mappings" : {
+        "_meta" : {
+          "wow_format" : 1,
+          "wow_index" : "snapshot_table"
+        },
+        "dynamic" : "false",
+        "properties" : {
+          "access_schema" : {
+            "type" : "keyword"
+          },
+          "backfilled" : {
+            "type" : "boolean"
+          },
+          "epoch" : {
+            "type" : "integer"
+          },
+          "fill" : {
+            "type" : "keyword"
+          },
+          "generation" : {
+            "type" : "integer"
+          },
+          "marks" : {
+            "type" : "long"
+          },
+          "rebuilding" : {
+            "type" : "boolean"
+          },
+          "removed" : {
+            "type" : "boolean"
+          },
+          "revision" : {
+            "type" : "integer"
+          }
+        }
+      }
+    }
+  }
+}
