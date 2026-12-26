@@ -17,6 +17,7 @@ import co.elastic.clients.elasticsearch.indices.GetIndicesSettingsRequest
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.events.ElasticsearchEventIndex
 import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapterFixtures.array
 import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapterFixtures.logical
@@ -27,6 +28,8 @@ import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.spi.json.query.EventFields
+import me.ahoo.wow.spi.json.query.EventStreamFields
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import org.junit.jupiter.api.Test
 
@@ -217,6 +220,43 @@ class ElasticsearchIndexStatePlanTest {
     }
 
     @Test
+    fun `an event index budget counts its stored fields, body fields and built-in access markers`() {
+        val eventsMapping = ElasticsearchIndexMapping.from("events", ElasticsearchEventIndex.typeMapping())
+        val eventSchema = logical(
+            EventStreamFields.EVENTS to array(
+                objectValue(
+                    mapOf(EventFields.BODY to objectValue(mapOf("sku" to string, "note" to prose()))),
+                ),
+            ),
+            EventStreamFields.ACCESS to objectValue(
+                mapOf("owner" to string, "space" to string, "region" to string),
+            ),
+        )
+
+        val eventPlan = ElasticsearchIndexStatePlanner.plan(
+            eventSchema,
+            eventsMapping,
+            listOf(ElasticsearchPayload.EventBodies, ElasticsearchPayload.Access(EventStreamFields.ACCESS)),
+        )
+
+        eventPlan.missing.assert().containsExactly(
+            "events.body.sku",
+            "events.body.note",
+            "access.owner",
+            "access.space",
+            "access.region",
+        )
+        eventPlan.budget.assert().isEqualTo(
+            FieldBudget(
+                limit = DEFAULT_TOTAL_FIELDS_LIMIT,
+                stored = 22,
+                planned = 6,
+                reserved = 3,
+            ),
+        )
+    }
+
+    @Test
     fun `a refusal says what the index holds, what it would gain, and how to raise the limit`() {
         val marked = FieldBudget(limit = 1_000, stored = 25, planned = 980, reserved = 3)
         ElasticsearchFieldBudget.refusal("orders", marked).assert().contains(
@@ -225,9 +265,12 @@ class ElasticsearchIndexStatePlanTest {
             "3 more are kept free for the access markers (access_present.<name>)",
             "1008 in all, where its index.mapping.total_fields.limit is 1000",
             "a map (flattened) counts as one",
+            "Dynamic schedules keys",
             """PUT /orders/_settings {"index.mapping.total_fields.limit": 2000}""",
             "start the node again",
             "index template",
+            "[${ElasticsearchIndices.concreteOf("orders")}]",
+            """["orders*"]""",
         )
         // No marker to keep free, and a limit an operator raised before.
         val unmarked = FieldBudget(limit = 1_500, stored = 1_400, planned = 600, reserved = 0)
@@ -251,19 +294,31 @@ class ElasticsearchIndexStatePlanTest {
     }
 
     @Test
-    fun `several indices behind a name have the room of the fullest`() {
+    fun `several indices behind a name have the room of the fullest and skip up-front budget refusal`() {
         fun index(name: String, limit: Int, vararg fields: String) = ElasticsearchIndexMapping.from(
             name,
-            typeMappingOf("""{"properties":{${fields.joinToString { """"$it":{"type":"keyword"}""" }}}}"""),
+            typeMappingOf(
+                """{"properties":{"state":{"type":"object","properties":{""" +
+                    """${fields.joinToString { """"$it":{"type":"keyword"}""" }}}}}}""",
+            ),
             fieldLimit = limit,
         )
-        val roomy = index("a", 100, "x", "y", "z")
-        val full = index("b", 3, "x", "y")
+        val roomy = index("a", 100, "x", "y")
+        val full = index("b", 3, "x", "z")
 
         val common = ElasticsearchIndexMapping.common("name", mapOf("a" to roomy, "b" to full))
 
+        common.multiIndex.assert().isTrue()
         common.fieldLimit.assert().isEqualTo(3)
-        common.fieldCount.assert().isEqualTo(2)
+        common.fieldCount.assert().isEqualTo(3)
+        // "z" is already in the fullest index (`b`) though absent from the intersection: do not falsely refuse up front.
+        val budget = ElasticsearchIndexStatePlanner.plan(
+            schema(mapOf("x" to string, "z" to string)),
+            common,
+            listOf(state),
+        ).budget
+        budget.multiIndex.assert().isTrue()
+        budget.exceeded.assert().isFalse()
     }
 
     @Test

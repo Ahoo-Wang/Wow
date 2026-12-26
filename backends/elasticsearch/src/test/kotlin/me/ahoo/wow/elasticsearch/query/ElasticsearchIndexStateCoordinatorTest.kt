@@ -269,11 +269,26 @@ class ElasticsearchIndexStateCoordinatorTest {
             val schema = schema("b" to QueryValueType.STRING, access = mapOf("region" to QueryValueType.STRING))
 
             repeat(2) {
-                assertThrows<QuerySchemaUnavailableException> { mappings.manage(INDEX, schema) }.message.assert()
+                assertThrows<IllegalStateException> { mappings.manage(INDEX, schema) }.message.assert()
                     .contains("[$INDEX]", "holds 3 fields and would gain 2", "6 in all", "limit is 5")
                     .contains("""PUT /$INDEX/_settings {"${ElasticsearchFieldBudget.SETTING}": 1000}""")
+                    .contains(
+                        "Dynamic schedules keys",
+                        "[${ElasticsearchIndices.concreteOf(INDEX)}]",
+                        """["$INDEX*"]""",
+                    )
             }
-            assertThrows<QuerySchemaUnavailableException> { mappings.load(INDEX, schema, create = true) }
+            assertThrows<IllegalStateException> { mappings.load(INDEX, schema, create = true) }
+            // Query schema loads wrap the refusal so cluster paths and settings stay out of HTTP error details.
+            val adapter = ElasticsearchQuerySchemaAdapter(INDEX, ElasticsearchIndexMappingResolver(store.client())) {
+                mappings.load(INDEX, it, create = true)
+            }
+            val queryFailure = assertThrows<QuerySchemaUnavailableException> { adapter.facts(schema) }
+            queryFailure.message.assert()
+                .doesNotContain("PUT /")
+                .doesNotContain(ElasticsearchFieldBudget.SETTING)
+            queryFailure.cause.assert().isInstanceOf(IllegalStateException::class.java)
+            queryFailure.cause?.message.assert().contains(ElasticsearchFieldBudget.SETTING)
             // Nothing asked, nothing owed, and said once.
             store.putCount.assert().isEqualTo(0)
             store.snapshotJson().assert().isEqualTo(before)
@@ -303,7 +318,7 @@ class ElasticsearchIndexStateCoordinatorTest {
             ),
         )
 
-        val failure = assertThrows<QuerySchemaUnavailableException> {
+        val failure = assertThrows<IllegalStateException> {
             mappings.manage(INDEX, schema("a" to QueryValueType.INTEGER, "b" to QueryValueType.STRING))
         }
 

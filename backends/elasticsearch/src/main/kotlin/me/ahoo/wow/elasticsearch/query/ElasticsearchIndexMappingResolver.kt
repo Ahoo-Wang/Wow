@@ -173,6 +173,8 @@ internal data class ElasticsearchIndexMapping private constructor(
     val fieldCount: Int,
     /** The index's `index.mapping.total_fields.limit`: a mapping request that passes it is refused whole. */
     val fieldLimit: Int = DEFAULT_TOTAL_FIELDS_LIMIT,
+    /** Whether the name resolves to several physical indices (an alias over rollover indices, a data stream). */
+    val multiIndex: Boolean = false,
 ) {
     /** The payload fields whose rewrite of earlier documents is persisted as owed in `_meta.wow_rewrite` (#8958). */
     internal val owedRewrites: List<String>
@@ -266,6 +268,7 @@ internal data class ElasticsearchIndexMapping private constructor(
                 meta = mergedMeta,
                 fieldCount = fullest.fieldCount,
                 fieldLimit = fullest.fieldLimit,
+                multiIndex = true,
             )
         }
 

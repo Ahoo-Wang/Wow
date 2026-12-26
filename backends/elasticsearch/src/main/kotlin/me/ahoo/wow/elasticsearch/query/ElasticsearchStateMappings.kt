@@ -26,7 +26,6 @@ import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import me.ahoo.wow.query.schema.LogicalQuerySchema
-import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.node.JsonNodeFactory
@@ -118,8 +117,8 @@ internal class ElasticsearchStateMappings(
      * Maps the payload fields of [schema] that [index] lacks, when [create] (`auto`), else only reports them
      * (`validate`): the fields it created, and those the index still lacks or maps otherwise, as read back. When
      * [create] and the index's mapping `_meta` persists an unfinished rewrite ([ElasticsearchIndices.META_REWRITE]),
-     * it is resumed even if no new fields are created (#8958). Fails with a [QuerySchemaUnavailableException] that
-     * says how to raise the index's field limit when the fields do not fit it (#10757).
+     * it is resumed even if no new fields are created (#8958). Fails with an [IllegalStateException] that says how to
+     * raise the index's field limit when the fields do not fit it (#10757).
      */
     suspend fun manage(index: String, schema: LogicalQuerySchema, create: Boolean = true): ElasticsearchMappingReport {
         val settled = settle(index, schema, create) ?: return ElasticsearchMappingReport()
@@ -206,17 +205,19 @@ internal class ElasticsearchStateMappings(
     }
 
     /**
-     * The refusal of fields [index] has no room for, logged once for each [budget]: a query that fails with it is
-     * logged by its error code alone, and the operator, who can raise the limit, needs to read how.
+     * The refusal of fields [index] has no room for, logged once for each [budget] so the operator sees how to raise
+     * the limit. Thrown as an [IllegalStateException] so startup surfaces the remedy directly while query schema loads
+     * ([me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapter]) wrap it in a client-safe
+     * `QuerySchemaUnavailableException` that keeps cluster paths and settings out of HTTP responses.
      */
     private fun refusal(
         index: String,
         budget: FieldBudget,
         cause: ElasticsearchException? = null,
-    ): QuerySchemaUnavailableException {
+    ): IllegalStateException {
         val message = ElasticsearchFieldBudget.refusal(index, budget)
         if (refused.put(index, budget) != budget) log.error { message }
-        return QuerySchemaUnavailableException(message, cause)
+        return IllegalStateException(message, cause)
     }
 
     /**

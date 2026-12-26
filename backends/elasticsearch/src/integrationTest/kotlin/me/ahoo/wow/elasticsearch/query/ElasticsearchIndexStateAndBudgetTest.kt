@@ -140,11 +140,14 @@ class ElasticsearchIndexStateAndBudgetTest {
             budget.reserved.assert().isGreaterThan(0)
 
             limit(snapshots, budget.total - 1)
-            // A start fails so, and so does each query until the limit is raised.
-            assertThrows<QuerySchemaUnavailableException> { node().indexes.manage(type, plan) }.message.assert()
+            // A start fails with the operator remedy; each query fails with a client-safe wrapper over it.
+            assertThrows<IllegalStateException> { node().indexes.manage(type, plan) }.message.assert()
                 .contains("[$snapshots]", "${budget.total} in all", "is ${budget.total - 1}")
-            assertThrows<QuerySchemaUnavailableException> { schema(node(), WIDE) }.message.assert()
-                .contains(ElasticsearchFieldBudget.SETTING)
+            val queryFailure = assertThrows<QuerySchemaUnavailableException> { schema(node(), WIDE) }
+            queryFailure.message.assert()
+                .doesNotContain("PUT /")
+                .doesNotContain(ElasticsearchFieldBudget.SETTING)
+            queryFailure.cause?.message.assert().contains(ElasticsearchFieldBudget.SETTING)
             val refused = mapping(snapshots)
             refused.fields.keys.assert().isEqualTo(before.fields.keys)
             refused.owedRewrites.assert().isEmpty()
@@ -179,7 +182,11 @@ class ElasticsearchIndexStateAndBudgetTest {
                 .compile(QuerySchemaContext(type, QueryModel.EVENTS), queries.binding(type).storage)
                 .schema()
 
-            val refusal = checkNotNull(assertThrows<QuerySchemaUnavailableException> { load() }.message)
+            val queryFailure = assertThrows<QuerySchemaUnavailableException> { load() }
+            queryFailure.message.assert()
+                .doesNotContain("PUT /")
+                .doesNotContain(ElasticsearchFieldBudget.SETTING)
+            val refusal = checkNotNull(queryFailure.cause?.message)
             refusal.assert().contains("[$events]", ElasticsearchFieldBudget.SETTING, "is $DEFAULT_TOTAL_FIELDS_LIMIT")
             val refused = mapping(events)
             refused.fields.keys.assert().isEqualTo(before.fields.keys)
