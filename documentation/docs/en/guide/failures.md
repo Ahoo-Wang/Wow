@@ -68,7 +68,7 @@ Durations accept Kotlin (`500ms`, `1m 30s`) or ISO-8601 (`PT10S`) syntax.
 
 **Timeout & concurrency rules to keep in mind:**
 - **Make handlers idempotent with `context.invocationKey`:** A timed-out or interrupted attempt may have already completed on the remote server.
-- **Keep `timeout` above transport/store timeouts** (`~3 min` for Kafka producer delivery, `30 s` for store/peer calls) unless the handler itself only calls fast downstream APIs — otherwise a broker outage looks like per-aggregate timeouts instead of a systemic pause.
+- **Keep `timeout` above transport/store timeouts** (`~3 min` for Kafka producer delivery, `30 s` for store calls, `35 s` for peer calls) unless the handler itself only calls fast downstream APIs — otherwise a broker outage looks like per-aggregate timeouts instead of a systemic pause.
 - **Use structured concurrency (`coroutineScope { async { … }.await() }`):** Unstructured coroutines can lose exceptions, rejections, or schedules. For `@Blocking` handlers on virtual threads, avoid uninterruptible locks or `FileChannel`-backed embedded DBs (interrupting a `FileChannel` closes it for all callers).
 
 Override `@Retry` at runtime without rebuilding via `application.yaml` (misspelled subscription keys fail startup fast; jobs configure under `wow.schedules.<job>.retry.*`):

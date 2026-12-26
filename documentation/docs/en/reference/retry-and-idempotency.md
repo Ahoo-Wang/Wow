@@ -90,7 +90,7 @@ Every command a saga derives must reproduce the exact same request ID on retry o
 Defaults: `maxAttempts = 5`, `initialBackoff = 100ms`, `multiplier = 2`, `maxBackoff = 5s`, `timeout = 5m` (`0` disables; cancelled within `timeout + max(100ms, 10%)`).
 
 - **Stall detection:** any attempt running longer than `wow.subscription.stalled-after` (default 1 min; overridable per subscription or job) marks the partition stalled and degrades health.
-- **Keep timeout above transport bounds:** Kafka sends can wait ~3 min (`delivery.timeout.ms`/`max.block.ms`); store/peer calls time out around 30 s. Setting handler `timeout` below those converts broker/store outages into per-aggregate timeouts instead of systemic pauses.
+- **Keep timeout above transport bounds:** Kafka sends can wait ~3 min (`delivery.timeout.ms`/`max.block.ms`); store calls time out around 30 s and peer calls around 35 s. Setting handler `timeout` below those converts broker/store outages into per-aggregate timeouts instead of systemic pauses.
 - **Structured concurrency:** run concurrent work inside `coroutineScope { }` and await it; background coroutines launched on an external scope can leak rejections or lose schedules. A handler that catches timeout cancellation and returns normally is still treated as timed out and retried.
 - **Virtual-thread interruption (`@Blocking`):** timeout and node stop interrupt the virtual thread (aborting blocking sockets/JDBC and closing `FileChannel`s). Uninterruptible monitors (`synchronized`, `Lock.lock`) hold the aggregate until they return.
 
