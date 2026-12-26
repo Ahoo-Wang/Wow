@@ -192,7 +192,7 @@ internal class ValueClassTypes(private val types: TypeFactory) {
     /**
      * The loss in what [wrapper] holds, kept as [held], through value classes held unboxed in it. One that holds itself
      * (`value class Tree<T>(val children: List<Tree<T>>)`) loses within itself what it loses here, and no more; its
-     * type arguments stay the same, as those that grow are refused before ([UnreadValueClasses]).
+     * type arguments stay the same, as those that grow are refused before (`UnreadValueClasses`).
      */
     private fun lossIn(wrapper: JavaType, held: JavaType, isKept: (JavaType, JavaType) -> Boolean): Loss? {
         val place = wrapper to held

@@ -50,8 +50,9 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
  * Such a member carries a value given at construction or assigned after it: a Kotlin `var` with a backing field, a
  * Kotlin `val` with a backing field whose name is a parameter of a constructor of its class, or a Java non-static field
  * (non-final, or final in a class with a parameterized constructor), on the event's class or any object its JSON holds
- * (a value object, an unwrapped member's class, a container's element, a polymorphic value's branch: the event's
- * [WrittenModel]). It is refused when Wow's JSON neither writes nor reads any property Jackson makes of it and the
+ * (a value object, an unwrapped member's class, a container's element, a polymorphic value's branch, what a value class,
+ * a `@JsonValue` class or a converted value is written as, an any-getter's entry: the event's [WrittenModel] and
+ * [ReachedObjects]). It is refused when Wow's JSON neither writes nor reads any property Jackson makes of it and the
  * member itself is explicitly ignored (`@JsonIgnore` on its field or accessors, in a bundle or mix-in as well; its name
  * in the class's `@JsonIgnoreProperties`; or a `@JvmField @Transient` field), and, as the state's check refuses one
  * ([UnheldStateMembers]), when Wow's JSON writes it and never reads it back: marked `@JsonProperty(access = READ_ONLY)`,
@@ -87,7 +88,7 @@ internal object UnheldEventMembers {
         val model = models.of(event, StateJson.mapper, StateJson.mapper)
         val writing = StateJson.mapper._serializationContext()
         val reading = StateJson.mapper._deserializationContext()
-        return model.objects.filter { it.readsProperties && !isPlatform(it.type.rawClass) }
+        return ReachedObjects.readBackIn(model).filter { it.readsProperties && !isPlatform(it.type.rawClass) }
             .flatMap { owner -> Judged(writing, reading, owner).unheld() }
             .map { (type, name, why) -> Found(label, type, name, why) }
             .plus(UnheldStateMembers.unheldOf(label, model, partly = true, warn))
@@ -109,7 +110,7 @@ internal object UnheldEventMembers {
     private class Judged(
         writing: SerializationContext,
         private val reading: DeserializationContext,
-        val owner: Node.Object
+        val owner: Node.Object,
     ) {
         private val type = owner.type
         private val writes = writing.introspectBeanDescription(type)
@@ -146,6 +147,7 @@ internal object UnheldEventMembers {
             val isRead = names.any { it in read }
             val excludedOrIgnoredType =
                 if (!isWritten) excludedOrIgnoredTypeWhy(member, ownDefinitions, names) else null
+            val holder = holderWhy(ownDefinitions, names, isWritten)
             return when {
                 isWritten && isRead -> partialWhy(
                     member,
@@ -155,9 +157,10 @@ internal object UnheldEventMembers {
                 unpairedAnyGetterName?.let { isAnyGetterOf(it, member.name, names) } == true -> Why.UNREAD
                 excludedOrIgnoredType != null -> resolveWithBridge(member, excludedOrIgnoredType)
                 isRead -> null
-                else -> holderWhy(ownDefinitions, names, isWritten)
-                    // Lost only where a round trip shows it, if something may read it back (#10024, #10175).
-                    ?: ownWhy(member, ownDefinitions, names, isWritten)?.let { resolveWithBridge(member, it) }
+                else ->
+                    holder
+                        // Lost only where a round trip shows it, if something may read it back (#10024, #10175).
+                        ?: ownWhy(member, ownDefinitions, names, isWritten)?.let { resolveWithBridge(member, it) }
             }
         }
 
@@ -165,8 +168,8 @@ internal object UnheldEventMembers {
             if (!readsAny || isLostGiven(type, member)) why else partialWhy(member, heldProperties, bridged = true)
 
         private fun partialWhy(member: Carried, properties: List<Node.Property>, bridged: Boolean): Why? {
-            if (properties.none(UnheldStateMembers::isPartiallyHeld)) return null
-            return UnheldStateMembers.partialHoldWhy(member.roundTripSlot(), properties, bridged)
+            if (properties.none(PartialHolds::isPartiallyHeld)) return null
+            return PartialHolds.whyLost(member.roundTripSlot(), properties, bridged)
         }
 
         private fun excludedOrIgnoredTypeWhy(

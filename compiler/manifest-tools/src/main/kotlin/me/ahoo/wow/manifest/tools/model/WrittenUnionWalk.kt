@@ -19,6 +19,7 @@ import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.jsontype.TypeSerializer
 import tools.jackson.databind.ser.bean.UnwrappingBeanSerializer
 import tools.jackson.databind.util.NameTransformer
+import kotlin.reflect.KType
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
@@ -40,13 +41,14 @@ internal class WrittenUnionWalk(private val scope: WalkScope, private val walk: 
         holder: JavaType?,
         static: Boolean,
         readProperty: BeanProperty?,
+        kotlin: KType?,
     ): Node.Union? {
         if (static) return null
         val named = hierarchies.leavesOf(type.rawClass, property)
         val read = hierarchies.readClassesOf(type, property, holder)
         val leaves = if (named.isNotEmpty()) named else read
         if (leaves.isEmpty()) return null
-        val branches = branchesOf(type, leaves, null, property, readProperty = readProperty)
+        val branches = branchesOf(type, leaves, null, property, readProperty = readProperty, kotlin = kotlin)
         return Node.Union(
             type,
             null,
@@ -65,6 +67,7 @@ internal class WrittenUnionWalk(private val scope: WalkScope, private val walk: 
         serializer: ValueSerializer<*>?,
         static: Boolean,
         readProperty: BeanProperty?,
+        kotlin: KType?,
     ): Node {
         val own = serializer?.takeUnless { !static && isPlain(it, type) }
         val branchSerializer = own ?: if (static) scope.lookups.found(type, owner, content = true) else null
@@ -75,6 +78,7 @@ internal class WrittenUnionWalk(private val scope: WalkScope, private val walk: 
             owner,
             branchSerializer,
             readProperty,
+            kotlin,
         )
         val typeId = WrittenModelWalkHelpers.typeIdOf(
             scope.config,
@@ -99,6 +103,7 @@ internal class WrittenUnionWalk(private val scope: WalkScope, private val walk: 
         property: BeanProperty?,
         own: ValueSerializer<*>? = null,
         readProperty: BeanProperty? = null,
+        kotlin: KType? = null,
     ): List<Node.Branch> = leaves.map { leaf ->
         // With the type's arguments bound, as a value of `Result<Money>` is an `Ok<Money>`.
         val specialized = attempt { writing.typeFactory.constructSpecializedType(type, leaf) }
@@ -109,9 +114,11 @@ internal class WrittenUnionWalk(private val scope: WalkScope, private val walk: 
         }
         val serializer = own ?: branchSerializerOf(leaf, specialized, property)
         val node = if (scope.unwrappedClasses.isNotEmpty()) {
-            scope.unwrappedIn(scope.unwrapping, leaf) { branchOf(specialized, property, serializer, readProperty) }
+            scope.unwrappedIn(scope.unwrapping, leaf) {
+                branchOf(specialized, property, serializer, readProperty, kotlin)
+            }
         } else {
-            branchOf(specialized, property, serializer, readProperty)
+            branchOf(specialized, property, serializer, readProperty, kotlin)
         }
         Node.Branch(name, node)
     }
@@ -132,5 +139,6 @@ internal class WrittenUnionWalk(private val scope: WalkScope, private val walk: 
         property: BeanProperty?,
         serializer: ValueSerializer<*>?,
         readProperty: BeanProperty?,
-    ): Node = walk.nodeOf(type, null, property, serializer, readProperty = readProperty)
+        kotlin: KType?,
+    ): Node = walk.nodeOf(type, null, property, serializer, readProperty = readProperty, kotlin = kotlin)
 }

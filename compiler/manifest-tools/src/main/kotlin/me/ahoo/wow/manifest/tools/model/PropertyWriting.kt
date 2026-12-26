@@ -276,8 +276,10 @@ internal fun mutatorOf(internalName: String, reads: List<BeanPropertyDefinition>
 
 /**
  * Whether the value [member] holds, the property [internalName] of those Jackson [reads], unwrapped, may be null, by
- * the rule of any other property ([Requiredness.takesNull]): a Kotlin property's by its type; a Java member's by the
- * parameter of the Kotlin creator that takes it, else always: a primitive, which never is, Jackson does not unwrap.
+ * the rule of any other property (`Requiredness.takesNull`): a Kotlin property's by its type; a Java member's by the
+ * parameter of the Kotlin creator that takes it, else always: a primitive, which never is, Jackson does not unwrap. As
+ * the class that declares the member says it, whose type parameter is taken as never null: what is given to that one,
+ * [Node.Unwrapping.mayHoldNull] says.
  */
 internal fun mayBeNull(
     member: AnnotatedMember?,

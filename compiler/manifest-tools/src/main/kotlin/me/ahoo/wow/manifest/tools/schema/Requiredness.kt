@@ -173,8 +173,9 @@ internal class Requiredness(private val models: WrittenModels) {
 
     /**
      * Whether Wow's JSON may omit [field] when writing its class (`@JsonInclude` other than `ALWAYS`), a write-only one
-     * when it writes the class as a command's body — falling back to [CommandBodyJson.inclusions] when the class uses
-     * a custom deserializer or converter whose [WrittenNode.Object] holds no read properties.
+     * when the mapper that sends a body writes the class. The model holds no property only read of a class that a
+     * deserializer of its own or a converter reads, so [CommandBodyJson.inclusions] says it of that one's: the request
+     * of a service's route, as `WrittenSchemaParity` refuses a command read so.
      */
     private fun isSuppressed(field: FieldScope): Boolean {
         val described = field.declarationDetails.schemaTargetType.erasedType

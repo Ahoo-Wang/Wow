@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools.model
 
 import com.fasterxml.jackson.annotation.Nulls
 import tools.jackson.databind.BeanProperty
+import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.deser.AbstractDeserializer
@@ -44,6 +45,30 @@ internal fun convertedFrom(raw: ValueDeserializer<*>?): JavaType? =
 /** Whether [settable] reads its value through Jackson's placeholder [AbstractDeserializer] with no type id. */
 internal fun hasAbstractDeserializer(settable: SettableBeanProperty?): Boolean =
     settable != null && !settable.hasValueTypeDeserializer() && settable.valueDeserializer is AbstractDeserializer
+
+/**
+ * Whether [raw] can read a JSON object: true for any non-bean deserializer (custom, converter, enum, etc.), or for a
+ * [BeanDeserializerBase] whose `ValueInstantiator` has a delegate creator taking a non-scalar/custom-deserialized type
+ * (Jackson prefers a delegate creator over properties/default), or otherwise a properties or default creator; false
+ * when Jackson's bean deserializer only accepts scalars (including `UUID`, `Instant`, `enum`, etc.) or nothing.
+ */
+internal fun canReadObject(
+    raw: ValueDeserializer<*>?,
+    reading: DeserializationContext,
+    lookups: WrittenLookups,
+): Boolean {
+    val bean = raw as? BeanDeserializerBase ?: return true
+    val creators = bean.valueInstantiator ?: return false
+    if (creators.canCreateUsingDelegate()) {
+        val delegate = creators.getDelegateType(reading.config) ?: return true
+        val delegateRaw = delegate.rawClass
+        if (!delegateRaw.isEnum && delegateRaw !in WireScalars.SCALARS) return true
+        val delegateReader = lookups.readerOf(delegate, null) ?: return false
+        val name = delegateReader.javaClass.name
+        return !name.startsWith("tools.jackson.") && !name.startsWith("me.ahoo.wow.spi.json.")
+    }
+    return creators.canCreateFromObjectWith() || creators.canCreateUsingDefault()
+}
 
 /**
  * Whether [deserializer] reads an object property by property, as Jackson does with no delegating creator and a

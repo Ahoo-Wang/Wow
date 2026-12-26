@@ -58,7 +58,7 @@ internal class GrowingWalk(private val models: WrittenModels) {
         }
     }
 
-    /** The Kotlin module's serializer of a value class's `@JsonValue` function is one that no row classes. */
+    /** Records a growing type, or follows a `@JsonValue` member on a type whose serializer no row classes. */
     private fun walkUnknown(node: Node.Unknown, path: String) {
         if (node.isGrowing) {
             found += "$path, a ${node.type.toCanonical()}"

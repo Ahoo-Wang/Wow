@@ -20,11 +20,14 @@ import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import org.junit.jupiter.api.Test
 import tools.jackson.core.JsonGenerator
+import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonSerialize
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * What a writer writes of a class, asked of the class ([CommandBodyJson.properties], #7672), is what it writes of an
@@ -149,12 +152,33 @@ class CommandBodyPropertiesTest {
         names(CommandBodyJson.tree(ClassIncluded("", ""))).assert().containsExactly("kept")
     }
 
-    class ConflictingGetters(private val value: String) {
-        @JsonProperty("dup")
-        fun first(): String = value
+    /**
+     * A final class whose own serializer cannot be made the first time a property of it asks. Jackson looks it up as it
+     * resolves the holder's serializer, which it has put into its cache by then.
+     */
+    @JsonSerialize(using = FailsOnceSerializer::class)
+    class FailsOnce(val sku: String)
 
-        @JsonProperty("dup")
-        fun second(): String = value
+    class FailsOnceSerializer : ValueSerializer<FailsOnce>() {
+        override fun createContextual(ctxt: SerializationContext, property: BeanProperty?): ValueSerializer<*> {
+            check(asked.incrementAndGet() > 1) { "the first lookup fails" }
+            return this
+        }
+
+        override fun serialize(value: FailsOnce, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.sku)
+        }
+
+        companion object {
+            /** How many times a serializer of this class was asked for the one of its place. */
+            val asked = AtomicInteger()
+        }
+    }
+
+    class HoldsFailsOnce(val held: FailsOnce) {
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var pin: String = ""
     }
 
     @Test
@@ -165,11 +189,15 @@ class CommandBodyPropertiesTest {
     }
 
     @Test
-    fun `a failing serializer lookup should clear caches and leave subsequent lookups healthy`() {
-        org.junit.jupiter.api.assertThrows<RuntimeException> {
-            inclusionsOf(ConflictingGetters::class.java)
-        }
-        inclusionsOf(Included::class.java)["pin"].assert().isEqualTo(JsonInclude.Include.NON_EMPTY)
+    fun `a class whose serializer failed half built should be built anew, not taken from the cache`() {
+        FailsOnceSerializer.asked.set(0)
+        assertThrownBy<RuntimeException> { inclusionsOf(HoldsFailsOnce::class.java) }
+        FailsOnceSerializer.asked.get().assert().isEqualTo(1)
+
+        inclusionsOf(HoldsFailsOnce::class.java)["pin"].assert().isEqualTo(JsonInclude.Include.NON_EMPTY)
+        // Kept in the cache, the half-built serializer answers too, and never asks for its property's again.
+        FailsOnceSerializer.asked.get().assert().isGreaterThan(1)
+        names(CommandBodyJson.tree(HoldsFailsOnce(FailsOnce("s")))).assert().containsExactly("held")
     }
 
     private fun inclusionsOf(type: Class<*>): Map<String, JsonInclude.Include> =

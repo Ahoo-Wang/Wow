@@ -16,12 +16,9 @@ package me.ahoo.wow.manifest.tools.probe
 import me.ahoo.wow.manifest.ContractShapes.Shape
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
-import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
-import tools.jackson.databind.JavaType
 import tools.jackson.databind.json.JsonMapper
-import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.IdentityHashMap
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
@@ -42,16 +39,20 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
  *   4. a readable map whose key class has no Jackson `KeyDeserializer` (e.g., `@JsonKey` or `keyUsing` without a
  *      matching `@JsonDeserialize(keyUsing = …)` or single-String creator); also checked on read-only service route
  *      requests (#9321), which skip the write-side round-trip rules (1–3);
- *   5. an unwrapped member that may be null and that Jackson's own readers read back ([UnwrappedWalk], #10409);
+ *   5. an unwrapped member that may be null, by its own type or by the type argument given to its class (#10549), and
+ *      that Jackson's own readers read back ([UnwrappedWalk], #10409);
  *   6. a member marked unwrapped that is written in one place and read in another ([UnwrappedPlaces], #10530).
+ *
+ * Each goes on to what is written in the place of a value ([WrappedValues]): what a value class, a `@JsonValue` class or
+ * a converted value is written as; the round-trip ones ([RoundTripWalk], [UnwrappedWalk]) to an any-getter's entries as
+ * well (#11158, #10531). The unsupported shapes stop at a wrapper whose schema is declared (#10389), the round-trip
+ * mismatches at none.
  */
 internal object WrittenModelRefusals {
     private val FREE_SHAPE_TYPES: Set<Class<*>> = setOf(
         Any::class.java,
         CharSequence::class.java,
     )
-
-    private val UNWALKED: List<String> = WrittenShapes.UNWALKED_PACKAGES
 
     /**
      * Refusals run before `WrittenPlaces` checks (`StoredQueryTypes`, `NestedUnwrapping`): Q2 shapes that bypass or
@@ -102,16 +103,6 @@ internal object WrittenModelRefusals {
         }.distinct()
         check(problems.isEmpty()) { shapeProblem(problems) }
 
-        val unreadableProblems = buildList {
-            (statesAndEvents + responses).distinct().forEach { root ->
-                addAll(unreadableOf(root, StateJson.mapper, declared, models))
-            }
-            (commands + requests).distinct().forEach { root ->
-                addAll(unreadableOf(root, WowJson.mapper, declared, models))
-            }
-        }.distinct()
-        check(unreadableProblems.isEmpty()) { unreadableProblem(unreadableProblems) }
-
         val roundTripProblems = buildList {
             statesAndEvents.distinct().forEach { root ->
                 addAll(roundTripOf(root, StateJson.mapper, models))
@@ -125,13 +116,23 @@ internal object WrittenModelRefusals {
         }.distinct()
         check(roundTripProblems.isEmpty()) { roundTripProblem(roundTripProblems) }
 
+        val unreadableProblems = buildList {
+            (statesAndEvents + responses).distinct().forEach { root ->
+                addAll(unreadableOf(root, StateJson.mapper, declared, models))
+            }
+            (commands + requests).distinct().forEach { root ->
+                addAll(unreadableOf(root, WowJson.mapper, declared, models))
+            }
+        }.distinct()
+        check(unreadableProblems.isEmpty()) { unreadableProblem(unreadableProblems) }
+
         val stored = UnwrappedPlaces(StateJson.mapper, command = false)
         val sent by lazy { UnwrappedPlaces(WowJson.mapper, command = true) }
         val unwrapped = statesAndEvents.distinct().map { unwrappedOf(it, stored, models) } +
             commands.distinct().map { unwrappedOf(it, sent, models) }
-        val unwrappedNulls = unwrapped.flatMap { it.nulls }
+        val unwrappedNulls = unwrapped.flatMap { it.nulls }.distinct()
         check(unwrappedNulls.isEmpty()) { unwrappedNullProblem(unwrappedNulls) }
-        val apart = unwrapped.flatMap { it.apart }
+        val apart = unwrapped.flatMap { it.apart }.distinct()
         check(apart.isEmpty()) { UnwrappedPlaces.problem(apart) }
 
         val unreadableRequestRoots = requests.distinct().mapNotNull { root ->
@@ -212,6 +213,7 @@ internal object WrittenModelRefusals {
     ) {
         val found = mutableListOf<String>()
         private val seenObjects = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
+        private val wrapped = EnteredValues()
 
         fun walk(model: WrittenModel, path: String) = walkNode(model, model.root, path)
 
@@ -232,8 +234,19 @@ internal object WrittenModelRefusals {
                     walkNode(model, branch.node, branchPath)
                 }
                 is Node.Unknown -> checkUnknown(node, path)
-                is Node.Declared, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
+                is Node.Declared -> walkWrapped(model, node, path)
+                is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
             }
+        }
+
+        /** What [node] is written as, unless a schema is declared of the class it is of, which describes it (#10389). */
+        private fun walkWrapped(model: WrittenModel, node: Node.Declared, path: String) {
+            if (WrappedValues.isDeclared(model, node, declared) || !wrapped.enter(node)) return
+            // Kotlin's Sequence is written via SequenceToIteratorConverter -> IteratorSerializer, which is not a
+            // direct contract shape; leave Sequence accepted while still refusing a direct java.util.Iterator.
+            if (node.by == Node.DeclaredBy.CONVERTER && Sequence::class.java.isAssignableFrom(node.type.rawClass)) return
+            val inside = WrappedValues.writtenIn(model, node) ?: return
+            walkNode(model, inside, path)
         }
 
         private fun walkObject(model: WrittenModel, owner: Node.Object, path: String) {
@@ -285,6 +298,9 @@ internal object WrittenModelRefusals {
                     "a supported contract type; declare the nullable supertype (for example Long? or String?) instead"
                 return
             }
+            // Growing types are owned by GrowingWalk (already run in requireEarly) and UnreadValueClasses (non-overridable);
+            // early ShapeWalk must not hijack them with an overridable schemaOverrides refusal.
+            if (earlyOnly && node.isGrowing) return
             val isEarlyCrash = node.serializer.isEmpty() || node.reason.contains("serialization order")
             if (earlyOnly && !isEarlyCrash) return
             val serializerNote = if (node.serializer.isNotEmpty()) " (${node.serializer})" else ""
@@ -294,29 +310,37 @@ internal object WrittenModelRefusals {
 
     /**
      * Walks a model to refuse any property a class reads whose value deserializer is Jackson's placeholder
-     * `AbstractDeserializer` (for example a Kotlin function type, #9178), directly or inside a readable container or
-     * reference.
+     * `AbstractDeserializer` (for example a Kotlin function type, #9178), directly or inside a readable container, a
+     * reference or a value written in the place of another ([WrappedValues]).
      */
     private class UnreadableWalk(private val declared: Set<String>) {
         val found = mutableListOf<String>()
         private val seenObjects = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
+        private val wrapped = EnteredValues()
 
-        fun walk(model: WrittenModel, path: String) = walkNode(model, model.root, path, inReadable = false)
+        fun walk(model: WrittenModel, path: String) = walkNode(model, model.root, path, inReadable = false, null)
 
-        private fun walkNode(model: WrittenModel, node: Node, path: String, inReadable: Boolean) {
+        private fun walkNode(
+            model: WrittenModel,
+            node: Node,
+            path: String,
+            inReadable: Boolean,
+            property: Node.Property?,
+        ) {
             if (node.type.rawClass.name in declared) return
             when (node) {
                 is Node.Bean -> walkObject(model, model.objectOf(node), path, inReadable)
                 is Node.Object -> walkObject(model, node, path, inReadable)
-                is Node.Array -> walkNode(model, node.element, "$path[]", inReadable)
-                is Node.Map -> walkNode(model, node.value, "$path{}", inReadable)
-                is Node.Reference -> walkNode(model, node.content, path, inReadable)
+                is Node.Array -> walkNode(model, node.element, "$path[]", inReadable, property)
+                is Node.Map -> walkNode(model, node.value, "$path{}", inReadable, property)
+                is Node.Reference -> walkNode(model, node.content, path, inReadable, property)
                 is Node.Union -> node.branches.forEach { branch ->
                     val leaf = branch.node.type.rawClass
                     val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
-                    walkNode(model, branch.node, branchPath, inReadable = false)
+                    walkNode(model, branch.node, branchPath, inReadable = false, property)
                 }
-                is Node.Unknown, is Node.Declared, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
+                is Node.Declared -> walkWrapped(model, node, path, inReadable, property)
+                is Node.Unknown, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
             }
         }
 
@@ -343,156 +367,21 @@ internal object WrittenModelRefusals {
                     "JSON has no reader for"
                 return
             }
-            val readableContainer = property.read != null &&
-                (property.node is Node.Array || property.node is Node.Map || property.node is Node.Reference)
-            walkNode(model, property.node, childPath, inReadable = readableContainer)
-        }
-    }
-
-    private class RoundTripWalk(private val checkWriteRoundTrip: Boolean = true) {
-        val found = mutableListOf<String>()
-        private val seenObjects = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
-
-        fun walk(model: WrittenModel, path: String) = walkNode(model, model.root, path, checkMapKeys = true)
-
-        private fun walkNode(model: WrittenModel, node: Node, path: String, checkMapKeys: Boolean) {
-            when (node) {
-                is Node.Bean -> walkObject(model, model.objectOf(node), path)
-                is Node.Object -> walkObject(model, node, path)
-                is Node.Array -> walkNode(model, node.element, "$path[]", checkMapKeys)
-                is Node.Map -> {
-                    if (checkMapKeys && !node.readableKey) {
-                        found += "$path{key} (${node.key.type.rawClass.name}): map key has no KeyDeserializer " +
-                            "and cannot be read back"
-                    }
-                    walkNode(model, node.key, "$path{key}", checkMapKeys)
-                    walkNode(model, node.value, "$path{}", checkMapKeys)
-                }
-                is Node.Reference -> walkNode(model, node.content, path, checkMapKeys)
-                is Node.Union -> node.branches.forEach { branch ->
-                    val leaf = branch.node.type.rawClass
-                    val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
-                    walkNode(model, branch.node, branchPath, checkMapKeys)
-                }
-                is Node.Unknown, is Node.Declared, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
-            }
+            // A bean's own reader is the property's, asked above; what a container or a wrapper holds has one of its own.
+            val holdsReadable = property.read != null && property.node !is Node.Bean
+            walkNode(model, property.node, childPath, inReadable = holdsReadable, property)
         }
 
-        private fun walkObject(model: WrittenModel, owner: Node.Object, path: String) {
-            if (!seenObjects.add(owner)) return
-            val raw = owner.type.rawClass
-            val unwalked = UNWALKED.any { raw.name.startsWith(it) }
-            if (checkWriteRoundTrip && !unwalked) {
-                checkRoundTrip(owner, raw, path)
-            }
-            val checkKeys = owner.readerKind != Node.ReaderKind.CUSTOM
-            for (property in owner.properties) {
-                walkNode(model, property.node, "$path.${property.name}", checkKeys)
-            }
-        }
-
-        private fun checkRoundTrip(owner: Node.Object, raw: Class<*>, path: String) {
-            if (raw.isEnum) {
-                found += "$path (${raw.name}): enum written as JSON object (@JsonFormat(shape = OBJECT)) cannot be read back"
-                return
-            }
-            if (owner.readerKind == Node.ReaderKind.DELEGATING && raw.isInner) {
-                found += "$path (${raw.name}): is an inner class, which Jackson builds only inside an instance of " +
-                    "${raw.enclosingClass.name} it is reading, and which the Manifest's checks do not take"
-            } else if (owner.readerKind == Node.ReaderKind.DELEGATING) {
-                found += "$path (${raw.name}): written as a JSON object but read by a " +
-                    "delegating or scalar creator that cannot read an object back"
-            }
-            if (owner.open?.anyGetter != null && owner.anySetter == null && owner.readerKind != Node.ReaderKind.CUSTOM) {
-                found += "$path (${raw.name}): declares @JsonAnyGetter without @JsonAnySetter, so flattened entries " +
-                    "cannot be read back"
-            }
-        }
-    }
-
-    /**
-     * Walks what Jackson's own readers read of a model, to refuse an unwrapped member that may be null and that one of
-     * them reads by the properties of its class. What a deserializer of the application's own reads, a class's or a
-     * property's, is not entered: it can tell a missing name from a value. A converter cannot, which is given what
-     * Jackson has read of the class it converts from: that one is walked ([modelOf]). Nor is what nothing reads back, a
-     * computed property's value. A marked member of another kind (a map, a list, a scalar) Jackson writes and reads
-     * under its own name, and a null one reads back.
-     *
-     * Of each object [written] holds, it asks as well whether a marked member is read where it is written ([places]).
-     */
-    private class UnwrappedWalk(
-        written: WrittenModel,
-        private val places: UnwrappedPlaces,
-        private val modelOf: (JavaType) -> WrittenModel,
-    ) {
-        /** The members that may be null, and those written in one place and read in another. */
-        val nulls = mutableListOf<String>()
-        val apart = mutableListOf<String>()
-
-        private val writtenTypes = written.objects.mapTo(HashSet()) { it.type }
-
-        /** Without one, an unwrapped member's names are always written, whatever a converter reads. */
-        private val leavesOut = written.objects.any { owner -> owner.properties.any { it.unwrapped?.takesNull == true } }
-        private val seenObjects = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
-
-        fun walk(model: WrittenModel, path: String) = walkNode(model, model.root, path)
-
-        private fun walkNode(model: WrittenModel, node: Node, path: String) {
-            when (node) {
-                is Node.Array -> walkNode(model, node.element, "$path[]")
-                is Node.Map -> walkNode(model, node.value, "$path{}")
-                is Node.Reference -> walkNode(model, node.content, path)
-                is Node.Union ->
-                    node.branches.forEach { walkNode(model, it.node, "$path<${it.node.type.rawClass.simpleName}>") }
-                else -> model.objectOf(node)?.let { walkObject(model, it, path) }
-            }
-        }
-
-        private fun walkObject(model: WrittenModel, owner: Node.Object, path: String) {
-            if (!seenObjects.add(owner)) return
-            val from = owner.convertedFrom
-            when {
-                from != null -> walk(modelOf(from), path)
-                owner.readerKind != Node.ReaderKind.CUSTOM -> {
-                    // What only a converter reads is written as another class, which is the one to ask.
-                    if (owner.type in writtenTypes) {
-                        val placed = {
-                            model.writtenOf(owner).filter { it.through.isNotEmpty() }.mapTo(HashSet()) { it.name }
-                        }
-                        places.apart(owner.type, placed).mapTo(apart) { (name, where) ->
-                            "$path.$name (${owner.type.rawClass.name}#$name): $where"
-                        }
-                    }
-                    owner.properties.filter { it.read != null }.forEach { walkProperty(model, owner, it, path) }
-                }
-            }
-        }
-
-        private fun walkProperty(model: WrittenModel, owner: Node.Object, property: Node.Property, path: String) {
-            val converted = property.convertedFrom?.let(modelOf)
-            if (property.readWhole && converted == null) return
-            val read = converted ?: model
-            val node = converted?.root ?: property.node
-            // A container is not unwrapped, whatever its elements are converted from.
-            val container = property.node is Node.Array || property.node is Node.Map
-            val nullableUnwrapped = property.unwrapped?.takesNull == true && !container
-            if (leavesOut && nullableUnwrapped && isReadInPlace(read, node)) {
-                val declaring = property.declaring ?: owner.type.rawClass
-                nulls += "$path.${property.name} (${declaring.name}#${property.internalName})"
-            }
-            walkNode(read, node, "$path.${property.name}")
-        }
-
-        /** Whether Jackson reads an unwrapped value, [node], from its owner's place, by the properties of its class. */
-        private fun isReadInPlace(model: WrittenModel, node: Node): Boolean = when (node) {
-            // An abstract type its reader reads as a class (`@JsonDeserialize(as = …)`).
-            is Node.Union -> node.readType != null
-            else -> model.objectOf(node)?.let {
-                it.readerKind != Node.ReaderKind.CUSTOM || it.convertedFrom != null
-            } == true
+        private fun walkWrapped(
+            model: WrittenModel,
+            node: Node.Declared,
+            path: String,
+            inReadable: Boolean,
+            property: Node.Property?,
+        ) {
+            if (WrappedValues.isDeclared(model, node, declared) || !wrapped.enter(node, inReadable)) return
+            if (!WrappedValues.isReadBack(node, property)) return
+            WrappedValues.writtenIn(model, node)?.let { walkNode(model, it, path, inReadable, null) }
         }
     }
 }
-
-/** Whether this is an inner class: a Kotlin `inner class`, a Java nested class that is not `static`. */
-private val Class<*>.isInner: Boolean get() = isMemberClass && !Modifier.isStatic(modifiers)

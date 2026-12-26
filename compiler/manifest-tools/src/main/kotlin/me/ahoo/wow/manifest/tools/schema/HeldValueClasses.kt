@@ -94,8 +94,9 @@ internal class HeldValueClass(
  */
 internal class HeldValueClasses(private val reader: JsonMapper, private val types: ValueClassTypes) {
     /**
-     * The value class [type] held as itself, which is boxed: written by Wow's serializer, by one that no row classes (the
-     * Kotlin module's of a `@JsonValue` function), or, itself a collection or a map, as what it contains.
+     * The value class [type] held as itself, which is boxed: written by Wow's serializer, by the Kotlin module's
+     * `@JsonValue` function serializer ([WrittenNode.DeclaredBy.VALUE_FUNCTION]), or, itself a collection or a map, as
+     * what it contains.
      */
     fun asItself(type: JavaType, typeId: GivenTypeId? = null, given: GivenTypeId? = null): HeldValueClass {
         val kept = types.keptBy(type)
