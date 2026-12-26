@@ -48,13 +48,13 @@ tools() {
   local archive="$bin/helm-unittest.tgz" plugin
   plugin="$(helm env HELM_PLUGINS)/unittest"
   mkdir -p "$bin" "$plugin"
-  curl -fsSLo "$archive" \
+  curl -fsSL --retry 3 --retry-delay 2 -o "$archive" \
     "https://github.com/helm-unittest/helm-unittest/releases/download/v$UNITTEST_VERSION/helm-unittest-linux-amd64-$UNITTEST_VERSION.tgz"
   echo "$UNITTEST_SHA256  $archive" | sha256sum --check --strict
   # The archive holds the plugin whole (its plugin.yaml and binary): unpacked into Helm's plugin directory, not through
   # `helm plugin install`, whose install hook would download the binary again, unchecked.
   tar -xzf "$archive" -C "$plugin"
-  curl -fsSLo "$bin/kubeconform.tar.gz" \
+  curl -fsSL --retry 3 --retry-delay 2 -o "$bin/kubeconform.tar.gz" \
     "https://github.com/yannh/kubeconform/releases/download/v$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz"
   echo "$KUBECONFORM_SHA256  $bin/kubeconform.tar.gz" | sha256sum --check --strict
   tar -xzf "$bin/kubeconform.tar.gz" -C "$bin" kubeconform
@@ -64,14 +64,34 @@ tools() {
 }
 
 # The rendered objects on stdin, held to the schemas of every version of KUBERNETES_VERSIONS.
+# Schemas are cached per Kubernetes version across all ci/*.yaml and umbrella renders so the job does not re-fetch the
+# same JSON files from raw.githubusercontent.com on every render. Transient download failures (e.g. Varnish 503 bursts
+# that outlast kubeconform's built-in 3-attempt retry) are retried against the warm cache; real schema rejections
+# (Invalid > 0) or non-download errors fail immediately.
 validate() {
-  local rendered version
+  local rendered version cache attempt out status
   rendered=$(cat)
   for version in $KUBERNETES_VERSIONS; do
-    "$bin/kubeconform" -strict -summary -kubernetes-version "$version" \
-      -schema-location default \
-      -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/$CRDS_CATALOG/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
-      <<<"$rendered"
+    cache="$bin/schemas/$version"
+    mkdir -p "$cache"
+    for attempt in 1 2 3 4 5; do
+      status=0
+      out=$("$bin/kubeconform" -strict -summary -cache "$cache" -kubernetes-version "$version" \
+        -schema-location default \
+        -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/$CRDS_CATALOG/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
+        <<<"$rendered" 2>&1) || status=$?
+      if [ "$status" -eq 0 ]; then
+        printf '%s\n' "$out"
+        break
+      fi
+      if [ "$attempt" -lt 5 ] && grep -q 'failed downloading schema' <<<"$out" && ! grep -qE 'Invalid: [1-9]' <<<"$out"; then
+        log "kubeconform $version schema download failed (attempt $attempt/5); retrying in $((attempt * 2))s"
+        sleep "$((attempt * 2))"
+        continue
+      fi
+      printf '%s\n' "$out" >&2
+      return "$status"
+    done
   done
 }
 
