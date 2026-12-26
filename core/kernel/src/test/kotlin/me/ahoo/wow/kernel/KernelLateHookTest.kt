@@ -366,30 +366,12 @@ class KernelLateHookTest {
 
         // Direct AttemptScope drains with null hook queues close atomically without any outer finally wrapper.
         val model2 = modelWith()
-        val scopes = AttemptScopes(
-            ids = IdGenerators.DEFAULT,
-            clock = { 1L },
-            reservations = null,
-            log = InMemoryEventLog(),
-            options = KernelOptions(),
-            commandTypes = CommandTypes.NONE,
-            codec = EventCodec(),
-        )
+        val scopes = testScopes()
         val encode = scopes.encoder(model2)
-        val emptyAfter = scopes.open(
-            command(model2.type.ref("t", "null-after"), Run("a")),
-            CachedState(Counter(), version = 0),
-            wait = null,
-            encode = encode,
-        )
+        val emptyAfter = openScope(scopes, model2, "null-after", encode)
         emptyAfter.afterAppend()
         assertAllLateClosed(emptyAfter, "direct empty afterAppend")
-        val emptyComp = scopes.open(
-            command(model2.type.ref("t", "null-comp"), Run("b")),
-            CachedState(Counter(), version = 0),
-            wait = null,
-            encode = encode,
-        )
+        val emptyComp = openScope(scopes, model2, "null-comp", encode)
         emptyComp.compensate()
         assertAllLateClosed(emptyComp, "direct empty compensate")
     }
@@ -456,15 +438,7 @@ class KernelLateHookTest {
         runBlocking {
             withTimeout(15.seconds) {
                 val model = modelWith()
-                val scopes = AttemptScopes(
-                    ids = IdGenerators.DEFAULT,
-                    clock = { 1L },
-                    reservations = null,
-                    log = InMemoryEventLog(),
-                    options = KernelOptions(),
-                    commandTypes = CommandTypes.NONE,
-                    codec = EventCodec(),
-                )
+                val scopes = testScopes()
                 val encode = scopes.encoder(model)
                 val pool = Executors.newSingleThreadExecutor()
                 try {
@@ -488,18 +462,18 @@ class KernelLateHookTest {
         encode: (AggregateRef, Any) -> Pair<String, tools.jackson.databind.node.ObjectNode>,
         pool: java.util.concurrent.ExecutorService,
     ) {
+        val (registerOn, drain) = hookOps(kind)
         var totalAccepted = 0
         var totalRefused = 0
         var totalLost = 0
         repeat(400) { round ->
-            val scope = scopes.open(
-                command(model.type.ref("t", "race-$kind-$seeded-$round"), Run("r")),
-                CachedState(Counter(), version = 0),
-                wait = null,
-                encode = encode,
-            )
+            val scope = openScope(scopes, model, "race-$kind-$seeded-$round", encode)
+            val gate = if (seeded && round == 0) CountDownLatch(1) to CountDownLatch(1) else null
             if (seeded) {
-                if (kind == "compensate") scope.onAppendFailure { } else scope.afterAppend { }
+                scope.registerOn {
+                    gate?.first?.countDown()
+                    gate?.second?.await(5, TimeUnit.SECONDS)
+                }
             }
             val start = CountDownLatch(1)
             val drainDone = AtomicBoolean(false)
@@ -508,16 +482,18 @@ class KernelLateHookTest {
             val refused = AtomicInteger()
             val worker = pool.submit {
                 start.countDown()
-                val register: (suspend () -> Unit) -> Unit =
-                    if (kind == "compensate") scope::onAppendFailure else scope::afterAppend
-                while (!drainDone.get()) {
+                gate?.first?.await(5, TimeUnit.SECONDS)
+                var checkedAfterDrain = false
+                while (!checkedAfterDrain && !Thread.currentThread().isInterrupted) {
+                    checkedAfterDrain = drainDone.get()
                     val done = AtomicBoolean(false)
                     val res = runCatching {
-                        register {
+                        scope.registerOn {
                             ran.incrementAndGet()
                             done.set(true)
                         }
                     }
+                    gate?.second?.countDown()
                     if (res.isFailure) {
                         res.exceptionOrNull().assert().isInstanceOf(Misuse.State::class.java)
                         refused.incrementAndGet()
@@ -530,7 +506,7 @@ class KernelLateHookTest {
                 }
             }
             start.await(5, TimeUnit.SECONDS).assert().isTrue()
-            if (kind == "compensate") scope.compensate() else scope.afterAppend()
+            scope.drain()
             drainDone.set(true)
             worker.get(5, TimeUnit.SECONDS)
             totalAccepted += accepted.get()
@@ -544,6 +520,13 @@ class KernelLateHookTest {
         }
     }
 
+    private fun hookOps(kind: String): Pair<AttemptScope.(suspend () -> Unit) -> Unit, suspend AttemptScope.() -> Unit> =
+        if (kind == "compensate") {
+            Pair({ onAppendFailure(it) }, { compensate() })
+        } else {
+            Pair({ afterAppend(it) }, { afterAppend() })
+        }
+
     private suspend fun runPutResultCloseRace(
         scopes: AttemptScopes,
         model: AggregateModel<Counter>,
@@ -554,23 +537,26 @@ class KernelLateHookTest {
         var totalRefused = 0
         var totalLost = 0
         repeat(400) { round ->
-            val scope = scopes.open(
-                command(model.type.ref("t", "race-res-$round"), Run("r")),
-                CachedState(Counter(), version = 0),
-                wait = null,
-                encode = encode,
-            )
-            scope.afterAppend { }
+            val scope = openScope(scopes, model, "race-res-$round", encode)
+            val gate = if (round == 0) CountDownLatch(1) to CountDownLatch(1) else null
+            scope.afterAppend {
+                gate?.first?.countDown()
+                gate?.second?.await(5, TimeUnit.SECONDS)
+            }
             val start = CountDownLatch(1)
             val drainDone = AtomicBoolean(false)
             val acceptedKeys = CopyOnWriteArrayList<String>()
             val refused = AtomicInteger()
             val worker = pool.submit {
                 start.countDown()
+                gate?.first?.await(5, TimeUnit.SECONDS)
                 var k = 0
-                while (!drainDone.get()) {
+                var checkedAfterDrain = false
+                while (!checkedAfterDrain && !Thread.currentThread().isInterrupted) {
+                    checkedAfterDrain = drainDone.get()
                     val key = "k-${k++}"
                     val res = runCatching { scope.putResult(key, k) }
+                    gate?.second?.countDown()
                     if (res.isFailure) {
                         res.exceptionOrNull().assert().isInstanceOf(Misuse.State::class.java)
                         refused.incrementAndGet()
@@ -592,4 +578,26 @@ class KernelLateHookTest {
         (totalAccepted > 0).assert().describedAs("putResult accepted control").isTrue()
         (totalRefused > 0).assert().describedAs("putResult refused control").isTrue()
     }
+
+    private fun testScopes(): AttemptScopes = AttemptScopes(
+        ids = IdGenerators.DEFAULT,
+        clock = { 1L },
+        reservations = null,
+        log = InMemoryEventLog(),
+        options = KernelOptions(),
+        commandTypes = CommandTypes.NONE,
+        codec = EventCodec(),
+    )
+
+    private fun openScope(
+        scopes: AttemptScopes,
+        model: AggregateModel<Counter>,
+        id: String,
+        encode: (AggregateRef, Any) -> Pair<String, tools.jackson.databind.node.ObjectNode>,
+    ): AttemptScope = scopes.open(
+        command(model.type.ref("t", id), Run("r")),
+        CachedState(Counter(), version = 0),
+        wait = null,
+        encode = encode,
+    )
 }
