@@ -1,0 +1,197 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.http.ops
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessPolicy
+import me.ahoo.wow.api.access.AccessPredicate
+import me.ahoo.wow.api.access.AccessScope
+import me.ahoo.wow.api.access.accessPolicy
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.read.Snapshot
+import me.ahoo.wow.api.schedule.ScheduleJobs
+import me.ahoo.wow.http.HttpJson
+import me.ahoo.wow.http.TENANT
+import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.WritePolicies
+import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.kernel.schedule.ScheduleJobModel
+import me.ahoo.wow.runtime.admission.ModelRegistry
+import me.ahoo.wow.runtime.state.StateHistoryIncompleteException
+import me.ahoo.wow.runtime.state.StateReads
+import me.ahoo.wow.runtime.state.StateReplayLimitException
+import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.StorageUnavailableException
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.JsonNode
+
+/**
+ * What [OpsAggregateAccess] decides beyond who owns an aggregate, which `OperatorMatrixTest` walks through every route:
+ * how a policy reads the attributes a state stores, what a state that does not read means, and whose a job's run is.
+ */
+class OpsAggregateAccessTest {
+    enum class Level { LOW, HIGH }
+
+    class Document
+
+    private val level = AccessAttribute.single<Document, Level>("level", Level::class.java)
+    private val pages = AccessAttribute.single<Document, Int>("pages", Int::class.javaObjectType)
+    private val sharedWith = AccessAttribute.multiple<Document, String>("sharedWith", String::class.java)
+
+    /** One the model does not declare, as a policy built against another version of the state may name. */
+    private val retired = AccessAttribute.single<Document, String>("retired", String::class.java)
+
+    private fun modelOf(ownership: Ownership): AggregateModel<Document> = aggregate("office", "document") {
+        ownership(ownership)
+        initial { Document() }
+        access(level) { null }
+        access(pages) { null }
+        access(sharedWith) { emptyList() }
+    }
+
+    private val ref = modelOf(Ownership.OWNER).type.ref(TENANT, "d-1")
+    private val alice = Caller.owner("alice", TENANT)
+    private val clerk = Caller.of(TENANT, subject = "clerk", tenantLevel = true)
+    private val stored = mapOf("level" to "HIGH", "pages" to 12L, "sharedWith" to listOf("alice", "bob"))
+
+    private fun stateOf(ref: AggregateRef, scope: Scope, access: Map<String, Any?> = emptyMap()): Snapshot<JsonNode> =
+        Snapshot.of(ref, 1, scope, access, false, null, 0, 0, HttpJson.mapper.createObjectNode())
+
+    /** State reads that answer [read] of the latest state alone. */
+    private fun reading(read: (AggregateRef) -> Snapshot<JsonNode>?): StateReads =
+        object : StateReads by StateReads.NONE {
+            override suspend fun latest(ref: AggregateRef): Snapshot<JsonNode>? = read(ref)
+        }
+
+    private fun accessOf(
+        model: AggregateModel<*>,
+        policy: AccessPolicy<*>? = null,
+        read: (AggregateRef) -> Snapshot<JsonNode>?,
+    ): OpsAggregateAccess = OpsAggregateAccess.of(
+        ModelRegistry(listOf(model)),
+        reading(read),
+        if (policy == null) WritePolicies.NONE else WritePolicies { type -> policy.takeIf { type == model.type } },
+    )
+
+    /** Whether [predicate], of a policy, grants alice a document that stores [access]. */
+    private fun grants(
+        access: Map<String, Any?> = stored,
+        ownership: Ownership = Ownership.OWNER,
+        predicate: AccessScope<Document>.(Caller) -> AccessPredicate,
+    ): Boolean = runBlocking {
+        val policy = accessPolicy<Document> { readWrite(predicate) }
+        val reached = accessOf(modelOf(ownership), policy) { stateOf(it, Scope("alice", "s1"), access) }
+        val reads = reached.allows(alice, ref, write = false)
+        reached.allows(alice, ref, write = true).assert().isEqualTo(reads)
+        reads
+    }
+
+    @Test
+    fun `a policy compares each stored attribute as the type its state declares`() {
+        grants { level eq Level.HIGH }.assert().isTrue()
+        grants { level eq Level.LOW }.assert().isFalse()
+        grants { not(level eq Level.LOW) }.assert().isTrue()
+        grants { pages eq 12 }.assert().isTrue()
+        grants { sharedWith contains "alice" }.assert().isTrue()
+        grants { sharedWith contains "carol" }.assert().isFalse()
+        grants { caller -> ownerAndSpace(caller) }.assert().isTrue()
+        grants(stored + ("level" to null)) { level.isNull() }.assert().isTrue()
+    }
+
+    @Test
+    fun `an attribute the aggregate does not have grants nothing, however a policy compares it`() {
+        // Stored before the state declared it, of another type than it declares now, or never declared.
+        listOf(stored - "level", stored + ("level" to "UNHEARD_OF")).forEach { access ->
+            grants(access) { level.isNull() }.assert().describedAs("$access").isFalse()
+            grants(access) { not(level eq Level.LOW) }.assert().describedAs("$access").isFalse()
+        }
+        grants(stored + ("sharedWith" to "alice")) { not(sharedWith contains "carol") }.assert().isFalse()
+        grants { retired.isNull() }.assert().isFalse()
+        grants(stored + ("retired" to "x")) { retired eq "x" }.assert().isFalse()
+        // A tenant's aggregate has no owner to compare, not even none.
+        grants(ownership = Ownership.TENANT) { AccessAttribute.OWNER.isNull() }.assert().isFalse()
+        grants(ownership = Ownership.TENANT) { not(AccessAttribute.OWNER eq "bob") }.assert().isFalse()
+        grants(ownership = Ownership.TENANT) { AccessAttribute.SPACE eq "s1" }.assert().isTrue()
+    }
+
+    @Test
+    fun `a state that does not read is no state, whatever keeps it from being read`(): Unit = runBlocking {
+        val open = accessPolicy<Document> { readWrite { allowAll() } }
+        val model = modelOf(Ownership.OWNER)
+        listOf(
+            StateReplayLimitException(ref, 10),
+            StateHistoryIncompleteException(ref, "The log lost version 2 of $ref."),
+            IllegalStateException("The event does not read."),
+            NotImplementedError("No reader."),
+        ).forEach { failure ->
+            val byDefault = accessOf(model) { throw failure }
+            byDefault.allows(alice, ref, write = false).assert().describedAs("$failure").isFalse()
+            byDefault.allows(clerk, ref, write = true).assert().describedAs("$failure").isTrue()
+            accessOf(model, open) { throw failure }.allows(clerk, ref, write = false).assert().isFalse()
+        }
+    }
+
+    @Test
+    fun `a store that is out, a cancellation and a fatal error are no answer about the aggregate`() {
+        listOf(
+            StorageUnavailableException("The log is unavailable."),
+            IllegalStateException("Busy.", StorageBusyException("The store runs as many queries as it allows.")),
+            CancellationException("The request went away."),
+            OutOfMemoryError("Java heap space"),
+        ).forEach { failure ->
+            val reached = accessOf(modelOf(Ownership.OWNER)) { throw failure }
+            assertThrows<Throwable> { runBlocking { reached.allows(alice, ref, write = false) } }.javaClass
+                .assert().isEqualTo(failure.javaClass)
+        }
+    }
+
+    @Test
+    fun `the entry of a job's manual run is whose its instance is`(): Unit = runBlocking {
+        val jobs = ScheduleJobModel.model("office", emptyList())
+        val instance = ScheduleJobs.typeOf("office").ref(TENANT, "report")
+        val run = instance.type.ref(TENANT, ScheduleJobModel.manualRunId("report", "1"))
+        val reached = accessOf(jobs) { asked -> stateOf(asked, Scope(spaceId = "s1")).takeIf { asked == instance } }
+        fun inSpace(space: String?) = Caller.of(TENANT, Scope("alice", space), subject = "alice")
+
+        listOf(instance, run).forEach { entry ->
+            // A job belongs to its tenant: its space is compared, and no owner is.
+            reached.allows(inSpace("s1"), entry, write = true).assert().isTrue()
+            reached.allows(inSpace(null), entry, write = true).assert().isTrue()
+            reached.allows(inSpace("s2"), entry, write = true).assert().isFalse()
+        }
+    }
+
+    @Test
+    fun `an aggregate no one tells of is reached by no one, and the default checks the tenant alone`(): Unit =
+        runBlocking {
+            val elsewhere = AggregateType("archive", "document").ref(TENANT, "d-1")
+            val admin = Caller.of("other", subject = "admin", crossScope = true)
+            val reached = accessOf(modelOf(Ownership.OWNER)) { stateOf(it, Scope("alice")) }
+            listOf(alice, clerk, admin).forEach { caller ->
+                listOf(false, true).forEach { write -> reached.allows(caller, elsewhere, write).assert().isFalse() }
+            }
+
+            OpsAggregateAccess.TENANTS.allows(alice, ref, write = true).assert().isTrue()
+            OpsAggregateAccess.TENANTS.allows(admin, ref, write = true).assert().isTrue()
+            OpsAggregateAccess.TENANTS.allows(Caller.owner("alice", "other"), ref, write = false).assert().isFalse()
+        }
+}

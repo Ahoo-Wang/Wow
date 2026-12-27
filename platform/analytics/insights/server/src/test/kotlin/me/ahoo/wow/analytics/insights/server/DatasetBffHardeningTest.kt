@@ -251,6 +251,13 @@ class DatasetBffHardeningTest {
                     headers.getFirst("X-Req-Hop").assert().isNull()
                     headers.getFirst("Proxy-Connection").assert().isNull()
                     headers.getFirst(HttpHeaders.CONNECTION).assert().isNull()
+                    headers.getFirst("Forwarded").assert().isNull()
+                    headers.getFirst("X-Forwarded-For").assert().isNull()
+                    headers.getFirst("X-Forwarded-Host").assert().isNull()
+                    headers.getFirst("X-Forwarded-Proto").assert().isNull()
+                    headers.getFirst("X-Forwarded-Port").assert().isNull()
+                    headers.getFirst("X-Forwarded-Prefix").assert().isNull()
+                    headers.getFirst("X-Forwarded-Custom").assert().isNull()
                 }
             }
         }
@@ -264,6 +271,13 @@ class DatasetBffHardeningTest {
                 .header(HttpHeaders.CONNECTION, "x-req-hop, , keep-alive")
                 .header("X-Req-Hop", "drop-req")
                 .header("Proxy-Connection", "keep-alive")
+                .header("Forwarded", "for=198.51.100.1;proto=https")
+                .header("X-Forwarded-For", "198.51.100.1")
+                .header("X-Forwarded-Host", "spoofed.example")
+                .header("X-Forwarded-Proto", "https")
+                .header("X-Forwarded-Port", "8443")
+                .header("X-Forwarded-Prefix", "/spoof")
+                .header("X-Forwarded-Custom", "spoofed")
                 .exchange()
                 .expectStatus().isOk
                 .expectBody().returnResult()

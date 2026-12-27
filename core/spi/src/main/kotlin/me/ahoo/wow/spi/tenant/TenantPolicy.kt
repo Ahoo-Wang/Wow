@@ -191,9 +191,12 @@ fun interface TenantPolicy {
          * Whether an aggregate of [ownership], read or changed under [predicate] (its access policy's, for the caller
          * acting in the target and for the action asked; null for one no policy governs, the default rule), is held to
          * the owner [ownerId] the target names, so that the target opens it to a caller of another tenant (#8499):
-         * - with no policy, an aggregate of [Ownership.OWNER], whose default rule compares the acting caller's owner, the
-         *   target's; one of [Ownership.TENANT] checks no owner;
-         * - with a policy, its predicate requires the owner: a comparison of [AccessAttribute.OWNER] equal to [ownerId]
+         * - one of [Ownership.TENANT] never is, with a policy or without: it records no owner, so there is none to hold
+         *   it to, whatever a predicate compares;
+         * - one of [Ownership.OWNER] with no policy is: its default rule compares the acting caller's owner, the
+         *   target's;
+         * - one of [Ownership.OWNER] with a policy is when its predicate requires the owner: a comparison of
+         *   [AccessAttribute.OWNER] equal to [ownerId]
          *   (what `ownerAndSpace(caller)` gives for the acting caller), as the predicate itself or as a conjunct of an
          *   [AccessPredicate.AllOf] at any depth; under an [AccessPredicate.AnyOf], only when each of its branches does.
          *   Anything else does not: one that compares claims alone, or the owner only in some branch, would open that
@@ -204,7 +207,7 @@ fun interface TenantPolicy {
          */
         @JvmStatic
         fun restrictsTo(ownerId: String, ownership: Ownership, predicate: AccessPredicate?): Boolean =
-            if (predicate == null) ownership == Ownership.OWNER else requiresOwner(predicate, ownerId)
+            ownership == Ownership.OWNER && (predicate == null || requiresOwner(predicate, ownerId))
 
         /**
          * The refusal of a read or a command of [type], an aggregate of [ownership], under [target], a reserved target

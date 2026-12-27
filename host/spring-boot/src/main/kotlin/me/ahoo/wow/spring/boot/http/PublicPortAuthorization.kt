@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.spring.boot.http
 
+import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.query.HttpQueries
@@ -39,10 +40,15 @@ import org.springframework.core.env.Environment
  *
  * - commands: a [CommandAuthorizer] that speaks of more than Wow's operational commands, so
  *   [CommandAuthorizer.operational] ones alone do not state it;
- * - reads: a [ReadAuthorizer]; one other than [ReadAuthorizer.ALLOW_ALL] with the query plane on, which asks it;
+ * - reads: a [ReadAuthorizer];
  * - service routes, where the Manifest has any: a [ServiceRouteAuthorizer].
  *
  * The type's `ALLOW_ALL` as a bean states that a kind is open to everyone, or decided by another gateway.
+ *
+ * What decides who reads is asked by the query plane, the state, history and trace routes included. So a node without
+ * one, `wow.query.enabled` off, that has an [AccessPolicy] or a [ReadAuthorizer] other than
+ * [ReadAuthorizer.ALLOW_ALL] does not start, in development and where CoSec decides the requests too: its state routes
+ * would answer whom those refuse.
  */
 @InternalWowApi
 class PublicPortAuthorization(
@@ -54,7 +60,14 @@ class PublicPortAuthorization(
         /** Development is the one exemption, so its key is the one a refusal names. */
         private const val KEY = "wow.dev-profiles"
 
-        /** The authorization of the node's public port, or a refusal of the start naming every kind unstated. */
+        /** What turns the query plane off, which alone asks who may read. */
+        private const val QUERY_KEY = "wow.query.enabled"
+
+        /**
+         * The authorization of the node's public port, or a refusal of the start: one naming every kind unstated, or
+         * one naming what no read would be held to for want of a query plane. [access] are the service's access
+         * policies, those of [beans] unless given.
+         */
         fun of(
             development: DevelopmentMode,
             manifest: Manifest,
@@ -65,18 +78,50 @@ class PublicPortAuthorization(
             reads: ObjectProvider<ReadAuthorizer>,
             queries: ObjectProvider<HttpQueries>,
             routes: ObjectProvider<ServiceRouteAuthorizer>,
+            access: ObjectProvider<AccessPolicy<*>> = beans.getBeanProvider(AccessPolicy::class.java),
         ): PublicPortAuthorization {
             val authorization = PublicPortAuthorization(callers, routes.orderedStream().toList())
+            val readers = reads.orderedStream().toList()
+            requireAsked(access, readers, queries)
             if (development.active || CoSecDecision.decides(environment, beans)) {
                 return authorization
             }
             val unstated = listOfNotNull(
                 unstatedCommands(commands.orderedStream().toList()),
-                unstatedReads(reads.orderedStream().toList(), queries),
+                Unstated("reads", "a ReadAuthorizer bean").takeIf { readers.isEmpty() },
                 unstatedRoutes(manifest, authorization.routes),
             )
             configCheck(unstated.isEmpty(), KEY, null, fixOf(unstated)) { reasonOf(unstated) }
             return authorization
+        }
+
+        /**
+         * Refuses a node whose reads no one would hold to its access policies or its own read authorizers [readers],
+         * since it has no query plane to ask them: whatever its profile, and whoever else decides its requests.
+         */
+        private fun requireAsked(
+            access: ObjectProvider<AccessPolicy<*>>,
+            readers: List<ReadAuthorizer>,
+            queries: ObjectProvider<HttpQueries>,
+        ) {
+            val unasked = listOfNotNull(
+                "AccessPolicy".takeIf { access.orderedStream().findFirst().isPresent },
+                "ReadAuthorizer".takeIf { readers.any { it !== ReadAuthorizer.ALLOW_ALL } },
+            )
+            if (unasked.isEmpty()) {
+                return
+            }
+            val named = unasked.inProse()
+            configCheck(
+                queries.getIfAvailable()?.reads != null,
+                QUERY_KEY,
+                false,
+                "Turn the query plane on ($QUERY_KEY=true), or take the $named beans out of the service: without " +
+                    "them, register ReadAuthorizer.ALLOW_ALL where another gateway decides who reads or everyone may.",
+            ) {
+                "The service has beans of $named and no query plane, which alone asks them: its state, version, time " +
+                    "and trace reads would answer callers they refuse."
+            }
         }
 
         private fun unstatedCommands(authorizers: List<CommandAuthorizer>): Unstated? {
@@ -89,23 +134,6 @@ class PublicPortAuthorization(
                 " CommandAuthorizer.operational decides Wow's operational commands alone."
             }
             return Unstated("commands", "a CommandAuthorizer bean", note)
-        }
-
-        private fun unstatedReads(
-            authorizers: List<ReadAuthorizer>,
-            queries: ObjectProvider<HttpQueries>,
-        ): Unstated? {
-            val stated = authorizers.isNotEmpty() &&
-                (authorizers.any { it === ReadAuthorizer.ALLOW_ALL } || queries.getIfAvailable()?.reads != null)
-            if (stated) {
-                return null
-            }
-            val note = if (authorizers.isEmpty()) {
-                ""
-            } else {
-                " A ReadAuthorizer is asked only with the query plane on (wow.query.enabled)."
-            }
-            return Unstated("reads", "a ReadAuthorizer bean", note)
         }
 
         private fun unstatedRoutes(manifest: Manifest, authorizers: List<ServiceRouteAuthorizer>): Unstated? =
@@ -154,6 +182,7 @@ class NodePublicPortAuthorization {
         reads: ObjectProvider<ReadAuthorizer>,
         queries: ObjectProvider<HttpQueries>,
         routes: ObjectProvider<ServiceRouteAuthorizer>,
+        access: ObjectProvider<AccessPolicy<*>>,
     ): PublicPortAuthorization = PublicPortAuthorization.of(
         development,
         manifest,
@@ -164,5 +193,6 @@ class NodePublicPortAuthorization {
         reads,
         queries,
         routes,
+        access,
     )
 }

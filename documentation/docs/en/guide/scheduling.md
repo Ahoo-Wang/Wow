@@ -148,7 +148,10 @@ When `wow.http.ops.enabled: true` is configured, Wow exposes two operationally a
 }
 ```
 
-Both routes require `CommandAuthorizer.operational` (or CoSec actions `wow.schedule.RunJob` / `wow.schedule.FireTimer`) and take tenant scope strictly from the JSON body's `tenantId` (never `Wow-Scope`).
+Both routes require `CommandAuthorizer.operational` (or CoSec actions `wow.schedule.RunJob` / `wow.schedule.FireTimer`) and take tenant scope strictly from the JSON body's `tenantId` (never `Wow-Scope`). An operator's role is not enough by itself:
+
+- **`run-job` on a `SYSTEM` or `SHARDED` job** takes a caller that may act across scopes, with a `tenantId` or without: the handlers run for every tenant, and `tenantId` only keeps the commands they return to one ([Actions that concern every tenant](../operate/security#whole-service-actions)). A `TENANT` job is run by a caller of its tenant, in the instance's space when the caller acts in one.
+- **`fire-timer`** takes a caller that may change the aggregate itself, by its owner, its space and its access policy; for any other it answers `404`, as for a timer that is not there ([Authorize commands](../operate/security#authorize-commands)).
 
 ## Test it {#test-it}
 

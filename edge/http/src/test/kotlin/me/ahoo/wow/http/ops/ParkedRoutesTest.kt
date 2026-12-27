@@ -78,6 +78,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
+@Suppress("LargeClass")
 class ParkedRoutesTest {
     private val type = AggregateType("shop", "cart")
     private val log = InMemoryEventLog(partitions = 2)
@@ -598,9 +599,10 @@ class ParkedRoutesTest {
             val client = client(other)
             val listed = client.list(""""limit":1""")
             listed.body!!["entries"].toList().map { it["aggregate"]["id"].asString() }.assert().containsExactly("a")
-            listed.body!!["next"].asString().assert().isEqualTo(encodeCursor(ParkedKey(ID, type.ref(TENANT, "a"))))
-            client.list(""""after":"${listed.body!!["next"].asString()}"""").body!!["entries"].toList()
-                .assert().isEmpty()
+            // The page is full, and nothing after it is the caller's: the other tenant's entries are not told of.
+            listed.body!!["next"].isNull.assert().isTrue()
+            val past = encodeCursor(ParkedKey(ID, type.ref(TENANT, "a")))
+            client.list(""""after":"$past"""").body!!["entries"].toList().assert().isEmpty()
             client.read("b", tenant = "other").status.assert().isEqualTo(404)
             listOf(OpsPaths.RETRY, OpsPaths.SKIP).forEach { action ->
                 client.act(action, "b", tenant = "other").status.assert().isEqualTo(404)
@@ -717,6 +719,153 @@ class ParkedRoutesTest {
         // Authenticated empty-body POST without Content-Type is still refused with 415 to require CORS preflight.
         client.post("${OpsPaths.PARKED}/${OpsPaths.LIST}", body = null, untyped = true).status.assert().isEqualTo(415)
     }
+
+    @Test
+    fun `listing skips hidden entries and never emits a cursor naming an unreadable entry`(): Unit = runBlocking {
+        val paymentType = AggregateType("shop", "payment")
+        ledger.replace(null, ParkedAggregate(ID, paymentType.ref(TENANT, "p-secret"), 0, 1, "secret", FAILED_AT))
+        park("c-1")
+        park("c-2")
+        val partialAuthorizer = CommandAuthorizer.operational { _, action ->
+            if (action.ref.type == paymentType) Authorization.Denied("No payment access.") else Authorization.Allowed
+        }
+        val web = WebTestClient.bindToRouterFunction(
+            parkedRoutes(
+                ParkedOps.of(listOf(other)),
+                cartManifest(),
+                partialAuthorizer,
+                headerCallers,
+            ) { _, _ -> null },
+        ).build()
+
+        // First page of limit 1 returns c-1 (skipping hidden payment p-secret) and cursor never encodes p-secret.
+        val first = web.list(""""limit":1""")
+        first.status.assert().isEqualTo(200)
+        first.body!!["entries"].toList().map { it["aggregate"]["id"].asString() }.assert().containsExactly("c-1")
+        val firstNext = first.body["next"].asString()
+        String(java.util.Base64.getUrlDecoder().decode(firstNext)).assert().doesNotContain("p-secret", "payment")
+
+        // Second page returns c-2 and next is null (no hidden trailing payment leaked).
+        val second = web.list(""""limit":1,"after":"$firstNext"""")
+        second.status.assert().isEqualTo(200)
+        second.body!!["entries"].toList().map { it["aggregate"]["id"].asString() }.assert().containsExactly("c-2")
+        second.body["next"].isNull.assert().isTrue()
+
+        // A caller who can read nothing gets an empty page and null next when ledger is exhausted.
+        val none = client(other).list(""""limit":1""", user = "mallory")
+        none.status.assert().isEqualTo(200)
+        none.body!!["entries"].toList().assert().isEmpty()
+        none.body["next"].isNull.assert().isTrue()
+    }
+
+    @Test
+    fun `a listing that stops on entries it hides goes on from a sealed cursor, which tells nothing of them`(): Unit =
+        runBlocking {
+            val accountType = AggregateType("shop", "account")
+            // As many as a listing reads at most, each before the one entry the caller may read.
+            repeat(1_000) { n ->
+                val hidden = accountType.ref(TENANT, "secret-$n")
+                ledger.replace(null, ParkedAggregate(ID, hidden, 0, 1, "secret", FAILED_AT))
+            }
+            park("c-1")
+            val access = OpsAggregateAccess { _, ref, _ -> ref.type != accountType }
+            fun web() = WebTestClient.bindToRouterFunction(
+                parkedRoutes(
+                    ParkedOps.of(listOf(other)),
+                    cartManifest(),
+                    authorizer,
+                    headerCallers,
+                    access = access,
+                ) { _, _ -> null },
+            ).build()
+            val client = web()
+
+            val first = client.list(""""limit":1""")
+            first.status.assert().isEqualTo(200)
+            first.body!!["entries"].toList().assert().isEmpty()
+            val next = first.body["next"].asString()
+            next.assert().startsWith("s1.")
+            val sealed = java.util.Base64.getUrlDecoder().decode(next.removePrefix("s1."))
+            String(sealed, Charsets.ISO_8859_1).assert().doesNotContain("secret", "account", TENANT, NAME)
+            // Nor is the same place sealed alike twice.
+            client.list(""""limit":1""").body!!["next"].asString().assert().isNotEqualTo(next)
+            // The authorizer never hears of an entry whose aggregate the caller does not reach.
+            actions.assert().isEmpty()
+
+            val second = client.list(""""limit":1,"after":"$next"""")
+            second.body!!["entries"].toList().map { it["aggregate"]["id"].asString() }.assert().containsExactly("c-1")
+            second.body["next"].isNull.assert().isTrue()
+
+            // Changed, cut short, of another version, or sealed by another node: no cursor of this listing.
+            val changed = sealed.copyOf().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }
+            listOf(
+                "s1." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(changed),
+                next.dropLast(8),
+                "s1.",
+                "s1.AAAA",
+                "s1.not base64",
+                "s2." + next.removePrefix("s1."),
+                next.removePrefix("s1."),
+                web().list(""""limit":1""").body!!["next"].asString(),
+            ).forEach { cursor ->
+                val refused = client.list(""""after":"$cursor"""")
+                refused.assertMalformed()
+                refused.body!!["detail"].asString().assert().describedAs(cursor)
+                    .isEqualTo("after is not a cursor of this listing.")
+            }
+        }
+
+    @Test
+    fun `an aggregate the caller does not reach answers as one not parked, before anyone authorizes it`(): Unit =
+        runBlocking {
+            park("a")
+            val asked = CopyOnWriteArrayList<Boolean>()
+            fun web(authorizer: CommandAuthorizer?) = WebTestClient.bindToRouterFunction(
+                parkedRoutes(
+                    ParkedOps.of(listOf(other)),
+                    cartManifest(),
+                    authorizer,
+                    headerCallers,
+                    access = { _, ref, write ->
+                        asked += write
+                        ref.id != "a"
+                    },
+                ) { _, _ -> null },
+            ).build()
+            val client = web(authorizer)
+            val acts = mapOf(
+                OpsPaths.ENTRY to "",
+                OpsPaths.RETRY to "",
+                // Refused for what it names before what it leaves out is told: a skip takes its failedAt.
+                OpsPaths.SKIP to "",
+                OpsPaths.MARK_RECOVERABLE to """"recoverable":"unrecoverable"""",
+                OpsPaths.APPLY_RETRY_SPEC to """"maxRetries":0""",
+            )
+            val before = ledger.parked(ID, type.ref(TENANT, "a"))
+            acts.forEach { (action, members) ->
+                val hidden = client.act(action, "a", members)
+                hidden.status.assert().describedAs(action).isEqualTo(404)
+                actions.assert().isEmpty()
+                // As the answer of an entry that is not there, but for the name.
+                hidden.body!!["detail"].asString().assert().isEqualTo("$KEY has not parked shop.cart/$TENANT/a.")
+            }
+            asked.assert().containsExactly(false, true, true, true, true)
+            val absent = client.read("absent")
+            absent.body!!["detail"].asString().assert().isEqualTo("$KEY has not parked shop.cart/$TENANT/absent.")
+            absent.body.propertyNames().toList().assert()
+                .isEqualTo(client.read("a").body!!.propertyNames().toList())
+            ledger.parked(ID, type.ref(TENANT, "a")).assert().isEqualTo(before)
+
+            // Without an authorizer that decides them, each is refused alike whatever is there, another tenant's too.
+            asked.clear()
+            acts.forEach { (action, members) ->
+                listOf(TENANT, "other").forEach { tenant ->
+                    val refused = web(null).act(action, "a", members, tenant = tenant)
+                    refused.status.assert().describedAs("$action $tenant").isEqualTo(403)
+                }
+            }
+            asked.assert().isEmpty()
+        }
 
     private fun Answer.assertMalformed() {
         status.assert().isEqualTo(400)

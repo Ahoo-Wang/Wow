@@ -1,0 +1,209 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.http.ops
+
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessPolicy
+import me.ahoo.wow.api.access.AccessPredicate
+import me.ahoo.wow.api.access.ScopeAccess
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.read.NodeQueryApi
+import me.ahoo.wow.api.read.Snapshot
+import me.ahoo.wow.api.schedule.ScheduleJobs
+import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.WritePolicies
+import me.ahoo.wow.kernel.declares
+import me.ahoo.wow.kernel.schedule.ScheduleJobModel
+import me.ahoo.wow.runtime.admission.ModelRegistry
+import me.ahoo.wow.runtime.state.StateReads
+import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.causesOf
+import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.redacted
+import me.ahoo.wow.spi.tenant.TenantPolicy
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.JsonNode
+
+/**
+ * Whether the caller of an operator's route reaches the aggregate the route is on: a parked entry's ([parkedRoutes]) or
+ * a timer's or a job's ([scheduleOpsRoutes]). It is the boundary the aggregate's own reads and commands keep, its
+ * tenant, owner, space and access policy, so an operator's role opens no aggregate the caller could not read or change
+ * itself. A route asks it before its authorizer, and answers a refusal as it answers an aggregate that is not there.
+ */
+@InternalWowApi
+fun interface OpsAggregateAccess {
+    /** Whether [caller] may change [ref] when [write], else read it; false for what cannot be told. */
+    suspend fun allows(caller: Caller, ref: AggregateRef, write: Boolean): Boolean
+
+    @InternalWowApi
+    companion object {
+        /**
+         * The caller's tenants alone ([TenantPolicy.reaches]), whoever owns an aggregate there: for routes built
+         * without a node to read its aggregates from. A host gives its routes the node's ([of]).
+         */
+        @JvmField
+        val TENANTS: OpsAggregateAccess =
+            OpsAggregateAccess { caller, ref, _ -> TenantPolicy.reaches(caller, ref.tenantId) }
+
+        /**
+         * The boundary of a node's aggregates. A caller reaches none outside its tenants ([TenantPolicy.reaches]).
+         *
+         * Of an aggregate the node serves ([models]), judged on its latest state ([states]):
+         * - one an access policy governs ([policies]) is reached when the policy's predicate for the caller, `write` or
+         *   `read`, holds of it, as its commands and reads are decided, and never without a state to compare;
+         * - any other by the default rule ([ScopeAccess]) on its owner and space. Without a state, not created yet or
+         *   not readable, it is reached only by a caller that rule restricts in nothing there: one of its whole
+         *   tenant, or any of an aggregate that belongs to its tenant, who acts in no space.
+         *
+         * A caller that may act across scopes is judged in the aggregate's own tenant and scope, so its roles and
+         * claims still meet the policy.
+         *
+         * An aggregate of another context is read when [queries] show the caller its state, and never changed: this
+         * node does not know who may change it.
+         *
+         * A job's instance decides for the entries of its manual runs ([ScheduleJobModel.jobOf]).
+         */
+        fun of(
+            models: ModelRegistry,
+            states: StateReads,
+            policies: WritePolicies,
+            queries: NodeQueryApi? = null,
+        ): OpsAggregateAccess = NodeAggregateAccess(models, states, policies, queries)
+    }
+}
+
+private class NodeAggregateAccess(
+    private val models: ModelRegistry,
+    private val states: StateReads,
+    private val policies: WritePolicies,
+    private val queries: NodeQueryApi?,
+) : OpsAggregateAccess {
+    override suspend fun allows(caller: Caller, ref: AggregateRef, write: Boolean): Boolean {
+        if (!TenantPolicy.reaches(caller, ref.tenantId)) {
+            return false
+        }
+        val model = models.find(ref.type) ?: return !write && isShownElsewhere(caller, ref)
+        val policy = policies.of(ref.type) ?: return allowsByDefault(caller, ref, model)
+        val state = stateOf(ref) ?: return false
+        val acting =
+            if (caller.isUnconfined) caller.copyWith(tenantId = ref.tenantId, scope = state.scope) else caller
+        return allowsByPolicy(policy, acting, model, state, write)
+    }
+
+    /** Whether this caller reaches every tenant, and so acts in the scope of the aggregate it asks for. */
+    private val Caller.isUnconfined: Boolean get() = TenantPolicy.confinedTo(this) == null
+
+    private suspend fun allowsByDefault(caller: Caller, ref: AggregateRef, model: AggregateModel<*>): Boolean {
+        // One that may act across scopes acts in the aggregate's own: the rule restricts it in nothing.
+        val rule = if (caller.isUnconfined) AccessPredicate.Allowed else ScopeAccess.of(caller, model.ownership)
+        return rule === AccessPredicate.Allowed || stateOf(ref)?.let { ScopeAccess.allows(rule, it.scope) } == true
+    }
+
+    private fun allowsByPolicy(
+        policy: AccessPolicy<*>,
+        acting: Caller,
+        model: AggregateModel<*>,
+        state: Snapshot<JsonNode>,
+        write: Boolean,
+    ): Boolean {
+        val declared = declaredOf(model, state.access)
+        val predicate = if (write) policy.write(acting, model.ownership) else policy.read(acting, model.ownership)
+        return predicate
+            .reading { model.declares(it) && (it.name in AccessAttribute.BUILT_IN || it.name in declared) }
+            .allows {
+                if (it.name in AccessAttribute.BUILT_IN) ScopeAccess.valueOf(it, state.scope) else declared[it.name]
+            }
+    }
+
+    /** The latest state of [ref], a job's instance for its manual runs; null when there is none or it does not read. */
+    private suspend fun stateOf(ref: AggregateRef): Snapshot<JsonNode>? = readOrNull(ref) {
+        val isJob = ref.type.name == ScheduleJobs.AGGREGATE
+        states.latest(if (isJob) ref.type.ref(ref.tenantId, ScheduleJobModel.jobOf(ref.id)) else ref)
+    }
+
+    /** Whether the node's queries show [caller] the state of [ref], of a context this node does not serve. */
+    private suspend fun isShownElsewhere(caller: Caller, ref: AggregateRef): Boolean {
+        val api = queries ?: return false
+        return readOrNull(ref) {
+            val scoped = if (caller.isUnconfined) {
+                api.of(caller, TargetScope.of(ref.tenantId, Scope.NONE))
+            } else {
+                api.of(caller)
+            }
+            scoped.snapshots(ref.type).state(ref.id)?.takeIf { it.ref == ref }
+        } != null
+    }
+
+    /**
+     * What [read] gives of [ref]; null when it is refused or fails, since what cannot be told is not reached. A store
+     * that is out, a cancellation and an error fatal to the JVM pass: none of them says anything of [ref].
+     */
+    @Suppress("TooGenericExceptionCaught") // Whatever keeps a state from being read keeps the caller from it.
+    private inline fun <T : Any> readOrNull(ref: AggregateRef, read: () -> T?): T? = try {
+        read()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Throwable) {
+        Fatals.fatalIn(failure)?.let { throw it }
+        if (causesOf(failure).any { it is StorageUnavailableException }) {
+            throw failure
+        }
+        logger.debug(failure.redacted()) { "The state of $ref does not read: no operator is judged on it." }
+        null
+    }
+
+    private companion object {
+        val logger = KotlinLogging.logger {}
+    }
+}
+
+/**
+ * The declared access attributes of [model] that [stored] holds, by name, each value of its attribute's type as a
+ * policy compares it: an enum by its constant, a number as its class, several values as a set. One [stored] has no key
+ * of, or whose value is of no such type, is left out: it is no value, not even null.
+ */
+private fun declaredOf(model: AggregateModel<*>, stored: Map<String, Any?>): Map<String, Any?> = buildMap {
+    model.accessAttributes.filter { it.name in stored }.forEach { attribute ->
+        val value = stored[attribute.name]
+        try {
+            when {
+                value == null -> put(attribute.name, null)
+                !attribute.multiple -> put(attribute.name, WowJson.mapper.convertValue(value, attribute.type))
+                value is Collection<*> ->
+                    put(attribute.name, value.mapTo(HashSet()) { WowJson.mapper.convertValue(it, attribute.type) })
+            }
+        } catch (_: JacksonException) {
+            // Of another type than the model declares: left out, so a comparison of it holds neither way.
+        }
+    }
+}
+
+/**
+ * This predicate as it reads an aggregate that has only the attributes [has] holds of: a comparison of any other holds
+ * neither way, `isNull()` included ([AccessPredicate.Unknown]), as the kernel and the queries read it.
+ */
+private fun AccessPredicate.reading(has: (AccessAttribute<*, *>) -> Boolean): AccessPredicate = when (this) {
+    is AccessPredicate.Comparison -> if (has(attribute)) this else AccessPredicate.Unknown
+    is AccessPredicate.Not -> AccessPredicate.Not(predicate.reading(has))
+    is AccessPredicate.AllOf -> AccessPredicate.AllOf(predicates.map { it.reading(has) })
+    is AccessPredicate.AnyOf -> AccessPredicate.AnyOf(predicates.map { it.reading(has) })
+    else -> this
+}
