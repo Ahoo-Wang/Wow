@@ -26,13 +26,15 @@ import me.ahoo.wow.mongo.reservation.MongoReservationStore
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.mongo.timer.MongoTimerStore
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.store.StoreConfig
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
 
 /**
  * A store asks the server whether it shards once, as it is built: never lazily on its first write, where the round
- * trip would wait under a lock and a server that cannot answer would fail a command rather than the start.
+ * trip would wait under a lock and a server that cannot answer would fail a command rather than the start. The timer
+ * store shards nothing, and asks nothing.
  */
 class MongoStoreShardingTest {
     /** The `hello` commands the admin database received. */
@@ -60,7 +62,6 @@ class MongoStoreShardingTest {
     /** Stores that only need to know whether the server is a mongos when they shard collections they create. */
     private val shardingOnlyStores: List<(MongoSharding, Ddl) -> Any> = listOf(
         { sharding, ddl -> MongoSnapshotStore(client, DATABASE, CONTEXT, ddl = ddl, sharding = sharding) },
-        { sharding, ddl -> MongoTimerStore(client, DATABASE, CONTEXT, 2, ddl = ddl, sharding = sharding) },
         { sharding, ddl -> MongoReservationStore(client, DATABASE, ddl = ddl, sharding = sharding) },
     )
 
@@ -69,8 +70,17 @@ class MongoStoreShardingTest {
         MongoEventLog(client, DATABASE, CONTEXT, 2, options = MongoEventLogOptions(ddl = ddl, sharding = sharding))
     }
 
-    /** Each store of a context, built with [sharding] and [ddl]. */
+    /** Each store of a context that shards its collections, built with [sharding] and [ddl]. */
     private val stores: List<(MongoSharding, Ddl) -> Any> = listOf(eventLog) + shardingOnlyStores
+
+    @Test
+    fun `the timers of a store that shards should not ask the server, reachable or not`() {
+        unreachable = true
+        MongoStore(StoreConfig("main", "mongo"), client, DATABASE, sharding = MongoSharding.AUTO)
+            .timers(CONTEXT, 2).assert().isInstanceOf(MongoTimerStore::class.java)
+        Ddl.entries.forEach { ddl -> MongoTimerStore(client, DATABASE, CONTEXT, 2, ddl = ddl) }
+        hellos.assert().isZero()
+    }
 
     @Test
     fun `each store should ask the server once, as it is built`() {

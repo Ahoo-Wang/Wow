@@ -198,7 +198,7 @@
   }, {
     "name" : "wow.stores.<name>.sharding",
     "type" : "me.ahoo.wow.mongo.MongoSharding",
-    "description" : "On mongo: whether a store on a sharded cluster shards its log, snapshot, timer and reservation collections when it creates them: auto when connected to a mongos with ddl auto, none for a cluster its operators shard.",
+    "description" : "On mongo: whether a store on a sharded cluster shards its log, snapshot and reservation collections when it creates them: auto when connected to a mongos with ddl auto, none for a cluster its operators shard.",
     "sourceType" : "me.ahoo.wow.mongo.MongoStoreProvider",
     "defaultValue" : "auto"
   }, {

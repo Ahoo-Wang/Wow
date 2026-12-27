@@ -36,7 +36,6 @@ import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.MongoOperators
 import me.ahoo.wow.mongo.MongoRules
-import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.MongoShards
 import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.MongoUniqueKeys
@@ -70,10 +69,11 @@ import kotlin.time.Duration
  * and `key`.
  *
  * A timer is in its owner's partition, among the [partitions] of the context's log ([Timer.partition]). On a sharded
- * cluster each collection is sharded by `{partition: 1}`, one chunk per partition, spread over the shards while it is
- * new (as the log is): every filter by owner carries the owner's partition, so the reads and
- * writes by owner and the due read of a node's partitions reach the shards of those partitions alone, and the key
- * stays unique across the shards. A retry's read of a target's parked timers ([parked]) asks every shard.
+ * cluster the store shards no timer collection: each stays whole on the database's primary shard. Operators may shard
+ * one by `{partition: 1}`, whose `shard_key` index the store then checks: every filter by owner carries the owner's
+ * partition, so the reads and writes by owner and the due read of a node's partitions reach the shards of those
+ * partitions alone, and the key stays unique across the shards. A retry's read of a target's parked timers ([parked])
+ * asks every shard.
  *
  * Every write is one single-document operation, but for [cancelAll] and [settle]. A put is a conditional upsert (see
  * [conditionalUpsert]) whose filter admits only another timer at the same or a later version; a cancel is a
@@ -94,7 +94,7 @@ import kotlin.time.Duration
  */
 @InternalWowApi
 class MongoTimerStore(
-    private val client: MongoClient,
+    client: MongoClient,
     databaseName: String,
     private val context: String,
     /** The partitions of the context's log: a timer is in its owner's. */
@@ -102,8 +102,6 @@ class MongoTimerStore(
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
     /** How the store's collections and indexes are managed: created when missing by default. */
     private val ddl: Ddl = Ddl.AUTO,
-    /** Whether the store shards its collections on a sharded cluster. */
-    sharding: MongoSharding = MongoSharding.AUTO,
     /** How long each of its calls may take (`wow.mongo.operation-timeout`, [MongoTimeouts]). */
     operationTimeout: Duration = MongoTimeouts.OPERATION,
 ) : TimerStore {
@@ -115,12 +113,6 @@ class MongoTimerStore(
 
     /** The registry's record of the context's timer collections, and those this store has in hand of it. */
     private val registry = MongoTimerRegistry(database, context, ddl)
-
-    /**
-     * Whether this store shards its collections: asked of the server once, as the store is built when its port opens,
-     * so a server that cannot answer fails the start, and no first write waits on the round trip under a lock.
-     */
-    private val sharded: Boolean = sharding.shards(client, ddl)
 
     /** The timer collections whose creation and registration this store has made sure of, each once. */
     private val ensured = EnsuredOnce<String, TimerCollection>()
@@ -167,18 +159,16 @@ class MongoTimerStore(
     }
 
     /**
-     * Claims the format of [aggregate]'s collection, creates its indexes ([MongoTimerIndexes]), shards it on a sharded
-     * cluster and records it in the registry. Each step is idempotent, so nodes creating one collection at once agree;
-     * two aggregates that take one name are refused.
+     * Claims the format of [aggregate]'s collection, creates its indexes ([MongoTimerIndexes]), checks the index of its
+     * shard key when it is sharded ([MongoShards.checkTimers]) and records it in the registry. Each step is idempotent,
+     * so nodes creating one collection at once agree; two aggregates that take one name are refused.
      */
     private fun ensure(aggregate: String): TimerCollection {
         val collection = TimerCollection(aggregate, database.getCollection(collectionName(aggregate)))
         val timers = collection.timers
         registry.claim(collection)
         MongoTimerIndexes.ALL.forEach { MongoFormat.index(timers, it, ddl) }
-        if (sharded) {
-            MongoShards.shardTimers(client, database, timers, partitions)
-        } else if (ddl.checks) {
+        if (ddl.checks) {
             MongoShards.checkTimers(timers)
         }
         registry.record(collection)

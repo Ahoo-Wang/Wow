@@ -38,6 +38,8 @@ import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.config.DevelopmentMode
 import me.ahoo.wow.spring.boot.query.QueryProperties
 import me.ahoo.wow.spring.boot.store.BeanStoreResources
+import me.ahoo.wow.spring.boot.store.HostBackends
+import me.ahoo.wow.spring.boot.store.LogPartitions
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.boot.autoconfigure.AutoConfiguration
@@ -64,7 +66,8 @@ import kotlin.time.Duration
  * - **Sink**: [PublishedSinks.topics] over the producer, one subscription per stream the Manifest publishes, each
  *   written to its topic after the transport's `topics.prefix` (`wow.kafka.topics.prefix`), masked by the node's
  *   [StateMasks] (the query side's, which the host declares): its `DISPLAY` values too, unless the stream is declared
- *   revealing and `wow.query.sensitivity.display-shared` is on ([PublicationMasks]).
+ *   revealing and `wow.query.sensitivity.display-shared` is on ([PublicationMasks]). Each record goes to its aggregate's
+ *   partition in its log ([LogPartitions]).
  * - **Source**: the [SourceTopics] over the source, the producer and the admin, after the same prefix, with the
  *   transport's `command-intake.enabled`, `ddl` and `topics.partition-refresh-interval` ([TopicTransportOptions], which every
  *   topic transport has): the subscriptions of other contexts' streams read through it, and a saga's commands to
@@ -162,11 +165,12 @@ class TransportAutoConfiguration {
             selected: SelectedTransport,
             masks: StateMasks,
             environment: Environment,
+            backends: ObjectProvider<HostBackends>,
         ): PublishedSinks = PublishedSinks.topics(
             manifest,
             producer,
             PublicationMasks(masks, QueryProperties.displaySharedOf(environment)),
-            WowProperties.of(environment).log.partitions,
+            LogPartitions.ofPublished(WowProperties.of(environment).log.partitions, manifest, backends),
             selected.topicPrefix,
         )
 

@@ -34,19 +34,21 @@ import kotlin.time.toKotlinDuration
 @InternalWowApi
 class LogProperties {
     /**
-     * The partitions of each context's log: fixed once the log is created, a power of two that divides 4096,
-     * refused at start otherwise.
+     * The partitions of each context's log, a power of two that divides 4096. When unset, an existing log keeps the count
+     * it was created with, and a new one is created with 64. The count is fixed once the log is created: one set to
+     * another count, or to one that is not valid, is refused at start.
      */
-    var partitions: Int = DEFAULT_PARTITIONS
+    var partitions: Int? = null
         get() {
             // Checked on every read, not where it is bound: a refusal names the key, no read takes a refused value.
+            val value = field ?: return null
             configCheck(
-                Partitioner.isValidPartitions(field),
+                Partitioner.isValidPartitions(value),
                 "wow.log.partitions",
-                field,
+                value,
                 "Set a power of two that divides ${Partitioner.SLOTS}, such as $DEFAULT_PARTITIONS.",
             ) { "A partition is a hash slot modulo the count, which is fixed once the log is created." }
-            return field
+            return value
         }
 
     /** How often the tail of a PostgreSQL or MongoDB log polls while it finds entries. */

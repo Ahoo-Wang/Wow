@@ -45,6 +45,8 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
+import org.bson.types.MaxKey
+import org.bson.types.MinKey
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -65,14 +67,12 @@ class MongoShardingTest {
     }
 
     @Test
-    fun `a new log collection is sharded by partition, a chunk each, spread over the shards`(): Unit = runBlocking {
+    fun `a new log collection is sharded by partition, two contiguous ranges a shard, spread over the shards`(): Unit = runBlocking {
         val context = MongoLogFixture.newContext()
         val log = MongoLogFixture.log(PARTITIONS, context, aggregates = listOf("order"))
         val namespace = "${MongoLogFixture.DATABASE}.${MongoNames.of("wow_log", context, "order")}"
         keyOf(namespace).assert().isEqualTo(Document("partition", 1))
-        val chunks = chunksOf(namespace)
-        chunks.size.assert().isEqualTo(PARTITIONS)
-        chunks.groupingBy { it.getString("shard") }.eachCount().values.assert().containsOnly(PARTITIONS / 2)
+        assertSplitInRanges(namespace, PARTITIONS)
 
         // The log works across them: an append in each partition, each read back by its aggregate and its tail.
         val type = AggregateType(context, "order")
@@ -84,6 +84,14 @@ class MongoShardingTest {
             log.tail(Partitioner.partitionOf(type.ref("tenant", id), PARTITIONS), null).first().stream.ref.id
                 .assert().isEqualTo(id)
         }
+    }
+
+    @Test
+    fun `a new log collection of the default partitions is split into two ranges a shard, not a chunk a partition`() {
+        val context = MongoLogFixture.newContext()
+        MongoLogFixture.log(MongoEventLog.DEFAULT_PARTITIONS, context, aggregates = listOf("order"))
+        val namespace = "${MongoLogFixture.DATABASE}.${MongoNames.of("wow_log", context, "order")}"
+        assertSplitInRanges(namespace, MongoEventLog.DEFAULT_PARTITIONS)
     }
 
     @Test
@@ -203,27 +211,51 @@ class MongoShardingTest {
     }
 
     @Test
-    fun `a type's timer collection is sharded by partition, its reads by owner on one shard, its due read on all`(): Unit =
+    fun `a type's timer collection stays unsharded, its puts and reads working all the same`(): Unit = runBlocking {
+        val context = MongoLogFixture.newContext()
+        val store = MongoTimerStore(client, MongoLogFixture.DATABASE, context, PARTITIONS)
+            .also { it.createSchema() }
+        val type = AggregateType(context, "order")
+        val owners = idsForAllPartitions(type).map { type.ref("tenant", it) }
+        owners.size.assert().isEqualTo(PARTITIONS)
+        owners.forEach { store.put(timer(it)).assert().isTrue() }
+        assertUnshardedTimers(store)
+        store.due((0 until PARTITIONS).toSet(), Long.MAX_VALUE, 100).map { it.owner }.assert()
+            .containsExactlyInAnyOrderElementsOf(owners)
+        owners.forEach { store.find(it, "k")?.owner.assert().isEqualTo(it) }
+    }
+
+    @Test
+    fun `a timer collection its operators sharded by partition keeps serving, a read by owner on one shard`(): Unit =
         runBlocking {
             val context = MongoLogFixture.newContext()
             val store = MongoTimerStore(client, MongoLogFixture.DATABASE, context, PARTITIONS)
                 .also { it.createSchema() }
             val type = AggregateType(context, "order")
-            // An owner in each partition, so the timers are on both shards.
             val owners = idsForAllPartitions(type).map { type.ref("tenant", it) }
-            owners.size.assert().isEqualTo(PARTITIONS)
             owners.forEach { store.put(timer(it)).assert().isTrue() }
+            val timers = client.getDatabase(MongoLogFixture.DATABASE).getCollection(store.collectionName("order"))
+            MongoShards.shardLog(client, client.getDatabase(MongoLogFixture.DATABASE), timers, PARTITIONS)
             val namespace = "${MongoLogFixture.DATABASE}.${store.collectionName("order")}"
             keyOf(namespace).assert().isEqualTo(Document("partition", 1))
-            chunksOf(namespace).groupingBy { it.getString("shard") }.eachCount().values.assert()
-                .containsOnly(PARTITIONS / 2)
-            // Decision D308: the due read of every partition takes the timers of both shards, in one aggregation.
-            store.due((0 until PARTITIONS).toSet(), Long.MAX_VALUE, 100).map { it.owner }.assert()
+            // It held timers already, so it is one chunk: split and moved in halves, the timers are on both shards.
+            val admin = client.getDatabase("admin")
+            val middle = Document("partition", PARTITIONS / 2)
+            admin.runCommand(Document("split", namespace).append("middle", middle))
+            val here = chunksOf(namespace).first().getString("shard")
+            val other = admin.runCommand(Document("listShards", 1)).getList("shards", Document::class.java)
+                .map { it.getString("_id") }.first { it != here }
+            admin.runCommand(Document("moveChunk", namespace).append("find", middle).append("to", other))
+            chunksOf(namespace).mapTo(HashSet()) { it.getString("shard") }.assert().hasSize(2)
+
+            // A start checks its shard key's index, and serves it.
+            val restarted = MongoTimerStore(client, MongoLogFixture.DATABASE, context, PARTITIONS)
+                .also { it.createSchema() }
+            restarted.due((0 until PARTITIONS).toSet(), Long.MAX_VALUE, 100).map { it.owner }.assert()
                 .containsExactlyInAnyOrderElementsOf(owners)
-            owners.forEach { store.find(it, "k")?.owner.assert().isEqualTo(it) }
             // A read by owner names the owner's partition: it targets one shard.
-            val timers = client.getDatabase(MongoLogFixture.DATABASE).getCollection(store.collectionName("order"))
             val owner = owners.first()
+            restarted.find(owner, "k")?.owner.assert().isEqualTo(owner)
             val byOwner = Filters.and(
                 Filters.eq("partition", Partitioner.partitionOf(owner, PARTITIONS)),
                 Filters.eq("aggregate.tenant_id", owner.tenantId),
@@ -296,17 +328,6 @@ class MongoShardingTest {
             .createCollection("order")
         keyOf("${MongoLogFixture.DATABASE}.${MongoNames.of("wow_log", context, "order")}").assert().isNull()
         keyOf("${MongoLogFixture.DATABASE}.${MongoSnapshotStore.collectionName(context, "order")}").assert().isNull()
-        // Its schema first, as the host makes sure of it: the shared registry is created with its format record.
-        val timers = MongoTimerStore(
-            client,
-            MongoLogFixture.DATABASE,
-            context,
-            PARTITIONS,
-            sharding = MongoSharding.NONE
-        )
-            .also { it.createSchema() }
-        timers.put(timer(AggregateType(context, "order").ref("tenant", "o-1"))).assert().isTrue()
-        keyOf("${MongoLogFixture.DATABASE}.${timers.collectionName("order")}").assert().isNull()
     }
 
     @Test
@@ -331,7 +352,33 @@ class MongoShardingTest {
 
     private fun chunksOf(namespace: String): List<Document> {
         val uuid = config.getCollection("collections").find(Filters.eq("_id", namespace)).first()!!["uuid"]
-        return config.getCollection("chunks").find(Filters.eq("uuid", uuid)).toList()
+        return config.getCollection("chunks").find(Filters.eq("uuid", uuid)).sort(Sorts.ascending("min")).toList()
+    }
+
+    /**
+     * The chunks of [namespace], a new log collection of [partitions] partitions, are its ranges
+     * ([MongoShards.logChunkBounds]), the first from `MinKey` and the last to `MaxKey`, as many on each shard.
+     */
+    private fun assertSplitInRanges(namespace: String, partitions: Int) {
+        val shardCount = client.getDatabase("admin").runCommand(Document("listShards", 1))
+            .getList("shards", Document::class.java).size
+        val bounds = MongoShards.logChunkBounds(partitions, shardCount)
+        bounds.size.assert().isEqualTo(shardCount * MongoShards.CHUNKS_PER_SHARD)
+        val chunks = chunksOf(namespace)
+        chunks.map { it.get("min", Document::class.java)["partition"] }.assert()
+            .isEqualTo(listOf<Any>(MinKey()) + bounds.drop(1))
+        chunks.map { it.get("max", Document::class.java)["partition"] }.assert()
+            .isEqualTo(bounds.drop(1) + listOf<Any>(MaxKey()))
+        chunks.groupingBy { it.getString("shard") }.eachCount().values.assert()
+            .hasSize(shardCount).containsOnly(MongoShards.CHUNKS_PER_SHARD)
+    }
+
+    /** [store]'s collection of orders is whole on the database's primary shard, with no index of a shard key. */
+    private fun assertUnshardedTimers(store: MongoTimerStore) {
+        val name = store.collectionName("order")
+        keyOf("${MongoLogFixture.DATABASE}.$name").assert().isNull()
+        client.getDatabase(MongoLogFixture.DATABASE).getCollection(name).listIndexes().map { it.getString("name") }
+            .toList().assert().isNotEmpty().doesNotContain(MongoShards.SHARD_KEY)
     }
 
     /** The shards a sharded `find`'s plan reads. */

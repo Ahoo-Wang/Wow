@@ -90,12 +90,18 @@ import javax.sql.DataSource
 class PostgresEventLog(
     private val dataSource: DataSource,
     private val context: String,
-    override val partitions: Int,
+    /** The count the log has or is created with; null for the one it was created with, else [DEFAULT_PARTITIONS]. */
+    partitions: Int? = null,
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
     /** Its settings: how its tails poll, and how it manages its tables. */
     options: PostgresEventLogOptions = PostgresEventLogOptions(),
 ) : EventLog,
     AppendConcurrency {
+    init {
+        // First, before PostgreSQL is asked anything: a count that is not valid is refused when the log is built.
+        partitions?.let(Partitioner::requirePartitions)
+    }
+
     private val ddl = options.ddl
 
     /** How long a tail reads nothing behind its partition's counter before it warns ([TailStall]). */
@@ -106,18 +112,20 @@ class PostgresEventLog(
 
     private val tables = PostgresEventLogTables(context)
 
+    /** The count given, else the one the log was created with, asked once as it is built; a given one asks nothing. */
+    override val partitions: Int =
+        partitions ?: PostgresLogCatalog.persistedPartitions(dataSource, tables) ?: DEFAULT_PARTITIONS
+
     /** A stream's columns, bound and read back. */
     private val logRows = PostgresLogRows(context)
 
     /** Where a stream is found by a key. */
     private val lookups = PostgresLogLookups(logRows)
 
-    /** Validates the partition count first: a log of another count is refused when it is built. */
-    private val pacer =
-        TailPacer(Partitioner.requirePartitions(partitions), options.pollInterval, options.maxPollInterval)
+    private val pacer = TailPacer(this.partitions, options.pollInterval, options.maxPollInterval)
 
     /** The aggregate tables of the context: created, registered and found. */
-    private val catalog = PostgresLogCatalog(dataSource, context, partitions, ddl, tables)
+    private val catalog = PostgresLogCatalog(dataSource, context, this.partitions, ddl, tables)
 
     /** The reads about a type the store cannot take as it stands. */
     private val typeRefusals = PostgresTypeRefusals(tables, catalog)
@@ -137,7 +145,7 @@ class PostgresEventLog(
 
     /** The reads of a partition: its entries in sequence order, and its head. */
     private val tailReads =
-        PostgresTailReads(dataSource, dispatcher, context, partitions, options.tailBatch, catalog, tables, logRows)
+        PostgresTailReads(dataSource, dispatcher, context, this.partitions, options.tailBatch, catalog, tables, logRows)
 
     /** The access attributes: the stamps of the streams, the pages of aggregates, and the access walks. */
     private val logAccess = PostgresLogAccess(dataSource, dispatcher, context, catalog, tables)
@@ -382,6 +390,9 @@ class PostgresEventLog(
     }
 
     internal companion object {
+        /** The partitions of a new log that is given no count. */
+        const val DEFAULT_PARTITIONS: Int = 64
+
         /** The steady merged appends in flight: matches the append queue's default steady mergers (2). */
         const val STEADY_APPENDS_IN_FLIGHT: Int = 2
 

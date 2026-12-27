@@ -64,7 +64,6 @@ class MongoRegisteredFormatsTest {
                     2,
                     Dispatchers.Unconfined,
                     ddl,
-                    MongoSharding.NONE,
                 )
                 call to Reader(timed, store::collectionName) { runBlocking { read(store) } }
             }

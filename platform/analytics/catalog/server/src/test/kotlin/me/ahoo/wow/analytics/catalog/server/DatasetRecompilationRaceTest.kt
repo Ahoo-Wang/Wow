@@ -95,7 +95,7 @@ private class HeldDatasetSnapshotBackends {
         val reservations = InMemoryReservationStore()
         return HostBackends(StoreTypes.MEMORY) { context, _ ->
             ContextBackends.of(
-                InMemoryEventLog(properties.log.partitions, context),
+                InMemoryEventLog(properties.log.partitions ?: WowProperties.DEFAULT_PARTITIONS, context),
                 checkpoints,
                 leases,
                 ledger,

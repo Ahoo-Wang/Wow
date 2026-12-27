@@ -58,39 +58,40 @@ internal object MongoShards {
     fun isMongos(client: MongoClient): Boolean =
         MongoTimeouts.ddl(client.getDatabase(ADMIN)).runCommand(Document("hello", 1)).getString("msg") == MONGOS
 
+    /** How many contiguous ranges of partitions a new log collection is split into for each shard. */
+    internal const val CHUNKS_PER_SHARD = 2
+
     /**
-     * Shards the log collection [collection] of [partitions] partitions by partition: its entries of
-     * one partition are one range, one chunk each, spread over the shards while the collection is new. The shard
-     * key's index is `(partition, _id)`: the log's unique keys are partial, and no partial index serves a shard key.
+     * Shards the log collection [collection] of [partitions] partitions by partition, so a partition's entries are in
+     * one chunk. While the collection is new, it is split into contiguous ranges of partitions, about
+     * [CHUNKS_PER_SHARD] a shard ([logChunkBounds]), spread over the shards. The shard key's index is
+     * `(partition, _id)`: the log's unique keys are partial, and no partial index serves a shard key.
      */
     fun shardLog(client: MongoClient, database: MongoDatabase, collection: MongoCollection<Document>, partitions: Int) =
-        shard(
-            client,
-            database,
-            collection,
-            Document(PARTITION, 1),
-            LOG_INDEX,
-            (0 until partitions).map { Document(PARTITION, it) },
-        )
+        shard(client, database, collection, Document(PARTITION, 1), LOG_INDEX, partitions)
+
+    /**
+     * The first partition of each range that a new log collection of [partitions] partitions is split into over
+     * [shardCount] shards: [CHUNKS_PER_SHARD] ranges a shard, no more than there are partitions, contiguous from 0 to
+     * the last partition, the larger ones first and larger by one partition at most. Given to the shards in turn, they
+     * leave the partitions of any two shards differing by one at most. Empty when there is nothing to spread: one
+     * partition, or fewer than two shards.
+     */
+    internal fun logChunkBounds(partitions: Int, shardCount: Int): List<Int> {
+        if (partitions <= 1 || shardCount < 2) return emptyList()
+        val chunkCount = minOf(partitions.toLong(), shardCount.toLong() * CHUNKS_PER_SHARD).toInt()
+        val base = partitions / chunkCount
+        val remainder = partitions % chunkCount
+        return List(chunkCount) { chunk -> chunk * base + minOf(chunk, remainder) }
+    }
 
     /** Checks the `shard_key` index of a log collection when present (under `validate`, or `auto` without sharding). */
     fun checkLog(collection: MongoCollection<Document>) = MongoFormat.indexIfPresent(collection, LOG_INDEX)
 
     /**
-     * Shards the timer collection [collection] of a log of [partitions] partitions by partition, as the
-     * log is: a timer is in its owner's partition, so the reads and writes by owner, and a node's due read, reach the
-     * shards of their partitions; the timers' unique key leads with the partition. The shard key's index is
-     * `(partition, _id)`, as the log's.
+     * Checks the `shard_key` index of a timer collection when present, the same as a log collection's: a store shards no
+     * timer collection, but operators or an earlier version may have, by partition as the log is.
      */
-    fun shardTimers(
-        client: MongoClient,
-        database: MongoDatabase,
-        collection: MongoCollection<Document>,
-        partitions: Int
-    ) =
-        shardLog(client, database, collection, partitions)
-
-    /** Checks the `shard_key` index of a timer collection when present. */
     fun checkTimers(collection: MongoCollection<Document>) = checkLog(collection)
 
     /**
@@ -127,17 +128,17 @@ internal object MongoShards {
         MongoFormat.indexIfPresent(collection, CLAIM_INDEX, database)
 
     /**
-     * Shards [collection] by [key], whose index [index] it creates and compares first ([MongoFormat.createIndex]); when
-     * [chunks] are given and the collection is new (empty, one chunk), splits it at each of them and spreads the
-     * chunks over the shards in turn.
+     * Shards [collection] by [key], whose index [index] it creates and compares first ([MongoFormat.createIndex]). One
+     * keyed by partition gives its [partitions]: with several, it is split and spread over the shards ([spread]) while
+     * it is new (empty, one chunk).
      */
-    fun shard(
+    private fun shard(
         client: MongoClient,
         database: MongoDatabase,
         collection: MongoCollection<Document>,
         key: Document,
         index: MongoIndexDefinition,
-        chunks: List<Document> = emptyList(),
+        partitions: Int = 1,
     ) {
         MongoFormat.createIndex(collection, index)
         val namespace = collection.namespace.fullName
@@ -150,8 +151,8 @@ internal object MongoShards {
                 failure,
             )
         }
-        if (chunks.isNotEmpty() && collection.estimatedDocumentCount() == 0L && chunksOf(client, namespace) == 1L) {
-            spread(admin, database, namespace, chunks)
+        if (partitions > 1 && collection.estimatedDocumentCount() == 0L && chunksOf(client, namespace) == 1L) {
+            spread(admin, database, namespace, partitions)
         }
     }
 
@@ -163,18 +164,18 @@ internal object MongoShards {
     }
 
     /**
-     * Splits [namespace] at [chunks], each the lower bound of one, and moves the n-th chunk to the n-th shard, in
-     * turn. Best effort: a node doing the same at once, or the balancer, may have moved a chunk already, and the
-     * balancer spreads what this leaves.
+     * Splits [namespace], of [partitions] partitions, into its ranges ([logChunkBounds]) and moves the n-th range to the
+     * n-th shard, in turn. Best effort: a node doing the same at once, or the balancer, may have moved a chunk already,
+     * and the balancer spreads what this leaves.
      */
-    private fun spread(admin: MongoDatabase, database: MongoDatabase, namespace: String, chunks: List<Document>) {
+    private fun spread(admin: MongoDatabase, database: MongoDatabase, namespace: String, partitions: Int) {
         val shards = admin.runCommand(Document("listShards", 1)).getList("shards", Document::class.java)
             .map { it.getString(ID) }
-        if (shards.size < 2) return
-        chunks.drop(1).forEach { bound ->
+        val bounds = logChunkBounds(partitions, shards.size).map { Document(PARTITION, it) }
+        bounds.drop(1).forEach { bound ->
             tryCommand(admin, database, Document("split", namespace).append("middle", bound))
         }
-        chunks.forEachIndexed { index, bound ->
+        bounds.forEachIndexed { index, bound ->
             val target = shards[index % shards.size]
             tryCommand(admin, database, Document("moveChunk", namespace).append("find", bound).append("to", target))
         }

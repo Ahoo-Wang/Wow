@@ -68,7 +68,7 @@ MongoDB 是 Wow 服务的默认存储（[选择存储](./choosing-storage)）。
 - **三个保存数据的成员组成的副本集**，分布在三个故障域中，不用仲裁节点（[生产部署](#in-production)）。开发以外，单机 `mongod` 上的日志会拒绝启动：日志以多数派写入，而单机服务器无法保证多数派。
 - **始终使用写关注 `majority`。** 不论客户端默认的写关注是什么，Wow 都以多数派写入每个集合，日志以及快照、定时器、预留、检查点、租约和台账都一样（[必须使用副本集](#a-replica-set-is-required)）：故障切换不会丢失任何已确认的写入。
 - **查询与追加争用时，让查询走从节点**：`wow.mongo.query-read-preference: secondaryPreferred`（[查询与读偏好](#queries-and-read-preferences)）。命令、状态读取以及 Wow 各存储的其他读取（日志、检查点、租约、定时器、预留、台账）总是读取主节点，不论连接串设置的 `readPreference` 是什么。
-- **一个副本集承载不了写入或数据时，使用分片集群**：日志和定时器按分区分片，快照和预留按租户和哈希键分片（[分片集群](#sharded-clusters)）。
+- **一个副本集承载不了写入或数据时，使用分片集群**：日志按分区分片，快照和预留按租户和哈希键分片，定时器留在一个分片上（[分片集群](#sharded-clusters)）。
 
 ## 必须使用副本集 {#a-replica-set-is-required}
 
@@ -181,15 +181,15 @@ The tail of partition 3 of shop has waited at sequence 1041, which no open block
 | --- | --- | --- |
 | `wow_log__<context>__<aggregate>` | `{partition: 1}` | 一个分区的条目是一段连续范围；版本键与请求键都以分区开头，因此仍然唯一，按聚合的读取和尾随都只访问一个分片 |
 | `wow_snapshot__<context>__<aggregate>` | `{tenant_id: 1, aggregate_id: "hashed"}` | 快照的 `_id` 就是它的键；新聚合分散到各分片，单条加载只访问一个，单租户批量加载按其键路由到对应分片、跨租户批量加载剪除未涉及的租户，单租户的查询只访问该租户的数据块 |
-| `wow_timer__<context>__<aggregate>` | `{partition: 1}` | 定时器位于其属主的分区；键（分区，属主，key）以分区开头，所以保持唯一，按属主的读写只访问一个分片，节点的到期读取只访问其分区所在的分片。恢复时读取一个目标的停放定时器会访问所有分片 |
 | `wow_reservation__<context>__<aggregate>` | `{tenant_id: 1, key_digest: "hashed"}` | 键的 `_id` 是 `{t: 租户, n: 命名空间, k: key_digest}`；键分散到各分片，预留、确认或查找一个键只访问一个分片 |
 | `wow_claim__<context>__<aggregate>` | `{tenant_id: 1, request_id: "hashed"}` | 认领的 `_id` 是 `{t: 租户, r: 请求 ID}`；认领分散到各分片，一次认领只读写一个分片，由 `_id` 保证每个请求只有一个认领 |
 
-- 新的日志或定时器集合在为空时按每个分区切块，并把各块轮流分到各分片；新的快照集合从一个数据块开始，由均衡器按数据量分散。
-- 计数器、各注册表、检查点、租约和台账都很小，不分片，留在数据库的主分片上。
+- 新的日志集合在为空时按连续的分区范围切块，每个分片约两块，块数不超过分区数，并把各块轮流分到各分片：两个分片、64 个分区时切成 4 块，每块 16 个分区。新的快照集合从一个数据块开始，由均衡器按数据量分散。
+- 定时器集合（`wow_timer__<context>__<aggregate>`）不分片，留在数据库的主分片上。要自行给它分片，使用 `{partition: 1}`，即其唯一键开头的分区。
+- 计数器、各注册表、检查点、租约和台账都很小，同样不分片，留在主分片上。
 - 连接所用的用户需要分片权限（除服务数据库上的 `readWrite` 之外）：`clusterManager` 角色，或一个自定义角色，授予服务数据库上的 `enableSharding`（授权 `shardCollection`）、`splitChunk` 和 `moveChunk`，`config` 数据库（`config.collections` 和 `config.chunks`）上的 `find`，以及集群资源上的 `listShards`。
 - `wow.mongo.sharding: none`（或某个存储的 `sharding: none`）不给集合分片，留给自行分片的运维；`wow.ddl: validate` 和 `none` 也不分片。在 `auto` 和 `validate` 下，若集合上已存在名为 `shard_key` 的索引，会将其与 Wow 的定义（键、方向或 `hashed` 以及选项）比对，不一致时拒绝；没有该索引的未分片集合则放行。
-- **分区是迁移的最小单位。** 它的数据块不能再切分，分区增长到超过块大小后，均衡器不再移动它。增加分片时，用 `moveChunk`（带 `forceJumbo`）迁移分区，或打开均衡器的 `attemptToBalanceJumboChunks`。默认 64 个分区时，S 个分片各得约 64 / S 个；热点分区就是热点分片。
+- **分区是迁移的最小单位。** 数据块只能在两个分区之间切分，不能在一个分区内切分，所以分区可能增长到超过块大小，此后均衡器不再移动它。增加分片时，用 `split` 切出分区，再用 `moveChunk`（带 `forceJumbo`）迁移，或打开均衡器的 `attemptToBalanceJumboChunks`。默认 64 个分区时，S 个分片各得约 64 / S 个；热点分区就是热点分片。
 - **不指定聚合 ID 的创建命令会向全部分片广播查询。** 当创建命令未提供聚合 ID 时，准入层在分配或认领 ID 之前，会跨全部分区按 `(tenant_id, request_id)` 查找该请求是否已经提交（`findByRequestId`）。由于日志集合按 `{partition: 1}` 分片且此时分区尚未确定，这次查询会以 scatter-gather 方式广播到持有 `wow_log__<context>__<aggregate>` 的每一个分片（每个分片对其下的各个分区做索引查找），即使该类型的 ID 生成器能瞄准请求所在分区也不例外（[#8929](https://github.com/Ahoo-Wang/Wow/issues/8929)）。在分片集群上遇到高吞吐创建场景时，请在创建命令上显式提供聚合 ID（例如客户端生成的 UUIDv7，或由调用方的请求 ID 确定性派生的 ID），使准入直接路由到单个分片上的单个分区。
 - 要让各服务使用各自的分片，在服务启动之前设定每个数据库的主分片（`enableSharding` 带 `primaryShard`）。
 

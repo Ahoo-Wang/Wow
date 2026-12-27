@@ -213,10 +213,15 @@ class MongoQueryIndexManagementTest : SnapshotQueryIndexManagementSpec() {
     override fun indexNames(): Set<String> = collection.listIndexes().mapTo(HashSet()) { it.getString("name") }
 
     // A build gives an index a storage ident of its own (`$collStats`, which `readWrite` may read): equal means kept.
+    // On a sharded cluster `$collStats` returns one document per shard in arbitrary order, so key each URI by shard.
     override fun identity(name: String): Any =
-        collection.aggregate(listOf(Document("\$collStats", Document("storageStats", Document())))).first()!!
-            .get("storageStats", Document::class.java).get("indexDetails", Document::class.java)
-            .get(name, Document::class.java).getString("uri")
+        collection.aggregate(listOf(Document("\$collStats", Document("storageStats", Document()))))
+            .associate { doc ->
+                (doc.getString("shard") ?: "") to doc.get("storageStats", Document::class.java)
+                    .get("indexDetails", Document::class.java)
+                    .get(name, Document::class.java)
+                    .getString("uri")
+            }
 
     private fun failPoint(on: Boolean) {
         val command = Document("configureFailPoint", FAIL_POINT).append("mode", if (on) "alwaysOn" else "off")

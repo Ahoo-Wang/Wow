@@ -33,7 +33,6 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoRules
-import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.UnknownStoredValues
 import me.ahoo.wow.mongo.recordedFormats
 import me.ahoo.wow.spi.Ddl
@@ -181,7 +180,6 @@ class MongoTimerRulesTest {
             context = "shop",
             partitions = 4,
             ddl = Ddl.NONE,
-            sharding = MongoSharding.NONE,
         )
     }
 
@@ -292,7 +290,6 @@ class MongoTimerRulesTest {
             context = "shop",
             partitions = 4,
             ddl = Ddl.NONE,
-            sharding = MongoSharding.NONE,
         )
 
         assertThrownBy<IllegalStateException> {

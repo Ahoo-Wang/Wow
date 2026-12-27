@@ -26,6 +26,9 @@ import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.WowPropertiesConfiguration
 import me.ahoo.wow.spring.boot.config.DevelopmentMode
 import me.ahoo.wow.spring.boot.query.QueryProperties
+import me.ahoo.wow.spring.boot.store.HostBackends
+import me.ahoo.wow.spring.boot.store.LogPartitions
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionOutcome
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
@@ -42,7 +45,7 @@ import org.springframework.core.type.AnnotatedTypeMetadata
 /**
  * The node's topics in its JVM, for trying a service out without Kafka (DX gap G27), when `wow.transport` selects them
  * ([TransportSelection.MEMORY]: `memory`, or `auto` in development without a configured transport): one
- * [InMemoryTopics] of `wow.log.partitions` partitions, each keeping its last `wow.memory.topic-retention` messages,
+ * [InMemoryTopics] of the logs' partitions ([LogPartitions]), each keeping its last `wow.memory.topic-retention` messages,
  * unless the application has one of its own, as wow-kafka's beans give them on Kafka:
  *
  * - the [SourceTopics] with the producer and the intake, so each context the node hosts executes its command topic,
@@ -68,8 +71,12 @@ class InMemoryTopicsAutoConfiguration(environment: Environment) {
 
     @Bean
     @ConditionalOnMissingBean
-    fun wowInMemoryTopics(properties: WowProperties): InMemoryTopics =
-        InMemoryTopics(properties.log.partitions).apply {
+    fun wowInMemoryTopics(
+        properties: WowProperties,
+        manifest: ObjectProvider<Manifest>,
+        backends: ObjectProvider<HostBackends>,
+    ): InMemoryTopics =
+        InMemoryTopics(LogPartitions.ofTopics(properties.log.partitions, manifest, backends)).apply {
             retention = properties.memory.topicRetention
         }
 
@@ -85,11 +92,12 @@ class InMemoryTopicsAutoConfiguration(environment: Environment) {
         masks: StateMasks,
         environment: Environment,
         properties: WowProperties,
+        backends: ObjectProvider<HostBackends>,
     ): PublishedSinks = PublishedSinks.topics(
         manifest,
         topics,
         PublicationMasks(masks, QueryProperties.displaySharedOf(environment)),
-        properties.log.partitions,
+        LogPartitions.ofPublished(properties.log.partitions, manifest, backends),
     )
 
     /** Warns, once the application is ready, that the node's topics are in its JVM. */

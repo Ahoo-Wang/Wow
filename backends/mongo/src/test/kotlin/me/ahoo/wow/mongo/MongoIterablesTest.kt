@@ -163,7 +163,6 @@ class MongoIterablesTest {
             context = "shop",
             partitions = 4,
             ddl = Ddl.NONE,
-            sharding = MongoSharding.NONE,
         )
 
         assertThrows<ClassCastException> { store.due(setOf(0, 1), until = 1_000L, perPartition = 10) }

@@ -242,8 +242,8 @@ internal class MongoLogCollections(
         // The claims: the `_id`'s index alone, created with the collection by the first claim, after its record.
         formats.claim(collection.claimsName)
         if (sharded) {
-            // Sharded by partition, one chunk each, spread over the shards while the collection is new; the claims by
-            // the request.
+            // Sharded by partition, in about two contiguous ranges a shard, spread while the collection is new; the
+            // claims by the request.
             MongoShards.shardLog(client, database, log, partitions)
             MongoShards.shardClaims(client, database, collection.claims)
         } else if (ddl.checks) {

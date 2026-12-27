@@ -13,15 +13,11 @@
 
 package me.ahoo.wow.mongo.log
 
-import com.mongodb.MongoWriteException
 import com.mongodb.ReadConcern
 import com.mongodb.WriteConcern
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
-import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Projections
-import com.mongodb.client.model.UpdateOptions
-import com.mongodb.client.model.Updates
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -35,7 +31,6 @@ import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.MongoTopology
-import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.access.AccessStamp
@@ -138,18 +133,25 @@ class MongoEventLog(
     private val client: MongoClient,
     databaseName: String,
     private val context: String,
-    override val partitions: Int,
+    /** The count the log has or is created with; null for the one it was created with, else [DEFAULT_PARTITIONS]. */
+    partitions: Int? = null,
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
     /** Its settings: how its tails poll, how long its calls may take, how it manages and shards its collections. */
     options: MongoEventLogOptions = MongoEventLogOptions(),
 ) : EventLog {
-    /** Validates the partition count first: a log of another count is refused when it is built. */
-    private val pacer =
-        TailPacer(Partitioner.requirePartitions(partitions), options.pollInterval, options.maxPollInterval)
+    init {
+        // First, before MongoDB is asked anything: a count that is not valid is refused when the log is built.
+        partitions?.let(Partitioner::requirePartitions)
+    }
 
     private val ddl = options.ddl
 
     private val database = MongoDatabases.of(client, databaseName, options.operationTimeout)
+
+    /** The count given, else the one the log was created with ([MongoLogPartitions.persisted]), asked once as it is built. */
+    override val partitions: Int = partitions ?: MongoLogPartitions.persisted(database, context) ?: DEFAULT_PARTITIONS
+
+    private val pacer = TailPacer(this.partitions, options.pollInterval, options.maxPollInterval)
 
     /**
      * Topology probed once as the log is built under every DDL mode (#7619): whether the server is a mongos, whether
@@ -178,15 +180,24 @@ class MongoEventLog(
             counters.withWriteConcern(WriteConcern.MAJORITY),
             UUID.randomUUID().toString(),
             BLOCK,
-            partitions,
+            this.partitions,
         )
 
     /** Each aggregate's last sequence as this log saw it: an aggregate's next stream is allocated after it. */
     private val lastSequences = LastSequences(LastSequences.lastSequencesFor(Runtime.getRuntime().maxMemory()))
 
     /** The context's aggregate collections and their registry. */
-    private val collections =
-        MongoLogCollections(client, database, registry, context, partitions, countersName, ddl, sharded, appendMillis)
+    private val collections = MongoLogCollections(
+        client,
+        database,
+        registry,
+        context,
+        this.partitions,
+        countersName,
+        ddl,
+        sharded,
+        appendMillis,
+    )
 
     /** The documents of the streams and placeholders. */
     private val documents = MongoLogDocuments(context)
@@ -214,27 +225,43 @@ class MongoEventLog(
         MongoFrontier(committedCounters, collections, sequencer, options.tailBatch, headOf = tailReads::headOf)
 
     /** Where an aggregate's streams are found. */
-    private val lookups = MongoLogLookups(partitions, documents)
+    private val lookups = MongoLogLookups(this.partitions, documents)
 
     /** The claims of the creations that name no aggregate, beside each aggregate type's collection. */
     private val creationClaims = MongoCreationClaims(dispatcher, collections)
 
     /** The reads of one aggregate's streams. */
-    private val aggregateReads =
-        MongoAggregateReads(client, standalone, dispatcher, collections, documents, lookups, lastSequences, partitions)
+    private val aggregateReads = MongoAggregateReads(
+        client,
+        standalone,
+        dispatcher,
+        collections,
+        documents,
+        lookups,
+        lastSequences,
+        this.partitions,
+    )
 
     /** The access attributes of the streams, and the walks of the aggregate types. */
-    private val logAccess = MongoLogAccess(client, standalone, dispatcher, collections, lookups, walks, partitions)
+    private val logAccess = MongoLogAccess(client, standalone, dispatcher, collections, lookups, walks, this.partitions)
 
     /** The walk and stamp capability of this log, stored once so callers observe a single instance. */
     override val accessWalks: AccessWalks = Walks()
 
     /** Other nodes' blocks the counters list, against those the last probe saw, and this node's they overtake. */
-    private val foreignBlocks = MongoForeignBlocks(committedCounters, sequencer, placeholders, context, partitions)
+    private val foreignBlocks = MongoForeignBlocks(committedCounters, sequencer, placeholders, context, this.partitions)
 
     /** The appends of a stream alone. */
-    private val appender =
-        MongoLogAppender(context, partitions, sequencer, collections, documents, lookups, lastSequences, placeholders)
+    private val appender = MongoLogAppender(
+        context,
+        this.partitions,
+        sequencer,
+        collections,
+        documents,
+        lookups,
+        lastSequences,
+        placeholders,
+    )
 
     /** The group appends, each stream appended again alone through [appender]. */
     private val groups = MongoLogGroupAppender(appender, sequencer, collections, lookups, lastSequences, placeholders)
@@ -246,57 +273,9 @@ class MongoEventLog(
      * [MongoLogAccess.verifyWalkGrant]), and a listed collection of such a type that differs ([MongoLogCollections.ensureServed]).
      */
     fun createSchema() {
-        MongoFormat.checkRecorded(database, countersName, FORMAT)
-        MongoFormat.checkRecorded(database, REGISTRY, FORMAT)
-        val existingIds = counters.find().projection(Projections.include(ID))
-            .mapTo(HashSet()) { it.getInteger(ID) }
-        val missing = (0 until partitions).filter { it !in existingIds }
-        // Tell a damaged log apart from a fresh or smaller one before writing or raising a missing-format ddl refusal
-        // (#8736, #11102, #11108). A healthy log whose counters and partition-count marker exist never lists the catalog.
-        val recordedCount = if (existingIds.isEmpty()) {
-            collections.checkNoSurvivingEntries(counters)
-            null
-        } else {
-            collections.recordedPartitionsOrNull().also { marker ->
-                val top = if (marker == null) maxOf(partitions, existingIds.max() + 1) else partitions
-                val gaps = if (top == partitions) missing else (0 until top).filter { it !in existingIds }
-                if (marker != null || top == partitions || gaps.isNotEmpty()) {
-                    collections.checkNoSurvivingEntries(counters, gaps, beyond = top.takeIf { marker == null })
-                }
-            }
-        }
-        MongoFormat.claim(database, countersName, FORMAT, ddl)
-        MongoFormat.claim(database, REGISTRY, FORMAT, ddl)
-        // Every step is idempotent, so nodes creating a new log at once all succeed. The partition count
-        // is recorded before any counter, so a node that finds counters also finds the count the log was created with
-        // and refuses another one before it adds a counter.
-        val count = if (existingIds.isNotEmpty()) existingIds.max() + 1 else partitions
-        val recorded = recordedCount ?: if (count != partitions) count else collections.recordedPartitions(count)
-        check(recorded == partitions) {
-            "The log of $context has $recorded partitions, not $partitions: changing it is a repartition."
-        }
-        missing.forEach(::createCounter)
-        val existing = counters.countDocuments()
-        check(existing == partitions.toLong()) {
-            "The log of $context has $existing partitions, not $partitions: changing it is a repartition."
-        }
+        MongoLogPartitions.ensureCounters(database, counters, countersName, context, partitions, ddl, collections)
         logAccess.verifyWalkGrant(context, collections.served.keys)
         collections.ensureServed()
-    }
-
-    /** Creates the counter of [partition] at sequence 0 unless it exists; a concurrent insert wins. */
-    private fun createCounter(partition: Int) {
-        try {
-            counters.updateOne(
-                Filters.eq(ID, partition),
-                Updates.setOnInsert(SEQUENCE, 0L),
-                UpdateOptions().upsert(true),
-            )
-        } catch (raced: MongoWriteException) {
-            if (!raced.isDuplicateKey()) {
-                throw raced
-            }
-        }
     }
 
     /**
@@ -587,6 +566,9 @@ class MongoEventLog(
         /** The registry document recording a log's partition count: its counters' name, then this. */
         const val PARTITIONS_MARKER = "#partitions"
         const val PARTITIONS = "partitions"
+
+        /** The partitions of a new log that is given no count. */
+        const val DEFAULT_PARTITIONS: Int = 64
 
         const val AGGREGATE = "aggregate"
         const val BRANCH = "branch"

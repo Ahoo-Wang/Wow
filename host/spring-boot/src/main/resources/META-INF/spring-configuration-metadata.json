@@ -859,9 +859,8 @@
   }, {
     "name" : "wow.log.partitions",
     "type" : "java.lang.Integer",
-    "description" : "The partitions of each context's log: fixed once the log is created, a power of two that divides 4096, refused at start otherwise.",
-    "sourceType" : "me.ahoo.wow.spring.boot.store.LogProperties",
-    "defaultValue" : 64
+    "description" : "The partitions of each context's log, a power of two that divides 4096. When unset, an existing log keeps the count it was created with, and a new one is created with 64. The count is fixed once the log is created: one set to another count, or to one that is not valid, is refused at start.",
+    "sourceType" : "me.ahoo.wow.spring.boot.store.LogProperties"
   }, {
     "name" : "wow.log.poll-interval",
     "type" : "java.time.Duration",
@@ -910,7 +909,7 @@
   }, {
     "name" : "wow.mongo.sharding",
     "type" : "me.ahoo.wow.mongo.MongoSharding",
-    "description" : "Whether a store on a sharded cluster shards its log, snapshot, timer and reservation collections when it creates them: auto when connected to a mongos with ddl auto, none for a cluster its operators shard.",
+    "description" : "Whether a store on a sharded cluster shards its log, snapshot and reservation collections when it creates them: auto when connected to a mongos with ddl auto, none for a cluster its operators shard.",
     "sourceType" : "me.ahoo.wow.mongo.MongoStoreProvider",
     "defaultValue" : "auto"
   }, {

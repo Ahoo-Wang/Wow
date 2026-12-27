@@ -264,14 +264,7 @@ class MongoFailuresTest {
                     .parked(SubscriptionId("shop", "projection"), cart.ref("t", "c"))
             },
             {
-                MongoTimerStore(
-                    unreachable,
-                    "wow",
-                    "shop",
-                    4,
-                    Dispatchers.IO,
-                    sharding = UNSHARDED
-                ).find(cart.ref("t", "c"), "remind")
+                MongoTimerStore(unreachable, "wow", "shop", 4, Dispatchers.IO).find(cart.ref("t", "c"), "remind")
             },
         )
         calls.forEach { call ->
@@ -390,7 +383,7 @@ class MongoFailuresTest {
                     .parked(SubscriptionId("shop", "projection"), ref)
             },
             "the timers" to {
-                MongoTimerStore(closed, "wow", "shop", 4, Dispatchers.IO, sharding = UNSHARDED).find(ref, "remind")
+                MongoTimerStore(closed, "wow", "shop", 4, Dispatchers.IO).find(ref, "remind")
             },
             "the reservations" to {
                 MongoReservationStore(closed, "wow", dispatcher = Dispatchers.IO, sharding = UNSHARDED)
