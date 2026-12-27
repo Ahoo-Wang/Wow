@@ -404,8 +404,11 @@ internal class DeclaredOnly private constructor(
         private const val BOOLEAN_SERIALIZER = "tools.jackson.databind.ser.jdk.BooleanSerializer"
         private const val ENUM_SERIALIZER = "tools.jackson.databind.ser.jdk.EnumSerializer"
         private const val DURATION_SERIALIZER = "tools.jackson.databind.ext.javatime.ser.DurationSerializer"
-        private const val OBJECT_ARRAY_SERIALIZER = "tools.jackson.databind.ser.jdk.ObjectArraySerializer"
-        private const val STRING_ARRAY_SERIALIZER = "tools.jackson.databind.ser.jdk.StringArraySerializer"
+        private val OBJECT_ARRAY_SERIALIZERS: Set<String> = setOf(
+            "tools.jackson.databind.ser.jdk.ObjectArraySerializer",
+            "me.ahoo.wow.spi.json.ObjectArrayWriters\$Writer",
+            "tools.jackson.databind.ser.jdk.StringArraySerializer",
+        )
 
         private val BEAN_SERIALIZERS: Set<String> = setOf(
             "tools.jackson.databind.ser.BeanSerializer",
@@ -639,13 +642,9 @@ internal class DeclaredOnly private constructor(
             if (serializerName in PRIMITIVE_ARRAY_SERIALIZERS) {
                 return items == null || conforms(type.contentType, items)
             }
-            if (serializerName == OBJECT_ARRAY_SERIALIZER || serializerName == STRING_ARRAY_SERIALIZER) {
+            if (serializerName in OBJECT_ARRAY_SERIALIZERS) {
                 val contentSerializer = (serializer as StdContainerSerializer<*>).contentSerializer
-                return items == null || conforms(
-                    type = type.contentType,
-                    shape = items,
-                    propSerializer = contentSerializer,
-                )
+                return items == null || conforms(type.contentType, items, propSerializer = contentSerializer)
             }
             return false
         }

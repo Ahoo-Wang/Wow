@@ -128,7 +128,8 @@ internal object WrittenShapes {
         "${SER}jdk.IterableSerializer" to Shape.CONTAINER,
         "${SER}jdk.StringCollectionSerializer" to Shape.CONTAINER,
         "${SER}jdk.IndexedStringListSerializer" to Shape.CONTAINER,
-        "${SER}jdk.ObjectArraySerializer" to Shape.CONTAINER,
+        // Wow's ObjectArraySerializer subclass preserving BeanProperty and generic element types (#11200).
+        "me.ahoo.wow.spi.json.ObjectArrayWriters\$Writer" to Shape.CONTAINER,
         "${SER}jdk.StringArraySerializer" to Shape.CONTAINER,
         // A primitive array, by its own serializer: a JSON array of its element (a char[], text, is refused elsewhere).
         "${SER}jdk.JDKArraySerializers\$BooleanArraySerializer" to Shape.CONTAINER,

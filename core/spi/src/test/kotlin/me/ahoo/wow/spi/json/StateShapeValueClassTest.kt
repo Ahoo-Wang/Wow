@@ -283,9 +283,8 @@ class StateShapeValueClassTest {
             ),
             Row(OnLines(listOf(BareLines(listOf(small)))), "java.util.List<java.util.List<$sized>>", "[[$json]]"),
             Row(OnPerhaps(BarePerhaps(listOf(small))), "java.util.List<$sized>", "[$json]"),
+            Row(OnArray(arrayOf(BareTender(small))), "$sized[]", "[$json]"),
         )
-        // As an array of the interface itself is: Jackson leaves the type id out of this one alone (#11200).
-        shapes(OnArray::class.java to "{held:$sized[]}")
     }
 
     @Test
