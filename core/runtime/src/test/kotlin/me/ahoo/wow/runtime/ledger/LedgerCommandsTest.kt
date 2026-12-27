@@ -254,15 +254,20 @@ class LedgerCommandsTest {
         answer.record.assert().describedAs("the entry as it was").isEqualTo(applied.record)
         answer.requestId.assert().describedAs("ops takes it as the answer, not a duplicate")
             .isNotEqualTo(applied.requestId)
-        // Immediate scans skip the already-delivered entry; the 24h drift reconciliation sends it again under the
-        // id of its first publication, which ops passes over.
+        // Immediate scans skip the already-delivered entry; confirmation reverts to the entry's first publication id,
+        // while 24h drift reconciliation sends under its period bucket id (not the operator answer's id).
         val countAfterAnswer = sent.size
         publisher.scan()
         sent.size.assert().isEqualTo(countAfterAnswer)
-        clock.advance(24.hours)
+        clock.advance(LedgerPublisher.CONFIRM_DELAY)
         publisher.scan()
         sent.size.assert().isEqualTo(countAfterAnswer + 1)
         sent.last().requestId.assert().isEqualTo(applied.requestId)
+        clock.advance(24.hours)
+        publisher.scan()
+        sent.size.assert().isEqualTo(countAfterAnswer + 2)
+        sent.last().requestId.assert().isNotEqualTo(answer.requestId)
+        sent.last().requestId.assert().isNotEqualTo(applied.requestId)
         runtime.stop()
     }
 
@@ -303,15 +308,20 @@ class LedgerCommandsTest {
             flakyPublisher.scan()
             delivered.last().requestId.assert().isEqualTo(answerRequestId)
 
-            // Once delivered, immediate scans skip the unchanged entry, and drift reconciliation reverts to the
-            // entry's first publication request id.
+            // Once delivered, immediate scans skip the unchanged entry, confirmation reverts to the entry's first
+            // publication request id, and 24h drift reconciliation sends under its period bucket id.
             val countAfterDelivery = delivered.size
             flakyPublisher.scan()
             delivered.size.assert().isEqualTo(countAfterDelivery)
-            flakyClock.advance(24.hours)
+            flakyClock.advance(LedgerPublisher.CONFIRM_DELAY)
             flakyPublisher.scan()
             delivered.size.assert().isEqualTo(countAfterDelivery + 1)
             delivered.last().requestId.assert().isEqualTo(applied.requestId)
+            flakyClock.advance(24.hours)
+            flakyPublisher.scan()
+            delivered.size.assert().isEqualTo(countAfterDelivery + 2)
+            delivered.last().requestId.assert().isNotEqualTo(answerRequestId)
+            delivered.last().requestId.assert().isNotEqualTo(applied.requestId)
         } finally {
             runtime.stop()
         }

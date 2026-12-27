@@ -24,6 +24,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.ledger.LedgerRequest
+import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryTopics
@@ -31,19 +35,28 @@ import me.ahoo.wow.runtime.command.MessageEntries
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.source.ORDER
 import me.ahoo.wow.runtime.source.order
+import me.ahoo.wow.runtime.wait.SignalSender
+import me.ahoo.wow.spi.ledger.AwaitedReceipts
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.SkippedRange
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.time.Clock
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.hours
 
 /** The park states a run of a topic's subscription runtime starts its partitions with. */
 class ParkedAtStartTest {
@@ -290,6 +303,402 @@ class ParkedAtStartTest {
                 fatalScope.cancel()
             }
         }
+
+    @Test
+    fun `multi-page earlier-incarnation entries are reparked page-by-page without accumulating across pages (#10717)`():
+        Unit = runBlocking {
+        val total = FailureLedger.DEFAULT_PAGE * 2 + 15
+        val id = SubscriptionId(ORDER.context, NAME)
+        val entries = ParkedAggregates(ledger)
+        repeat(total) { i ->
+            val ref = order("old-${i.toString().padStart(4, '0')}")
+            entries.park(
+                ParkedAggregate.of(
+                    subscription = id,
+                    ref = ref,
+                    partition = 0,
+                    fromVersion = 1,
+                    reason = "old-incarnation failure",
+                    failedAt = 100L + i,
+                    fromPosition = i.toLong(),
+                    fromIncarnation = "inc-old",
+                ),
+            )
+        }
+        val reparks = AtomicInteger()
+        val pageIndex = AtomicInteger()
+        val reparksBeforePage2 = AtomicInteger(-1)
+        val trackingLedger = object : FailureLedger by ledger {
+            override suspend fun due(
+                subscription: SubscriptionId,
+                partitions: Collection<Int>,
+                now: Long,
+                after: DueCursor?,
+                limit: Int,
+            ): List<ParkedAggregate> {
+                val page = pageIndex.incrementAndGet()
+                if (page == 2) {
+                    reparksBeforePage2.set(reparks.get())
+                }
+                return ledger.due(subscription, partitions, now, after, limit)
+            }
+
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                val replaced = ledger.replace(before, after)
+                if (replaced && after?.skipOnly == true) {
+                    reparks.incrementAndGet()
+                }
+                return replaced
+            }
+        }
+        val newIncarnationSource = object : EntrySource by source {
+            override val incarnation: String = "inc-new"
+            override fun ofAnotherIncarnation(parked: ParkedAggregate): Boolean =
+                parked.fromIncarnation != incarnation
+        }
+        val start = ParkedAtStart(newIncarnationSource, trackingLedger, run)
+        start.parkedIn(subscription, listOf(0)).assert().isEmpty()
+        // Page 1's earlier-incarnation entries must be reparked before page 2 is fetched (streaming, not buffered).
+        reparksBeforePage2.get().assert().isEqualTo(FailureLedger.DEFAULT_PAGE)
+        reparks.get().assert().isEqualTo(total)
+        // Every entry in the ledger is now skip-only with the earlier-incarnation reason prefix.
+        val sample = checkNotNull(ledger.parked(id, order("old-0000")))
+        sample.skipOnly.assert().isTrue()
+        sample.reason.assert().contains("It parked for: old-incarnation failure")
+    }
+
+    @Test
+    fun `multi-page parked entries stream without retaining transient ledger payloads while preserving blocking and skips (#10717)`():
+        Unit = runBlocking {
+        val total = FailureLedger.DEFAULT_PAGE * 2 + 25
+        val id = SubscriptionId(ORDER.context, NAME)
+        repeat(total) { i ->
+            val ref = order("p-${i.toString().padStart(4, '0')}")
+            val awaited = AwaitedReceipts.of(i + 1, 2, true, setOf("cmd-$i-a", "cmd-$i-b"))
+            val entry = ParkedAggregate.of(
+                subscription = id,
+                ref = ref,
+                partition = 0,
+                fromVersion = i + 1,
+                reason = "java.lang.IllegalStateException",
+                failedAt = 1_000L + i,
+                fromPosition = i.toLong(),
+                retries = 3,
+                lastRetryAt = 2_000L + i,
+                recoverable = Recoverable.UNRECOVERABLE,
+                request = LedgerRequest.RETRY,
+                nextAttemptAt = 3_000L + i,
+                revision = 5,
+                awaited = awaited,
+                heldThrough = 9_000L + i,
+            )
+            store(entry)
+        }
+        val skippedOnlyRef = order("s-only")
+        val skippedRange = SkippedRange.of(1L, 42L)
+        storeSkipped(skippedOnlyRef, partition = 0, through = 42L)
+
+        val start = ParkedAtStart(source, ledger, run)
+        val loaded = start.parkedIn(subscription, listOf(0)).getValue(0)
+        loaded.size.assert().isEqualTo(total + 1)
+        val retained = checkNotNull(loaded[order("p-0000")])
+        retained.fromVersion.assert().isEqualTo(1)
+        retained.reason.assert().isEqualTo("java.lang.IllegalStateException")
+        retained.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+        // Transient/heavy ledger payload fields must not be retained in the startup blocking map.
+        retained.awaited.assert().isNull()
+        retained.request.assert().isNull()
+        retained.lastRetryAt.assert().isNull()
+        retained.nextAttemptAt.assert().isNull()
+        retained.retries.assert().isZero()
+        retained.revision.assert().isZero()
+        retained.heldThrough.assert().isNull()
+        // Skip-only remains (#10763) must still be preserved for ParkStates.
+        val skipEntry = checkNotNull(loaded[skippedOnlyRef])
+        skipEntry.parked.assert().isFalse()
+        skipEntry.skipped.assert().isEqualTo(skippedRange)
+    }
+
+    private suspend fun store(entry: ParkedAggregate) = ledger.replace(null, entry).assert().isTrue()
+
+    /** What remains of a parking of [ref] in [partition] that ended by a skip through [through]. */
+    private suspend fun storeSkipped(ref: AggregateRef, partition: Int, through: Long) = store(
+        ParkedAggregate.of(
+            subscription = SubscriptionId(ref.type.context, NAME),
+            ref = ref,
+            partition = partition,
+            fromVersion = 1,
+            reason = "why it had parked",
+            failedAt = 10L,
+            fromPosition = 7L,
+            retrySpec = ParkedRetrySpec.of(maxRetries = 1),
+            recoverable = Recoverable.UNRECOVERABLE,
+            fromIncarnation = "inc-1",
+            parked = false,
+            skipped = SkippedRange.of(1L, through),
+            awaited = AwaitedReceipts.of(version = 1, retries = 1, automatic = true, commands = setOf("cmd-1")),
+        ),
+    )
+
+    private suspend fun storeParked(ref: AggregateRef, partition: Int, skipped: SkippedRange? = null) = store(
+        ParkedAggregate.of(
+            subscription = SubscriptionId(ref.type.context, NAME),
+            ref = ref,
+            partition = partition,
+            fromVersion = 1,
+            reason = "failed",
+            failedAt = 10L,
+            fromPosition = 7L,
+            skipped = skipped,
+        ),
+    )
+
+    @Test
+    fun `what was skipped at or below where a worker starts is not kept, and every parking is (#10717)`(): Unit =
+        runBlocking {
+            // More than a page of remains the checkpoint of partition 0 has passed.
+            repeat(FailureLedger.DEFAULT_PAGE + 5) { storeSkipped(order("past-$it"), partition = 0, through = 40L) }
+            storeSkipped(order("at"), partition = 0, through = 50L)
+            storeSkipped(order("ahead"), partition = 0, through = 51L)
+            storeSkipped(order("behind"), partition = 1, through = 40L)
+            storeParked(order("parked-past"), partition = 0, skipped = SkippedRange.of(1L, 50L))
+            storeParked(order("parked-ahead"), partition = 0, skipped = SkippedRange.of(1L, 51L))
+            // It awaits a receipt alone: nothing a start holds back or passes over.
+            store(
+                ParkedAggregate.of(
+                    subscription = subscription.id,
+                    ref = order("awaiting"),
+                    partition = 0,
+                    fromVersion = 1,
+                    reason = "",
+                    failedAt = 10L,
+                    parked = false,
+                    awaited = AwaitedReceipts.of(1, 1, automatic = true, commands = setOf("cmd-1")),
+                ),
+            )
+            val start = ParkedAtStart(source, ledger, run)
+
+            val kept = start.parkedIn(subscription, listOf(0, 1)) { partition -> if (partition == 0) 50L else 10L }
+            kept.getValue(0).keys.assert()
+                .containsExactlyInAnyOrder(order("ahead"), order("parked-past"), order("parked-ahead"))
+            kept.getValue(1).keys.assert().containsExactly(order("behind"))
+            kept.getValue(0).getValue(order("parked-past")).let {
+                it.parked.assert().isTrue()
+                it.skipped.assert().isNull()
+            }
+            kept.getValue(0).getValue(order("parked-ahead")).skipped.assert().isEqualTo(SkippedRange.of(1L, 51L))
+
+            // Of a parking that ended, what was skipped and where, and nothing of why it had parked.
+            val stored = checkNotNull(ledger.row(subscription.id, order("ahead")))
+            kept.getValue(0).getValue(order("ahead")).assert().isEqualTo(
+                ParkedAggregate.of(
+                    subscription = subscription.id,
+                    ref = order("ahead"),
+                    partition = 0,
+                    fromVersion = 1,
+                    reason = "",
+                    failedAt = 10L,
+                    fromIncarnation = "inc-1",
+                    parkingId = stored.parkingId,
+                    parked = false,
+                    skipped = SkippedRange.of(1L, 51L),
+                ),
+            )
+            // A worker that starts at the beginning passes over all of it.
+            start.parkedIn(subscription, listOf(0)).getValue(0).size.assert().isEqualTo(FailureLedger.DEFAULT_PAGE + 9)
+        }
+
+    /** [text] as its own object, as each row a database answers has it. */
+    private fun fresh(text: String): String = text.toCharArray().concatToString()
+
+    private fun ParkedAggregate.asRow(): ParkedAggregate = copyWith(
+        ref = AggregateRef(
+            AggregateType(fresh(ref.type.context), fresh(ref.type.name)),
+            fresh(ref.tenantId),
+            fresh(ref.id),
+        ),
+        reason = fresh(reason),
+        retrySpec = retrySpec?.copyWith(),
+        fromIncarnation = fromIncarnation?.let(::fresh),
+    )
+
+    /** How many objects these are, equal ones told apart. */
+    private fun Collection<Any?>.instances(): Int =
+        Collections.newSetFromMap(IdentityHashMap<Any?, Boolean>()).also { it.addAll(this) }.size
+
+    @Test
+    fun `entries are given page by page, none as the ledger gave it, and what they repeat is kept once (#10717)`():
+        Unit = runBlocking {
+        val total = FailureLedger.DEFAULT_PAGE * 2 + 5
+        repeat(total) { i ->
+            store(
+                ParkedAggregate.of(
+                    subscription = subscription.id,
+                    ref = order("p-$i"),
+                    partition = 0,
+                    fromVersion = 1,
+                    reason = "java.lang.IllegalStateException",
+                    failedAt = 10L,
+                    fromPosition = i.toLong(),
+                    retrySpec = ParkedRetrySpec.of(maxRetries = 3),
+                    fromIncarnation = "inc-1",
+                ),
+            )
+        }
+        val given = ArrayList<ParkedAggregate>()
+        val rows = ArrayList<ParkedAggregate>()
+        val givenAtPage = ArrayList<Int>()
+        val rowLedger = object : FailureLedger by ledger {
+            override suspend fun due(
+                subscription: SubscriptionId,
+                partitions: Collection<Int>,
+                now: Long,
+                after: DueCursor?,
+                limit: Int,
+            ): List<ParkedAggregate> {
+                givenAtPage += given.size
+                return ledger.due(subscription, partitions, now, after, limit).map { it.asRow() }.also { rows += it }
+            }
+        }
+        ParkedAtStart(source, rowLedger, run).forEachIn(subscription, listOf(0)) { given += it }
+
+        val page = FailureLedger.DEFAULT_PAGE
+        givenAtPage.assert().containsExactly(0, page, page * 2)
+        given.map { it.ref }.assert().containsExactlyElementsOf(rows.map { it.ref })
+        (rows + given).instances().assert().isEqualTo(total * 2)
+        rows.map { it.reason }.instances().assert().isEqualTo(total)
+        given.map { it.reason }.instances().assert().isEqualTo(1)
+        given.map { it.fromIncarnation }.instances().assert().isEqualTo(1)
+        given.map { it.retrySpec }.instances().assert().isEqualTo(1)
+        given.map { it.ref.type }.instances().assert().isEqualTo(1)
+        given.map { it.ref.tenantId }.instances().assert().isEqualTo(1)
+        given.map { it.retrySpec }.distinct().assert().containsExactly(ParkedRetrySpec.of(maxRetries = 3))
+    }
+
+    @Test
+    fun `entries that repeat nothing do not grow what a load shares past its bound (#10717)`() {
+        val start = ParkedStart()
+        fun kept(reason: String): ParkedAggregate {
+            val row = ParkedAggregate.of(subscription.id, order("p"), 0, 1, fresh(reason), 10L)
+            return checkNotNull(start.keptOf(subscription.id, row, watermark = 0L))
+        }
+        val early = kept("reason 0").reason
+        repeat(ParkedStart.MAX_SHARED) { kept("reason $it") }
+        (kept("reason 0").reason === early).assert().isTrue()
+        val late = kept("a late reason").reason
+        val again = kept("a late reason").reason
+        again.assert().isEqualTo(late)
+        (again === late).assert().isFalse()
+    }
+
+    @Test
+    fun `a worker moved to its checkpoint holds back what every page parks, but one resolved meanwhile (#10717)`():
+        Unit = runBlocking {
+        val refs = (0 until FailureLedger.DEFAULT_PAGE + 10).map { cart("p-${it.toString().padStart(4, '0')}") }
+        refs.forEach { storeParked(it, partition = 0) }
+        storeSkipped(cart("s-ahead"), partition = 0, through = 42L)
+        storeSkipped(cart("s-past"), partition = 0, through = 10L)
+        val carts = Subscription(NAME, SubscriptionFilter(CART.context)) {}
+        lateinit var worker: SubscriptionWorker
+        fun tracked(): Int = synchronized(worker) { refs.count { worker.parking.tracks(it) } }
+        val trackedAtPage = ArrayList<Int>()
+        val racing = object : FailureLedger by ledger {
+            override suspend fun due(
+                subscription: SubscriptionId,
+                partitions: Collection<Int>,
+                now: Long,
+                after: DueCursor?,
+                limit: Int,
+            ): List<ParkedAggregate> {
+                trackedAtPage += tracked()
+                val page = ledger.due(subscription, partitions, now, after, limit)
+                // The worker resolves a parking of the second page between that page's read and its park.
+                if (after != null) worker.marks.resolved(subscription, refs.last())
+                return page
+            }
+        }
+        val log = LogSource(InMemoryEventLog(partitions = 1))
+        worker = SubscriptionWorker(
+            testGroup("group"),
+            carts,
+            partition = 0,
+            log,
+            racing,
+            testOptions(),
+            Clock.systemUTC(),
+            run,
+            SignalSender.NONE,
+            checkpoint = 0L,
+            parked = emptyMap(),
+        )
+        val running = Running(SupervisorJob(), run, ParkedAtStart(log, racing, run))
+        moveWorkerTo(running, worker, 0, Checkpoint.of(NAME, 0, 10L))
+
+        trackedAtPage.assert().containsExactly(0, FailureLedger.DEFAULT_PAGE)
+        tracked().assert().isEqualTo(refs.size - 1)
+        worker.cursor.assert().isEqualTo(10L)
+        worker.watermark.assert().isEqualTo(10L)
+        synchronized(worker) {
+            worker.parking.tracks(refs.last()).assert().isFalse()
+            worker.parking.holds(refs[refs.size - 2], 1L).assert().isTrue()
+            worker.parking.discarded(cart("s-ahead"), 1L, 42L).assert().isTrue()
+            worker.parking.discarded(cart("s-past"), 1L, 10L).assert().isFalse()
+        }
+    }
+
+    @Test
+    fun `several pages of parkings hold back after a rebalance and a restart, until retried or skipped (#10717)`():
+        Unit = runBlocking {
+        val log = InMemoryEventLog(partitions = 1)
+        val appender = Appender(log)
+        val checkpoints = InMemoryCheckpointStore()
+        val handled = Handled()
+        val carts = Subscription(NAME, SubscriptionFilter(CART.context)) { entry -> handled.record(entry) }
+        val ids = (0 until FailureLedger.DEFAULT_PAGE + 10).map { "p-${it.toString().padStart(4, '0')}" }
+        ids.forEach { id ->
+            appender.append(id)
+            storeParked(cart(id), partition = 0)
+        }
+        fun node() = SubscriptionRuntime(
+            testGroup("group"),
+            log,
+            checkpoints,
+            ledger,
+            listOf(carts),
+            testOptions().copyWith(parked = ParkedRetryOptions(scanInterval = 1.hours)),
+        )
+        suspend fun SubscriptionRuntime.caughtUp() =
+            eventually { positions().singleOrNull()?.watermark == appender.ends[0] }
+        val first = node()
+        val second = node()
+        try {
+            first.start(setOf(0))
+            first.caughtUp()
+            // The partition leaves the node and comes back.
+            first.stopPartition(0)
+            ids.forEach { appender.append(it) }
+            first.startPartition(0)
+            first.caughtUp()
+            first.stop()
+
+            appender.append("free")
+            second.start(setOf(0))
+            second.caughtUp()
+            handled.entries.map { it.first }.assert().containsExactly("free")
+
+            // One of the last page is retried from where it parked, one of the first page skipped.
+            second.retry(NAME, cart(ids.last())).assert().isEqualTo(RetryOutcome.RESOLVED)
+            handled.versionsOf(ids.last()).assert().containsExactly(1, 2)
+            second.skip(NAME, cart(ids.first())).assert().isTrue()
+            listOf(ids.first(), ids[1]).forEach { appender.append(it) }
+            second.caughtUp()
+            handled.versionsOf(ids.first()).assert().containsExactly(3)
+            handled.versionsOf(ids[1]).assert().isEmpty()
+        } finally {
+            first.stop()
+            second.stop()
+        }
+    }
 
     private companion object {
         const val TOPIC = "wow.sales.receipts"

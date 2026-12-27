@@ -222,8 +222,8 @@ class LedgerPublisherTest {
         // Immediate follow-up scan skips unchanged delivered entry.
         publisher.scan()
         sent.size.assert().isEqualTo(1)
-        // Once the 24h drift reconcile period elapses, it re-sends under the same requestId with a new command id.
-        clock.advance(LedgerPublisher.RECONCILE_INTERVAL)
+        // One-shot confirmation re-sends under the same requestId with a new command id.
+        clock.advance(LedgerPublisher.CONFIRM_DELAY)
         publisher.scan()
         val (first, again) = sent
         again.requestId.assert().isEqualTo(first.requestId)

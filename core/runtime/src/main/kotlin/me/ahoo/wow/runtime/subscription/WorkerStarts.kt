@@ -193,7 +193,9 @@ internal class WorkerStarts(
         }
         val standing = loadedByPartition.mapValues { (partition, loaded) -> standingIn(run, partition, loaded) }
         // After the checkpoints: one that another owner moved on is past what it parked, which this then finds.
-        val parkedBySubscription = run.parked.parkedIn(named, partitions)
+        val parkedBySubscription = run.parked.parkedIn(named, partitions) { sub, p ->
+            standing[p]?.saved?.get(sub.name)?.position ?: 0L
+        }
         return standing.mapValues { (partition, resolved) ->
             named.associate {
                 val parked = parkedBySubscription[it.id]?.get(partition).orEmpty()
@@ -422,17 +424,13 @@ internal class WorkerStarts(
             }
             begin(first).associateBy { it.partition }
         }
+        val starts = loaded.mapValues { (p, pair) -> pair.first ?: standing[p] }
         // After the checkpoints, as in [startsIn].
-        val parked = run.parked.parkedIn(subscription, partitions)
-        return loaded.mapValues { (partition, pair) ->
-            val start = pair.first ?: standing[partition]
-            WorkerStart(
-                subscription,
-                start,
-                parked[partition].orEmpty(),
-                firstRead = isFirstRead(askedFresh[partition], start),
-                search = search.takeIf { start == null },
-            )
+        val parked = run.parked.parkedIn(subscription, partitions) { p -> starts[p]?.position ?: 0L }
+        return starts.mapValues { (partition, start) ->
+            val firstRead = isFirstRead(askedFresh[partition], start)
+            val at = search.takeIf { start == null }
+            WorkerStart(subscription, start, parked[partition].orEmpty(), firstRead = firstRead, search = at)
         }
     }
 

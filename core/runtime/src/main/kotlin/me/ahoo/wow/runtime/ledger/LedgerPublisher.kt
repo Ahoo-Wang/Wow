@@ -102,10 +102,14 @@ class LedgerPublishing @InternalWowApi constructor(
  *   reconciliation; one entry's failure does not stop the others. A resolution whose send failed is kept in memory as
  *   it was and sent again by each scan of this node, whether or not it still runs the partition, until it is delivered,
  *   the aggregate is published parked again first, or the node stops.
- * - **Idempotence**: a record's request id is deterministic: a digest of the entry's ops id and its content, and of
- *   when this node first saw that content, so a record sent twice is one request to the ops aggregate, while an entry
- *   that comes back to an earlier content (an operator's request taken, say) is a new request. The ops aggregate
- *   ignores a record that changes nothing, so the records a scan sends again leave its log as it is.
+ * - **Idempotence**: a record's request id is a digest of the entry's ops id and its content alone (no wall-clock time
+ *   or ledger revision), so a standing entry or pure forward retry progression sent again after a restart or rebalance
+ *   reuses the request ops committed already when ops first committed it unsalted (#10711). Witnessed reversible
+ *   changes on the same parking (marks, specs, requests), revisited contents, contents past [MAX_PRIOR], and operator
+ *   answers (including undelivered answers across a content change) are salted monotonically so ops applies them at
+ *   once; each [reconcile] period salts its drift re-send by its restart-stable period bucket so cross-restart or
+ *   config-rollback reversions still self-heal within one period. Entries ops committed under a salted id yield no
+ *   change once per restart when re-sent unsalted. The ops aggregate ignores a record that changes nothing.
  * - **Operator**: the records are a framework component's, `system:ledger`.
  *
  * After a restart the node no longer knows what it published, nor the resolutions it had not sent yet: an entry
@@ -150,7 +154,7 @@ class LedgerPublisher internal constructor(
     @Volatile
     private var gate: Job? = null
 
-    /** The entries this node published as parked, by key: what it published and when it first saw that content. */
+    /** The entries this node published as parked, by key: what it published last, and under which request id. */
     private val published = HashMap<ParkedKey, Observed>()
 
     /**
@@ -164,7 +168,11 @@ class LedgerPublisher internal constructor(
 
     private class Observed(
         val record: LedgerEntry,
-        val at: Long,
+        val baseDigest: String,
+        val salt: Long = 0L,
+        val lastSalt: Long = 0L,
+        val prior: HashSet<String>? = null,
+        var unanswered: Boolean = false,
         var sentAt: Long? = null,
         var needsConfirm: Boolean = false,
         var confirmAt: Long? = null,
@@ -383,20 +391,64 @@ class LedgerPublisher internal constructor(
         // A parking published after a resolution not sent yet is a later one, which supersedes it.
         unsent.remove(key)
         val content = record.copyWith(recordedAt = 0)
-        val unchanged = published[key]?.takeIf { it.record == content }
-        val observed = unchanged ?: Observed(content, now, needsConfirm = confirm.isPositive())
+        val before = published[key]
+        val unchanged = before?.takeIf { it.record == content }
+        val answers = answering != null || before != null && (before.pendingAnswer != null || before.unanswered)
+        val observed = unchanged ?: observe(key, content, before, now, answers)
         published[key] = observed
         // The scans publish an unchanged entry under the request id of its first publication: ops passes them over.
         // An operator answer whose send failed stays pending on the entry until a scan delivers it (#9042).
         val effectiveAnswer = if (unchanged != null) answering ?: unchanged.pendingAnswer else null
-        if (effectiveAnswer == null && !due(key, observed, now)) {
+        val driftBucket = if (effectiveAnswer == null) driftBucketOf(key, observed, now) else null
+        val sendDue = observed.sentAt == null || confirmDue(observed, now) || driftBucket != null
+        if (effectiveAnswer == null && !sendDue) {
             return
         }
-        val answer = if (effectiveAnswer != null) "\nanswering:$effectiveAnswer" else ""
-        // The text the record is sent as ([trySend]), so an unchanged record keeps its request id.
-        val requestId = digest(key, CommandBodyJson.text(content) + answer, observed.at)
+        val requestId = requestIdOf(key, observed, effectiveAnswer, driftBucket)
         val sent = trySend(key, Ledger.RECORD_PARKED, mapOf(Ledger.ENTRY to record), requestId)
         recordDelivery(observed, now, effectiveAnswer, sent)
+    }
+
+    private fun observe(
+        key: ParkedKey,
+        content: LedgerEntry,
+        before: Observed?,
+        now: Long,
+        answers: Boolean,
+    ): Observed {
+        val baseDigest = digest(key, CommandBodyJson.text(content), 0L)
+        val earlier = before?.takeIf { it.record.parkingId == content.parkingId }
+        val prior = earlier?.let { last ->
+            (last.prior ?: HashSet()).also { if (it.size < MAX_PRIOR) it += last.baseDigest }
+        }
+        val revisited = prior != null && (prior.size >= MAX_PRIOR || baseDigest in prior)
+        val reversible = earlier != null && !isForwardRetry(earlier.record, content)
+        val lastSalt = earlier?.lastSalt ?: 0L
+        // Later than any salt before it even when the clock stands still or goes back, and so never 0.
+        val salt = if (answers || revisited || reversible) maxOf(now, lastSalt + 1L) else 0L
+        val nextLast = maxOf(lastSalt, salt)
+        return Observed(content, baseDigest, salt, nextLast, prior, answers, needsConfirm = confirm.isPositive())
+    }
+
+    /** Whether [after] is a pure forward retry progression of [before] on the same parking. */
+    private fun isForwardRetry(before: LedgerEntry, after: LedgerEntry): Boolean =
+        after.retries > before.retries && after.fromVersion >= before.fromVersion &&
+            after.recoverable == before.recoverable && after.retrySpec == before.retrySpec &&
+            after.request == before.request && after.skipOnly == before.skipOnly &&
+            after.reason == before.reason && after.failedAt == before.failedAt
+
+    /** The request id [observed] is published under: its own, an operator [answer]'s, or a [driftBucket]'s. */
+    private fun requestIdOf(key: ParkedKey, observed: Observed, answer: String?, driftBucket: Long?): String {
+        if (answer == null && driftBucket == null && observed.salt == 0L) {
+            return observed.baseDigest
+        }
+        val text = CommandBodyJson.text(observed.record)
+        val payload = when {
+            answer != null -> "$text\nanswering:$answer"
+            driftBucket != null -> "$text\nreconcile:$driftBucket"
+            else -> text
+        }
+        return digest(key, payload, if (driftBucket != null) 0L else observed.salt)
     }
 
     private fun entryOf(view: ParkedView, now: Long): LedgerEntry {
@@ -431,6 +483,7 @@ class LedgerPublisher internal constructor(
     private fun recordDelivery(observed: Observed, now: Long, effectiveAnswer: String?, sent: Boolean) {
         if (sent) {
             observed.sentAt = now
+            observed.unanswered = false
             if (observed.needsConfirm) {
                 val confirmAt = observed.confirmAt
                 if (confirmAt == null) {
@@ -447,12 +500,15 @@ class LedgerPublisher internal constructor(
         }
     }
 
-    private fun due(key: ParkedKey, observed: Observed, now: Long): Boolean {
-        val sentAt = observed.sentAt ?: return true
-        if (observed.confirmAt?.let { now >= it } == true) return true
+    private fun confirmDue(observed: Observed, now: Long): Boolean = observed.confirmAt?.let { now >= it } == true
+
+    private fun driftBucketOf(key: ParkedKey, observed: Observed, now: Long): Long? {
+        val sentAt = observed.sentAt ?: return null
+        if (confirmDue(observed, now)) return null
         val period = reconcile.inWholeMilliseconds
         val phase = Math.floorMod(key.hashCode().toLong(), period)
-        return Math.floorDiv(now + phase, period) != Math.floorDiv(sentAt + phase, period)
+        val bucket = Math.floorDiv(now + phase, period)
+        return bucket.takeIf { it != Math.floorDiv(sentAt + phase, period) }
     }
 
     private suspend fun publishResolved(key: ParkedKey, failedAt: Long?, parkingId: String?, outcome: String) {
@@ -512,9 +568,9 @@ class LedgerPublisher internal constructor(
     private fun parkedIdOf(key: ParkedKey): String =
         Ledger.parkedId(service, key.subscription.context, key.subscription.name, key.ref)
 
-    private fun digest(key: ParkedKey, content: String, at: Long): String {
+    private fun digest(key: ParkedKey, content: String, salt: Long): String {
         val bytes = MessageDigest.getInstance("SHA-256")
-            .digest("${parkedIdOf(key)}\n$content\n$at".toByteArray())
+            .digest("${parkedIdOf(key)}\n$content\n$salt".toByteArray())
         // The framework's own request id, `wow:ledger:<sha-256>`: no caller's request id may start with it (#7064).
         return "${DerivedIds.PREFIX}ledger:" + bytes.joinToString("") { "%02x".format(it) }
     }
@@ -530,6 +586,9 @@ class LedgerPublisher internal constructor(
 
         /** One-shot confirmation delay after a new or changed entry is first published (#10711). */
         val CONFIRM_DELAY: Duration = 5.minutes
+
+        /** How many contents of one parking are remembered to tell one that comes back; past it, each may be one. */
+        internal const val MAX_PRIOR: Int = 64
 
         private val logger = KotlinLogging.logger {}
     }
