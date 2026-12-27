@@ -107,7 +107,8 @@ class Command<C : Any> @InternalWowApi constructor(
      * The caller this command records: in the aggregate's tenant ([ref]'s, not the operator's own, when the operator
      * acts in another through `Wow-Scope`), in the caller's acting scope (or the command's [scope] when no [caller] is
      * attached, such as a derived command), its subject the [operator]'s id (none for an anonymous command), with no
-     * roles, policies or claims, which no fact keeps. It is never a service identity, whatever its operator's id says,
+     * roles, policies or claims, which no fact keeps (`rolesKnown = false`, so an access policy that asks for a role
+     * decides neither way). It is never a service identity, whatever its operator's id says,
      * and never acts across scopes. What a decide function reads the read side as:
      * `queries.of(scope.command.recordedCaller)` reads what the command's caller sees, in the tenant and scope the
      * caller acts in — including on an [me.ahoo.wow.api.aggregate.Ownership.TENANT] aggregate, where the command's own
@@ -138,6 +139,7 @@ class Command<C : Any> @InternalWowApi constructor(
                 scope = acting,
                 subject = operator?.id?.takeUnless { Caller.reservedPrefixOf(it) != null },
                 tenantLevel = tenantLevel,
+                rolesKnown = false,
             )
         }
 

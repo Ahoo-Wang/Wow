@@ -141,14 +141,41 @@ class ClusterCodecTest {
                 "attributes",
                 "service",
                 "tenantLevel",
+                "rolesKnown",
             )
         val read = ClusterCodec.decodeCommand(ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)))
         read.command.read().caller.assert().isEqualTo(caller)
-        // So does its tenant level (#10304).
+        // So does its tenant level (#10304) and unknown-role flag for vouched callers.
         val clerk = Caller.of("t1", subject = "clerk", tenantLevel = true)
         val clerks = ClusterCodec.wire(model, sent.copyWith(scope = Scope.NONE, caller = clerk))
         ClusterCodec.decodeCommand(ClusterCodec.encode(ForwardCommand(command = clerks, deadline = 500L)))
             .command.read().caller.assert().isEqualTo(clerk)
+        val vouched = Caller.of("t1", Scope("alice"), subject = "alice", rolesKnown = false)
+        val vouchedWire = ClusterCodec.wire(model, sent.copyWith(caller = vouched))
+        val vouchedRead = ClusterCodec.decodeCommand(
+            ClusterCodec.encode(ForwardCommand(command = vouchedWire, deadline = 500L)),
+        ).command.read().caller!!
+        vouchedRead.assert().isEqualTo(vouched)
+        vouchedRead.rolesKnown.assert().isFalse()
+        // An older writer that omits rolesKnown still decodes as rolesKnown = true.
+        val olderJson = ClusterCodec.mapper.readTree(
+            ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)),
+        ) as tools.jackson.databind.node.ObjectNode
+        (olderJson["command"]["caller"] as tools.jackson.databind.node.ObjectNode).remove("rolesKnown")
+        val olderRead = ClusterCodec.decodeCommand(ClusterCodec.mapper.writeValueAsBytes(olderJson))
+            .command.read().caller!!
+        olderRead.assert().isEqualTo(caller)
+        olderRead.rolesKnown.assert().isTrue()
+        // Guard against future Caller fields being omitted from CallerWire.
+        val callerFields = Caller::class.java.declaredFields
+            .filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) || it.isSynthetic }
+            .map { it.name }
+            .toSet()
+        val wireFields = CallerWire::class.java.declaredFields
+            .filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) || it.isSynthetic }
+            .map { it.name }
+            .toSet()
+        wireFields.assert().isEqualTo(callerFields)
         // A writer of the version before sends no caller: the command arrives without one.
         wire.copyWith(caller = null).read().caller.assert().isNull()
         // Read and written as a value, its claims left out of what is logged.

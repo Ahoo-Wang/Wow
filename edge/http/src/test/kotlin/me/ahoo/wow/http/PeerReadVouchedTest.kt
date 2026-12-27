@@ -14,6 +14,7 @@
 package me.ahoo.wow.http
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
@@ -23,6 +24,9 @@ import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.filter.QueryType
+import me.ahoo.wow.query.policy.AccessPolicies
+import me.ahoo.wow.query.policy.AccessQueryPolicy
+import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CallContext
@@ -42,8 +46,9 @@ class PeerReadVouchedTest {
     /** What the application's read authorizer was asked: each caller with its read. */
     private val asked = CopyOnWriteArrayList<Pair<Caller, ReadAction>>()
 
-    private fun node(refuseVouched: Boolean = false): QueryNode {
+    private fun node(refuseVouched: Boolean = false, policies: List<QueryPolicy> = emptyList()): QueryNode {
         val node = QueryNode(
+            policies = policies,
             readAuthorizer = ReadAuthorizer { caller, read ->
                 asked += caller to read
                 if (refuseVouched && read.vouched) {
@@ -177,6 +182,38 @@ class PeerReadVouchedTest {
         }
         routes.readAll(servicesOwnRoot).forEach { it.status.assert().isEqualTo(200) }
         node.query("""{"kind":"list","filter":{"op":"match-all"}}""").status.assert().isEqualTo(200)
+    }
+
+    /**
+     * A vouched caller's roles are not known, so a policy that keeps a role out grants it nothing, by a rule and by a
+     * closure alike, in a query and in a state read. The service's own read asks no policy, and the public port knows
+     * the roles of the caller it authenticated.
+     */
+    @Test
+    fun `a policy that keeps a role out should hide the rows from a vouched caller, and from no other`() {
+        mapOf(
+            "rule" to accessPolicy<Cart> { readWrite(allOf(ownerAndSpace(), not(callerHasRole("suspended")))) },
+            "closure" to accessPolicy<Cart> {
+                readWrite { caller -> allOf(ownerAndSpace(caller), allowIf(!caller.hasRole("suspended"))) }
+            },
+        ).forEach { (kind, policy) ->
+            val access = AccessPolicies.of(queryManifest(), setOf(CONTEXT), listOf(policy), { listOf(cartType) })
+            val node = node(policies = listOf(AccessQueryPolicy(access)))
+            val routes = routes(node)
+
+            val vouched = routes.readAll(callersRoot)
+            vouched.first().status.assert().describedAs(kind).isEqualTo(200)
+            vouched.first().body!!["list"].size().assert().describedAs(kind).isEqualTo(0)
+            vouched.last().status.assert().describedAs(kind).isEqualTo(404)
+
+            val own = routes.readAll(servicesOwnRoot)
+            own.first().body!!["list"].size().assert().describedAs(kind).isEqualTo(1)
+            own.last().status.assert().describedAs(kind).isEqualTo(200)
+
+            node.query("""{"kind":"list","filter":{"op":"match-all"}}""").body!!["list"].size().assert()
+                .describedAs(kind).isEqualTo(1)
+            node.http.get("/shop/cart/c-1/state", "alice").status.assert().describedAs(kind).isEqualTo(200)
+        }
     }
 
     private companion object {

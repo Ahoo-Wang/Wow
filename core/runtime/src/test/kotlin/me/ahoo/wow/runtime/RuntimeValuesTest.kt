@@ -214,7 +214,8 @@ class RuntimeValuesTest {
                 Scope("alice"),
                 "alice",
                 crossScope = true,
-                attributes = mapOf(Caller.APP to listOf("console"))
+                attributes = mapOf(Caller.APP to listOf("console")),
+                rolesKnown = false,
             ),
         )
         // A service asserts no root that is a service but itself.
@@ -223,7 +224,9 @@ class RuntimeValuesTest {
         rootOf("service:billing").service.assert().isTrue()
         rootOf("service:ordering").service.assert().isFalse()
         rootOf("system:timer").service.assert().isFalse()
-        CallContext.of("call-1", "t-1", Scope.NONE, causation).callerOf(billing).assert().isEqualTo(Caller.of("t-1"))
+        // A call carries no roles, whoever its root is.
+        CallContext.of("call-1", "t-1", Scope.NONE, causation).callerOf(billing).assert()
+            .isEqualTo(Caller.of("t-1", rolesKnown = false))
         // A reach is an authenticated caller's: a root with no operator claims none.
         val anonymous = runCatching { CallContext("c", "t-1", Scope.NONE, null, request = CallRequest(true)) }
         anonymous.exceptionOrNull().assert().isInstanceOf(IllegalArgumentException::class.java)
@@ -253,12 +256,14 @@ class RuntimeValuesTest {
             CallContext("c", "t-1", scope, null, operator, request = request)
 
         val clerk = root(Scope.NONE, Operator("clerk", "t-1"))
-        clerk.callerOf(billing).assert().isEqualTo(Caller.of("t-1", subject = "clerk", tenantLevel = true))
+        clerk.callerOf(billing).assert()
+            .isEqualTo(Caller.of("t-1", subject = "clerk", tenantLevel = true, rolesKnown = false))
         CallHeaders.parse(CallHeaders.format(clerk)).assert().isEqualTo(clerk)
         // A command a timer fired records a caller of no subject that reaches the tenant: its root names no operator.
         val fired = root(Scope(spaceId = "north"), operator = null)
         val recorded = fired.callerOf(billing)
-        recorded.assert().isEqualTo(Caller.of("t-1", Scope(spaceId = "north"), tenantLevel = true))
+        recorded.assert()
+            .isEqualTo(Caller.of("t-1", Scope(spaceId = "north"), tenantLevel = true, rolesKnown = false))
         recorded.subject.assert().isNull()
         recorded.reachesWholeTenant().assert().isTrue()
         CallHeaders.parse(CallHeaders.format(fired)).assert().isEqualTo(fired)

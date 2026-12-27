@@ -34,9 +34,9 @@ import org.junit.jupiter.api.assertThrows
  * A dataset file is held to the table it reads where its backend knows that table, as of a table its Sink writes
  * (#7472): a tenantless scope or another tenant column over rows that hold their tenant, a binding of the table's
  * aggregate by another id column, an unbound or otherwise bound dataset over the rows of an aggregate read through
- * its access policy, and `"lineage": "none"` over protected columns are each refused, as a node starts and as one
- * joins, naming what to declare; the datasets already served stay. Over a table the backend does not know, the
- * declaration is its author's.
+ * its access policy, any dataset over the rows of an aggregate the node does not host, and `"lineage": "none"` over
+ * protected columns are each refused, as a node starts and as one joins, naming what to declare; the datasets already
+ * served stay. Over a table the backend does not know, the declaration is its author's.
  */
 class DatasetTableDeclarationTest {
     /** What the backend knows of the one table every dataset here reads: the Sink's table of [aggregate], or nothing. */
@@ -144,7 +144,7 @@ class DatasetTableDeclarationTest {
     }
 
     @Test
-    fun `a dataset over the rows of an aggregate this node does not host is refused unbound when it declares access`() {
+    fun `a dataset over the rows of an aggregate this node does not host is refused, declaring access or none`() {
         val invoice = AggregateType("billing", "invoice")
         // Its Manifest says it declares access attributes: it has a policy where it is hosted, which this node lacks.
         table = sinkTable(invoice, declaresAccess = true)
@@ -159,9 +159,36 @@ class DatasetTableDeclarationTest {
             },
             served = null,
         ).assert().contains("is bound to the aggregate billing.invoice, which is not an aggregate of this node")
-        // Declaring none, its policy, if any, is not this node's to know: the declaration is its author's.
+        // Declaring none, it may still have a policy where it is hosted, which this node cannot know: bound or not,
+        // of its source's lineage or of none.
         table = sinkTable(invoice)
-        build(QueryDatasets(listOf(dataset { tenant("tenant_id") })))
+        listOf<QueryDatasetBuilder.() -> Unit>(
+            {},
+            { access("billing.invoice", "aggregate_id") },
+            { lineage(QueryDatasetLineage.NONE) },
+        ).forEach { declared ->
+            refusal(
+                dataset {
+                    tenant("tenant_id")
+                    declared()
+                },
+                served = null,
+            ).assert()
+                .contains("whose rows are of billing.invoice, which this node does not host")
+                .contains("cannot know whether an access policy governs billing.invoice")
+                .contains("Serve the dataset from a node that hosts billing.invoice.")
+        }
+        // One whoever built it held to its source, as the catalog publishes it, is served.
+        build(
+            QueryDatasets(
+                listOf(
+                    dataset {
+                        tenant("tenant_id")
+                        lineage(QueryDatasetLineage.DECLARED)
+                    },
+                ),
+            ),
+        )
     }
 
     @Test

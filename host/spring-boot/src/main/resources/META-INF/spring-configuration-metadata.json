@@ -1026,7 +1026,7 @@
     "type" : "java.util.List<java.lang.String>",
     "description" : "The headers of the public request it serves that a user-mode request forwards.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.PeerProperties",
-    "defaultValue" : [ "Authorization" ]
+    "defaultValue" : [ "Authorization", "Wow-Space" ]
   }, {
     "name" : "wow.peer.mode",
     "type" : "me.ahoo.wow.client.PeerMode",

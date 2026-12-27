@@ -7,6 +7,8 @@ public final class me/ahoo/wow/client/AccessResolveClient : java/lang/AutoClosea
 	public static final fun callerDigestOf (Lme/ahoo/wow/api/caller/Caller;)Ljava/lang/String;
 	public fun close ()V
 	public final fun resolve (Lme/ahoo/wow/api/caller/Caller;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun resolve (Lme/ahoo/wow/api/caller/Caller;Ljava/util/List;Lme/ahoo/wow/api/caller/TargetScope;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun resolve$default (Lme/ahoo/wow/client/AccessResolveClient;Lme/ahoo/wow/api/caller/Caller;Ljava/util/List;Lme/ahoo/wow/api/caller/TargetScope;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public final class me/ahoo/wow/client/AccessResolveClient$Companion {

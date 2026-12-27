@@ -177,6 +177,10 @@ class QueryDataset @InternalWowApi constructor(
     /** This dataset, [unavailable] for [reason] now, or available again with null. */
     fun withUnavailable(reason: String?): QueryDataset = derived(unavailable = reason)
 
+    /** This dataset read from [storage], every other member kept: what a test kit binds to a table of its own. */
+    @InternalWowApi
+    fun withStorage(storage: ObjectNode): QueryDataset = derived(storage = storage)
+
     /** This dataset with the fields [declaration] declares: its source's protection given to its own. */
     internal fun withDeclaration(declaration: QuerySchemaDeclaration): QueryDataset =
         derived(declaration = declaration)

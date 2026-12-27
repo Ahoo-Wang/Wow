@@ -80,13 +80,15 @@ class ClickHouseWriteOnlyDatasetTest {
                 .forEach { (name, type) -> field(name) { types(type) } }
         }
 
-    private fun engine(dataset: QueryDataset): QueryEngine = QueryEngine.Builder(Manifest()).datasets(
-        QueryDatasets(listOf(dataset)),
-        ClickHouseDatasetBindings(
-            ClickHouseContainers.client,
-            sources = ClickHouseDatasetSources(manifest, database),
-        ),
-    ).build()
+    private fun engine(dataset: QueryDataset): QueryEngine = QueryEngine.Builder(manifest)
+        .contexts(setOf("crm"))
+        .datasets(
+            QueryDatasets(listOf(dataset)),
+            ClickHouseDatasetBindings(
+                ClickHouseContainers.client,
+                sources = ClickHouseDatasetSources(manifest, database),
+            ),
+        ).build()
 
     private fun records(dataset: QueryDataset): List<ObjectNode> = runBlocking {
         checkNotNull(engine(dataset).datasets[dataset.name])

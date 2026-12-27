@@ -36,6 +36,7 @@ import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.call.OutgoingCall
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.wait.toWire
+import java.net.ProxySelector
 import java.net.URI
 import java.net.http.HttpClient
 import kotlin.time.Duration
@@ -248,12 +249,16 @@ class HttpCommandCaller internal constructor(
         /** The default connect timeout of [client]. */
         val DEFAULT_CONNECT_TIMEOUT: Duration = 2.seconds
 
-        /** A JDK [HttpClient] for the ports of other services: HTTP/1.1, which every server speaks. */
+        /**
+         * A JDK [HttpClient] for the ports of other services: HTTP/1.1, which every server speaks, and through no
+         * proxy, whatever the JVM is set to, since they are reached directly.
+         */
         @JvmStatic
         @JvmOverloads
         fun client(connectTimeout: Duration = DEFAULT_CONNECT_TIMEOUT): HttpClient = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(connectTimeout.toJavaDuration())
+            .proxy(ProxySelector.of(null))
             .build()
 
         /**

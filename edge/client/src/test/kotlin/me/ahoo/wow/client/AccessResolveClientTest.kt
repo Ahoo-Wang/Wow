@@ -314,6 +314,7 @@ class AccessResolveClientTest {
             )
             val bob = Caller.of(
                 tenantId = "t-1",
+                subject = "bob",
                 attributes = mapOf("depts" to listOf("a", "b")),
             )
             bounded.resolve(alice, listOf(AccessResolveRequest.of(document, "list")))

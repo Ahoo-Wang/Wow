@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.client.HttpCommandCaller
 import me.ahoo.wow.client.PeerMode
 import me.ahoo.wow.client.WowClient
@@ -326,7 +327,7 @@ class PeerProperties {
     var connectTimeout: Duration = HttpCommandCaller.DEFAULT_CONNECT_TIMEOUT.toJavaDuration()
 
     /** The headers of the public request it serves that a user-mode request forwards. */
-    var forwardedHeaders: MutableList<String> = mutableListOf("Authorization")
+    var forwardedHeaders: MutableList<String> = mutableListOf("Authorization", WowHeaders.SPACE)
 
     /**
      * How a typed client's request that a peer answered with a problem a retry may get past is sent again; a

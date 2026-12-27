@@ -86,7 +86,7 @@ submitted.ref.assert().isEqualTo(ref)
 | 模式 | 目标端口与地址 | 调用身份 | 等待范围 |
 | --- | --- | --- | --- |
 | `service`（默认） | 内部端口（`url`） | 本服务自身（`Wow-Service`），代表指定调用方行事 | 止于 `committed`（更远阶段被拒） |
-| `user` | 公开端口（`public-url`） | 终端用户，透传当前请求的认证头（`wow.peer.forwarded-headers`，默认 `Authorization`，在[网关信任模式](../operate/security#run-services-in-gateway-mode)下包含 `CoSec-Identity`） | 完整等待链 |
+| `user` | 公开端口（`public-url`） | 终端用户，透传当前请求的认证头（`wow.peer.forwarded-headers`，默认 `Authorization`、`Wow-Space`，在[网关信任模式](../operate/security#run-services-in-gateway-mode)下包含 `CoSec-Identity`） | 完整等待链 |
 
 在 `service` 模式下，客户端通过 `Wow-Service` 请求头声明本服务名（`wow.service`）。内部端口仅对平台内 Pod 开放，对端会采信该身份并按其 `wow.callers` 白名单校验权限。Saga 的同步调用同样走该 `url`。仅 `service` 模式可调用对端的内部命令（`@InternalCommand`，[仅限内部受理的命令](./aggregates#keep-a-command-internal)）；`user` 模式访问公开路由会返回 `404`。例如 eShop 购物车服务按如下方式调用订单服务的内部端口：
 

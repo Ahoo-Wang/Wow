@@ -40,6 +40,7 @@ public final class me/ahoo/wow/query/tck/AccessFilterSpec$Level : java/lang/Enum
 
 public abstract class me/ahoo/wow/query/tck/DatasetAccessSourcesSpec {
 	public fun <init> ()V
+	public final fun a tenant's source records no owner, so a rule on a missing owner grants no row of it ()V
 	public final fun access predicates reject mismatched operand types without failing and align empty containsAll ()V
 	protected abstract fun createDatasetBindings ()Lme/ahoo/wow/query/backend/QueryBindings;
 	protected abstract fun createTable (Lme/ahoo/wow/query/tck/DatasetTable;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

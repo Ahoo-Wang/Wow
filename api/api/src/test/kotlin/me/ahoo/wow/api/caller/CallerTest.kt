@@ -68,6 +68,33 @@ class CallerTest {
     }
 
     @Test
+    fun `a caller's roles are known unless it says otherwise, and unknown ones are none`() {
+        val alice = Caller.of(subject = "alice", attributes = mapOf(Caller.APP to listOf("console")))
+        alice.rolesKnown.assert().isTrue()
+        Caller.ANONYMOUS.rolesKnown.assert().isTrue()
+        Caller.ofService("billing").rolesKnown.assert().isTrue()
+
+        val vouched = Caller.of(subject = "alice", attributes = alice.attributes, rolesKnown = false)
+        vouched.rolesKnown.assert().isFalse()
+        // Outside a policy's closure, asking for a role answers none and never throws.
+        vouched.roles.assert().isEmpty()
+        vouched.hasRole("admin").assert().isFalse()
+        vouched.app.assert().isEqualTo("console")
+        // Two callers that differ in it are not one, and a copy keeps it.
+        vouched.assert().isNotEqualTo(alice)
+        vouched.toString().assert().contains("rolesKnown=false")
+        vouched.copyWith(tenantId = "t1", scope = Scope("alice")).rolesKnown.assert().isFalse()
+        vouched.copyWith(rolesKnown = true).assert().isEqualTo(alice)
+
+        assertThrownBy<IllegalArgumentException> {
+            Caller.of(subject = "alice", roles = listOf("editor"), rolesKnown = false)
+        }.hasMessageContaining("roles are unknown")
+        assertThrownBy<IllegalArgumentException> {
+            Caller.of(subject = "alice", attributes = mapOf(Caller.ROLES to listOf("editor")), rolesKnown = false)
+        }.hasMessageContaining("roles are unknown")
+    }
+
+    @Test
     fun `a caller's credential kind is its credentialKind attribute, given once and matched exactly`() {
         val person = Caller.of(subject = "alice", credentialKind = CredentialKind.PERSON)
         person.credentialKind.assert().isEqualTo(CredentialKind.PERSON)

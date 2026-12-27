@@ -46,9 +46,9 @@ import me.ahoo.wow.query.schema.valueOr
  * over protected columns. Such an aggregate is one a policy this node holds is of ([governs]: one it hosts, or one
  * the policy names), or one its source says declares access attributes, which has a policy on the node that hosts it.
  * Bound, it is then refused by a node that does not host it ([QueryDatasets]' access check, [hosts]), so only a node
- * that hosts it serves it. Over a table they do not know, and of an aggregate this node does not host, declaring no
- * attribute, that no policy here names, its declaration is its author's. A dataset of
- * [QueryDatasetLineage.DECLARED] is left as it is: whoever built it held it to its source.
+ * that hosts it serves it. So is any other aggregate this node does not host, declaring no attribute, that no policy
+ * here names: whether one governs it only the node that hosts it knows. Over a table they do not know, its declaration
+ * is its author's. A dataset of [QueryDatasetLineage.DECLARED] is left as it is: whoever built it held it to its source.
  *
  * A custom mask strategy of the source is resolved by [strategies], as a snapshot read resolves it.
  */
@@ -85,7 +85,8 @@ internal class DatasetLineages(
      * tenantless scope, or another tenant column, over a table whose rows hold their tenant; a binding of the table's
      * aggregate by another id column, which would read each row by another aggregate's attributes; a table of an
      * aggregate read through its access policy, read without that aggregate's binding, which would read its rows by no
-     * policy; `"lineage": "none"` over a table with protected columns, which would serve them raw.
+     * policy; a table of an aggregate this node does not host, whose policy, if any, it cannot know;
+     * `"lineage": "none"` over a table with protected columns, which would serve them raw.
      */
     private fun requireHeld(dataset: QueryDataset, source: QueryDatasetSource) {
         val name = dataset.name
@@ -117,6 +118,12 @@ internal class DatasetLineages(
                 "Dataset [$name] reads ${source.description}, whose rows are of $aggregate, which is read through " +
                     "its access policy, but ${if (bound == null) "binds no aggregate" else "is bound to $bound"}: its " +
                     "rows would be read without that policy. $way"
+            }
+        } else {
+            require(hosts(aggregate)) {
+                "Dataset [$name] reads ${source.description}, whose rows are of $aggregate, which this node does not " +
+                    "host: it cannot know whether an access policy governs $aggregate. Serve the dataset from a node " +
+                    "that hosts $aggregate."
             }
         }
         requireNoneUnprotected(dataset, source)

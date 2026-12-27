@@ -263,7 +263,7 @@ class FailureMessageValuesTest {
                     peer.reply(Reply(200, mapOf("Content-Type" to "application/json"), body.toByteArray()))
                     val failure = runCatching {
                         runBlocking {
-                            client.resolve(Caller.of(tenantId = "t"), listOf(AccessResolveRequest.of(box, "list")))
+                            client.resolve(Caller.of("t", subject = "u"), listOf(AccessResolveRequest.of(box, "list")))
                         }
                     }.exceptionOrNull() as AccessResolveException
                     failure.status.assert().describedAs(body).isEqualTo(200)

@@ -27,11 +27,14 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessOperator
 import me.ahoo.wow.api.access.AccessPredicate
+import me.ahoo.wow.api.access.AccessRule
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.EqualFilter
@@ -69,6 +72,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.admission.AdmittedQuery
+import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.backend.BackendPage
 import me.ahoo.wow.query.backend.CursorPositionCodec
 import me.ahoo.wow.query.backend.GroupWindow
@@ -90,10 +94,15 @@ import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.ColumnAction
 import me.ahoo.wow.query.policy.DatasetPolicyDecision
 import me.ahoo.wow.query.policy.DatasetPolicyResolver
+import me.ahoo.wow.query.policy.GovernedAccessPolicy
+import me.ahoo.wow.query.policy.GovernedAggregates
+import me.ahoo.wow.query.policy.QueryOwnership
+import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.schema.QueryMask
 import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.runtime.admission.CommandGateway
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.spring.boot.WowProperties
@@ -143,14 +152,14 @@ class DatasetPolicyLayersWiringTest {
         write(denyAll())
     }
 
-    private fun crmManifest(): Manifest = Manifest(
+    private fun crmManifest(ownership: Ownership = Ownership.TENANT): Manifest = Manifest(
         contexts = listOf(
             ContextManifest(
                 name = "crm",
                 aggregates = listOf(
                     AggregateManifest(
                         name = "customer",
-                        ownership = Ownership.TENANT,
+                        ownership = ownership,
                         state = StateManifest(schema = "{}"),
                         access = listOf(AccessAttributeManifest("region", AccessAttributeManifest.Type.STRING, false)),
                     ),
@@ -443,12 +452,16 @@ class DatasetPolicyLayersWiringTest {
                 "crm.broken" to { throw refused(500, "crm.broken") },
             )
             (saidNo + notAsked).forEach { (code, answer) ->
-                val client = mockk<AccessResolveClient> { coEvery { resolve(any(), any()) } coAnswers { answer() } }
+                val client = mockk<AccessResolveClient> {
+                    coEvery { resolve(any(), any(), any(), any()) } coAnswers { answer() }
+                }
                 refusalOf(client, restricted).assert().describedAs(code).isEqualTo(code)
                 refusalOf(client, masked).assert().describedAs(code).isEqualTo(code.takeIf { it in notAsked })
             }
             // An answer without the aggregate says nothing of it.
-            val silent = mockk<AccessResolveClient> { coEvery { resolve(any(), any()) } returns emptyMap() }
+            val silent = mockk<AccessResolveClient> {
+                coEvery { resolve(any(), any(), any(), any()) } returns emptyMap()
+            }
             refusalOf(silent, restricted).assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
             refusalOf(silent, masked).assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
         }
@@ -478,6 +491,205 @@ class DatasetPolicyLayersWiringTest {
         flattenAnd(bindings.lastFilter!!).mapNotNull { DatasetAccess.sourcePredicateOf(it) }.toMap()["cust"]
             .assert().isEqualTo(MatchNoneFilter)
         return null
+    }
+
+    /**
+     * A dataset that joins customers in, held to their owner and space: by [rule], which the dataset carries, or by the
+     * CRM's closure of the same meaning without one.
+     */
+    private fun ownedCustomers(rule: AccessRule?): QueryDataset = QueryDataset.of(datasetType) {
+        tenant("tenant_id")
+        owner("owner_id")
+        space("space_id")
+        identity("order_id")
+        lineage(QueryDatasetLineage.NONE)
+        storage(WowJson.mapper.createObjectNode().put("table", "owned_customers"))
+        accessSource(
+            QueryDatasetAccessSource(
+                alias = "cust",
+                aggregate = customerType,
+                role = DatasetAccessSourceRole.INNER,
+                mode = DatasetJoinAccessMode.RESTRICT,
+                accessColumnPrefix = "__access_cust_",
+                rawAccessColumn = "__access_cust__raw",
+                ownership = Ownership.OWNER,
+                accessRule = rule,
+            ),
+        )
+        listOf("tenant_id", "owner_id", "space_id", "order_id").forEach { column ->
+            field(column) { types(QueryValueType.STRING) }
+        }
+    }
+
+    /** Runs [block] with a client of a CRM whose closure holds customers to their owner and space, under [tenants]. */
+    private suspend fun withOwnedCrm(tenants: TenantPolicy, block: suspend (AccessResolveClient) -> Unit) {
+        val manifest = crmManifest(Ownership.OWNER)
+        val policy = accessPolicy<CustomerState> {
+            read { caller -> ownerAndSpace(caller) }
+            write { denyAll() }
+        }
+        val access = AccessPolicies.of(manifest, setOf("crm"), listOf(policy), { listOf(customerType) })
+        // As an edge resolves them: who the credential says, in the space the request selects.
+        val callers = CallerResolver { request ->
+            val space = request.headers().firstHeader(WowHeaders.SPACE)
+            when (request.headers().firstHeader(IDENTITY)) {
+                "root" -> Caller.of("t1", Scope(spaceId = space), "root", crossScope = true)
+                "alice" -> Caller.of("t1", Scope("alice", space), "alice")
+                else -> null
+            }
+        }
+        val port = InternalPort.of(
+            InternalPortSettings(port = 0, bindHost = "127.0.0.1"),
+            accessResolveRoutes(
+                manifest = manifest,
+                access = access,
+                callerResolver = callers,
+                targets = QueryTargets(tenants, QueryOwnership.of(manifest), access.ownerRestrictions { null }),
+            ),
+        )
+        port.start()
+        try {
+            val baseUri = URI.create("http://127.0.0.1:${port.boundPort}")
+            block(
+                AccessResolveClient(
+                    service = "analytics-service",
+                    endpoints = EndpointResolver { context, target ->
+                        if (context == "crm" && target == Port.INTERNAL) baseUri else null
+                    },
+                    identityHeaders = UserCredential.FORWARDED::headers,
+                ),
+            )
+        } finally {
+            port.stop()
+        }
+    }
+
+    /**
+     * What a list of [dataset] requires of its customers for [caller] reading in [target], while serving a request
+     * whose [headers] are forwarded, [client] asking the CRM.
+     */
+    private suspend fun requiredOf(
+        client: AccessResolveClient,
+        dataset: QueryDataset,
+        caller: Caller,
+        headers: Map<String, String>,
+        target: TargetScope? = null,
+        tenants: TenantPolicy = TenantPolicy.CALLERS,
+    ): Set<FilterExpression> {
+        val bindings = CapturingBindings()
+        val engine = QueryEngine.Builder(Manifest())
+            .tenants(tenants)
+            .datasets(QueryDatasets(listOf(dataset)), bindings)
+            .datasetAccessSourceResolver(RemoteDatasetAccessSourceResolver(client))
+            .build()
+        val reading = engine.targets.of(QueryModelRef.Dataset(datasetType), caller, target)
+        withContext(ForwardedHeaders(headers)) {
+            engine.datasets[datasetType]!!.list(ListQuery(MatchAllFilter, limit = 10), reading).toList()
+        }
+        val restrictions = flattenAnd(bindings.lastFilter!!).mapNotNull { DatasetAccess.sourcePredicateOf(it) }.toMap()
+        return flattenAnd(restrictions.getValue("cust")).toSet()
+    }
+
+    private val rootInSpace = Caller.of("t1", Scope(spaceId = "s1"), "root", crossScope = true)
+    private val aliceInSpace = Caller.of("t1", Scope("alice", "s1"), "alice")
+
+    private fun ownedBy(id: String): FilterExpression = EqualFilter(QueryField("owner"), id)
+
+    private fun inSpace(id: String): FilterExpression = EqualFilter(QueryField("space"), id)
+
+    @Test
+    fun `a closure asked over HTTP should decide as the same rule carried along, in a target and in a space`() =
+        runTest {
+            val team = TargetScope.of("t2", Scope("(team)"))
+            val tenants = TenantPolicy.CALLERS.withReserved(listOf(team))
+            val rule = accessPolicy<CustomerState> {
+                read(ownerAndSpace())
+                write(denyAll())
+            }.readRule!!
+            withOwnedCrm(tenants) { client ->
+                suspend fun decided(caller: Caller, target: TargetScope?, expected: Set<FilterExpression>) {
+                    val headers = mapOf(IDENTITY to caller.subject!!, WowHeaders.SPACE to "s1")
+                    listOf(rule, null).forEach { carried ->
+                        requiredOf(client, ownedCustomers(carried), caller, headers, target, tenants)
+                            .assert().describedAs("$target, carried: ${carried != null}").isEqualTo(expected)
+                    }
+                }
+                decided(rootInSpace, null, setOf(inSpace("s1")))
+                decided(aliceInSpace, null, setOf(ownedBy("alice"), inSpace("s1")))
+                // An operator's target of another tenant and scope, of another scope alone, and of a tenant alone,
+                // which keeps the space it came with.
+                decided(rootInSpace, TargetScope.of("t2", Scope("bob", "s2")), setOf(ownedBy("bob"), inSpace("s2")))
+                decided(rootInSpace, TargetScope.of(scope = Scope("bob")), setOf(ownedBy("bob")))
+                decided(rootInSpace, TargetScope.of("t2"), setOf(inSpace("s1")))
+                // A target both services reserve, which any caller names.
+                decided(aliceInSpace, team, setOf(ownedBy("(team)")))
+            }
+        }
+
+    @Test
+    fun `credentials of another caller, or of another space, should refuse the query and leave nothing cached`() =
+        runTest {
+            withOwnedCrm(TenantPolicy.CALLERS) { client ->
+                val dataset = ownedCustomers(rule = null)
+                listOf(
+                    mapOf(IDENTITY to "root", WowHeaders.SPACE to "s1"),
+                    mapOf(IDENTITY to "alice", WowHeaders.SPACE to "s2"),
+                    mapOf(IDENTITY to "alice"),
+                ).forEach { headers ->
+                    val refused = assertThrows<RuntimeException> { requiredOf(client, dataset, aliceInSpace, headers) }
+                    (refused as QueryError).errorCode.assert().describedAs("$headers")
+                        .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                    client.cacheSize().assert().isEqualTo(0)
+                }
+                requiredOf(client, dataset, aliceInSpace, mapOf(IDENTITY to "alice", WowHeaders.SPACE to "s1"))
+                    .assert().isEqualTo(setOf(ownedBy("alice"), inSpace("s1")))
+            }
+        }
+
+    @Test
+    fun `a service with a read authorizer should export each of its aggregates as delegated, and none without one`() {
+        val invoiceType = AggregateType("ordering", "invoice")
+        val manifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    name = "ordering",
+                    aggregates = listOf(
+                        AggregateManifest(
+                            name = "order",
+                            ownership = Ownership.TENANT,
+                            state = StateManifest(schema = "{}"),
+                            access = listOf(
+                                AccessAttributeManifest("department", AccessAttributeManifest.Type.STRING, false),
+                            ),
+                        ),
+                        AggregateManifest(name = "invoice", state = StateManifest(schema = "{}")),
+                    ),
+                ),
+            ),
+        )
+        fun exportedUnder(authorizers: List<ReadAuthorizer>): GovernedAggregates {
+            val engine = QueryEngine.Builder(manifest)
+                .contexts(setOf("ordering"))
+                .accessPolicies(listOf(orderDeclarativePolicy), { listOf(orderType) })
+                .readAuthorizers(authorizers)
+                .build()
+            // What this node reads the invoices by stays the default rule.
+            engine.access.governs(invoiceType).assert().isFalse()
+            val beanFactory = StaticListableBeanFactory().apply { addBean("queryEngine", engine) }
+            return QueryAutoConfiguration.NodeQueries()
+                .wowGovernedAggregates(beanFactory.getBeanProvider(QueryEngine::class.java))
+        }
+        val delegated = exportedUnder(listOf(ReadAuthorizer { _, _ -> Authorization.Allowed }))
+        listOf(orderType, invoiceType).forEach { type ->
+            delegated.governs(type).assert().describedAs("$type").isTrue()
+            delegated.policyOf(type).assert().describedAs("$type").isEqualTo(GovernedAccessPolicy(mode = "delegated"))
+        }
+        listOf(emptyList<ReadAuthorizer>(), listOf(ReadAuthorizer.ALLOW_ALL)).forEach { authorizers ->
+            val exported = exportedUnder(authorizers)
+            exported.policyOf(orderType)!!.mode.assert().isEqualTo("declarative")
+            exported.governs(invoiceType).assert().isFalse()
+            exported.policyOf(invoiceType).assert().isNull()
+        }
     }
 
     @Test
@@ -629,5 +841,10 @@ class DatasetPolicyLayersWiringTest {
     private fun flattenAnd(filter: FilterExpression): List<FilterExpression> = when (filter) {
         is AndFilter -> filter.operands.flatMap(::flattenAnd)
         else -> listOf(filter)
+    }
+
+    private companion object {
+        /** The header the CRM of these tests takes a caller's credential from. */
+        const val IDENTITY = "X-Identity"
     }
 }

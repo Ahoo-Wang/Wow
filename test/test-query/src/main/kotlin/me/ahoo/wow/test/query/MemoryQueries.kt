@@ -426,17 +426,7 @@ class MemoryQueries @InternalWowApi constructor(
         private fun bindDataset(dataset: QueryDataset): QueryDataset {
             val existing = dataset.storage.get(InMemoryDatasetStorage.TABLE)?.takeIf { it.isString }?.stringValue()
             if (existing != null) return dataset
-            return QueryDataset(
-                name = dataset.name,
-                scope = dataset.scope,
-                declaration = dataset.declaration,
-                identity = dataset.identity,
-                eventTime = dataset.eventTime,
-                title = dataset.title,
-                storage = InMemoryDatasetStorage.binding(tableOf(dataset)),
-                unavailable = dataset.unavailable,
-                lineage = dataset.lineage,
-            )
+            return dataset.withStorage(InMemoryDatasetStorage.binding(tableOf(dataset)))
         }
 
         private fun toDatasetRow(row: Any): ObjectNode {

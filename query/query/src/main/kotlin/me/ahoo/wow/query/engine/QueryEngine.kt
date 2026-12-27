@@ -360,6 +360,7 @@ class QueryEngine private constructor(
                 aggregatesOf,
                 strictAccess,
                 missingAccessAtRead,
+                hasReadAuthorizer = readAuthorizer !== ReadAuthorizer.ALLOW_ALL,
             )
             resolveLineage(access)
             val catalog = catalog()
@@ -545,7 +546,7 @@ class QueryEngine private constructor(
             if (access.governed.isEmpty() && datasetBackend == null) {
                 emptyList()
             } else {
-                listOf(AccessQueryPolicy(access, datasetAccessSourceResolver))
+                listOf(AccessQueryPolicy(access, datasetAccessSourceResolver, readAuthorizer))
             }
 
         /**
