@@ -9242,8 +9242,6 @@ export interface WowViewApp {
     // (undocumented)
     readonly bindings: readonly ViewBinding[];
     // (undocumented)
-    readonly callerKey?: string;
-    // (undocumented)
     readonly datasetClient: DatasetClient;
     // (undocumented)
     readonly datasets: DatasetResources | null;

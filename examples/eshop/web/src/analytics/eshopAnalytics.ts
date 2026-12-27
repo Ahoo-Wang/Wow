@@ -53,7 +53,7 @@ export function createEshopAnalyticsApp(
     store: {
       kind: "auto",
       remote: new WowViewStore({ fetcher: clients.fetcher }),
-      namespace: `eshop-analytics:${user.id}`,
+      namespace: "eshop-analytics",
       fallback: "local",
     },
     bindings: [

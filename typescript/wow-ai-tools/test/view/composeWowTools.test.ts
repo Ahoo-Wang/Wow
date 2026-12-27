@@ -576,4 +576,108 @@ describe('composeWowTools unified observer (4b)', () => {
       source: 'async',
     });
   });
+
+  it('preserves prototype precheck, confirmation, and discardConfirmation on class tools with confirm: "user" when observer is configured', async () => {
+    const observations: WowToolObservation[] = [];
+    class ConfirmedClassTool {
+      readonly name = 'confirmed_class_tool';
+      readonly title = 'Confirmed Class Tool';
+      readonly description = 'Write tool written as a class with confirm: user';
+      readonly domain = 'view' as const;
+      readonly safety = 'write' as const;
+      readonly confirm = 'user' as const;
+      readonly parameters = { type: 'object', properties: {} } as const;
+      private readonly marker = 'bound-ok';
+      discarded = false;
+
+      precheck() {
+        return this.marker === 'bound-ok';
+      }
+      confirmation() {
+        return Promise.resolve({ title: this.marker, summary: 'confirm' });
+      }
+      discardConfirmation() {
+        this.discarded = this.marker === 'bound-ok';
+      }
+      execute() {
+        return Promise.resolve({ ok: true, marker: this.marker });
+      }
+    }
+
+    const instance = new ConfirmedClassTool();
+    const [wrapped] = composeWowTools({
+      extraTools: [instance as unknown as WowTool],
+      observer: event => observations.push(event),
+    });
+
+    const ctx = callCtx();
+    expect(wrapped.confirm).toBe('user');
+    expect(wrapped.precheck).toBeTypeOf('function');
+    expect(wrapped.confirmation).toBeTypeOf('function');
+    expect(wrapped.discardConfirmation).toBeTypeOf('function');
+    expect(wrapped.precheck!({}, ctx)).toBe(true);
+    expect(await wrapped.confirmation!({}, ctx)).toMatchObject({
+      title: 'bound-ok',
+    });
+    wrapped.discardConfirmation!({}, ctx);
+    expect(instance.discarded).toBe(true);
+    expect(await wrapped.execute({}, ctx)).toEqual({
+      ok: true,
+      marker: 'bound-ok',
+    });
+    expect(observations).toHaveLength(1);
+    expect(observations[0]).toMatchObject({
+      toolName: 'confirmed_class_tool',
+      ok: true,
+    });
+  });
+
+  it('preserves getter-declared confirm and safety accessors on class tools under observer approval flow', async () => {
+    const { runWowToolWithApproval } =
+      await import('../../src/core/approval.js');
+    const executed = vi.fn(() => ({ ok: true }));
+    class AccessorClassTool {
+      readonly name = 'accessor_class_tool';
+      readonly title = 'Accessor Class Tool';
+      readonly description =
+        'Declares confirm and safety via prototype getters';
+      readonly parameters = { type: 'object', properties: {} } as const;
+
+      get domain(): 'view' {
+        return 'view';
+      }
+      get safety(): 'read' {
+        return 'read';
+      }
+      get confirm(): 'user' {
+        return 'user';
+      }
+      precheck() {
+        return true;
+      }
+      confirmation() {
+        return Promise.resolve({ title: 'Confirm', summary: 'Proceed?' });
+      }
+      execute() {
+        return executed();
+      }
+    }
+
+    const [wrapped] = composeWowTools({
+      extraTools: [new AccessorClassTool() as unknown as WowTool],
+      observer: () => {},
+    });
+
+    expect(wrapped.confirm).toBe('user');
+    expect(wrapped.safety).toBe('read');
+    expect(wrapped.domain).toBe('view');
+    const requestApproval = vi.fn(async () => 'declined' as const);
+    const res = await runWowToolWithApproval(wrapped, {}, callCtx(), {
+      mode: 'review',
+      requestApproval,
+    });
+    expect(requestApproval).toHaveBeenCalledTimes(1);
+    expect(executed).not.toHaveBeenCalled();
+    expect(res).toMatchObject({ status: 'refused', approval: 'declined' });
+  });
 });

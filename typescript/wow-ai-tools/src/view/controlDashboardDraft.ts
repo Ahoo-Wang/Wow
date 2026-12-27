@@ -41,6 +41,7 @@ import {
 } from './text.js';
 import { readOwnedPanel } from './ownedPanelFilters.js';
 import type { DashboardSurfaceBinding } from './types.js';
+import { panelTitledByTool } from './withheldTitles.js';
 
 const FILTER_TYPE_SET: ReadonlySet<string> = new Set(DASHBOARD_FILTER_TYPES);
 
@@ -62,9 +63,7 @@ function handlePanelDraftEdit(
       );
     }
     const urlError = validatePanelSpecUrls(spec, urls, spec.kind);
-    if (urlError) {
-      return toolError('invalid_arguments', urlError);
-    }
+    if (urlError) return toolError('invalid_arguments', urlError);
     const addMemberError = addPanelMemberError(spec);
     if (addMemberError) {
       return toolError('invalid_arguments', addMemberError.message, {
@@ -110,12 +109,12 @@ function handlePanelDraftEdit(
     const placement =
       targetTabId !== undefined ? { tab: targetTabId } : undefined;
     const panelId = runtime.addPanel(read.panel, placement);
-    if (!panelId) {
+    if (!panelId)
       return toolError(
         'refused',
         'Could not add panel (dashboard may be at maximum panel capacity).',
       );
-    }
+    panelTitledByTool(runtime, binding.engine, panelId);
     return toToolJsonObject({ ok: true, action, panelId });
   }
 
@@ -136,9 +135,7 @@ function handlePanelDraftEdit(
       );
     }
     const urlError = validatePanelSpecUrls(spec, urls, existing.kind);
-    if (urlError) {
-      return toolError('invalid_arguments', urlError);
-    }
+    if (urlError) return toolError('invalid_arguments', urlError);
     const updateMemberError = updatePanelMemberError(existing, spec);
     if (updateMemberError) {
       return toolError('unsupported', updateMemberError.message, {
@@ -192,7 +189,10 @@ function handlePanelDraftEdit(
       );
     }
 
-    if (hasTitle) runtime.renamePanel(panelId, spec.title as string);
+    if (hasTitle) {
+      runtime.renamePanel(panelId, spec.title as string);
+      panelTitledByTool(runtime, binding.engine, panelId);
+    }
     if (hasTabId) runtime.movePanelToTab(panelId, spec.tabId);
     if (validatedLayout !== undefined) runtime.place(panelId, validatedLayout);
     if (hasPresentation) {

@@ -40,7 +40,7 @@ import {
 import { buildDashboardInspect } from './inspectDashboard.js';
 import { buildRecordInspect } from './inspectRecord.js';
 import { projectedSurfaceTitle } from './projectedView.js';
-import { safeListedTitle, safeViewTitle } from './withheldTitles.js';
+import { safeListedTitle, safePanelViewTitle } from './withheldTitles.js';
 import { answerOnPanel, withheldOnPanel } from './withheldBoard.js';
 import {
   ABORTED_HINT,
@@ -426,7 +426,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
             runtimeId: childRuntime.id,
             definitionId: childRuntime.definition.id,
             title: resolveText(
-              safeViewTitle(childRuntime, board.engine),
+              safePanelViewTitle(childRuntime, board.runtime, board.engine, id),
               resolver,
             ),
             surfaceRole: entry.binding.surfaceRole,

@@ -54,6 +54,17 @@ const EMPTY_STATE: ResourceState<never> = {
   error: undefined,
 };
 
+const PENDING_STATE: ResourceState<never> = { ...EMPTY_STATE, loading: true };
+
+/** What is read, and for whom: one object from one change of it to the next. */
+interface ResourceTarget {
+  readonly active: boolean;
+  readonly owner: unknown;
+  readonly subKey: string | undefined;
+  readonly key: string | undefined;
+  readonly options: Omit<RequestOptions, 'signal'> | undefined;
+}
+
 /**
  * Shared ETag-aware fetch state machine for dataset discovery and query
  * descriptors (internal).
@@ -61,77 +72,59 @@ const EMPTY_STATE: ResourceState<never> = {
  * - Latest-wins with `AbortController` and StrictMode safety.
  * - Zero HTTP requests when `active` is `false`.
  * - Sends held `version` as `If-None-Match` on `reload()`, preserving cached
- *   `data` on `304 Not Modified`, and resets cached state whenever `owner` or
- *   `subKey` changes or `clearWhenInactive` clears an absent target.
+ *   `data` on `304 Not Modified`.
+ * - What was read belongs to its target: another `owner`, `subKey`, `key` or
+ *   `requestOptions` may be another caller, so a change of any, or of `active`,
+ *   shows none of it from that render on and sends none of its `version`. The
+ *   request in flight is aborted, and an answer that still lands is not shown.
  */
 export function useTaggedResource<T>(params: {
   readonly active: boolean;
   readonly owner: unknown;
   readonly subKey?: string;
-  readonly clearWhenInactive?: boolean;
+  readonly key?: string;
   readonly requestOptions?: Omit<RequestOptions, 'signal'>;
   readonly fetch: (
     version: string | undefined,
     options: RequestOptions & { readonly signal: AbortSignal },
   ) => Promise<TaggedFetchResult<T>>;
 }): TaggedResourceReturn<T> {
-  const { active, owner, subKey, clearWhenInactive = true } = params;
+  const { active, owner, subKey, key } = params;
   const stableOptions = useContentStable(params.requestOptions);
-  const [state, setState] = useState<ResourceState<T>>(() => ({
-    data: undefined,
-    version: undefined,
-    loading: active,
-    error: undefined,
-  }));
-  const [tracked, setTracked] = useState({
+  const [target, setTarget] = useState<ResourceTarget>(() => ({
     active,
     owner,
     subKey,
-  });
-
+    key,
+    options: stableOptions,
+  }));
   if (
-    tracked.active !== active ||
-    tracked.owner !== owner ||
-    tracked.subKey !== subKey
+    target.active !== active ||
+    target.owner !== owner ||
+    target.subKey !== subKey ||
+    target.key !== key ||
+    target.options !== stableOptions
   ) {
-    const targetChanged = tracked.owner !== owner || tracked.subKey !== subKey;
-    setTracked({ active, owner, subKey });
-    if (!active) {
-      setState(previous =>
-        clearWhenInactive
-          ? EMPTY_STATE
-          : previous.loading
-            ? { ...previous, loading: false }
-            : previous,
-      );
-    } else if (targetChanged) {
-      setState({
-        data: undefined,
-        version: undefined,
-        loading: true,
-        error: undefined,
-      });
-    }
+    setTarget({ active, owner, subKey, key, options: stableOptions });
   }
+  // Each state names the target it was read for, so no order of updates shows
+  // one target's under another.
+  const [landed, setLanded] = useState<{
+    readonly target: ResourceTarget;
+    readonly state: ResourceState<T>;
+  } | null>(null);
+  const untouched = target.active ? PENDING_STATE : EMPTY_STATE;
+  const state = landed?.target === target ? landed.state : untouched;
 
-  const latest = useRef(params);
+  const latest = useRef({ target, fetch: params.fetch });
   const request = useRef<{ id: number; controller?: AbortController }>({
     id: 0,
   });
   const versionRef = useRef<string | undefined>(undefined);
   const mounted = useRef(false);
-  const lastTarget = useRef<{
-    owner: unknown;
-    subKey: string | undefined;
-    options: Omit<RequestOptions, 'signal'> | undefined;
-  }>({
-    owner,
-    subKey,
-    options: stableOptions,
-  });
 
   useLayoutEffect(() => {
-    latest.current = params;
+    latest.current = { target, fetch: params.fetch };
   });
 
   const cancel = useCallback(() => {
@@ -140,23 +133,27 @@ export function useTaggedResource<T>(params: {
     controller?.abort();
   }, []);
 
-  const runFetch = useCallback(async (resetVersion: boolean) => {
-    if (!mounted.current || !latest.current.active) return;
+  const reload = useCallback(async () => {
+    const { target, fetch } = latest.current;
+    if (!mounted.current || !target.active) return;
     request.current.controller?.abort();
     const controller = new AbortController();
     const id = request.current.id + 1;
     request.current = { id, controller };
-    if (resetVersion) {
-      versionRef.current = undefined;
-    }
-    setState(previous =>
-      previous.loading && previous.error === undefined
-        ? previous
-        : { ...previous, loading: true, error: undefined },
+    const land = (next: (held: ResourceState<T>) => ResourceState<T>) =>
+      setLanded(held => ({
+        target,
+        state: next(held?.target === target ? held.state : PENDING_STATE),
+      }));
+    // A target nothing landed for yet is shown as loading already.
+    setLanded(held =>
+      held?.target === target && !held.state.loading
+        ? { target, state: { ...held.state, loading: true, error: undefined } }
+        : held,
     );
     try {
-      const result = await latest.current.fetch(versionRef.current, {
-        ...latest.current.requestOptions,
+      const result = await fetch(versionRef.current, {
+        ...target.options,
         signal: controller.signal,
       });
       if (
@@ -166,23 +163,13 @@ export function useTaggedResource<T>(params: {
       ) {
         return;
       }
-      if (result.notModified) {
-        versionRef.current = result.version;
-        setState(previous => ({
-          ...previous,
-          version: result.version,
-          loading: false,
-          error: undefined,
-        }));
-      } else {
-        versionRef.current = result.version;
-        setState({
-          data: result.data,
-          version: result.version,
-          loading: false,
-          error: undefined,
-        });
-      }
+      versionRef.current = result.version;
+      land(held => ({
+        data: result.notModified ? held.data : result.data,
+        version: result.version,
+        loading: false,
+        error: undefined,
+      }));
     } catch (thrown) {
       if (
         !mounted.current ||
@@ -193,19 +180,13 @@ export function useTaggedResource<T>(params: {
       }
       const error = await failureOf(thrown);
       if (!mounted.current || request.current.id !== id) return;
-      setState(previous => ({
-        ...previous,
-        loading: false,
-        error,
-      }));
+      land(held => ({ ...held, loading: false, error }));
     } finally {
       if (request.current.controller === controller) {
         request.current = { id: request.current.id };
       }
     }
   }, []);
-
-  const reload = useCallback(() => runFetch(false), [runFetch]);
 
   useEffect(() => {
     mounted.current = true;
@@ -216,28 +197,10 @@ export function useTaggedResource<T>(params: {
   }, [cancel]);
 
   useEffect(() => {
-    const targetChanged =
-      lastTarget.current.owner !== owner ||
-      lastTarget.current.subKey !== subKey ||
-      lastTarget.current.options !== stableOptions;
-    lastTarget.current = { owner, subKey, options: stableOptions };
-    if (!active) {
-      cancel();
-      if (clearWhenInactive) {
-        versionRef.current = undefined;
-      }
-      return;
-    }
-    void runFetch(targetChanged);
-  }, [
-    active,
-    owner,
-    subKey,
-    clearWhenInactive,
-    stableOptions,
-    cancel,
-    runFetch,
-  ]);
+    cancel();
+    versionRef.current = undefined;
+    if (target.active) void reload();
+  }, [target, cancel, reload]);
 
   return {
     data: state.data,

@@ -59,7 +59,11 @@ import {
 } from './errorHints.js';
 import { elementScopesOf, innerElementScope } from '../core/elementScope.js';
 import { GROUPS_HIDDEN } from '../core/groupsHidden.js';
-import { isNonBlankString, isSensitivityAggregatable } from './fieldLookup.js';
+import {
+  isNonBlankString,
+  isSensitiveFieldPath,
+  isSensitivityAggregatable,
+} from './fieldLookup.js';
 import { unreadAggregateArguments } from './readArguments.js';
 import { readOptions } from './readOptions.js';
 import {
@@ -328,6 +332,7 @@ export function createWowAggregateTool(
               descriptor,
               lookup,
               elementScopes[i],
+              { aggregation: true },
             );
             if (elemFilterIssues.length > 0) {
               const feedback = buildFilterValidationFeedback(descriptor);
@@ -359,6 +364,7 @@ export function createWowAggregateTool(
               descriptor,
               lookup,
               innerScope,
+              { aggregation: true },
             );
             if (metricFilterIssues.length > 0) {
               const feedback = buildFilterValidationFeedback(descriptor);
@@ -442,6 +448,7 @@ export function createWowAggregateTool(
             .filter(
               f =>
                 isSensitivityAggregatable(f.sensitivity) &&
+                !isSensitiveFieldPath(f.path) &&
                 ((f.aggregate?.groups.length ?? 0) > 0 ||
                   (f.aggregate?.functions.length ?? 0) > 0),
             )

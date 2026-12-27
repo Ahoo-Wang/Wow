@@ -17,8 +17,8 @@ import {
   type DataViewDefinition,
 } from "@ahoo-wang/wow-view-engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { catalogViewStorePermissions } from "@/views/engine.ts";
-import { SOURCES } from "@/views/sources.ts";
+import { browserViewStore, catalogViewStorePermissions } from "@/views/engine.ts";
+import { sources, SOURCES } from "@/views/sources.ts";
 import {
   CallerStore,
   EDITOR_ROLE,
@@ -319,5 +319,104 @@ describe("catalog services viewStore wiring", () => {
         url.startsWith("/gw/view-store/dataset_wording/snapshot/query"),
       ),
     ).toBe(true);
+  });
+
+  it("isolates browserViewStore saved views per caller and clears state on sign-out", async () => {
+    // The directory's answer and a page of sources in one: a save runs the
+    // view's query first.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () =>
+        jsonResponse(200, JSON.stringify({ datasets: [], list: [], total: 0 })),
+      ),
+    );
+    const tokens = new TokenStorage();
+    const callers = new CallerStore(null, tokens);
+    callers.set({
+      user: "alice",
+      tenant: "(platform)",
+      roles: [EDITOR_ROLE],
+    });
+    const services = createCatalogServices(
+      tokens,
+      callers,
+      undefined,
+      DEFAULT_CONSOLE_CONFIG,
+    );
+
+    const def = services.engine.definitions.get(SOURCES) as DataViewDefinition;
+    const aliceDraft = services.engine.create(SOURCES, {
+      title: "Alice Private View",
+      audience: "personal",
+      config: defaultRecordConfig(def),
+    });
+    await services.engine.save(aliceDraft);
+    expect(
+      (await services.engine.list(SOURCES)).items.map((item) => item.title),
+    ).toContain("Alice Private View");
+
+    // Switching to Bob isolates saved views: Bob does not see Alice's personal view.
+    callers.set({
+      user: "bob",
+      tenant: "(platform)",
+      roles: [EDITOR_ROLE],
+    });
+    expect(
+      (await services.engine.list(SOURCES)).items.map((item) => item.title),
+    ).not.toContain("Alice Private View");
+
+    // Signing out clears visibility of any prior caller's views.
+    callers.set(null);
+    expect(
+      (await services.engine.list(SOURCES)).items.map((item) => item.title),
+    ).not.toContain("Alice Private View");
+
+    // They are kept for Alice, including when her roles change.
+    callers.set({
+      user: "alice",
+      tenant: "(platform)",
+      roles: [EDITOR_ROLE, VIEW_STORE_SHARED_WRITER_ROLE],
+    });
+    expect(
+      (await services.engine.list(SOURCES)).items.map((item) => item.title),
+    ).toContain("Alice Private View");
+  });
+
+  it.each([
+    ["nobody is signed in", () => null],
+    ["there is no caller to ask", undefined],
+  ])("keeps browser views for the page alone while %s", async (_when, caller) => {
+    const store = browserViewStore(caller);
+    expect(store.local).toBe(true);
+    const input = {
+      definitionId: SOURCES,
+      title: "Draft",
+      scope: "personal" as const,
+      config: defaultRecordConfig(sources),
+    };
+    const made = await store.create(input, { requestId: "r1" });
+    const saved = await store.save(made.id, made.config, made.revision, {
+      requestId: "r2",
+    });
+    const renamed = await store.rename(saved.id, "Kept", saved.revision, {
+      requestId: "r3",
+    });
+    expect((await store.get(renamed.id)).title).toBe("Kept");
+    const preferences = await store.setPreferences(
+      SOURCES,
+      {
+        ...(await store.getPreferences(SOURCES)),
+        defaultInstanceId: renamed.id,
+      },
+      { requestId: "r4" },
+    );
+    expect(preferences.defaultInstanceId).toBe(renamed.id);
+    await store.delete(renamed.id, renamed.revision, { requestId: "r5" });
+    expect((await store.list(SOURCES)).items).toEqual([]);
+    expect(localStorage).toHaveLength(0);
+
+    await store.create(input, { requestId: "r6" });
+    store.forgetCaller?.();
+    expect((await store.list(SOURCES)).items).toEqual([]);
   });
 });

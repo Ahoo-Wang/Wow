@@ -734,10 +734,10 @@ describe('where else a withheld value is written', () => {
     ];
     expect(runtime.getSnapshot().title).toContain(PHONE);
     expect(JSON.stringify(answers)).not.toContain(PHONE);
-    // A name that repeats none is the view's.
+    // A name that repeats none may say it in other words: the view holds it still.
     await engine.rename(runtime.getSnapshot().saved!.id, 'VIP');
     expect(((await call('view_inspect')).target as ToolJsonObject).title).toBe(
-      'VIP',
+      'Orders',
     );
   });
 

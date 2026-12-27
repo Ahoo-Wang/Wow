@@ -15,12 +15,13 @@
  * The store of an app `createWowViewApp` makes: which one it is, decided
  * once, before any view is read or written through it, and never moved.
  *
- * `auto` asks the remote store what it can do first. Every read and write
- * waits for that answer and goes to the store it chose; a question that gets
- * no answer fails the read or the write that waited on it, and is asked again
- * by the next. A store the host gave is never replaced: a server that has none
- * fails `ready()` and every call alike, and is no reason to keep the views
- * somewhere else.
+ * `auto` asks the remote store what it can do first (`capabilities`); one that
+ * cannot say is used as it is, and no other route is asked about it. Every read
+ * and write waits for that answer and goes to the store it chose; a question
+ * that gets no answer fails the read or the write that waited on it, and is
+ * asked again by the next. A store the host gave is never replaced: a server
+ * that has none fails `ready()` and every call alike, and is no reason to keep
+ * the views somewhere else.
  */
 
 import {
@@ -31,7 +32,6 @@ import {
 } from '../../model/index.js';
 import { ALLOW_ALL, bothAllow } from '../../runtime/permissions.js';
 import {
-  probeRemoteViewStoreCapabilities,
   viewPermissionsFromCapabilities,
   type CapabilityAwareViewStore,
   type ViewStoreCapabilitiesSnapshot,
@@ -300,12 +300,36 @@ function permissionsUnder(
   };
 }
 
+/**
+ * Encodes and joins a store namespace with an optional `callerKey` so trimming
+ * or `:` separators can never merge two distinct callers onto one storage key.
+ * A `callerKey` that is provided but blank is refused rather than silently
+ * dropping isolation; an empty `given` namespace is left as-is for
+ * `localViewStore` to refuse.
+ */
+function namespaceOfCaller(
+  given: string,
+  callerKey: string | undefined,
+): string {
+  const name = given.trim();
+  if (callerKey === undefined) return name;
+  if (callerKey.trim() === '') {
+    throw new Error(
+      'createWowViewApp requires a non-empty callerKey when provided.',
+    );
+  }
+  return name === ''
+    ? name
+    : `${encodeURIComponent(name)}:${encodeURIComponent(callerKey)}`;
+}
+
 /** The store of an app made with `options`. */
 export function appStoreOf(options: WowViewAppOptions): AppStore {
   const spec: WowViewAppStoreOption = options.store ?? 'local';
-  const namespace = options.callerKey
-    ? `wow-app:${options.callerKey}`
-    : 'wow-app:default';
+  const namespace =
+    options.callerKey !== undefined
+      ? namespaceOfCaller('wow-app', options.callerKey)
+      : 'wow-app:default';
   const disposing = new AbortController();
   const local = (
     name = namespace,
@@ -340,7 +364,11 @@ export function appStoreOf(options: WowViewAppOptions): AppStore {
   const browser = () => {
     const { storage, events } = spec;
     const seed = spec.kind === 'local' ? spec.seed : undefined;
-    return local(spec.namespace ?? namespace, {
+    const name =
+      spec.namespace === undefined
+        ? namespace
+        : namespaceOfCaller(spec.namespace, options.callerKey);
+    return local(name, {
       ...(seed ? { instances: [...seed] } : {}),
       ...(storage ? { storage } : {}),
       ...(events === undefined ? {} : { events }),
@@ -351,16 +379,17 @@ export function appStoreOf(options: WowViewAppOptions): AppStore {
   const fallback = () =>
     spec.fallback === 'ephemeral' ? ephemeral() : browser();
   const { remote } = spec;
+  // A store of the host's own, behind a route only it knows: what a Wow view
+  // store would answer on the app's fetcher says nothing about it.
+  if (!remote.capabilities)
+    return known({
+      store: remote,
+      tier: remote.local ? 'local' : 'remote',
+      capabilities: null,
+    });
   return chosenStore(async () => {
     const capabilities = await capabilitiesOf(
-      probing =>
-        remote.capabilities
-          ? remote.capabilities(probing)
-          : probeRemoteViewStoreCapabilities(
-              options.fetcher,
-              options.basePath,
-              probing,
-            ),
+      probing => remote.capabilities!(probing),
       disposing.signal,
     );
     if (!capabilities.available) return { ...fallback(), capabilities };

@@ -37,6 +37,8 @@ export interface PortalMessages {
   };
   readonly role: {
     readonly label: string;
+    /** Says that the preset grants nothing. */
+    readonly hint: string;
     readonly viewer: string;
     readonly analyst: string;
     readonly admin: string;

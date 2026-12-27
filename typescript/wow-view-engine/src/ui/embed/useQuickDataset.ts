@@ -56,6 +56,25 @@ export interface QuickDatasetState {
   readonly retry: () => void;
 }
 
+interface QuickDatasetResolved {
+  readonly token: {
+    readonly fetcher: NonNullable<WowClientOptions['fetcher']>;
+    readonly runKey: string;
+  } | null;
+  readonly engine: ViewEngine | null;
+  readonly instanceId: string | null;
+  readonly error: Issue | null;
+  readonly missing: readonly string[];
+}
+
+const INITIAL_RESOLVED: QuickDatasetResolved = {
+  token: null,
+  engine: null,
+  instanceId: null,
+  error: null,
+  missing: [],
+};
+
 /**
  * Self-contained dataset bootstrapper for L1 `<QuickAnalysis />` and
  * `<QuickTable />`: resolves authoritative `entry.path` via the fetcher-scoped
@@ -79,13 +98,6 @@ export function useQuickDataset({
   config?: AnalysisViewConfig | RecordViewConfig;
 }): QuickDatasetState {
   const [attempt, setAttempt] = useState(0);
-  const [resolved, setResolved] = useState<{
-    key: string;
-    engine: ViewEngine | null;
-    instanceId: string | null;
-    error: Issue | null;
-    missing: readonly string[];
-  }>({ key: '', engine: null, instanceId: null, error: null, missing: [] });
 
   // The load is keyed by what the inputs say, not by their identity: a
   // parent that passes an equal `dataset` or `config` written inline on each
@@ -102,6 +114,16 @@ export function useQuickDataset({
     configKey,
     attempt,
   ].join('\u0000');
+
+  // One identity object per `(fetcher, runKey)` transition: switching A -> B -> A
+  // before B finishes produces a fresh token so A's already-disposed engine is
+  // never returned as ready.
+  const [runToken, setRunToken] = useState(() => ({ fetcher, runKey }));
+  if (runToken.fetcher !== fetcher || runToken.runKey !== runKey) {
+    setRunToken({ fetcher, runKey });
+  }
+  const [resolved, setResolved] =
+    useState<QuickDatasetResolved>(INITIAL_RESOLVED);
   const target = useMemo(
     (): QuickDatasetTarget =>
       datasetKey.startsWith('{')
@@ -135,7 +157,7 @@ export function useQuickDataset({
         if (cancelled) return;
         if (!entry) {
           setResolved({
-            key: runKey,
+            token: runToken,
             engine: null,
             instanceId: null,
             error: issue('view.definition.not-found', [], {
@@ -186,7 +208,7 @@ export function useQuickDataset({
           definition.views?.find(view => view.config.kind === kind);
         if (!chosen) {
           setResolved({
-            key: runKey,
+            token: runToken,
             engine: null,
             instanceId: null,
             error: issue('runtime.kind.not-declared', [], {
@@ -204,7 +226,7 @@ export function useQuickDataset({
         });
         createdEngine = engine;
         setResolved({
-          key: runKey,
+          token: runToken,
           engine,
           instanceId: systemInstanceId(id, chosen.id),
           error: null,
@@ -215,7 +237,7 @@ export function useQuickDataset({
         const failure = await sourceFailure(error);
         if (cancelled) return;
         setResolved({
-          key: runKey,
+          token: runToken,
           engine: null,
           instanceId: null,
           error: quickOpenIssue(error, failure),
@@ -231,13 +253,13 @@ export function useQuickDataset({
       controller.abort();
       createdEngine?.dispose();
     };
-  }, [fetcher, target, basePath, kind, title, shape, attempt, runKey]);
+  }, [runToken, fetcher, target, basePath, kind, title, shape, attempt]);
 
   const retry = useCallback(() => {
     setAttempt(current => current + 1);
   }, []);
 
-  if (resolved.key !== runKey) {
+  if (resolved.token !== runToken) {
     return {
       status: 'loading',
       engine: null,

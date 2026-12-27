@@ -21,6 +21,7 @@ import {
   sensitivityLevelOf,
 } from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonObject } from '../core/contract.js';
+import { isSensitiveKey } from '../core/sensitiveKey.js';
 import { isPlainObject as isCorePlainObject } from '../core/textUtils.js';
 
 /** Checks whether a value is a non-empty, non-whitespace string. */
@@ -94,6 +95,55 @@ export function isScopedMasked(
   return (
     scope !== undefined && path.startsWith(`${scope}.`) && lookup.isMasked(path)
   );
+}
+
+/**
+ * Whether `path` in `scope`, or a field or scope enclosing it, is named like a
+ * credential (`isSensitiveKey`). Its values are redacted wherever they are
+ * returned, so nothing may be asked by them either: a condition, an order or a
+ * group on one would tell what the redaction keeps back.
+ */
+export function isSensitiveFieldPath(path: string, scope?: string): boolean {
+  return scopedFieldPath(path, scope)
+    .split('.')
+    .some(segment => isSensitiveKey(segment));
+}
+
+/**
+ * {@link isSensitiveFieldPath} of `path` as it is asked for, of the field it
+ * stands for (`field`), or of any enclosing prefix that resolves through an
+ * alias to a sensitive-named field (for example an undeclared child under an
+ * aliased sensitive object).
+ */
+export function isSensitiveField(
+  field: Pick<ModelField, 'path'> | undefined,
+  path: string,
+  scope?: string,
+  lookup?: FieldLookup,
+): boolean {
+  if (
+    isSensitiveFieldPath(path, scope) ||
+    (field !== undefined && isSensitiveFieldPath(field.path))
+  ) {
+    return true;
+  }
+  if (!lookup) return false;
+  const candidates =
+    scope !== undefined && path.startsWith(`${scope}.`)
+      ? [scopedFieldPath(path, scope), path]
+      : [scopedFieldPath(path, scope)];
+  for (const candidate of candidates) {
+    let end = candidate.lastIndexOf('.');
+    while (end > 0) {
+      const prefix = candidate.slice(0, end);
+      const ancestor = lookup.fieldAt(prefix);
+      if (ancestor !== undefined && isSensitiveFieldPath(ancestor.path)) {
+        return true;
+      }
+      end = candidate.lastIndexOf('.', end - 1);
+    }
+  }
+  return false;
 }
 
 /**
@@ -220,9 +270,11 @@ export function checkAggregatableField(
     return `Field "${path}" is masked by access policy and cannot be aggregated.`;
   }
   const desc = resolveFieldForProtection(lookup, path, scope);
-  if (!desc) return undefined;
-  if (!isSensitivityAggregatable(desc.sensitivity)) {
+  if (desc && !isSensitivityAggregatable(desc.sensitivity)) {
     return `Field "${path}" is protected (${desc.sensitivity!.level}) and cannot be aggregated.`;
+  }
+  if (isSensitiveField(desc, path, scope, lookup)) {
+    return `Field "${path}" is sensitive and cannot be aggregated.`;
   }
   return undefined;
 }

@@ -65,7 +65,11 @@ import type { SurfaceRegistrationEntry, ToolHostContext } from './types.js';
 import { unknownDefinition } from './unknownDefinition.js';
 import { applyOutputBudget } from '../core/budget.js';
 import { questionsOf, withheldGroups } from './withheldConditions.js';
-import { safeViewTitle, titledByTool } from './withheldTitles.js';
+import {
+  safePanelViewTitle,
+  safeViewTitle,
+  titledByTool,
+} from './withheldTitles.js';
 import { maskedGroupRefusal } from './withheldToken.js';
 import {
   formatBoundedList,
@@ -281,6 +285,17 @@ export function carryFilterAndScope(
   };
 }
 
+/** The title a follow-up is named by: the surface's view's, or its panel's. */
+function followedTitle(
+  { binding }: SurfaceRegistrationEntry,
+  runtime: AnalysisViewRuntime,
+  { panelId }: ToolJsonObject,
+): string {
+  return binding.kind === 'dashboard' && typeof panelId === 'string'
+    ? safePanelViewTitle(runtime, binding.runtime, binding.engine, panelId)
+    : safeViewTitle(runtime, binding.engine);
+}
+
 async function handleSplitByAction(params: {
   readonly entry: SurfaceRegistrationEntry;
   readonly analysisRuntime: AnalysisViewRuntime;
@@ -361,7 +376,7 @@ async function handleSplitByAction(params: {
       },
     );
   }
-  const title = `${resolveText(safeViewTitle(analysisRuntime, entry.binding.engine), resolver)} by ${resolveText(fieldDef.label, resolver)}`;
+  const title = `${resolveText(followedTitle(entry, analysisRuntime, args), resolver)} by ${resolveText(fieldDef.label, resolver)}`;
   titledByTool(entry.binding.engine, title);
   await entry.binding.explore.follow(patched, title, conditions);
   return toToolJsonObject({
@@ -537,7 +552,7 @@ export async function handleAnalysisDrillAction(
         },
       );
     }
-    const title = `${resolveText(safeViewTitle(analysisRuntime, entry.binding.engine), resolver)} (Focused)`;
+    const title = `${resolveText(followedTitle(entry, analysisRuntime, args), resolver)} (Focused)`;
     titledByTool(entry.binding.engine, title);
     await entry.binding.explore.follow(patched, title, conditions);
     return toToolJsonObject({

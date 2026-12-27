@@ -351,7 +351,7 @@ describe('a withheld value', () => {
     expect(JSON.stringify(answer)).toContain('the reason');
   });
 
-  it('is found in a saved title only where it stands alone', async () => {
+  it('held by a saved view withholds its title, whether or not the title repeats it', async () => {
     const engine = engineOf(withheld());
     const runtime = engine.create('orders', {
       title: 'Q1 2026',
@@ -362,7 +362,7 @@ describe('a withheld value', () => {
     const { target } = (await toolsOver(engine, runtime)('view_inspect')) as {
       target: ToolJsonObject;
     };
-    expect(target.title).toBe('Q1 2026');
+    expect(target.title).toBe('Orders');
   });
 
   it.each<[string, object]>([

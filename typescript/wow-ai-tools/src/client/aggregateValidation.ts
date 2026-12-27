@@ -20,7 +20,6 @@ import {
   type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
 import { elementScopesOf, innerElementScope } from '../core/elementScope.js';
-import { isSensitiveKey } from '../core/sensitiveKey.js';
 import {
   checkAggregatableField,
   collectExpressionFields,
@@ -33,6 +32,7 @@ import {
   isConfidentialSensitivity,
   isNonBlankString,
   isScopedMasked,
+  isSensitiveField,
   resolveFieldForProtection,
   resolveScopedField,
 } from './fieldLookup.js';
@@ -197,8 +197,8 @@ function isProtectedSourcePath(
   if (isScopedMasked(lookup, path, scope)) return true;
   if (confidential.has(path)) return true;
   if (scope !== undefined && confidential.has(`${scope}.${path}`)) return true;
-  if (path.split('.').some(segment => isSensitiveKey(segment))) return true;
   const desc = resolveFieldForProtection(lookup, path, scope);
+  if (isSensitiveField(desc, path, scope, lookup)) return true;
   return (
     desc !== undefined &&
     (confidential.has(desc.path) || isConfidentialSensitivity(desc.sensitivity))
@@ -269,7 +269,8 @@ export function buildEffectiveConfidentialPaths(
 
 /**
  * Minimal client-side descriptor security preflight for aggregations: blocks
- * masked, confidential, and non-aggregatable fields before sending over the
+ * masked, sensitive-named, confidential, and non-aggregatable fields, and the
+ * lists of `elements` that are any of these, before sending over the
  * wire. Semantic capability checks (group/metric/window/dateUnit/having
  * support) are delegated to the authoritative server (RFC 9457 ProblemDetails).
  */
@@ -284,6 +285,13 @@ export function validateAggregationAgainstDescriptor(
 
   for (let i = 0; i < (query.elements?.length ?? 0); i += 1) {
     const elem = query.elements![i];
+    // Each list is named within the one before it, and masked by its full path.
+    const listIssue = checkAggregatableField(
+      elem.path,
+      lookup,
+      i > 0 ? elementScopes[i - 1] : undefined,
+    );
+    if (listIssue) issues.push(listIssue);
     if (elem.filter !== undefined) {
       issues.push(
         ...validateFilterExpression(

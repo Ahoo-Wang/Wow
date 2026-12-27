@@ -89,7 +89,7 @@ export interface WowViewAppDatasetsOptions {
  * `GET /view-store/capabilities` probe/fallback, and entity-level bindings.
  */
 export interface WowViewAppOptions {
-  /** Shared HTTP fetcher for datasets and optional view-store probing. */
+  /** Shared HTTP fetcher for datasets; a remote `store` is asked through its own. */
   readonly fetcher: NonNullable<WowClientOptions['fetcher']>;
   /** Optional gateway / BFF base path prefix. */
   readonly basePath?: string;
@@ -103,7 +103,10 @@ export interface WowViewAppOptions {
   readonly entities?: readonly EntityBinding[];
   /** Per-definition bindings (`bind`) merged alongside dataset auto-bindings. */
   readonly bindings?: readonly ViewBinding[];
-  /** Optional caller/tenant namespace suffix isolating local storage & cache keys. */
+  /**
+   * Optional caller/tenant suffix isolating the views kept in local storage:
+   * of the app's own namespace, and of the one `store` names.
+   */
   readonly callerKey?: string;
   readonly environment?: RuntimeEnvironment;
   readonly limits?: Partial<RuntimeLimits>;
@@ -135,7 +138,6 @@ export interface WowViewApp {
    * (`ViewHost`). Answers the way to stop.
    */
   subscribeBindings?(listener: () => void): () => void;
-  readonly callerKey?: string;
   /** Probes remote capabilities (when configured) and refreshes discovered datasets. */
   ready(options?: ReadOptions): Promise<WowViewAppReady>;
   /** Refreshes the dataset directory on demand. */
@@ -242,9 +244,6 @@ export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
       bindingListeners.add(listener);
       return () => bindingListeners.delete(listener);
     },
-    ...(options.callerKey === undefined
-      ? {}
-      : { callerKey: options.callerKey }),
     ready,
     refreshDatasets,
     dispose() {

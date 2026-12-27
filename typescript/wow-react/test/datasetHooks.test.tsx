@@ -235,12 +235,12 @@ describe('useDatasets', () => {
     rerender({ enabled: true, space: 'sp-2' });
     expect(server.requests).toHaveLength(2);
 
-    // Toggling enabled off while in flight stops loading while keeping last datasets.
+    // Toggling enabled off while in flight stops loading and shows nothing read before.
     rerender({ enabled: true, space: 'sp-3' });
     await waitFor(() => expect(server.requests).toHaveLength(3));
     rerender({ enabled: false, space: 'sp-3' });
     expect(result.current.loading).toBe(false);
-    expect(result.current.datasets).toEqual([ORDER_ENTRY]);
+    expect(result.current.datasets).toEqual([]);
 
     // Toggling enabled off again when already idle stays idle; late resolution after unmount is ignored.
     rerender({ enabled: false, space: 'sp-3' });
@@ -413,5 +413,186 @@ describe('useQueryDescriptor', () => {
     const keptReady = noTag.result.current.readyClient;
     noTag.rerender({ enabled: true });
     expect(noTag.result.current.readyClient).toBe(keptReady);
+  });
+});
+
+describe('caller and target state isolation', () => {
+  it('useDatasets clears data, version, and error on space, key, tag, client, and enabled changes', async () => {
+    let step = 0;
+    const server = fakeServer(() => {
+      step += 1;
+      if (step === 1) {
+        return new Response(JSON.stringify({ datasets: [ORDER_ENTRY] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: '"caller-a"' },
+        });
+      }
+      return problem(FrameworkErrorCodes.AUTH_FORBIDDEN, 'Denied', 403);
+    });
+    const client = new DatasetClient({ fetcher: server.fetcher });
+
+    const { result, rerender } = renderHook(
+      ({
+        enabled,
+        space,
+        key,
+      }: {
+        enabled: boolean;
+        space: string;
+        key?: string;
+      }) =>
+        useDatasets(client, {
+          enabled,
+          requestOptions: { space },
+          ...(key === undefined ? {} : { key }),
+        } as Parameters<typeof useDatasets>[1]),
+      {
+        initialProps: {
+          enabled: true,
+          space: 'sp-a',
+          key: 'caller-a' as string | undefined,
+        },
+      },
+    );
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.datasets).toEqual([ORDER_ENTRY]);
+    expect(result.current.version).toBe('caller-a');
+
+    // Switching space clears prior caller datasets immediately, even when the next read fails.
+    rerender({ enabled: true, space: 'sp-b', key: 'caller-a' });
+    expect(result.current.datasets).toEqual([]);
+    expect(result.current.version).toBeUndefined();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.datasets).toEqual([]);
+    expect(result.current.error).toBeInstanceOf(Error);
+
+    // Reloading under caller-a with fresh server data, then toggling enabled=false clears state.
+    step = 0;
+    rerender({ enabled: true, space: 'sp-a', key: 'caller-a-2' });
+    await waitFor(() => expect(result.current.datasets).toEqual([ORDER_ENTRY]));
+    rerender({ enabled: false, space: 'sp-a', key: 'caller-a-2' });
+    expect(result.current.loading).toBe(false);
+    expect(result.current.datasets).toEqual([]);
+    expect(result.current.version).toBeUndefined();
+    expect(result.current.error).toBeUndefined();
+
+    // Changing key triggers a fresh fetch without reusing prior caller's ETag or data.
+    step = 0;
+    rerender({ enabled: true, space: 'sp-a', key: 'caller-b' });
+    await waitFor(() => expect(result.current.datasets).toEqual([ORDER_ENTRY]));
+    rerender({ enabled: true, space: 'sp-a', key: 'caller-c' });
+    expect(result.current.datasets).toEqual([]);
+    expect(result.current.version).toBeUndefined();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.datasets).toEqual([]);
+    expect(lastRequest(server)?.headers.get('If-None-Match')).toBeNull();
+  });
+
+  it('useDatasets shows nothing of a caller whose answer or refusal lands after the key or client changed', async () => {
+    const pending: ReturnType<typeof deferred<unknown>>[] = [];
+    const versions: (string | undefined)[] = [];
+    // Heeds no abort, so each answer lands however late it is.
+    const heedless = () =>
+      ({
+        listTagged: (version: string | undefined) => {
+          versions.push(version);
+          const answer = deferred<unknown>();
+          pending.push(answer);
+          return answer.promise;
+        },
+      }) as unknown as DatasetClient;
+    const answered = (version: string) => ({
+      notModified: false,
+      version,
+      list: { datasets: [ORDER_ENTRY] },
+    });
+    const first = heedless();
+    const { result, rerender } = renderHook(
+      ({ client, key }: { client: DatasetClient; key: string }) =>
+        useDatasets(client, { key }),
+      { initialProps: { client: first, key: 'caller-a' } },
+    );
+    await act(async () => pending[0]!.resolve(answered('a')));
+    expect(result.current.version).toBe('a');
+
+    // A reload under way for caller-a answers once caller-b is in force.
+    act(() => void result.current.reload());
+    expect(result.current.datasets).toEqual([ORDER_ENTRY]);
+    rerender({ client: first, key: 'caller-b' });
+    expect(result.current).toMatchObject({ datasets: [], loading: true });
+    await act(async () => pending[1]!.resolve(answered('a2')));
+    expect(result.current).toMatchObject({ datasets: [], loading: true });
+
+    // Caller-b's own refusal lands once another client is in force.
+    rerender({ client: heedless(), key: 'caller-b' });
+    await act(async () => pending[2]!.reject(new Error('Denied')));
+    expect(result.current).toMatchObject({ error: undefined, loading: true });
+    await act(async () => pending[3]!.resolve(answered('b')));
+    expect(result.current).toMatchObject({ version: 'b', loading: false });
+    expect(versions).toEqual([undefined, 'a', undefined, undefined]);
+  });
+
+  it('useQueryDescriptor clears descriptor and readyClient on space, key, and enabled changes', async () => {
+    let step = 0;
+    const server = fakeServer(() => {
+      step += 1;
+      if (step === 1) {
+        return new Response(JSON.stringify(ORDER_DESCRIPTOR), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: '"desc-a"' },
+        });
+      }
+      return problem(FrameworkErrorCodes.AUTH_FORBIDDEN, 'Denied', 403);
+    });
+    const datasetClient = new DatasetClient({ fetcher: server.fetcher });
+    const queryClient = datasetClient.fromEntry(ORDER_ENTRY);
+
+    const { result, rerender } = renderHook(
+      ({
+        enabled,
+        space,
+        key,
+      }: {
+        enabled: boolean;
+        space: string;
+        key?: string;
+      }) =>
+        useQueryDescriptor(queryClient, {
+          enabled,
+          requestOptions: { space },
+          ...(key === undefined ? {} : { key }),
+        } as Parameters<typeof useQueryDescriptor>[1]),
+      {
+        initialProps: {
+          enabled: true,
+          space: 'sp-a',
+          key: 'caller-a' as string | undefined,
+        },
+      },
+    );
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.descriptor?.version).toBe('sha256:o1');
+    expect(result.current.readyClient).toBeDefined();
+
+    // Space change clears previous descriptor even if next read fails.
+    rerender({ enabled: true, space: 'sp-b', key: 'caller-a' });
+    expect(result.current.descriptor).toBeUndefined();
+    expect(result.current.readyClient).toBeUndefined();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.descriptor).toBeUndefined();
+    expect(result.current.readyClient).toBeUndefined();
+    expect(result.current.error).toBeInstanceOf(Error);
+
+    // Toggling enabled=false clears loaded descriptor and readyClient immediately.
+    step = 0;
+    rerender({ enabled: true, space: 'sp-a', key: 'caller-b' });
+    await waitFor(() => expect(result.current.descriptor).toBeDefined());
+    rerender({ enabled: false, space: 'sp-a', key: 'caller-b' });
+    expect(result.current.descriptor).toBeUndefined();
+    expect(result.current.readyClient).toBeUndefined();
+    expect(result.current.version).toBeUndefined();
+    expect(result.current.error).toBeUndefined();
   });
 });

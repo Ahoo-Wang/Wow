@@ -12,13 +12,19 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fieldLookupOf } from '@ahoo-wang/wow-client/dsl';
 import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import type { FieldDescriptor } from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonObject } from '../../src/core/contract.js';
 import { createWowClientTools } from '../../src/client.js';
+import { validateAggregationAgainstDescriptor } from '../../src/client/aggregateValidation.js';
 import {
+  checkAggregatableField,
   isArrayField,
   supportsMissingKey,
+  validateFilterExpression,
+  validateProjection,
+  validateSortList,
 } from '../../src/client/descriptorValidation.js';
 import { enrichClientError } from '../../src/client/errorHints.js';
 import { toolError } from '../../src/client/serviceRegistry.js';
@@ -633,5 +639,338 @@ describe('errorHints.ts backend 400 fallback hints', () => {
     );
     expect(notProj.hints?.[0]).toContain('projection');
     expect(notProj.hints?.[0]).toContain('model_descriptor');
+  });
+});
+
+describe('sensitive-key preflight blocking and nested element masked scope', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
+
+  function buildSensitiveAndNestedDescriptor(): QueryModelDescriptor {
+    return {
+      ...TEST_DESCRIPTOR,
+      fields: [
+        ...TEST_DESCRIPTOR.fields,
+        {
+          path: 'state.apiKey',
+          types: ['string'],
+          kind: 'scalar',
+          nullable: true,
+          project: true,
+          filter: { operators: ['eq', 'in'] },
+          sort: { paged: true, cursor: false },
+          aggregate: {
+            groups: ['terms'],
+            missingKey: false,
+            functions: [],
+            distinctCount: true,
+            percentile: false,
+            any: true,
+            firstLast: false,
+            expressionInput: false,
+            inMetricFilter: true,
+          },
+          aliases: [],
+        },
+        {
+          path: 'state.orders',
+          types: ['object'],
+          kind: 'array',
+          nullable: false,
+          project: true,
+          filter: { operators: ['exists'] },
+          sort: { paged: false, cursor: false },
+          aliases: [],
+        },
+        {
+          path: 'state.orders.items',
+          scope: 'state.orders',
+          types: ['object'],
+          kind: 'array',
+          nullable: false,
+          project: false,
+          filter: { operators: ['exists'] },
+          sort: { paged: false, cursor: false },
+          aliases: [],
+        },
+        {
+          path: 'state.orders.items.price',
+          scope: 'state.orders.items',
+          types: ['integer'],
+          kind: 'scalar',
+          nullable: false,
+          project: false,
+          filter: { operators: ['eq', 'gt'] },
+          sort: { paged: false, cursor: false },
+          aggregate: {
+            groups: ['terms'],
+            missingKey: false,
+            functions: ['sum'],
+            distinctCount: false,
+            percentile: false,
+            any: false,
+            firstLast: false,
+            expressionInput: true,
+            inMetricFilter: true,
+          },
+          aliases: [],
+        },
+      ],
+      elements: [
+        ...TEST_DESCRIPTOR.elements,
+        { path: 'state.orders', filter: true, aggregate: true },
+        { path: 'state.orders.items', filter: true, aggregate: true },
+      ],
+      access: {
+        scoped: true,
+        maskedColumns: ['state.orders.items'],
+      },
+    };
+  }
+
+  it('blocks filter, search, sort, projection.include, groupBy, and metrics on isSensitiveKey fields', async () => {
+    const descriptor = buildSensitiveAndNestedDescriptor();
+    const postSpy = vi.fn();
+    stubFetch(req => {
+      if (req.method === 'GET' && req.url.endsWith('/query')) {
+        return jsonResponse(descriptor);
+      }
+      postSpy(req.body);
+      return jsonResponse({ list: [], rows: [] });
+    });
+
+    const tools = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+    });
+    const query = tools.find(t => t.name === 'wow_query')!;
+    const agg = tools.find(t => t.name === 'wow_aggregate')!;
+    const signal = new AbortController().signal;
+
+    const filterRes = (await query.execute(
+      {
+        target,
+        mode: 'list',
+        filter: { op: 'eq', field: 'state.apiKey', value: 'sk-123' },
+      },
+      { signal },
+    )) as ToolJsonObject;
+    expect(filterRes.ok).toBe(false);
+    expect(filterRes.code).toBe('validation_failed');
+
+    const searchRes = (await query.execute(
+      {
+        target,
+        mode: 'list',
+        filter: { op: 'search', fields: ['state.apiKey'], value: 'sk' },
+      },
+      { signal },
+    )) as ToolJsonObject;
+    expect(searchRes.ok).toBe(false);
+    expect(searchRes.code).toBe('validation_failed');
+
+    const sortRes = (await query.execute(
+      {
+        target,
+        mode: 'list',
+        sort: [{ field: 'state.apiKey', direction: 'asc' }],
+      },
+      { signal },
+    )) as ToolJsonObject;
+    expect(sortRes.ok).toBe(false);
+    expect(sortRes.code).toBe('validation_failed');
+
+    const groupRes = (await agg.execute(
+      {
+        target,
+        groupBy: [{ type: 'terms', field: 'state.apiKey', alias: 'k' }],
+        metrics: [{ type: 'count', alias: 'cnt' }],
+      },
+      { signal },
+    )) as ToolJsonObject;
+    expect(groupRes.ok).toBe(false);
+    expect(groupRes.code).toBe('validation_failed');
+
+    expect(postSpy).not.toHaveBeenCalled();
+  });
+
+  it('blocks nested elements scopes when the joined element path is masked by FieldLookup.isMasked', async () => {
+    const descriptor = buildSensitiveAndNestedDescriptor();
+    const postSpy = vi.fn();
+    stubFetch(req => {
+      if (req.method === 'GET' && req.url.endsWith('/query')) {
+        return jsonResponse(descriptor);
+      }
+      postSpy(req.body);
+      return jsonResponse({ rows: [] });
+    });
+
+    const tools = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+    });
+    const agg = tools.find(t => t.name === 'wow_aggregate')!;
+    const signal = new AbortController().signal;
+
+    const nestedMasked = (await agg.execute(
+      {
+        target,
+        elements: [{ path: 'state.orders' }, { path: 'items' }],
+        metrics: [{ type: 'count', alias: 'cnt' }],
+      },
+      { signal },
+    )) as ToolJsonObject;
+    expect(nestedMasked.ok).toBe(false);
+    expect(nestedMasked.code).toBe('validation_failed');
+    expect(postSpy).not.toHaveBeenCalled();
+  });
+
+  it('strips isSensitiveKey fields from projection.include and refuses one of nothing else', async () => {
+    const sent: ToolJsonObject[] = [];
+    stubFetch(req => {
+      if (req.method === 'GET' && req.url.endsWith('/query')) {
+        return jsonResponse(buildSensitiveAndNestedDescriptor());
+      }
+      sent.push(
+        (typeof req.body === 'string'
+          ? JSON.parse(req.body)
+          : req.body) as ToolJsonObject,
+      );
+      return jsonResponse({ list: [], limited: false });
+    });
+    const query = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+    }).find(t => t.name === 'wow_query')!;
+    const ask = async (include: string[]) =>
+      (await query.execute(
+        { target, mode: 'list', projection: { include } },
+        { signal: new AbortController().signal },
+      )) as ToolJsonObject;
+
+    const shown = TEST_DESCRIPTOR.fields.find(
+      f => f.project && f.sensitivity === undefined,
+    )!.path;
+    expect(await ask([shown, 'state.apiKey'])).toMatchObject({ ok: true });
+    expect(JSON.stringify(sent)).toContain(shown);
+    expect(JSON.stringify(sent)).not.toContain('apiKey');
+
+    const refused = await ask(['state.apiKey']);
+    expect(refused).toMatchObject({ ok: false, code: 'validation_failed' });
+    // Neither what it suggests instead names it.
+    expect(JSON.stringify([refused.hints, refused.details])).not.toContain(
+      'apiKey',
+    );
+    expect(sent).toHaveLength(1);
+  });
+
+  it('refuses a search that names no field where any field is an isSensitiveKey one, declared or under a dynamic key', () => {
+    const plain = {
+      ...TEST_DESCRIPTOR,
+      fields: TEST_DESCRIPTOR.fields.filter(f => f.sensitivity === undefined),
+      dynamic: [],
+      access: undefined,
+    } as unknown as QueryModelDescriptor;
+    const issuesOf = (descriptor: QueryModelDescriptor) =>
+      validateFilterExpression(
+        { op: 'search', value: 'sk' },
+        descriptor,
+        fieldLookupOf(descriptor),
+      );
+    expect(issuesOf(plain)).toEqual([]);
+    const apiKey = buildSensitiveAndNestedDescriptor().fields.find(
+      f => f.path === 'state.apiKey',
+    )!;
+    const declared = { ...plain, fields: [...plain.fields, apiKey] };
+    const dynamic = {
+      ...plain,
+      dynamic: [{ ...apiKey, pattern: 'state.credentials.{key}' }],
+    } as unknown as QueryModelDescriptor;
+    for (const descriptor of [declared, dynamic])
+      expect(issuesOf(descriptor)).toEqual([
+        expect.stringContaining('Model-wide search is unavailable'),
+      ]);
+  });
+
+  it('judges a field by the names of the lists around it, and one the descriptor does not declare by its own', () => {
+    const descriptor = buildSensitiveAndNestedDescriptor();
+    const lookup = fieldLookupOf(descriptor);
+    expect(checkAggregatableField('price', lookup, 'state.secrets')).toContain(
+      'sensitive',
+    );
+    expect(checkAggregatableField('price', lookup, 'state.lines')).toBe(
+      undefined,
+    );
+    expect(
+      validateFilterExpression(
+        { op: 'eq', field: 'state.dbPassword', value: 'x' },
+        descriptor,
+        lookup,
+      ),
+    ).toEqual([
+      'Field "state.dbPassword" is sensitive and cannot be filtered.',
+    ]);
+    // An alias that is not named like the credential it stands for.
+    const aliased = {
+      ...descriptor,
+      fields: descriptor.fields.map(f =>
+        f.path === 'state.apiKey' ? { ...f, aliases: ['state.ref'] } : f,
+      ),
+    } as QueryModelDescriptor;
+    const byAlias = fieldLookupOf(aliased);
+    expect(checkAggregatableField('state.ref', byAlias)).toContain('sensitive');
+    expect(
+      validateFilterExpression(
+        { op: 'eq', field: 'state.ref', value: 'x' },
+        aliased,
+        byAlias,
+      ),
+    ).toEqual(['Field "state.ref" is sensitive and cannot be filtered.']);
+    expect(
+      validateSortList(
+        [{ field: 'state.ref', direction: 'asc' }],
+        aliased,
+        byAlias,
+      ),
+    ).toMatchObject({ ok: false });
+    expect(
+      validateProjection({ include: ['state.name', 'state.ref'] }, byAlias),
+    ).toEqual({ ok: true, projection: { include: ['state.name'] } });
+    // An undeclared child under an aliased sensitive parent object is blocked too.
+    expect(checkAggregatableField('state.ref.other', byAlias)).toContain(
+      'sensitive',
+    );
+    expect(
+      validateFilterExpression(
+        { op: 'eq', field: 'state.ref.other', value: 'x' },
+        aliased,
+        byAlias,
+      ),
+    ).toEqual(['Field "state.ref.other" is sensitive and cannot be filtered.']);
+    expect(
+      validateSortList(
+        [{ field: 'state.ref.other', direction: 'asc' }],
+        aliased,
+        byAlias,
+      ),
+    ).toMatchObject({ ok: false });
+    expect(
+      validateProjection(
+        { include: ['state.name', 'state.ref.other'] },
+        byAlias,
+      ),
+    ).toEqual({ ok: true, projection: { include: ['state.name'] } });
+    // A list named like a credential is not counted either.
+    expect(
+      validateAggregationAgainstDescriptor(
+        {
+          elements: [{ path: 'state.orders' }, { path: 'tokens' }],
+          metrics: [{ type: 'count', alias: 'cnt' }],
+        } as never,
+        descriptor,
+        lookup,
+      ),
+    ).toEqual(['Field "tokens" is sensitive and cannot be aggregated.']);
   });
 });

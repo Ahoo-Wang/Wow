@@ -607,4 +607,72 @@ describe('EmbedBaseProps colorMode="host" alignment (#9597)', () => {
     expect(alert.textContent).toMatch(/could not be reached|Could not reach/i);
     expect(alert.textContent).not.toContain('Failed to fetch');
   });
+
+  it('useQuickDataset immediately enters loading and drops prior engine when fetcher changes', async () => {
+    const { renderHook } = await import('@testing-library/react');
+    const { useQuickDataset } =
+      await import('../src/ui/embed/useQuickDataset.js');
+    const fetcherA = createDatasetFetcher();
+    const fetcherB = createDatasetFetcher();
+
+    const { result, rerender } = renderHook(
+      ({ fetcher }: { fetcher: Fetcher }) =>
+        useQuickDataset({
+          fetcher,
+          dataset: 'retail.sales',
+          kind: 'record',
+        }),
+      { initialProps: { fetcher: fetcherA } },
+    );
+
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    const engineA = result.current.engine;
+    expect(engineA).not.toBeNull();
+
+    rerender({ fetcher: fetcherB });
+    // Immediately on rerender with a new fetcher, prior caller's engine must not be returned.
+    expect(result.current.status).toBe('loading');
+    expect(result.current.engine).toBeNull();
+
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(result.current.engine).not.toBeNull();
+    expect(result.current.engine).not.toBe(engineA);
+  });
+
+  it('useQuickDataset switching fetcher A -> B -> A before B loads never returns disposed engine A', async () => {
+    const { renderHook } = await import('@testing-library/react');
+    const { useQuickDataset } =
+      await import('../src/ui/embed/useQuickDataset.js');
+    const fetcherA = createDatasetFetcher();
+    const pendingB = {
+      fetch: vi.fn(() => new Promise<Response>(() => {})),
+    } as unknown as Fetcher;
+
+    const { result, rerender } = renderHook(
+      ({ fetcher }: { fetcher: Fetcher }) =>
+        useQuickDataset({
+          fetcher,
+          dataset: 'retail.sales',
+          kind: 'record',
+        }),
+      { initialProps: { fetcher: fetcherA } },
+    );
+
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    const engineA = result.current.engine;
+    expect(engineA).not.toBeNull();
+
+    // Switch to B (disposes engineA), then back to A before B resolves.
+    rerender({ fetcher: pendingB });
+    expect(result.current.status).toBe('loading');
+    expect(result.current.engine).toBeNull();
+
+    rerender({ fetcher: fetcherA });
+    expect(result.current.status).toBe('loading');
+    expect(result.current.engine).toBeNull();
+
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(result.current.engine).not.toBeNull();
+    expect(result.current.engine).not.toBe(engineA);
+  });
 });

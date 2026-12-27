@@ -13,9 +13,9 @@
 
 /**
  * A listed view's title is said to the assistant as the user wrote it
- * unless it repeats a value one of the view's conditions holds on a field
- * the assistant may not read; then, and wherever the list carries no
- * config to judge it by, the definition's title is said instead.
+ * unless one of the view's conditions holds a value on a field the assistant
+ * may not read, whatever the title says of it; then, and wherever the list
+ * carries no config to judge it by, the definition's title is said instead.
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -44,16 +44,20 @@ const withheld = () => orders({ sensitivity: pii });
 const onPhone = recordConfig({ filter: is('contact', PHONE) });
 
 describe('a listed view’s title', () => {
-  it('is the definition’s where it repeats a held value', () => {
-    expect(
-      safeListedTitle(`Orders · ${PHONE}`, onPhone, withheld(), 'Orders'),
-    ).toBe('Orders');
-  });
+  it.each([`Orders · ${PHONE}`, 'Team view'])(
+    'is the definition’s where the view holds a withheld value: %s',
+    title => {
+      expect(safeListedTitle(title, onPhone, withheld(), 'Orders')).toBe(
+        'Orders',
+      );
+    },
+  );
 
-  it('is the user’s where it repeats none', () => {
-    expect(safeListedTitle('Team view', onPhone, withheld(), 'Orders')).toBe(
-      'Team view',
-    );
+  it('is the user’s where the view holds none', () => {
+    const onWarehouse = recordConfig({ filter: is('warehouse', 'CN') });
+    expect(
+      safeListedTitle('Team view', onWarehouse, withheld(), 'Orders'),
+    ).toBe('Team view');
   });
 
   it('is the definition’s where the list carries no config to judge by', () => {
@@ -122,8 +126,13 @@ describe('a listed view’s title', () => {
           ),
         ),
       ).not.toContain(PHONE);
-    // A view whose title repeats nothing is named as the user wrote it.
-    const plain = await engine.saveAs(base, { title: 'Team', scope: 'shared' });
+    // A view that holds no withheld value is named as the user wrote it.
+    const open = engine.create('orders', {
+      title: 'Draft',
+      audience: 'personal',
+      config: recordConfig({}),
+    });
+    const plain = await engine.saveAs(open, { title: 'Team', scope: 'shared' });
     expect(
       JSON.stringify(
         await resolveManageEffect(
@@ -146,7 +155,10 @@ describe('a listed view’s title', () => {
     expect(switchedTitle(`Orders · ${PHONE}`, 'v1', binding(onPhone))).toBe(
       definition.title,
     );
-    expect(switchedTitle('Team', 'v1', binding(onPhone))).toBe('Team');
+    expect(switchedTitle('Team', 'v1', binding(onPhone))).toBe(
+      definition.title,
+    );
+    expect(switchedTitle('Team', 'v1', binding(recordConfig({})))).toBe('Team');
     expect(switchedTitle('Team', 'v1', binding())).toBe(definition.title);
   });
 
@@ -156,7 +168,7 @@ describe('a listed view’s title', () => {
       {
         views: [
           { id: 'vip', title: `VIP ${PHONE}`, config: onPhone },
-          { id: 'team', title: 'Team', config: onPhone },
+          { id: 'team', title: 'Team', config: recordConfig({}) },
         ],
       },
     );
@@ -196,7 +208,11 @@ describe('a listed view’s title', () => {
   it('keeps a declared view’s title as written in the copy it offers', async () => {
     const definition = orders(
       { sensitivity: pii },
-      { views: [{ id: 'vip', title: text('orders.vip'), config: onPhone }] },
+      {
+        views: [
+          { id: 'vip', title: text('orders.vip'), config: recordConfig({}) },
+        ],
+      },
     );
     const engine = engineOf(definition);
     const base = await engine.open('system:orders:vip');
@@ -249,5 +265,41 @@ describe('a listed view’s title', () => {
       ),
     );
     expect(answer).not.toContain('Team');
+  });
+
+  it('withholds saved and listed titles structurally for any withheld condition regardless of CJK, case, wording, or cleared live filter', async () => {
+    const def = withheld();
+    // CJK adjacent text, case mismatch, and paraphrased wording on a config holding a withheld condition.
+    expect(safeListedTitle(`客户${PHONE}订单`, onPhone, def, 'Orders')).toBe(
+      'Orders',
+    );
+    expect(
+      safeListedTitle(
+        'Orders for ALICE@EXAMPLE.COM',
+        recordConfig({ filter: is('contact', 'alice@example.com') }),
+        def,
+        'Orders',
+      ),
+    ).toBe('Orders');
+    expect(safeListedTitle('VIP Callback', onPhone, def, 'Orders')).toBe(
+      'Orders',
+    );
+    // A config without any withheld condition keeps its user-written title.
+    expect(safeListedTitle('Team view', recordConfig({}), def, 'Orders')).toBe(
+      'Team view',
+    );
+
+    // A saved view whose live filter was cleared still withholds its saved title because saved.config holds a withheld condition.
+    const engine = engineOf(def);
+    const runtime = engine.create('orders', {
+      title: '客户VIP专线',
+      audience: 'personal',
+      config: onPhone,
+    });
+    await engine.save(runtime);
+    const call = toolsOver(engine, runtime);
+    await call('view_query', { clearFilter: true });
+    const inspected = await call('view_inspect');
+    expect((inspected.target as ToolJsonObject).title).toBe('Orders');
   });
 });

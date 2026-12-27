@@ -71,7 +71,8 @@ const ZH_MESSAGES: PortalMessages = {
     embed: "嵌入中心",
   },
   role: {
-    label: "视角",
+    label: "预览视角",
+    hint: "只切换界面预览与嵌入代码里出现的操作，不授予任何权限：能看到什么、能改什么，由服务按调用者决定。",
     viewer: "查看者",
     analyst: "分析师",
     admin: "管理员",
@@ -211,7 +212,8 @@ const EN_MESSAGES: PortalMessages = {
     embed: "Embed Center",
   },
   role: {
-    label: "Role",
+    label: "Preview Role",
+    hint: "Only changes which controls the preview and the embed code offer. It grants no permission: the services decide by the caller what may be read and changed.",
     viewer: "Viewer",
     analyst: "Analyst",
     admin: "Admin",
