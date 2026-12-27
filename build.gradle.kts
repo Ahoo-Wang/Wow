@@ -162,6 +162,12 @@ val libraryProjects = publishProjects - bomProjects + incubatingProjects + e2eBe
 // What the BOM constrains: exactly the libraries a 10.x release publishes.
 val bomConstrainedProjects = publishedLibraries
 val isInCI = !System.getenv("CI").isNullOrEmpty()
+// Gradle test retries in CI: enabled by default for pull requests and branch pushes (with `failOnPassedAfterRetry = true`
+// so retry-passed flakes still fail the build), and disabled (`-Pwow.test.retry=false` or `WOW_TEST_NO_RETRY=true`) on
+// nightly / workflow_dispatch full runs so concurrency and container races fail immediately on attempt 1.
+val testRetryEnabled = isInCI &&
+    providers.gradleProperty("wow.test.retry").orNull?.lowercase() != "false" &&
+    providers.environmentVariable("WOW_TEST_NO_RETRY").orNull?.lowercase() !in setOf("true", "1")
 // The JDK the tests run on, when not the toolchain's: CI runs them on Temurin 25 (`-Pwow.test.java=25`; D368 runs
 // Wow on 25), and on workflow_dispatch (nightly and release admission) on the toolchain's 21 too (D29), while the
 // toolchain still compiles for 21.
@@ -415,9 +421,11 @@ fun Project.registerJvmTestLayer(
             ),
         )
         retry {
-            if (isInCI) {
+            if (testRetryEnabled) {
                 maxRetries = 2
                 maxFailures = 20
+            } else {
+                maxRetries = 0
             }
             failOnPassedAfterRetry = true
         }
@@ -695,9 +703,11 @@ configure(libraryProjects) {
             )
         }
         retry {
-            if (isInCI) {
+            if (testRetryEnabled) {
                 maxRetries = 2
                 maxFailures = 20
+            } else {
+                maxRetries = 0
             }
             failOnPassedAfterRetry = true
         }
