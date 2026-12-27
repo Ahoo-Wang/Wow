@@ -17,7 +17,6 @@ import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.tools.ChangeKind
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Comparison
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.TYPE
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.resolve
 
 /**
@@ -63,7 +62,7 @@ private fun hasNonNullAlternative(schema: Map<String, Any?>, keyword: String, de
         SchemaShapes.types(resolve(it, defs)) != setOf(SchemaShapes.NULL)
     }
 
-private fun Comparison.carryOrCheckPriorSubtypes(
+internal fun Comparison.carryOrCheckPriorSubtypes(
     path: String,
     keyword: String,
     event: EventRead,
@@ -110,7 +109,7 @@ private fun Comparison.refuseUnidentifiedRemovals(
     }
 }
 
-private fun Comparison.recordRemovedSubtype(
+internal fun Comparison.recordRemovedSubtype(
     path: String,
     event: EventRead,
     id: String,
@@ -149,7 +148,7 @@ private fun Comparison.checkReturningSubtype(
         event,
         nowReads,
         priorNames,
-        "was in previously removed subtype '$id' and "
+        "was in previously removed subtype '$id' and ",
     )
     if (remaining.isEmpty()) return
     val targetClass = nowReads.className
@@ -160,7 +159,7 @@ private fun Comparison.checkReturningSubtype(
     }
 }
 
-private fun Comparison.checkIncomingLostNames(
+internal fun Comparison.checkIncomingLostNames(
     ownerPath: String,
     event: EventRead,
     nowReads: ObjectReads,
@@ -183,54 +182,6 @@ private fun Comparison.checkIncomingLostNames(
     return remaining
 }
 
-/**
- * Carries or transitions [LostNames] when a schema does not go through two-sided union comparison (#10491).
- */
-internal fun Comparison.comparePolymorphicTransitions(
-    path: String,
-    resolvedOld: Map<String, Any?>,
-    resolvedNew: Map<String, Any?>,
-) {
-    val event = event ?: return
-    val oldShape = polymorphicShape(resolvedOld, schemas.baselineDefs)
-    val newShape = polymorphicShape(resolvedNew, schemas.currentDefs)
-    when {
-        oldShape.isLonePolymorphic && newShape.isLonePolymorphic ->
-            carryLoneSubtypes(path, event, resolvedOld, resolvedNew)
-        oldShape.isMultiUnion && newShape.isLoneTyped ->
-            transitionUnionToLoneTyped(path, event, resolvedOld, resolvedNew)
-        oldShape.isPolymorphic && newShape.isPlainObject ->
-            transitionPolymorphicToPlain(path, event, oldShape.isMultiUnion, resolvedOld, resolvedNew)
-        oldShape.isExpandableObject && newShape.isMultiUnion ->
-            transitionPlainToUnion(path, event, resolvedOld, resolvedNew)
-    }
-}
-
-private data class PolymorphicShape(
-    val isUnion: Boolean,
-    val isMultiUnion: Boolean,
-    val isSoleMember: Boolean,
-    val isLoneTyped: Boolean,
-    val isPolymorphic: Boolean,
-    val isObject: Boolean,
-) {
-    val isLonePolymorphic: Boolean get() = !isUnion && isPolymorphic
-    val isPlainObject: Boolean get() = !isPolymorphic && isObject
-    val isExpandableObject: Boolean get() = !isUnion && !isSoleMember && isObject
-}
-
-private fun polymorphicShape(schema: Map<String, Any?>, defs: Map<String, Any?>): PolymorphicShape {
-    val nullableInner = unwrapNullableAlternative(schema, defs)
-    val effective = nullableInner ?: schema
-    val isUnion = nullableInner == null && SchemaCompatibility.ALTERNATIVES.any { it in schema }
-    val isObj = isObject(effective, defs)
-    val isMultiUnion = isUnion && SubtypeIds.of(schema, defs).count { it.id != null } >= 2
-    val isSoleMember = !isUnion && soleMember(effective) != null
-    val isLoneTyped = !isUnion && !isSoleMember && isObj && SubtypeIds.typeIdPropertyOf(effective, defs) != null
-    val isPolymorphic = isMultiUnion || isSoleMember || isLoneTyped || (isUnion && baseClassOf(schema, defs) != null)
-    return PolymorphicShape(isUnion, isMultiUnion, isSoleMember, isLoneTyped, isPolymorphic, isObj)
-}
-
 /** Unwraps `anyOf`/`oneOf` of `null` plus one non-null alternative (with only annotations beside it). */
 internal fun unwrapNullableAlternative(schema: Map<String, Any?>, defs: Map<String, Any?>): Map<String, Any?>? {
     val keyword = SchemaCompatibility.ALTERNATIVES.singleOrNull { it in schema } ?: return null
@@ -241,7 +192,7 @@ internal fun unwrapNullableAlternative(schema: Map<String, Any?>, defs: Map<Stri
     return resolve(nonNull.single(), defs)
 }
 
-private fun Comparison.mergedPriorSubtypes(
+internal fun Comparison.mergedPriorSubtypes(
     schema: Map<String, Any?>,
     path: String,
     event: EventRead,
@@ -254,7 +205,7 @@ private fun Comparison.mergedPriorSubtypes(
 }
 
 /** All candidate `lostNames.subtypes` keys for [schema] on the baseline side (own class and enclosing property path). */
-private fun Comparison.priorSubtypeEntries(
+internal fun Comparison.priorSubtypeEntries(
     schema: Map<String, Any?>,
     path: String,
     event: EventRead,
@@ -269,306 +220,7 @@ private fun Comparison.priorSubtypeEntries(
     }
 }
 
-private fun Comparison.carryLoneSubtypes(
-    path: String,
-    event: EventRead,
-    resolvedOld: Map<String, Any?>,
-    resolvedNew: Map<String, Any?>,
-) {
-    val oldBody = unwrapNullableAlternative(resolvedOld, schemas.baselineDefs) ?: resolvedOld
-    val newBody = unwrapNullableAlternative(resolvedNew, schemas.currentDefs) ?: resolvedNew
-    val nowReads = ObjectReads(newBody, schemas.currentDefs)
-    val oldType = SubtypeIds.typeIdPropertyOf(oldBody, schemas.baselineDefs)
-    val newTypeId = SubtypeIds.typeIdPropertyOf(newBody, schemas.currentDefs)?.second
-    val ownNew = baseClassOf(resolvedNew, schemas.currentDefs)
-    val propNew = enclosingOwner.keyFor(path, baselineSide = false)
-    val isNewSealed = soleMember(newBody) != null
-    priorSubtypeEntries(resolvedOld, path, event).forEach { (oldKey, byId) ->
-        val newBase = loneTargetBase(isNewSealed, '#' in oldKey, ownNew, propNew)
-        carryOrCheckLoneById(path, event, byId, newTypeId, nowReads, newBase)
-    }
-    recordReplacedLoneSubtype(oldType, newTypeId, oldBody, event, loneTargetBase(isNewSealed, true, ownNew, propNew))
-}
-
-private fun loneTargetBase(isNewSealed: Boolean, preferProp: Boolean, ownNew: String?, propNew: String?): String? =
-    when {
-        isNewSealed && ownNew != null -> ownNew
-        preferProp -> propNew ?: ownNew
-        else -> ownNew ?: propNew
-    }
-
-private fun Comparison.recordReplacedLoneSubtype(
-    oldType: Pair<String, String>?,
-    newTypeId: String?,
-    oldBody: Map<String, Any?>,
-    event: EventRead,
-    targetBase: String?,
-) {
-    if (oldType == null || newTypeId == null || targetBase == null) return
-    if (oldType.second == newTypeId) return
-    val sub = SubtypeIds.Subtype(0, oldType.second, oldBody, "", oldType.first)
-    val oldFields = SubtypeIds.storedFieldNames(sub, schemas.baselineDefs, event.lost.classes)
-    if (oldFields.isNotEmpty()) lostNames.addSubtype(targetBase, oldType.second, oldFields)
-}
-
-private fun Comparison.carryOrCheckLoneById(
-    path: String,
-    event: EventRead,
-    byId: Map<String, Set<String>>,
-    newTypeId: String?,
-    nowReads: ObjectReads,
-    newBase: String?,
-) {
-    byId.forEach { (id, names) ->
-        if (newTypeId != null && id == newTypeId) {
-            val remaining = checkIncomingLostNames(
-                path,
-                event,
-                nowReads,
-                names,
-                "was in previously removed subtype '$id' and ",
-            )
-            recordClassOrRefuse(path, event, nowReads.className, remaining)
-        } else if (newBase != null) {
-            lostNames.addSubtype(newBase, id, names)
-        }
-    }
-}
-
-private fun Comparison.transitionUnionToLoneTyped(
-    path: String,
-    event: EventRead,
-    resolvedOld: Map<String, Any?>,
-    resolvedNew: Map<String, Any?>,
-) {
-    val newBody = unwrapNullableAlternative(resolvedNew, schemas.currentDefs) ?: resolvedNew
-    val nowReads = ObjectReads(newBody, schemas.currentDefs)
-    val oldSubtypes = SubtypeIds.of(resolvedOld, schemas.baselineDefs)
-    val survivor = findLoneSurvivor(oldSubtypes, newBody, nowReads)
-    val survivorClass = survivor?.let {
-        val survivorBody = resolve(it.body, schemas.baselineDefs)
-        compareReads(path, survivorBody, newBody)
-        compareMatchedBodyNested(path, survivorBody, newBody)
-        ObjectReads(survivorBody, schemas.baselineDefs).className
-    }
-    val oldBase = unionKey(resolvedOld, schemas.baselineDefs, path, baselineSide = true)
-    val newBase = loneTypedSubtypeKey(oldBase, survivorClass, resolvedNew, path)
-    oldSubtypes.filter { it !== survivor && it.id != null }.forEach { sub ->
-        recordRemovedSubtype(path, event, sub.id!!, sub, newBase)
-    }
-    val newTypeId = SubtypeIds.typeIdPropertyOf(newBody, schemas.currentDefs)?.second
-    priorSubtypeEntries(resolvedOld, path, event).forEach { (_, byId) ->
-        carryOrCheckLoneById(path, event, byId, newTypeId, nowReads, newBase)
-    }
-}
-
-private fun Comparison.findLoneSurvivor(
-    oldSubtypes: List<SubtypeIds.Subtype>,
-    newBody: Map<String, Any?>,
-    nowReads: ObjectReads,
-): SubtypeIds.Subtype? {
-    val newTypeId = SubtypeIds.typeIdPropertyOf(newBody, schemas.currentDefs)?.second
-    return oldSubtypes.firstOrNull { sub ->
-        val bodyClass = ObjectReads(resolve(sub.body, schemas.baselineDefs), schemas.baselineDefs).className
-        (newTypeId != null && sub.id == newTypeId) || (nowReads.className != null && bodyClass == nowReads.className)
-    }
-}
-
-private fun Comparison.loneTypedSubtypeKey(
-    oldBase: String?,
-    survivorClass: String?,
-    resolvedNew: Map<String, Any?>,
-    path: String,
-): String? {
-    val ownNew = baseClassOf(resolvedNew, schemas.currentDefs)
-    val propNew = enclosingOwner.keyFor(path, baselineSide = false)
-    val keepsClassBase = oldBase != null && '#' !in oldBase && ownNew != null
-    return if (keepsClassBase && ownNew != survivorClass) ownNew else propNew ?: ownNew
-}
-
-private fun Comparison.transitionPolymorphicToPlain(
-    path: String,
-    event: EventRead,
-    oldIsUnion: Boolean,
-    resolvedOld: Map<String, Any?>,
-    resolvedNew: Map<String, Any?>,
-) {
-    val nowReads = ObjectReads(resolvedNew, schemas.currentDefs)
-    val priorFromSubtypes = priorSubtypeEntries(resolvedOld, path, event).flatMap { (_, byId) -> byId.values.flatten() }
-    val oldSubtypes = if (oldIsUnion) SubtypeIds.of(resolvedOld, schemas.baselineDefs) else emptyList()
-    val typeIds = oldSubtypes.mapNotNull { it.typeIdProperty }
-    val survivor = findPlainSurvivor(oldSubtypes, nowReads)
-    val survivorBody = resolvePlainSurvivorBody(path, oldIsUnion, survivor, resolvedOld, resolvedNew, nowReads)
-    val survivorLive = survivorLiveNames(survivorBody, nowReads)
-    val priorSubtypeRetired = retiredNamesOfSubtypes(oldSubtypes, event)
-    val mustStayLost = (priorFromSubtypes + typeIds + priorSubtypeRetired).toSet()
-        .filterNot { it in survivorLive || (it in typeIds && nowReads.isTypeId(it)) }
-    val keptMustStay = if (mustStayLost.isNotEmpty()) {
-        checkIncomingLostNames(path, event, nowReads, mustStayLost, "was in a removed subtype and ")
-    } else {
-        emptyList()
-    }
-    val removedLive = oldSubtypes.filter { it !== survivor }.flatMap { sub ->
-        SubtypeIds.storedFieldNames(sub, schemas.baselineDefs, event.lost.classes)
-            .filterNot { it in nowReads.names || it in mustStayLost }
-    }
-    recordClassOrRefuse(path, event, nowReads.className, (keptMustStay + removedLive).toSet())
-}
-
-private fun Comparison.findPlainSurvivor(
-    oldSubtypes: List<SubtypeIds.Subtype>,
-    nowReads: ObjectReads,
-): SubtypeIds.Subtype? = oldSubtypes.firstOrNull { sub ->
-    val bodyClass = ObjectReads(resolve(sub.body, schemas.baselineDefs), schemas.baselineDefs).className
-    nowReads.className != null && bodyClass == nowReads.className
-}
-
-private fun Comparison.resolvePlainSurvivorBody(
-    path: String,
-    oldIsUnion: Boolean,
-    survivor: SubtypeIds.Subtype?,
-    resolvedOld: Map<String, Any?>,
-    resolvedNew: Map<String, Any?>,
-    nowReads: ObjectReads,
-): Map<String, Any?>? {
-    if (survivor != null) {
-        val body = resolve(survivor.body, schemas.baselineDefs)
-        compareReads(path, body, resolvedNew)
-        compareMatchedBodyNested(path, body, resolvedNew)
-        return body
-    }
-    if (oldIsUnion || nowReads.className == null) return null
-    val oldLone = unwrapNullableAlternative(resolvedOld, schemas.baselineDefs) ?: resolvedOld
-    return oldLone.takeIf { ObjectReads(it, schemas.baselineDefs).className == nowReads.className }
-}
-
-private fun Comparison.retiredNamesOfSubtypes(
-    oldSubtypes: List<SubtypeIds.Subtype>,
-    event: EventRead,
-): List<String> = oldSubtypes.flatMap { sub ->
-    val bodyReads = ObjectReads(resolve(sub.body, schemas.baselineDefs), schemas.baselineDefs)
-    val prior = bodyReads.className?.let {
-        lostNames.markClassUsed(it)
-        event.lost.classesOf(it)
-    }.orEmpty()
-    bodyReads.givenUp + prior
-}
-
-private fun Comparison.survivorLiveNames(survivorBody: Map<String, Any?>?, nowReads: ObjectReads): Set<String> {
-    if (survivorBody == null) return emptySet()
-    val nowLive = nowReads.properties.keys + nowReads.aliased
-    val bodyReads = ObjectReads(survivorBody, schemas.baselineDefs)
-    val own = SchemaShapes.parts(survivorBody, schemas.baselineDefs)
-        .firstOrNull { TYPE in it && CLASS_KEYWORD in it } ?: survivorBody
-    val ownProps = (own[SchemaShapes.PROPERTIES] as? Map<*, *>)?.keys?.map { it.toString() }
-        ?.filterNot(bodyReads::isTypeId).orEmpty()
-    return (ownProps + bodyReads.aliased).filterTo(linkedSetOf()) { it in nowLive }
-}
-
-private fun Comparison.transitionPlainToUnion(
-    path: String,
-    event: EventRead,
-    resolvedOld: Map<String, Any?>,
-    resolvedNew: Map<String, Any?>,
-) {
-    val keyword = SchemaCompatibility.ALTERNATIVES.first { it in resolvedNew }
-    val subtypes = SubtypeIds.of(resolvedNew, schemas.currentDefs).filter { it.id != null }
-    if (subtypes.isEmpty()) return
-    val newBase = unionKey(resolvedNew, schemas.currentDefs, path, baselineSide = false)
-    val oldBody = unwrapNullableAlternative(resolvedOld, schemas.baselineDefs) ?: resolvedOld
-    carryPlainNamesToUnion(path, keyword, event, oldBody, subtypes, newBase)
-    val afterById = subtypes.mapNotNull { sub -> sub.id?.let { it to sub } }.toMap()
-    priorSubtypeEntries(resolvedOld, path, event).forEach { (_, byId) ->
-        carryOrCheckPriorSubtypes(path, keyword, event, byId, afterById, newBase)
-    }
-}
-
-private fun Comparison.carryPlainNamesToUnion(
-    path: String,
-    keyword: String,
-    event: EventRead,
-    oldBody: Map<String, Any?>,
-    subtypes: List<SubtypeIds.Subtype>,
-    newBase: String?,
-) {
-    val oldReads = ObjectReads(oldBody, schemas.baselineDefs)
-    val priorClassLost = oldReads.className?.let {
-        lostNames.markClassUsed(it)
-        event.lost.classesOf(it)
-    }.orEmpty()
-    val priorLost = priorClassLost + oldReads.givenUp
-    val oldComputed = oldReads.properties.keys.filter { oldReads.of(it).computed }
-    val oldStored = (oldReads.properties.keys + oldReads.aliased) - oldComputed.toSet()
-    if (priorLost.isEmpty() && oldComputed.isEmpty() && oldStored.isEmpty()) return
-    val targets = SubtypeIds.matchingSubtype(oldBody, schemas.baselineDefs, subtypes, schemas.currentDefs)
-        ?.let(::listOf) ?: subtypes
-    targets.forEach { target ->
-        val targetBody = resolve(target.body, schemas.currentDefs)
-        val nowReads = ObjectReads(targetBody, schemas.currentDefs)
-        val subtypePath = "$path.$keyword[${target.at}]${target.bodyPath}"
-        val remainingPrior = checkIncomingLostNames(subtypePath, event, nowReads, priorLost + oldComputed, "")
-        val remaining = (remainingPrior + oldStored.filterNot { it in nowReads.names }).distinct()
-        recordSubtypeTarget(subtypePath, event, nowReads.className, newBase, target.id, remaining)
-        compareMatchedBodyNested(subtypePath, oldBody, targetBody)
-    }
-}
-
-/** Compares shared (or `@JsonAlias`-renamed) nested properties of a matched union/plain pair so nested guards survive. */
-private fun Comparison.compareMatchedBodyNested(
-    path: String,
-    oldBody: Map<String, Any?>,
-    newBody: Map<String, Any?>,
-) {
-    val oldProps = SchemaShapes.objectProperties(oldBody, schemas.baselineDefs)
-    val newProps = SchemaShapes.objectProperties(newBody, schemas.currentDefs)
-    if (oldProps.isEmpty() || newProps.isEmpty()) return
-    val newReads = ObjectReads(newBody, schemas.currentDefs)
-    val oldClass = objectOwnerClass(oldBody, schemas.baselineDefs)
-    val newClass = objectOwnerClass(newBody, schemas.currentDefs)
-    val nestedOwner = if (oldClass != null || newClass != null) {
-        enclosingOwner.update(path, oldClass, newClass)
-    } else {
-        enclosingOwner
-    }
-    oldProps.forEach { (oldName, oldSchema) ->
-        val targetName = when {
-            oldName in newProps -> oldName
-            else -> newReads.of(oldName).by.singleOrNull()?.takeIf { it in newProps }
-        } ?: return@forEach
-        val nested = schemas.Comparison(
-            direction,
-            commandBody,
-            comparing.toMutableSet(),
-            rewriteRevision,
-            event,
-            scheduled,
-            nestedOwner.withAlias(oldName, targetName),
-        )
-        nested.compare("$path.$targetName", oldSchema, newProps[targetName], null)
-        nested.changes.filter { it.pinned || it.isWarned }.forEach { change ->
-            if (change !in changes) changes += change
-        }
-        lostNames.merge(nested.lostNames)
-    }
-}
-
-private fun Comparison.recordSubtypeTarget(
-    subtypePath: String,
-    event: EventRead,
-    targetClass: String?,
-    newBase: String?,
-    typeId: String?,
-    remaining: List<String>,
-) {
-    if (remaining.isEmpty()) return
-    when {
-        targetClass != null -> lostNames.addClass(targetClass, remaining)
-        newBase != null && typeId != null -> lostNames.addSubtype(newBase, typeId, remaining)
-        else -> recordClassOrRefuse(subtypePath, event, null, remaining)
-    }
-}
-
-private fun Comparison.recordClassOrRefuse(
+internal fun Comparison.recordClassOrRefuse(
     path: String,
     event: EventRead,
     className: String?,
@@ -588,7 +240,7 @@ private fun Comparison.recordClassOrRefuse(
 }
 
 /** Key for [LostNames.subtypes] on a union: its own `x-wow-class`, else `<enclosing class>#<relative path>`. */
-private fun Comparison.unionKey(
+internal fun Comparison.unionKey(
     schema: Map<String, Any?>,
     defs: Map<String, Any?>,
     path: String,

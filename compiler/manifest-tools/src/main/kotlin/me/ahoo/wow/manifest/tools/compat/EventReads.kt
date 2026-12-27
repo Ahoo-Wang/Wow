@@ -113,6 +113,7 @@ internal class ObjectReads(
     /** The class's own part: an unwrapped member's class gives up names for itself alone. */
     private val own = parts.firstOrNull { TYPE in it } ?: schema
     private val wrapped = JsonReading.wraps(schema, defs)
+    val wrapperTypeId: String? = SubtypeIds.wrapperObjectTypeIdOf(schema, defs)
 
     private val live: List<Pair<String, String>> = JsonReading.reads(schema, defs)
 
@@ -139,7 +140,7 @@ internal class ObjectReads(
     /** The one other name [property] is read from; null for none or several. */
     fun aliasOf(property: String?): String? = live.singleOrNull { it.second == property && it.first != property }?.first
 
-    fun isTypeId(name: String): Boolean = SubtypeIds.isTypeId(properties[name])
+    fun isTypeId(name: String): Boolean = SubtypeIds.isTypeId(properties[name]) || name == wrapperTypeId
 }
 
 /** An object as it was read, [was], and as it is [now], by [event]'s rule. */
@@ -256,7 +257,7 @@ internal fun Comparison.compareReads(path: String, old: Map<String, Any?>, new: 
 /** Collects removed computed properties, removed type ids, and still-absent prior lost names (#10491). */
 private fun Comparison.collectLostNames(path: String, event: EventRead, was: ObjectReads, now: ObjectReads) {
     val newlyLost = was.properties.keys.filter { name ->
-        (was.of(name).computed || was.isTypeId(name)) && name !in now.names
+        (was.of(name).computed || (was.isTypeId(name) && now.wrapperTypeId == null)) && name !in now.names
     }
     val kept = newlyLost + was.lost.filter { it !in now.names }
     if (kept.isEmpty()) return

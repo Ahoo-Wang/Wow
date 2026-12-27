@@ -207,6 +207,9 @@ class LostNamesRound2RegressionsTest {
         nullableBuild.lostNames().subtypes.assert().isEqualTo(
             mapOf("${Ln12BankNullableHolder::class.java.name}#payment" to mapOf("card" to setOf("holder", "number"))),
         )
+        nullableBuild.write(eventManifest(Ln12RestoredUnionHolder::class.java, "13.0.0"))
+        assertThrows<IllegalStateException> { nullableBuild.record(discardHistory = true) }.message.assert()
+            .contains("${Member.EVENT.path}.schema.payment.anyOf[1].number", "which no version and no flag allows")
 
         // (b) Bank -> sealed base with 1 subtype Bank -> sealed base with Card(number: Int?) | Bank REFUSED PINNED!
         val sealedBuild = Build(File(directory, "sealed-base"))
@@ -327,6 +330,19 @@ class LostNamesRound2RegressionsTest {
             mapOf(Ln15Bank::class.java.name to setOf("cashier", "holder", "kind")),
         )
         build.check().assert().isZero()
+
+        // LN-21: same 3 -> 1 -> plain transition when the plain class is renamed (Ln15Bank -> Ln15BankAccount).
+        val renamedBuild = Build(File(directory, "renamed-plain"))
+        renamedBuild.write(eventManifest(Ln15ThreeHolder::class.java, "10.1.0"))
+        renamedBuild.record()
+        renamedBuild.write(eventManifest(Ln15SingleBankHolder::class.java, "11.0.0"))
+        renamedBuild.record(discardHistory = true)
+        renamedBuild.write(eventManifest(Ln15RenamedPlainBankHolder::class.java, "12.0.0"))
+        renamedBuild.record(discardHistory = true)
+        renamedBuild.lostNames().classes.assert().isEqualTo(
+            mapOf(Ln15BankAccount::class.java.name to setOf("cashier", "holder", "kind")),
+        )
+        renamedBuild.check().assert().isZero()
     }
 
     @Test
@@ -481,3 +497,7 @@ private data class Ln15SingleBankHolder(
 
 @JsonIgnoreProperties
 private data class Ln15PlainBankHolder(val payment: Ln15Bank)
+
+private data class Ln15BankAccount(val iban: String, val amount: String)
+
+private data class Ln15RenamedPlainBankHolder(val payment: Ln15BankAccount)

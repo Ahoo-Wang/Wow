@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.compat
 import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.tools.schema.JsonReading
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ADDITIONAL_PROPERTIES
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ALL_OF
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ANY_OF
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.CONST
@@ -27,6 +28,7 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.REF
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.REQUIRED
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.TYPE
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectProperties
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectRequired
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.requireList
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.required
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.resolve
@@ -121,6 +123,63 @@ internal object SubtypeIds {
             constOf(propSchema, defs)?.toString()?.let { name to it }
         }
         return matches.singleOrNull()
+    }
+
+    /**
+     * The single polymorphic alternative of a non-union [schema] (unwrapping any single-member `allOf` such as a
+     * one-subtype sealed base), in all three type-id forms:
+     * - `PROPERTY` / `EXISTING_PROPERTY`: a flat object holding a single `const` type-id property;
+     * - `WRAPPER_ARRAY`: a `[typeId, body]` tuple (`prefixItems` with a `const` first item);
+     * - `WRAPPER_OBJECT`: a class-level wrapper ([JsonReading.wraps]) or an anonymous property-level wrapper with no
+     *   `x-wow-class` and no `additionalProperties`, whose single required property holds a class schema.
+     */
+    fun loneSubtypeOf(schema: Map<String, Any?>, defs: Map<String, Any?>): Subtype? {
+        val target = unwrapSoleMember(schema, defs)
+        if (isObject(target, defs)) {
+            typeIdPropertyOf(target, defs)?.let { (prop, id) ->
+                return Subtype(0, id, target, "", prop, prop)
+            }
+        }
+        wrapperArraySubtypeOf(target, defs)?.let { return it }
+        return wrapperObjectSubtypeOf(target, defs)
+    }
+
+    private fun unwrapSoleMember(schema: Map<String, Any?>, defs: Map<String, Any?>): Map<String, Any?> {
+        var current = schema
+        val seen = mutableSetOf<Any?>()
+        while (true) {
+            val member = soleMember(current) ?: return current
+            if (!seen.add(member)) return current
+            current = resolve(member, defs)
+        }
+    }
+
+    private fun wrapperArraySubtypeOf(target: Map<String, Any?>, defs: Map<String, Any?>): Subtype? {
+        val prefix = SchemaShapes.parts(target, defs).firstNotNullOfOrNull { requireList(it, PREFIX_ITEMS) }
+            ?: return null
+        if (prefix.size < 2) return null
+        val id = constOf(prefix[0], defs)?.toString() ?: return null
+        return Subtype(0, id, prefix[1], "[1]", null, WRAPPER_ARRAY_PLACE)
+    }
+
+    /** The wrapping property name when [schema] is a single `WRAPPER_OBJECT` subtype; null otherwise. */
+    fun wrapperObjectTypeIdOf(schema: Map<String, Any?>, defs: Map<String, Any?>): String? =
+        wrapperObjectSubtypeOf(unwrapSoleMember(schema, defs), defs)?.id
+
+    private fun wrapperObjectSubtypeOf(target: Map<String, Any?>, defs: Map<String, Any?>): Subtype? {
+        if (!isObject(target, defs)) return null
+        val props = objectProperties(target, defs)
+        val (name, rawBody) = props.entries.singleOrNull() ?: return null
+        if (objectRequired(target, defs) != setOf(name)) return null
+        if (JsonReading.wraps(target, defs)) {
+            return Subtype(0, name, rawBody, ".$name", null, WRAPPER_OBJECT_PLACE)
+        }
+        val isAnonWrapper = target.keys.all { it in TYPE_ID_PART_KEYS || SchemaShapes.annotates(it) } &&
+            SchemaShapes.parts(target, defs).none { CLASS_KEYWORD in it || ADDITIONAL_PROPERTIES in it }
+        if (!isAnonWrapper) return null
+        val body = resolve(rawBody, defs)
+        if (SchemaShapes.parts(body, defs).none { CLASS_KEYWORD in it }) return null
+        return Subtype(0, name, rawBody, ".$name", null, WRAPPER_OBJECT_PLACE)
     }
 
     /** The `const` value of [schema], or of the first of its `allOf` members that has one; null when none. */

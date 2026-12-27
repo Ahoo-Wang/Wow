@@ -13,8 +13,11 @@
 
 package me.ahoo.wow.manifest.tools.compat
 
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ADDITIONAL_PROPERTIES
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.CONST
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ENUM
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PREFIX_ITEMS
 
@@ -95,8 +98,12 @@ internal object LostNamesWalk {
         if (oldIsUnion && newIsUnion) {
             recordRename(baseClassOf(old, oldDefs), baseClassOf(new, newDefs), state.renames)
         }
-        val oldUnion = oldIsUnion || soleMember(old) != null
-        val becamePlain = oldUnion && !newIsUnion && soleMember(new) == null
+        val oldEffective = unwrapNullableAlternative(old, oldDefs) ?: old
+        val newEffective = unwrapNullableAlternative(new, newDefs) ?: new
+        val oldUnion = oldIsUnion || soleMember(oldEffective) != null ||
+            SubtypeIds.loneSubtypeOf(oldEffective, oldDefs) != null
+        val becamePlain = oldUnion && !newIsUnion && soleMember(newEffective) == null &&
+            SubtypeIds.loneSubtypeOf(newEffective, newDefs) == null
         if (becamePlain && newCls != null) {
             listOfNotNull(baseClassOf(old, oldDefs), enclosing.keyFor(path, baselineSide = true)).forEach { key ->
                 state.unionToPlain.putIfAbsent(key, newCls)
@@ -181,7 +188,25 @@ internal object LostNamesWalk {
     ): Boolean {
         val newResolved = SchemaShapes.resolve(newRaw, newDefs)
         val oldResolved = SchemaShapes.resolve(oldRaw, oldDefs)
-        return objectOwnerClass(oldResolved, oldDefs) != null && holdsAnyObject(newResolved, newDefs)
+        val hadGuardedShape = objectOwnerClass(oldResolved, oldDefs) != null ||
+            isPolymorphicNode(oldResolved, oldDefs)
+        return hadGuardedShape && isFreeJsonValue(newResolved, newDefs)
+    }
+
+    /**
+     * Whether [schema] accepts any arbitrary JSON object without fixing a class, union, enum/const, named properties,
+     * or typed map values (`JsonNode`, `ObjectNode`, `Any`, `Map<String, Any?>`). Unions and typed maps (`Map<String, Int>`)
+     * are NOT free values and stay governed by uncompared-revision matching refusals (#10491).
+     */
+    private fun isFreeJsonValue(schema: Map<String, Any?>, defs: Map<String, Any?>): Boolean {
+        val effective = unwrapNullableAlternative(schema, defs) ?: schema
+        if (SchemaCompatibility.ALTERNATIVES.any { it in effective }) return false
+        if (!SchemaShapes.admitsObject(effective, defs) || ENUM in effective || CONST in effective) return false
+        if (SchemaShapes.parts(effective, defs).any { CLASS_KEYWORD in it }) return false
+        if (SchemaShapes.objectProperties(effective, defs).isNotEmpty()) return false
+        val additional = SchemaShapes.additionalPropertiesOf(effective, defs)
+        return additional == true ||
+            (additional is Map<*, *> && additional.keys.all { SchemaShapes.annotates(it.toString()) })
     }
 
     private fun recordSanctionedDrop(
@@ -294,7 +319,7 @@ internal object LostNamesWalk {
     private fun isPolymorphicNode(resolved: Map<String, Any?>, defs: Map<String, Any?>): Boolean {
         val effective = unwrapNullableAlternative(resolved, defs) ?: resolved
         if (SchemaCompatibility.ALTERNATIVES.any { it in effective } || soleMember(effective) != null) return true
-        return isObject(effective, defs) && SubtypeIds.typeIdPropertyOf(effective, defs) != null
+        return SubtypeIds.loneSubtypeOf(effective, defs) != null
     }
 
     private fun walkReachableChildren(
