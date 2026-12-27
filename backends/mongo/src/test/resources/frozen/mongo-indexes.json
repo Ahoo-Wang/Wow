@@ -55,7 +55,8 @@
     "snapshots" : [ {
       "key" : {
         "tenant_id" : 1,
-        "owner_id" : 1
+        "owner_id" : 1,
+        "_id" : 1
       },
       "name" : "owner_ix",
       "partialFilterExpression" : {
@@ -64,7 +65,8 @@
     }, {
       "key" : {
         "tenant_id" : 1,
-        "space_id" : 1
+        "space_id" : 1,
+        "_id" : 1
       },
       "name" : "space_ix",
       "partialFilterExpression" : {

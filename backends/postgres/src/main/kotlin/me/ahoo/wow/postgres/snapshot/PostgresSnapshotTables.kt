@@ -55,7 +55,9 @@ import java.util.concurrent.ConcurrentHashMap
  * The text columns the query side compares and sorts by use the `C` collation: they order by code point, as the query
  * backend orders the state's text values, and their indexes serve that order. Two partial indexes cover the predicates
  * admission adds to every query: the tenant and the caller's owner or space, over the snapshots that
- * are not deleted.
+ * are not deleted. Each ends with the aggregate id, the tie-breaker every snapshot sort ends with, and orders its scope
+ * column as the query side does, `NULLS FIRST` ascending: one owner's or space's snapshots in the default order, and a
+ * tenant's sorted by that column, are read in the index's order, forward or backward, with no sort (#10716).
  */
 internal class PostgresSnapshotTables(context: String, aggregate: String) {
     val base: String = PostgresIdentifiers.of(PREFIX, context, aggregate)
@@ -93,8 +95,8 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             CONSTRAINT "$primaryKey" PRIMARY KEY (${KEY.joinToString()})
         )
         """.trimIndent(),
-        "CREATE INDEX IF NOT EXISTS \"$ownerIndex\" ON $snapshot (${OWNER_KEYS.joinToString()}) WHERE NOT deleted",
-        "CREATE INDEX IF NOT EXISTS \"$spaceIndex\" ON $snapshot (${SPACE_KEYS.joinToString()}) WHERE NOT deleted",
+        "CREATE INDEX IF NOT EXISTS \"$ownerIndex\" ON $snapshot ($OWNER_INDEX_KEYS) WHERE NOT deleted",
+        "CREATE INDEX IF NOT EXISTS \"$spaceIndex\" ON $snapshot ($SPACE_INDEX_KEYS) WHERE NOT deleted",
     ) + REGISTRY
 
     private fun upsert(
@@ -449,11 +451,26 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         /** The table's key, led by the tenant: one snapshot an aggregate. */
         val KEY: List<String> = listOf("tenant_id", "aggregate_id")
 
-        /** The columns of the owner's scope index ([ownerIndex]), led by the tenant. */
-        val OWNER_KEYS: List<String> = listOf("tenant_id", "owner_id")
+        /** The columns of the owner's scope index ([ownerIndex]), led by the tenant and ended by the tie-breaker. */
+        val OWNER_KEYS: List<String> = listOf("tenant_id", "owner_id", "aggregate_id")
 
-        /** The columns of the space's scope index ([spaceIndex]), led by the tenant. */
-        val SPACE_KEYS: List<String> = listOf("tenant_id", "space_id")
+        /** The columns of the space's scope index ([spaceIndex]), led by the tenant and ended by the tie-breaker. */
+        val SPACE_KEYS: List<String> = listOf("tenant_id", "space_id", "aggregate_id")
+
+        /** [OWNER_KEYS] as [ownerIndex] orders them ([ordered]). */
+        val OWNER_INDEX_KEYS: String = ordered(OWNER_KEYS)
+
+        /** [SPACE_KEYS] as [spaceIndex] orders them ([ordered]). */
+        val SPACE_INDEX_KEYS: String = ordered(SPACE_KEYS)
+
+        /**
+         * The key expressions of an index over [columns], each in the order the query side sorts it ascending
+         * ([me.ahoo.wow.postgres.query.PostgresSnapshotSqlCompiler.direction]): a scope column, which may hold `NULL`,
+         * `NULLS FIRST`, and a column of [KEY], which may not, plainly. The planner matches a sort to an index by the
+         * placement of `NULL`s too, whatever the column's constraint.
+         */
+        private fun ordered(columns: List<String>): String =
+            columns.joinToString { if (it in KEY) it else "$it NULLS FIRST" }
 
         /**
          * The columns the table's own key and indexes lead with: the tenant, and the column after it. A query is

@@ -82,8 +82,9 @@ import kotlin.time.Duration
  * two as `tenant_id` and `aggregate_id`, which the queries read, and every write's filter names them, the shard key of
  * a sharded collection; it has no aggregate name, the collection is the aggregate type. An aggregate type's collection is created, with its key and format record, the
  * first time this store touches the type, or up front by [createCollection]. Two partial indexes cover the predicates
- * the query side adds to every query: `{tenant_id, owner_id}` and `{tenant_id, space_id}`, over the
- * snapshots that are not deleted.
+ * the query side adds to every query: `{tenant_id, owner_id, _id}` and `{tenant_id, space_id, _id}`, over the
+ * snapshots that are not deleted; the trailing `_id` is the tie-breaker every snapshot sort ends with
+ * ([SCOPE_INDEXES]).
  * The state and the access attributes are BSON documents, so the snapshot can be queried in place as the default
  * read model; the
  * state's decimals are `Decimal128`, exact ([ExactBson]).
@@ -465,7 +466,7 @@ class MongoSnapshotStore(
     /**
      * The snapshots of [refs] with one `find` a type: `_id` in the batch's keys, carrying `tenant_id` and `aggregate_id`
      * on sharded topologies so `mongos` routes to the targeted shards instead of scatter-gathering (#10716), each
-     * document kept only for a ref asked.
+     * document kept only for a ref asked. A ref given twice is asked once, and no refs ask the server nothing.
      */
     override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
         dispatcher.mongoRead {
@@ -512,7 +513,10 @@ class MongoSnapshotStore(
 
         /**
          * The indexes that cover the predicates admission adds to every query: the tenant and the
-         * caller's owner or space, by index name and the scope field after the tenant.
+         * caller's owner or space, by index name and the scope field after the tenant. Each index ends with [ID], the
+         * tie-breaker every snapshot sort ends with (`MongoSnapshotDocuments.tieBreakers`): one owner's or space's
+         * snapshots in the default order, and a tenant's sorted by that field, are read in the index's order, forward
+         * or backward, with no sort in memory (#10716).
          */
         val SCOPE_INDEXES: Map<String, String> = linkedMapOf(OWNER_INDEX to "owner_id", SPACE_INDEX to "space_id")
 
@@ -550,7 +554,7 @@ class MongoSnapshotStore(
             MongoFormat.claim(database, TABLES, FORMAT, ddl)
             return database.getCollection(name).also { collection ->
                 SCOPE_INDEXES.forEach { (index, field) ->
-                    val scope = MongoIndexDefinition(Indexes.ascending(TENANT_ID, field), scopeIndexOptions(index))
+                    val scope = MongoIndexDefinition(Indexes.ascending(TENANT_ID, field, ID), scopeIndexOptions(index))
                     MongoFormat.index(collection, scope, ddl)
                 }
             }

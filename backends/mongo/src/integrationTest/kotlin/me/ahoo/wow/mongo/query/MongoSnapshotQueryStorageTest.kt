@@ -414,6 +414,29 @@ class MongoSnapshotQueryStorageTest {
     }
 
     @Test
+    fun `declared ownerId and spaceId indexes on a fresh collection stand as owner_ix and space_ix (#10716)`(): Unit =
+        runBlocking {
+            val type = newType()
+            val schema = schema(type)
+            val declared = listOf(
+                QueryIndexDeclaration("ix_owner", listOf("ownerId")),
+                QueryIndexDeclaration("ix_space", listOf("spaceId")),
+            )
+            val planned = MongoQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, declared))
+            // Collection does not exist yet: ensure creates owner_ix/space_ix and manage maps the plan to them at once.
+            storage(type).manageIndexes(type.name, planned).assert().isEqualTo(QueryIndexReport.NONE)
+            storage(type, MongoQueryOptions(Ddl.VALIDATE)).manageIndexes(type.name, planned)
+                .assert().isEqualTo(QueryIndexReport.NONE)
+            storage(type).inspectIndexes(type.name, planned).assert().isEqualTo(QueryIndexReport.NONE)
+            storage(type).dropUnplannedIndexes(type.name, planned).assert().isEmpty()
+            val indexNames = database.getCollection(storage(type).collection(type.name))
+                .listIndexes().map { it.getString("name") }.toList()
+            val expectedNames = listOf("_id_", MongoSnapshotStore.OWNER_INDEX, MongoSnapshotStore.SPACE_INDEX)
+            indexNames.assert().containsAll(expectedNames)
+            indexNames.none { QueryIndexNames.isManaged(it) }.assert().isTrue()
+        }
+
+    @Test
     fun `queries use the scope indexes and the declared index`(): Unit = runBlocking {
         val type = seeded
         val schema = schema(type)
@@ -424,10 +447,44 @@ class MongoSnapshotQueryStorageTest {
             val admitted = QueryAdmission.Trusted.list(ListQuery(filter, limit = 10), schema)
             return MongoMatchCompiler.compile(admitted.query.filter, admitted)
         }
-        fun plan(filter: FilterExpression): String = collection.find(filter(filter)).limit(10).explain().winningPlan()
+        fun plan(filter: FilterExpression, sort: Bson? = null): String {
+            val found = collection.find(filter(filter))
+            return (sort?.let(found::sort) ?: found).limit(10).explain().winningPlan()
+        }
+
+        fun backendPlan(filter: FilterExpression, sort: Bson): String {
+            val scopedFilter = Filters.and(MongoSnapshotReads.tenantKeys("t3"), filter(filter))
+            return collection.find(scopedFilter).sort(sort).limit(10).explain().winningPlan()
+        }
 
         plan(scoped(OwnerIdFilter("owner-7"))).assert().contains("\"indexName\": \"owner_ix\"")
         plan(scoped(SpaceIdFilter("space-7"))).assert().contains("\"indexName\": \"space_ix\"")
+        // Use owner-3 and space-3, which actually match rows in tenant t3 (i % 10 == 3), so MongoDB trial execution
+        // chooses owner_ix/space_ix over real documents rather than an empty scan (#10716).
+        collection.find(filter(scoped(OwnerIdFilter("owner-3")))).limit(10).toList().assert().hasSize(10)
+        collection.find(filter(scoped(SpaceIdFilter("space-3")))).limit(10).toList().assert().hasSize(10)
+        // Scope-filtered queries with the real `_id` tie-breaker sort (both plain and tenant-bounded backend filters)
+        // must read `owner_ix` / `space_ix` directly with no in-memory SORT (scanAndOrder) stage (#10716).
+        listOf(Sorts.ascending("_id"), Sorts.descending("_id")).forEach { tieSort ->
+            plan(scoped(OwnerIdFilter("owner-3")), tieSort).assert()
+                .contains("\"indexName\": \"owner_ix\"").doesNotContain("\"SORT\"")
+            backendPlan(scoped(OwnerIdFilter("owner-3")), tieSort).assert()
+                .contains("\"indexName\": \"owner_ix\"").doesNotContain("\"SORT\"")
+            plan(scoped(SpaceIdFilter("space-3")), tieSort).assert()
+                .contains("\"indexName\": \"space_ix\"").doesNotContain("\"SORT\"")
+            backendPlan(scoped(SpaceIdFilter("space-3")), tieSort).assert()
+                .contains("\"indexName\": \"space_ix\"").doesNotContain("\"SORT\"")
+        }
+        // Explicit sorts on owner_id / space_id with trailing `_id` tie-breaker also avoid in-memory SORT, under both
+        // plain and tenant-bounded backend filters.
+        listOf(Sorts.ascending("owner_id", "_id"), Sorts.descending("owner_id", "_id")).forEach { scopeSort ->
+            plan(scoped(), scopeSort).assert().contains("\"indexName\": \"owner_ix\"").doesNotContain("\"SORT\"")
+            backendPlan(scoped(), scopeSort).assert().contains("\"indexName\": \"owner_ix\"").doesNotContain("\"SORT\"")
+        }
+        listOf(Sorts.ascending("space_id", "_id"), Sorts.descending("space_id", "_id")).forEach { scopeSort ->
+            plan(scoped(), scopeSort).assert().contains("\"indexName\": \"space_ix\"").doesNotContain("\"SORT\"")
+            backendPlan(scoped(), scopeSort).assert().contains("\"indexName\": \"space_ix\"").doesNotContain("\"SORT\"")
+        }
         plan(scoped(EqualFilter(STATUS, "S7"), GreaterThanFilter(AMOUNT, 100))).assert()
             .contains("\"indexName\": \"${STATUS_INDEX.name}${QueryIndexNames.MARK}")
         // countDocuments with a limit runs as this pipeline.

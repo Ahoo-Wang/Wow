@@ -290,7 +290,7 @@ V10 产生任何提交之前，直接把流量切回 9.x 即可。一旦 V10 有
 ### 运维需重做的事项与时机 {#what-the-operator-redoes-and-when}
 
 - **停用 9.x 分片脚本。** 推荐保持 `sharding: auto` 在集合为空时自动分片。若需手工分片（`sharding: none`），请在 `import`/`snapshot` 之后、切流之前执行（日志需建 `{partition: 1, _id: 1}` 索引，因为部分唯一索引不能作分片键，再用带 `forceJumbo` 的 `moveChunk` 分散分区并在演练中计时；见 [#6479](https://github.com/Ahoo-Wang/Wow/issues/6479)）。切勿在 Wow 之外预先创建 V10 集合。
-- **按 V10 字段名重建自定义快照索引：** 在 `snapshot` 完成后（在线模式在双跑 `snapshot` 后）、切流前创建。V10 已自带快照主键及未删除记录上的 `{tenant_id, owner_id}`、`{tenant_id, space_id}`，仅需在 `wow_snapshot__<context>__<aggregate>` 上重建业务查询索引：
+- **按 V10 字段名重建自定义快照索引：** 在 `snapshot` 完成后（在线模式在双跑 `snapshot` 后）、切流前创建。V10 已自带快照主键及未删除记录上的 `{tenant_id, owner_id, _id}`、`{tenant_id, space_id, _id}`，仅需在 `wow_snapshot__<context>__<aggregate>` 上重建业务查询索引：
 
   | 9.x | V10 |
   | --- | --- |

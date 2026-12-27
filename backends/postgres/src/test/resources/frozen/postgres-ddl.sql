@@ -71,9 +71,9 @@ CREATE TABLE IF NOT EXISTS "wow_snapshot__shop__order" (
     CONSTRAINT "wow_snapshot__shop__order__pkey" PRIMARY KEY (tenant_id, aggregate_id)
 );
 
-CREATE INDEX IF NOT EXISTS "wow_snapshot__shop__order__owner_ix" ON "wow_snapshot__shop__order" (tenant_id, owner_id) WHERE NOT deleted;
+CREATE INDEX IF NOT EXISTS "wow_snapshot__shop__order__owner_ix" ON "wow_snapshot__shop__order" (tenant_id, owner_id NULLS FIRST, aggregate_id) WHERE NOT deleted;
 
-CREATE INDEX IF NOT EXISTS "wow_snapshot__shop__order__space_ix" ON "wow_snapshot__shop__order" (tenant_id, space_id) WHERE NOT deleted;
+CREATE INDEX IF NOT EXISTS "wow_snapshot__shop__order__space_ix" ON "wow_snapshot__shop__order" (tenant_id, space_id NULLS FIRST, aggregate_id) WHERE NOT deleted;
 
 CREATE TABLE IF NOT EXISTS wow_snapshot_table (
     structure text COLLATE "C" CONSTRAINT "wow_snapshot_table__pkey" PRIMARY KEY,

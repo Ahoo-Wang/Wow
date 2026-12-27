@@ -104,6 +104,13 @@ class MongoEventQueryStorage @JvmOverloads constructor(
  * acted_elsewhere}` or absent, the access attributes the document `access` or absent when not stamped,
  * and the events the array `events`, each `{name, revision, body}`, as a record names them. The position, causation,
  * headers, key changes and transport are never part of a record.
+ *
+ * Its [tieBreakers] stay null, so a list or an offset page ends its sort with the admitted model's
+ * ([me.ahoo.wow.query.admission.AdmittedQuery.tieBreakers]): `(aggregate_id, version)` under a pinned tenant,
+ * `(tenant_id, aggregate_id, version)` otherwise. They do not lead with `partition`, though every index of the
+ * collection does: a partition is a hash of the aggregate modulo the log's partition count, so an order led by it would
+ * change with that count and differ from the other backends'. A query across partitions may sort in memory for the
+ * model's order; one of a single pinned aggregate need not ([MongoEventStreams]).
  */
 internal object MongoEventDocuments : MongoQueryDocuments {
     /** The stored name of each top-level field of a stream record, in the record's order. */
@@ -193,15 +200,28 @@ internal object MongoEventDocuments : MongoQueryDocuments {
 /**
  * The streams of one aggregate type's log collection: [MongoEventDocuments], and the partition a stream of a pinned
  * aggregate is in, which leads every index of the collection.
+ *
+ * A query of one pinned aggregate holds the first three keys of `version_key` (`partition, aggregate_id, tenant_id,
+ * version`) equal to a value each, so what is left of the index's order is the version's: the tie-breakers
+ * `(aggregate_id, version)`, and a sort by the version, read it forward or backward with no sort in memory (#10716).
  */
 internal class MongoEventStreams(
     private val type: AggregateType,
     private val partitions: () -> Int?,
 ) : MongoQueryDocuments by MongoEventDocuments {
+    /**
+     * The partitions of [tenantId]'s aggregates [aggregateIds]: an equality when they share one, a membership when they
+     * do not. Null when no aggregate is pinned, or when this node does not know the log's partition count.
+     */
     override fun keysOf(tenantId: String, aggregateIds: Collection<String>): Bson? {
+        if (aggregateIds.isEmpty()) return null
         val count = partitions() ?: return null
         val pinned = aggregateIds.map { Partitioner.partitionOf(type.ref(tenantId, it), count) }.distinct()
-        return Filters.`in`(MongoEventLog.PARTITION, pinned)
+        return if (pinned.size == 1) {
+            Filters.eq(MongoEventLog.PARTITION, pinned.single())
+        } else {
+            Filters.`in`(MongoEventLog.PARTITION, pinned)
+        }
     }
 }
 

@@ -96,17 +96,64 @@ internal object MongoQueryIndexManagement {
         if (!mode.creates || !create) return report(plan, before, emptyList(), emptyList(), before)
         // Through a mongos, an index listed as standing may be missing on a shard a killed build left.
         val everyShard = isMongos(admin)
-        val pending = plan.filter { it.name !in before.builds && (everyShard || it.name !in before.valid) }
+        val pending = pendingOf(plan, before, everyShard)
         if (pending.isEmpty()) return report(plan, before, emptyList(), emptyList(), before)
         // Another build runs on the collection: nothing is started beside it.
-        val names = plan.mapTo(HashSet()) { it.name }
-        val other = before.builds.entries.firstOrNull { (name, _) -> QueryIndexNames.isManaged(name) || name in names }
-        if (other != null) {
-            val held = pending.filter { it.name !in before.valid }.map { building(it, other.value.builder, null) }
-            return report(plan, before, emptyList(), emptyList(), before, held)
-        }
+        heldByOther(plan, pending, before, before)?.let { return it }
         ensure(pending.first())
-        val built = buildEach(database, admin, collection, pending, everyShard)
+        // Re-read after `ensure`: creating a missing collection also creates its store-owned indexes (`owner_ix`,
+        // `space_ix`), which may already match a planned index of the same specification (#10716).
+        val ensured = found(database, admin, collection)
+        val ensuredPlan = ensured.standingIn(indexes)
+        val toBuild = pendingOf(ensuredPlan, ensured, everyShard)
+        val stoodByEnsure = stoodAfterEnsure(ensuredPlan, toBuild, ensured)
+        if (toBuild.isEmpty()) {
+            return report(ensuredPlan, before, emptyList(), emptyList(), ensured, stood = stoodByEnsure)
+        }
+        heldByOther(ensuredPlan, toBuild, before, ensured, stoodByEnsure)?.let { return it }
+        val built = buildEach(database, admin, collection, toBuild, everyShard)
+        logShardedSummary(collection, everyShard, built)
+        val (created, held) = built.created to built.held
+        val after = found(database, admin, collection)
+        val answered = created + built.stood + held.map { it.name }
+        val waiting = waitingOf(toBuild, answered, after)
+        // Built by this call on a shard that lacked it: missing there before, whatever the listing said.
+        val repaired = created.filter { it in before.valid }
+        return report(ensuredPlan, before, created, repaired, after, held + waiting, built.stood + stoodByEnsure)
+    }
+
+    private fun heldByOther(
+        plan: List<MongoQueryIndex>,
+        pending: List<MongoQueryIndex>,
+        before: Found,
+        current: Found,
+        stood: List<String> = emptyList(),
+    ): QueryIndexReport? {
+        val names = plan.mapTo(HashSet()) { it.name }
+        val other = current.builds.entries.firstOrNull { (name, _) -> QueryIndexNames.isManaged(name) || name in names }
+            ?: return null
+        val held = pending.filter { it.name !in current.valid }.map { building(it, other.value.builder, null) }
+        return report(plan, before, emptyList(), emptyList(), current, held, stood)
+    }
+
+    private fun pendingOf(plan: List<MongoQueryIndex>, state: Found, everyShard: Boolean): List<MongoQueryIndex> =
+        plan.filter { it.name !in state.builds && (everyShard || it.name !in state.valid) }
+
+    private fun stoodAfterEnsure(
+        plan: List<MongoQueryIndex>,
+        toBuild: List<MongoQueryIndex>,
+        ensured: Found,
+    ): List<String> = plan.filter { it !in toBuild && it.name in ensured.valid }.map { it.name }
+
+    private fun waitingOf(
+        toBuild: List<MongoQueryIndex>,
+        answered: List<String>,
+        after: Found,
+    ): List<QueryIndexBuild> = toBuild.filter {
+        it.name !in answered && it.name !in after.valid && it.name !in after.builds
+    }.map { building(it, null, MongoIndexBuild.WAITING) }
+
+    private fun logShardedSummary(collection: String, everyShard: Boolean, built: Built) {
         if (everyShard && built.stood.isNotEmpty()) {
             log.info(
                 "Ensured query indexes of {}: created {} ({}), already present {} ({}).",
@@ -117,14 +164,6 @@ internal object MongoQueryIndexManagement {
                 built.stood,
             )
         }
-        val (created, held) = built.created to built.held
-        val after = found(database, admin, collection)
-        val answered = created + built.stood + held.map { it.name }
-        val waiting = pending.filter { it.name !in answered && it.name !in after.valid && it.name !in after.builds }
-            .map { building(it, null, MongoIndexBuild.WAITING) }
-        // Built by this call on a shard that lacked it: missing there before, whatever the listing said.
-        val repaired = created.filter { it in before.valid }
-        return report(plan, before, created, repaired, after, held + waiting, built.stood)
     }
 
     /**

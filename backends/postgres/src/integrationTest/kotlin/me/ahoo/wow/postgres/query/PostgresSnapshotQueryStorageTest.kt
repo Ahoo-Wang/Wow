@@ -349,9 +349,37 @@ class PostgresSnapshotQueryStorageTest {
             AndFilter(listOf(TenantIdFilter("t3"), DeletionFilter(DeletionState.ACTIVE)) + filters)
         fun plan(filter: FilterExpression): String =
             explain(compiler.list(QueryAdmission.Trusted.list(ListQuery(filter, limit = 10), schema)))
+        fun sortedPlan(filter: FilterExpression, sort: List<Sort> = emptyList()): String {
+            val query = ListQuery(filter, sort = sort, limit = 10)
+            return explainNoSort(compiler.list(QueryAdmission.Trusted.list(query, schema)))
+        }
 
         plan(scoped(OwnerIdFilter("owner-7"))).assert().contains(tables.ownerIndex)
         plan(scoped(SpaceIdFilter("space-7"))).assert().contains(tables.spaceIndex)
+        // Use owner-3 and space-3, which match rows in tenant t3 (i % 10 == 3), and prove scope-filtered and
+        // scope-sorted queries with tie-breaker ordering read `owner_ix` / `space_ix` directly in both directions
+        // with no Sort node (PostgreSQL parity with MongoDB #10716).
+        val backend = checkNotNull(storage.binding(type)).backend
+        backend.list(QueryAdmission.Trusted.list(ListQuery(scoped(OwnerIdFilter("owner-3")), limit = 10), schema))
+            .toList().assert().hasSize(10)
+        backend.list(QueryAdmission.Trusted.list(ListQuery(scoped(SpaceIdFilter("space-3")), limit = 10), schema))
+            .toList().assert().hasSize(10)
+        sortedPlan(scoped(OwnerIdFilter("owner-3"))).assert()
+            .contains("Index Scan using ${tables.ownerIndex}").doesNotContain("Sort")
+        sortedPlan(scoped(OwnerIdFilter("owner-3")), listOf(Sort(QueryField("aggregateId"), Sort.Direction.DESC)))
+            .assert().contains("Index Scan Backward using ${tables.ownerIndex}").doesNotContain("Sort")
+        sortedPlan(scoped(SpaceIdFilter("space-3"))).assert()
+            .contains("Index Scan using ${tables.spaceIndex}").doesNotContain("Sort")
+        sortedPlan(scoped(SpaceIdFilter("space-3")), listOf(Sort(QueryField("aggregateId"), Sort.Direction.DESC)))
+            .assert().contains("Index Scan Backward using ${tables.spaceIndex}").doesNotContain("Sort")
+        sortedPlan(scoped(), listOf(Sort(QueryField("ownerId"), Sort.Direction.ASC))).assert()
+            .contains("Index Scan using ${tables.ownerIndex}").doesNotContain("Sort")
+        sortedPlan(scoped(), listOf(Sort(QueryField("ownerId"), Sort.Direction.DESC))).assert()
+            .contains("Index Scan Backward using ${tables.ownerIndex}").doesNotContain("Sort")
+        sortedPlan(scoped(), listOf(Sort(QueryField("spaceId"), Sort.Direction.ASC))).assert()
+            .contains("Index Scan using ${tables.spaceIndex}").doesNotContain("Sort")
+        sortedPlan(scoped(), listOf(Sort(QueryField("spaceId"), Sort.Direction.DESC))).assert()
+            .contains("Index Scan Backward using ${tables.spaceIndex}").doesNotContain("Sort")
         plan(scoped(EqualFilter(QueryField("state.status"), "S7"), GreaterThanFilter(QueryField("state.amount"), 100)))
             .assert().contains(indexes.single().name)
         val counted = QueryAdmission.Trusted.count(
@@ -411,6 +439,25 @@ class PostgresSnapshotQueryStorageTest {
         try {
             connection.createStatement().use { it.execute("SET LOCAL enable_seqscan = off") }
             SqlStatement("EXPLAIN " + statement.sql, statement.parameters).prepare(connection).use { explain ->
+                explain.executeQuery().use { rows ->
+                    buildString { while (rows.next()) appendLine(rows.getString(1)) }
+                }
+            }
+        } finally {
+            connection.rollback()
+            connection.autoCommit = true
+        }
+    }
+
+    private fun explainNoSort(statement: SqlStatement): String = PostgresFixture.dataSource.connection.use { connection ->
+        connection.autoCommit = false
+        try {
+            connection.createStatement().use {
+                it.execute("SET LOCAL enable_sort = off")
+                it.execute("SET LOCAL enable_seqscan = off")
+            }
+            val explained = SqlStatement("EXPLAIN (COSTS OFF) " + statement.sql, statement.parameters)
+            explained.prepare(connection).use { explain ->
                 explain.executeQuery().use { rows ->
                     buildString { while (rows.next()) appendLine(rows.getString(1)) }
                 }
