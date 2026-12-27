@@ -74,7 +74,7 @@ import java.util.concurrent.ConcurrentHashMap
  * An entry whose aggregate has events before it still to be handled ([SubscriptionWorker.hasHandledTo]: an import from
  * 9.x, or a restart below it, whose backlog comes first) is left as read as well, its retry asked for or due: the first
  * scan after they are handled starts it (#10759). So is a skip asked for before its worker read up to it
- * ([ParkedPlaces.hasReadTo]), which could not tell yet what the parking holds back (#10763).
+ * ([ParkedPlaces.hasReadToSkip]), which could not tell yet what the parking holds back or covers (#10763).
  *
  * Leases, claims, takes and schedules apply only to the entry as read ([ParkedAggregate.revision]), and a count only
  * to the lease it was given, which it takes off. So when an owner hands a partition off while it retries, the next
@@ -259,7 +259,7 @@ internal class ParkedRetries(
         // The skip settles the request, naming the parking read (#8949, #8988). A retry of it running here, or the
         // partition stopped here, leaves it to a scan once the claim lapses: of this owner, or of the next. Not claimed
         // before the worker can run it, so the first scan once it can does (#10763).
-        if (worker.places.hasReadTo(entry) && claim(entry)) {
+        if (worker.places.hasReadToSkip(entry) && claim(entry)) {
             worker.skip(entry.ref, entry.parkingId)
         }
     }

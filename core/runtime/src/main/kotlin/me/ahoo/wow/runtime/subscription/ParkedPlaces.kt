@@ -39,14 +39,52 @@ internal class ParkedPlaces(private val worker: SubscriptionWorker) {
     }
 
     /**
+     * The highest log sequence in this partition of [parked]'s covered versions
+     * ([me.ahoo.wow.spi.ledger.AwaitedReceipts.coveredVersions]), or null when none lies in this partition's log.
+     */
+    suspend fun coveredSequenceOf(parked: ParkedAggregate): Long? {
+        if (parked.partition != worker.partition || worker.source.topic != null) return null
+        val covered = parked.awaited?.coveredVersions.orEmpty()
+        if (covered.isEmpty()) return null
+        for (version in covered.sortedDescending()) {
+            val sequence = worker.source.positionOf(parked.ref, version)
+                ?.takeIf { it.partition == worker.partition }
+                ?.sequence
+            if (sequence != null) return sequence
+        }
+        return null
+    }
+
+    /**
      * Whether everything of [parked]'s aggregate before the entry it is parked from was taken by the worker: it read
-     * the source up to that entry, or the source holds none ([sequenceOf]). A skip waits for it, also of a parking that
-     * can only be skipped: what the parking holds back is known here only once it is read.
+     * the source up to that entry, or the source holds none ([sequenceOf]).
      */
     suspend fun hasReadTo(parked: ParkedAggregate): Boolean {
         val sequence = sequenceOf(parked) ?: return true
         return worker.cursor >= sequence
     }
+
+    /**
+     * The highest sequence of [parked] and its covered versions once the worker has read up to all of them (0 when the
+     * source holds none), or null when the worker has not read far enough yet to skip [parked].
+     *
+     * A shared subscription catching up from a lagging member's checkpoint therefore waits before skipping a parking
+     * that covers a later version a faster member ran, rather than discarding entries between them that the lagging
+     * member never handled.
+     */
+    suspend fun readToSkipSequence(parked: ParkedAggregate): Long? {
+        val sequence = sequenceOf(parked)
+        if (sequence != null && worker.cursor < sequence) return null
+        val covered = coveredSequenceOf(parked)
+        if (covered != null && worker.cursor < covered) return null
+        return maxOf(sequence ?: 0L, covered ?: 0L)
+    }
+
+    /**
+     * Whether the worker has read up to everything a skip of [parked] discards: the entry it is parked from
+     * ([hasReadTo]) and any later covered version ([coveredSequenceOf]), also of a parking that can only be skipped.
+     */
+    suspend fun hasReadToSkip(parked: ParkedAggregate): Boolean = readToSkipSequence(parked) != null
 
     /**
      * The skip that took [parked] off the ledger, which parks its aggregate no more, or null when none did: a retry or

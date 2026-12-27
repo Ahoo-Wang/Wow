@@ -335,6 +335,47 @@ class LateSharedMemberTakeoverTest {
         }
 
     @Test
+    fun `a skip of a parking with a covered version beyond the cursor should wait until the shared subscription reads it`():
+        Unit = runBlocking {
+        val refs = appendOrders()
+        log.append(orderStream(refs[1], 2))
+        log.append(orderStream(refs[1], 3))
+        // Shared subscription starts from position 2 (past v1 at 2, below v2 at 6 and covered v3 at 7).
+        checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 2L)))
+        val covered = AwaitedReceipts.of(
+            version = 1,
+            retries = 0,
+            automatic = false,
+            commands = emptySet(),
+            coveredVersions = setOf(3),
+        )
+        park(parking(sharedId, refs[1], fromVersion = 1).copyWith(awaited = covered, request = LedgerRequest.SKIP))
+
+        // Hold position 3 with maxInFlight = 1 so the cursor stays at 3 (past v1 at 2, below covered v3 at 7).
+        holdAt.set(3L)
+        val runtime = runtime(maxInFlight = 1)
+        runtime.start(setOf(0))
+        held.within()
+
+        // Direct skip refuses while cursor < sequence(v3), and the pending SKIP request stays unclaimed.
+        runtime.skip(SHARED, refs[1]).assert().isFalse()
+        ledger.parked(sharedId, refs[1])!!.let {
+            it.parked.assert().isTrue()
+            it.skipped.assert().isNull()
+            it.request.assert().isEqualTo(LedgerRequest.SKIP)
+        }
+
+        // Once the cursor advances through covered v3 (position 7), the pending SKIP request runs and discards [1, 7].
+        release.complete(Unit)
+        eventually(BOUND) { ledger.row(sharedId, refs[1])?.parked == false }
+        ledger.row(sharedId, refs[1])!!.let {
+            it.skipped.assert().isEqualTo(SkippedRange.of(1, 7))
+            it.awaited!!.skippedVersions.assert().isEqualTo(setOf(1, 3))
+        }
+        handled.assert().containsExactly(3L, 4L, 5L)
+    }
+
+    @Test
     fun `a parking taken over leaves behind what was skipped for the member and how far it was held back`() {
         val awaited = AwaitedReceipts.of(
             version = 2,

@@ -43,8 +43,8 @@ internal class ParkedSkipRun(private val worker: SubscriptionWorker) {
      * it was named, by a retry that failed again or by a failure after a retry resolved it, the entry this lane ran
      * before the skip among them, stays parked: the skip answers false, and its caller's ledger write of the request
      * finds the entry stale. So it does before the partition is read up to the entry it is parked from
-     * ([ParkedPlaces.hasReadTo]): what the parking holds back is not known here before that, and the request is run
-     * once it is.
+     * ([ParkedPlaces.hasReadToSkip]): what the parking holds back and covers is not known here before that, and the
+     * request is run once it is.
      *
      * A write that threw may have been applied (#10877). The skip fails and the aggregate stays parked here; whoever
      * finds that the ledger parks it no more, a second skip here among them, reads there what the first discarded
@@ -82,10 +82,9 @@ internal class ParkedSkipRun(private val worker: SubscriptionWorker) {
             // It names entries of the topic's earlier incarnation: none of this one's is discarded with it.
             return entries.resolve(row.tokenInPartition).removedOrNull?.let { Done(null, it) }
         }
-        if (!worker.places.hasReadTo(row)) return null
+        val sequence = worker.places.readToSkipSequence(row) ?: return null
         val from = worker.source.ordinalOf(row)
         val covered = row.awaited?.coveredVersions.orEmpty()
-        val sequence = maxOf(worker.places.sequenceOf(row) ?: 0L, coveredThrough(ref, covered))
         val expiresAt = (worker.clock.millis() + ParkWrites.AWAIT_TTL_MS)
             .takeIf { worker.subscription.parkedByReceipts(worker.source) }
         val ended = entries.skipTo(row.tokenInPartition, expiresAt) { read ->
@@ -97,21 +96,6 @@ internal class ParkedSkipRun(private val worker: SubscriptionWorker) {
             Parking.Absent -> skippedBefore(ref, parkingId)
             is Parking.Refused -> null
         }
-    }
-
-    /**
-     * The highest log sequence in this partition of [covered], the later versions whose rejections this parking
-     * absorbed: skipping the parking discards them too, so the skipped range must reach them.
-     */
-    private suspend fun coveredThrough(ref: AggregateRef, covered: Set<Int>): Long {
-        if (covered.isEmpty() || worker.source.topic != null) return 0L
-        for (version in covered.sortedDescending()) {
-            val sequence = worker.source.positionOf(ref, version)
-                ?.takeIf { it.partition == worker.partition }
-                ?.sequence
-            if (sequence != null) return sequence
-        }
-        return 0L
     }
 
     /** The range [ref]'s skip discards as [read] stands: what it is parked at, what it covered, and what was held back behind it. */
