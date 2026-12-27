@@ -170,8 +170,9 @@ internal suspend fun ParkedNotifier.notifyIsolated(notice: ParkedNotice) {
 }
 
 private fun failed(notice: ParkedNotice, failure: Throwable) {
-    logger.warn(failure) {
-        "Failed to notify that ${notice.ref} is ${notice.kind} by ${notice.context}.${notice.subscription}."
+    logger.warn(RuntimeFailures.DEFAULT.forLog(failure)) {
+        "Failed to notify that ${notice.ref} is ${notice.kind} by ${notice.context}.${notice.subscription}: " +
+            "${RuntimeFailures.DEFAULT.reasonOf(failure)}."
     }
 }
 

@@ -113,8 +113,9 @@ internal class ParkWrites(
                     "the ${failure.part} of schedule ${failure.key} cannot be read on this node."
             }
         } else {
-            workerLogger.warn(failure) {
-                "Subscription $subscription parks ${stream.ref} from version $fromVersion after $after."
+            workerLogger.warn(classification.forLog(failure)) {
+                "Subscription $subscription parks ${stream.ref} from version $fromVersion after $after: " +
+                    "${template.reason}."
             }
         }
         // The ledger may sit on what paused the partition: it is written once the partition runs again. With no lane
@@ -312,14 +313,15 @@ internal class ParkWrites(
         fromPosition: Long?,
     ): Pair<ParkedAggregate, Boolean> {
         val stream = sourced.stream
+        val reason = classification.reasonOf(failure)
         if (failure is UnreadableScheduleRuleException) {
             logger.warn {
                 "Subscription $subscription keeps ${stream.ref} parked, now from version $fromVersion: " +
                     "the ${failure.part} of schedule ${failure.key} cannot be read on this node."
             }
         } else {
-            logger.warn(failure) {
-                "Subscription $subscription keeps ${stream.ref} parked, now from version $fromVersion."
+            logger.warn(classification.forLog(failure)) {
+                "Subscription $subscription keeps ${stream.ref} parked, now from version $fromVersion: $reason."
             }
         }
         val unrecoverable = isUnrecoverable(failure, classOf(failure))
@@ -328,7 +330,7 @@ internal class ParkWrites(
             ref = stream.ref,
             partition = partition,
             fromVersion = fromVersion,
-            reason = classification.reasonOf(failure),
+            reason = reason,
             failedAt = clock.millis(),
             fromPosition = fromPosition,
             fromIncarnation = source.incarnation,

@@ -143,7 +143,11 @@ me.ahoo.wow.kernel.UnreadableEventException: event 'shop.order.Placed' revision 
 Descriptions come only from:
 1. **`FailureDescriber` beans** (built-in for Jackson, JDBC, MongoDB, Kafka, ClickHouse; register your own Spring beans for custom client exceptions using structured `FailureDescription` fields — never free text).
 2. **Caller-facing messages** (`WowProblemException` and domain rejections, which must never contain sensitive values).
-3. **Class name alone** for all other exceptions (parked-handler failure details remain in the node's private logs).
+3. **Class name alone** for all other exceptions (their messages remain in the node's private logs).
+
+A partition's pause reason, in the ops routes and on observers, is built the same way, never from an exception's message.
+
+**What the node's log holds:** an exception no describer knows, such as your handler's or your `@Upgrade`'s own, is logged whole, message included. One a describer knows — a driver's, a client's or a codec's, itself, as a cause, or suppressed — may quote the value that failed, so it is logged as the reason above with every class name, stack trace, cause and suppressed exception, but none of the messages, including those of exceptions wrapping it. A command's failure is judged by the built-in describers and those of the modules on the class path; your own `FailureDescriber` beans apply to subscriptions, the command intake, timers and rebuilds.
 
 Because custom application exceptions are recorded by class name alone, create dedicated exception classes named after what failed instead of throwing generic `IllegalStateException`s:
 

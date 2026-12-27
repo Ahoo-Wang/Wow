@@ -277,7 +277,9 @@ internal class EntryHandling(
                 if (budget.spent(wait)) {
                     return Result.failure(failure)
                 }
-                logger.debug { "Subscription ${subscription.name} met backpressure at $ref: ${failure.message}" }
+                logger.debug {
+                    "Subscription ${subscription.name} met backpressure at $ref: ${classification.reasonOf(failure)}."
+                }
                 backOff(ref, wait)
                 budget.waited(wait)
                 continue

@@ -325,14 +325,21 @@ internal class OutageWarnings(private val until: String) {
         }
     }
 
-    /** A failure of the outage: [message] logged as a warning when it is the outage's first, else at debug level. */
+    /**
+     * A failure of the outage: [message] logged as a warning when it is the outage's first, else at debug level, with
+     * [failure] as the node's log takes it ([FailureReasons.forLog]), and its reason when that is a copy.
+     */
     fun failed(failure: Exception?, message: () -> String) {
-        if (warned.compareAndSet(false, true)) {
-            logger.warn(failure) {
-                "${message()} Later failures are counted (wow.store.fallbacks), and logged at debug level until $until."
+        val first = warned.compareAndSet(false, true)
+        if (!first && !logger.isDebugEnabled()) return
+        val logged = failure?.let(FailureReasons.DEFAULT::forLog)
+        val why = if (logged === failure) "" else " It failed with ${FailureReasons.DEFAULT.reasonOf(failure!!)}."
+        if (first) {
+            logger.warn(logged) {
+                "${message()}$why Later failures are counted (wow.store.fallbacks), and logged at debug level until $until."
             }
         } else {
-            logger.debug(failure, message)
+            logger.debug(logged) { "${message()}$why" }
         }
     }
 }

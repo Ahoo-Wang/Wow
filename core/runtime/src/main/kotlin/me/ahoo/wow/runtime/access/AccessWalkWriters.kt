@@ -26,9 +26,9 @@ import java.util.concurrent.CopyOnWriteArrayList
  * [AccessWalking.target]) has saved a checkpoint at or past `walk.heads` in every non-empty partition of the type's
  * log group (#7473). Ordering by checkpoint ensures no buffered or late entry at or before `walk.heads` can stamp older
  * attributes back over walked history at the same version. A checkpoint passes what a parking holds back: its retry
- * stamps the copy its subscription writes once more after it handled those entries ([AccessWalking.stampRetried]). The
- * Sinks are the ones of the node that walks: every node runs the same ones while a walk runs, as the operations pages
- * ask.
+ * stamps the history once more after it handled those entries, a Sink's in its own store ([AccessWalking.stampRetried]).
+ * The Sinks are the ones of the node that walks: every node runs the same ones while a walk runs, as the operations
+ * pages ask.
  *
  * The walk's heads are the log's frontiers when it was claimed ([AccessWalkClaims.covers]), which lie below its heads
  * while a lower sequence may still commit (MongoDB, #8429). A stream committed between them before the claim is in the
@@ -40,6 +40,10 @@ import java.util.concurrent.CopyOnWriteArrayList
  * While any writer is behind, [ready] returns false (keeping the walk unfinished and `wow.access.walk.pending` at 1)
  * and logs once per lagging writer set; once all writers pass `walk.heads`, it caches those heads for the type and logs
  * once that the walk resumes.
+ *
+ * A stream that an earlier access schema commits past the barrier is in the walk's history reads too, and a Sink may
+ * hold it unwritten: the walk stamps an aggregate through what the barrier holds alone ([passed], [AccessRestamps]), and
+ * `wow.access` catches up on the stream at its own entry, which is past the walk's heads.
  */
 internal class AccessWalkWriters(
     private val progressOf: (AggregateType) -> LogProgress?,
@@ -48,7 +52,7 @@ internal class AccessWalkWriters(
     private val targets = ConcurrentHashMap<AggregateType, CopyOnWriteArrayList<String>>()
 
     /** The `(epoch, heads)` every writer of a type has already passed, so subsequent pages do not re-read checkpoints. */
-    private val passed = ConcurrentHashMap<AggregateType, Pair<Int, Map<Int, Long>>>()
+    private val confirmed = ConcurrentHashMap<AggregateType, Pair<Int, Map<Int, Long>>>()
 
     /** The heads each type's writers must pass for the walk it was read for ([required]), keyed by `(epoch, heads)`. */
     private val barriers = ConcurrentHashMap<AggregateType, Pair<Pair<Int, Map<Int, Long>>, Map<Int, Long>>>()
@@ -61,7 +65,7 @@ internal class AccessWalkWriters(
         val list = targets.computeIfAbsent(type) { CopyOnWriteArrayList() }
         if (subscription !in list) {
             list += subscription
-            passed.remove(type)
+            confirmed.remove(type)
         }
     }
 
@@ -74,7 +78,7 @@ internal class AccessWalkWriters(
     suspend fun ready(type: AggregateType, walk: AccessWalk): Boolean {
         val progress = progressOf(type) ?: return true
         val key = walk.epoch to walk.heads
-        if (passed[type] == key) {
+        if (confirmed[type] == key) {
             return true
         }
         val required = required(type, walk, progress)
@@ -87,7 +91,7 @@ internal class AccessWalkWriters(
         }
         val lagging = laggingOf(progress, writers, required)
         if (lagging.isEmpty()) {
-            passed[type] = key
+            confirmed[type] = key
             if (waiting.remove(type) != null) {
                 logger.info { "The access walk of $type resumes: every writer subscription passed its heads." }
             }
@@ -101,6 +105,17 @@ internal class AccessWalkWriters(
             }
         }
         return false
+    }
+
+    /**
+     * What every target Sink of [type] holds, for [walk] to stamp: the barrier [ready] confirmed for its claim, nothing
+     * while it confirmed none; null when [type] has no target with a subscription, or no checkpoints are at hand.
+     */
+    fun passed(type: AggregateType, walk: AccessWalk): PassedPositions? {
+        if (targets[type].isNullOrEmpty() || progressOf(type) == null) return null
+        val key = walk.epoch to walk.heads
+        val barrier = barriers[type]?.takeIf { it.first == key && confirmed[type] == key }
+        return PassedPositions(barrier?.second.orEmpty())
     }
 
     /**

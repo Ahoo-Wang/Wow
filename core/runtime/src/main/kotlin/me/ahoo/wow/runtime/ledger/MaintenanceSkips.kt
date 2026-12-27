@@ -169,7 +169,9 @@ class MaintenanceSkips(
             if (!skippable(failure)) {
                 throw Fatals.fatalIn(failure) ?: failure
             }
-            logger.warn(failure) { "The retry of $ref under ${subscription.name} failed again; it stays parked." }
+            logger.warn(classification.forLog(failure)) {
+                "The retry of $ref under ${subscription.name} failed again (${reasonOf(failure)}); it stays parked."
+            }
             false
         }
         if (!done) {
@@ -277,7 +279,7 @@ class MaintenanceSkips(
         if (!outcome.changed) {
             return
         }
-        logger.warn(failure) {
+        logger.warn(failure?.let(classification::forLog)) {
             "The ${work.value} of ${ref.type} skipped $ref ($reason); it is parked under ${subscription.name} " +
                 "for an operator to retry or skip."
         }
@@ -305,8 +307,9 @@ class MaintenanceSkips(
                 @Suppress("TooGenericExceptionCaught") // Whatever the write threw, it may have been applied.
                 lost: Exception,
             ) {
-                logger.debug(lost) {
-                    "The park of $ref under ${subscription.name} went unanswered; asking once more."
+                logger.debug(classification.forLog(lost)) {
+                    "The park of $ref under ${subscription.name} went unanswered (${classification.reasonOf(lost)}); " +
+                        "asking once more."
                 }
                 attempt.run { id -> entries.park(entryWith(id, attempt.nextFailedAt(clock.millis()))) }
             }
@@ -402,10 +405,13 @@ class MaintenanceSkips(
     }
 }
 
-/** The history of [ref] did not replay: the failure of its own data, which [MaintenanceSkips] skips at once. */
+/**
+ * The history of [ref] did not replay: the failure of its own data, which [MaintenanceSkips] skips at once. Its message
+ * names the aggregate alone: what failed is its [cause], whose message may quote a value of the history.
+ */
 @InternalWowApi
 class UnreplayableHistoryException(val ref: AggregateRef, cause: Throwable) :
-    RuntimeException("The history of $ref did not replay: ${cause.message}", cause)
+    RuntimeException("The history of $ref did not replay.", cause)
 
 /**
  * Runs [replay], a replay of [ref]'s history with no store, any failure of it an [UnreplayableHistoryException], an

@@ -36,9 +36,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The declared access attributes a latest state read carries, which its policy is checked on (#7471): what the state
- * derives now under the model, as a command is decided, from a snapshot the kernel reads back as it would to source a
- * command; what the snapshot stored from any other, as its snapshot queries read it. Either way the state is answered
- * as stored. One case per kind of snapshot.
+ * derives now under the model, as a command is decided, never what a snapshot stored. A snapshot the kernel reads back as
+ * it would to source a command is answered as stored; any other is given up for the log. One case per kind of snapshot.
  */
 class KernelStateReadsAccessTest {
     /** Counts its instances: a state bound from a snapshot is one. A float and bytes, which write back exactly. */
@@ -160,42 +159,81 @@ class KernelStateReadsAccessTest {
         reads.at(snapshot.ref, 1)!!.access.assert().isEqualTo(mapOf("department" to "LEGAL"))
     }
 
-    @Test
-    fun `a snapshot of a newer state revision, read by a node of an earlier release, keeps the attributes it stored`():
-        Unit = runBlocking {
-        latest(stored("d-2").copyWith(stateRevision = 2)).assert().isEqualTo(mapOf("department" to "legal"))
-    }
-
-    @Test
-    fun `a snapshot of an older state revision keeps the attributes it stored until its rebuild`(): Unit = runBlocking {
-        val atRaised = KernelStateReads(
-            ModelRegistry(listOf(raised, notes)),
-            mapOf("office" to KernelStateReads.ContextReads(kernel, snapshots)),
-        )
-        val snapshot = stored("d-3")
-        latest(snapshot, atRaised).assert().isEqualTo(mapOf("department" to "legal"))
-        // Catch-up replays from version 1 when the snapshot does not fit, deriving current access attributes (#7647).
-        (atRaised.caughtUp(snapshot.ref) as StateReads.CatchUp.Head).state.access.assert()
+    /**
+     * Reads the latest state of [snapshot], saved first, through [reads], alone and at its version: both must answer the
+     * state the log holds, whose float is not the snapshot's, and what it derives.
+     */
+    private suspend fun givenUp(snapshot: SnapshotRecord, reads: KernelStateReads = this.reads) {
+        snapshots.save(snapshot)
+        listOf(reads.latest(snapshot.ref), reads.latest(snapshot.ref, minVersion = 1)).forEach { read ->
+            read!!.access.assert().isEqualTo(mapOf("department" to "LEGAL"))
+            read.state["ratio"].doubleValue().assert().isZero()
+            read.version.assert().isEqualTo(1)
+        }
+        (reads.caughtUp(snapshot.ref) as StateReads.CatchUp.Head).state.access.assert()
             .isEqualTo(mapOf("department" to "LEGAL"))
     }
 
     @Test
-    fun `a snapshot of another schema, a property added to the state since or a field removed, keeps what it stored`():
-        Unit = runBlocking {
-        // Written before the floor was added, or by a release that no longer has it: neither is told from the other.
-        val added = """{"id":"d-4","department":"legal","ratio":0.1,"seal":"AQID"}"""
-        latest(stored("d-4", added).copyWith(schemaFingerprint = "earlier"))
-            .assert().isEqualTo(mapOf("department" to "legal"))
-        val removed = """{"id":"d-5","department":"legal","floor":0,"ratio":0.1,"seal":"AQID","wing":"east"}"""
-        latest(stored("d-5", removed).copyWith(schemaFingerprint = "earlier"))
-            .assert().isEqualTo(mapOf("department" to "legal"))
+    fun `a snapshot of a newer state revision, read by a node of an earlier release, is given up for the log`(): Unit =
+        runBlocking {
+            givenUp(stored("d-2").copyWith(stateRevision = 2))
+        }
+
+    @Test
+    fun `a snapshot of an older state revision is given up for the log until its rebuild`(): Unit = runBlocking {
+        val atRaised = KernelStateReads(
+            ModelRegistry(listOf(raised, notes)),
+            mapOf("office" to KernelStateReads.ContextReads(kernel, snapshots)),
+        )
+        givenUp(stored("d-3"), atRaised)
     }
 
     @Test
-    fun `a snapshot whose state does not decode keeps the attributes it stored`(): Unit = runBlocking {
-        val undecodable = """{"id":"d-7","department":{"name":"legal"},"floor":0,"ratio":0.1,"seal":"AQID"}"""
-        latest(stored("d-7", undecodable)).assert().isEqualTo(mapOf("department" to "legal"))
+    fun `a snapshot of another schema, a property added to the state since or a field removed, is given up for the log`():
+        Unit = runBlocking {
+        // Written before the floor was added, or by a release that no longer has it: neither is told from the other.
+        val added = """{"id":"d-4","department":"legal","ratio":0.1,"seal":"AQID"}"""
+        givenUp(stored("d-4", added).copyWith(schemaFingerprint = "earlier"))
+        val removed = """{"id":"d-5","department":"legal","floor":0,"ratio":0.1,"seal":"AQID","wing":"east"}"""
+        givenUp(stored("d-5", removed).copyWith(schemaFingerprint = "earlier"))
     }
+
+    @Test
+    fun `a snapshot whose state does not decode is given up for the log`(): Unit = runBlocking {
+        givenUp(stored("d-7", """{"id":"d-7","department":{"name":"legal"},"floor":0,"ratio":0.1,"seal":"AQID"}"""))
+    }
+
+    @Test
+    fun `an unfitting snapshot of an aggregate the log holds nothing of is no state`(): Unit = runBlocking {
+        val snapshot = stored("d-12", committed = false).copyWith(stateRevision = 2)
+        snapshots.save(snapshot)
+        reads.latest(snapshot.ref).assert().isNull()
+    }
+
+    @Test
+    fun `an unfitting snapshot of a model that declares no access attribute stays the latest state`(): Unit =
+        runBlocking {
+            val ref = notes.type.ref("t", "n-2")
+            kernel.execute(notes, Command("c-n-2", "r-n-2", ref, Write("hello"), scope = Scope("alice")))
+            val committed = kernel.streamAt(ref, 1)!!.commitTime
+            val snapshot = codec.snapshotOf(
+                notes,
+                ref,
+                """{"id":"n-2","text":"stored"}""",
+                1,
+                Scope("alice"),
+                committed,
+                committed,
+                access = emptyMap(),
+                leftOut = emptySet(),
+            ).copyWith(stateRevision = 2, schemaFingerprint = "earlier")
+            snapshots.save(snapshot)
+            built.set(0)
+            reads.latest(ref)!!.state["text"].stringValue().assert().isEqualTo("stored")
+            reads.latest(ref, minVersion = 1)!!.state["text"].stringValue().assert().isEqualTo("stored")
+            built.get().assert().isEqualTo(0)
+        }
 
     @Test
     fun `a snapshot whose state the derivation throws on is not read on the attributes it stored`(): Unit =

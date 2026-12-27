@@ -141,7 +141,7 @@ curl -X POST "http://<service>/<context>/<aggregate>/wow.snapshot.rebuild-snapsh
 
 **2. 执行流程与覆盖副本**
 
-- **盖章前检查点屏障：** 认领后，遍历会等待所有从日志写入该类型历史的订阅（`wow.access` 及 Elasticsearch 事件索引等盖章 Sink）在每个非空分区均推进至遍历 heads 之上，防止晚到条目把旧属性盖回新历史。停放在这些订阅下的聚合不会挡住遍历：重试处理完扣住的条目后，用聚合当前状态的属性给该订阅所写副本再盖一次章再放开停放（`wow.access` 盖日志，仅在该聚合有流属性不同时才写；Sink 盖自己的索引）；历史无法重放或被存储拒绝盖章的聚合改为停放在 `wow.access.walk` 下，不妨碍被重试停放的放开；跳过停放则什么也不盖。写入订阅落后期间 `wow.access.walk.pending` 为 `1`，日志指出落后订阅与积压量；恢复对应存储或处理停放条目即可自动续跑。
+- **盖章前检查点屏障：** 认领后，遍历会等待所有从日志写入该类型历史的订阅（`wow.access` 及 Elasticsearch 事件索引等盖章 Sink）在每个非空分区均推进至遍历 heads 之上，防止晚到条目把旧属性盖回新历史。此后旧节点才提交的流留给 `wow.access`，等 Sink 越过它再盖（见下文**Sink 先追平**）。停放在这些订阅下的聚合不会挡住遍历：重试处理完扣住的条目后，先用聚合当前状态的属性给它的历史再盖一次章，再放开停放。Sink 的重试盖自己的存储；`wow.access` 的重试先盖各 Sink 的存储，再盖日志（仅在有流属性不同时才写日志），因此这样的存储无响应时，停放保持不变。历史无法重放或被存储拒绝盖章的聚合改为停放在 `wow.access.walk` 下，不妨碍被重试停放的放开；跳过停放则什么也不盖。写入订阅落后期间 `wow.access.walk.pending` 为 `1`，日志指出落后订阅与积压量；恢复对应存储或处理停放条目即可自动续跑。
 - **分页无锁补章：** 所有写入订阅越过 heads 后，同一时刻由一个节点分页取出聚合（`wow.access.walk-batch`，默认 `100`，每页约 5 秒工作量），用各自短语句依次为每个聚合的历史流盖章——跨聚合不持有锁或连接，任一时刻至多占用日志存储 1 条连接。每页结束后进度持久化在 `wow_log_aggregate`，重启或换节点无缝断点续跑。
 - **更新范围：** 访问遍历覆盖事件日志、Elasticsearch 事件索引以及 ClickHouse 当前状态表 `_state`（供数据集读取；历史表 `_state_events` 与 `_events` 保留写入时原值）。快照表则由快照维护独立更新访问属性（状态修订号一致时单次读行直接从状态派生，封口前查询返回 `rebuilding`）。副本补齐前，早期记录缺少新属性键，读该属性的规则（含 `isNull()`）一律按闭失败拒绝（绝不多授权）。
 - **每个节点运行同样的 Sink：** 遍历等待运行它的节点上会盖章的 Sink，因此遍历期间各节点须运行相同的 Sink。仅当该 Sink 所写类型没有一个的 `wow.access.walk.pending` 为 `1` 时，才提高其代数（[Elasticsearch](./elasticsearch#rebuild)、[ClickHouse](./clickhouse#rebuild-the-warehouse)）或新增 Sink；无法等待时，停掉所有节点后用新配置一并启动而非滚动重启（若期间混跑过旧模式节点，同时如上提高 `accessRevision`）。
@@ -163,7 +163,14 @@ curl -X POST "http://<service>/<context>/<aggregate>/wow.snapshot.rebuild-snapsh
   - **估算剩余耗时：** 先查聚合总数——对快照做 `count` 查询（`{ "kind": "count", "filter": { "op": "match-all" } }`，[查询](../data/querying)）或直查日志（PostgreSQL：`SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version = 1`；MongoDB：`countDocuments({ version: 1 })`），减去 `wow.access.walk.walked`，再除以各节点 `rate(wow_access_walked_total[5m])` 之和。
   - **查看注册表详情：** PostgreSQL 查询 `SELECT context, aggregate, access_walk FROM wow_log_aggregate`；MongoDB 查看 `wow_log_aggregate` 文档的 `access_walk` 字段。完成时记录日志 `The access walk of <type> is completed: <n> aggregates stamped.`
 
-**修改属性派生公式后：** 若只改了派生逻辑而未改变属性名、类型或多值性，访问模式保持不变，不会自动触发遍历，历史将继续保留旧值直至各聚合再次提交（事件查询、快照查询与数据集比对存储值，而强一致单点状态读会对可读快照按当前模型实时派生，对旧修订号快照沿用存储值：[读取状态](../guide/reading-state#who-sees-a-state)）。要让全量历史按新公式重盖，请提高 `@AggregateRoot(accessRevision = n)`（[声明访问属性](../guide/ownership#declare-access-attributes)），注册表模式会带上 `;revision=n`（如 `department:string;revision=2`），待旧节点下线后自动遍历事件流、快照、Elasticsearch 事件索引与 ClickHouse `_state`（回滚也会再遍历一次）。
+**修改属性派生公式后：** 若只改了派生逻辑而未改变属性名、类型或多值性，访问模式保持不变，不会自动触发遍历，历史将继续保留旧值直至各聚合再次提交（事件查询、快照查询与数据集比对存储值，而强一致单点状态读始终按当前模型派生：快照与模型相符时用快照，否则用从日志重放的状态，最多重放 `wow.query.state.max-replay` 条流，绝不沿用快照存储的属性：[读取状态](../guide/reading-state#who-sees-a-state)）。要让全量历史按新公式重盖，请提高 `@AggregateRoot(accessRevision = n)`（[声明访问属性](../guide/ownership#declare-access-attributes)），注册表模式会带上 `;revision=n`（如 `department:string;revision=2`），待旧节点下线后自动遍历事件流、快照、Elasticsearch 事件索引与 ClickHouse `_state`（回滚也会再遍历一次）。
+
+**当属性由新增的事件字段派生时：** 在同一版本中提高 `accessRevision`。旧版本节点计算聚合状态时缺少该字段，因此既不在它提交的流上写入属性，也不给历史盖章，并对每个聚合类型打印一条警告；在认识该字段的节点盖章之前，访问策略下的事件查询不会返回这些流（[升级部署](./upgrades#your-code-access-attributes)）。无论属性是否由该字段派生，在此期间都不会被当作已处理：
+
+- **`wow.access` 停放该聚合：** 在这样的节点上需要给它盖章时，重试用尽即停放。在此之前，更早的流保留原属性，被这次提交撤销权限的读者仍能看到它们。停放条目会自动重试，待认识该字段的节点接管分区后即补齐历史；若自动重试已用尽，请在升级后手动重试。出于同样原因，会盖章的 Sink 自身停放的聚合在此类节点上重试时也保持停放，而不会在历史文档仍带旧属性时直接解除停放。
+- **访问遍历不给该聚合盖章，但会为本节点能完整计算的其余聚合盖章**，遍历保持未完成（`wow.access.walk.pending = 1`），游标留在含该聚合的页之前。节点先把遍历让出 1 分钟，由认识该字段的节点从游标处继续并完成遍历。若没有这样的节点接手，它就自己为其余各页盖章，需要多少轮就跑多少轮，且不移动游标。盖完之后它不再接手这次遍历，只在 2、4、8 分钟后以及此后每 15 分钟重复一次写明该聚合的日志（节点重启后从头再来）。认识该字段的节点随时可以接手。回滚后其余聚合仍能完成盖章；对遗留的聚合，请在 `@JsonIgnoreProperties` 中列出该字段，或重新升级。
+
+**Sink 先追平：** `wow.access` 补章时（流由更早的访问模式提交，或不带属性），先等写入该类型历史的每个 Sink（Elasticsearch 事件索引、ClickHouse `_state` 表）的检查点都越过这条流，在此之前什么也不盖；然后盖到它们都已越过的最后一条流为止，先盖 Sink 的存储，最后盖日志；更晚的流在轮到它自己的条目时再盖。重试、访问遍历与运维对 `wow.access.walk` 条目的重试，同样不会把日志盖到 Sink 尚未越过的流。Sink 通常在一两秒内越过，落在 `wow.access` 的重试之内；若一直落后，该聚合会停放在 `wow.access` 下，与其他停放条目一样重试。在此之前，日志与 Sink 的存储都保留尚未盖章的流的原属性。没有任何待办只存在内存里：节点在任何一步停止或崩溃，都会把这条条目留给分区的下一任属主，从头再做。
 
 ## 数仓 {#the-warehouse}
 

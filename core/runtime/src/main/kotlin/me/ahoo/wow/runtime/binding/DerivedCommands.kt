@@ -35,6 +35,7 @@ import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.kernel.RefusedCommand
 import me.ahoo.wow.kernel.RetryCheckUnknownException
@@ -239,7 +240,10 @@ internal class DerivedCommands(
         } catch (failure: Throwable) {
             Fatals.fatalIn(failure)?.let { throw it }
             currentCoroutineContext().ensureActive()
-            logger.warn(failure) { "Derived command ${derived.id} on ${derived.ref} was neither admitted nor refused." }
+            logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
+                "Derived command ${derived.id} on ${derived.ref} was neither admitted nor refused: " +
+                    "${FailureReasons.DEFAULT.reasonOf(failure)}."
+            }
             return failed(derived, commandType, derived.ref, notAdmitted(derived, failure))
         }
         val reported = reportedCommand(derived, command, settlement)

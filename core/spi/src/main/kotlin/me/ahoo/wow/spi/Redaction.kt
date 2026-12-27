@@ -18,30 +18,36 @@ import java.util.Collections
 import java.util.IdentityHashMap
 
 /**
- * A message-free copy of this throwable: preserves each throwable's class name (as the copy's message) and stack trace
- * while dropping every original message and suppressed throwable, walking at most [MAX_REDACTED_CAUSES] causes deep
- * and stopping on any cycle.
+ * A message-free copy of this throwable: preserves each throwable's class name (as the copy's message) and stack trace,
+ * its causes and its suppressed throwables, while dropping every original message. It walks causes and suppressed
+ * throwables at most [MAX_REDACTED_DEPTH] deep and [MAX_REDACTED] in all, a throwable's cause before what is suppressed
+ * in it, and copies each throwable once, which stops on any cycle.
  */
 @InternalWowApi
 fun Throwable.redacted(): Throwable {
-    val first = cause?.takeIf { it !== this }
-    if (first == null) {
-        return RedactedCause(javaClass.name, null).also { copy -> copy.stackTrace = stackTrace }
-    }
     val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
     seen.add(this)
-    seen.add(first)
-    return RedactedCause(javaClass.name, first.redact(seen, depth = 1)).also { copy -> copy.stackTrace = stackTrace }
+    return redact(seen, depth = 0)
 }
 
 private fun Throwable.redact(seen: MutableSet<Throwable>, depth: Int): Throwable {
-    val next = if (depth < MAX_REDACTED_CAUSES) cause?.takeIf { seen.add(it) } else null
     // The cause goes through the constructor: a throwable constructed with a cause, even `null`, rejects initCause.
-    return RedactedCause(javaClass.name, next?.redact(seen, depth + 1)).also { copy -> copy.stackTrace = stackTrace }
+    val copy = RedactedCause(javaClass.name, cause?.takeIf { seen.takes(it, depth) }?.redact(seen, depth + 1))
+    copy.stackTrace = stackTrace
+    suppressed.forEach { if (seen.takes(it, depth)) copy.addSuppressed(it.redact(seen, depth + 1)) }
+    return copy
 }
 
-private const val MAX_REDACTED_CAUSES = 16
+/** Whether [next], met from a throwable [depth] deep, is copied: not copied yet, and within both bounds. */
+private fun MutableSet<Throwable>.takes(next: Throwable, depth: Int): Boolean =
+    depth < MAX_REDACTED_DEPTH && size < MAX_REDACTED && add(next)
 
-private class RedactedCause(type: String, cause: Throwable?) : RuntimeException(type, cause, false, true) {
+/** How deep a copy goes, by causes and suppressed throwables alike. */
+private const val MAX_REDACTED_DEPTH = 16
+
+/** The most throwables a copy holds, itself included: a failure with more suppressed ones is told by the first. */
+private const val MAX_REDACTED = 64
+
+private class RedactedCause(type: String, cause: Throwable?) : RuntimeException(type, cause, true, true) {
     override fun fillInStackTrace(): Throwable = this
 }

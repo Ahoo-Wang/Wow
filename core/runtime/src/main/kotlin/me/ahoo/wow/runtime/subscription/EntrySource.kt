@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -28,6 +29,7 @@ import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.Transport
+import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.AdvancedTo
 import me.ahoo.wow.spi.transport.OffsetGapException
@@ -381,9 +383,12 @@ internal class LogSource(private val log: EventLog) : EntrySource {
         throw timedOut
     } catch (failure: Exception) {
         val stream = entry.stream
-        logger.error(failure) {
+        // No application code runs here: the failure is a codec's, whose message may quote the entry.
+        val logged = failure.redacted()
+        logger.error(logged) {
             "Parking ${stream.ref} at version ${stream.version} (sequence ${entry.position.sequence} of " +
-                "partition ${entry.position.partition} of $name): it cannot be decoded by this version."
+                "partition ${entry.position.partition} of $name): it cannot be decoded by this version " +
+                "(${FailureReasons.DEFAULT.reasonOf(failure)})."
         }
         UndecodableMessage.entryOf(stream.ref, entry.position, failure, version = stream.version)
     }

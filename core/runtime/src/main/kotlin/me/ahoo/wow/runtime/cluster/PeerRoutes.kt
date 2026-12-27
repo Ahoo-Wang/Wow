@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
@@ -134,14 +135,15 @@ internal class PeerRoutes(
             // Greeted again on the next read of the routes.
             seenPeers.remove(peer)
             if (greetings.failed(peer)) {
-                logger.warn(failure) {
+                logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
                     "$node failed to greet ${member.node} at ${member.address} in ${group.display} for " +
-                        "${greetings.failingFor(peer)}; retrying on the next round."
+                        "${greetings.failingFor(peer)} (${FailureReasons.DEFAULT.reasonOf(failure)}); retrying on the " +
+                        "next round."
                 }
             } else {
                 logger.info {
-                    "$node could not greet ${member.node} at ${member.address} in ${group.display} yet ($failure); " +
-                        "retrying on the next round."
+                    "$node could not greet ${member.node} at ${member.address} in ${group.display} yet " +
+                        "(${FailureReasons.DEFAULT.reasonOf(failure)}); retrying on the next round."
                 }
             }
         }

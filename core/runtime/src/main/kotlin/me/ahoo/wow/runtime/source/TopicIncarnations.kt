@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
@@ -148,9 +149,9 @@ internal class TopicIncarnations(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (@Suppress("TooGenericExceptionCaught") unreadable: Exception) {
-        logger.info(unreadable) {
-            "The incarnation of $topic or its checkpoints cannot be read as the node starts; they are judged " +
-                "before its subscriptions first read it."
+        logger.info(FailureReasons.DEFAULT.forLog(unreadable)) {
+            "The incarnation of $topic or its checkpoints cannot be read as the node starts " +
+                "(${FailureReasons.DEFAULT.reasonOf(unreadable)}); they are judged before its subscriptions first read it."
         }
         null
     }

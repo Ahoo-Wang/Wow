@@ -428,7 +428,10 @@ class TopicSubscriptions internal constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
-            logger.warn(failure) { "$node could not read the checkpoints of the earlier incarnations of $topic." }
+            logger.warn(RuntimeFailures.DEFAULT.forLog(failure)) {
+                "$node could not read the checkpoints of the earlier incarnations of $topic: " +
+                    "${RuntimeFailures.DEFAULT.reasonOf(failure)}."
+            }
             return
         }
         report?.let { logger.warn { it } }
@@ -454,11 +457,9 @@ class TopicSubscriptions internal constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            logger.warn(
-                failure
-            ) {
-                "$node failed to read the partitions or the incarnation of $topic; it tries again in " +
-                    "$partitionRefreshInterval."
+            logger.warn(RuntimeFailures.DEFAULT.forLog(failure)) {
+                "$node failed to read the partitions or the incarnation of $topic " +
+                    "(${RuntimeFailures.DEFAULT.reasonOf(failure)}); it tries again in $partitionRefreshInterval."
             }
             return
         }

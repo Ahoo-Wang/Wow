@@ -26,6 +26,7 @@ import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.cluster.executionExtras
 import me.ahoo.wow.runtime.health.NodeFatals
@@ -184,7 +185,10 @@ internal class CommittedWaitFastPath(
     }
 
     private fun logLateCommittedFailure(command: Command<*>, failure: Exception) {
-        logger.warn(failure) { "Command ${command.id} on ${command.ref} failed after its waiter had gone." }
+        logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
+            "Command ${command.id} on ${command.ref} failed after its waiter had gone: " +
+                "${FailureReasons.DEFAULT.reasonOf(failure)}."
+        }
     }
 
     private fun logLateCommittedSettlement(command: Command<*>, settlement: Settlement) {

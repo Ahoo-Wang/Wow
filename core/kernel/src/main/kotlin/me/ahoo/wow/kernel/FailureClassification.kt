@@ -47,7 +47,7 @@ import kotlin.time.Duration
  * classify: a business outcome, it parks the aggregate at once.
  *
  * It also gives the reason a parked aggregate records for a failure ([reasonOf]), by its [reasons]: the class name and
- * a value-free description, never the failure's message (#6588).
+ * a value-free description, never the failure's message (#6588); and the failure as the node's log takes it ([forLog]).
  */
 @InternalWowApi
 class FailureClassification private constructor(
@@ -59,6 +59,12 @@ class FailureClassification private constructor(
 
     /** The reason a parked aggregate records for [failure] ([FailureReasons.reasonOf]). */
     fun reasonOf(failure: Throwable): String = reasons.reasonOf(failure)
+
+    /**
+     * [failure] as the node's log takes it: without its messages when a describer knows any of it
+     * ([FailureReasons.forLog]).
+     */
+    fun forLog(failure: Throwable): Throwable = reasons.forLog(failure)
 
     /** The class of [failure] of a handler whose budget is [retry]. */
     fun classify(failure: Throwable, retry: HandlerRetry?): FailureClass {

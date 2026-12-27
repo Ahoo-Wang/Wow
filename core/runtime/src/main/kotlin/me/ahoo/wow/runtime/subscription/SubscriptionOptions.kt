@@ -446,12 +446,14 @@ private object EachFailure : RetryLog {
         maxAttempts: Int,
         backoff: Duration,
     ) {
+        val logged = RuntimeFailures.DEFAULT.forLog(failure)
+        val reason = RuntimeFailures.DEFAULT.reasonOf(failure)
         if (attempt < maxAttempts) {
-            logger.warn(failure) { "Failed to ${action()} (attempt $attempt); retrying in $backoff." }
+            logger.warn(logged) { "Failed to ${action()} (attempt $attempt); retrying in $backoff: $reason." }
         } else {
-            logger.error(failure) {
+            logger.error(logged) {
                 "Failed to ${action()} $attempt times, spending its $maxAttempts attempts; still " +
-                    "retrying, every $backoff."
+                    "retrying, every $backoff: $reason."
             }
         }
     }

@@ -24,6 +24,7 @@ import me.ahoo.wow.kernel.StateCache
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.LruStateCache
+import me.ahoo.wow.runtime.access.AccessCapabilities
 import me.ahoo.wow.runtime.access.AccessStamping
 import me.ahoo.wow.runtime.access.AccessWalking
 import me.ahoo.wow.runtime.access.ClaimEpochs
@@ -291,6 +292,11 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         membership: ModelMembership,
         accessEpochs: ClaimEpochs<AggregateType>,
     ): AccessStamping {
+        val declaring = models.filter { it.accessAttributes.isNotEmpty() }.mapTo(HashSet()) { it.type }
+        val declared = parts.flatMap { p ->
+            p.types.filter { it in declaring }.map { AccessCapabilities.Declared(it, p.store, p.log) }
+        }
+        AccessCapabilities.requireDeclared(declared)
         val logs = parts.flatMap { part -> part.types.map { it to part.log } }.toMap()
         val progressByType = parts.zip(progress).flatMap { (part, p) -> part.types.map { it to p } }.toMap()
         val walking = AccessWalking(

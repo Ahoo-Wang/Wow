@@ -22,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.health.launchWorker
 import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.spi.subscription.Lease
@@ -224,7 +225,10 @@ internal class LeaseRenewals(
                     throw cancelled
                 } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
                     // The round's own check after the answer takes the overdue leases as lost then.
-                    logger.warn(failure) { "$node failed to take its overdue leases of ${group.display} as lost." }
+                    logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
+                        "$node failed to take its overdue leases of ${group.display} as lost: " +
+                            "${FailureReasons.DEFAULT.reasonOf(failure)}."
+                    }
                     break
                 }
             }
@@ -255,7 +259,11 @@ internal class LeaseRenewals(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
-            logger.warn(failure) { "The renewal round hook of $node in ${group.display} failed." }
+            logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
+                "The renewal round hook of $node in ${group.display} failed: ${FailureReasons.DEFAULT.reasonOf(
+                    failure
+                )}."
+            }
         }
     }
 

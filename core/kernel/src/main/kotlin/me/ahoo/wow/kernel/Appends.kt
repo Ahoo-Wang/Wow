@@ -165,7 +165,9 @@ internal class Appends(
         settled(stream, outcome)
     } catch (backend: CancellationException) {
         Fatals.fatalIn(backend)?.let { throw it }
-        logger.debug(backend) { "Settling the append of ${stream.ref}@${stream.version} was cancelled by its backend." }
+        logger.debug(FailureReasons.DEFAULT.forLog(backend)) {
+            "Settling the append of ${stream.ref}@${stream.version} was cancelled by its backend."
+        }
         if (outcome is AppendOutcome.AlreadyCommitted) AppendOutcome.Unknown(backend) else outcome
     }
 
@@ -240,7 +242,12 @@ internal class Appends(
             failure: Throwable,
         ) {
             Fatals.fatalIn(failure)?.let { throw it }
-            logger.debug(failure) { "The request of ${stream.ref}@${stream.version} could not be looked up again." }
+            if (logger.isDebugEnabled()) {
+                logger.debug(FailureReasons.DEFAULT.forLog(failure)) {
+                    "The request of ${stream.ref}@${stream.version} could not be looked up again: " +
+                        "${FailureReasons.DEFAULT.reasonOf(failure)}."
+                }
+            }
             null
         }
         return when (existing) {

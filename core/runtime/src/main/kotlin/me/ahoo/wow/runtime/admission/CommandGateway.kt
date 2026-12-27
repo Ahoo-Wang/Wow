@@ -44,6 +44,7 @@ import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.RejectionLog
 import me.ahoo.wow.kernel.RetryCheckUnknownException
 import me.ahoo.wow.kernel.WritePolicies
@@ -518,10 +519,16 @@ class CommandGateway @InternalWowApi constructor(
             val admission = admit(request, facts).let { callRetries.of(request, facts, it) ?: it }
             if (!detached.isActive && admission !is Admission.Refused) gate.closing(facts) else admission
         } catch (unavailable: StorageUnavailableException) {
-            logger.warn(unavailable) { "Request ${facts.requestId} was not admitted: a store is unavailable." }
+            logger.warn(FailureReasons.DEFAULT.forLog(unavailable)) {
+                "Request ${facts.requestId} was not admitted: a store is unavailable " +
+                    "(${FailureReasons.DEFAULT.reasonOf(unavailable)})."
+            }
             facts.refuse(FrameworkCodes.STORAGE_UNAVAILABLE, STORAGE_UNAVAILABLE, CommandResult.Status.FAILED)
         } catch (unknown: RetryCheckUnknownException) {
-            logger.warn(unknown) { "Request ${facts.requestId} committed, but its retry could not be decided." }
+            logger.warn(FailureReasons.DEFAULT.forLog(unknown)) {
+                "Request ${facts.requestId} committed, but its retry could not be decided " +
+                    "(${FailureReasons.DEFAULT.reasonOf(unknown)})."
+            }
             facts.refuse(FrameworkCodes.COMMAND_UNKNOWN, RETRY_UNKNOWN, CommandResult.Status.FAILED)
         } catch (unproven: UnprovenRefusalException) {
             logger.warn { "Request ${facts.requestId} refusal (${unproven.code}) could not be proven." }

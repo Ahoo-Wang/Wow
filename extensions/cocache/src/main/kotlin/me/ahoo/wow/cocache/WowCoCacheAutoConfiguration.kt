@@ -21,6 +21,8 @@ import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublishedManifest
+import me.ahoo.wow.manifest.Schemas
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.runtime.sink.PublishedSinks
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.read.StateMasks
@@ -285,9 +287,10 @@ class WowCoCacheAutoConfiguration {
             masks: StateMasks,
             clock: Clock,
         ): Map<AggregateType, Sink> {
-            val own: Map<AggregateType, String?> = manifest.contexts.flatMap { context ->
-                context.aggregates.map { AggregateType(context.name, it.name) to it.state.fingerprint }
+            val own: Map<AggregateType, StateManifest> = manifest.contexts.flatMap { context ->
+                context.aggregates.map { AggregateType(context.name, it.name) to it.state }
             }.toMap()
+            val schemas = Schemas(manifest.defs)
             val types = publish.map { name ->
                 val type = typeOf(name)
                 configCheck(
@@ -307,8 +310,11 @@ class WowCoCacheAutoConfiguration {
                 ) { "wow.cocache.publish lists $name, whose state no contract on the class path has a view of." }
                 type
             }
-            return types.associateWith {
-                sinkOf(it, views.getValue(it), ttl, caches, masks, clock, own[it])
+            return types.associateWith { type ->
+                val state = own.getValue(type)
+                // Only a Manifest that records the state's fingerprint was built from its class, and says what it does.
+                val sensitivity = state.fingerprint?.let { SchemaPlaces.fingerprintOf(schemas, state.schema) }
+                sinkOf(type, views.getValue(type), ttl, caches, masks, clock, state.fingerprint, sensitivity)
             }
         }
 
@@ -346,7 +352,9 @@ class WowCoCacheAutoConfiguration {
         /**
          * The sink of [type]'s states, written for [ttl] through [caches] as the view [viewType], each masked by the
          * mask [masks] give [type], none when its schema masks and leaves out nothing. When [schemaFingerprint] is
-         * given, records whose state carries a different fingerprint are evicted rather than masked with stale rules.
+         * given, records whose state carries a different fingerprint are evicted rather than masked with stale rules;
+         * so are those that tell another [sensitivityFingerprint] than the one given, and all of them while an owner of
+         * another one writes the cache.
          */
         internal fun <V : Any> sinkOf(
             type: AggregateType,
@@ -356,12 +364,14 @@ class WowCoCacheAutoConfiguration {
             masks: StateMasks,
             clock: Clock,
             schemaFingerprint: String? = null,
+            sensitivityFingerprint: String? = null,
         ): Sink = StateViewSink(
             viewType,
             caches.writerOf(viewType, ttl),
             masks.stateMaskOf(type, revealsDisplay = false),
             clock,
             schemaFingerprint,
+            sensitivityFingerprint,
         )
 
         private fun classLoaderOf(beans: ConfigurableListableBeanFactory): ClassLoader =

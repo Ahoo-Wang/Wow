@@ -85,8 +85,9 @@ internal suspend inline fun ownOutcome(
 } catch (failure: Throwable) {
     Fatals.fatalIn(failure)?.let { throw it }
     currentCoroutineContext().ensureActive()
-    logger.warn(failure) { "The manual run of job '${job.name}' on $ref failed." }
-    InstanceOutcome(TriggerStatus.FAILED, reason = "$ref failed: ${classification.reasonOf(failure)}")
+    val reason = classification.reasonOf(failure)
+    logger.warn(classification.forLog(failure)) { "The manual run of job '${job.name}' on $ref failed: $reason." }
+    InstanceOutcome(TriggerStatus.FAILED, reason = "$ref failed: $reason")
 }
 
 /**
@@ -119,8 +120,11 @@ internal suspend inline fun runInstances(
             if (outcomes.all { it.status == TriggerStatus.DISABLED || it.status == TriggerStatus.IN_PROGRESS }) {
                 throw unavailable
             }
-            logger.warn(unavailable) { "The manual run of job '${job.name}' ended at $ref: a store is unavailable." }
-            return InstanceRuns(instances, outcomes, classification.reasonOf(unavailable))
+            val reason = classification.reasonOf(unavailable)
+            logger.warn(classification.forLog(unavailable)) {
+                "The manual run of job '${job.name}' ended at $ref: a store is unavailable ($reason)."
+            }
+            return InstanceRuns(instances, outcomes, reason)
         }
     }
     return InstanceRuns(instances, outcomes)

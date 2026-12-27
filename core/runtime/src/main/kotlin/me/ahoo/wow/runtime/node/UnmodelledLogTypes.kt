@@ -19,6 +19,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.naming.NameRules
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.HeldLogsDeniedException
 import me.ahoo.wow.spi.store.Store
@@ -112,21 +113,21 @@ internal class UnmodelledLogTypes(private val assembly: NodeAssembly) {
                 held.types()
             } catch (cancelled: CancellationException) {
                 currentCoroutineContext().ensureActive()
-                logger.warn(cancelled) {
+                logger.warn(FailureReasons.DEFAULT.forLog(cancelled)) {
                     "Node $node of $service: store ${store.name} did not answer which aggregate types its logs recorded, " +
                         "so it was not checked for unmodelled types."
                 }
                 null
             } catch (denied: HeldLogsDeniedException) {
-                logger.warn(denied) {
+                logger.warn(FailureReasons.DEFAULT.forLog(denied)) {
                     "Node $node of $service: store ${store.name} could not be checked for unmodelled log types. " +
                         denied.message
                 }
                 null
             } catch (failure: Exception) {
-                logger.warn(failure) {
+                logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
                     "Node $node of $service: store ${store.name} did not answer which aggregate types its logs recorded, " +
-                        "so it was not checked for unmodelled types."
+                        "so it was not checked for unmodelled types: ${FailureReasons.DEFAULT.reasonOf(failure)}."
                 }
                 null
             }

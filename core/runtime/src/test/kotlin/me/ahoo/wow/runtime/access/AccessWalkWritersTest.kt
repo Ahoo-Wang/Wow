@@ -59,6 +59,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -608,6 +609,47 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
         }
 
     @Test
+    fun `what a walk may stamp is its confirmed barrier, whatever the Sinks passed since, and nothing for another claim`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(partitions = 1)
+            unstamped(log, listOf("d-1"), "a", "b")
+            val head = checkNotNull(log.head(0))
+            val checkpoints = InMemoryCheckpointStore()
+            val writers = AccessWalkWriters {
+                LogProgress(OFFICE, log, checkpoints, InMemoryFailureLedger())
+            }
+            suspend fun passes(position: Long) = checkpoints.saveAll(
+                CheckpointGroup.of(OFFICE),
+                listOf(AccessStamping.NAME, SINK).map { Checkpoint.of(it, 0, position) },
+            )
+            val walk = AccessWalk.first("s", mapOf(0 to head))
+            // No Sink writes another store of the history: nothing is waited for.
+            writers.passed(type, walk).assert().isNull()
+            writers.register(type, SINK)
+            writers.ready(type, walk).assert().isFalse()
+            checkNotNull(writers.passed(type, walk)).holds(LogPosition(0, 1)).assert().isFalse()
+
+            passes(head)
+            writers.ready(type, walk).assert().isTrue()
+            unstamped(log, listOf("d-2"), "c")
+            passes(head + 1)
+            checkNotNull(writers.passed(type, walk)).let {
+                it.holds(LogPosition(0, head)).assert().isTrue()
+                it.holds(LogPosition(0, head + 1)).assert().isFalse()
+                it.holds(LogPosition(1, 1)).assert().isFalse()
+            }
+            val reclaimed = walk.claimed("s", walk.heads)
+            checkNotNull(writers.passed(type, reclaimed)).holds(LogPosition(0, 1)).assert().isFalse()
+            writers.ready(type, reclaimed).assert().isTrue()
+            checkNotNull(writers.passed(type, reclaimed)).holds(LogPosition(0, head + 1)).assert().isTrue()
+
+            // Without checkpoints at hand, nothing tells how far a Sink is.
+            val blind = AccessWalkWriters { null }
+            blind.register(type, SINK)
+            blind.passed(type, walk).assert().isNull()
+        }
+
+    @Test
     fun `a walk claimed at frontiers all at 0 waits for the writers to pass the heads above them`(): Unit =
         runBlocking {
             val log = InMemoryEventLog(partitions = 1)
@@ -736,5 +778,8 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
     private companion object {
         /** The office context's log group, whose checkpoints the walks wait for. */
         val OFFICE = LeaseGroup.of("service", "office")
+
+        /** The subscription of a Sink that writes an index of the streams. */
+        const val SINK = "wow.events.search.document"
     }
 }

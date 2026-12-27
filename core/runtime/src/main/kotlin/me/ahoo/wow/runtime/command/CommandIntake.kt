@@ -28,6 +28,7 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.CommandType
+import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.RefusedCommand
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.InFlightLimit
@@ -188,7 +189,10 @@ class CommandIntake internal constructor(
      */
     private val ledgerOnly: Boolean = false,
     private val observer: Observer = Observer.NONE,
+    /** How what fails is logged; by default as the context's detached commands log it, by the node's describers. */
+    classification: FailureClassification? = null,
 ) {
+    private val classification: FailureClassification by lazy { classification ?: coordinator.accepted.classification }
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val receipts = IntakeReceipts(context, topics)
     private val passedOver: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -423,7 +427,7 @@ class CommandIntake internal constructor(
         } else {
             val where = at?.let { "offset ${it.sequence - 1} of partition ${it.partition} of " }.orEmpty() +
                 topics.commandsOf(context)
-            logger.warn(cause) {
+            logger.warn(cause?.let { classification.forLog(it) }) {
                 "Settling the command record at $where with nothing answered: its id is blank, refused as ${error.code}."
             }
         }
@@ -440,7 +444,12 @@ class CommandIntake internal constructor(
     private suspend fun parked(entry: SourcedEntry, failure: Throwable) {
         val wire = entry.message as? CommandWire ?: return
         val wait = waitOf(entry) ?: return
-        logger.debug(failure) { "Wait ${wait.waitId} fails: $NAME parked the command ${wire.id} on ${wire.ref}." }
+        if (logger.isDebugEnabled()) {
+            logger.debug(classification.forLog(failure)) {
+                "Wait ${wait.waitId} fails: $NAME parked the command ${wire.id} on ${wire.ref} " +
+                    "(${classification.reasonOf(failure)})."
+            }
+        }
         failParked(
             wire,
             wait,

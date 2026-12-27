@@ -23,6 +23,7 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CachedState
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.kernel.NonContiguousHistoryException
@@ -51,14 +52,17 @@ interface StateReads {
     /**
      * The latest state of [ref]: the one the read model holds, else, before its first snapshot is written (or with
      * its snapshots off, or while the snapshot is of an older node that left out a field this one reads), the state its
-     * log holds; null when no commit of [ref] is known. A read that replays the log runs under the node's [ReplayGate]
-     * (its log store's query bulkhead).
+     * log holds; null when no commit of [ref] is known. So is the state of a type that declares access attributes while
+     * its snapshot does not fit the model (of another state revision or schema, or not decodable): who may read it is
+     * derived from the state, never taken from what another release stored. A read that replays the log runs under the
+     * node's [ReplayGate] (its log store's query bulkhead) and is bounded as [at] a version is
+     * ([StateReplayLimitException]).
      */
     suspend fun latest(ref: AggregateRef): Snapshot<JsonNode>?
 
     /**
      * The latest state of [ref] at version [minVersion] or later (read your writes): its snapshot when it has reached
-     * [minVersion], else its log replayed to its head as [caughtUp] replays it, and from version 1 without a snapshot;
+     * [minVersion] and [latest] reads it, else its log replayed to its head as [caughtUp] replays it, and from version 1 without a snapshot;
      * and while the log too is below [minVersion] (the command has not committed yet), read again until a bounded wait
      * runs out. It answers the state it read last: one below [minVersion] when the wait ran out, which the entry checks
      * its caller on before it says so; null when no commit of [ref] is known.
@@ -233,8 +237,10 @@ data class EventView(val name: String, val revision: Int, val body: JsonNode) {
  * [StateReplayLimitException].
  *
  * A snapshot's declared access attributes, which a read is admitted on, are what its state derives now under the
- * model, as a replayed state's are, when the kernel reads it back as it would to source a command, and a derivation
- * that throws on it fails the read; any other snapshot keeps those it stored.
+ * model, as a replayed state's are, and a derivation that throws on it fails the read. Those it stored are never
+ * trusted: a snapshot the kernel does not read back as it would to source a command ([Kernel.snapshotState]: of another
+ * state revision or schema, or not decodable) is given up for the log, replayed under [gate] within [maxReplay], when
+ * the model declares any attribute. A model that declares none decodes nothing, and such a snapshot is its latest state.
  *
  * A snapshot behind the log's head is the latest state as it is: the snapshot is the read model, which the default
  * wait (`SNAPSHOT`) has caught up before a command's answer. One that says it was computed without a field of its
@@ -267,14 +273,14 @@ class KernelStateReads(
     class ContextReads(val kernel: Kernel, val snapshots: SnapshotStore)
 
     /**
-     * The snapshot of [ref], unless an older node computed it without a field this node reads ([Kernel.lacksFields]);
-     * else its log replayed as [caughtUp] replays it.
+     * The snapshot of [ref], unless an older node computed it without a field this node reads ([Kernel.lacksFields]) or
+     * who may read it cannot be derived from it ([view]); else its log replayed as [caughtUp] replays it.
      */
     override suspend fun latest(ref: AggregateRef): Snapshot<JsonNode>? {
         val reads = contexts[ref.type.context] ?: return null
         val model = registry.find(ref.type)?.erased() ?: return null
         val snapshot = reads.snapshots.load(ref)
-        snapshot?.takeUnless { reads.kernel.lacksFields(model, it) }?.let { return it.view(reads.kernel, model) }
+        snapshot?.takeUnless { reads.kernel.lacksFields(model, it) }?.view(reads.kernel, model)?.let { return it }
         return caughtUp(reads, model, ref, snapshot)?.view(ref, reads.kernel, model)
     }
 
@@ -291,7 +297,7 @@ class KernelStateReads(
         while (true) {
             val candidate = snapshot?.takeIf { it != rejected }
             val whole = candidate?.takeUnless { reads.kernel.lacksFields(model, it) }
-            verifiedAt(reads, ref, whole, minVersion)?.let { return it.view(reads.kernel, model) }
+            verifiedAt(reads, ref, whole, minVersion)?.view(reads.kernel, model)?.let { return it }
             last = last?.let { goneOn(reads, model, ref, it, minVersion) } ?: caughtUp(reads, model, ref, candidate)
             if (last != null && last.version >= minVersion || deadline.hasPassedNow()) {
                 return last?.view(ref, reads.kernel, model)
@@ -416,7 +422,8 @@ class KernelStateReads(
     } catch (tooLong: ReplayLimitExceededException) {
         throw StateReplayLimitException(tooLong.ref, tooLong.limit, tooLong)
     } catch (broken: NonContiguousHistoryException) {
-        logger.error(broken) { "State read of ${broken.ref} failed: ${broken.message}" }
+        // Its message is the kernel's own: the aggregate and the version its log lacks or holds twice.
+        logger.error(FailureReasons.DEFAULT.forLog(broken)) { "State read of ${broken.ref} failed: ${broken.message}" }
         throw StateHistoryIncompleteException(broken.ref, broken.detail, broken)
     }
 
@@ -445,19 +452,19 @@ class KernelStateReads(
         /**
          * This snapshot as the latest state of [model]'s aggregate: its state as stored. Its declared access attributes,
          * which a read is admitted on, are what that state derives now under [model] (#7471), as a replayed state's
-         * are, when the kernel reads the snapshot back as it does to source a command ([Kernel.snapshotState]: the
-         * model's state revision and schema, and the text's round trip); owner and space are the snapshot's scope. Any
-         * other snapshot keeps the attributes it stored, as its queries read them: of another state revision or
-         * schema, a newer release's among them, whose model wrote them, or one that does not decode. A model that
-         * declares none decodes nothing.
+         * are; owner and space are the snapshot's scope. Null when [model] declares some and the kernel does not read
+         * the snapshot back as it does to source a command ([Kernel.snapshotState]: the model's state revision and
+         * schema, and the text's round trip), a newer release's among them: nothing says that what it stored is what
+         * [model] derives, so the log is to be read. A model that declares none decodes nothing.
          */
-        private fun SnapshotRecord.view(kernel: Kernel, model: AggregateModel<Any>): Snapshot<JsonNode> {
-            val derived = if (model.accessAttributes.isEmpty()) null else derivedAccess(kernel, model)
+        private fun SnapshotRecord.view(kernel: Kernel, model: AggregateModel<Any>): Snapshot<JsonNode>? {
+            val current =
+                if (model.accessAttributes.isEmpty()) access else derivedAccess(kernel, model) ?: return null
             return Snapshot.of(
                 ref = ref,
                 version = version,
                 scope = scope,
-                access = derived ?: access,
+                access = current,
                 deleted = deleted,
                 operator = operator,
                 firstEventTime = firstEventTime,

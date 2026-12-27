@@ -25,6 +25,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.health.RoundFailures
 import me.ahoo.wow.runtime.health.StoreActivity
 import me.ahoo.wow.runtime.health.launchLoop
@@ -215,12 +216,17 @@ class NodeSampler(
      * (this, and the line as it reads again), not every sample.
      */
     private fun failed(action: String, failure: Exception?) {
-        val what = if (failure == null) "takes longer than $readTimeout to $action" else "fails to $action"
+        val what = if (failure == null) {
+            "takes longer than $readTimeout to $action"
+        } else {
+            "fails to $action (${FailureReasons.DEFAULT.reasonOf(failure)})"
+        }
+        val logged = failure?.let(FailureReasons.DEFAULT::forLog)
         if (failing.putIfAbsent(action, nanos()) != null) {
-            logger.debug(failure) { "Node ${node.node} $what again; sampling again in $interval." }
+            logger.debug(logged) { "Node ${node.node} $what again; sampling again in $interval." }
             return
         }
-        logger.warn(failure) {
+        logger.warn(logged) {
             "Node ${node.node} $what, and tries again every $interval; until it can, the node's health leaves it " +
                 "out and its gauges keep their last values."
         }

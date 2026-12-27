@@ -31,6 +31,7 @@ import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.DecideBound
 import me.ahoo.wow.kernel.DecideSlot
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.QueuedCommand
 import me.ahoo.wow.kernel.answerOf
@@ -334,14 +335,12 @@ class Executor(
         views: SharedStates,
         model: AggregateModel<*>,
         stream: EventStreamRecord,
-        state: CachedState
+        state: CachedState,
     ) {
         try {
             views.expect(model, stream, state)
         } catch (failure: Exception) {
-            logger.warn(
-                failure
-            ) { "Failed to take the shared state of ${stream.ref}@${stream.version}; skipping it." }
+            logger.warn(FailureReasons.DEFAULT.forLog(failure)) { viewFailed(stream, failure) }
         }
     }
 
@@ -356,12 +355,13 @@ class Executor(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
-        val stream = committed.stream
-        logger.warn(
-            failure
-        ) { "Failed to take the shared state of ${stream.ref}@${stream.version}; skipping it." }
+        logger.warn(FailureReasons.DEFAULT.forLog(failure)) { viewFailed(committed.stream, failure) }
         false
     }
+
+    private fun viewFailed(stream: EventStreamRecord, failure: Exception): String =
+        "Failed to take the shared state of ${stream.ref}@${stream.version} " +
+            "(${FailureReasons.DEFAULT.reasonOf(failure)}); skipping it."
 
     /**
      * Refuses new commands from now on, and returns once the commands in flight have finished: true, or false when

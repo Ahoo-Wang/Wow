@@ -161,6 +161,19 @@ class StateEventJsonTest {
     }
 
     @Test
+    fun `a state keeps its sensitivity fingerprint in memory without altering the state-event wire format`() {
+        val wire = """{"version":3,"schemaFingerprint":"f","state":{"n":1}}"""
+        val state = PublishedState.of(3, "f", WowJson.mapper.readTree("""{"n":1}"""), "s")
+        state.sensitivityFingerprint.assert().isEqualTo("s")
+        WowJson.mapper.writeValueAsString(state).assert().isEqualTo(wire)
+        WowJson.mapper.writeValueAsString(PublishedState.ofText(3, "f", """{"n":1}""", "s")).assert().isEqualTo(wire)
+        WowJson.mapper.readValue(wire, PublishedState::class.java).sensitivityFingerprint.assert().isNull()
+        assertThrownBy<IllegalArgumentException> {
+            PublishedState.of(3, "f", WowJson.mapper.createObjectNode(), " ")
+        }
+    }
+
+    @Test
     fun `read, an event and a state should be made from trees and refuse what they cannot hold`() {
         val event = WowJson.mapper.readValue(
             """{"name":"shop.order.Placed","revision":2,"body":{"amount":2.50},"unknown":1}""",

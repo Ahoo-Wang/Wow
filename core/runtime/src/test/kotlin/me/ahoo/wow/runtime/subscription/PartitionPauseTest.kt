@@ -68,7 +68,9 @@ class PartitionPauseTest {
         pause.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = false).assert().isTrue()
         pause.state!!.assert().satisfies({
             it.since.assert().isEqualTo(clock.millis())
-            it.reason.assert().startsWith("a systemic failure: java.lang.IllegalStateException: downstream 503")
+            // The failure as a parked aggregate records it, never its message, which stays in the node's log.
+            it.reason.assert().startsWith("a systemic failure: java.lang.IllegalStateException")
+                .doesNotContain("downstream 503")
             // What the health details show: the class, without the message.
             it.failure.assert().isEqualTo("java.lang.IllegalStateException")
         })

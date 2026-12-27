@@ -109,7 +109,7 @@ class StateViewMarksTest {
 
                 @Suppress("UNCHECKED_CAST")
                 val marks = StateViewMarks(
-                    cache.suspending() as SuspendingVersionedCache<MarkKey, JsonNode>,
+                    cache.suspending() as SuspendingVersionedCache<MetadataKey, JsonNode>,
                     checkNotNull(runtime.admin(cache.name)),
                 )
                 runBlocking { marks.put(markAt(5)) }

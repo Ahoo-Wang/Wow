@@ -19,6 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.subscription.FailingPartition
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.readBackoff
@@ -128,15 +129,17 @@ internal class SinkMarks(
             current.askAt = now + readBackoff(retry, ++current.failures).inWholeNanoseconds
             (current.failures == 1 && !waiter.said).also { if (it) waiter.said = true }
         }
-        val detail = failure.message?.trimEnd('.') ?: failure.javaClass.name
+        val logged = FailureReasons.DEFAULT.forLog(failure)
+        val detail = failure.message?.trimEnd('.')?.takeIf { logged === failure }
+            ?: FailureReasons.DEFAULT.reasonOf(failure)
         if (say) {
-            logger.warn(failure) {
+            logger.warn(logged) {
                 "The destination of the sink $name cannot be read (partition ${waiter.partition}): $detail. " +
                     "It asks for one partition at a time until the destination answers, and the subscriptions health " +
                     "lists every unread partition."
             }
         } else {
-            logger.debug(failure) {
+            logger.debug(logged) {
                 "The destination of the sink $name still cannot be read (partition ${waiter.partition}): $detail."
             }
         }

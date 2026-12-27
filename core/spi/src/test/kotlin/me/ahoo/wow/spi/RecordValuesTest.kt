@@ -218,6 +218,9 @@ class RecordValuesTest {
         // values (#7529).
         val card = json.objectNode().put("card", "4111")
         PublishedState.of(1, "f", card).toString().assert().isEqualTo("PublishedState(version=1, schemaFingerprint=f)")
+        PublishedState.of(1, "f", card, "s").toString().assert()
+            .isEqualTo("PublishedState(version=1, schemaFingerprint=f, sensitivityFingerprint=s)")
+        valueSemantics({ PublishedState.of(1, "f", card, "s") }, PublishedState.of(1, "f", card, "t"))
         stateEvent().copyWith(state = PublishedState.of(1, "f", card), access = mapOf("region" to "north-7"))
             .toString().assert().doesNotContain("4111", "north-7").contains("access=[region]")
         snapshot().copyWith(state = card.toString(), access = mapOf("region" to "north-7")).toString().assert()

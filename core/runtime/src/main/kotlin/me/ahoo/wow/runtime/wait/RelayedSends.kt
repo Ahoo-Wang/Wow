@@ -24,6 +24,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.cluster.TopicRouter
 import me.ahoo.wow.runtime.health.asyncRecorded
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -90,7 +91,10 @@ internal class RelayedSends(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            logger.warn(failure) { "Command ${command.id} on ${command.ref} was not acknowledged on ${relay.topic}." }
+            logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
+                "Command ${command.id} on ${command.ref} was not acknowledged on ${relay.topic}: " +
+                    "${FailureReasons.DEFAULT.reasonOf(failure)}."
+            }
             return accepted().failed(
                 ResultCodes.UNKNOWN,
                 "The command topic did not acknowledge the command; whether it was written is unknown. Retry it " +
@@ -116,9 +120,9 @@ internal class RelayedSends(
         registry.left(sending)
         sending.invokeOnCompletion { failure ->
             if (failure != null && failure !is CancellationException) {
-                logger.warn(failure) {
+                logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
                     "Command ${command.id} on ${command.ref} was not acknowledged on ${relay.topic}, after its wait " +
-                        "had ended."
+                        "had ended: ${FailureReasons.DEFAULT.reasonOf(failure)}."
                 }
             }
         }

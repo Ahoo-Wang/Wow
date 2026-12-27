@@ -125,8 +125,24 @@ object StateJson {
      * write back as the same JSON is replayed from the log all the same.
      */
     fun fingerprint(stateType: Class<*>, mapper: JsonMapper = this.mapper): String =
-        hex(MessageDigest.getInstance("SHA-256").digest(shape(stateType, mapper).toByteArray(Charsets.UTF_8)))
-            .take(FINGERPRINT_CHARS)
+        fingerprintOf(shape(stateType, mapper))
+
+    /**
+     * Identifies what a read masks of [stateType]'s JSON as [mapper] serializes it, how, and what it leaves out: a hash,
+     * as [fingerprint]'s, of the paths to its `@Sensitive` and write-only values, each with its level and mask
+     * ([StateSensitivity.textOf]). Beside [fingerprint], never part of it: one changes with the JSON, the other with
+     * what is declared of its values, so a snapshot stays good when a value becomes sensitive, and a masked copy does
+     * not.
+     *
+     * The Manifest's schema of the state gives the same one ([StateSensitivity.fingerprintOf]), since its build writes
+     * there what the class declares; a schema that corrects what its class declares does not.
+     */
+    fun sensitivityFingerprint(stateType: Class<*>, mapper: JsonMapper = this.mapper): String =
+        StateSensitivity.fingerprintOf(StatePlaces(mapper).of(stateType))
+
+    /** The first 64 bits of the SHA-256 hash of [text], as 16 hex characters. */
+    internal fun fingerprintOf(text: String): String =
+        hex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))).take(FINGERPRINT_CHARS)
 
     /** The hex characters of a fingerprint: the hash's first 8 bytes. */
     private const val FINGERPRINT_CHARS = 16

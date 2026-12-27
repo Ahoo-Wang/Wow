@@ -176,7 +176,7 @@ sms.send(customer.state.phone, text)
 
 ### Where masking stops {#where-masking-stops}
 
-`@Sensitive` governs **reads and published streams** — it is not encryption at rest. The underlying event log, snapshot store, ClickHouse/Elasticsearch raw tables, custom `SinkProvider`s, command topics/timers, node logs, and application-authored outputs (`@ServiceRoute` custom objects, `putResult`, rejection/validation messages) still hold raw values and rely on their own storage/access boundaries.
+`@Sensitive` governs **reads and published streams** — it is not encryption at rest. The underlying event log, snapshot store, ClickHouse/Elasticsearch raw tables, custom `SinkProvider`s, command topics/timers, node logs (the messages of your own exceptions; [what they hold](./failures)), and application-authored outputs (`@ServiceRoute` custom objects, `putResult`, rejection/validation messages) still hold raw values and rely on their own storage/access boundaries.
 
 Reads, published streams, and CoCache views also emit only what the node's schema declares (closed-object trimming) and strip `writeOnly` properties. For the complete boundary table, schema-walking rules, `writeOnly` constraints, recursive/`@JsonAnyGetter` restrictions, sensitive value-type rules, and rolling-upgrade behavior, see [Masking, Visibility, and Access Attribute Rules](../reference/masking-and-visibility).
 

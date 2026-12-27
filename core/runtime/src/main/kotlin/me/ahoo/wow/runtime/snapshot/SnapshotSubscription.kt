@@ -283,7 +283,8 @@ class SnapshotSubscription(
 
     /**
      * The snapshot of [stream]: [state] with the kernel's deleted mark and schedules after it, its scope and operator,
-     * its access attributes ([EventCodec.accessAfter]), and what [first] says of the aggregate's first stream.
+     * its access attributes ([EventCodec.accessAfter]; those of [stream] alone, or none, where [state] lacks a field of
+     * its events, [snapshotAccess]), and what [first] says of the aggregate's first stream.
      */
     private fun snapshotOf(
         model: AggregateModel<*>,
@@ -302,7 +303,7 @@ class SnapshotSubscription(
         stream.operator,
         first.operator,
         state.schedules,
-        codec.accessAfter(model, stream, state.state),
+        model.snapshotAccess(stream, state.leftOut) { codec.accessAfter(model, stream, state.state) },
         state.leftOut,
     )
 

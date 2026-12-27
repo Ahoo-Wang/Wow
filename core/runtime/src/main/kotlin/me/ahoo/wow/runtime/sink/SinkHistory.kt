@@ -20,6 +20,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.firstOrNull
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.subscription.FailingPartition
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
@@ -83,10 +84,11 @@ internal class SinkHistory(
         if (unread.isNotEmpty()) {
             val first = unread.values.first()
             marks.unreadAtStart(first)
-            logger.warn(first) {
-                "What the sink $name wrote to the partitions ${unread.keys.sorted()} cannot be read now, so whether it " +
-                    "holds a history the log no longer has is not known. That alone does not stop the node: once it " +
-                    "runs, the sink takes nothing of such a partition until it is read, and the subscriptions health lists it."
+            logger.warn(FailureReasons.DEFAULT.forLog(first)) {
+                "What the sink $name wrote to the partitions ${unread.keys.sorted()} cannot be read now " +
+                    "(${FailureReasons.DEFAULT.reasonOf(first)}), so whether it holds a history the log no longer has " +
+                    "is not known. That alone does not stop the node: once it runs, the sink takes nothing of such a " +
+                    "partition until it is read, and the subscriptions health lists it."
             }
         } else if (found.isEmpty()) {
             logger.info {

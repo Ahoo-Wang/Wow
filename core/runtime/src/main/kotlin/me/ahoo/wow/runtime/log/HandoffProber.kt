@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.ObservedEvent.TailRead.Reason
 import java.util.concurrent.ConcurrentHashMap
@@ -198,14 +199,15 @@ internal class HandoffProber(
         private var since: TimeMark? = null
 
         fun failed(failure: Exception) {
+            val logged = FailureReasons.DEFAULT.forLog(failure)
             if (since != null) {
-                logger.debug(failure) { "The $call of the tails of $context failed again; the next round makes it." }
+                logger.debug(logged) { "The $call of the tails of $context failed again; the next round makes it." }
                 return
             }
             since = time.markNow()
-            logger.warn(failure) {
-                "The $call of the tails of $context fails, and is made again every round; until it answers, " +
-                    "$consequence."
+            logger.warn(logged) {
+                "The $call of the tails of $context fails (${FailureReasons.DEFAULT.reasonOf(failure)}), and is made " +
+                    "again every round; until it answers, $consequence."
             }
         }
 

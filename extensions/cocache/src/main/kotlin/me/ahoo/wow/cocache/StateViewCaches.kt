@@ -42,6 +42,7 @@ import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.cocache.api.StateKey
 import me.ahoo.wow.cocache.api.StateViewCache
 import me.ahoo.wow.cocache.api.StateViewUnavailableException
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.spi.read.TenantQueryApi
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
@@ -77,7 +78,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   `tombstone-ttl` in the application's CoCache settings is cut down to it, with one WARN line ([fillLocks]). What the
  *   owner writes lives for the lifetime the owner passes ([writerOf]), which no reader's setting touches;
  * - beside the states it holds one mark for each partition of the log, the last commit the owner wrote there
- *   ([StateViewMarks]), by which the owner's node tells a cache that outlived a restore of its log (#10449);
+ *   ([StateViewMarks]), by which the owner's node tells a cache that outlived a restore of its log (#10449), and one
+ *   entry of what the owners that write it declare sensitive ([StateViewSensitivities]);
  * - no early refresh (`refreshWindow = off()`): the owner writes every fresh commit's version after it commits, so a
  *   refresh would only read the owner again, over HTTP on a reader. The declaration keeps CoCache's global
  *   `cocache.defaults.cache.refresh-window` off these caches; `cocache.caches.[wow.<context>.<aggregate>].refresh-window`
@@ -90,9 +92,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   `wow.v2.<context>.<aggregate>`) rather than sharing `wow.<context>.<aggregate>`. `META-INF/wow/state-views.txt`
  *   remains at `#format 1` within 10.x.
  * - **Additive fields & masking**: additive optional state fields are naturally preserved across mixed-minor nodes
- *   because Redis holds the owner's raw masked JSON. Adding `@Sensitive` masking to an existing field changes the
- *   state's `schemaFingerprint`, causing an older owner's [StateViewSink] to evict rather than write unmasked values;
- *   clear stale pre-upgrade cache entries after rolling out the new mask.
+ *   because Redis holds the owner's raw masked JSON. Adding, removing or changing `@Sensitive` on an existing field
+ *   changes the state's `sensitivityFingerprint` and never its `schemaFingerprint`. A [StateViewSink] evicts a state
+ *   whose record tells another one than its node's Manifest gives, and every state while an owner of another release
+ *   writes the cache too ([StateViewSensitivities], under the key `sensitivity`), rather than mask it by the rules of
+ *   one of them. What an owner of the earlier release cached before a newer one started stays until it expires or its
+ *   aggregate commits, so clear the cache's entries once the last of them stopped.
  * - **Domain enums & polymorphism**: domain enums with `@JsonEnumDefaultValue` degrade to their default constant on
  *   unknown values; adding a constant to a domain enum without `@JsonEnumDefaultValue` or a subtype to `@JsonSubTypes`
  *   requires upgrading readers first. If an older reader still encounters an undecodable cached state, the valid JSON
@@ -134,7 +139,7 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
         return typed as Typed<V>
     }
 
-    /** The one cache of [type], which holds its states under a [StateKey] and its marks under a [MarkKey]. */
+    /** The one cache of [type], which holds its states under a [StateKey] and what is beside them under a [MetadataKey]. */
     @Suppress("UNCHECKED_CAST") // A cache only encodes a key and hands it to the loader, and both take either.
     private fun <V : Any> created(viewType: Class<V>, type: AggregateType): Typed<V> {
         val cache = create(type)
@@ -142,7 +147,7 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
         return Typed(
             viewType,
             cache as SuspendingVersionedCache<StateKey, JsonNode>,
-            StateViewMarks(cache as SuspendingVersionedCache<MarkKey, JsonNode>, admin),
+            StateViewMarks(cache as SuspendingVersionedCache<MetadataKey, JsonNode>, admin),
         )
     }
 
@@ -208,9 +213,11 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
             } catch (unavailable: StateViewUnavailableException) {
                 unavailable
             } catch (failure: JacksonException) {
+                // By its reason: a codec's own message quotes the state's value it could not read.
                 StateViewUnavailableException(
                     keys,
-                    "The states $keys in $name cannot be decoded as ${viewType.name}: ${failure.message}",
+                    "The states $keys in $name cannot be decoded as ${viewType.name}: " +
+                        "${FailureReasons.DEFAULT.reasonOf(failure)}.",
                     failure,
                 )
             } catch (failure: RuntimeException) {
@@ -219,22 +226,26 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
                 }
                 StateViewUnavailableException(
                     keys,
-                    "The states $keys in $name cannot be served now: ${failure.message}",
+                    "The states $keys in $name cannot be served now: ${FailureReasons.DEFAULT.reasonOf(failure)}.",
                     failure,
                 )
             }
             throw reported(failure)
         }
 
-        /** [failure], logged at WARN when it is the first since the cache last served a read, else at DEBUG. */
+        /**
+         * [failure], logged at WARN when it is the first since the cache last served a read, else at DEBUG: without the
+         * messages of its causes when a describer knows one, which may quote a cached value ([FailureReasons.forLog]).
+         */
         private fun reported(failure: StateViewUnavailableException): StateViewUnavailableException {
+            val logged = FailureReasons.DEFAULT.forLog(failure)
             if (outage.compareAndSet(false, true)) {
-                logger.warn(failure) {
+                logger.warn(logged) {
                     "The cache $name cannot serve its states now: ${failure.message} Its readers that fall back do " +
                         "so until it serves again; further failures until then are logged at DEBUG."
                 }
             } else {
-                logger.debug(failure) { failure.message }
+                logger.debug(logged) { failure.message }
             }
             return failure
         }
@@ -307,11 +318,11 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
 
         /**
          * The spec of the shared raw JSON cache of [type]'s states, misses read through [queries], and of the marks
-         * beside them ([StateViewMarks]): its keys are [StateKey]s and [MarkKey]s.
+         * beside them ([StateViewMarks]): its keys are [StateKey]s and [MetadataKey]s.
          */
         internal fun rawSpecOf(type: AggregateType, queries: () -> QueryApi): VersionedCacheSpec<Any, JsonNode> =
             versionedCacheSpec(nameOf(type)) {
-                keyEncoder = KeyEncoder { key -> if (key is MarkKey) key.text else textOf(key as StateKey) }
+                keyEncoder = KeyEncoder { key -> if (key is MetadataKey) key.text else textOf(key as StateKey) }
                 codec = RawStateCodec
                 suspendingVersionedLoader(StatesLoader(StateViewLoader(type, queries)))
                 policy { fills() }
@@ -319,7 +330,7 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
     }
 }
 
-/** Loads the [states] of a cache that holds marks beside them: a mark has no owner to read it from. */
+/** Loads the [states] of a cache that holds [MetadataKey]s' entries beside them, which have no owner to be read from. */
 private class StatesLoader(private val states: StateViewLoader) : SuspendingCacheLoader<Any, Versioned<JsonNode?>> {
     override suspend fun load(key: Any): Versioned<JsonNode?>? = if (key is StateKey) states.load(key) else null
 

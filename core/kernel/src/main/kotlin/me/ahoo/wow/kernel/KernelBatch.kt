@@ -149,7 +149,12 @@ internal class Batching(
         null
     } catch (failure: Throwable) {
         Fatals.fatalIn(failure)?.let { throw it }
-        logger.debug(failure) { "A batch of ${model.type} starts nothing: its first command's state does not load." }
+        if (logger.isDebugEnabled()) {
+            logger.debug(FailureReasons.DEFAULT.forLog(failure)) {
+                "A batch of ${model.type} starts nothing: its first command's state does not load " +
+                    "(${FailureReasons.DEFAULT.reasonOf(failure)})."
+            }
+        }
         null
     }
 
@@ -502,7 +507,9 @@ private class FailedLookups {
             }
         } catch (backend: CancellationException) {
             cancelled = true
-            logger.debug(backend) { "A lookup of ${requests.ref}'s failed batch was cancelled by its backend." }
+            logger.debug(FailureReasons.DEFAULT.forLog(backend)) {
+                "A lookup of ${requests.ref}'s failed batch was cancelled by its backend."
+            }
             null
         } catch (
             @Suppress("TooGenericExceptionCaught") // Remembered (StorageUnavailableException), then thrown unchanged.
@@ -523,7 +530,7 @@ private class FailedLookups {
 private suspend fun AttemptScope.compensateLogged(command: Command<*>, cause: Throwable) {
     val failures = CompensationFailures(command, cause)
     compensate(failures)
-    if (failures.suppressed.isNotEmpty()) logger.warn(failures) { failures.message }
+    if (failures.suppressed.isNotEmpty()) logger.warn(FailureReasons.DEFAULT.forLog(failures)) { failures.message }
 }
 
 /**

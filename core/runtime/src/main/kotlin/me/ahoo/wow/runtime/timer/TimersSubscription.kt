@@ -25,6 +25,7 @@ import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
@@ -117,7 +118,7 @@ class TimersSubscription(
         } catch (failure: Throwable) {
             Fatals.fatalIn(failure)?.let { throw it }
             val unreadable = UnreadableScheduleRuleException.of(set.key, set.rule, failure)
-            logger.debug(unreadable) {
+            logger.debug(FailureReasons.DEFAULT.forLog(unreadable)) {
                 "The rule of schedule ${set.key} on ${stream.ref}@${stream.version} cannot be read on this node."
             }
             throw unreadable
@@ -144,7 +145,7 @@ class TimersSubscription(
             UnreadableScheduleRuleException.Part.NEXT_TIME,
             failure,
         )
-        logger.debug(unreadable) {
+        logger.debug(FailureReasons.DEFAULT.forLog(unreadable)) {
             "The rule of schedule $key on ${stream.ref}@${stream.version} cannot be read on this node."
         }
         throw unreadable

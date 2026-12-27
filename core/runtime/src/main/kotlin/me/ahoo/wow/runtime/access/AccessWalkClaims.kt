@@ -21,6 +21,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
@@ -39,6 +40,8 @@ internal class AccessWalkClaims(
     private val logOf: (AggregateType) -> EventLog?,
     private val membership: ModelMembership,
     private val epochs: ClaimEpochs<AggregateType>,
+    /** Whether this node has nothing left to stamp in a type's walk, though it is not completed ([PartialScan.done]). */
+    private val scanDone: (AggregateType, AccessWalk) -> Boolean = { _, _ -> false },
 ) {
     /** The walk of each type as last read or claimed. */
     private val walked = ConcurrentHashMap<AggregateType, AccessWalk>()
@@ -109,8 +112,9 @@ internal class AccessWalkClaims(
                 failure: Exception,
             ) {
                 if (throwOnFailure) throw failure
-                logger.warn(failure) {
-                    "Could not check foreign access walk of $type on startup; maintenance retries."
+                logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
+                    "Could not check foreign access walk of $type on startup " +
+                        "(${FailureReasons.DEFAULT.reasonOf(failure)}); maintenance retries."
                 }
             }
         }
@@ -222,15 +226,17 @@ internal class AccessWalkClaims(
             }
             return
         }
+        // A walk this node scanned to its end went as far here as a completed one: claiming it again undoes no progress.
+        val ended = current.completed || scanDone(type, current)
         if (current.crossings > 0 || crossedEarlier || type in crossedLocally) {
-            if (!current.completed && type in restarted) {
+            if (!ended && type in restarted) {
                 return
             }
             if (claimOver(type, walks, current.schema, current)) {
                 crossedLocally -= type
-                if (current.completed) restarted -= type else restarted += type
+                if (ended) restarted -= type else restarted += type
             }
-        } else if (current.completed) {
+        } else if (ended) {
             restarted -= type
         }
     }

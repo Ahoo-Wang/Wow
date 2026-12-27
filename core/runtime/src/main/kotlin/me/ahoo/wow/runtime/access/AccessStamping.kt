@@ -89,6 +89,12 @@ class AccessStampOptions @InternalWowApi constructor(
  * The built-in subscription [NAME] of one bounded context: keeps the access attributes of each aggregate's history its
  * current ones, fenced by the claim epoch cached in [epochs] and confirmed against [AccessWalking.readWalk] at most
  * once per delivered batch when an entry's epoch does not match this node's own claim.
+ *
+ * An entry the model of before committed, or one without attributes, is caught up on: its history is stamped with the
+ * attributes of its current state, through the entry at the least and as far as each Sink that writes another store of
+ * the history has checkpointed; a later stream is caught up on at its own entry. Where this node computes only a part of
+ * that state ([PartialStateAccessException]), or while such a Sink has not checkpointed past the entry
+ * ([TargetCatchUpPendingException]), it fails: it is tried again, then parked, and never taken for done.
  */
 @InternalWowApi
 class AccessStamping(
@@ -220,7 +226,7 @@ class AccessStamping(
         last.remove(ref)
         if (access == null) {
             if (!walking.covers(ref.type, entry.position)) {
-                walking.stampCurrent(model, ref, Cause.CATCH_UP, epoch = 0)
+                catchUp(entry, model, walking, epoch = 0)
             }
             return
         }
@@ -249,7 +255,11 @@ class AccessStamping(
         val stream = entry.stream
         val ref = stream.ref
         val access = stream.access
-        if (access != null && (entry.retried || stream.accessEpoch == walk.epoch)) {
+        // A retried entry of another epoch is followed as it was committed, and the history stamped once its aggregate's
+        // entries are handled ([subscription]'s afterRetry); but where a Sink writes another store of the history, it
+        // is what that store waits for, so it is caught up on as when it was parked.
+        val followed = stream.accessEpoch == walk.epoch || (entry.retried && !walking.waitsForTargets(ref.type))
+        if (access != null && followed) {
             stampOwn(ref, stream.version, access, stream.accessEpoch, stamps)
             return
         }
@@ -257,9 +267,10 @@ class AccessStamping(
             last.remove(ref)
             return
         }
+        // Through the version the last stamp reached: a stream past it, which a Sink had not passed, is stamped here.
         val caughtUp = last[ref]?.let { it.version >= stream.version && it.epoch == walk.epoch } == true
         if (!caughtUp) {
-            val stamped = walking.stampCurrent(model, ref, Cause.CATCH_UP, walk.epoch)
+            val stamped = catchUp(entry, model, walking, walk.epoch)
             val current = epochs.get(ref.type)
             if (stamped != null && (current == 0 || current == walk.epoch)) {
                 last[ref] = stamped
@@ -267,6 +278,18 @@ class AccessStamping(
                 last.remove(ref)
             }
         }
+    }
+
+    /** Stamps the history of [entry]'s aggregate with the attributes of its current state; null when nothing is stamped. */
+    private suspend fun catchUp(
+        entry: SubscribedEntry,
+        model: AggregateModel<*>,
+        walking: AccessWalking,
+        epoch: Int,
+    ): Stamped? = if (entry.retried) {
+        walking.stampCurrentRetried(model, entry.ref, epoch, entry.position)
+    } else {
+        walking.stampCurrent(model, entry.ref, Cause.CATCH_UP, epoch, entry.position)
     }
 
     private suspend fun stampUnderForeignWalk(

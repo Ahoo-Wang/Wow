@@ -13,28 +13,20 @@
 
 package me.ahoo.wow.cocache
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import me.ahoo.cocache.api.CacheReadException
 import me.ahoo.cocache.api.SuspendingVersionedCache
 import me.ahoo.cocache.api.Versioned
 import me.ahoo.cocache.core.CacheAdmin
-import me.ahoo.cocache.core.KeyInspection.RemoteState
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.sink.CommitMark
 import tools.jackson.databind.JsonNode
 import java.time.Duration
 
-/**
- * The key of the mark of a log [partition] in a state view cache, stored as [text]. A state's key holds exactly one
- * `/`, between its tenant and its id, whose own are escaped ([StateViewCaches.textOf]), and this one none, so no
- * aggregate's key is a mark's.
- */
-internal data class MarkKey(val partition: Int) {
-    val text: String get() = "commit:$partition"
+/** The key of the mark of a log [partition] in a state view cache. */
+internal data class MarkKey(val partition: Int) : MetadataKey {
+    override val text: String get() = "commit:$partition"
+    override val role: String get() = "names the last commit written to it"
 }
 
 /**
@@ -45,11 +37,16 @@ internal data class MarkKey(val partition: Int) {
  * - **It has no end**, though a Redis short of memory may evict it before a state it stands for. One that lived as long
  *   as the states would expire before its state, since the mark is written first.
  * - **It lies under the type's key prefix**, in the cache of the states itself, so clearing the type clears it too.
+ *
+ * Beside them lies what the owners that write the cache now declare sensitive ([hasForeignSensitivity]).
  */
 internal class StateViewMarks(
-    private val cache: SuspendingVersionedCache<MarkKey, JsonNode>,
+    cache: SuspendingVersionedCache<MetadataKey, JsonNode>,
     private val admin: CacheAdmin,
 ) {
+    private val entries = MetadataEntries(cache, admin)
+    private val sensitivities = StateViewSensitivities(entries)
+
     /** What clears the type, in Redis and in the nodes that read it; and what keeps two logs apart on one Redis. */
     val remedy: String
         get() = "After a restore, delete the keys ${admin.keyspace.storagePrefix}* in Redis, then clear the local " +
@@ -59,38 +56,23 @@ internal class StateViewMarks(
 
     /** Names [mark] as the last commit of its partition, unless a later one is named. */
     suspend fun put(mark: CommitMark) {
-        cache.putIfNewer(MarkKey(mark.position.partition), treeOf(mark), mark.position.sequence, NO_END)
+        entries.put(MarkKey(mark.position.partition), treeOf(mark), mark.position.sequence, NO_END)
+    }
+
+    /** The mark of [partition], null when it has none: never because the shared cache cannot be reached. */
+    suspend fun of(partition: Int): CommitMark? {
+        val key = MarkKey(partition)
+        val held = entries.held(key) ?: return null
+        return markOf(key, held) ?: throw entries.unavailable(key, "read", "this version does not know its form")
     }
 
     /**
-     * The mark of [partition], null when it has none. Whether there is one is asked of the shared cache itself, never of
-     * a read through the cache: that one takes a shared cache it cannot reach for one that holds nothing, and asks the
-     * loader.
+     * Announces that an owner whose states have the sensitivity fingerprint [own] writes the cache at [now], and answers
+     * whether one of another fingerprint does, or cannot be told not to ([StateViewSensitivities.hasForeign]).
      */
-    suspend fun of(partition: Int): CommitMark? {
-        val key = MarkKey(partition)
-        val held = withContext(Dispatchers.IO) { admin.inspect(key.text) }.remote
-        return when (held.state) {
-            RemoteState.VALUE -> markOf(key, read(key)) ?: throw unreadable(key, "this version does not know its form")
-            RemoteState.MISS, RemoteState.ABSENT, RemoteState.LEASED -> null
-            else -> throw unreadable(key, held.error)
-        }
-    }
-
-    /** What the cache holds under [key], which it held a moment ago. */
-    private suspend fun read(key: MarkKey): Versioned<JsonNode> = try {
-        cache.getVersioned(key) ?: throw unreadable(key, "it is gone")
-    } catch (failed: CacheReadException) {
-        throw unreadable(key, failed.message, failed)
-    }
+    suspend fun hasForeignSensitivity(own: String, now: Long): Boolean = sensitivities.hasForeign(own, now)
 
     override fun toString(): String = "StateViewMarks(${admin.name})"
-
-    private fun unreadable(key: MarkKey, reason: String?, cause: Throwable? = null) = StorageUnavailableException(
-        "The entry ${key.text} of the cache ${admin.name}, which names the last commit written to it, cannot be " +
-            "read: $reason.",
-        cause,
-    )
 
     companion object {
         /** CoCache's longest lifetime, a hundred years: its writes at a version take no lifetime without an end. */

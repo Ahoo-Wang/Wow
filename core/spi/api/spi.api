@@ -1609,15 +1609,19 @@ public final class me/ahoo/wow/spi/state/PublishedState {
 	public static final field Companion Lme/ahoo/wow/spi/state/PublishedState$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getSchemaFingerprint ()Ljava/lang/String;
+	public final fun getSensitivityFingerprint ()Ljava/lang/String;
 	public final fun getState ()Ltools/jackson/databind/JsonNode;
 	public final fun getVersion ()I
 	public fun hashCode ()I
 	public static final fun of (ILjava/lang/String;Ltools/jackson/databind/JsonNode;)Lme/ahoo/wow/spi/state/PublishedState;
+	public static final fun of (ILjava/lang/String;Ltools/jackson/databind/JsonNode;Ljava/lang/String;)Lme/ahoo/wow/spi/state/PublishedState;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/state/PublishedState$Companion {
 	public final fun of (ILjava/lang/String;Ltools/jackson/databind/JsonNode;)Lme/ahoo/wow/spi/state/PublishedState;
+	public final fun of (ILjava/lang/String;Ltools/jackson/databind/JsonNode;Ljava/lang/String;)Lme/ahoo/wow/spi/state/PublishedState;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/state/PublishedState$Companion;ILjava/lang/String;Ltools/jackson/databind/JsonNode;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/spi/state/PublishedState;
 }
 
 public final class me/ahoo/wow/spi/state/StateEventPayload {
