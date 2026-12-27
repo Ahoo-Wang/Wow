@@ -7,7 +7,7 @@ description: "平台服务、wow-analytics-catalog-client、wow-cosid 与 wow-co
 
 # 模块配置项
 
-自带配置元数据的模块的键：平台服务（各自是独立的 Spring Boot 应用），以及仅当 wow-analytics-catalog-client、wow-cosid、wow-cocache 在类路径上时宿主才读取的数据集订阅、CosId、CoCache 键。每一节由对应模块的 `spring-configuration-metadata.json` 生成，说明取自源码，为英文；宿主的键见[配置项](./configuration)。
+自带配置元数据的模块的键：平台服务（各自是独立的 Spring Boot 应用），以及仅当 wow-analytics-catalog-client、wow-cosid、wow-cocache 在类路径上时宿主才读取的数据集订阅、CosId、CoCache 键。每一节由对应模块的 `spring-configuration-metadata.json` 生成，说明取自源码，为英文；宿主的键见[配置项](./configuration)，各键兼容级别见[配置键级别](../operate/configuration#key-levels)。
 
 ## Console relay
 
@@ -15,12 +15,12 @@ description: "平台服务、wow-analytics-catalog-client、wow-cosid 与 wow-co
 
 How the console connects to the view store service.
 
-| 键 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `wow.console.view-store.base-path` | `String` | `""` | Same-origin browser path prefix before `/view-store/...`; empty by default. |
-| `wow.console.view-store.enabled` | `Boolean` | `false` | Whether the console stores saved views, preferences, and dataset wordings in a view store service instead of browser storage. |
-| `wow.console.view-store.timeout` | `Duration` | `PT15S` | Maximum time the server-side relay waits for an upstream view store response; must be positive. |
-| `wow.console.view-store.upstream-url` | `String` | `""` | Optional internal HTTP or HTTPS base URL of the view store service for the server-side relay. |
+| 键 | 级别 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `wow.console.view-store.base-path` | 承诺 | `String` | `""` | Same-origin browser path prefix before `/view-store/...`; empty by default. |
+| `wow.console.view-store.enabled` | 承诺 | `Boolean` | `false` | Whether the console stores saved views, preferences, and dataset wordings in a view store service instead of browser storage. |
+| `wow.console.view-store.timeout` | 承诺 | `Duration` | `PT15S` | Maximum time the server-side relay waits for an upstream view store response; must be positive. |
+| `wow.console.view-store.upstream-url` | 承诺 | `String` | `""` | Optional internal HTTP or HTTPS base URL of the view store service for the server-side relay. |
 
 ## Analytics catalog
 
@@ -28,41 +28,41 @@ How the console connects to the view store service.
 
 The analytics catalog service's settings, `wow.analytics.catalog.*`: the warehouse whose tables and views are the sources, the accounts trusted to describe them, how the catalog watches them, and its datasets.
 
-| 键 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `wow.analytics.catalog.connection` | `String` | `default` | The name of the warehouse connection, the first part of each source's id. |
-| `wow.analytics.catalog.databases` | `List<String>` |  | The databases whose tables and views are sources; `wow.clickhouse.database` when empty. |
-| `wow.analytics.catalog.refresh-interval` | `Duration` | `PT30S` | How often the catalog compares `system.tables` and `wow_catalog` with what it saw last and brings each changed table's source up to date. |
-| `wow.analytics.catalog.require-publication-approval` | `Boolean` | `false` | Whether every publication takes an approver (`ApproveDatasetPublication`); a publication that reads sensitive values other than into a column that masks them, joins a source without its access policy (`REFERENCE_ONLY`), or lowers a protection, takes one either way. |
-| `wow.analytics.catalog.require-source-approval` | `Boolean` | `false` | Whether a dataset reads only the sources an approver approved (`ApproveSource`). |
-| `wow.analytics.catalog.trusted-writers` | `Map<String,List<String>>` |  | By warehouse account, the contexts whose tables the `wow_catalog` rows of that account are trusted to describe: the account each context's Sink inserts as. Nobody is trusted by default. |
+| 键 | 级别 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `wow.analytics.catalog.connection` | 实验性 | `String` | `default` | The name of the warehouse connection, the first part of each source's id. |
+| `wow.analytics.catalog.databases` | 实验性 | `List<String>` |  | The databases whose tables and views are sources; `wow.clickhouse.database` when empty. |
+| `wow.analytics.catalog.refresh-interval` | 实验性 | `Duration` | `PT30S` | How often the catalog compares `system.tables` and `wow_catalog` with what it saw last and brings each changed table's source up to date. |
+| `wow.analytics.catalog.require-publication-approval` | 实验性 | `Boolean` | `false` | Whether every publication takes an approver (`ApproveDatasetPublication`); a publication that reads sensitive values other than into a column that masks them, joins a source without its access policy (`REFERENCE_ONLY`), or lowers a protection, takes one either way. |
+| `wow.analytics.catalog.require-source-approval` | 实验性 | `Boolean` | `false` | Whether a dataset reads only the sources an approver approved (`ApproveSource`). |
+| `wow.analytics.catalog.trusted-writers` | 实验性 | `Map<String,List<String>>` |  | By warehouse account, the contexts whose tables the `wow_catalog` rows of that account are trusted to describe: the account each context's Sink inserts as. Nobody is trusted by default. |
 
 ### `wow.analytics.catalog.datasets`
 
 The datasets: where their views are created, how long a retired one is kept, and whether this node serves them.
 
-| 键 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `wow.analytics.catalog.datasets.database` | `String` | `wow_datasets` | The warehouse database the datasets' views are created in. |
-| `wow.analytics.catalog.datasets.reconcile-interval` | `Duration` | `PT5M` | How often this node reads every published dataset. |
-| `wow.analytics.catalog.datasets.refresh-interval` | `Duration` | `PT5S` | How often this node reads which published datasets changed. |
-| `wow.analytics.catalog.datasets.retention` | `Duration` | `PT168H` | How long a retired dataset's views are kept before they are dropped. |
+| 键 | 级别 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `wow.analytics.catalog.datasets.database` | 实验性 | `String` | `wow_datasets` | The warehouse database the datasets' views are created in. |
+| `wow.analytics.catalog.datasets.reconcile-interval` | 实验性 | `Duration` | `PT5M` | How often this node reads every published dataset. |
+| `wow.analytics.catalog.datasets.refresh-interval` | 实验性 | `Duration` | `PT5S` | How often this node reads which published datasets changed. |
+| `wow.analytics.catalog.datasets.retention` | 实验性 | `Duration` | `PT168H` | How long a retired dataset's views are kept before they are dropped. |
 
 ### `wow.analytics.catalog.datasets.serving`
 
 Whether this node serves the published datasets' queries.
 
-| 键 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `wow.analytics.catalog.datasets.serving.enabled` | `Boolean` | `true` | Whether this node serves the published datasets' queries. |
+| 键 | 级别 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `wow.analytics.catalog.datasets.serving.enabled` | 实验性 | `Boolean` | `true` | Whether this node serves the published datasets' queries. |
 
 ### `wow.analytics.catalog.watch`
 
 How the catalog watches the warehouse for changed tables.
 
-| 键 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `wow.analytics.catalog.watch.enabled` | `Boolean` | `true` | Whether the catalog watches the warehouse for changed tables at all. |
+| 键 | 级别 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `wow.analytics.catalog.watch.enabled` | 实验性 | `Boolean` | `true` | Whether the catalog watches the warehouse for changed tables at all. |
 
 ## Analytics catalog client
 
@@ -70,27 +70,27 @@ How the catalog watches the warehouse for changed tables.
 
 The `wow.query.dataset.*` settings of a node's subscription to an analytics catalog.
 
-| 键 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `wow.query.dataset.precedence` | `DatasetPrecedence` | `file-first` | How conflicts between file-declared dataset definitions and catalog-published datasets of the same name are resolved: `file-first` (default), `catalog-first`, or `reject-conflict`. |
+| 键 | 级别 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `wow.query.dataset.precedence` | 实验性 | `DatasetPrecedence` | `file-first` | How conflicts between file-declared dataset definitions and catalog-published datasets of the same name are resolved: `file-first` (default), `catalog-first`, or `reject-conflict`. |
 
 ### `wow.query.dataset.catalog`
 
 Subscription to an analytics catalog's incremental publication feed (`wow.query.dataset.catalog.*`).
 
-| 键 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `wow.query.dataset.catalog.app` | `String` |  | Optional application identifier sent as the `app` selector of the publication feed. |
-| `wow.query.dataset.catalog.channel` | `String` | `stable` | Distribution channel requested from the publication feed (`stable` by default). |
-| `wow.query.dataset.catalog.contexts` | `List<String>` |  | Bounded contexts sent as the `contexts` selector of the publication feed (OR matched). |
-| `wow.query.dataset.catalog.enabled` | `Boolean` | `false` | Whether this node subscribes to an analytics catalog's publication feed. |
-| `wow.query.dataset.catalog.endpoint` | `String` |  | Base URL of the analytics catalog service (for example `http://analytics-catalog:8087`). |
-| `wow.query.dataset.catalog.headers` | `Map<String,String>` |  | Additional HTTP headers sent on requests to the analytics catalog publication feed. |
-| `wow.query.dataset.catalog.lkg-path` | `String` |  | Optional disk path prefix for storing the last-known-good publication snapshot atomically for cold-start fallback. Each selection (`endpoint`, `app`, `contexts`, `tags`, and `channel`, with `contexts` and `tags` in their configured order, excluding `headers` and endpoint user info) has its own copy at `<lkg-path>.<digest>`, where `<digest>` is the first 16 hex digits of the selection URL's SHA-256. |
-| `wow.query.dataset.catalog.poll-interval` | `Duration` | `PT30S` | How often the subscriber polls the publication feed for incremental updates. |
-| `wow.query.dataset.catalog.reconcile-interval` | `Duration` | `PT5M` | How often the subscriber runs a full reconciliation without `since` to reconcile missed changes or deleted datasets (incremental polls already emit `RETIRED` withdrawal tombstones for retired, retargeted, or unmapped-channel datasets); `0` makes every poll a full one. |
-| `wow.query.dataset.catalog.request-timeout` | `Duration` | `PT10S` | HTTP request timeout for each call to the analytics catalog publication feed. |
-| `wow.query.dataset.catalog.tags` | `List<String>` |  | Domain tags sent as the `tags` selector of the publication feed (OR matched). |
+| 键 | 级别 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `wow.query.dataset.catalog.app` | 实验性 | `String` |  | Optional application identifier sent as the `app` selector of the publication feed. |
+| `wow.query.dataset.catalog.channel` | 实验性 | `String` | `stable` | Distribution channel requested from the publication feed (`stable` by default). |
+| `wow.query.dataset.catalog.contexts` | 实验性 | `List<String>` |  | Bounded contexts sent as the `contexts` selector of the publication feed (OR matched). |
+| `wow.query.dataset.catalog.enabled` | 实验性 | `Boolean` | `false` | Whether this node subscribes to an analytics catalog's publication feed. |
+| `wow.query.dataset.catalog.endpoint` | 实验性 | `String` |  | Base URL of the analytics catalog service (for example `http://analytics-catalog:8087`). |
+| `wow.query.dataset.catalog.headers` | 实验性 | `Map<String,String>` |  | Additional HTTP headers sent on requests to the analytics catalog publication feed. |
+| `wow.query.dataset.catalog.lkg-path` | 实验性 | `String` |  | Optional disk path prefix for storing the last-known-good publication snapshot atomically for cold-start fallback. Each selection (`endpoint`, `app`, `contexts`, `tags`, and `channel`, with `contexts` and `tags` in their configured order, excluding `headers` and endpoint user info) has its own copy at `<lkg-path>.<digest>`, where `<digest>` is the first 16 hex digits of the selection URL's SHA-256. |
+| `wow.query.dataset.catalog.poll-interval` | 实验性 | `Duration` | `PT30S` | How often the subscriber polls the publication feed for incremental updates. |
+| `wow.query.dataset.catalog.reconcile-interval` | 实验性 | `Duration` | `PT5M` | How often the subscriber runs a full reconciliation without `since` to reconcile missed changes or deleted datasets (incremental polls already emit `RETIRED` withdrawal tombstones for retired, retargeted, or unmapped-channel datasets); `0` makes every poll a full one. |
+| `wow.query.dataset.catalog.request-timeout` | 实验性 | `Duration` | `PT10S` | HTTP request timeout for each call to the analytics catalog publication feed. |
+| `wow.query.dataset.catalog.tags` | 实验性 | `List<String>` |  | Domain tags sent as the `tags` selector of the publication feed (OR matched). |
 
 ## Wow Insights
 
@@ -98,12 +98,12 @@ Subscription to an analytics catalog's incremental publication feed (`wow.query.
 
 Configuration of the Wow Insights Federated Dataset BFF (`wow.bff.datasets.*`): aggregates `GET /wow/dataset` across upstream Wow services and transparently proxies every request on an upstream's `/wow/dataset` or below it under a single same-origin prefix.
 
-| 键 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `wow.bff.datasets.connect-timeout` | `Duration` | `PT5S` | Maximum duration to wait when establishing a TCP connection to a dataset upstream. Positive. |
-| `wow.bff.datasets.prefix` | `String` | `/api/datasets` | URL path prefix under which upstream dataset routes are proxied (`{prefix}/{upstream}/wow/dataset/...`), starting with `/` and without a trailing `/`. |
-| `wow.bff.datasets.timeout` | `Duration` | `PT30S` | Maximum duration to wait for an upstream dataset directory response or proxy response read. Positive. |
-| `wow.bff.datasets.upstreams` | `Map<String,java.net.URI>` |  | Ordered map of upstream service names to their public HTTP base URLs (for example `wow.bff.datasets.upstreams.ordering=http://ordering:8080`). When two upstreams serve the same dataset name, the upstream listed first wins, of those that answered. `GET /wow/dataset` names each upstream that gave no listing in the member `missing` of its answer, which then has no `ETag`; one that refused the caller (401, 403) is not named. When none lists, it answers the refusal, or `503 wow.peer.unavailable` when none refused the caller. An upstream is a service itself: the paths of another such BFF are not proxied. When empty, `GET /wow/dataset` serves an empty dataset list. |
+| 键 | 级别 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `wow.bff.datasets.connect-timeout` | 实验性 | `Duration` | `PT5S` | Maximum duration to wait when establishing a TCP connection to a dataset upstream. Positive. |
+| `wow.bff.datasets.prefix` | 实验性 | `String` | `/api/datasets` | URL path prefix under which upstream dataset routes are proxied (`{prefix}/{upstream}/wow/dataset/...`), starting with `/` and without a trailing `/`. |
+| `wow.bff.datasets.timeout` | 实验性 | `Duration` | `PT30S` | Maximum duration to wait for an upstream dataset directory response or proxy response read. Positive. |
+| `wow.bff.datasets.upstreams` | 实验性 | `Map<String,java.net.URI>` |  | Ordered map of upstream service names to their public HTTP base URLs (for example `wow.bff.datasets.upstreams.ordering=http://ordering:8080`). When two upstreams serve the same dataset name, the upstream listed first wins, of those that answered. `GET /wow/dataset` names each upstream that gave no listing in the member `missing` of its answer, which then has no `ETag`; one that refused the caller (401, 403) is not named. When none lists, it answers the refusal, or `503 wow.peer.unavailable` when none refused the caller. An upstream is a service itself: the paths of another such BFF are not proxied. When empty, `GET /wow/dataset` serves an empty dataset list. |
 
 ## View store
 
@@ -111,9 +111,9 @@ Configuration of the Wow Insights Federated Dataset BFF (`wow.bff.datasets.*`): 
 
 The view store service's settings (`wow.view-store`, the 9.x starter's prefix).
 
-| 键 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `wow.view-store.system-views` | `List<SystemViewProperties>` |  | The read-only system views the service serves (ConfiguredSystemViews), each with its `tenant-id` and `app-id` (blank for every one), its `id` (not starting with `system:`), its `definition-id`, its `title` and its `config`, the engine's view configuration as JSON text. |
+| 键 | 级别 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `wow.view-store.system-views` | 承诺 | `List<SystemViewProperties>` |  | The read-only system views the service serves (ConfiguredSystemViews), each with its `tenant-id` and `app-id` (blank for every one), its `id` (not starting with `system:`), its `definition-id`, its `title` and its `config`, the engine's view configuration as JSON text. |
 
 ## CosId
 
@@ -121,9 +121,9 @@ The view store service's settings (`wow.view-store`, the 9.x starter's prefix).
 
 wow-cosid's settings, `wow.cosid.*`: the one default of each key, and the class its configuration metadata comes from. The module imports no Spring Boot, so WowCosIdAutoConfiguration reads its key from Spring's `Environment`, falling back to the default here; the host knows the key from the metadata this module ships.
 
-| 键 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `wow.cosid.aggregate-generator` | `String` | `default` | The CosId generator, by its name in `cosid.generators`, of the aggregate types that `wow.aggregates.[<context>.<aggregate>].id-generator` does not name and that have no CosId generator named after them (`<context>.<aggregate>`): CosId's `default` generator when not set. It must be one of CosId's generators, or the node does not start. The node's own ids (request, command, wait ids) are never CosId's. |
+| 键 | 级别 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `wow.cosid.aggregate-generator` | 承诺 | `String` | `default` | The CosId generator, by its name in `cosid.generators`, of the aggregate types that `wow.aggregates.[<context>.<aggregate>].id-generator` does not name and that have no CosId generator named after them (`<context>.<aggregate>`): CosId's `default` generator when not set. It must be one of CosId's generators, or the node does not start. The node's own ids (request, command, wait ids) are never CosId's. |
 
 ## CoCache
 
@@ -131,8 +131,8 @@ wow-cosid's settings, `wow.cosid.*`: the one default of each key, and the class 
 
 wow-cocache's settings, `wow.cocache.*`: the one default of each key, and the class its configuration metadata comes from. The module imports no Spring Boot, so WowCoCacheAutoConfiguration reads its keys from Spring's `Environment`, falling back to the defaults here; the host knows the keys from the metadata this module ships. A reader's settings of each cache (its local copies among them) are CoCache's own, `cocache.caches.[wow.<context>.<aggregate>].*`; what a reader fills lives for ten seconds at most, whatever they say.
 
-| 键 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `wow.cocache.publish` | `List<String>` |  | The aggregate types, `<context>.<aggregate>`, whose states this service writes into their caches after each commit; each must be one of the service's own, with a state its contract publishes. None when not set: a state no one reads pays no write. |
-| `wow.cocache.ttl` | `Duration` | `PT1H` | How long a state this service writes lives in the cache, a deleted aggregate's tombstone too. CoCache's own `ttl` of the cache does not reach it: that is the lifetime of what a reader fills, ten seconds at most. |
+| 键 | 级别 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `wow.cocache.publish` | 承诺 | `List<String>` |  | The aggregate types, `<context>.<aggregate>`, whose states this service writes into their caches after each commit; each must be one of the service's own, with a state its contract publishes. None when not set: a state no one reads pays no write. |
+| `wow.cocache.ttl` | 承诺 | `Duration` | `PT1H` | How long a state this service writes lives in the cache, a deleted aggregate's tombstone too. CoCache's own `ttl` of the cache does not reach it: that is the lifetime of what a reader fills, ten seconds at most. |
 

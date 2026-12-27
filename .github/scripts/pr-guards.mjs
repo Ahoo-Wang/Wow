@@ -30,7 +30,7 @@ const NAMED_DURATION =
   /\b(\w+)(?:: *(?:java\.time\.)?Duration\??)? *= *(\d[\d_]*\.(?:milliseconds|seconds|minutes|hours|days)|(?:java\.time\.)?Duration\.(?:ZERO|of(?:Millis|Seconds|Minutes|Hours|Days)\([\d_]+L?\)))/g;
 const ASSERTS =
   /\.assert\(\)|\bassert\w*[(<]|\bexpect\(|\bfun `|^(?:it|test)(?:\.\w+)*\(/;
-const KEY_ROW = /^\| `(wow\.[^`]+)` \| `[^`]*` \| (.*?) \| /;
+const KEY_ROW = /^\| `(wow\.[^`]+)` \| (?:([^|`]+) \| )?`[^`]*` \| (.*?) \| /;
 
 /** The lines a patch takes out or brings in; none for a file GitHub gives no patch of. */
 const lines = ({ patch = '' }, sign) =>
@@ -75,8 +75,18 @@ export function changedKeys(files) {
         .filter(({ filename }) => KEYS.test(filename))
         .flatMap(file => lines(file, sign))
         .flatMap(line => {
-          const [, key, value] = KEY_ROW.exec(line) ?? [];
-          return key ? [[key, value.replaceAll('`', '') || 'none']] : [];
+          const [, key, level, value] = KEY_ROW.exec(line) ?? [];
+          return key
+            ? [
+                [
+                  key,
+                  {
+                    level: level?.trim() ?? 'Promised',
+                    value: value.replaceAll('`', '') || 'none',
+                  },
+                ],
+              ]
+            : [];
         }),
     );
   const before = rows('-');
@@ -84,8 +94,19 @@ export function changedKeys(files) {
   return {
     added: after.filter(([key]) => !before.has(key)).map(([key]) => key),
     defaults: after
-      .filter(([key, now]) => before.has(key) && before.get(key) !== now)
-      .map(([key]) => ({ name: key, was: before.get(key) })),
+      .filter(
+        ([key, now]) => before.has(key) && before.get(key).value !== now.value,
+      )
+      .map(([key, now]) => {
+        const wasLevel = before.get(key).level;
+        const level =
+          wasLevel === now.level
+            ? now.level
+            : wasLevel === 'Promised' || now.level === 'Promised'
+              ? 'Promised'
+              : now.level;
+        return { name: key, was: before.get(key).value, level };
+      }),
   };
 }
 
@@ -114,31 +135,120 @@ function said(body, words) {
 const names = (text, name) =>
   text.split(/[\s,;:]+/).some(word => word === name);
 
+/** Normalized identifier (lowercase, dashes/underscores removed) for matching a key leaf to its Kotlin property. */
+const flatName = value => value.toLowerCase().replace(/[-_]/g, '');
+
+const ISO_DURATION =
+  /^P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$/;
+const KOTLIN_DURATION =
+  /^(\d[\d_]*)\.(milliseconds|seconds|minutes|hours|days)$/;
+const JAVA_DURATION =
+  /^(?:java\.time\.)?Duration\.(ZERO|of(Millis|Seconds|Minutes|Hours|Days)\(([\d_]+)L?\))$/;
+const UNIT_MS = {
+  milliseconds: 1,
+  Millis: 1,
+  seconds: 1000,
+  Seconds: 1000,
+  minutes: 60_000,
+  Minutes: 60_000,
+  hours: 3_600_000,
+  Hours: 3_600_000,
+  days: 86_400_000,
+  Days: 86_400_000,
+};
+
+/** Parses an ISO-8601 duration or Kotlin/Java Duration literal into milliseconds, or null when unparseable. */
+function durationMillis(expr) {
+  if (!expr) return null;
+  const iso = ISO_DURATION.exec(expr);
+  if (iso && (iso[1] || iso[2] || iso[3] || iso[4])) {
+    return Math.round(
+      Number(iso[1] ?? 0) * 86_400_000 +
+        Number(iso[2] ?? 0) * 3_600_000 +
+        Number(iso[3] ?? 0) * 60_000 +
+        Number(iso[4] ?? 0) * 1000,
+    );
+  }
+  const kt = KOTLIN_DURATION.exec(expr);
+  if (kt) return Number(kt[1].replaceAll('_', '')) * UNIT_MS[kt[2]];
+  const jv = JAVA_DURATION.exec(expr);
+  if (jv) {
+    if (jv[1] === 'ZERO') return 0;
+    return Number(jv[3].replaceAll('_', '')) * UNIT_MS[jv[2]];
+  }
+  return null;
+}
+
+/**
+ * Whether a changed Kotlin Duration `{ name, was, file }` is the default declaration of a changed Tuning key:
+ * its leaf name matches (`<leaf>` or `default<leaf>`), its old duration equals the key's old default, and its file
+ * path matches one of the key's prefix segments (so unrelated durations sharing a leaf name such as `ttl` stay guarded).
+ */
+function isTuningKeyDuration(duration, tuningKey) {
+  const parts = tuningKey.name.split('.');
+  const leaf = flatName(parts.at(-1));
+  const durName = flatName(duration.name);
+  if (durName !== leaf && durName !== `default${leaf}`) return false;
+  const durMs = durationMillis(duration.was);
+  const keyMs = durationMillis(tuningKey.was);
+  if (durMs === null || keyMs === null || durMs !== keyMs) return false;
+  const flatFile = flatName(duration.file);
+  const prefixSegments = parts
+    .slice(1, -1)
+    .map(seg => {
+      const flat = flatName(seg);
+      return flat.length > 3 ? flat.replace(/s$/, '') : flat;
+    })
+    .filter(seg => seg.length >= 3);
+  return prefixSegments.some(seg => flatFile.includes(seg));
+}
+
 /**
  * What the body has to say and does not, a line for each: of a duration or a
- * default that is not what it was, what it guards against and the owner's word,
- * or that it guards nothing, or more than before, and why; of a new key, the
- * issue with its gain. A line speaks for every place of its name.
+ * Promised/Experimental default that is not what it was, what it guards against
+ * and the owner's word, or that it guards nothing, or more than before, and
+ * why; of a Tuning default change, a `Default:` line for the release notes (no
+ * owner word needed, also covering its own Kotlin Duration declaration); of a
+ * new key, the issue with its gain. A line speaks for every place of its name.
  */
 export function unsaidLimits(files, body) {
   const { added, defaults } = changedKeys(files);
   const limits = said(body, 'Limit');
+  const defaultNotes = said(body, 'Default');
   const keys = said(body, 'Key');
+  const tuningDefaults = defaults.filter(({ level }) => level === 'Tuning');
+  const strictDefaults = defaults.filter(({ level }) => level !== 'Tuning');
+  const hasLimit = name =>
+    limits.some(
+      text =>
+        names(text, name) &&
+        /\b(guards nothing|tightens)[,:.]? +[^\s<]|\bOwner: *[^\s<]/i.test(
+          text,
+        ),
+    );
+  const hasDefault = name =>
+    hasLimit(name) ||
+    defaultNotes.some(
+      text => names(text, name) && /-> *[^\s<][^;]*; +[^\s<]/.test(text),
+    );
   return [
-    ...[...changedDurations(files), ...defaults]
-      .filter(
-        ({ name }) =>
-          !limits.some(
-            text =>
-              names(text, name) &&
-              /\b(guards nothing|tightens)[,:.]? +[^\s<]|\bOwner: *[^\s<]/i.test(
-                text,
-              ),
-          ),
-      )
+    ...[
+      ...changedDurations(files).filter(
+        duration =>
+          !tuningDefaults.some(key => isTuningKeyDuration(duration, key)),
+      ),
+      ...strictDefaults,
+    ]
+      .filter(({ name }) => !hasLimit(name))
       .map(
         ({ name, was }) =>
           `Limit: ${name} ${was} -> <now>; guards <against what>; Owner: <link, or what and when>`,
+      ),
+    ...tuningDefaults
+      .filter(({ name }) => !hasDefault(name))
+      .map(
+        ({ name, was }) =>
+          `Default: ${name} ${was} -> <now>; <effect for release notes>`,
       ),
     ...added
       .filter(

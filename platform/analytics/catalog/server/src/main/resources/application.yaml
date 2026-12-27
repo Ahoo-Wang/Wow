@@ -41,19 +41,17 @@ wow:
       # The warehouse accounts whose wow_catalog rows are trusted (decision D241 ③), each for the contexts its Sink
       # writes, such as `wow_sink: [ordering, payment]`. Nobody is trusted by default: no Wow table is adopted.
       trusted-writers: {}
-      # How often the catalog looks for changed tables and wow_catalog rows (decision D241 ④).
-      refresh-interval: 30s
+      # Polling cadence (refresh-interval) defaults to 30s (decision D241 ④).
       datasets:
         # The warehouse database the datasets' views are created in (decision D259): the catalog's account needs
         # CREATE DATABASE, CREATE VIEW and DROP VIEW there.
         database: wow_datasets
         # How long a retired dataset's views stay before they are dropped.
         retention: 7d
-        # Whether this node serves the published datasets' queries, and how often it reads what changed.
+        # Whether this node serves the published datasets' queries (refresh-interval defaults to 5s,
+        # reconcile-interval defaults to 5m).
         serving:
           enabled: true
-        refresh-interval: 5s
-        reconcile-interval: 5m
       # Whether a dataset reads only the sources an approver approved, and whether every publication takes an
       # approver (one computing from sensitive values or lowering a protection always does): both off by default.
       require-source-approval: false

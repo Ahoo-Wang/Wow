@@ -482,6 +482,15 @@ test('one more key or route, one that moved, a group, or other words add no labe
           '@@ -13,3 +13,4 @@\n     "etag" : "ETag",\n-    "rebuilding" : "Wow-Rebuilding"\n+    "rebuilding" : "Wow-Rebuilding",\n+    "more" : "Wow-More"\n   },',
       },
     ],
+    [
+      '4-column -> 5-column Level column addition and Tuning/Experimental -> Promised promotions',
+      {
+        [KEYS]:
+          '@@ -10,3 +10,3 @@\n-| `wow.ddl` | `Ddl` | `auto` | How the stores manage. |\n+| `wow.ddl` | Tuning | `Ddl` | `auto` | How the stores manage. |\n-| `wow.foo` | Tuning | `Duration` | `PT5S` | Foo. |\n+| `wow.foo` | Promised | `Duration` | `PT5S` | Foo. |\n-| `wow.bar` | Experimental | `Boolean` | `false` | Bar. |\n+| `wow.bar` | Promised | `Boolean` | `false` | Bar. |',
+        [CACHE]:
+          '@@ -12,4 +12,4 @@\n     "name" : "wow.cocache.ttl",\n     "type" : "java.time.Duration",\n-    "description" : "How long. Tuning: may change or be removed in a 10.x minor release.",\n+    "description" : "How long.",',
+      },
+    ],
   ])
     assert.deepEqual(
       breakingSurfaceFiles(
@@ -490,6 +499,68 @@ test('one more key or route, one that moved, a group, or other words add no labe
       [],
       why,
     );
+});
+
+test('demoting a Promised configuration key to Tuning or Experimental adds the label (#10497)', () => {
+  for (const [file, patch, expected] of [
+    [
+      KEYS,
+      '@@ -10,1 +10,1 @@\n-| `wow.ddl` | Promised | `Ddl` | `auto` | Policy. |\n+| `wow.ddl` | Tuning | `Ddl` | `auto` | Policy. |',
+      'wow.ddl (Promised -> Tuning)',
+    ],
+    [
+      KEYS,
+      '@@ -10,1 +10,1 @@\n-| `wow.ddl` | Promised | `Ddl` | `auto` | Policy. |\n+| `wow.ddl` | Experimental | `Ddl` | `auto` | Policy. |',
+      'wow.ddl (Promised -> Experimental)',
+    ],
+    [
+      CACHE,
+      '@@ -12,4 +12,4 @@\n     "name" : "wow.cocache.ttl",\n     "type" : "java.time.Duration",\n-    "description" : "How long.",\n+    "description" : "How long. Tuning: may change or be removed in a 10.x minor release.",',
+      'wow.cocache.ttl (Promised -> Tuning)',
+    ],
+    [
+      CACHE,
+      '@@ -12,4 +12,4 @@\n     "name" : "wow.cocache.ttl",\n     "type" : "java.time.Duration",\n-    "description" : "How long.",\n+    "description" : "How long. Experimental: may change or be removed in a 10.x minor release.",',
+      'wow.cocache.ttl (Promised -> Experimental)',
+    ],
+  ])
+    assert.deepEqual(
+      breakingSurfaceFiles([modified(file, patch)]),
+      [{ file, lines: [expected] }],
+      expected,
+    );
+  // A Promised key moved from a module to the host (or vice versa) as Tuning is still caught.
+  assert.deepEqual(
+    breakingSurfaceFiles([
+      modified(
+        CACHE,
+        '@@ -12,5 +12,0 @@\n-    "name" : "wow.cocache.ttl",\n-    "type" : "java.time.Duration",\n-    "description" : "How long.",',
+      ),
+      modified(
+        KEYS,
+        '@@ -10,0 +10,1 @@\n+| `wow.cocache.ttl` | Tuning | `Duration` | `PT1M` | How long. |',
+      ),
+    ]),
+    [{ file: CACHE, lines: ['wow.cocache.ttl (Promised -> Tuning)'] }],
+  );
+  // Removing a key reports its compatibility level so reviewers can tell Promised from Tuning/Experimental.
+  assert.deepEqual(
+    breakingSurfaceFiles([
+      modified(
+        KEYS,
+        '@@ -10,2 +10,0 @@\n-| `wow.ddl` | Promised | `Ddl` | `auto` | Policy. |\n-| `wow.executor.max-in-flight` | Tuning | `Integer` | `4096` | Knob. |',
+      ),
+    ]),
+    [
+      {
+        file: KEYS,
+        lines: [
+          'wow.ddl (Promised, removed)',
+          'wow.executor.max-in-flight (Tuning, removed)',
+        ],
+      },
+    ],
+  );
 });
 
 test('a group of the metadata is told from a key by its type', () => {

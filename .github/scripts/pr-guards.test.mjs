@@ -26,8 +26,8 @@ const SINK =
   'backends/clickhouse/src/main/kotlin/me/ahoo/wow/clickhouse/sink/ClickHouseSink.kt';
 const OPTIONS = SINK.replace('Sink.kt', 'SinkOptions.kt');
 const PAGE = 'documentation/docs/en/reference/configuration.md';
-const row = (key, value, words = 'x') =>
-  `| \`${key}\` | \`Duration\` | ${value && `\`${value}\``} | ${words} |`;
+const row = (key, value, words = 'x', level = 'Promised') =>
+  `| \`${key}\` | ${level} | \`Duration\` | ${value && `\`${value}\``} | ${words} |`;
 
 test('a duration that main code names is told when its value, its name or itself goes', () => {
   for (const [files, names] of [
@@ -109,8 +109,8 @@ test('a key is new or has another default; other words of its row are none', () 
   assert.deepEqual(changedKeys(files), {
     added: ['wow.stores.<name>.new'],
     defaults: [
-      { name: 'wow.a', was: 'PT1S' },
-      { name: 'wow.c', was: 'none' },
+      { name: 'wow.a', was: 'PT1S', level: 'Promised' },
+      { name: 'wow.c', was: 'none', level: 'Promised' },
     ],
   });
   // As the page writes them.
@@ -119,6 +119,17 @@ test('a key is new or has another default; other words of its row are none', () 
   assert.equal(
     changedKeys([file(PAGE, ...page.map(line => `+${line}`))]).added.length,
     page.length,
+  );
+  // Adding the Level column without changing any key's default reports no added key or changed default.
+  assert.deepEqual(
+    changedKeys([
+      file(
+        PAGE,
+        '-| `wow.d` | `Duration` | `PT5S` | desc |',
+        '+| `wow.d` | Tuning | `Duration` | `PT5S` | desc |',
+      ),
+    ]),
+    { added: [], defaults: [] },
   );
 });
 
@@ -169,6 +180,98 @@ test('the body says of each limit what it guards, and of each key where its gain
   assert.deepEqual(
     unsaidLimits([other], 'Limit: wow.y; guards nothing, x'),
     [],
+  );
+  // A Tuning key default change needs a release-note Default: line without Owner: (#10497),
+  // including when its Kotlin Duration property changes alongside it; Promised still needs Limit:.
+  const tuningOnly = file(
+    PAGE,
+    `-${row('wow.executor.max-in-flight', '4096', 'x', 'Tuning')}`,
+    `+${row('wow.executor.max-in-flight', '64', 'x', 'Tuning')}`,
+  );
+  assert.deepEqual(unsaidLimits([tuningOnly], ''), [
+    'Default: wow.executor.max-in-flight 4096 -> <now>; <effect for release notes>',
+  ]);
+  assert.deepEqual(
+    unsaidLimits(
+      [tuningOnly],
+      'Default: wow.executor.max-in-flight 4096 -> 64; caps concurrent lanes',
+    ),
+    [],
+  );
+  assert.equal(
+    unsaidLimits(
+      [tuningOnly],
+      'Default: wow.executor.max-in-flight 4096 -> <now>; <effect>',
+    ).length,
+    1,
+  );
+  const tuningDuration = [
+    file(
+      'host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot/ClusterProperties.kt',
+      '-    var leaseTtl: Duration = Duration.ofSeconds(10),',
+      '+    var leaseTtl: Duration = Duration.ofSeconds(15),',
+    ),
+    file(
+      PAGE,
+      `-${row('wow.cluster.lease-ttl', 'PT10S', 'x', 'Tuning')}`,
+      `+${row('wow.cluster.lease-ttl', 'PT15S', 'x', 'Tuning')}`,
+    ),
+  ];
+  assert.deepEqual(unsaidLimits(tuningDuration, ''), [
+    'Default: wow.cluster.lease-ttl PT10S -> <now>; <effect for release notes>',
+  ]);
+  assert.deepEqual(
+    unsaidLimits(
+      tuningDuration,
+      'Default: wow.cluster.lease-ttl PT10S -> PT15S; reduces lease churn',
+    ),
+    [],
+  );
+  // An unrelated Kotlin Duration sharing a leaf name (e.g. CoSecIdentity.ttl beside wow.shared-states.ttl)
+  // still requires Limit: even when its old duration happens to match.
+  const unrelatedSameLeaf = [
+    file(
+      'edge/cosec/src/main/kotlin/me/ahoo/wow/cosec/CoSecIdentity.kt',
+      '-    val ttl: Duration = Duration.ofHours(1),',
+      '+    val ttl: Duration = Duration.ofHours(24),',
+    ),
+    file(
+      'edge/cosec/src/main/kotlin/me/ahoo/wow/cosec/OtherIdentity.kt',
+      '-    val ttl: Duration = Duration.ofMinutes(1),',
+      '+    val ttl: Duration = Duration.ofMinutes(2),',
+    ),
+    file(
+      PAGE,
+      `-${row('wow.shared-states.ttl', 'PT1M', 'x', 'Tuning')}`,
+      `+${row('wow.shared-states.ttl', 'PT2M', 'x', 'Tuning')}`,
+    ),
+  ];
+  assert.deepEqual(
+    unsaidLimits(
+      unrelatedSameLeaf,
+      'Default: wow.shared-states.ttl PT1M -> PT2M; keeps states longer',
+    ),
+    [
+      'Limit: ttl Duration.ofHours(1) -> <now>; guards <against what>; Owner: <link, or what and when>',
+      'Limit: ttl Duration.ofMinutes(1) -> <now>; guards <against what>; Owner: <link, or what and when>',
+    ],
+  );
+  const demotedDefault = file(
+    PAGE,
+    `-${row('wow.demoted', 'PT1S', 'x', 'Promised')}`,
+    `+${row('wow.demoted', 'PT3S', 'x', 'Tuning')}`,
+  );
+  assert.equal(unsaidLimits([demotedDefault], '').length, 1);
+  assert.match(unsaidLimits([demotedDefault], '')[0], /^Limit: wow\.demoted /);
+  const promotedDefault = file(
+    PAGE,
+    `-${row('wow.promoted', 'PT1S', 'x', 'Tuning')}`,
+    `+${row('wow.promoted', 'PT3S', 'x', 'Promised')}`,
+  );
+  assert.equal(unsaidLimits([promotedDefault], '').length, 1);
+  assert.match(
+    unsaidLimits([promotedDefault], '')[0],
+    /^Limit: wow\.promoted /,
   );
   // What is asked for, copied and filled in, is enough.
   const asked = unsaidLimits(files, '')

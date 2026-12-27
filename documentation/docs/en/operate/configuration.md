@@ -70,7 +70,17 @@ So does a setting that would start and do nothing: a code under `wow.` in `wow.h
 
 Such a failure, and any other value the host cannot start with, is a `WowConfigurationException`, which Spring Boot reports at the end of the log as a failure analysis instead of a stack of bean creation errors: what is wrong, the key and its value, and the action to take.
 
-## Keys are checked
+## Key levels {#key-levels}
+
+Every `wow.*` key in [Configuration Keys](../reference/configuration) and [Module Configuration Keys](../reference/module-configuration) carries one of three compatibility levels within 10.x:
+
+| Level | Promise within 10.x |
+| --- | --- |
+| **Promised** | Keeps its name, meaning, and default value for the whole of 10.x (except where a security or defect fix explicitly documents a change). Holds keys that name a place, identity, credential, or stored value; switches or policies an operator decides; and operational bounds a caller, handler, or stopping pod meets. |
+| **Tuning** | Internal performance, polling, batching, or queue sizing knob. A 10.x minor release may rename it, remove it, or change its default, naming each change in the release notes. A minor release that removes a tuning key logs a warning at startup instead of refusing to start, so an existing configuration file still starts both adjacent minor versions during a rolling upgrade. |
+| **Experimental** | Tied to a feature or module shipping as experimental or incubating in 10.0 (such as `wow-cosec`, file-based dataset definitions, or the analytics catalog). A 10.x minor release may rename, remove, or change its default until the experimental marker is dropped, naming each change in the release notes. A minor release that removes an experimental key registers it as retired and logs a warning at startup instead of refusing to start, so an existing configuration file still starts both adjacent minor versions during a rolling upgrade. |
+
+## Keys are checked {#keys-are-checked}
 
 Spring ignores a key no property binds, so a misspelled key would leave its default in place without a word. When the host starts, it binds every `wow.*` key of the configuration metadata on the class path, and every option a provider declares, the way it then binds them. It stops on any key under `wow` that this binding does not read, however the key's root is written: Spring reads `Wow.cluster.forward-timeout` as `wow.cluster.forward-timeout`, so `Wow.cluster.forward-timout` is refused as `wow.cluster.forward-timout` is. A key Spring reads outside `wow` (`wowza.region`) is left alone, and so is one whose root itself is misspelt (`wwo.cluster.forward-timeout`): Spring does not read it as Wow's, and the check cannot tell it from another library's key. Under `wow`:
 

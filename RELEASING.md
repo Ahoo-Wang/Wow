@@ -11,7 +11,7 @@ How a version is chosen, prepared, checked, published and repaired. Maven, npm, 
 | Version | When | What it may hold |
 | --- | --- | --- |
 | `x.y.Z`, a patch | Users need a fix, and nothing merged since the last stable version breaks | Fixes and additions. No break of any kind |
-| `x.Y.0`, a minor | Something merged since then breaks, or new work is ready | Also breaks of what was marked as going to change (`@WowSpi`, `@ExperimentalWowApi`, the npm entries marked experimental), and of compiled callers whose sources still compile |
+| `x.Y.0`, a minor | Something merged since then breaks, or new work is ready | Also breaks of what was marked as going to change (`@WowSpi`, `@ExperimentalWowApi`, the npm entries marked experimental, and configuration keys marked `Tuning` or `Experimental`), and of compiled callers whose sources still compile |
 | `X.0.0`, a major | Something people build on has to go or change its meaning | Any break; what is stored stays readable or can be carried over whole |
 | `x.Y.0-rc.n`, before it `-beta.n` and `-alpha.n` | To try an `x.Y.0` out | Anything. It promises no compatibility and is not for production |
 

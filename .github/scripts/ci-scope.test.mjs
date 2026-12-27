@@ -1707,10 +1707,13 @@ test("the chart's packaged files and grace-period test run the JVM checks includ
     assert.ok(!scopes([path]).jvm, path);
 });
 
-test('the YAML of deploy/ checks its WOW_ variables, unless the JVM jobs run', () => {
+test('the YAML, templates and properties of deploy/ check their keys, unless the JVM jobs run', () => {
   for (const path of [
     'deploy/helm/wow-service/ci/minimal-values.yaml',
     'deploy/eshop-ordering/values.yaml',
+    'deploy/custom/helpers.tpl',
+    'deploy/custom/application.yml',
+    'deploy/custom/application.properties',
   ])
     assert.ok(scopes([path]).deployKeys, path);
   for (const path of [
@@ -1725,6 +1728,13 @@ test('the YAML of deploy/ checks its WOW_ variables, unless the JVM jobs run', (
       'deploy/eshop-ordering/values.yaml',
       'host/spring-boot/src/main/kotlin/A.kt',
     ]).deployKeys,
+  );
+  // A deploy/ file paired with a non-host JVM change still runs the host shard.
+  assert.ok(
+    jvmShards([
+      'deploy/eshop-ordering/values.yaml',
+      'platform/analytics/catalog/server/src/main/kotlin/Foo.kt',
+    ]).checkShards.includes('host'),
   );
 });
 
@@ -1751,6 +1761,26 @@ test('jvmShards narrows check and integration shards by the Gradle module depend
     checkShards: [],
     integrationShards: [],
   });
+
+  // Module configuration metadata and shipped configs under examples/ and platform/ also run the host shard for KeyLevelTest.
+  for (const [path, ownShard] of [
+    [
+      'extensions/cocache/src/main/resources/META-INF/spring-configuration-metadata.json',
+      'rest',
+    ],
+    [
+      'platform/analytics/catalog/server/src/main/resources/application.yaml',
+      'apps',
+    ],
+    [
+      'examples/eshop/ordering/ordering-server/src/main/resources/application.yaml',
+      'apps',
+    ],
+  ]) {
+    const shards = jvmShards([path]).checkShards;
+    assert.ok(shards.includes('host'), `host shard for ${path}`);
+    assert.ok(shards.includes(ownShard), `${ownShard} shard for ${path}`);
+  }
 
   // Leaf service main change runs only its own check & integration shards.
   assert.deepEqual(
