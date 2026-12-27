@@ -86,8 +86,9 @@ import java.time.format.DateTimeParseException
  * 3. The caller is kept in the tenants it reaches ([TenantPolicy.reaches]): a run in another is a 403, a timer there,
  *    of a job's instance too, a 404.
  * 4. The aggregate is one the caller itself may change ([access]), by its owner, its space and its access policy: the
- *    timer's, or the instance of the `TENANT` job to run, which has a space and no owner. Any other is a 404, as one
- *    that is not there. A host gives the node's ([OpsAggregateAccess.of]); the default checks the tenant alone.
+ *    timer's, or the instance of the `TENANT` job to run, which has a space and no owner. An aggregate the caller may
+ *    not read is a 404, as one that is not there; one it may read but not change is a 403 `wow.auth.forbidden`. A host
+ *    gives the node's ([OpsAggregateAccess.of]); the default checks the tenant alone.
  * 5. [authorizer] authorizes the operational action, [ScheduleJobs.RUN_JOB] on `schedule/<job>` or
  *    [Schedules.FIRE_TIMER] on `<aggregate>/<id>`.
  *
@@ -174,7 +175,11 @@ private class ScheduleOpsHandler(
             statuses.refuseConfined(caller, "fire the timer '$key' of job '$id'", context)
         }
         if (!access.allows(caller, owner, write = true)) {
-            throw noSchedule(owner, key)
+            throw if (access.allows(caller, owner, write = false)) {
+                forbidden(context, "Caller may not fire timer '$key' on $owner.")
+            } else {
+                noSchedule(owner, key)
+            }
         }
         authorize(caller, FIRE_TIMER_TYPE, owner)
         val result = executeFireTimer(FireTimerRequest(owner, key, now))

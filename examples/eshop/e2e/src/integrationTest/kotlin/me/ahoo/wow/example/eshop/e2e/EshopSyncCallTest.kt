@@ -106,14 +106,15 @@ class EshopSyncCallTest {
             // The entry, named in the body of the operator's routes (#6626).
             val parked = """"subscription":"$CHECKOUT_KEY","context":"eshop-basket","aggregate":"basket",""" +
                 """"tenantId":"${Caller.DEFAULT_TENANT}","id":"bob""""
-            fun read() = basket.post("/wow/ops/parked/entry", "{$parked}", emptyMap())
+            val operator = mapOf("Wow-User" to "operator")
+            fun read() = basket.post("/wow/ops/parked/entry", "{$parked}", operator)
             eventually("the basket parked", DEADLINE) { read().status == OK }
             down.calls.assert().isEqualTo(MAX_ATTEMPTS)
             read().body!!["reason"].asString().assert().contains("503")
             down.close()
 
             ordering(port).use { ordering ->
-                val retried = basket.post("/wow/ops/parked/retry", "{$parked}", emptyMap())
+                val retried = basket.post("/wow/ops/parked/retry", "{$parked}", operator)
                 retried.status.assert().describedAs(retried.text).isEqualTo(OK)
                 // The checkout waited for the basket's commit alone, so its answer named no order: bob's order is the
                 // ordering's one order that bob owns.

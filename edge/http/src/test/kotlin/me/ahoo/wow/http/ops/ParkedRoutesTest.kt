@@ -759,12 +759,12 @@ class ParkedRoutesTest {
     }
 
     @Test
-    fun `a listing that stops on entries it hides goes on from a sealed cursor, which tells nothing of them`(): Unit =
+    fun `a listing that stops on entries it hides continues across nodes via a stateless cursor revealing nothing`(): Unit =
         runBlocking {
             val accountType = AggregateType("shop", "account")
-            // As many as a listing reads at most, each before the one entry the caller may read.
-            repeat(1_000) { n ->
-                val hidden = accountType.ref(TENANT, "secret-$n")
+            // More than one request's scan bound (1,000), all hidden before the readable entry.
+            repeat(1_500) { n ->
+                val hidden = accountType.ref(TENANT, "secret-${"%04d".format(n)}")
                 ledger.replace(null, ParkedAggregate(ID, hidden, 0, 1, "secret", FAILED_AT))
             }
             park("c-1")
@@ -778,37 +778,42 @@ class ParkedRoutesTest {
                     access = access,
                 ) { _, _ -> null },
             ).build()
-            val client = web()
+            val nodeA = web()
+            val nodeB = web()
 
-            val first = client.list(""""limit":1""")
+            val first = nodeA.list(""""limit":1""")
             first.status.assert().isEqualTo(200)
             first.body!!["entries"].toList().assert().isEmpty()
             val next = first.body["next"].asString()
-            next.assert().startsWith("s1.")
-            val sealed = java.util.Base64.getUrlDecoder().decode(next.removePrefix("s1."))
-            String(sealed, Charsets.ISO_8859_1).assert().doesNotContain("secret", "account", TENANT, NAME)
-            // Nor is the same place sealed alike twice.
-            client.list(""""limit":1""").body!!["next"].asString().assert().isNotEqualTo(next)
+            next.assert().startsWith("p1.")
+            val decoded = String(java.util.Base64.getUrlDecoder().decode(next.removePrefix("p1.")))
+            decoded.assert().doesNotContain("secret", "account", TENANT, NAME)
+            decoded.assert().isEqualTo("1000")
             // The authorizer never hears of an entry whose aggregate the caller does not reach.
             actions.assert().isEmpty()
 
-            val second = client.list(""""limit":1,"after":"$next"""")
+            // A different node resumes seamlessly from node A's continuation cursor and reaches c-1.
+            val second = nodeB.list(""""limit":1,"after":"$next"""")
+            second.status.assert().isEqualTo(200)
             second.body!!["entries"].toList().map { it["aggregate"]["id"].asString() }.assert().containsExactly("c-1")
             second.body["next"].isNull.assert().isTrue()
 
-            // Changed, cut short, of another version, or sealed by another node: no cursor of this listing.
-            val changed = sealed.copyOf().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }
+            // Malformed, zero, negative, oversized, or unknown-prefix cursors are refused 400.
+            fun encodeP1(payload: String) =
+                "p1." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(payload.toByteArray())
             listOf(
-                "s1." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(changed),
-                next.dropLast(8),
-                "s1.",
-                "s1.AAAA",
-                "s1.not base64",
-                "s2." + next.removePrefix("s1."),
-                next.removePrefix("s1."),
-                web().list(""""limit":1""").body!!["next"].asString(),
+                "p1.",
+                "p1.not base64",
+                encodeP1("0"),
+                encodeP1("-5"),
+                encodeP1("abc"),
+                encodeP1("${ParkedCursors.MAX_SKIP + 1}"),
+                encodeP1("10\u0000bad-key"),
+                "s1." + next.removePrefix("p1."),
+                "p2." + next.removePrefix("p1."),
+                next.removePrefix("p1."),
             ).forEach { cursor ->
-                val refused = client.list(""""after":"$cursor"""")
+                val refused = nodeA.list(""""after":"$cursor"""")
                 refused.assertMalformed()
                 refused.body!!["detail"].asString().assert().describedAs(cursor)
                     .isEqualTo("after is not a cursor of this listing.")
@@ -816,11 +821,87 @@ class ParkedRoutesTest {
         }
 
     @Test
-    fun `an aggregate the caller does not reach answers as one not parked, before anyone authorizes it`(): Unit =
+    fun `an anchored continuation cursor resumes across nodes past hidden entries without naming them`(): Unit =
+        runBlocking {
+            val access = OpsAggregateAccess { _, ref, _ -> !ref.id.startsWith("b-secret-") }
+            val ledger2 = InMemoryFailureLedger()
+            val sub2 = SubscriptionRuntime(
+                testGroup("other2"),
+                log,
+                InMemoryCheckpointStore(),
+                ledger2,
+                listOf(Subscription(NAME, SubscriptionFilter("shop")) { }),
+            )
+            ledger2.replace(null, ParkedAggregate(ID, type.ref(TENANT, "a-0"), 0, 1, "boom", FAILED_AT))
+            repeat(1_500) { n ->
+                val hidden = type.ref(TENANT, "b-secret-${"%04d".format(n)}")
+                ledger2.replace(null, ParkedAggregate(ID, hidden, 0, 1, "secret", FAILED_AT))
+            }
+            ledger2.replace(null, ParkedAggregate(ID, type.ref(TENANT, "z-1"), 0, 1, "boom", FAILED_AT))
+            fun web2() = WebTestClient.bindToRouterFunction(
+                parkedRoutes(
+                    ParkedOps.of(listOf(sub2)),
+                    cartManifest(),
+                    authorizer,
+                    headerCallers,
+                    access = access,
+                ) { _, _ -> null },
+            ).build()
+            val anchoredFirst = web2().list(""""limit":2""")
+            anchoredFirst.status.assert().isEqualTo(200)
+            val firstIds = anchoredFirst.body!!["entries"].toList().map { it["aggregate"]["id"].asString() }
+            firstIds.assert().containsExactly("a-0")
+            val anchoredNext = anchoredFirst.body["next"].asString()
+            anchoredNext.assert().startsWith("p1.")
+            String(java.util.Base64.getUrlDecoder().decode(anchoredNext.removePrefix("p1.")))
+                .assert().contains("a-0").doesNotContain("b-secret")
+            val anchoredSecond = web2().list(""""limit":2,"after":"$anchoredNext"""")
+            anchoredSecond.status.assert().isEqualTo(200)
+            val secondIds = anchoredSecond.body!!["entries"].toList().map { it["aggregate"]["id"].asString() }
+            secondIds.assert().containsExactly("z-1")
+            anchoredSecond.body["next"].isNull.assert().isTrue()
+        }
+
+    @Test
+    fun `actions never return entry details or stale failedAt to a caller that may change but not read`(): Unit =
+        runBlocking {
+            park("w-1")
+            val writeOnly = WebTestClient.bindToRouterFunction(
+                parkedRoutes(
+                    ParkedOps.of(listOf(other)),
+                    cartManifest(),
+                    authorizer,
+                    headerCallers,
+                    access = { _, _, write -> write },
+                ) { _, _ -> null },
+            ).build()
+
+            writeOnly.read("w-1").status.assert().isEqualTo(404)
+            val marked = writeOnly.act(OpsPaths.MARK_RECOVERABLE, "w-1", """"recoverable":"unrecoverable"""")
+            marked.status.assert().isEqualTo(204)
+            marked.body.assert().isNull()
+
+            val applied = writeOnly.act(OpsPaths.APPLY_RETRY_SPEC, "w-1", """"maxRetries":2""")
+            applied.status.assert().isEqualTo(204)
+            applied.body.assert().isNull()
+
+            val stale = writeOnly.act(OpsPaths.SKIP, "w-1", """"failedAt":1""")
+            stale.status.assert().isEqualTo(409)
+            stale.body!!["detail"].asString().assert().doesNotContain(FAILED_AT.toString())
+
+            val retried = writeOnly.act(OpsPaths.RETRY, "w-1")
+            retried.status.assert().isEqualTo(202)
+            retried.body!!["outcome"].asString().assert().isEqualTo("requested")
+            retried.body.has("entry").assert().isFalse()
+            retried.body.toString().assert().doesNotContain("boom", "fromVersion", FAILED_AT.toString())
+        }
+
+    @Test
+    fun `an aggregate the caller does not reach answers 404 when hidden and 403 when readable only`(): Unit =
         runBlocking {
             park("a")
             val asked = CopyOnWriteArrayList<Boolean>()
-            fun web(authorizer: CommandAuthorizer?) = WebTestClient.bindToRouterFunction(
+            fun web(authorizer: CommandAuthorizer?, canRead: Boolean = false) = WebTestClient.bindToRouterFunction(
                 parkedRoutes(
                     ParkedOps.of(listOf(other)),
                     cartManifest(),
@@ -828,7 +909,7 @@ class ParkedRoutesTest {
                     headerCallers,
                     access = { _, ref, write ->
                         asked += write
-                        ref.id != "a"
+                        ref.id != "a" || (!write && canRead)
                     },
                 ) { _, _ -> null },
             ).build()
@@ -849,7 +930,19 @@ class ParkedRoutesTest {
                 // As the answer of an entry that is not there, but for the name.
                 hidden.body!!["detail"].asString().assert().isEqualTo("$KEY has not parked shop.cart/$TENANT/a.")
             }
-            asked.assert().containsExactly(false, true, true, true, true)
+            asked.assert().containsExactly(false, true, false, true, false, true, false, true, false)
+
+            // When the caller may read but not change the aggregate, actions answer 403 before the authorizer.
+            val readOnly = web(authorizer, canRead = true)
+            readOnly.read("a").status.assert().isEqualTo(200)
+            actions.clear()
+            (acts - OpsPaths.ENTRY).forEach { (action, members) ->
+                val forbidden = readOnly.act(action, "a", members)
+                forbidden.status.assert().describedAs(action).isEqualTo(403)
+                forbidden.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                actions.assert().isEmpty()
+            }
+
             val absent = client.read("absent")
             absent.body!!["detail"].asString().assert().isEqualTo("$KEY has not parked shop.cart/$TENANT/absent.")
             absent.body.propertyNames().toList().assert()

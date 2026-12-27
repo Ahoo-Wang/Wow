@@ -194,4 +194,38 @@ class OpsAggregateAccessTest {
             OpsAggregateAccess.TENANTS.allows(admin, ref, write = true).assert().isTrue()
             OpsAggregateAccess.TENANTS.allows(Caller.owner("alice", "other"), ref, write = false).assert().isFalse()
         }
+
+    @Test
+    fun `writes judge on the log head so a lagged snapshot never outlives an ownership move or attribute change`(): Unit =
+        runBlocking {
+            val bob = Caller.owner("bob", TENANT)
+            val staleAccess = mapOf("level" to "HIGH", "pages" to 12L, "sharedWith" to listOf("alice"))
+            val headAccess = mapOf("level" to "LOW", "pages" to 12L, "sharedWith" to listOf("bob"))
+            val stale = stateOf(ref, Scope("alice"), staleAccess)
+            val head = stateOf(ref, Scope("bob"), headAccess)
+            val reads = object : StateReads by StateReads.NONE {
+                override suspend fun latest(ref: AggregateRef): Snapshot<JsonNode> = stale
+                override suspend fun caughtUp(ref: AggregateRef): StateReads.CatchUp = StateReads.CatchUp.Head(head)
+            }
+            val model = modelOf(Ownership.OWNER)
+            val byDefault = OpsAggregateAccess.of(ModelRegistry(listOf(model)), reads, WritePolicies.NONE)
+            byDefault.allows(alice, ref, write = true).assert().isFalse()
+            byDefault.allows(bob, ref, write = true).assert().isTrue()
+
+            val policy = accessPolicy<Document> { readWrite { caller -> sharedWith contains caller.scope.ownerId!! } }
+            val byPolicy = OpsAggregateAccess.of(
+                ModelRegistry(listOf(model)),
+                reads,
+                WritePolicies { type -> policy.takeIf { type == model.type } },
+            )
+            byPolicy.allows(alice, ref, write = true).assert().isFalse()
+            byPolicy.allows(bob, ref, write = true).assert().isTrue()
+
+            val missingHead = object : StateReads by StateReads.NONE {
+                override suspend fun latest(ref: AggregateRef): Snapshot<JsonNode> = stale
+                override suspend fun caughtUp(ref: AggregateRef): StateReads.CatchUp = StateReads.CatchUp.Missing
+            }
+            val orphan = OpsAggregateAccess.of(ModelRegistry(listOf(model)), missingHead, WritePolicies.NONE)
+            orphan.allows(alice, ref, write = true).assert().isFalse()
+        }
 }

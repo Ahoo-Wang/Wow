@@ -13,72 +13,133 @@
 
 package me.ahoo.wow.http.ops
 
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.http.problem.Problem
+import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.runtime.node.ParkedKey
+import me.ahoo.wow.runtime.node.ParkedOps
+import me.ahoo.wow.runtime.node.ParkedView
 import me.ahoo.wow.spi.subscription.SubscriptionId
-import java.security.GeneralSecurityException
-import java.security.SecureRandom
+import me.ahoo.wow.spi.tenant.TenantPolicy
+import org.springframework.http.HttpStatus
 import java.util.Base64
-import javax.crypto.Cipher
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 
 /**
- * The cursors of a listing of the parked entries ([parkedRoutes]), each the key of an entry the next page starts after:
+ * The position a parked-entry listing resumes from: after [anchor] (null for the start of the ledger), having already
+ * skipped [skip] unreadable entries past it.
+ */
+internal data class ParkedCursor(val anchor: ParkedKey?, val skip: Int = 0)
+
+/**
+ * The cursors of a listing of the parked entries ([parkedRoutes]), stateless so any node of the service can continue a
+ * listing across load-balanced requests and restarts without ever naming an entry the caller may not see:
  *
  * - of an entry the page shows, in the clear ([encodeCursor]): whoever holds it has read the entry;
- * - of any other, sealed ([sealed]): the listing stopped at an entry its caller may not see, so the cursor tells its
- *   holder nothing of it, neither its aggregate nor, but for a rounded length, how long its names are.
- *
- * The key that seals is random, this object's alone and never stored. So a sealed cursor is one of the node that wrote
- * it until it restarts, and any other node refuses it as no cursor of its listing: the client then lists from the
- * start.
+ * - when the per-request scan bound stops on hidden entries ([continuation]): encodes only the last shown entry (or
+ *   none if nothing has been shown yet) plus the count of unreadable entries already scanned past it (`p1.<base64url>`).
  */
-internal class ParkedCursors {
-    private val random = SecureRandom()
-    private val key = SecretKeySpec(ByteArray(KEY_BYTES).also(random::nextBytes), "AES")
+internal object ParkedCursors {
+    /** Prefix for stateless continuation cursors: `.` is in no URL-safe Base64 text, so clear cursors never collide. */
+    const val CONTINUATION = "p1."
 
-    /** The cursor of [position], an entry its reader may not see. */
-    fun sealed(position: ParkedKey): String {
-        val iv = ByteArray(IV_BYTES).also(random::nextBytes)
-        val text = textOf(position).toByteArray()
-        // Rounded up with NULs, which no name or id holds.
-        val padded = text.copyOf((text.size / BLOCK_BYTES + 1) * BLOCK_BYTES)
-        return SEALED + encoder.encodeToString(iv + cipher(Cipher.ENCRYPT_MODE, iv).doFinal(padded))
+    /** Upper bound on [ParkedCursor.skip] accepted from a client, bounding ledger key scans per request. */
+    const val MAX_SKIP = 100_000
+
+    /** Minimum (and with `limit + 1`, maximum) entries inspected per listing request. */
+    const val MIN_SCANNED = 1_000
+
+    /** Encodes a continuation cursor naming only [anchor] (a shown entry or null) and [skip] unreadable entries. */
+    fun continuation(anchor: ParkedKey?, skip: Int): String {
+        require(skip in 1..MAX_SKIP) { "skip must be in 1..$MAX_SKIP: $skip" }
+        val payload = if (anchor == null) skip.toString() else "$skip$NUL${textOf(anchor)}"
+        return CONTINUATION + encoder.encodeToString(payload.toByteArray())
     }
 
-    /** The key [cursor] holds, in the clear or sealed by this object; null when no listing of it wrote it. */
-    fun read(cursor: String): ParkedKey? {
-        val sealed = cursor.startsWith(SEALED)
-        val bytes = bytesOf(cursor.removePrefix(SEALED)) ?: return null
-        return (if (sealed) opened(bytes) else String(bytes))?.let(::keyOf)
-    }
-
-    private fun opened(bytes: ByteArray): String? {
-        if (bytes.size <= IV_BYTES) {
-            return null
+    /** Decodes [cursor], clear or continuation; null when malformed or out of bounds. */
+    fun read(cursor: String): ParkedCursor? {
+        if (!cursor.startsWith(CONTINUATION)) {
+            return bytesOf(cursor)?.let { keyOf(String(it)) }?.let { ParkedCursor(it) }
         }
-        return try {
-            val text = cipher(Cipher.DECRYPT_MODE, bytes.copyOf(IV_BYTES))
-                .doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES)
-            String(text).trimEnd(NUL)
-        } catch (_: GeneralSecurityException) {
-            null
+        val bytes = bytesOf(cursor.removePrefix(CONTINUATION)) ?: return null
+        val text = String(bytes)
+        val sep = text.indexOf(NUL)
+        if (sep < 0) {
+            val skip = text.toIntOrNull()?.takeIf { it in 1..MAX_SKIP } ?: return null
+            return ParkedCursor(anchor = null, skip = skip)
         }
+        val skip = text.substring(0, sep).toIntOrNull()?.takeIf { it in 1..MAX_SKIP } ?: return null
+        val anchor = keyOf(text.substring(sep + 1)) ?: return null
+        return ParkedCursor(anchor = anchor, skip = skip)
     }
 
-    private fun cipher(mode: Int, iv: ByteArray): Cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-        init(mode, key, GCMParameterSpec(TAG_BITS, iv))
+    /**
+     * Up to [limit] entries after [after] that [readable] allows for [caller], plus the cursor of the next page:
+     * plaintext of the last shown entry when another readable entry follows, null at ledger end, or a stateless
+     * continuation cursor when the scan bound stops on hidden entries.
+     */
+    suspend fun page(
+        ops: ParkedOps,
+        caller: Caller,
+        subscription: SubscriptionId?,
+        after: ParkedCursor?,
+        limit: Int,
+        readable: suspend (AggregateRef) -> Boolean,
+    ): Pair<List<ParkedView>, String?> {
+        val tenant = TenantPolicy.confinedTo(caller)
+        var last = after?.anchor
+        var skipRemaining = after?.skip ?: 0
+        while (skipRemaining > 0) {
+            val batch = ops.list(subscription, last, minOf(skipRemaining, ParkedOps.MAX_LIMIT), tenant)
+            if (batch.entries.isEmpty()) return emptyList<ParkedView>() to null
+            last = keyOf(batch.entries.last())
+            skipRemaining -= batch.entries.size
+            if (batch.next == null) return emptyList<ParkedView>() to null
+        }
+        val shown = ArrayList<ParkedView>()
+        var anchor = after?.anchor
+        var hiddenSinceAnchor = after?.skip ?: 0
+        var left = maxOf(limit + 1, MIN_SCANNED)
+        while (left > 0) {
+            val size = maxOf(limit + 1 - shown.size, ParkedOps.DEFAULT_LIMIT).coerceAtMost(ParkedOps.MAX_LIMIT)
+            val read = ops.list(subscription, last, minOf(size, left), tenant)
+            if (read.entries.isEmpty()) return shown to null
+            for (view in read.entries) {
+                if (readable(view.entry.ref)) {
+                    if (shown.size == limit) return shown to encodeCursor(keyOf(shown.last()))
+                    shown += view
+                    anchor = keyOf(view)
+                    hiddenSinceAnchor = 0
+                } else {
+                    hiddenSinceAnchor++
+                }
+                last = keyOf(view)
+            }
+            if (read.next == null) return shown to null
+            left -= read.entries.size
+        }
+        return shown to nextCursor(shown, limit, anchor, hiddenSinceAnchor)
     }
 
-    private companion object {
-        /** What a sealed cursor starts with: the `.` is in no Base64 text, so no cursor in the clear starts so. */
-        const val SEALED = "s1."
-        const val KEY_BYTES = 32
-        const val IV_BYTES = 12
-        const val TAG_BITS = 128
-        const val BLOCK_BYTES = 256
+    private fun nextCursor(
+        shown: List<ParkedView>,
+        limit: Int,
+        anchor: ParkedKey?,
+        hiddenSinceAnchor: Int,
+    ): String = when {
+        shown.size == limit && hiddenSinceAnchor == 0 -> encodeCursor(keyOf(shown.last()))
+        hiddenSinceAnchor in 1..MAX_SKIP -> continuation(anchor, hiddenSinceAnchor)
+        shown.isNotEmpty() -> encodeCursor(keyOf(shown.last()))
+        else -> throw ProblemException(
+            Problem.ofStatus(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "Too many consecutive unreadable parked entries ($MAX_SKIP) to continue listing.",
+            ),
+        )
     }
+
+    private fun keyOf(view: ParkedView): ParkedKey = ParkedKey(view.id, view.entry.ref)
 }
 
 /** A listing's cursor in the clear: [key], of an entry the page shows, as URL-safe Base64 of [textOf] it. */

@@ -151,7 +151,7 @@ wow:
 两个接口均要求 `CommandAuthorizer.operational`（或 CoSec 动作 `wow.schedule.RunJob` / `wow.schedule.FireTimer`），租户严格取自请求体 `tenantId`（拒绝 `Wow-Scope`）。只有运维角色还不够：
 
 - **对 `SYSTEM` 或 `SHARDED` 任务的 `run-job`**，无论是否指明 `tenantId`，都要求可以跨作用域行事的调用方：处理函数为所有租户运行，`tenantId` 只把它们返回的命令限于一个租户（[涉及所有租户的动作](../operate/security#whole-service-actions)）。`TENANT` 任务由该租户的调用方运行；调用方在某个空间里行事时，任务实例要在同一个空间。
-- **`fire-timer`** 要求调用方自己就可以修改该聚合，按聚合的所有者、空间与访问策略判断；对其他调用方答 `404`，与不存在的定时器一样（[授权命令](../operate/security#authorize-commands)）。
+- **`fire-timer`** 要求调用方自己就可以修改该聚合，按聚合的所有者、空间与访问策略判断；读不到该聚合时答 `404`（与聚合不存在一样），能读但不能改时答 `403`（[授权命令](../operate/security#authorize-commands)）。
 
 ## 测试 {#test-it}
 

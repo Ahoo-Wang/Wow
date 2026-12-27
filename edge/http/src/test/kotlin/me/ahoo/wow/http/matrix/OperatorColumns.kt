@@ -94,9 +94,12 @@ enum class OperatorColumn(
     override fun toString(): String = key
 }
 
-/** What an operator's route answers for a cart that is parked: it reaches the cart, or it knows of none. */
+/** What an operator's route answers for a cart that is parked: it reaches the cart, refuses change, or knows of none. */
 enum class OperatorAnswer {
     REACHED,
+
+    /** The caller may read the cart, not change it: 403 `wow.auth.forbidden`, before the authorizer hears of it. */
+    FORBIDDEN,
 
     /** As for a cart that is not there; the authorizer was not asked of it, and nothing changed. */
     NOT_THERE,
@@ -110,7 +113,7 @@ fun operatorAnswerOf(case: OperatorCase, column: OperatorColumn): OperatorAnswer
  * ledger. Its operator's routes are built as a host builds them, the cart one of the node's own aggregates or, not
  * served, one of another context's, which the node's query API reads.
  */
-private class OperatorNode(case: OperatorCase) {
+private class OperatorNode(private val case: OperatorCase) {
     private val log = InMemoryEventLog(partitions = 2)
     private val snapshots = InMemorySnapshotStore()
     private val ledger = InMemoryFailureLedger()
@@ -178,15 +181,36 @@ private class OperatorNode(case: OperatorCase) {
             .bodyValue("{${bodyOf(column)}}").answer()
         val reached = when (column) {
             OperatorColumn.LIST -> listed(answer)
-            else -> answer.status != NOT_FOUND
+            else -> answer.status != NOT_FOUND && answer.status != FORBIDDEN
         }
         if (reached) {
-            check(answer.status in setOf(OK, ACCEPTED)) { "$column answered ${answer.status}: ${answer.body}" }
+            val expectedStatuses = if (!case.reads && column in setOf(
+                    OperatorColumn.MARK_RECOVERABLE,
+                    OperatorColumn.APPLY_RETRY_SPEC,
+                )
+            ) {
+                setOf(NO_CONTENT)
+            } else {
+                setOf(OK, ACCEPTED)
+            }
+            check(answer.status in expectedStatuses) { "$column answered ${answer.status}: ${answer.body}" }
             check(asked.toSet() == setOf("$REF")) { "$column was authorized on $asked." }
+            if (!case.reads && column.changes) {
+                val payload = answer.body?.toString().orEmpty()
+                check("c-1 failed" !in payload && "fromVersion" !in payload && "failedAt" !in payload) {
+                    "$column leaked entry details to a write-only caller: $payload"
+                }
+            }
             return OperatorAnswer.REACHED
         }
         check(asked.isEmpty()) { "$column asked the authorizer of an aggregate its caller does not reach: $asked." }
         check(entry() == before) { "$column changed the entry of an aggregate its caller does not reach." }
+        if (answer.status == FORBIDDEN) {
+            check(answer.body!!["code"].asString() == "wow.auth.forbidden") {
+                "$column answered 403 without wow.auth.forbidden: ${answer.body}"
+            }
+            return OperatorAnswer.FORBIDDEN
+        }
         return OperatorAnswer.NOT_THERE
     }
 
@@ -237,6 +261,8 @@ private class OperatorNode(case: OperatorCase) {
         const val NAME = "CartProjector.onAdded"
         const val OK = 200
         const val ACCEPTED = 202
+        const val NO_CONTENT = 204
+        const val FORBIDDEN = 403
         const val NOT_FOUND = 404
         val REF = cartType.ref(TENANT, CART)
     }

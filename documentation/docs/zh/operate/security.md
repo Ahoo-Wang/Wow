@@ -134,7 +134,7 @@ fun serviceRoutes(): ServiceRouteAuthorizer = ServiceRouteAuthorizer.ALLOW_ALL
 - **没有状态。** 聚合没有状态时（创建命令停放了，或历史读不出来），没有所有者和空间可以比较。跨作用域的调用方够得着它，不在任何空间里行事的租户级调用方也够得着；聚合属于租户时，该租户里不在任何空间里行事的调用方都够得着。有访问策略时，没有调用方能在这些路由上触及它。
 - **别的上下文。** 别的上下文的聚合，只有节点的 `NodeQueryApi` 能让调用方看到该聚合时才显示它的条目（Wow 自带的只读取本节点承载的上下文），并且从不在这里处理：到 [Ops 控制台](./ops-console)重试或跳过它。
 
-调用方够不着的，应答是 `404`，与不存在的条目或定时器一样，列表也不包含它。因此一页的条目可能少于 `limit`，甚至一条都没有，却仍有 `next`：把它原样作为 `after` 传回，直到它为 null。以 `s1.` 开头的 `next` 由写出它的节点密封，只有该节点在重启之前读得懂；换到别处就是 `400 wow.command.malformed`，这时不带 `after` 从头再列。
+调用方读不到的，应答是 `404`，与不存在的条目或聚合一样，列表也不包含它；调用方能读但不能改的聚合上的动作，应答是 `403 wow.auth.forbidden`。动作仅在调用方也能读该条目时才在应答中返回条目内容（以及过期的 `failedAt`）；否则 `mark-recoverable` 与 `apply-retry-spec` 返回 `204`。列表的一页条目可能少于 `limit`，甚至一条都没有，却仍有 `next`：把它原样作为 `after` 传回，直到它为 null。以 `p1.` 开头的 `next` 是无状态续页游标（仅记录最后展示的条目或空锚点与已跳过的不可读条数），服务内任意节点在负载均衡和重启后都能接着读。
 
 Wow 内置聚合的系统命令在公开端口上遵循同一规则：定时任务的命令（`POST /<context>/schedule/{id}/wow.schedule.enable-job`、`wow.schedule.reschedule-job` 和 `wow.schedule.disable-job`）以及聚合类型的快照重建（`POST /<context>/<aggregate>/wow.snapshot.rebuild-snapshot`）。除非服务的某个授权器决定它们，公开端口对所有调用方（包括匿名调用方）都拒绝它们（403 `wow.auth.forbidden`），宿主在启动时说明这一点。只管别的事、对不认识的命令不提异议的授权器不会放开它们：决定它们的授权器要说明这一点（`CommandAuthorizer.decidesOperational`）。CoSec 的授权器（`wow.cosec.authorizer.enabled`）决定它们，由策略把它们的动作（[见下文](#action-names)）授予运维人员。网关模式的服务没有 CoSec 授权器，用 `CommandAuthorizer.operational` 给出自己的授权器。公开端口拒绝它们，内部端口对经调用发出的调用方请求也同样拒绝：任务自己的命令、Saga 发出的命令，以及服务自己在内部端口上的调用（如 ops 的）照常发送。聚合的生命周期命令（`wow.lifecycle.*`）作用于聚合本身，与它的领域命令一样授权并检查作用域。
 

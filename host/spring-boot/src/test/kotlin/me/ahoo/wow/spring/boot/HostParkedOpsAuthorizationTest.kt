@@ -166,11 +166,12 @@ class HostParkedOpsAuthorizationTest {
             eventually { act(OpsPaths.ENTRY, teller) == 200 }
 
             act(OpsPaths.RETRY, teller).assert().isIn(200, 202)
-            // The policy lets an auditor read an account and change none, and hides it from any other operator.
+            // The policy lets an auditor read an account (403 on write) and hides it from any other operator (404).
             val auditor = staff("operator,auditor")
             act(OpsPaths.ENTRY, auditor).assert().isEqualTo(200)
-            act(OpsPaths.RETRY, auditor).assert().isEqualTo(404)
+            act(OpsPaths.RETRY, auditor).assert().isEqualTo(403)
             act(OpsPaths.ENTRY, staff("operator")).assert().isEqualTo(404)
+            act(OpsPaths.RETRY, staff("operator")).assert().isEqualTo(404)
         }
     }
 

@@ -66,7 +66,9 @@ fun interface OpsAggregateAccess {
         /**
          * The boundary of a node's aggregates. A caller reaches none outside its tenants ([TenantPolicy.reaches]).
          *
-         * Of an aggregate the node serves ([models]), judged on its latest state ([states]):
+         * Of an aggregate the node serves ([models]), judged on its latest state ([states]) for reads and on its log
+         * head ([StateReads.caughtUp]) for actions so a stale snapshot never outlives an ownership move or policy
+         * change:
          * - one an access policy governs ([policies]) is reached when the policy's predicate for the caller, `write` or
          *   `read`, holds of it, as its commands and reads are decided, and never without a state to compare;
          * - any other by the default rule ([ScopeAccess]) on its owner and space. Without a state, not created yet or
@@ -101,8 +103,8 @@ private class NodeAggregateAccess(
             return false
         }
         val model = models.find(ref.type) ?: return !write && isShownElsewhere(caller, ref)
-        val policy = policies.of(ref.type) ?: return allowsByDefault(caller, ref, model)
-        val state = stateOf(ref) ?: return false
+        val policy = policies.of(ref.type) ?: return allowsByDefault(caller, ref, model, write)
+        val state = stateOf(ref, current = write) ?: return false
         val acting =
             if (caller.isUnconfined) caller.copyWith(tenantId = ref.tenantId, scope = state.scope) else caller
         return allowsByPolicy(policy, acting, model, state, write)
@@ -111,10 +113,16 @@ private class NodeAggregateAccess(
     /** Whether this caller reaches every tenant, and so acts in the scope of the aggregate it asks for. */
     private val Caller.isUnconfined: Boolean get() = TenantPolicy.confinedTo(this) == null
 
-    private suspend fun allowsByDefault(caller: Caller, ref: AggregateRef, model: AggregateModel<*>): Boolean {
+    private suspend fun allowsByDefault(
+        caller: Caller,
+        ref: AggregateRef,
+        model: AggregateModel<*>,
+        write: Boolean,
+    ): Boolean {
         // One that may act across scopes acts in the aggregate's own: the rule restricts it in nothing.
         val rule = if (caller.isUnconfined) AccessPredicate.Allowed else ScopeAccess.of(caller, model.ownership)
-        return rule === AccessPredicate.Allowed || stateOf(ref)?.let { ScopeAccess.allows(rule, it.scope) } == true
+        return rule === AccessPredicate.Allowed ||
+            stateOf(ref, current = write)?.let { ScopeAccess.allows(rule, it.scope) } == true
     }
 
     private fun allowsByPolicy(
@@ -133,10 +141,23 @@ private class NodeAggregateAccess(
             }
     }
 
-    /** The latest state of [ref], a job's instance for its manual runs; null when there is none or it does not read. */
-    private suspend fun stateOf(ref: AggregateRef): Snapshot<JsonNode>? = readOrNull(ref) {
+    /**
+     * The state of [ref], a job's instance for its manual runs; null when there is none or it does not read. When
+     * [current], catches up to the log head ([StateReads.caughtUp]) so a lagged or parked snapshot cannot grant a
+     * former owner or revoked role write access.
+     */
+    private suspend fun stateOf(ref: AggregateRef, current: Boolean): Snapshot<JsonNode>? = readOrNull(ref) {
         val isJob = ref.type.name == ScheduleJobs.AGGREGATE
-        states.latest(if (isJob) ref.type.ref(ref.tenantId, ScheduleJobModel.jobOf(ref.id)) else ref)
+        val target = if (isJob) ref.type.ref(ref.tenantId, ScheduleJobModel.jobOf(ref.id)) else ref
+        if (!current) {
+            states.latest(target)
+        } else {
+            when (val caught = states.caughtUp(target)) {
+                is StateReads.CatchUp.Head -> caught.state
+                StateReads.CatchUp.NoSnapshot -> states.latest(target)
+                StateReads.CatchUp.Missing -> null
+            }
+        }
     }
 
     /** Whether the node's queries show [caller] the state of [ref], of a context this node does not serve. */

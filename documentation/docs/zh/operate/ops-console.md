@@ -123,7 +123,7 @@ wow:
   - `POST /wow/ops/parked/entry`
   - `POST /wow/ops/parked/retry`、`/skip`、`/mark-recoverable`、`/apply-retry-spec`
   - 请求体以 `{"subscription": "<context>.<processor.function>", "context": "…", "aggregate": "…", "tenantId": "…", "id": "…"}` 定位条目并附带动作参数（`failedAt`、`recoverable`、重试规格）。未知字段及 `Wow-Scope` 均以 `400` 拒绝（租户写在 `tenantId` 中，列表返回调用方可达的全部租户）。
-  - 由 `CommandAuthorizer` 按 `wow.ledger.Read` 与 `wow.ledger.*` 授权（未配置授权器时全部返回 `403` 并启动告警）。涉及 `SYSTEM`/`SHARDED` 全租户任务的条目需具备跨作用域权限（[涉及所有租户的动作](./security#whole-service-actions)）。
+  - 由 `CommandAuthorizer` 按 `wow.ledger.Read` 与 `wow.ledger.*` 授权（未配置授权器时全部返回 `403` 并启动告警），并在询问授权器前先受限于该聚合自身的所有者、空间与 `AccessPolicy` 边界（[授权命令](./security#authorize-commands)）。涉及 `SYSTEM`/`SHARDED` 全租户任务的条目需具备跨作用域权限（[涉及所有租户的动作](./security#whole-service-actions)）。本节点未承载的其他上下文聚合条目无法在此处执行动作，受 `AccessPolicy` 约束但尚无可读状态的条目也不会在此处显示——此类条目请通过 Ops 服务处理。
 - **订阅状态视图（`GET /wow/ops/subscriptions`）：** 只读展示服务全部订阅——键、组信息（`service`、`group` 为 `<context>` / `topic:<topic>` / `intake:<context>` 及可选 `incarnation`）、来源（`log`/`topic`）、停放数、各分区位点/头部/积压、`paused`/`throttled`/`stalled`（`stalledFor` 为 ISO-8601 时长，不含聚合 ID）及孤儿检查点（`orphans`）。需跨租户调用方（否则 `403`），按路由 `wow:ops.subscriptions` 授权。
 
 ### 查询索引 {#query-indexes}

@@ -31,8 +31,11 @@ class OperatorMatrixTest {
         columns = OperatorColumn.entries,
         known = emptyList(),
         rule = { row, column, answer ->
-            val reaches = if (column.changes) row.changes else row.reads
-            val expected = if (reaches) OperatorAnswer.REACHED else OperatorAnswer.NOT_THERE
+            val expected = when {
+                if (column.changes) row.changes else row.reads -> OperatorAnswer.REACHED
+                column.changes && row.reads -> OperatorAnswer.FORBIDDEN
+                else -> OperatorAnswer.NOT_THERE
+            }
             if (answer != expected) throw AssertionError("$row × $column: expected $expected, was $answer")
         },
         answer = { row, column -> Cell.Answered(operatorAnswerOf(row, column)) },

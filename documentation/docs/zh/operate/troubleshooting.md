@@ -32,7 +32,8 @@ outline: deep
 | 启动日志提示 | 原因 | 处置方式 |
 | --- | --- | --- |
 | No durable backend（没有持久后端） | 非开发 profile 下未提供 `DataSource` 或 `MongoClient` Bean | 配置 `spring.datasource.url`（类路径含 HikariCP）或 `spring.mongodb.uri`，提供存储 Bean，或显式设置 `wow.backend: memory` |
-| Nothing says who authorizes … of the public port（未说明公开端口由谁授权） | 非开发 profile 下，请求不由 CoSec 决定，且日志点名的某一类未说明：没有该类授权器 Bean、只有运维命令授权器（`CommandAuthorizer.operational*`），或查询面关闭（`wow.query.enabled: false`）时只配了自定义 `ReadAuthorizer` | 注册日志点名的 Bean（端口对所有人开放或由其他网关决定时，用该类型的 `ALLOW_ALL`；只管运维或关闭查询面时亦同），或交给 CoSec 决定（[说明由谁授权](./security#say-who-authorizes)） |
+| Nothing says who authorizes … of the public port（未说明公开端口由谁授权） | 非开发 profile 下，请求不由 CoSec 决定，且日志点名的某一类未说明：没有该类授权器 Bean，或只有运维命令授权器（`CommandAuthorizer.operational*`） | 注册日志点名的 Bean（端口对所有人开放或由其他网关决定时，用该类型的 `ALLOW_ALL`；只管运维时亦同），或交给 CoSec 决定（[说明由谁授权](./security#say-who-authorizes)） |
+| The service has beans of … and no query plane（存在策略/读授权器但未开启查询面） | 关闭了查询面（`wow.query.enabled: false`），但仍注册了 `AccessPolicy` 或除 `ReadAuthorizer.ALLOW_ALL` 以外的 `ReadAuthorizer`——任何模式（含开发 profile 与 CoSec）都会拒绝启动，因为状态/版本/时间/追踪读取不会询问它们 | 开启查询面（`wow.query.enabled: true`），或移除这些 Bean 并在由其他网关决定或开放读取时注册 `ReadAuthorizer.ALLOW_ALL`（[说明由谁授权](./security#say-who-authorizes)） |
 | The service's name is no name its nodes can state on the internal port | `wow.service`（或 `spring.application.name`）含非法字符（仅允许字母、数字、`.`、`_`、`-`）、非字母数字开头或超过 253 字符 | 重命名服务，确保所有节点及对端 `wow.callers` 一致 |
 | Subscription group … has no checkpoint, while this store holds those of group … under another service's name | 服务曾以另一个名字在这个存储上运行，检查点和停放的聚合都存在那个名字下 | 以旧名字启动：`wow.service`（没有时为 `spring.application.name`）和构建里的 `wow { service }` 都用它；新服务使用自己的存储（[配置服务](./configuration#what-must-match-across-nodes)） |
 | Unknown Wow configuration keys | `wow` 下存在拼错键（含任意大小写/环境变量形式 `Wow.…`、`wow_…`）、历史废弃键，或类路径缺少对应模块 | 修正键名、按日志链接迁移新键，或引入缺失模块（[配置服务](./configuration#keys-are-checked)） |
