@@ -51,7 +51,12 @@
       "recoverable" : "recoverable",
       "request" : "retry",
       "next_attempt_at" : 1760950815000,
-      "revision" : 3
+      "revision" : 3,
+      "parked" : true,
+      "skipped_from" : null,
+      "skipped_through" : null,
+      "awaited" : "{\"version\":1,\"retries\":2,\"automatic\":true,\"commands\":[\"cmd-await-1\"],\"receipt\":{\"partition\":0,\"position\":7,\"incarnation\":\"inc-rcpt\"},\"skippedVersions\":[1],\"coveredVersions\":[2,3]}",
+      "held_through" : 4
     }, {
       "service" : "shop-service",
       "subscription_context" : "shop",
@@ -76,7 +81,12 @@
       "recoverable" : "unrecoverable",
       "request" : "skip",
       "next_attempt_at" : null,
-      "revision" : 1
+      "revision" : 1,
+      "parked" : true,
+      "skipped_from" : null,
+      "skipped_through" : null,
+      "awaited" : null,
+      "held_through" : null
     }, {
       "service" : "shop-service",
       "subscription_context" : "shop",
@@ -101,7 +111,42 @@
       "recoverable" : "unknown",
       "request" : null,
       "next_attempt_at" : null,
-      "revision" : 0
+      "revision" : 0,
+      "parked" : true,
+      "skipped_from" : null,
+      "skipped_through" : null,
+      "awaited" : null,
+      "held_through" : null
+    }, {
+      "service" : "shop-service",
+      "subscription_context" : "shop",
+      "subscription" : "order.projector",
+      "context" : "shop",
+      "aggregate" : "order",
+      "tenant_id" : "t1",
+      "aggregate_id" : "ord-remains",
+      "parking_id" : "park-4",
+      "partition" : 3,
+      "from_version" : 1,
+      "reason" : "",
+      "failed_at" : 1760950804000,
+      "from_position" : 4,
+      "from_incarnation" : "inc-1",
+      "skip_only" : false,
+      "retries" : 0,
+      "last_retry_at" : null,
+      "retry_max_retries" : null,
+      "retry_initial_backoff_millis" : null,
+      "retry_claim_ttl_millis" : null,
+      "recoverable" : "unknown",
+      "request" : null,
+      "next_attempt_at" : 1761037200000,
+      "revision" : 2,
+      "parked" : false,
+      "skipped_from" : 1,
+      "skipped_through" : 4,
+      "awaited" : "{\"version\":2,\"retries\":1,\"automatic\":true,\"commands\":[\"cmd-await-2\"],\"receipt\":{\"partition\":0,\"position\":8,\"incarnation\":\"inc-rcpt\"},\"skippedVersions\":[1]}",
+      "held_through" : null
     } ],
     "wow_format" : [ {
       "structure" : "wow_checkpoint",

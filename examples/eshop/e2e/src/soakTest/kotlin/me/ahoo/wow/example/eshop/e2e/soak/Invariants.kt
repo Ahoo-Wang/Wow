@@ -88,8 +88,8 @@ class Invariants {
     )
     val parkedEmpty = Invariant(
         "parked.empty",
-        "The failure ledger (wow_failure_ledger) of every database is empty at the end; an entry seen while the " +
-            "soak ran is listed with its reason and the fault around it.",
+        "The failure ledger (wow_failure_ledger) of every database parks no aggregate at the end (parked is false in " +
+            "every entry left); an entry parked while the soak ran is listed with its reason and the fault around it.",
     )
     val waitsAnswered = Invariant(
         "waits.answered",

@@ -84,7 +84,10 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
     /** The sales ledger, telling the test when a resolve of the saga's entries has returned. */
     private val ledger: FailureLedger = object : FailureLedger by inner {
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
-            inner.parked(subscription, ref).also { found ->
+            row(subscription, ref)?.takeIf { it.parked }
+
+        override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            inner.row(subscription, ref).also { found ->
                 if (subscription == SAGA_SUBSCRIPTION && releaseV2.isCompleted && found != null) {
                     resolved?.complete(null)
                 }
@@ -240,7 +243,8 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
             outcome.assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
             eventually { parked(order) != null }
             parked(order)!!.fromVersion.assert().isEqualTo(1)
-            parked(order)!!.retries.assert().isEqualTo(1)
+            // An operator's retry is none of the automatic ones.
+            parked(order)!!.retries.assert().isEqualTo(0)
         }
 
     /** #8834: the other node reads the rejection while the retry walks; the retry's resolve leaves its park. */

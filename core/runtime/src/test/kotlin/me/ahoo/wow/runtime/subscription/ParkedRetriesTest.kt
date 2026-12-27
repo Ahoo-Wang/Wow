@@ -473,10 +473,10 @@ class ParkedRetriesTest {
             }
             val scope = CoroutineScope(SupervisorJob())
             try {
-                retries.scan(scope, listOf(id), all) { entries -> entries.map { null } }
+                retries.scan(scope, listOf(id), all) { null }
                 parked().assert().isEqualTo(entry)
 
-                retries.scan(scope, listOf(id), all) { entries -> entries.map { worker } }
+                retries.scan(scope, listOf(id), all) { worker }
                 told.assert().containsExactly(entry)
                 parked()!!.nextAttemptAt.assert().isEqualTo(clock.millis() + 1_000)
             } finally {
@@ -570,7 +570,7 @@ class ParkedRetriesTest {
                     after: DueCursor?,
                     limit: Int,
                 ): List<ParkedAggregate> = ledger.due(subscription, partitions, now, after, limit).onEach {
-                    ledger.hold(it.subscription, it.ref)
+                    ledger.hold(it.subscription, it.ref, through = 2L)
                 }
             }
             val runtime = runtime(ledger = holding)

@@ -181,8 +181,8 @@ class MongoReads(private val kube: Kube, private val user: String? = null) : Sto
 
     override fun parked(context: String): List<Map<String, Any?>> = eval(
         context,
-        "return db.wow_failure_ledger.find({}, { _id: 0, subscription: 1, context: 1, aggregate: 1, aggregate_id: 1, " +
-            "from_version: 1, reason: 1 }).toArray()",
+        "return db.wow_failure_ledger.find({ parked: true }, { _id: 0, subscription: 1, context: 1, aggregate: 1, " +
+            "aggregate_id: 1, from_version: 1, reason: 1 }).toArray()",
     ).values().map { entry ->
         linkedMapOf<String, Any?>(
             "database" to context,

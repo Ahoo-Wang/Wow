@@ -81,7 +81,10 @@ class IntakeRecreatedParkingTest {
 
     private val ledger = object : FailureLedger by inner {
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
-            inner.parked(subscription, ref).also { if (ref == this@IntakeRecreatedParkingTest.ref) calls += "read" }
+            row(subscription, ref)?.takeIf { it.parked }
+
+        override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            inner.row(subscription, ref).also { if (ref == this@IntakeRecreatedParkingTest.ref) calls += "read" }
 
         override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
             val ok = inner.replace(before, after)

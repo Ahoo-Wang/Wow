@@ -55,6 +55,10 @@ import java.util.concurrent.ConcurrentHashMap
  *   then, or until an operator changes it. Its worker is told first that it is parked; one whose worker is not here to
  *   be told stays unscheduled, for the next scan to tell.
  *
+ * An entry that parks nothing ([ParkedAggregate.parked]) is none of these, whatever its next attempt says: it is
+ * neither run nor scheduled, nor is a worker told of it. What it keeps is taken off once it is of no more use
+ * ([collectRemains]).
+ *
  * **Bounds.** A worker runs at most its in-flight bound (`maxInFlight`) of parked entries at once, a retry, a
  * requested retry or a skip each holding one of its retry permits ([SubscriptionWorker.retryPermits]) from before
  * anything is claimed or read until it ends. These are apart from the permits its live entries hold, so a backlog of
@@ -69,7 +73,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * An entry whose aggregate has events before it still to be handled ([SubscriptionWorker.hasHandledTo]: an import from
  * 9.x, or a restart below it, whose backlog comes first) is left as read as well, its retry asked for or due: the first
- * scan after they are handled starts it (#10759).
+ * scan after they are handled starts it (#10759). So is a skip asked for before its worker read up to it
+ * ([ParkedPlaces.hasReadToSkip]), which could not tell yet what the parking holds back or covers (#10763).
  *
  * Leases, claims, takes and schedules apply only to the entry as read ([ParkedAggregate.revision]), and a count only
  * to the lease it was given, which it takes off. So when an owner hands a partition off while it retries, the next
@@ -99,16 +104,15 @@ internal class ParkedRetries(
 
     /**
      * Reads [subscriptions]' entries due in [partitions] and, in [scope], runs those due here: each one whose worker
-     * [workersOf] finds in the partition it is parked in, where its aggregate's later entries are, asked once for the
-     * entries of a page that run and once for those to tell their workers of, paused ones included; schedules the
-     * others. An entry's retry spec is its subscription's
-     * ([ParkedRetryOptions.specOf]), and its notices are of its subscription's context.
+     * [workerOf] finds in the partition it is parked in, paused ones included; schedules the others, and takes off
+     * what entries that park nothing keep past their use ([collectRemains]). An entry's retry spec is its
+     * subscription's ([ParkedRetryOptions.specOf]), and its notices are of its subscription's context.
      */
     suspend fun scan(
         scope: CoroutineScope,
         subscriptions: Collection<SubscriptionId>,
         partitions: Set<Int>,
-        workersOf: suspend (entries: List<ParkedAggregate>) -> List<SubscriptionWorker?>,
+        workerOf: (entry: ParkedAggregate) -> SubscriptionWorker?,
     ) {
         if (partitions.isEmpty() || subscriptions.isEmpty()) {
             return
@@ -121,27 +125,35 @@ internal class ParkedRetries(
                 // A park the page gives is dropped where the worker resolved the aggregate since the read (#9781).
                 val page = marks.reading { mark ->
                     val page = ledger.due(subscription, partitions, now, after)
-                    val (run, rest) = page.partition { runsNow(it, now) }
-                    if (run.isNotEmpty()) {
-                        run.zip(workersOf(run)).forEach { (entry, worker) -> runDue(scope, worker, entry, mark) }
-                    }
+                    val (run, rest) = page.filter { it.parked }.partition { runsNow(it, now) }
+                    run.forEach { entry -> runDue(scope, workerOf(entry), entry, mark) }
                     val (untold, told) = rest.partition {
                         it.nextAttemptAt == null && it.subscription to it.ref !in running
                     }
                     told.forEach { schedule(it) }
-                    if (untold.isNotEmpty()) {
-                        untold.zip(workersOf(untold)).forEach { (entry, worker) ->
-                            // Scheduled, no scan before its retry gives it again: its worker is told first (#10767).
-                            worker?.let {
-                                it.parkedExternally(entry, mark)
-                                schedule(entry)
-                            }
+                    untold.forEach { entry ->
+                        // Scheduled, no scan before its retry gives it again: its worker is told first (#10767).
+                        workerOf(entry)?.let {
+                            it.parkedExternally(entry, mark)
+                            schedule(entry)
                         }
                     }
                     page
                 }
+                collectRemains(page, workerOf, now)
                 after = page.lastOrNull()?.let(DueCursor::of)
             } while (page.size == FailureLedger.DEFAULT_PAGE)
+        }
+    }
+
+    /** Takes off what the entries of [page] that park nothing keep past its use, each by its worker ([workerOf]). */
+    private suspend fun collectRemains(
+        page: List<ParkedAggregate>,
+        workerOf: (entry: ParkedAggregate) -> SubscriptionWorker?,
+        now: Long,
+    ) {
+        for (entry in page) {
+            if (!entry.parked) entries.collectRemains(entry, workerOf(entry), now)
         }
     }
 
@@ -244,9 +256,10 @@ internal class ParkedRetries(
     }
 
     private suspend fun skip(worker: SubscriptionWorker, entry: ParkedAggregate) {
-        // Its resolve settles the request, naming the parking read (#8949, #8988). A retry of it running here, or the
-        // partition stopped here, leaves the skip to a scan once the claim lapses: of this owner, or of the next.
-        if (claim(entry)) {
+        // The skip settles the request, naming the parking read (#8949, #8988). A retry of it running here, or the
+        // partition stopped here, leaves it to a scan once the claim lapses: of this owner, or of the next. Not claimed
+        // before the worker can run it, so the first scan once it can does (#10763).
+        if (worker.places.hasReadToSkip(entry) && claim(entry)) {
             worker.skip(entry.ref, entry.parkingId)
         }
     }
@@ -281,8 +294,9 @@ internal class ParkedRetries(
 
     /**
      * Applies [change] decided on [entry], as read, at the revision the ledger holds it at: what the worker held
-     * back behind the parking since the read changed that alone ([FailureLedger.hold]). A busy aggregate's entries
-     * come one after another, and would put its retry or its request off as long. Null when anything else changed.
+     * back behind the parking since the read changed that and how far, no more ([FailureLedger.hold]). A busy
+     * aggregate's entries come one after another, and would put its retry or its request off as long. Null when
+     * anything else changed.
      */
     private suspend fun amend(
         entry: ParkedAggregate,
@@ -295,9 +309,8 @@ internal class ParkedRetries(
                 Parking.Absent -> return null
                 is Parking.Refused -> {
                     val held = outcome.held
-                    if (held.revision == revision || held.copyWith(revision = entry.revision) != entry) {
-                        return null
-                    }
+                    val asRead = held.copyWith(revision = entry.revision, heldThrough = entry.heldThrough)
+                    if (held.revision == revision || asRead != entry) return null
                     revision = held.revision
                 }
             }

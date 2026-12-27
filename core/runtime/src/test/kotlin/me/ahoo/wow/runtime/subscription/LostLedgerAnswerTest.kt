@@ -105,18 +105,21 @@ class LostLedgerAnswerTest {
             return inner.due(subscription, partitions, now, after, limit)
         }
 
-        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            row(subscription, ref)?.takeIf { it.parked }
+
+        override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
             removed?.takeIf { unseen.getAndDecrement() > 0 }?.let { return it }
             beforeRead.getAndSet(null)?.invoke()
-            return inner.parked(subscription, ref)
+            return inner.row(subscription, ref)
         }
 
         override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean = when {
             before == null && after != null -> befalling(parkMeets) { inner.replace(null, after) }
-            before != null && after == null -> {
+            before != null && endsParking(before, after) -> {
                 unseen.set(0)
                 befalling(resolveMeets) {
-                    inner.replace(before, null).also { ok ->
+                    inner.replace(before, after).also { ok ->
                         if (ok) {
                             unseenOnceLost.getAndSet(0).takeIf { it > 0 }?.let {
                                 removed = before
@@ -130,9 +133,9 @@ class LostLedgerAnswerTest {
             else -> inner.replace(before, after)
         }
 
-        override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean {
+        override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef, through: Long): Boolean {
             beforeHold.getAndSet(null)?.invoke()
-            return inner.hold(subscription, ref)
+            return inner.hold(subscription, ref, through)
         }
     }
 
@@ -294,7 +297,7 @@ class LostLedgerAnswerTest {
             runtime.skipLosesItsAnswer(parking)
 
             // Another parking lands before the second skip runs; the second skip's reads still see the first parking,
-            // so it reaches ParkedSkipRun, whose resolve meets the new parking and must leave it standing.
+            // so it reaches ParkedSkipRun, whose write meets the new parking and must leave it standing.
             val newer = parking.copyWith(parkingId = "newer-parking-id", failedAt = parking.failedAt + 1)
             ParkedAggregates(inner).park(newer).changed.assert().isTrue()
             removed = parking
@@ -306,7 +309,8 @@ class LostLedgerAnswerTest {
             handled.versionsOf("x").assert().isEmpty()
             inner.parked(ID, X)!!.failedAt.assert().isEqualTo(newer.failedAt)
             runtime.retry(NAME, X).assert().isEqualTo(RetryOutcome.RESOLVED)
-            handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+            // x1, which the new parking names, and x3, which it held back; x2 stays skipped, as the first skip left it.
+            handled.versionsOf("x").assert().containsExactly(1, 3)
         }
 
     /** What an operator's retry reads of the entry: [reads] times that it stands, then that it is gone, or nothing. */
@@ -339,7 +343,7 @@ class LostLedgerAnswerTest {
     }
 
     @Test
-    fun `a skip of a parking put back is remembered though its replay cannot read the ledger`(): Unit = runBlocking {
+    fun `a skip of a parking put back holds though its replay cannot read the ledger`(): Unit = runBlocking {
         val runtime = runtime(scan = SCAN)
         parked(runtime, held = 0)
         val scanning = CompletableDeferred<Unit>()

@@ -73,8 +73,11 @@ internal interface LaneOps<I, L : AttemptSlot> {
     /** Whether [item] is an entry the source did not deliver an earlier version before: it parks, alone. */
     fun isGap(item: I): Boolean
 
-    /** Parks [entry]'s aggregate from it, as a failure of its handling does. */
-    suspend fun park(entry: SourcedEntry, failure: Throwable)
+    /**
+     * Parks [entry]'s aggregate from it, as a failure of its handling does. What failed with it completes behind that
+     * parking, the last at the sequence [through].
+     */
+    suspend fun park(entry: SourcedEntry, failure: Throwable, through: Long)
 
     /**
      * Takes from [item] the observation of its handling that a run started and did not finish ([hold]): its next
@@ -125,7 +128,9 @@ internal class LaneRuns<I, L : AttemptSlot>(
         val handled = batch.filterNot { it.skipped }
         val result =
             handled.lastOrNull()?.let { latest -> handling.handle(latest.entry, lane) } ?: Result.success(HandledEntry.NOTHING)
-        result.exceptionOrNull()?.let { ops.park(handled.first().entry, it) }
+        result.exceptionOrNull()?.let {
+            ops.park(handled.first().entry, it, through = handled.last().entry.position.sequence)
+        }
         ops.settle(batch, result.isSuccess, lane, emptyList())
         batch.forEach {
             when {

@@ -106,6 +106,8 @@ object SwallowerRules {
         ("$RUNTIME/ledger/MaintenanceSkips.kt" to "parkedHere") to
             "the write is asked once more, and what that fails with is thrown",
         ("$RUNTIME/node/ContextStops.kt" to "failureOf") to "returned, and thrown once every part has stopped",
+        ("$RUNTIME/node/DerivingPark.kt" to "asked") to
+            "retried up to asking.maxAttempts, and what the last attempt fails with is thrown",
         ("$RUNTIME/node/ManualJobOutcomes.kt" to "ownOutcome") to "the outcome of that instance, answered to its caller",
         ("$RUNTIME/node/ManualJobOutcomes.kt" to "runReceiptHook") to
             "recorded as a failed receipt hook on the caller's manual job run outcome",

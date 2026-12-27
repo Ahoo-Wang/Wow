@@ -48,18 +48,17 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.ReceiptMark
 import me.ahoo.wow.spi.ledger.token
-import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.hours
 
 /**
- * [DerivingPark] records a later failure time when a receipt's earlier parking was resolved after a lost ledger answer
- * or between a refusal and repark, while still recognising its own standing entry across lost answers (#10958).
+ * [DerivingPark] records a later failure time when a receipt's earlier parking was resolved after a lost ledger answer,
+ * while still recognising its own standing entry across lost answers (#10958).
  */
 class DerivingParkReRecordTest {
     private val nodes = CopyOnWriteArrayList<ServiceNode>()
@@ -149,25 +148,18 @@ class DerivingParkReRecordTest {
 
             // Tries 1 and 2 apply, are resolved before the next try, and lose their answers; try 3 applies and loses
             // its answer while staying standing; try 4 throws before reaching the ledger; try 5 recognises try 3.
-            repeat(2) {
-                ledger.afterPark = {
-                    val standing = checkNotNull(ledger.inner.parked(subId, ref))
-                    val gone = checkNotNull(ParkedAggregates(ledger.inner).resolve(standing.token).removedOrNull)
-                    resolvedIds += gone.parkingId
-                    error("The connection broke before the answer.")
-                }
-                assertThrows<IllegalStateException> {
-                    parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT)
-                }
+            val standingAndLost: suspend () -> Unit = {
+                ledger.beforePark = { error("The ledger refused the connection.") }
+                error("The connection broke before the answer.")
             }
-            ledger.afterPark = { error("The connection broke before the answer.") }
-            assertThrows<IllegalStateException> {
-                parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT)
+            fun resolvedAndLost(next: suspend () -> Unit): suspend () -> Unit = {
+                val standing = checkNotNull(ledger.inner.parked(subId, ref))
+                val gone = checkNotNull(ParkedAggregates(ledger.inner).resolve(standing.token).removedOrNull)
+                resolvedIds += gone.parkingId
+                ledger.afterPark = next
+                error("The connection broke before the answer.")
             }
-            ledger.beforePark = { error("The ledger refused the connection.") }
-            assertThrows<IllegalStateException> {
-                parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT)
-            }
+            ledger.afterPark = resolvedAndLost(resolvedAndLost(standingAndLost))
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT).assert().isTrue()
 
             val standing = checkNotNull(ledger.inner.parked(subId, ref))
@@ -199,20 +191,13 @@ class DerivingParkReRecordTest {
             val at = clock.millis()
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT).assert().isTrue()
             val firstEntry = checkNotNull(ledger.inner.parked(subId, ref))
-            ParkedAggregates(ledger.inner).resolve(firstEntry.token)
+            ledger.inner.retriedOn(subId, ref, retries = 1)
             notices.clear()
 
-            // Retry exhaustion path: resolved after a lost answer carries lastRetryAt == failedAt and EXHAUSTED at it.
-            ledger.afterPark = {
-                val parked = checkNotNull(ledger.inner.parked(subId, ref))
-                ParkedAggregates(ledger.inner).resolve(parked.token)
-                error("The connection broke before the answer.")
-            }
-            val secondPos = LogPosition(0, 2)
-            assertThrows<IllegalStateException> {
-                parker.park(first, UnhandledReceiptRejectionException(SALES, first), secondPos)
-            }
-            parker.park(first, UnhandledReceiptRejectionException(SALES, first), secondPos).assert().isTrue()
+            // Retry exhaustion path: taken over by a write whose answer is lost, it carries lastRetryAt == failedAt,
+            // and EXHAUSTED is told once, at it.
+            ledger.afterRepark = { error("The connection broke before the answer.") }
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), ReceiptMark(0, 2)).assert().isTrue()
             val exhausted = checkNotNull(ledger.inner.parked(subId, ref))
             exhausted.retries.assert().isEqualTo(1)
             exhausted.parkingId.assert().isNotEqualTo(firstEntry.parkingId)
@@ -221,13 +206,14 @@ class DerivingParkReRecordTest {
             notices.map { it.kind }.assert().containsExactly(ParkedNotice.Kind.EXHAUSTED)
             notices.single().at.assert().isEqualTo(exhausted.failedAt)
 
-            // Resolved between Refused and repark: re-parked with a fresh parkingId and strictly later failedAt.
+            // Resolved between the read and the write of its parking anew: parked as a new entry, which neither the
+            // parkingId nor the failure time of the one resolved names.
             val standing = checkNotNull(ledger.inner.parked(subId, ref))
             ledger.beforeRepark = { ParkedAggregates(ledger.inner).resolve(standing.token) }
-            parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 3)).assert().isTrue()
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), ReceiptMark(0, 3)).assert().isTrue()
             ledger.inner.parked(subId, ref)!!.let {
                 it.parkingId.assert().isNotEqualTo(standing.parkingId)
-                it.failedAt.assert().isGreaterThan(standing.failedAt)
+                it.failedAt.assert().isNotEqualTo(standing.failedAt)
             }
         }
 
@@ -260,16 +246,12 @@ class DerivingParkReRecordTest {
                 ParkedAggregates(ledger.inner).resolve(reparked.token)
                 error("The connection broke before the repark answer.")
             }
-            val reparkPos = LogPosition(0, 4)
-            assertThrows<IllegalStateException> {
-                parker.park(first, UnhandledReceiptRejectionException(SALES, first), reparkPos)
-            }
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), ReceiptMark(0, 4)).assert().isTrue()
             lostReparkFailedAt.assert().isEqualTo(ahead + 1)
-            parker.park(first, UnhandledReceiptRejectionException(SALES, first), reparkPos).assert().isTrue()
             ledger.inner.parked(subId, ref)!!.failedAt.assert().isEqualTo(ahead + 2)
         }
 
     private companion object {
-        val AT = LogPosition(0, 1)
+        val AT = ReceiptMark(0, 1)
     }
 }

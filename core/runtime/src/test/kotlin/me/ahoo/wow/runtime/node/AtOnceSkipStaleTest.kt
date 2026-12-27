@@ -34,6 +34,7 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.cart
+import me.ahoo.wow.runtime.subscription.endsParking
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
@@ -89,12 +90,15 @@ class AtOnceSkipStaleTest {
     private var hidden = false
 
     private val ledger = object : FailureLedger by inner {
-        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            row(subscription, ref)?.takeIf { it.parked }
+
+        override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
             if (ref == cart("x")) {
                 xReads.incrementAndGet()
                 if (hidden) return null
             }
-            val found = inner.parked(subscription, ref)
+            val found = inner.row(subscription, ref)
             if (ref == cart("x") && holdAt.get() >= 0 && holdAt.getAndDecrement() == 0) {
                 readHeld.complete(Unit)
                 proceed.await()
@@ -103,7 +107,7 @@ class AtOnceSkipStaleTest {
         }
 
         override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
-            if (before != null && after == null && before.ref == cart("x")) {
+            if (before != null && endsParking(before, after) && before.ref == cart("x")) {
                 beforeResolve?.let { hook ->
                     beforeResolve = null
                     hook()

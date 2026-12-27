@@ -182,12 +182,15 @@ class ParkedHandoffTest {
             var proceed = CompletableDeferred<Unit>()
             // The runtime looks its worker up, then reads the ledger: the partition stops meanwhile.
             val ledger = object : FailureLedger by inner {
-                override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+                override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+                    row(subscription, ref)?.takeIf { it.parked }
+
+                override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
                     if (armed.compareAndSet(true, false)) {
                         lookedUp.complete(Unit)
                         proceed.await()
                     }
-                    return inner.parked(subscription, ref)
+                    return inner.row(subscription, ref)
                 }
             }
             val runtime = runtime(ledger)

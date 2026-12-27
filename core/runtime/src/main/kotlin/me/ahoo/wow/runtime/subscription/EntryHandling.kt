@@ -94,6 +94,9 @@ internal class EntryHandling(
      * is asked, outside the handler's timeout: what it calls bounds that itself, as the ledger does each of its calls.
      * False: the handler does not run, and the result is a [LeaseLostException]. What it throws is thrown, neither the
      * handler's failure nor the partition's.
+     *
+     * [awaitCommands] is what the handler tells the commands it is about to send to other contexts
+     * ([SubscribedEntry.awaitCommands]). What it throws fails the attempt, like anything else the handler asks for.
      */
     suspend fun handle(
         sourced: SourcedEntry,
@@ -101,20 +104,22 @@ internal class EntryHandling(
         observed: Observation = observation(sourced),
         parkedRetry: Boolean = false,
         beforeFirstAttempt: (suspend () -> Boolean)? = null,
+        awaitCommands: (suspend (Set<String>) -> Unit)? = null,
         initialSpent: Duration = Duration.ZERO,
     ): Result<HandledEntry> {
         if (observed === Observation.NONE) {
-            return retried(sourced, slot, parkedRetry, beforeFirstAttempt, initialSpent = initialSpent)
+            return retried(sourced, slot, parkedRetry, beforeFirstAttempt, awaitCommands, initialSpent = initialSpent)
         }
         return observed.observe {
-            retried(sourced, slot, parkedRetry, beforeFirstAttempt, initialSpent = initialSpent).also { handled ->
-                when (val failure = handled.exceptionOrNull()) {
-                    null -> Unit
-                    // No handler ran here: the entry is another owner's to handle, or a later scan's.
-                    is LeaseLostException -> observed.outcome(ObservedOutcome.SKIPPED)
-                    else -> observed.failed(failure)
+            retried(sourced, slot, parkedRetry, beforeFirstAttempt, awaitCommands, initialSpent = initialSpent)
+                .also { handled ->
+                    when (val failure = handled.exceptionOrNull()) {
+                        null -> Unit
+                        // No handler ran here: the entry is another owner's to handle, or a later scan's.
+                        is LeaseLostException -> observed.outcome(ObservedOutcome.SKIPPED)
+                        else -> observed.failed(failure)
+                    }
                 }
-            }
         }
     }
 
@@ -204,6 +209,8 @@ internal class EntryHandling(
         parkedRetry: Boolean = false,
         /** Whether the first attempt may run ([handle]); null: it may. */
         beforeFirstAttempt: (suspend () -> Boolean)? = null,
+        /** What the handler tells the commands it sends to other contexts ([handle]); null: nothing awaits them. */
+        awaitCommands: (suspend (Set<String>) -> Unit)? = null,
         /** What each attempt does for the aggregate in place of handling [sourced]; null: it handles it. */
         work: (suspend (AggregateRef) -> Unit)? = null,
         /** Time already spent on this entry in a failed shared run ([LaneRuns]). */
@@ -227,7 +234,7 @@ internal class EntryHandling(
             }
             val started = timeSource.markNow()
             val failure = try {
-                val handled = attempt(sourced, slot, entered.grant, parkedRetry, work)
+                val handled = attempt(sourced, slot, entered.grant, parkedRetry, awaitCommands, work)
                 succeeded(ref, throttle)
                 return Result.success(handled)
             } catch (rejected: HandlingRejectedException) {
@@ -429,8 +436,10 @@ internal class EntryHandling(
         slot: AttemptSlot,
         grant: RecordBudget.Grant?,
         parkedRetry: Boolean,
+        awaitCommands: (suspend (Set<String>) -> Unit)?,
         work: (suspend (AggregateRef) -> Unit)?,
-    ): HandledEntry = timed(slot, grant) { decodeAndHandle(sourced, parkedRetry, work) } ?: throw timeoutOf(sourced)
+    ): HandledEntry =
+        timed(slot, grant) { decodeAndHandle(sourced, parkedRetry, awaitCommands, work) } ?: throw timeoutOf(sourced)
 
     /**
      * Runs [block] as one attempt recorded in [slot], in a scope of its own whether the budget has a timeout or not: a
@@ -455,13 +464,16 @@ internal class EntryHandling(
     private suspend fun decodeAndHandle(
         sourced: SourcedEntry,
         parkedRetry: Boolean,
+        awaitCommands: (suspend (Set<String>) -> Unit)?,
         work: (suspend (AggregateRef) -> Unit)?,
     ): HandledEntry {
         if (work != null) {
             work(sourced.stream.ref)
             return HandledEntry.NOTHING
         }
-        val decoded = decode(sourced, parkedRetry)
+        val decoded = decode(sourced, parkedRetry).let {
+            if (awaitCommands == null) it else it.copy(awaitCommands = awaitCommands)
+        }
         val unit = subscription.unitHandler
         if (unit != null) {
             unit(decoded)
@@ -489,6 +501,7 @@ internal class EntryHandling(
                 imported = imported,
                 replayed = isReplayed,
                 retried = parkedRetry,
+                incarnation = source.incarnation,
             )
         }
         val decoded = subscription.decoder.decode(sourced.stream, sourced.position, sourced.transport)
@@ -501,6 +514,7 @@ internal class EntryHandling(
                 imported = imported,
                 replayed = isReplayed,
                 retried = parkedRetry,
+                incarnation = source.incarnation,
             )
         }
     }

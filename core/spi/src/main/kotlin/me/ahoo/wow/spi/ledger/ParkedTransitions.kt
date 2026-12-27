@@ -21,7 +21,9 @@ import me.ahoo.wow.api.ledger.Recoverable
  * This entry at [entry]'s place (parking id, partition, from version, reason, failure time, position, topic
  * incarnation, skip-only), keeping this entry's retry state at the next revision and unscheduled; an operator's
  * request survives only when [entry]'s [ParkedAggregate.parkingId] matches this entry's (re-home or advance), clearing
- * it whenever a new parking id replaces the prior parking.
+ * it whenever a new parking id replaces the prior parking. What was skipped stays skipped, and what was held back stays
+ * held back, while [entry] is in the same partition and topic incarnation ([skippedAt], [heldAt]); what is awaited stays
+ * awaited.
  */
 @InternalWowApi
 fun ParkedAggregate.placedAs(entry: ParkedAggregate): ParkedAggregate {
@@ -39,27 +41,38 @@ fun ParkedAggregate.placedAs(entry: ParkedAggregate): ParkedAggregate {
         fromIncarnation = entry.fromIncarnation,
         nextAttemptAt = null,
         revision = revision + 1,
+        skipped = skippedAt(entry),
+        awaited = awaitedPlacedAs(entry),
+        heldThrough = furthest(heldAt(entry), entry.heldThrough),
     )
 }
 
 /**
  * This entry normalized for insertion by [ParkedAggregates.adopt]: revision 0, keeping [ParkedAggregate.nextAttemptAt]
  * only when it carries a known or unrecognized operator request so a claimed request's TTL survives while any
- * automatic-retry schedule is cleared for the adopting subscription.
+ * automatic-retry schedule is cleared for the adopting subscription. One that parks nothing keeps it: it is no
+ * schedule, but how long the entry awaits its receipts.
  */
 @InternalWowApi
 fun ParkedAggregate.asAdopted(): ParkedAggregate = copyWith(
-    nextAttemptAt = nextAttemptAt.takeIf { hasRequest() },
+    nextAttemptAt = nextAttemptAt.takeIf { !parked || hasRequest() },
     revision = 0,
 )
 
 /**
  * This standing entry merged with an adopted [entry] at the next revision, or null when [entry] changes nothing on
- * this entry: the reference semantics of [ParkedAggregates.adopt] on conflict (#8961).
+ * this entry: the reference semantics of [ParkedAggregates.adopt] on conflict (#8961). What either skipped stays
+ * skipped, what either held back stays held back, and this entry's awaited receipts come before [entry]'s. An [entry]
+ * that parks nothing adds only what it skipped and awaits, and one that parks its aggregate takes over an entry that
+ * does not ([takenOverWith]).
  */
 @InternalWowApi
-fun ParkedAggregate.adoptedWith(entry: ParkedAggregate): ParkedAggregate? =
-    if (entry.fromVersion < fromVersion) adoptEarlier(entry) else adoptOperatorState(entry)
+fun ParkedAggregate.adoptedWith(entry: ParkedAggregate): ParkedAggregate? = when {
+    !entry.parked -> withRemainsOf(entry)
+    !parked -> takenOverWith(entry)
+    entry.fromVersion < fromVersion -> adoptEarlier(entry)
+    else -> adoptOperatorState(entry)
+}
 
 /** This entry with its next automatic retry leased [until], none spent yet, at the next revision. */
 @InternalWowApi
@@ -145,9 +158,22 @@ private fun ParkedAggregate.hasRequest(): Boolean = request != null || unknownRe
 private fun ParkedAggregate.hasRecoverable(): Boolean =
     recoverable != Recoverable.UNKNOWN || unknownRecoverable != null
 
+/** This entry with the retry spec and the mark an operator gave [held], where it has none of its own. */
+internal fun ParkedAggregate.keepingSettingsOf(held: ParkedAggregate): ParkedAggregate {
+    val marked = hasRecoverable()
+    return copyWith(
+        retrySpec = retrySpec ?: held.retrySpec,
+        recoverable = if (marked) recoverable else held.recoverable,
+        unknownRecoverable = if (marked) unknownRecoverable else held.unknownRecoverable,
+    )
+}
+
 private fun ParkedAggregate.adoptEarlier(entry: ParkedAggregate): ParkedAggregate {
     val takeRecoverable = entry.hasRecoverable()
     return copyWith(
+        skipped = entry.skipped?.mergedWith(skippedAt(entry)) ?: skippedAt(entry),
+        awaited = awaitedWith(entry, place = entry),
+        heldThrough = furthest(heldAt(entry), entry.heldThrough),
         parkingId = entry.parkingId,
         partition = entry.partition,
         fromVersion = entry.fromVersion,
@@ -172,10 +198,11 @@ private fun ParkedAggregate.adoptOperatorState(entry: ParkedAggregate): ParkedAg
     val adoptRequest = !hasRequest() && entry.hasRequest()
     val adoptRecoverable = !hasRecoverable() && entry.hasRecoverable()
     val adoptSpec = retrySpec == null && entry.retrySpec != null
+    val merged = withRemainsOf(entry)
     if (!adoptRequest && !adoptRecoverable && !adoptSpec) {
-        return null
+        return merged
     }
-    return copyWith(
+    return (merged ?: this).copyWith(
         retrySpec = if (adoptSpec) entry.retrySpec else retrySpec,
         recoverable = if (adoptRecoverable) entry.recoverable else recoverable,
         unknownRecoverable = if (adoptRecoverable) entry.unknownRecoverable else unknownRecoverable,

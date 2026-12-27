@@ -32,7 +32,9 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  * The aggregates a [SubscriptionRuntime]'s subscriptions hold back in the partitions it starts, with the ordinal each is
  * parked from: the ledger's entries of those partitions ([FailureLedger.due] at [ParkedAggregate.NEVER]). An aggregate's
  * later entries are in the partition it parked in: every record is placed by its log's partitioner, never by the count
- * of a topic's partitions, so none moves when a topic gains partitions.
+ * of a topic's partitions, so none moves when a topic gains partitions. With them come the entries that park nothing
+ * but keep what an operator skipped ([ParkedAggregate.skipped]): a partition that starts below it passes over it again
+ * (#10763), which [ParkStates] tells apart from a parking.
  *
  * The run owns each probe of which subscriptions hold any parked entry: it runs in the run's [scope], whichever start
  * asks first, so a start that fails for a reason of its own cancels only its own wait, and the other starts get the
@@ -60,10 +62,10 @@ internal class ParkedAtStart(
     }
 
     /**
-     * [subscription]'s parked aggregates in [partitions], by partition, with the entry each is parked by. An entry
-     * parked in another incarnation of the topic ([EntrySource.ofAnotherIncarnation]) holds nothing back: it is marked
-     * skip-only, its reason saying why after the one it parked for, and its skip drops nothing this incarnation's
-     * partitions hold.
+     * [subscription]'s parked aggregates in [partitions], by partition, with the entry each is parked by, and those no
+     * longer parked of which something was skipped, with the entry that says what. An entry parked in another
+     * incarnation of the topic ([EntrySource.ofAnotherIncarnation]) holds nothing back: it is marked skip-only, its
+     * reason saying why after the one it parked for, and its skip drops nothing this incarnation's partitions hold.
      */
     suspend fun parkedIn(
         subscription: Subscription,
@@ -89,19 +91,7 @@ internal class ParkedAtStart(
         for (subscription in subscriptions) {
             val parked = HashMap<Int, HashMap<AggregateRef, ParkedAggregate>>()
             if (subscription in active) {
-                val earlier = ArrayList<ParkedAggregate>()
-                var after: DueCursor? = null
-                do {
-                    val page = ledger.due(subscription.id, partitionSet, ParkedAggregate.NEVER, after)
-                    page.forEach { entry ->
-                        if (source.ofAnotherIncarnation(entry)) {
-                            earlier += entry
-                        } else {
-                            parked.getOrPut(entry.partition) { HashMap() }[entry.ref] = entry
-                        }
-                    }
-                    after = page.lastOrNull()?.let(DueCursor::of)
-                } while (page.size == FailureLedger.DEFAULT_PAGE)
+                val earlier = readInto(parked, subscription.id, partitionSet)
                 earlier.filterNot { it.skipOnly }.forEach { entry ->
                     // The failure it parked for stays readable: the operator skips it knowing what was not handled.
                     val reason = "${source.anotherIncarnationOf(entry)} It parked for: ${entry.reason}"
@@ -117,6 +107,34 @@ internal class ParkedAtStart(
             }
         }
         return result
+    }
+
+    /**
+     * Reads [subscription]'s entries in [partitions] into [parked], by partition: those that park their aggregate, and
+     * those that keep what was skipped of one no longer parked. Returns those parked in another incarnation of the
+     * topic. What an entry of another incarnation skipped, and what an entry that parks nothing awaits alone, says
+     * nothing of what is read here: it is left to the scan that takes it off ([collectRemains]).
+     */
+    private suspend fun readInto(
+        parked: HashMap<Int, HashMap<AggregateRef, ParkedAggregate>>,
+        subscription: SubscriptionId,
+        partitions: Set<Int>,
+    ): List<ParkedAggregate> {
+        val earlier = ArrayList<ParkedAggregate>()
+        var after: DueCursor? = null
+        do {
+            val page = ledger.due(subscription, partitions, ParkedAggregate.NEVER, after)
+            for (entry in page) {
+                val another = source.ofAnotherIncarnation(entry)
+                when {
+                    another && entry.parked -> earlier += entry
+                    !another && (entry.parked || entry.skipped != null) ->
+                        parked.getOrPut(entry.partition) { HashMap() }[entry.ref] = entry
+                }
+            }
+            after = page.lastOrNull()?.let(DueCursor::of)
+        } while (page.size == FailureLedger.DEFAULT_PAGE)
+        return earlier
     }
 
     private suspend fun activeSubscriptions(

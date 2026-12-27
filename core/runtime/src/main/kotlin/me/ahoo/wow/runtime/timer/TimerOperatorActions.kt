@@ -448,7 +448,8 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
     ) {
         val action = "keep the ledger entry of the parked timers of $target"
         suspend fun keep(timerLeft: suspend () -> Boolean) {
-            while (!runner.ledger.hold(runner.parkedSubscription, target) && timerLeft()) {
+            // For the revision alone: a timer lies at no sequence of a partition.
+            while (!runner.ledger.hold(runner.parkedSubscription, target, through = 0L) && timerLeft()) {
                 record()
             }
         }

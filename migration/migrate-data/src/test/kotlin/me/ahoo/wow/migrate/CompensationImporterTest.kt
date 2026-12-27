@@ -390,7 +390,10 @@ class CompensationImporterTest {
             executions.update(retriedInNineX(first))
             val marking = object : FailureLedger by ledger {
                 override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
-                    ledger.parked(subscription, ref).also { found ->
+                    row(subscription, ref)?.takeIf { it.parked }
+
+                override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+                    ledger.row(subscription, ref).also { found ->
                         found?.let { ledgerEntries.markRecoverable(it.token, Recoverable.RECOVERABLE) }
                     }
             }
@@ -631,7 +634,10 @@ class CompensationImporterTest {
         // Concurrent park of an earlier version between parked() read and park(): returns ALREADY.
         val racingEarlier = object : FailureLedger by ledger {
             override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
-                ledger.parked(subscription, ref).also {
+                row(subscription, ref)?.takeIf { it.parked }
+
+            override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+                ledger.row(subscription, ref).also {
                     if (it == null) {
                         ledgerEntries.park(
                             ParkedAggregate.of(subscription, ref, 0, 1, "concurrent", base.executeAt + 5),
@@ -661,7 +667,10 @@ class CompensationImporterTest {
         executions.update(retriedInNineX(first))
         val reparking = object : FailureLedger by ledger {
             override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
-                ledger.parked(subscription, ref).also { read ->
+                row(subscription, ref)?.takeIf { it.parked }
+
+            override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+                ledger.row(subscription, ref).also { read ->
                     if (read != null && read.parkingId == imported.parkingId) {
                         ledgerEntries.resolve(read.token)
                         ledgerEntries.park(

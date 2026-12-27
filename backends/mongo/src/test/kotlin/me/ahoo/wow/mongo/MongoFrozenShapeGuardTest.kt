@@ -65,8 +65,11 @@ import me.ahoo.wow.mongo.timer.MongoTimerStore
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.ledger.AwaitedReceipts
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.ReceiptMark
+import me.ahoo.wow.spi.ledger.SkippedRange
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -653,35 +656,44 @@ class MongoFrozenShapeGuardTest {
             service = "shop-service",
             ddl = Ddl.NONE,
         )
-        runBlocking {
-            ledger.replace(
-                null,
-                ParkedAggregate(
-                    subscription = SubscriptionId("shop", "order.projector"),
-                    ref = ORDER_TYPE.ref("t1", "ord-1"),
-                    parkingId = "019a0000-0000-7000-8000-000000000001",
-                    partition = 2,
-                    fromVersion = 5,
-                    reason = "downstream timeout",
-                    failedAt = 1_760_950_800_000L,
-                    fromPosition = 99L,
-                    fromIncarnation = "inc-1",
-                    skipOnly = false,
-                    retries = 1,
-                    lastRetryAt = 1_760_950_805_000L,
-                    retrySpec = ParkedRetrySpec(maxRetries = 5, initialBackoff = 1.seconds, claimTtl = 30.seconds),
-                    recoverable = Recoverable.RECOVERABLE,
-                    request = LedgerRequest.RETRY,
-                    nextAttemptAt = 1_760_950_810_000L,
-                    revision = 0L,
-                ),
-            )
-        }
+        runBlocking { ledger.replace(null, sampleParkedEntry()) }
         return linkedMapOf(
             "filter" to extendedJson(checkNotNull(ledgerFilter)),
             "update" to extendedJson(checkNotNull(ledgerUpdate)),
         )
     }
+
+    /** An entry with every field set, what was skipped and what is awaited included. */
+    private fun sampleParkedEntry(): ParkedAggregate = ParkedAggregate(
+        subscription = SubscriptionId("shop", "order.projector"),
+        ref = ORDER_TYPE.ref("t1", "ord-1"),
+        parkingId = "019a0000-0000-7000-8000-000000000001",
+        partition = 2,
+        fromVersion = 5,
+        reason = "downstream timeout",
+        failedAt = 1_760_950_800_000L,
+        fromPosition = 99L,
+        fromIncarnation = "inc-1",
+        skipOnly = false,
+        retries = 1,
+        lastRetryAt = 1_760_950_805_000L,
+        retrySpec = ParkedRetrySpec(maxRetries = 5, initialBackoff = 1.seconds, claimTtl = 30.seconds),
+        recoverable = Recoverable.RECOVERABLE,
+        request = LedgerRequest.RETRY,
+        nextAttemptAt = 1_760_950_810_000L,
+        revision = 0L,
+        skipped = SkippedRange(from = 7, through = 120),
+        awaited = AwaitedReceipts(
+            version = 5,
+            retries = 1,
+            automatic = true,
+            commands = linkedSetOf("cmd-2", "cmd-1"),
+            receipt = ReceiptMark(partition = 4, position = 41, incarnation = "topic-1"),
+            skippedVersions = linkedSetOf(9, 7),
+            coveredVersions = linkedSetOf(8, 6),
+        ),
+        heldThrough = 130,
+    )
 
     private fun assertGolden(actual: String, file: Path) {
         if (UPDATE) {

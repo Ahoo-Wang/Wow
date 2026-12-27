@@ -152,7 +152,13 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
                 notifiers,
                 wiring.channel,
             )
-            val receipts = Receipts(context.context, contracts, handler, parkDeriving = deriving::park)
+            val receipts = Receipts(
+                context.context,
+                contracts,
+                handler,
+                settleAwaited = deriving::settle,
+                parkDeriving = deriving::park,
+            )
             topic to TopicSubscriptions(
                 service = service,
                 topic = topic,

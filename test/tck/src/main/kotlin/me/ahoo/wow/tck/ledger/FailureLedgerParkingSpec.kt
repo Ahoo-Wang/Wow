@@ -42,12 +42,13 @@ import kotlin.time.Duration.Companion.minutes
  * The parking rules [ParkedAggregates] enforces over every [FailureLedger] backend: `parkingId` token fencing,
  * request ownership across reparks and re-homes (including when the clock stands still or steps back), claimed
  * requests, holds racing resolves, adoption merging (including unrecognized future requests and recoverability marks),
- * and concurrent races. A backend's test extends it and supplies a ledger from [createLedger].
+ * and concurrent races; and, as [FailureLedgerRemainsSpec], what an entry keeps besides its parking or once it ended.
+ * A backend's test extends it and supplies a ledger from [createLedger].
  */
 @WowSpi
-abstract class FailureLedgerParkingSpec {
+abstract class FailureLedgerParkingSpec : FailureLedgerRemainsSpec() {
     /** A ledger. Ledgers may share storage: each test uses subscriptions of its own. */
-    protected abstract fun createLedger(): FailureLedger
+    abstract override fun createLedger(): FailureLedger
 
     private val subscription = SubscriptionId(CONTEXT, "sub-" + UUID.randomUUID())
     private val ref: AggregateRef = AggregateType(CONTEXT, "order").ref("tenant", "a")
@@ -212,16 +213,16 @@ abstract class FailureLedgerParkingSpec {
 
     @Test
     fun `a hold voids a resolve at a prior revision and races cleanly with resolve (#10760)`(): Unit = runBlocking {
-        ledger.hold(subscription, ref).assert().isFalse()
+        ledger.hold(subscription, ref, through = 7L).assert().isFalse()
         val first = entry(1, FAILED_AT)
         entries.park(first)
         val requested = entries.request(first.token, LedgerRequest.RETRY).afterOrNull!!
         entries.claimRequest(requested.tokenAsRead, FAILED_AT + CLAIM)
         val read = parked()
 
-        ledger.hold(subscription, ref).assert().isTrue()
+        ledger.hold(subscription, ref, through = 7L).assert().isTrue()
         val held = parked()
-        held.assert().isEqualTo(read.at(read.revision + 1))
+        held.assert().isEqualTo(read.at(read.revision + 1).copyWith(heldThrough = 7L))
 
         entries.resolve(read.tokenInPartitionAsRead).removedOrNull.assert().isNull()
         entries.resolve(held.token.inPartition(1).atRevision(held.revision)).removedOrNull.assert().isNull()
@@ -235,7 +236,7 @@ abstract class FailureLedgerParkingSpec {
                 val resolve = async(Dispatchers.Default) {
                     entries.resolve(current.tokenInPartitionAsRead).removedOrNull
                 }
-                val hold = async(Dispatchers.Default) { ledger.hold(subscription, ref) }
+                val hold = async(Dispatchers.Default) { ledger.hold(subscription, ref, through = 7L) }
                 resolve.await() to hold.await()
             }
             (resolved == null).assert().isEqualTo(didHold)

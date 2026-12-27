@@ -61,6 +61,12 @@ internal class FormerMemberEntries(
      * parking it ran from, and the ledger gives the merged parking a distinct failure time (#8988). The worker is told
      * of every entry taken, so it holds the aggregate's later commits at once, as a rejection receipt's park does
      * (#7456).
+     *
+     * An entry that parks nothing is not taken over: what an operator skipped for a member alone, the others may still
+     * have to handle, and [subscription] reads from the lowest of their checkpoints ([takenOverBy]). Any awaited
+     * receipts on such an entry stay behind too, so a late rejection of that execution under the shared subscription
+     * starts its retry count anew. The former member's entry is taken off once [subscription]'s own checkpoint is past
+     * what it skipped and its await window has ended ([collectRemains]).
      */
     suspend fun adopt(
         subscription: Subscription,
@@ -82,7 +88,9 @@ internal class FormerMemberEntries(
             var after: DueCursor? = null
             do {
                 val page = ledger.due(memberId, partitions, ParkedAggregate.NEVER, after)
-                page.forEach { entry ->
+                val (parked, remains) = page.partition { it.parked }
+                remains.forEach { entries.collectRemains(it, workerOf(it.partition), clock.millis()) }
+                parked.forEach { entry ->
                     if (adoptEntry(subscription, memberId, entry, workerOf)) {
                         count++
                     }
@@ -138,11 +146,21 @@ internal class FormerMemberEntries(
  * adopted again after [subscription] resolved it would read as a late record of the parking resolved, and the ops
  * context would go on showing it resolved while it stands (#11187). One never retried waits its first backoff from
  * now.
+ *
+ * What an operator skipped of the aggregate for the member stays behind, the versions as well as the range, and so does
+ * how far the member held it back: [subscription] handles for every member, and starts from the lowest of their
+ * checkpoints. Passing over what was skipped would drop what another member has not handled, and so would a skip of the
+ * parking taken over, which discards through [ParkedAggregate.heldThrough], before [subscription] has read as far: it
+ * tells the ledger itself of what it holds back. The member may handle what it skipped again then, as it did each time
+ * it started below it before the range was kept.
  */
 internal fun ParkedAggregate.takenOverBy(subscription: SubscriptionId, clock: Clock): ParkedAggregate = copyWith(
     subscription = subscription,
     parkingId = GlobalIdGenerator.UUID_V7.next(),
     failedAt = maxOf(clock.millis(), failedAt + 1),
+    skipped = null,
+    heldThrough = null,
+    awaited = awaited?.withoutPlacementVersions(),
 )
 
 /** Whether [this] carries any operator state that could conflict with a standing shared entry on adoption. */

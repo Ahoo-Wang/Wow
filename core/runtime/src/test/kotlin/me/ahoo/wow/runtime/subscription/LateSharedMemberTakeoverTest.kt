@@ -28,11 +28,13 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.timer.TestClock
+import me.ahoo.wow.spi.ledger.AwaitedReceipts
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.SkippedRange
 import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.ledger.tokenAsRead
 import me.ahoo.wow.spi.log.EventRecord
@@ -109,7 +111,7 @@ class LateSharedMemberTakeoverTest {
         }
 
         override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
-            if (before != null && after == null) {
+            if (before != null && endsParking(before, after)) {
                 if (before.subscription == onCId) {
                     beforeMemberResolve.getAndSet(null)?.invoke()
                 }
@@ -302,6 +304,102 @@ class LateSharedMemberTakeoverTest {
 
         handled.assert().containsExactly(2L, 6L)
         ledger.parked(onCId, refs[1]).assert().isNull()
+    }
+
+    @Test
+    fun `a skip of an adopted parking should not discard what the shared subscription has not read yet`(): Unit =
+        runBlocking {
+            val refs = appendOrders()
+            log.append(orderStream(refs[1], 2))
+            // onC parked o-2 and held its second commit (position 6) back; onA and onB have not come to that one.
+            checkpoints.saveAll(
+                group,
+                listOf(Checkpoint.of(ON_A, 0, 2L), Checkpoint.of(ON_B, 0, 2L), Checkpoint.of(ON_C, 0, 6L)),
+            )
+            park(parking(onCId, refs[1]).copyWith(heldThrough = 6L))
+            // One entry in flight, and that one waits: the shared subscription, from 2 on, reads no further than 3.
+            holdAt.set(3L)
+            val runtime = runtime(maxInFlight = 1)
+            runtime.start(setOf(0))
+            held.within()
+            ledger.parked(onCId, refs[1]).assert().isNull()
+            ledger.parked(sharedId, refs[1])!!.heldThrough.assert().isNull()
+
+            runtime.skip(SHARED, refs[1]).assert().isTrue()
+            ledger.row(sharedId, refs[1])!!.skipped.assert().isEqualTo(SkippedRange.of(1, 2))
+            release.complete(Unit)
+
+            // o-2's first commit is skipped, and its second is handled, which onA and onB never did.
+            eventually(BOUND) { 6L in handled }
+            handled.assert().containsExactly(3L, 4L, 5L, 6L)
+        }
+
+    @Test
+    fun `a skip of a parking with a covered version beyond the cursor should wait until the shared subscription reads it`():
+        Unit = runBlocking {
+        val refs = appendOrders()
+        log.append(orderStream(refs[1], 2))
+        log.append(orderStream(refs[1], 3))
+        // Shared subscription starts from position 2 (past v1 at 2, below v2 at 6 and covered v3 at 7).
+        checkpoints.saveAll(group, listOf(Checkpoint.of(SHARED, 0, 2L)))
+        val covered = AwaitedReceipts.of(
+            version = 1,
+            retries = 0,
+            automatic = false,
+            commands = emptySet(),
+            coveredVersions = setOf(3),
+        )
+        park(parking(sharedId, refs[1], fromVersion = 1).copyWith(awaited = covered, request = LedgerRequest.SKIP))
+
+        // Hold position 3 with maxInFlight = 1 so the cursor stays at 3 (past v1 at 2, below covered v3 at 7).
+        holdAt.set(3L)
+        val runtime = runtime(maxInFlight = 1)
+        runtime.start(setOf(0))
+        held.within()
+
+        // Direct skip refuses while cursor < sequence(v3), and the pending SKIP request stays unclaimed.
+        runtime.skip(SHARED, refs[1]).assert().isFalse()
+        ledger.parked(sharedId, refs[1])!!.let {
+            it.parked.assert().isTrue()
+            it.skipped.assert().isNull()
+            it.request.assert().isEqualTo(LedgerRequest.SKIP)
+        }
+
+        // Once the cursor advances through covered v3 (position 7), the pending SKIP request runs and discards [1, 7].
+        release.complete(Unit)
+        eventually(BOUND) { ledger.row(sharedId, refs[1])?.parked == false }
+        ledger.row(sharedId, refs[1])!!.let {
+            it.skipped.assert().isEqualTo(SkippedRange.of(1, 7))
+            it.awaited!!.skippedVersions.assert().isEqualTo(setOf(1, 3))
+        }
+        handled.assert().containsExactly(3L, 4L, 5L)
+    }
+
+    @Test
+    fun `a parking taken over leaves behind what was skipped for the member and how far it was held back`() {
+        val awaited = AwaitedReceipts.of(
+            version = 2,
+            retries = 1,
+            automatic = true,
+            commands = setOf("c-9"),
+            skippedVersions = setOf(1),
+        )
+        val member = parking(onCId, orderType.ref("t-1", "o-1"), fromVersion = 3).copyWith(
+            skipped = SkippedRange.of(1, 1),
+            heldThrough = 6L,
+            awaited = awaited,
+        )
+
+        member.takenOverBy(sharedId, clock).let {
+            it.subscription.assert().isEqualTo(sharedId)
+            it.fromVersion.assert().isEqualTo(3)
+            it.skipped.assert().isNull()
+            it.heldThrough.assert().isNull()
+            // What it awaits is the shared subscription's now: a rejection of it parks the aggregate there.
+            it.awaited.assert().isEqualTo(awaited.copyWith(skippedVersions = emptySet()))
+        }
+        member.copyWith(awaited = awaited.copyWith(commands = emptySet())).takenOverBy(sharedId, clock)
+            .awaited.assert().isNull()
     }
 
     @Test

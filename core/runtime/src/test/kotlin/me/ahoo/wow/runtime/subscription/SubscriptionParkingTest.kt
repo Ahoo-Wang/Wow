@@ -260,7 +260,7 @@ class SubscriptionParkingTest {
             val resolving = CompletableDeferred<Unit>()
             val hanging = object : FailureLedger by ledger {
                 override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
-                    if (before != null && after == null) {
+                    if (endsParking(before, after)) {
                         resolving.complete(Unit)
                         awaitCancellation()
                     }
@@ -285,7 +285,7 @@ class SubscriptionParkingTest {
             val gate = AtomicBoolean(true)
             val gated = object : FailureLedger by ledger {
                 override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
-                    if (before != null && after == null && gate.compareAndSet(true, false)) {
+                    if (endsParking(before, after) && gate.compareAndSet(true, false)) {
                         resolving.complete(Unit)
                         release.await()
                     }
@@ -471,7 +471,8 @@ class SubscriptionParkingTest {
             ledger.parked(
                 SubscriptionId("shop", "held"),
                 cart("x")
-            )?.copyWith(revision = 0).assert().isEqualTo(left?.copyWith(revision = 0))
+            )?.copyWith(revision = 0, heldThrough = null).assert()
+                .isEqualTo(left?.copyWith(revision = 0, heldThrough = null))
         }
         val resolved = ledger.parked(SubscriptionId("shop", "held"), cart("x")) == null
         appender.append("x")
@@ -486,7 +487,7 @@ class SubscriptionParkingTest {
         val broken = AtomicBoolean(true)
         val flaky = object : FailureLedger by ledger {
             override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
-                if (before != null && after == null) {
+                if (endsParking(before, after)) {
                     check(!broken.get()) { "the ledger is unavailable" }
                 }
                 return ledger.replace(before, after)

@@ -21,12 +21,10 @@ import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.schedule.JobTicked
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.TickOrigin
-import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.api.subscribe.SubscriptionContext
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.BlockingDispatcher
-import me.ahoo.wow.kernel.CallRejectedHandlingException
 import me.ahoo.wow.kernel.CommandCalls
 import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.kernel.MemberCallRejectedException
@@ -49,7 +47,6 @@ import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.spi.Fatals
-import me.ahoo.wow.spi.wait.WaitContext
 
 /**
  * Adapts the handlers of annotated processors ([ProcessorBinding]) into the subscriptions of a
@@ -69,8 +66,8 @@ import me.ahoo.wow.spi.wait.WaitContext
  *   ([ProcessorBinding.blocking]).
  * - **Sagas** execute what they derive through the context's wait coordinator ([DerivedCommands]) and report the
  *   commands' ids, so a wait chain may go on after their hop. A command to another context is sent to
- *   its command topic, asking for a receipt of its rejection when the saga has an `@OnRejected`
- *   or an `@OnCommitted` handler for it, and of its commit when it has the latter;
+ *   its command topic, asking for a receipt of its rejection, and of its commit when the saga has an `@OnCommitted`
+ *   handler for it or when a parked retry of a log saga handles the version it is parked at;
  *   [receipts] hands those receipts to them.
  * - **Rejections** of what a saga derives are business outcomes, neither retried nor, when the saga
  *   handles them, parking: each derived command is settled on its own, a rejected one stopping none of the others,
@@ -378,8 +375,9 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
          * The wait the entry carries on past the saga's hop ([DerivedCommands.waitOf]) goes with its
          * derived commands and with its synchronous calls, whose ids the saga's hop reports first, in
          * the order they were made. A call's rejection the handler lets through goes to the saga's `@OnRejected` handler
-         * of the called command, as a derived command's does ([callRejected]); a call that failed fails the handling,
-         * retried then parked.
+         * of the called command, as a derived command's does ([SagaReplies.callRejected]); a call that failed fails the
+         * handling, retried then parked. An entry a parking waits for the receipts of ([SubscribedEntry.awaitCommands])
+         * tells it the commands for other contexts before they are sent.
          */
         internal suspend fun handleSaga(
             handler: ProcessorBinding<*>,
@@ -396,6 +394,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
             // The tenant the execution acts for, its commit's or its job instance's: its calls' and its derived commands'.
             val acting = event.ref.tenantId
             val calls = SagaCalls(context.caller, context.served, context.commandTypes, wait, acting)
+            val awaits = entry.awaitCommands
             if (handler.isShared) {
                 val derivedCommands = try {
                     handler.invokeShared(
@@ -409,90 +408,30 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
                     )
                 } catch (rejected: MemberCallRejectedException) {
                     Fatals.fatalIn(rejected)?.let { throw it }
-                    return callRejected(rejected.rejected, calls, rejected.executionId, receipts)
+                    return SagaReplies.callRejected(rejected.rejected, calls, rejected.executionId, receipts)
                 }
                 val commands = derivedCommands.map { it.command }
                 val executionByCommandId = derivedCommands.associate { it.command.id to it.executionId }
+                val executionOf = { command: Command<*> -> executionByCommandId.getValue(command.id) }
                 receipts.checkReads(name, commands)
-                val replyTo = receipts.replyTo(handler) { executionByCommandId.getValue(it.id) }
-                val executed = derived.execute(commands, acting, wait, replyTo)
+                val replyTo = receipts.replyTo(handler, awaited = awaits != null, executionOf)
+                val executed = derived.execute(commands, acting, wait, replyTo, awaits)
                 val withCalls = executed.copy(executed = calls.called + executed.executed)
-                return sagaHandled(withCalls, { executionByCommandId.getValue(it.id) }, receipts, wait)
+                return SagaReplies.sagaHandled(withCalls, executionOf, receipts, wait)
             }
             val execution = executionOf(handler, name, event, context, calls)
             val commands = try {
                 call(handler, event, execution)
             } catch (rejected: CommandRejectedException) {
                 Fatals.fatalIn(rejected)?.let { throw it }
-                return callRejected(rejected, calls, execution.executionId, receipts)
+                return SagaReplies.callRejected(rejected, calls, execution.executionId, receipts)
             }
+            val executionOf = { _: Command<*> -> execution.executionId }
             receipts.checkReads(name, commands)
-            val replyTo = receipts.replyTo(handler) { execution.executionId }
-            val executed = derived.execute(commands, acting, wait, replyTo)
+            val replyTo = receipts.replyTo(handler, awaited = awaits != null, executionOf)
+            val executed = derived.execute(commands, acting, wait, replyTo, awaits)
             val withCalls = executed.copy(executed = calls.called + executed.executed)
-            return sagaHandled(withCalls, execution.executionId, receipts, wait)
-        }
-
-        /**
-         * The handling a call's [rejected] rejection aborted, which derives nothing: the rejection goes to the saga's
-         * `@OnRejected` handler of the called command, as a derived command's does, and the hop reports the calls
-         * made and what that handler derived, with the rejection. Without such a handler, or for a rejection of no
-         * call of this [execution], the aggregate parks at once ([CallRejectedHandlingException]).
-         */
-        private suspend fun callRejected(
-            rejected: CommandRejectedException,
-            calls: SagaCalls,
-            execution: ExecutionId,
-            receipts: SagaReceipts,
-        ): HandledEntry {
-            val (receipt, command) = calls.receiptOf(rejected, execution) ?: throw CallRejectedHandlingException(rejected)
-            val compensations = receipts.rejected(receipt, command) ?: throw CallRejectedHandlingException(rejected)
-            return HandledEntry(calls.called + compensations, receipt.error)
-        }
-
-        /**
-         * What a saga's execution [executed] reports: every command it executed and, for each that was rejected, what
-         * the saga's `@OnRejected` handler of it derived, each rejection handed to its handler on its own, as another
-         * context's receipt is; with the first rejection. The rejections no handler takes park the aggregate once,
-         * listing every one of them ([DerivedCommandRejectedException]), after the others went to their handlers.
-         * First, each command of its own context it committed goes to the saga's `@OnCommitted` handler of it, if any,
-         * with the [wait] those commands carry: the handler's hop and its commands go on with that chain as a saga's
-         * do.
-         */
-        internal suspend fun sagaHandled(
-            executed: DerivedCommands.Executed,
-            execution: ExecutionId,
-            receipts: SagaReceipts,
-            wait: WaitContext? = null,
-        ): HandledEntry = sagaHandled(executed, { execution }, receipts, wait)
-
-        private suspend fun sagaHandled(
-            executed: DerivedCommands.Executed,
-            executionOf: (Command<*>) -> ExecutionId,
-            receipts: SagaReceipts,
-            wait: WaitContext? = null,
-        ): HandledEntry {
-            // The receipts carry the commands' chain on past their commit, through the @OnCommitted handler's hop.
-            val next = wait?.afterCommitted()
-            executed.committed.forEach { committed ->
-                receipts.committed(
-                    committed.toReceipt(executionOf(committed.command)),
-                    committed.command.body.javaClass,
-                    next,
-                )
-            }
-            if (executed.rejected.isEmpty()) {
-                return HandledEntry(executed.executed)
-            }
-            val unhandled = ArrayList<DerivedCommands.Rejected>()
-            val compensations = executed.rejected.flatMap { rejected ->
-                receipts.rejected(
-                    rejected.toReceipt(executionOf(rejected.command)),
-                    rejected.command.body.javaClass,
-                ) ?: emptyList<String>().also { unhandled += rejected }
-            }
-            unhandled.parking()?.let { throw it }
-            return HandledEntry(executed.executed + compensations, executed.rejected.first().error)
+            return SagaReplies.sagaHandled(withCalls, executionOf, receipts, wait)
         }
 
         /**
@@ -600,38 +539,4 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
             ) { context.codec.decodeState(model, view.state) }
         }
     }
-}
-
-/**
- * The filter of a handler of [models] in [context]: their aggregates, and for a handler of each event of [eventType]
- * the names [models] store those events under, current and former, of the type itself or any subtype (a sealed
- * parent, an interface). A commit holding none of them completes at admission, before its events are decoded and its
- * state read, as the handler's own check would have skipped it; its checkpoint moves and a wait on it at this hop is
- * answered as for any entry a filter leaves out. A name [models] do not know is still handed on
- * ([SubscriptionFilter.known]), as decoding alone can say whether it is one of the type's. With no [eventType], or none
- * of [models]' events of it (a handler [SubscriptionBindings] refuses), the filter names no event: every commit is handed
- * on, as before.
- */
-internal fun handlerFilter(
-    context: String,
-    models: List<AggregateModel<*>>,
-    eventType: Class<*>?,
-    ids: Set<String> = emptySet(),
-): SubscriptionFilter = handlerFilter(context, models, listOfNotNull(eventType), ids)
-
-internal fun handlerFilter(
-    context: String,
-    models: List<AggregateModel<*>>,
-    eventTypes: Collection<Class<*>>,
-    ids: Set<String> = emptySet(),
-): SubscriptionFilter {
-    val aggregates = models.mapTo(LinkedHashSet()) { it.type.name }
-    val events = eventTypes.flatMapTo(LinkedHashSet()) { type ->
-        models.flatMap { it.eventNamesOf(type) }
-    }
-    if (events.isEmpty()) {
-        return SubscriptionFilter(context, aggregates, ids = ids)
-    }
-    val known = models.flatMapTo(LinkedHashSet()) { it.knownEventNames }
-    return SubscriptionFilter(context, aggregates, events, ids, known)
 }

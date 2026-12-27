@@ -30,6 +30,7 @@ import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.SkippedRange
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.sql.Connection
 import java.sql.PreparedStatement
@@ -40,16 +41,17 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The [FailureLedger] of one service on PostgreSQL (documentation/designs/04-subscriptions.md §2), in the
- * service's own database: one row per parked (subscription, aggregate). The key starts with [service], the service the
- * ledger is of, then the subscription's context and name ([SubscriptionId]): services that share a database, and
- * subscriptions of one name in two contexts, see and modify only their own entries. The table's layout is recorded as
- * format [PostgresFailureLedgerTables.FORMAT] ([PostgresFormat]), with an index answering what is due in a node's
- * partitions and one answering a tenant's listing.
+ * service's own database: one row per (subscription, aggregate) that is parked, or whose parking left something behind
+ * ([ParkedAggregate.parked]). The key starts with [service], the service the ledger is of, then the subscription's
+ * context and name ([SubscriptionId]): services that share a database, and subscriptions of one name in two contexts,
+ * see and modify only their own entries. The table's layout is recorded as format [PostgresFailureLedgerTables.FORMAT]
+ * ([PostgresFormat]), with an index answering what is due in a node's partitions and one answering a tenant's listing.
  *
  * Every write is one autocommitted statement, whatever the autocommit default of the [dataSource]'s pool: [replace]
  * inserts if absent, deletes under the two-field guard `(parking_id, revision)`, or updates only the columns that
- * changed between `before` and `after` under that same guard; [hold] increments `revision` alone in one HOT-eligible
- * update. A table of another format, or without a format record, is refused ([PostgresFormat]): nothing is converted.
+ * changed between `before` and `after` under that same guard; [hold] increments `revision` and raises `held_through`
+ * in one HOT-eligible update. A table of another format, or without a format record, is refused ([PostgresFormat]):
+ * nothing is converted.
  * Key columns use the "C" collation, so [list] orders by code point on every database, whatever its default collation.
  *
  * JDBC calls run on [dispatcher], virtual threads by default (JDK 21).
@@ -78,9 +80,9 @@ class PostgresFailureLedger(
         }
     }
 
-    override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+    override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
         jdbc { connection ->
-            connection.prepareStatement(tables.parked).use { query ->
+            connection.prepareStatement(tables.row).use { query ->
                 query.setKey(subscription, ref)
                 query.executeQuery().use { rows -> if (rows.next()) entryOf(rows) else null }
             }
@@ -108,7 +110,9 @@ class PostgresFailureLedger(
             statement.setKey(entry.subscription, entry.ref)
             statement.setPlace(KEY_COLUMNS + 1, entry)
             statement.setRetryState(KEY_COLUMNS + PLACE_COLUMNS + 1, entry)
-            statement.setLong(KEY_COLUMNS + PLACE_COLUMNS + RETRY_STATE_COLUMNS + 1, entry.revision)
+            val revision = KEY_COLUMNS + PLACE_COLUMNS + RETRY_STATE_COLUMNS + 1
+            statement.setLong(revision, entry.revision)
+            statement.setRemains(revision + 1, entry)
             statement.executeUpdate() == 1
         }
     }
@@ -125,6 +129,7 @@ class PostgresFailureLedger(
         val diff = ColumnDiff()
         diff.appendPlacement(before, after)
         diff.appendRetryAndOperator(before, after)
+        diff.appendRemains(before, after)
         if (before.revision != after.revision || diff.assignments.isEmpty()) {
             diff.column("revision") { setLong(it, after.revision) }
         }
@@ -193,12 +198,28 @@ class PostgresFailureLedger(
                 column("next_attempt_at") { setNullableLong(it, after.nextAttemptAt) }
             }
         }
+
+        fun appendRemains(before: ParkedAggregate, after: ParkedAggregate) {
+            if (before.parked != after.parked) column("parked") { setBoolean(it, after.parked) }
+            if (before.skipped != after.skipped) {
+                column("skipped_from") { setNullableLong(it, after.skipped?.from) }
+                column("skipped_through") { setNullableLong(it, after.skipped?.through) }
+            }
+            if (before.awaited != after.awaited) column("awaited") { setString(it, storedAwaitedOf(after)) }
+            if (before.heldThrough != after.heldThrough) {
+                column("held_through") { setNullableLong(it, after.heldThrough) }
+            }
+        }
     }
 
-    override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean = jdbc { connection ->
-        connection.prepareStatement(tables.hold).use { statement ->
-            statement.setKey(subscription, ref)
-            statement.executeUpdate() == 1
+    override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef, through: Long): Boolean {
+        require(through >= 0) { "A partition's sequence is never negative: $through." }
+        return jdbc { connection ->
+            connection.prepareStatement(tables.hold).use { statement ->
+                statement.setLong(1, through)
+                statement.setKey(subscription, ref, first = 2)
+                statement.executeUpdate() == 1
+            }
         }
     }
 
@@ -386,6 +407,15 @@ class PostgresFailureLedger(
         setNullableLong(first + 4 + SPEC_COLUMNS, entry.nextAttemptAt)
     }
 
+    /** Binds whether [entry] parks its aggregate, and what it keeps besides, to five parameters from [first]. */
+    private fun PreparedStatement.setRemains(first: Int, entry: ParkedAggregate) {
+        setBoolean(first, entry.parked)
+        setNullableLong(first + 1, entry.skipped?.from)
+        setNullableLong(first + 2, entry.skipped?.through)
+        setString(first + 3, storedAwaitedOf(entry))
+        setNullableLong(first + 4, entry.heldThrough)
+    }
+
     /** Binds the two guard columns (`parking_id`, `revision`) from [first]. */
     private fun PreparedStatement.setGuard(first: Int, before: ParkedAggregate) {
         setString(first, before.parkingId)
@@ -471,6 +501,14 @@ class PostgresFailureLedger(
         fun storedRequestOf(entry: ParkedAggregate): String? =
             entry.request?.let(WireNames::of) ?: entry.unknownRequest
 
+        fun storedAwaitedOf(entry: ParkedAggregate): String? = entry.awaited?.let(PostgresAwaitedReceipts::textOf)
+
+        /** What [row] says was skipped: both of its columns are set, or neither is. */
+        private fun skippedOf(row: ResultSet): SkippedRange? {
+            val from = row.nullableLong("skipped_from") ?: return null
+            return SkippedRange(from = from, through = row.getLong("skipped_through"))
+        }
+
         fun entryOf(row: ResultSet): ParkedAggregate {
             val storedRequest = row.getString("request")
             val request = storedRequest?.let { stored ->
@@ -507,6 +545,10 @@ class PostgresFailureLedger(
                 fromIncarnation = row.getString("from_incarnation"),
                 unknownRequest = storedRequest?.takeIf { request == null },
                 unknownRecoverable = storedRecoverable.takeIf { knownRecoverable == null },
+                parked = row.getBoolean("parked"),
+                skipped = skippedOf(row),
+                awaited = row.getString("awaited")?.let(PostgresAwaitedReceipts::awaitedOf),
+                heldThrough = row.nullableLong("held_through"),
             )
         }
     }

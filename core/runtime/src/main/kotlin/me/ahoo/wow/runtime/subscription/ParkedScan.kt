@@ -18,9 +18,10 @@ import me.ahoo.wow.runtime.health.RoundFailures
 /**
  * One scan of a group's parked entries in the partitions a run reads, which [SubscriptionRuntime] runs every
  * [ParkedRetryOptions.scanInterval]: the entries parked under a shared subscription's former member names are taken
- * over ([FormerMemberEntries]), the entries due are retried ([ParkedRetries]), and a parking whose entry was resolved
- * behind its worker is replayed. Each part is isolated through [RoundFailures] so one failing adoption or replay does
- * not hold back the rest of the scan, and any failure is thrown at the end for the loop's report.
+ * over ([FormerMemberEntries]), the entries due are retried ([ParkedRetries]), what others keep past its use is taken
+ * off ([collectRemains]), and a parking whose entry was resolved behind its worker is replayed. Each part is isolated
+ * through [RoundFailures] so one failing adoption or replay does not hold back the rest of the scan, and any failure is
+ * thrown at the end for the loop's report.
  */
 internal class ParkedScan(
     private val retries: ParkedRetries,
@@ -41,8 +42,8 @@ internal class ParkedScan(
         }
         // A paused partition's worker as well: it is told what is parked, and retries nothing ([ParkedRetries]).
         failures.attempt("scan parked retries") {
-            retries.scan(run.scope, directory.values.map { it.id }.sorted(), reading) { entries ->
-                entries.map { entry -> run.workers[entry.subscription.name to entry.partition] }
+            retries.scan(run.scope, directory.values.map { it.id }.sorted(), reading) { entry ->
+                run.workers[entry.subscription.name to entry.partition]
             }
         }
         // A parking whose ledger entry was resolved behind its worker is replayed ([SubscriptionWorker]).

@@ -132,12 +132,12 @@ abstract class FailureLedgerContextsSpec {
         entries.repark(boardEntry.token, again).changed.assert().isTrue()
         ledger.parked(board, ref).assert().isEqualTo(again.copyWith(revision = 1))
         ledger.parked(other, ref).assert().isEqualTo(others)
-        ledger.hold(board, ref).assert().isTrue()
+        ledger.hold(board, ref, through = 9L).assert().isTrue()
         ledger.parked(board, ref)!!.revision.assert().isEqualTo(2L)
         ledger.parked(other, ref).assert().isEqualTo(others)
         entries.resolve(others.token)
         entries.repark(others.token, entry(other, 2)).changed.assert().isFalse()
-        ledger.hold(other, ref).assert().isFalse()
+        ledger.hold(other, ref, through = 9L).assert().isFalse()
         ledger.parked(other, ref).assert().isNull()
     }
 

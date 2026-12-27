@@ -34,8 +34,11 @@ import me.ahoo.wow.query.schema.QuerySchemaDeclaration
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.querySchema
 import me.ahoo.wow.spi.access.AccessWalk
+import me.ahoo.wow.spi.ledger.AwaitedReceipts
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.ReceiptMark
+import me.ahoo.wow.spi.ledger.SkippedRange
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -81,6 +84,7 @@ internal object MongoFrozenSamplesFixture {
     val REMOVED_TYPE = AggregateType(CONTEXT, REMOVED_AGGREGATE)
     val ORDER_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-1")
     val DELETED_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-2")
+    val REMAINS_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-remains")
     val ORDER_PARTITION: Int = Partitioner.partitionOf(ORDER_REF, PARTITIONS)
 
     /** Partition 0: holds an open foreign counter block (`1..256`) that the reader seals on post-read append. */
@@ -206,6 +210,7 @@ internal object MongoFrozenSamplesFixture {
         val parkedActive: ParkedAggregate,
         val parkedSkipOnly: ParkedAggregate,
         val parkedUnknown: ParkedAggregate,
+        val parkedRemains: ParkedAggregate,
         val expectedActiveSnapshotQuery: String,
         val expectedOrderEventsQuery: List<String>,
     )
@@ -255,6 +260,7 @@ internal object MongoFrozenSamplesFixture {
         parkedActive = parkedActiveLiteral(),
         parkedSkipOnly = parkedSkipOnlyLiteral(),
         parkedUnknown = parkedUnknownLiteral(),
+        parkedRemains = parkedRemainsLiteral(),
         expectedActiveSnapshotQuery = EXPECTED_ACTIVE_SNAPSHOT_QUERY_10_0_0,
         expectedOrderEventsQuery = listOf(EXPECTED_ORDER_EVENT_1_QUERY_10_0_0, EXPECTED_ORDER_EVENT_2_QUERY_10_0_0),
     )
@@ -657,67 +663,107 @@ internal object MongoFrozenSamplesFixture {
         skipped = 0L,
         expireFrom = null,
     )
-
-    private fun parkedActiveLiteral(): ParkedAggregate = ParkedAggregate(
-        subscription = SUBSCRIPTION_ID,
-        ref = ORDER_REF,
-        partition = ORDER_PARTITION,
-        fromVersion = 1,
-        reason = "downstream-timeout",
-        failedAt = FIXED_TIME,
-        fromPosition = 1L,
-        skipOnly = false,
-        retries = 2,
-        lastRetryAt = FIXED_TIME + 5_000L,
-        retrySpec = ParkedRetrySpec(maxRetries = 5, initialBackoff = 10.seconds, claimTtl = 30.seconds),
-        recoverable = Recoverable.RECOVERABLE,
-        request = LedgerRequest.RETRY,
-        nextAttemptAt = FIXED_TIME + 15_000L,
-        revision = 3L,
-        fromIncarnation = "inc-1",
-        parkingId = "park-1",
-    )
-
-    private fun parkedSkipOnlyLiteral(): ParkedAggregate = ParkedAggregate(
-        subscription = SUBSCRIPTION_ID,
-        ref = DELETED_REF,
-        partition = Partitioner.partitionOf(DELETED_REF, PARTITIONS),
-        fromVersion = 1,
-        reason = "schema-incompatible",
-        failedAt = FIXED_TIME + 2_000L,
-        fromPosition = 2L,
-        skipOnly = true,
-        retries = 0,
-        lastRetryAt = null,
-        retrySpec = null,
-        recoverable = Recoverable.UNRECOVERABLE,
-        request = LedgerRequest.SKIP,
-        nextAttemptAt = null,
-        revision = 1L,
-        fromIncarnation = "inc-1",
-        parkingId = "park-2",
-    )
-
-    private fun parkedUnknownLiteral(): ParkedAggregate = ParkedAggregate(
-        subscription = SUBSCRIPTION_ID,
-        ref = MINIMAL_REF,
-        partition = Partitioner.partitionOf(MINIMAL_REF, PARTITIONS),
-        fromVersion = 1,
-        reason = "unclassified-error",
-        failedAt = FIXED_TIME + 3_000L,
-        fromPosition = 3L,
-        skipOnly = false,
-        retries = 0,
-        lastRetryAt = null,
-        retrySpec = null,
-        recoverable = Recoverable.UNKNOWN,
-        request = null,
-        nextAttemptAt = null,
-        revision = 0L,
-        fromIncarnation = null,
-        parkingId = "park-3",
-    )
 }
+
+private fun parkedActiveLiteral(): ParkedAggregate = ParkedAggregate(
+    subscription = MongoFrozenSamplesFixture.SUBSCRIPTION_ID,
+    ref = MongoFrozenSamplesFixture.ORDER_REF,
+    partition = MongoFrozenSamplesFixture.ORDER_PARTITION,
+    fromVersion = 1,
+    reason = "downstream-timeout",
+    failedAt = MongoFrozenSamplesFixture.FIXED_TIME,
+    fromPosition = 1L,
+    skipOnly = false,
+    retries = 2,
+    lastRetryAt = MongoFrozenSamplesFixture.FIXED_TIME + 5_000L,
+    retrySpec = ParkedRetrySpec(maxRetries = 5, initialBackoff = 10.seconds, claimTtl = 30.seconds),
+    recoverable = Recoverable.RECOVERABLE,
+    request = LedgerRequest.RETRY,
+    nextAttemptAt = MongoFrozenSamplesFixture.FIXED_TIME + 15_000L,
+    revision = 3L,
+    fromIncarnation = "inc-1",
+    parkingId = "park-1",
+    awaited = AwaitedReceipts.of(
+        version = 1,
+        retries = 2,
+        automatic = true,
+        commands = setOf("cmd-await-1"),
+        receipt = ReceiptMark.of(partition = 0, position = 7L, incarnation = "inc-rcpt"),
+        skippedVersions = setOf(1),
+        coveredVersions = setOf(2, 3),
+    ),
+    heldThrough = 4L,
+)
+
+private fun parkedSkipOnlyLiteral(): ParkedAggregate = ParkedAggregate(
+    subscription = MongoFrozenSamplesFixture.SUBSCRIPTION_ID,
+    ref = MongoFrozenSamplesFixture.DELETED_REF,
+    partition = Partitioner.partitionOf(MongoFrozenSamplesFixture.DELETED_REF, MongoFrozenSamplesFixture.PARTITIONS),
+    fromVersion = 1,
+    reason = "schema-incompatible",
+    failedAt = MongoFrozenSamplesFixture.FIXED_TIME + 2_000L,
+    fromPosition = 2L,
+    skipOnly = true,
+    retries = 0,
+    lastRetryAt = null,
+    retrySpec = null,
+    recoverable = Recoverable.UNRECOVERABLE,
+    request = LedgerRequest.SKIP,
+    nextAttemptAt = null,
+    revision = 1L,
+    fromIncarnation = "inc-1",
+    parkingId = "park-2",
+)
+
+private fun parkedUnknownLiteral(): ParkedAggregate = ParkedAggregate(
+    subscription = MongoFrozenSamplesFixture.SUBSCRIPTION_ID,
+    ref = MongoFrozenSamplesFixture.MINIMAL_REF,
+    partition = Partitioner.partitionOf(MongoFrozenSamplesFixture.MINIMAL_REF, MongoFrozenSamplesFixture.PARTITIONS),
+    fromVersion = 1,
+    reason = "unclassified-error",
+    failedAt = MongoFrozenSamplesFixture.FIXED_TIME + 3_000L,
+    fromPosition = 3L,
+    skipOnly = false,
+    retries = 0,
+    lastRetryAt = null,
+    retrySpec = null,
+    recoverable = Recoverable.UNKNOWN,
+    request = null,
+    nextAttemptAt = null,
+    revision = 0L,
+    fromIncarnation = null,
+    parkingId = "park-3",
+)
+
+private fun parkedRemainsLiteral(): ParkedAggregate = ParkedAggregate(
+    subscription = MongoFrozenSamplesFixture.SUBSCRIPTION_ID,
+    ref = MongoFrozenSamplesFixture.REMAINS_REF,
+    partition = Partitioner.partitionOf(MongoFrozenSamplesFixture.REMAINS_REF, MongoFrozenSamplesFixture.PARTITIONS),
+    fromVersion = 1,
+    reason = "",
+    failedAt = MongoFrozenSamplesFixture.FIXED_TIME + 4_000L,
+    fromPosition = 4L,
+    skipOnly = false,
+    retries = 0,
+    lastRetryAt = null,
+    retrySpec = null,
+    recoverable = Recoverable.UNKNOWN,
+    request = null,
+    nextAttemptAt = MongoFrozenSamplesFixture.FIXED_TIME + 86_400_000L,
+    revision = 2L,
+    fromIncarnation = "inc-1",
+    parkingId = "park-4",
+    parked = false,
+    skipped = SkippedRange.of(from = 1L, through = 4L),
+    awaited = AwaitedReceipts.of(
+        version = 2,
+        retries = 1,
+        automatic = true,
+        commands = setOf("cmd-await-2"),
+        receipt = ReceiptMark.of(partition = 0, position = 8L, incarnation = "inc-rcpt"),
+        skippedVersions = setOf(1),
+    ),
+)
 
 private const val EXPECTED_ACTIVE_SNAPSHOT_QUERY_10_0_0 = """
     {

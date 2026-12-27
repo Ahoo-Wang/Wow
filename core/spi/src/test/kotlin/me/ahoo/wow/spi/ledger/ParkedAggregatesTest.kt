@@ -16,7 +16,6 @@ package me.ahoo.wow.spi.ledger
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
@@ -25,69 +24,15 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 
 /**
- * [ParkedAggregates]'s CAS loop over [FailureLedger.parked] and [FailureLedger.replace]: exercises exact
+ * [ParkedAggregates]'s CAS loop over [FailureLedger.row] and [FailureLedger.replace]: exercises exact
  * interleavings (lost CAS races, resolve-and-repark at revision 0, mid-flight resolution during park/adopt,
- * `Parking.Absent` vs `Parking.Refused` vs `Parking.Changed`, and busy exhaustion).
+ * `Parking.Absent` vs `Parking.Refused` vs `Parking.Changed`, and busy exhaustion). What an entry keeps besides its
+ * parking is [ParkedAggregatesRemainsTest]'s.
  */
 class ParkedAggregatesTest {
     private val subscription = SubscriptionId("shop", "Projector.on")
     private val ref = AggregateType("shop", "cart").ref("tenant", "x")
     private val entry = ParkedAggregate.of(subscription, ref, 0, 1, "failed", 100, parkingId = "park-1")
-
-    private class ScriptedLedger(
-        var stored: ParkedAggregate? = null,
-        var onRead: (Int) -> Unit = {},
-        var onReplace: (ParkedAggregate?, ParkedAggregate?) -> Boolean? = { _, _ -> null },
-    ) : FailureLedger {
-        var reads = 0
-        var replaces = 0
-        var holds = 0
-
-        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
-            reads++
-            val current = stored
-            onRead(reads)
-            return current
-        }
-
-        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
-            replaces++
-            onReplace(before, after)?.let { return it }
-            return when {
-                before == null -> (stored == null).also { if (it) stored = after }
-                after == null -> matches(stored, before).also { if (it) stored = null }
-                else -> matches(stored, before).also { if (it) stored = after }
-            }
-        }
-
-        override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean {
-            holds++
-            val current = stored ?: return false
-            stored = current.copyWith(revision = current.revision + 1)
-            return true
-        }
-
-        override suspend fun list(
-            subscription: SubscriptionId,
-            after: AggregateRef?,
-            limit: Int,
-            tenantId: String?,
-        ): List<ParkedAggregate> = listOfNotNull(stored)
-
-        override suspend fun due(
-            subscription: SubscriptionId,
-            partitions: Collection<Int>,
-            now: Long,
-            after: DueCursor?,
-            limit: Int,
-        ): List<ParkedAggregate> = listOfNotNull(stored)
-
-        override suspend fun count(subscription: SubscriptionId, max: Int): Int = if (stored == null) 0 else 1
-
-        private fun matches(current: ParkedAggregate?, expected: ParkedAggregate): Boolean = current != null &&
-            current.parkingId == expected.parkingId &&
-            current.revision == expected.revision
-    }
 
     @Test
     fun `park inserts in 1 RTT without reading when absent and re-inserts if resolved mid-flight`(): Unit = runBlocking {
@@ -232,12 +177,12 @@ class ParkedAggregatesTest {
         val ledger = ScriptedLedger(stored = entry)
         val entries = ParkedAggregates(ledger)
         val leased = entries.claimRetry(entry.tokenAsRead, until = 200).afterOrNull!!
-        entries.hold(subscription, ref).assert().isTrue()
+        entries.hold(subscription, ref, through = 8L).assert().isTrue()
         // What stood before the count is told: the retry sees from its revision that an entry came in between.
         entries.countRetry(leased.token, until = 200, at = 150).assert().isEqualTo(
             Parking.Changed(
-                leased.copyWith(revision = 2),
-                entry.copyWith(retries = 1, lastRetryAt = 150, revision = 3),
+                leased.copyWith(revision = 2, heldThrough = 8L),
+                entry.copyWith(retries = 1, lastRetryAt = 150, revision = 3, heldThrough = 8L),
             ),
         )
     }

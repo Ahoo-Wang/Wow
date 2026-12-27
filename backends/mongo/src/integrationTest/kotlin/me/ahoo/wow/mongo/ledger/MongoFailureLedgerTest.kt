@@ -183,7 +183,7 @@ class MongoFailureLedgerTest : FailureLedgerSpec() {
         ).modifiedCount.assert().isEqualTo(1L)
 
         // Hold never touches retry_spec: extra sub-field survives.
-        ledger.hold(subscription, ref).assert().isTrue()
+        ledger.hold(subscription, ref, through = 9L).assert().isTrue()
         stored.find(Filters.eq("subscription", subscription.name)).single()
             .get("retry_spec", Document::class.java)
             .getLong("max_backoff_millis").assert().isEqualTo(60_000L)
@@ -207,6 +207,31 @@ class MongoFailureLedgerTest : FailureLedgerSpec() {
         // Explicitly clearing retry_spec still sets it to null.
         entries.applyRetrySpec(entry.token, null).afterOrNull.assert().isNotNull()
         stored.find(Filters.eq("subscription", subscription.name)).single().get("retry_spec").assert().isNull()
+    }
+
+    @Test
+    fun `a hold sets what is held back where there is none, raises it, and never lowers it`(): Unit = runBlocking {
+        val collection = "ledger_held_through"
+        val ledger = ledger(collection)
+        val subscription = SubscriptionId("ledger", "held-" + System.nanoTime())
+        val ref = AggregateType("ledger", "order").ref("t", "held")
+        ledger.replace(null, ParkedAggregate.of(subscription, ref, 0, 3, "boom", 7)).assert().isTrue()
+        val stored = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(collection)
+        val document = { stored.find(Filters.eq("subscription", subscription.name)).single() }
+        document().containsKey("held_through").assert().isFalse()
+
+        suspend fun held(through: Long): Long {
+            ledger.hold(subscription, ref, through).assert().isTrue()
+            return document().getLong("held_through")
+        }
+        held(0L).assert().isEqualTo(0L)
+        held(9L).assert().isEqualTo(9L)
+        held(4L).assert().isEqualTo(9L)
+        document().getLong("revision").assert().isEqualTo(3L)
+
+        // A null is below any number, as a missing field is.
+        stored.updateOne(Filters.eq("subscription", subscription.name), Updates.set("held_through", null))
+        held(5L).assert().isEqualTo(5L)
     }
 
     /** "￿" sorts before "😀" (U+1F600) by code point but after it by UTF-16 unit, as Java orders strings. */

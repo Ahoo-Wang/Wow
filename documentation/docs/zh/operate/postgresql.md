@@ -46,7 +46,7 @@ spring:
 | `wow_timer_aggregate` | 每个上下文有哪些定时器表；到期读取在一条语句中合并它们 |
 | `wow_checkpoint`、`wow_lease`、`wow_lease_member` | 每个订阅进行到哪里（所读主题的每一代分开记），以及哪个节点拥有哪个分区 |
 | `wow_database_life` | 一行，给 PostgreSQL 上一次从崩溃恢复以来的这段时间一个名字。这张表是 `UNLOGGED` 的，崩溃会清空它；只有上下文的快照[被覆盖](#covered-snapshots)时才有它 |
-| `wow_failure_ledger` | 停放的聚合 |
+| `wow_failure_ledger` | 停放的聚合。`parked` 为 false 的行什么也没停放：只留着操作者跳过的版本，或一次重试还在等的回执 |
 | `wow_reservation__<context>__<aggregate>` | 一种类型的聚合预留的唯一键：每个（租户、命名空间、`key_digest`）一行，其中的 `reservation` 是一段 JSON 文本：`conf` 是提交了这个键而持有它的聚合，`holds` 是待定持有它的各次尝试；[键的原文不保存](../guide/unique-keys#what-is-stored-of-a-key) |
 | `wow_format` | 每个结构的格式版本 |
 

@@ -188,7 +188,7 @@ fun onReserveCommitted(
     ConfirmOrderStock(committed.ref.id).toCommandRequest(committed.source.id)
 ```
 
-Only command classes with an `@OnCommitted` handler request commit receipts (zero overhead for all other commands). Cross-context receipts return on `wow.<sender>.receipts` carrying `source`, `ref`, and result metadata (never target state). Commands derived *inside* `@OnCommitted` or `@OnRejected` never request receipts of their own.
+On first handling, only command classes with an `@OnCommitted` handler request commit receipts (zero overhead for all other commands); a parked retry of a log saga also requests commit receipts for the version it is parked at so its awaited retries settle once the target commits. Cross-context receipts return on `wow.<sender>.receipts` carrying `source`, `ref`, and result metadata (never target state). Commands derived *inside* `@OnCommitted` or `@OnRejected` never request receipts of their own.
 
 ## Handle a rejection {#handle-a-rejection}
 

@@ -92,9 +92,9 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
         override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
             up().replace(before, after)
 
-        override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean {
+        override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef, through: Long): Boolean {
             keeping++
-            return up().hold(subscription, ref)
+            return up().hold(subscription, ref, through)
         }
     }
 

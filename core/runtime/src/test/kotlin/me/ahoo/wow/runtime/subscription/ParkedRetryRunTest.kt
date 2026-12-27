@@ -71,9 +71,12 @@ class ParkedRetryRunTest {
     private var onRead: suspend (Int) -> Unit = {}
     private val reads = AtomicInteger()
     private val ledger = object : FailureLedger by inner {
-        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            row(subscription, ref)?.takeIf { it.parked }
+
+        override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
             if (ref == cart("x")) onRead(reads.incrementAndGet())
-            return inner.parked(subscription, ref)
+            return inner.row(subscription, ref)
         }
     }
 
@@ -420,7 +423,7 @@ class ParkedRetryRunTest {
                 after += handled.versionsOf("x")
                 if (after.size == 1) {
                     meanwhile()
-                    inner.hold(ID, ref)
+                    inner.hold(ID, ref, through = 3L)
                 }
             },
         )
@@ -454,8 +457,7 @@ class ParkedRetryRunTest {
                 val counts = before != null && after != null && after.retries == before.retries + 1
                 if (counts && counted.compareAndSet(false, true)) {
                     // The retry has read x2 and x3 by now. Another worker of the partition holds x4 back.
-                    appender.append("x")
-                    inner.hold(ID, cart("x")).assert().isTrue()
+                    inner.hold(ID, cart("x"), appender.append("x")).assert().isTrue()
                 }
                 return inner.replace(before, after)
             }

@@ -22,7 +22,7 @@ import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.spi.SystemCommandGroups
-import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.ledger.ReceiptMark
 import me.ahoo.wow.spi.wait.WaitContext
 
 /**
@@ -50,7 +50,7 @@ interface ReceiptHandler {
 /**
  * The receipts of one bounded [context]: the subscription of its receipts topic,
  * `wow.<context>.receipts`, where the contexts its sagas sent commands to wrote why they rejected one, or, when the
- * saga asked for it, that they committed one.
+ * saga or a parked retry of it asked for it, that they committed one.
  *
  * Each receipt runs in the lane of the saga's aggregate (the commit its execution handled) and goes to [handler] with
  * the command's class, which the [contracts] give its type name (the schema `#/$defs/<binary name>` of the command)
@@ -72,8 +72,11 @@ interface ReceiptHandler {
  *   handler cannot be parked (gone, its filter no longer covering the source aggregate, or reading a source that cannot
  *   be re-read by version) — parks at once marked unrecoverable, with no automatic retries: an operator's skip or a
  *   release ends it.
- * - A commit's receipt no handler takes is logged and passed over: the saga's hop was complete when the command was
- *   accepted.
+ * - A receipt that parks nothing settles its command ([settleAwaited]), a copy's too: when a parked retry sent it, the
+ *   deriving subscription awaits it in the ledger, to know a rejection for one more of that execution. It costs one
+ *   read of the ledger for each receipt of a command nothing awaits.
+ * - A commit's receipt no handler takes is logged and passed over, unless a parked retry awaited it: the saga's hop was
+ *   complete when the command was accepted.
  * - A command type the contracts do not know, a class that cannot be loaded, a handler that throws, or a command it
  *   derives that fails, fails the receipt: retried, then the saga's aggregate parks under the subscription's name, at
  *   the receipt's offset. A rejection the handler meets, of a command it derives or of a call it lets through, parks
@@ -85,10 +88,12 @@ internal class Receipts internal constructor(
     private val handler: ReceiptHandler,
     private val classLoader: ClassLoader =
         Thread.currentThread().contextClassLoader ?: Receipts::class.java.classLoader,
+    /** Has the subscription that derived the receipt's command await it no more, and says whether it did. */
+    private val settleAwaited: suspend (CommandReceipt<*>) -> Boolean = { false },
     private val parkDeriving: suspend (
         CommandReceipt.Rejected<*>,
         HandlingRejectedException,
-        LogPosition?,
+        ReceiptMark?,
     ) -> Boolean = { _, _, _ -> false },
 ) {
     private val handled = object : LinkedHashMap<String, Boolean>(REMEMBERED, LOAD_FACTOR, true) {
@@ -103,7 +108,10 @@ internal class Receipts internal constructor(
     ) { entry ->
         when (val receipt = entry.message) {
             is CommandReceipt.Committed<*> -> handle(receipt, entry.transport?.wait)
-            else -> handle(receipt as CommandReceipt.Rejected<*>, entry.position)
+            else -> handle(
+                receipt as CommandReceipt.Rejected<*>,
+                entry.position?.let { ReceiptMark(it.partition, it.sequence, entry.incarnation) },
+            )
         }
         HandledEntry.NOTHING
     }
@@ -111,17 +119,22 @@ internal class Receipts internal constructor(
     /**
      * Hands [rejected] to the handler once per command id when handled; parks the saga's source aggregate under its
      * deriving subscription ([parkDeriving]) when no handler takes it or the handler does not accept its code, or
-     * throws to park under `wow.receipts.<context>` as unrecoverable when it cannot. [position] is where the receipt
-     * was read in the receipts topic: a rejection read again there is a copy of one the park answered.
+     * throws to park under `wow.receipts.<context>` as unrecoverable when it cannot. [mark] is where the receipt was read
+     * in the receipts topic: a rejection read again there is a copy of one the park answered.
+     *
+     * A rejection the handler took is awaited no more ([settleAwaited]), nor is the copy of one: a parked retry sends
+     * its command again under the same id, and awaits its receipt anew.
      */
-    internal suspend fun handle(rejected: CommandReceipt.Rejected<*>, position: LogPosition? = null) {
+    internal suspend fun handle(rejected: CommandReceipt.Rejected<*>, mark: ReceiptMark? = null) {
         val key = key(rejected.commandId, REJECTED)
         if (synchronized(handled) { key in handled }) {
             logger.debug { "Dropping a copy of the $REJECTED receipt of ${rejected.commandId}." }
+            settleAwaited(rejected)
             return
         }
         val rejection = try {
             if (handler.rejected(rejected, commandClassOf(rejected.commandType)) != null) {
+                settleAwaited(rejected)
                 synchronized(handled) { handled[key] = true }
                 return
             }
@@ -129,14 +142,19 @@ internal class Receipts internal constructor(
         } catch (unaccepted: UnacceptedRejectionHandlingException) {
             unaccepted
         }
-        if (parkDeriving(rejected, rejection, position)) {
+        if (parkDeriving(rejected, rejection, mark)) {
             return
         }
         throw rejection
     }
 
-    /** Hands [committed], with the [wait] its receipt carries, to the handler once per command id. */
-    internal suspend fun handle(committed: CommandReceipt.Committed<*>, wait: WaitContext? = null) =
+    /**
+     * Hands [committed], with the [wait] its receipt carries, to the handler once per command id; first, and for each
+     * copy too, the command is awaited no more ([settleAwaited]). One that was awaited is a parked retry's, which asked
+     * for this receipt whether a handler takes it or not.
+     */
+    internal suspend fun handle(committed: CommandReceipt.Committed<*>, wait: WaitContext? = null) {
+        val awaited = settleAwaited(committed)
         once(committed.commandId, COMMITTED) {
             if (synchronized(handled) { key(committed.commandId, REJECTED) in handled }) {
                 // A rejection is not in the log, so the command, sent again, was decided again.
@@ -146,13 +164,14 @@ internal class Receipts internal constructor(
                         "then committed."
                 }
             }
-            if (handler.committed(committed, commandClassOf(committed.commandType), wait) == null) {
+            if (handler.committed(committed, commandClassOf(committed.commandType), wait) == null && !awaited) {
                 logger.warn {
                     "No @OnCommitted handler of ${committed.executionId.subscription} in $context takes the receipt " +
                         "of ${committed.commandType} ${committed.commandId} on ${committed.ref}."
                 }
             }
         }
+    }
 
     /**
      * Runs [handle] unless the receipt of [commandId] of [kind] was handled recently, and remembers it once it was.

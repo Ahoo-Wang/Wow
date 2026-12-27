@@ -44,6 +44,9 @@ internal class CheckpointSaves(
     /** The last position stored. Written under `lock`. */
     private val saved = MutableStateFlow(checkpoint)
 
+    /** The last position stored: a restart reads the source after it, and nothing at or before it again. */
+    val stored: Long get() = saved.value
+
     /** The last checkpoint stored (position and leader epoch). Written under `lock`. */
     @Volatile
     private var savedCheckpoint = Checkpoint.of(subscription.name, partition, checkpoint, leaderEpoch)

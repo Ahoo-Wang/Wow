@@ -60,8 +60,11 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
     private val proceed = CompletableDeferred<Unit>()
 
     private val gated = object : FailureLedger by ledger {
-        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
-            val found = ledger.parked(subscription, ref)
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            row(subscription, ref)?.takeIf { it.parked }
+
+        override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+            val found = ledger.row(subscription, ref)
             val skips = currentCoroutineContext()[OperatorSkip] != null
             if (ref == order("o-1") && skips && armed.compareAndSet(true, false)) {
                 readHeld.complete(Unit)
@@ -200,7 +203,10 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
                 }
 
                 override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
-                    if (down) error("The ledger is down.") else ledger.parked(subscription, ref)
+                    row(subscription, ref)?.takeIf { it.parked }
+
+                override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+                    if (down) error("The ledger is down.") else ledger.row(subscription, ref)
             }
             val timers = object : TimerStore by store {
                 override suspend fun parked(target: AggregateRef): List<Timer> =

@@ -74,7 +74,7 @@ class ParkedRetryCancelledLaunchTest {
     }
 
     private suspend fun scan(scope: CoroutineScope, worker: SubscriptionWorker) {
-        retries.scan(scope, listOf(id), setOf(0)) { entries -> entries.map { worker } }
+        retries.scan(scope, listOf(id), setOf(0)) { worker }
     }
 
     /**

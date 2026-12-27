@@ -26,6 +26,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.SkippedRange
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -281,93 +282,99 @@ class ParkStatesTest {
     }
 
     @Test
-    fun `a skip that went unanswered is remembered until the ledger answers that the parking stands (#10877)`() {
-        val parking = parking(x to 2L)
-        val before = parking.heldOf(x)!!
-        parking.skipping(x).assert().isTrue()
-        parking.skipped(x, resolved = false, unanswered = 7L)
+    fun `what skips discarded is passed over until the watermark is past all of it (#10763)`() {
+        val parking = parking()
+        parking.discard(x, null)
+        parking.discarded(x, 1, 1).assert().isFalse()
+        parking.discard(x, SkippedRange.of(5, 20))
+        parking.discard(y, SkippedRange.of(1, 8))
+        // From its ordinal on, and through its sequence: what comes before it, or was written after it, is handled.
+        parking.discarded(x, 4, 19).assert().isFalse()
+        parking.discarded(x, 5, 20).assert().isTrue()
+        parking.discarded(x, 6, 21).assert().isFalse()
+        parking.discarded(y, 1, 8).assert().isTrue()
+        parking.discarded(cart("z"), 5, 20).assert().isFalse()
+        // Another skip of the aggregate adds to it, and a parking that comes and goes takes nothing off.
+        parking.discard(x, SkippedRange.of(2, 12))
+        parking.park(x, 7, entry(x, 7))
+        parking.resolved(x)
+        parking.discarded(x, 2, 20).assert().isTrue()
 
-        val unanswered = parking.heldOf(x)!!
-        unanswered.skippedThrough.assert().isEqualTo(7L)
-        unanswered.entry.assert().isEqualTo(before.entry)
-        // An answer to a write asked before the skip says nothing of it.
-        parking.stands(before)
-        parking.heldOf(x)!!.skippedThrough.assert().isEqualTo(7L)
-        // The next skip knows of it. An answer to a write asked before that one says nothing of it either.
-        parking.skipping(x).assert().isTrue()
-        parking.parkingOf(x)!!.skippedThrough.assert().isEqualTo(7L)
-        parking.skipped(x, resolved = false, unanswered = 7L)
-        parking.stands(unanswered)
-        parking.heldOf(x)!!.skippedThrough.assert().isEqualTo(7L)
-        parking.stands(parking.heldOf(x)!!)
-        parking.heldOf(x)!!.skippedThrough.assert().isNull()
-        parking.holds(x, 2).assert().isTrue()
+        parking.advanceWatermark(19)
+        parking.discarded(x, 2, 20).assert().isTrue()
+        parking.advanceWatermark(20)
+        parking.discarded(x, 2, 20).assert().isFalse()
+        // Complete already, so nothing of it can arrive.
+        parking.discard(x, SkippedRange.of(1, 20))
+        parking.discarded(x, 1, 20).assert().isFalse()
+    }
 
-        parking.skipping(x).assert().isTrue()
-        parking.parkingOf(x)!!.skippedThrough.assert().isNull()
-        parking.skipped(x, resolved = false, unanswered = 9L)
-        // A skip the ledger answered, another parking standing there, ends what the one before left open.
+    @Test
+    fun `an entry that only keeps what was skipped parks nothing, one that parks keeps both (#10763)`() {
+        val range = SkippedRange.of(1, 9)
+        val parking = ParkStates(
+            mapOf(
+                x to entry(x, 1).copyWith(parked = false, skipped = range),
+                y to entry(y, 4).copyWith(skipped = range),
+            ),
+            { it.fromVersion.toLong() },
+        )
+        parking.tracks(x).assert().isFalse()
+        parking.holds(x, 1).assert().isFalse()
+        parking.discarded(x, 1, 9).assert().isTrue()
+        parking.holds(y, 4).assert().isTrue()
+        parking.discarded(y, 1, 9).assert().isTrue()
+    }
+
+    @Test
+    fun `how far a parking holds entries back is known until it ends (#10763)`() {
+        val parking = parking(x to 3L)
+        parking.heldAt(y, 5L)
+        parking.heldThrough(y).assert().isEqualTo(0L)
+        parking.heldAt(x, 7L, told = true)
+        parking.heldAt(x, 9L)
+        parking.heldAt(x, 8L)
+        fun known() = parking.heldThrough(x) to parking.toldThrough(x)
+        known().assert().isEqualTo(9L to 7L)
+
+        // Neither a skip the ledger did not take nor a retry that failed ends the parking.
         parking.skipping(x).assert().isTrue()
         parking.skipped(x, resolved = false)
-        parking.heldOf(x)!!.skippedThrough.assert().isNull()
-    }
-
-    @Test
-    fun `an answer that the parking stands is kept by whatever runs on it (#10877)`() {
-        fun skipped(): ParkStates = parking(x to 2L).also {
-            it.skipping(x).assert().isTrue()
-            it.skipped(x, resolved = false, unanswered = 7L)
-        }
-        // A retry queued, which holds nothing back yet.
-        val retried = skipped()
+        known().assert().isEqualTo(9L to 7L)
         val result = CompletableDeferred<RetryOutcome>()
-        retried.retrying(x, result)
-        val queued = retried.parkingOf(x)!!
-        queued.skippedThrough.assert().isEqualTo(7L)
-        retried.stands(queued)
-        retried.parkingOf(x)!!.skippedThrough.assert().isNull()
-        retried.parkedAgain(x, result, 2L, entry(x, 2), unchanged = true)
-        retried.heldOf(x)!!.skippedThrough.assert().isNull()
-        // Asked before the retry was queued, answered once it ended.
-        val ended = skipped()
-        val asked = ended.parkingOf(x)!!
-        ended.retrying(x, result)
-        ended.parkedAgain(x, result, 2L, entry(x, 2), unchanged = true)
-        ended.stands(asked)
-        ended.heldOf(x)!!.skippedThrough.assert().isNull()
-        // Another skip.
-        val again = skipped()
-        again.skipping(x).assert().isTrue()
-        again.stands(again.parkingOf(x)!!)
-        again.parkingOf(x)!!.skippedThrough.assert().isNull()
-        // Nothing parks it any more.
-        again.skipped(x, resolved = true)
-        again.stands(asked)
-        again.parkingOf(x).assert().isNull()
+        parking.retrying(x, result)
+        parking.parkedAgain(x, result, 3L, entry(x, 3))
+        known().assert().isEqualTo(9L to 7L)
+
+        // A skip, a retry that resolves it, or the ledger having none of it any more does.
+        parking.skipping(x).assert().isTrue()
+        parking.skipped(x, resolved = true)
+        known().assert().isEqualTo(0L to 0L)
+        listOf({ parking.resolved(x) }, { parking.cleared(parking.heldOf(x)!!).assert().isTrue() }).forEach { end ->
+            parking.park(x, 10L, entry(x, 10))
+            parking.heldAt(x, 12L, told = true)
+            known().assert().isEqualTo(12L to 12L)
+            end()
+            known().assert().isEqualTo(0L to 0L)
+        }
     }
 
     @Test
-    fun `a retry that changed nothing of its parking leaves it put back and skipped as it was queued (#10877)`() {
+    fun `a retry that changed nothing of its parking leaves it put back as it was queued (#10877)`() {
         val parked = entry(x, 2)
         fun retried(entry: ParkedAggregate, unchanged: Boolean = true): ParkStates.Held {
             val parking = parking(x to 2L)
             parking.putBack(parking.heldOf(x)!!, parked)
-            parking.skipping(x).assert().isTrue()
-            parking.skipped(x, resolved = false, unanswered = 7L)
             val result = CompletableDeferred<RetryOutcome>()
             parking.retrying(x, result)
             parking.parkedAgain(x, result, 2L, entry, unchanged)
             return parking.heldOf(x)!!
         }
 
-        val asItWas = retried(parked)
-        asItWas.putBack.assert().isTrue()
-        asItWas.skippedThrough.assert().isEqualTo(7L)
-        // Handled again from there, or another parking of the aggregate, which nobody skipped.
-        listOf(retried(parked, unchanged = false), retried(entry(x, 2))).forEach {
-            it.putBack.assert().isFalse()
-            it.skippedThrough.assert().isNull()
-        }
+        retried(parked).putBack.assert().isTrue()
+        // Handled again from there, or another parking of the aggregate.
+        retried(parked, unchanged = false).putBack.assert().isFalse()
+        retried(entry(x, 2)).putBack.assert().isFalse()
     }
 
     @Test

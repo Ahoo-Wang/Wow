@@ -147,10 +147,11 @@ sealed interface CommandReceipt<C : Any> {
      * [version], with [result], the command's outcome at its `committed` hop. A request the target had already
      * committed is answered with its original aggregate and version, [CommandResult.duplicate] set.
      *
-     * Only the commands an `@OnCommitted` handler takes ask for this receipt: a command the saga sends to another
-     * context carries the request in its `replyTo`, and the target sends the receipt once the command is committed. It
-     * carries no state: the contract across contexts is the command's result; a saga that follows the target's later
-     * state reads its published stream.
+     * On first handling, only the commands an `@OnCommitted` handler takes ask for this receipt; a parked retry of a
+     * log saga also asks for it for the version it is parked at so the runtime settles the awaited retry once the
+     * target commits. A command the saga sends to another context carries the request in its `replyTo`, and the target
+     * sends the receipt once the command is committed. It carries no state: the contract across contexts is the
+     * command's result; a saga that follows the target's later state reads its published stream.
      */
     @Suppress("unused") // C selects the handler by the command's type.
     @Poko

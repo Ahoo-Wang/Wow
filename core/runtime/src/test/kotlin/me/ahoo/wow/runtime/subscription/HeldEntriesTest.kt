@@ -87,9 +87,9 @@ class HeldEntriesTest {
                 if (before == null && after != null) afterPark.getAndSet(null)?.invoke(ok)
             }
 
-        override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean {
+        override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef, through: Long): Boolean {
             beforeHold.getAndSet(null)?.invoke()
-            return inner.hold(subscription, ref).also { afterHold.getAndSet(null)?.invoke(it) }
+            return inner.hold(subscription, ref, through).also { afterHold.getAndSet(null)?.invoke(it) }
         }
     }
 
@@ -179,12 +179,14 @@ class HeldEntriesTest {
         eventually { parked() != null }
         passed(first)
         val gone = checkNotNull(ParkedAggregates(inner).resolve(checkNotNull(parked()).token).removedOrNull)
-        appender.append("x")
+        val x2 = appender.append("x")
         passed(first)
 
         // From where it was, for its reason, with a new parkingId and later failedAt, which ops would else take it for.
         parked()!!.let {
-            it.assert().isEqualTo(gone.copyWith(parkingId = it.parkingId, failedAt = it.failedAt, revision = 0))
+            it.assert().isEqualTo(
+                gone.copyWith(parkingId = it.parkingId, failedAt = it.failedAt, revision = 0, heldThrough = x2),
+            )
             it.parkingId.assert().isNotEqualTo(gone.parkingId)
             it.failedAt.assert().isGreaterThan(gone.failedAt)
         }
@@ -220,7 +222,7 @@ class HeldEntriesTest {
             val runtime = runtime(recording(Handled()))
             runtime.start(setOf(0))
             resolvedElsewhere()
-            appender.append("x")
+            val x1 = appender.append("x")
             passed(runtime)
 
             // By a clock behind the one that parked it, too, it gets a fresh parkingId and strictly later failedAt.
@@ -235,6 +237,8 @@ class HeldEntriesTest {
                     lastRetryAt = null,
                     request = null,
                     nextAttemptAt = null,
+                    // How far this worker holds entries back, which the ledger was told of the one resolved, if at all.
+                    heldThrough = x1,
                 ),
             )
         }

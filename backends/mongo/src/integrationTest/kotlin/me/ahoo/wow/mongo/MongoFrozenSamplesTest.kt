@@ -61,6 +61,7 @@ import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.OrderState
 import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.PARTITIONS
 import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.RECORDS_FILE
 import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.REJECTION_REF
+import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.REMAINS_REF
 import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.REMOVED_TYPE
 import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.SEALED_PARTITION
 import me.ahoo.wow.mongo.MongoFrozenSamplesFixture.SEALED_REF
@@ -98,6 +99,7 @@ import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.ExecutionLease
@@ -212,6 +214,7 @@ class MongoFrozenSamplesTest {
         ledger.replace(null, expected.parkedActive).assert().isTrue()
         ledger.replace(null, expected.parkedSkipOnly).assert().isTrue()
         ledger.replace(null, expected.parkedUnknown).assert().isTrue()
+        ledger.replace(null, expected.parkedRemains).assert().isTrue()
     }
 
     private suspend fun writeLogAndPlaceholders(dbName: String, expected: ExpectedMongoSample) {
@@ -602,6 +605,16 @@ class MongoFrozenSamplesTest {
             .containsExactly(expected.parkedActive)
         ledger.list(SUBSCRIPTION_ID, tenantId = "t1", limit = 10).assert()
             .containsExactlyInAnyOrder(expected.parkedActive, expected.parkedSkipOnly, expected.parkedUnknown)
+        ledger.count(SUBSCRIPTION_ID, 10).assert().isEqualTo(3)
+        ledger.parked(SUBSCRIPTION_ID, REMAINS_REF).assert().isNull()
+        ledger.row(SUBSCRIPTION_ID, REMAINS_REF).assert()
+            .describedAs("$release remains entry").isEqualTo(expected.parkedRemains)
+        ledger.due(
+            SUBSCRIPTION_ID,
+            setOf(expected.parkedRemains.partition),
+            now = ParkedAggregate.NEVER,
+            limit = 10,
+        ).assert().contains(expected.parkedRemains)
     }
 
     private suspend fun verifyPostReadWrites(

@@ -74,8 +74,11 @@ class MaintenanceSkipStaleTest {
     private var beforeResolve: (suspend () -> Unit)? = null
 
     private val gated = object : FailureLedger by ledger {
-        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
-            val found = ledger.parked(subscription, ref)
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            row(subscription, ref)?.takeIf { it.parked }
+
+        override suspend fun row(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+            val found = ledger.row(subscription, ref)
             val ours = subscription == walk && ref == this@MaintenanceSkipStaleTest.ref
             val skips = currentCoroutineContext()[OperatorSkip] != null
             if (ours && skips && armed.compareAndSet(true, false)) {

@@ -89,13 +89,13 @@ class ParkedScanBatchTest {
             val scope = CoroutineScope(SupervisorJob())
             try {
                 // Empty subscriptions / empty partitions make zero ledger calls.
-                retries.scan(scope, emptyList(), partitions) { emptyList() }
-                retries.scan(scope, subscriptions, emptySet()) { emptyList() }
+                retries.scan(scope, emptyList(), partitions) { null }
+                retries.scan(scope, subscriptions, emptySet()) { null }
                 ledger.probeCalls.get().assert().isZero()
                 ledger.dueCalls.get().assert().isZero()
 
                 // 20 empty subscriptions: 1 batch probe, 0 due queries (down from 20).
-                retries.scan(scope, subscriptions, partitions) { emptyList() }
+                retries.scan(scope, subscriptions, partitions) { null }
                 ledger.probeCalls.get().assert().isEqualTo(1)
                 ledger.dueCalls.get().assert().isZero()
 
@@ -103,7 +103,7 @@ class ParkedScanBatchTest {
                 val target = subscriptions[7]
                 ParkedAggregates(backing).park(ParkedAggregate.of(target, cart("x"), 5, 1, "boom", clock.millis()))
                 val worker = mockk<SubscriptionWorker> { every { parkedExternally(any(), any()) } just Runs }
-                retries.scan(scope, subscriptions, partitions) { entries -> entries.map { worker } }
+                retries.scan(scope, subscriptions, partitions) { worker }
                 ledger.probeCalls.get().assert().isEqualTo(2)
                 ledger.dueCalls.get().assert().isEqualTo(1)
                 backing.parked(target, cart("x"))!!.nextAttemptAt.assert().isEqualTo(clock.millis() + 10_000L)
@@ -133,7 +133,7 @@ class ParkedScanBatchTest {
         }
         val scope = CoroutineScope(SupervisorJob())
         try {
-            retries.scan(scope, listOf(entry.subscription), setOf(0)) { entries -> entries.map { worker } }
+            retries.scan(scope, listOf(entry.subscription), setOf(0)) { worker }
             verify(exactly = 0) { worker.retryPermits }
         } finally {
             scope.cancel()
@@ -194,7 +194,7 @@ class ParkedScanBatchTest {
         )
         val scope = CoroutineScope(SupervisorJob())
         try {
-            retries.scan(scope, listOf(id), setOf(0)) { entries -> entries.map { null } }
+            retries.scan(scope, listOf(id), setOf(0)) { null }
         } finally {
             scope.cancel()
         }

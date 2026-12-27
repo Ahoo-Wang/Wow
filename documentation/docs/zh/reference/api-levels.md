@@ -80,6 +80,9 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.spi.ledger.DueCursor` | class | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.ParkedAggregate` | class | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.ParkedRetrySpec` | class | `wow-spi` |
+| `me.ahoo.wow.spi.ledger.SkippedRange` | class | `wow-spi` |
+| `me.ahoo.wow.spi.ledger.ReceiptMark` | class | `wow-spi` |
+| `me.ahoo.wow.spi.ledger.AwaitedReceipts` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.CommittedRequest` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.AggregateTail` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.SnapshotTail` | class | `wow-spi` |
@@ -310,6 +313,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.tck.StoreTck` | class | `wow-tck` |
 | `me.ahoo.wow.tck.ledger.FailureLedgerContextsSpec` | class | `wow-tck` |
 | `me.ahoo.wow.tck.ledger.FailureLedgerParkingSpec` | class | `wow-tck` |
+| `me.ahoo.wow.tck.ledger.FailureLedgerRemainsSpec` | class | `wow-tck` |
 | `me.ahoo.wow.tck.ledger.FailureLedgerSpec` | class | `wow-tck` |
 | `me.ahoo.wow.tck.log.EventLogAccessCases` | class | `wow-tck` |
 | `me.ahoo.wow.tck.log.EventLogBatchCases` | class | `wow-tck` |
