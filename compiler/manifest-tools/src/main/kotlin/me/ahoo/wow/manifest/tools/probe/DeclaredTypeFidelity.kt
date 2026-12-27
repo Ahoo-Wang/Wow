@@ -75,9 +75,8 @@ internal object DeclaredTypeFidelity {
         wireType: JavaType,
         command: Boolean,
         reader: JsonMapper,
-        baseSample: Sample? = null,
+        base: Sample,
     ): MemberResult {
-        val base = baseSample ?: DeclaredTypeSamples.sample(instanceType) ?: return MemberResult.Preserved
         val (baseJson, baseBack) = roundTrip(command, instanceType, wireType, base.value, reader)
             ?: return MemberResult.Unprobed("its base sample could not be round-tripped for member verification")
         if (!base.trusted) {
@@ -255,8 +254,7 @@ internal object DeclaredTypeFidelity {
             ctx.wireType
         }
         val reread = readValue(probeType, ctx.baseJson, ctx.reader).getOrNull()
-        val unwrapped = if (boxed) (reread as? DeclaredTypeProbe.UnionBox<*>)?.value else reread
-        return unwrapped ?: DeclaredTypeSamples.sample(ctx.instanceType)?.value
+        return if (boxed) (reread as? DeclaredTypeProbe.UnionBox<*>)?.value else reread
     }
 
     private fun checkMutable(
@@ -436,11 +434,7 @@ internal object DeclaredTypeFidelity {
         var undecided = resolved.hadUnvaried
         for (variant in resolved.variants) {
             val altOwner = DeclaredTypeSamples.installProperty(ownerType, internalName, variant.value)
-            if (altOwner == null) {
-                undecided = true
-                continue
-            }
-            val altNode = writtenSubtree(command, ownerType, altOwner, wireName, reader)
+            val altNode = altOwner?.let { writtenSubtree(command, ownerType, it, wireName, reader) }
             if (altNode == null) {
                 undecided = true
                 continue

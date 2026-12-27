@@ -116,7 +116,7 @@ internal object DeclaredTypeVariants {
         return CLEAN_SCALARS[raw]?.let { if (alt) it.second else it.first }
     }
 
-    fun distinctCleanScalar(raw: Class<*>, current: Any?, preferAlt: Boolean = false): Any? {
+    fun distinctCleanScalar(raw: Class<*>, current: Any?, preferAlt: Boolean): Any? {
         if (raw.isEnum) {
             val constants = raw.enumConstants ?: return null
             if (current == null && preferAlt && constants.size > 1) return constants[1]
@@ -373,21 +373,14 @@ internal object DeclaredTypeVariants {
                 setter.annotated.invoke(owner.value, key, entry.value)
                 true
             }
-            is AnnotatedField -> {
-                val map = attempt {
-                    setter.annotated.isAccessible = true
-                    setter.annotated.get(owner.value) as? MutableMap<Any?, Any?>
-                }
-                map?.let { target ->
-                    attempt {
-                        target[key] = entry.value
-                        true
-                    }
-                }
+            is AnnotatedField -> attempt {
+                setter.annotated.isAccessible = true
+                (setter.annotated.get(owner.value) as MutableMap<Any?, Any?>)[key] = entry.value
+                true
             }
             else -> null
         } ?: return null
-        return if (ok) Sample(owner.value, owner.trusted && entry.trusted) else null
+        return Sample(owner.value, owner.trusted && entry.trusted).takeIf { ok }
     }
 
     /** Holder distinguishing an unreadable `@JsonAnyGetter` (`null`) from a readable entry (`AnyRead(value)`). */

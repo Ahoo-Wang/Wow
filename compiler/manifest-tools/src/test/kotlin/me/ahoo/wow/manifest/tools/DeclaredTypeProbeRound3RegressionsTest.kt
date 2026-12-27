@@ -720,4 +720,225 @@ class DeclaredTypeProbeRound3RegressionsTest {
             ).complete(stateFragment(LossyJavaClassState::class.java))
         }.message.assert().contains("does not preserve member currency")
     }
+
+    // --- Additional branch coverage for DeclaredTypeFailures / Fidelity / Probe / Variants ---
+    @JsonDeserialize(using = PrivatePreservedReader::class)
+    class PrivatePreserved private constructor(val code: String) {
+        @JsonValue
+        fun wire(): String = code
+
+        companion object {
+            @JvmStatic
+            fun create(code: String): PrivatePreserved = PrivatePreserved(code)
+        }
+    }
+
+    class PrivatePreservedReader : ValueDeserializer<PrivatePreserved>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): PrivatePreserved =
+            PrivatePreserved.create(p.string)
+    }
+
+    class PrivatePreservedState(val id: String, val item: PrivatePreserved)
+
+    @JsonDeserialize(using = PrivateChangedReader::class)
+    class PrivateChanged private constructor(val code: String) {
+        @JsonValue
+        fun wire(): String = code.uppercase()
+
+        companion object {
+            @JvmStatic
+            fun create(code: String): PrivateChanged = PrivateChanged(code)
+        }
+    }
+
+    class PrivateChangedReader : ValueDeserializer<PrivateChanged>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): PrivateChanged =
+            PrivateChanged.create(p.string)
+    }
+
+    class PrivateChangedState(val id: String, val item: PrivateChanged)
+
+    class RangeCode(val from: Int, val to: Int) {
+        init {
+            require(from == to) { "from must equal to" }
+        }
+
+        @JsonValue
+        fun wire(): String = "${from.coerceAtLeast(100)}:${to.coerceAtLeast(100)}"
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): RangeCode {
+                val (a, b) = raw.split(':')
+                return RangeCode(a.toInt(), b.toInt())
+            }
+        }
+    }
+
+    class RangeCodeState(val id: String, val range: RangeCode)
+
+    class ThrowingInstallAnySetterState(val id: String = "i") {
+        @JsonAnyGetter
+        fun all(): Map<String, SafeBadge> = emptyMap()
+
+        @JsonAnySetter
+        @JsonDeserialize(contentUsing = SafeBadgeReader::class)
+        fun put(@Suppress("UNUSED_PARAMETER") name: String, @Suppress("UNUSED_PARAMETER") badge: SafeBadge) {
+            error("install failed")
+        }
+    }
+
+    class ThrowingReadBackAnyGetterState(val id: String = "i") {
+        private val extras = LinkedHashMap<String, SafeBadge>()
+        private var writes = 0
+
+        @JsonAnyGetter
+        fun all(): Map<String, SafeBadge> {
+            writes++
+            if (writes > 1) error("getter failed on readback")
+            return extras
+        }
+
+        @JsonAnySetter
+        @JsonDeserialize(contentUsing = SafeBadgeReader::class)
+        fun put(name: String, badge: SafeBadge) {
+            extras[name] = badge
+        }
+    }
+
+    class PathlessNoSyntheticOrder(
+        val id: Int,
+        @param:JsonSerialize(using = RawIntWriter::class)
+        val raw: Int,
+        @field:JsonSerialize(using = ToStringSerializer::class)
+        @param:JsonDeserialize(using = LongFromStringReader::class)
+        val no: Long,
+    )
+
+    class RawIntWriter : ValueSerializer<Int>() {
+        override fun serialize(value: Int, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeRawValue("badtoken")
+        }
+    }
+
+    @JsonSerialize(using = ClassLevelElementWriter::class)
+    @JsonDeserialize(using = ClassLevelElementReader::class)
+    data class ClassLevelElement(val raw: String)
+
+    class ClassLevelElementWriter : ValueSerializer<ClassLevelElement>() {
+        override fun serialize(value: ClassLevelElement, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.raw)
+        }
+    }
+
+    class ClassLevelElementReader : ValueDeserializer<ClassLevelElement>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): ClassLevelElement {
+            val v = p.string
+            require(v.startsWith("ACME-")) { "need ACME-" }
+            return ClassLevelElement(v)
+        }
+    }
+
+    class RefAndArrayElementState(
+        val id: String,
+        val opt: Optional<ClassLevelElement>,
+        val ref: AtomicReference<ClassLevelElement>,
+        val items: Array<ClassLevelElement>,
+        val list: List<ClassLevelElement>,
+    )
+
+    class ForeignReadValueReader : ValueDeserializer<ForeignReadValue>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): ForeignReadValue {
+            val w = ctxt.readValue(p, WirePrice::class.java)
+            return ForeignReadValue(w.currency)
+        }
+    }
+
+    class ForeignReadValueWriter : ValueSerializer<ForeignReadValue>() {
+        override fun serialize(value: ForeignReadValue, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.currency)
+        }
+    }
+
+    @JsonSerialize(using = ForeignReadValueWriter::class)
+    @JsonDeserialize(using = ForeignReadValueReader::class)
+    data class ForeignReadValue(val currency: String)
+
+    class ForeignReadValueState(val id: String, val item: ForeignReadValue)
+
+    @Test
+    fun `private constructors undecided ranges and failing any-setter install or readback warn cleanly`() {
+        SchemaIntrospector(javaClass.classLoader, mapOf(PrivatePreserved::class.java.name to stringSchema))
+            .complete(stateFragment(PrivatePreservedState::class.java))
+
+        val privateWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(PrivateChanged::class.java.name to stringSchema),
+            WrittenModels(),
+            privateWarnings::add,
+        ).complete(stateFragment(PrivateChangedState::class.java))
+        privateWarnings.any { PrivateChanged::class.java.name in it }.assert().isTrue()
+
+        val rangeWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(RangeCode::class.java.name to stringSchema),
+            WrittenModels(),
+            rangeWarnings::add,
+        ).complete(stateFragment(RangeCodeState::class.java))
+        rangeWarnings.any { RangeCode::class.java.name in it }.assert().isTrue()
+
+        val installWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(SafeBadge::class.java.name to """{"type":"integer","format":"int32"}"""),
+            WrittenModels(),
+            installWarnings::add,
+        ).complete(stateFragment(ThrowingInstallAnySetterState::class.java))
+        installWarnings.any { ThrowingInstallAnySetterState::class.java.name in it }.assert().isTrue()
+
+        val readbackWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(SafeBadge::class.java.name to """{"type":"integer","format":"int32"}"""),
+            WrittenModels(),
+            readbackWarnings::add,
+        ).complete(stateFragment(ThrowingReadBackAnyGetterState::class.java))
+        readbackWarnings.any { ThrowingReadBackAnyGetterState::class.java.name in it }.assert().isTrue()
+    }
+
+    @Test
+    fun `pathless failures without synthetic text container elements and foreign readValue shapes are classified`() {
+        assertThrows<IllegalStateException>("PathlessNoSyntheticOrder") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(
+                    "${PathlessNoSyntheticOrder::class.java.name}#raw" to """{"type":"integer","format":"int32"}""",
+                    "${PathlessNoSyntheticOrder::class.java.name}#no" to stringSchema,
+                ),
+            ).complete(stateFragment(PathlessNoSyntheticOrder::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        val containerWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${RefAndArrayElementState::class.java.name}#opt" to stringSchema,
+                "${RefAndArrayElementState::class.java.name}#ref" to stringSchema,
+                "${RefAndArrayElementState::class.java.name}#items" to """{"type":"array","items":{"type":"string"}}""",
+                "${RefAndArrayElementState::class.java.name}#list" to """{"type":"array","items":{"type":"string"}}""",
+                ClassLevelElement::class.java.name to stringSchema,
+            ),
+            WrittenModels(),
+            containerWarnings::add,
+        ).complete(stateFragment(RefAndArrayElementState::class.java))
+        containerWarnings.assert().isNotEmpty()
+
+        assertThrows<IllegalStateException>("ForeignReadValue") {
+            SchemaIntrospector(javaClass.classLoader, mapOf(ForeignReadValue::class.java.name to stringSchema))
+                .complete(stateFragment(ForeignReadValueState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+    }
 }

@@ -48,23 +48,12 @@ internal object DeclaredTypeFailures {
         hasCause(failure) { it is NotImplementedError || it is InvalidDefinitionException }
 
     /** The outermost property name on the owner where [failure] occurred, skipping [DeclaredTypeProbe.UnionBox]. */
-    fun failingTopProperty(failure: Throwable): String? {
-        var current: Throwable? = failure
-        var depth = 0
-        while (current != null && depth < 16) {
-            if (current is DatabindException) {
-                val prop = current.path
-                    .filterNot {
-                        it.from() is DeclaredTypeProbe.UnionBox<*> || it.from() == DeclaredTypeProbe.UnionBox::class.java
-                    }
-                    .firstNotNullOfOrNull { it.propertyName }
-                if (prop != null) return prop
-            }
-            current = current.cause
-            depth++
+    fun failingTopProperty(failure: Throwable): String? =
+        causes(failure).filterIsInstance<DatabindException>().firstNotNullOfOrNull { ex ->
+            ex.path
+                .filterNot { it.from() is DeclaredTypeProbe.UnionBox<*> || it.from() == DeclaredTypeProbe.UnionBox::class.java }
+                .firstNotNullOfOrNull { it.propertyName }
         }
-        return null
-    }
 
     @Suppress("LongParameterList", "ReturnCount")
     fun isCustomReader(
@@ -156,19 +145,10 @@ internal object DeclaredTypeFailures {
         return unwrap(prop?.valueDeserializer)
     }
 
-    private fun unwrap(deserializer: ValueDeserializer<*>?): ValueDeserializer<*>? {
-        var current = deserializer
-        var depth = 0
-        while (current != null && depth < 8) {
-            current = if (current is DelegatingDeserializer && isPlatformDeserializer(current)) {
-                current.delegatee
-            } else {
-                return current
-            }
-            depth++
-        }
-        return current
-    }
+    private fun unwrap(deserializer: ValueDeserializer<*>?): ValueDeserializer<*>? =
+        generateSequence(deserializer) { cur ->
+            (cur as? DelegatingDeserializer)?.takeIf(::isPlatformDeserializer)?.delegatee
+        }.take(8).lastOrNull()
 
     private fun isCustomDeserializer(
         deserializer: ValueDeserializer<*>?,
@@ -237,19 +217,13 @@ internal object DeclaredTypeFailures {
         return name.startsWith("tools.jackson.") || name.startsWith("me.ahoo.wow.spi.json.")
     }
 
-    private fun hasCause(failure: Throwable, match: (Throwable) -> Boolean): Boolean {
-        var current: Throwable? = failure
-        var depth = 0
-        while (current != null && depth < 16) {
-            if (match(current)) return true
-            current = current.cause
-            depth++
-        }
-        return false
-    }
+    private fun hasCause(failure: Throwable, match: (Throwable) -> Boolean): Boolean =
+        causes(failure).any(match)
+
+    private fun causes(failure: Throwable): Sequence<Throwable> =
+        generateSequence(failure) { it.cause }.take(16)
 
     /** True when [failure] is a pathless [JacksonException] or creator error whose source may be a sibling member. */
     fun isPathlessOwnerFailure(failure: Throwable): Boolean =
-        failingTopProperty(failure) == null &&
-            (failure is JacksonException || hasCause(failure) { it is JacksonException })
+        failingTopProperty(failure) == null && hasCause(failure) { it is JacksonException }
 }
