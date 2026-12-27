@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.probe
 import me.ahoo.wow.manifest.ContractShapes.Shape
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.json.JsonMapper
@@ -217,14 +218,18 @@ internal object WrittenModelRefusals {
                     walkNode(model, node.value, "$path{}")
                 }
                 is Node.Reference -> walkNode(model, node.content, path)
-                is Node.Union -> node.branches.forEach { branch ->
-                    val leaf = branch.node.type.rawClass
-                    val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
-                    walkNode(model, branch.node, branchPath)
-                }
+                is Node.Union -> walkUnion(model, node, path)
                 is Node.Unknown -> checkUnknown(node, path)
                 is Node.Declared -> walkWrapped(model, node, path)
                 is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
+            }
+        }
+
+        private fun walkUnion(model: WrittenModel, node: Node.Union, path: String) {
+            node.branches.forEach { branch ->
+                val leaf = branch.node.type.rawClass
+                val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
+                walkNode(model, branch.node, branchPath)
             }
         }
 
@@ -244,7 +249,9 @@ internal object WrittenModelRefusals {
             if (raw.name in declared) return
             checkObjectShapes(owner, raw, path)
             for (property in owner.properties) {
-                val propKey = property.declaring?.let { "${it.name}#${property.internalName}" }
+                val propKey = property.declaring
+                    ?.takeIf { property.unwrapped == null && WrittenShapes.isOwn(it) }
+                    ?.let { "${it.name}#${property.internalName}" }
                 if (propKey != null && propKey in declared) continue
                 val childPath = "$path.${property.name}"
                 checkPropertyShapes(property, raw, childPath)
@@ -425,7 +432,9 @@ internal object WrittenModelRefusals {
         }
 
         private fun walkProperty(model: WrittenModel, raw: Class<*>, property: Node.Property, path: String) {
-            val propKey = property.declaring?.let { "${it.name}#${property.internalName}" }
+            val propKey = property.declaring
+                ?.takeIf { property.unwrapped == null && WrittenShapes.isOwn(it) }
+                ?.let { "${it.name}#${property.internalName}" }
             if (propKey != null && propKey in declared) return
             val valueType = property.node.type.rawClass.name
             if (valueType in declared) return

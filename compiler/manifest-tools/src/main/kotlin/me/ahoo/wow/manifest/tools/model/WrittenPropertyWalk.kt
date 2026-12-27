@@ -166,7 +166,10 @@ internal class WrittenPropertyWalk(private val scope: WalkScope, private val wal
      */
     fun readOf(settable: SettableBeanProperty, owner: WalkedOwner, setAgain: Boolean): Node.Property {
         val member = settable.member
-        val internalName = owner.reads.firstOrNull { it.name == settable.name }?.internalName ?: settable.name
+        val definition = owner.reads.firstOrNull { it.name == settable.name }
+        val internalName = definition?.internalName ?: settable.name
+        // As DeclaredSchemas.keyOf keys it: by what holds it, not by the parameter a subclass's creator passes on.
+        val holding = definition?.let { it.field ?: it.setter } ?: member
         val shapes = buildSet {
             add(Shape.ACCESS)
             if (internalName != settable.name) add(Shape.RENAME)
@@ -181,7 +184,7 @@ internal class WrittenPropertyWalk(private val scope: WalkScope, private val wal
         return Node.Property(
             name = settable.name,
             internalName = internalName,
-            declaring = member?.declaringClass,
+            declaring = holding?.declaringClass,
             reading = member?.declaringClass,
             node = readNodeOf(settable, owner, kotlin),
             written = false,

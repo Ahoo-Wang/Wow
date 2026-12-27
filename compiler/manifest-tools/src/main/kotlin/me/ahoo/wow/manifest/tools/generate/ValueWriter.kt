@@ -37,7 +37,7 @@ internal class ValueWriter(private val writer: SchemaWriter) {
      */
     fun enumValuesOf(type: Class<*>): Written? {
         if (!type.isEnum || !DeclaredSchemas.isOwn(type) || type in WowEnums.TYPES) return null
-        writer.declared.of(type)?.let { return Written(it) }
+        declaredOf(type)?.let { return it }
         val member = ValueMember.of(type) ?: return null
         return JsonValueSchemas.nonStringScalarEnumOf(
             type,
@@ -64,7 +64,7 @@ internal class ValueWriter(private val writer: SchemaWriter) {
     }
 
     /** A class whose schema the module declares; null for any other. */
-    fun declaredOf(type: Class<*>): Written? = writer.declared.of(type)?.let(::Written)
+    fun declaredOf(type: Class<*>): Written? = writer.declared.of(type)?.let { Written(it, isDeclared = true) }
 
     /** A Jackson tree, an enumeration of Wow's, or a class of one scalar by its `@JsonValue`; null for any other. */
     fun givenOf(type: Class<*>): Written? = when {

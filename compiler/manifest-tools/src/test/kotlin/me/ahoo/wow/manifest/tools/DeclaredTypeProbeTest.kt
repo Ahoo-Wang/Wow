@@ -327,8 +327,10 @@ class DeclaredTypeProbeTest {
             WrittenModels(),
             warnings::add,
         ).complete(stateFragment(RichDeclaredState::class.java))
-        warnings.assert().hasSize(1)
-        warnings.single().assert().contains(AbstractToken::class.java.name, "it is an abstract class")
+        warnings.assert().hasSize(2)
+        warnings.first().assert().contains(AbstractToken::class.java.name, "it is an abstract class")
+        // Read back inside a value that is declared too, whose schema stands for all it holds: its own is not applied.
+        warnings.last().assert().contains(AbstractToken::class.java.name, "never applied in this module")
 
         assertThrows<IllegalStateException> {
             SchemaIntrospector(

@@ -30,13 +30,13 @@ import tools.jackson.databind.introspect.AnnotatedMember
 internal class WrittenPlaces(models: WrittenModels, private val visit: (step: Step) -> Boolean) {
     /**
      * A class met: its [type], the [path] to it, and the [property] whose value, or whose container's element or value,
-     * it is, as `<declaring class>#<name>` (`wow { schemaOverrides }`'s key of a property); null for the root and a
-     * polymorphic type's subtype. On the property's own step, the type id the property declares itself ([typeId],
-     * `@JsonTypeInfo` on the property), whether it lists subtypes ([listsSubtypes]), and the property's Jackson
-     * [member]. [subtype] marks a step descending into a polymorphic subtype; [content] marks an element, map value or
-     * referent whose enclosing property declared `@JsonTypeInfo` itself. On the property's step and its elements' and
-     * values', the [format] Jackson writes the value in, the property's `@JsonFormat` over its class's, when it sets a
-     * shape or a pattern; null otherwise.
+     * it is, as `<declaring class>#<declared name>` (`wow { schemaOverrides }`'s key of a property, whatever name it is
+     * written under in the [path]); null for the root and a polymorphic type's subtype. On the property's own step, the
+     * type id the property declares itself ([typeId], `@JsonTypeInfo` on the property), whether it lists subtypes
+     * ([listsSubtypes]), and the property's Jackson [member]. [subtype] marks a step descending into a polymorphic
+     * subtype; [content] marks an element, map value or referent whose enclosing property declared `@JsonTypeInfo`
+     * itself. On the property's step and its elements' and values', the [format] Jackson writes the value in, the
+     * property's `@JsonFormat` over its class's, when it sets a shape or a pattern; null otherwise.
      */
     data class Step(
         val type: Class<*>,
@@ -121,8 +121,12 @@ internal class WrittenPlaces(models: WrittenModels, private val visit: (step: St
             type.bindings.typeParameters.forEach { walk(it, path, property, format = content, typed = refTyped) }
         } else {
             properties.of(type).forEach { written ->
-                val name = written.name
-                walk(written.type, "$path.$name", "${written.declaring.name}#$name", marksOf(written.property))
+                // The path has the name written in the JSON, the key the declared one, as the schema is declared by.
+                val declaredName = written.property?.internalName ?: written.name
+                val key = "${written.declaring.name}#$declaredName".takeIf {
+                    written.property?.unwrapped == null && WrittenShapes.isOwn(written.declaring)
+                }
+                walk(written.type, "$path.${written.name}", key, marksOf(written.property))
             }
         }
     }

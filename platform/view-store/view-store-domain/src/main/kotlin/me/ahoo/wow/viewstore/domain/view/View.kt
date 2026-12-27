@@ -116,7 +116,8 @@ class View(private val state: ViewState) {
      * Makes a shared view personal to the operator who sends the claim, as the owner `(shared)`: the kernel admits
      * the command only for a view that owner holds. A personal view claimed by its own owner changes nothing; one of
      * anyone else is not claimed. A view some shared dashboard shows stays shared, as does one a stored system
-     * dashboard shows, which every reader sees too ([SharedBoardReferences]).
+     * dashboard shows, which every reader sees too ([SharedBoardReferences]). The rejection names only the dashboards
+     * the caller may read, by the space their scope names; of any other it says no more than that there is one.
      */
     @OnCommand
     suspend fun onClaim(command: Command<ClaimView>, references: SharedBoardReferences): ViewClaimed? {
@@ -136,16 +137,25 @@ class View(private val state: ViewState) {
                 reject(ViewStoreRejections.INVALID, "Only a shared view can be claimed.")
             }
         }
-        val boards = references.referencingBoards(command.ref.tenantId, state.appId, command.ref.id)
-            .filter { it.id != command.ref.id }
-        if (boards.isNotEmpty()) {
+        val found =
+            references.referencingBoards(command.ref.tenantId, state.appId, command.ref.id, command.scope.spaceId)
+        val boards = found.copy(visible = found.visible.filter { it.id != command.ref.id })
+        if (boards.isNotEmpty) {
             reject(
                 ViewStoreRejections.REFERENCED_BY_SHARED_DASHBOARD,
-                "The view is shown by the shared dashboards ${boards.joinToString { "\"${it.title}\" (${it.id})" }}.",
-                extensions = mapOf(ViewStoreRejections.BOARDS to boards),
+                shownBy(boards),
+                extensions = mapOf(ViewStoreRejections.BOARDS to boards.visible),
             )
         }
         return ViewClaimed(toOwnerId)
+    }
+
+    /** Why a view stays shared: the dashboards of [boards] the caller may read by name, the others only as there. */
+    private fun shownBy(boards: BoardReferences): String {
+        if (boards.visible.isEmpty()) return "The view is shown by a shared dashboard you cannot see."
+        val named = boards.visible.joinToString { "\"${it.title}\" (${it.id})" }
+        val others = if (boards.hasHidden) " and by another dashboard you cannot see" else ""
+        return "The view is shown by the shared dashboards $named$others."
     }
 
     /** Refuses deleting a view from another application, or without one, before the delete commits. */

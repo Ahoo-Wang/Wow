@@ -52,7 +52,8 @@ internal class ContainerWriter(private val writer: SchemaWriter) {
     /**
      * The schema of a value of [type] when it is a container, its elements typed by the arguments of [kotlinType] where
      * the JVM's do not tell; null for any other type. A map says what its key is, which its author writes when
-     * [authored]. A value class that is a collection or a map is the one it holds, which Wow's JSON writes.
+     * [authored]. A value class that is a collection or a map is the one it holds, which Wow's JSON writes. A class
+     * whose schema the module declares, such a value class too, is none: it is a definition of its own.
      */
     fun containerOf(
         type: SchemaType,
@@ -60,9 +61,10 @@ internal class ContainerWriter(private val writer: SchemaWriter) {
         authored: Boolean = false,
         where: String? = null,
     ): ObjectNode? {
-        heldBy(type)?.let { (held, heldKotlinType) -> return containerOf(held, heldKotlinType, authored, where) }
         val raw = type.raw
-        if (writer.declared.declares(raw) || !expanding.add(type)) return null
+        if (writer.declared.declares(raw)) return null
+        heldBy(type)?.let { (held, heldKotlinType) -> return containerOf(held, heldKotlinType, authored, where) }
+        if (!expanding.add(type)) return null
         return try {
             when {
                 type.component != null ->
@@ -164,10 +166,9 @@ internal class ContainerWriter(private val writer: SchemaWriter) {
     }
 
     /** Whether [type] is a platform scalar, `Any`, `CharSequence`, or Jackson tree (never an enum or overridden type). */
-    private fun isScalar(type: Class<*>): Boolean =
-        !type.isEnum && !writer.declared.declares(type) &&
-            (
-                type in WireTypes.SCALARS || type == Any::class.java || type == CharSequence::class.java ||
-                    JsonNode::class.java.isAssignableFrom(type)
-                )
+    private fun isScalar(type: Class<*>): Boolean {
+        val isInline = type in WireTypes.SCALARS || type == Any::class.java || type == CharSequence::class.java ||
+            JsonNode::class.java.isAssignableFrom(type)
+        return isInline && !type.isEnum && !writer.declared.declares(type)
+    }
 }

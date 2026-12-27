@@ -216,7 +216,7 @@ internal object WrittenSchemaParity {
             val name = placed.name
             val childPath = "$path.$name"
             writtenNames += name
-            val propKey = prop.declaring?.let { "${it.name}#${prop.internalName}" }
+            val propKey = propertyKeyOf(prop)
             val propSchema = described[name]
             val sensitive = prop.sensitive || placed.through.any { it.sensitive }
             if (propSchema == null) {
@@ -238,6 +238,10 @@ internal object WrittenSchemaParity {
             if (propKey != null && propKey in declared) return
             check(model, prop.node, propSchema, childPath, discriminator = null)
         }
+
+        private fun propertyKeyOf(prop: Node.Property): String? =
+            prop.declaring?.takeIf { prop.unwrapped == null && WrittenShapes.isOwn(it) }
+                ?.let { "${it.name}#${prop.internalName}" }
 
         private fun checkUnwrittenAndExtraProperties(
             model: WrittenModel,

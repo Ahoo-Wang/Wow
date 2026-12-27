@@ -49,9 +49,10 @@ object ViewStoreRejections {
     const val REFERENCED_BY_SHARED_DASHBOARD = "view-store.referenced-by-shared-dashboard"
 
     /**
-     * The extension of a [REFERENCED_BY_SHARED_DASHBOARD] rejection that lists the shared dashboards showing the view,
-     * each `{"id", "title"}` ([me.ahoo.wow.viewstore.domain.view.BoardReference]): its problem carries it as
-     * the member `boards`, and its `detail` names them for people.
+     * The extension of a [REFERENCED_BY_SHARED_DASHBOARD] rejection that lists the dashboards showing the view that the
+     * caller may read, and only those, each `{"id", "title"}` ([me.ahoo.wow.viewstore.domain.view.BoardReference]): its
+     * problem carries it as the member `boards`, and its `detail` names them for people. A dashboard outside the
+     * caller's space refuses the claim as well and is not listed, so the list is empty when only such ones show it.
      */
     const val BOARDS = "boards"
 }

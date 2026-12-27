@@ -386,7 +386,9 @@ internal object WrittenTypeIdParity {
                     continue
                 }
                 val name = "$prefix${prop.name}$suffix"
-                val propKey = prop.declaring?.let { "${it.name}#${prop.internalName}" }
+                val propKey = prop.declaring
+                    ?.takeIf { WrittenShapes.isOwn(it) }
+                    ?.let { "${it.name}#${prop.internalName}" }
                 val propSchema = described[name]
                 if (propSchema != null && propKey !in declared) {
                     val writeOnly = inWriteOnly || prop.writeOnly

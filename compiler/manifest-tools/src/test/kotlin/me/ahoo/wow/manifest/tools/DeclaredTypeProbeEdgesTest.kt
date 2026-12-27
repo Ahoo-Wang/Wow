@@ -435,7 +435,8 @@ class DeclaredTypeProbeEdgesTest {
             WrittenModels(),
             propTypeWarnings::add,
         ).complete(stateFragment(PropTypedOwner::class.java))
-        propTypeWarnings.assert().isEmpty()
+        // The property is written as the subtypes it lists itself, so no schema is written by the interface's override.
+        propTypeWarnings.single().assert().contains(PropTypedShape::class.java.name, "never applied in this module")
     }
 
     @Test

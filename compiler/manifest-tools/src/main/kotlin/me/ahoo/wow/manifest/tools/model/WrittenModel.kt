@@ -214,7 +214,8 @@ internal sealed interface WrittenNode {
 
     /**
      * A property of an [Object]: the [name] it is written under (read under, when it is not written), Jackson's
-     * [internalName] of it, the class [declaring] the member that writes it (that reads it, when none writes it), the
+     * [internalName] of it, the class [declaring] the member that writes it (when none writes it, the field that holds
+     * it or its setter, else the member that reads it), by which and its internal name a schema of it is declared, the
      * class [reading] the reader's member that reads it (an unwrapped constructor parameter's constructor; null for
      * none: not read, read as an unwrapped value no member of the reader reads, or a custom `ValueInstantiator` creator
      * property with no backing member), and the [node] of its value.

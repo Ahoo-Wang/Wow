@@ -19,6 +19,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.annotation.QueryAlias
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -190,7 +191,8 @@ class PropertySerializerGuardTest {
     }
 
     @Test
-    fun `a property's key should win over its type's, and a key that names nothing be ignored`() {
+    fun `a property's key should win over its type's, and unused keys should warn by name`() {
+        val warnings = mutableListOf<String>()
         val declared = SchemaIntrospector(
             javaClass.classLoader,
             mapOf(
@@ -199,8 +201,14 @@ class PropertySerializerGuardTest {
                 "com.example.Missing#id" to STRING,
                 "com.example.Missing" to STRING,
             ),
+            WrittenModels(),
+            warnings::add,
         )
         properties(declared, PlainState::class.java)["price"].assert().isEqualTo(mapOf("type" to "string"))
+        warnings.any { it.contains("com.example.Missing#id") }.assert().isTrue()
+        warnings.any { it.contains("com.example.Missing") && !it.contains("#id") }.assert().isTrue()
+        warnings.any { it.contains(Plain::class.java.name) }.assert().isTrue()
+        warnings.none { it.contains(key(PlainState::class.java, "price")) }.assert().isTrue()
     }
 
     private fun properties(introspector: SchemaIntrospector, state: Class<*>): Map<*, *> =

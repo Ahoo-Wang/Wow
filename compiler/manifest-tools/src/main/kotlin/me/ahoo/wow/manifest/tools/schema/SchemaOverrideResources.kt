@@ -27,6 +27,18 @@ import java.net.URI
 import java.net.URL
 
 /**
+ * The effective [schemas] of a module, by key, and who declares each: the module itself, in its own
+ * `wow { schemaOverrides }` ([explicitKeys]), or api modules alone, by the names, sorted, of the
+ * [SchemaOverrideResources.RESOURCE] entries that hold it ([classpathSources]). A key the module declares is its own,
+ * whatever the classpath declares of it too.
+ */
+internal class ResolvedOverrides(
+    val schemas: Map<String, ObjectNode>,
+    val explicitKeys: Set<String>,
+    val classpathSources: Map<String, List<String>>,
+)
+
+/**
  * Declarative schema overrides packaged on the classpath at [RESOURCE] by api modules (`me.ahoo.wow.api`), and the
  * shared validation for both classpath and explicit `wow { schemaOverrides }` declarations.
  *
@@ -38,7 +50,8 @@ import java.net.URL
  *   format or of none, merges them with the
  *   consumer's explicit `wow { schemaOverrides }`, allows identical duplicates across jars, lets explicit consumer
  *   overrides win, and fails cleanly when two classpath sources declare conflicting schemas for a key the consumer did
- *   not explicitly override.
+ *   not explicitly override. [resolveWithSources] also tells who declares each, for what is said of a key that applies
+ *   to nothing ([UnappliedOverrides]).
  */
 internal object SchemaOverrideResources {
     /** Classpath resource packaged inside api jars holding declarative schema overrides. */
@@ -90,7 +103,14 @@ internal object SchemaOverrideResources {
         classLoader: ClassLoader,
         explicit: Map<String, String>,
         mapper: JsonMapper = defaultMapper,
-    ): Map<String, ObjectNode> {
+    ): Map<String, ObjectNode> = resolveWithSources(classLoader, explicit, mapper).schemas
+
+    /** The same overrides as [resolve], with who declares each. */
+    fun resolveWithSources(
+        classLoader: ClassLoader,
+        explicit: Map<String, String>,
+        mapper: JsonMapper = defaultMapper,
+    ): ResolvedOverrides {
         val parsedExplicit = explicit.entries.sortedBy { it.key }.associate { (key, schema) ->
             key to parse(key, schema, mapper)
         }
@@ -124,7 +144,9 @@ internal object SchemaOverrideResources {
             merged[key] = declarations.first().second
         }
         merged.putAll(parsedExplicit)
-        return merged
+        val classpathSources = fromClasspath.filterKeys { it !in parsedExplicit }
+            .mapValues { (_, declarations) -> declarations.map { it.first }.distinct().sorted() }
+        return ResolvedOverrides(merged, parsedExplicit.keys, classpathSources)
     }
 
     /** Parses and validates one explicit schema override entry ([type] -> [schema]). */

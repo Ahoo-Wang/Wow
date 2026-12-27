@@ -1545,7 +1545,8 @@ class DeclaredTypeProbeDomainShapesTest {
             WrittenModels(),
             propTypedWarnings::add,
         ).complete(stateFragment(PropTypedUnionState::class.java))
-        propTypedWarnings.assert().isEmpty()
+        // Nothing of the round trip; the type's key is not applied, since the property's stands before it.
+        propTypedWarnings.single().assert().contains(PropTypedUnion::class.java.name, "never applied in this module")
 
         assertThrows<IllegalStateException>("NullableInlineState") {
             SchemaIntrospector(

@@ -66,9 +66,8 @@ object ManifestTools {
      * from this object's class loader, the worker's, which holds the module's classes. A completed fragment holding a
      * schema outside [SchemaDialect], a reference whose schema it lacks ([SchemaReferences]), or a state whose query
      * constants name a path its schema does not hold ([StateQueryFields]) fails, naming it. A state's class the
-     * snapshot probes cannot round-trip, whose members' snapshot checks are then not run ([UnprobedClasses]), and any
-     * Kotlin `internal` property written or read by Jackson under its `$<module>`-mangled JVM accessor name
-     * ([InternalSerializedProperties]), are told to [warn].
+     * snapshot probes cannot round-trip ([UnprobedClasses]), Kotlin `internal` properties mangled by Jackson
+     * ([InternalSerializedProperties]), and unapplied [schemaOverrides] are told to [warn].
      */
     @JvmStatic
     fun completeFragment(

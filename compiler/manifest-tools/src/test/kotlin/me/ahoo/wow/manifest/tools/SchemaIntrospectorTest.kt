@@ -50,14 +50,20 @@ import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.moneySchema
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+import me.ahoo.wow.manifest.tools.schema.SchemaOverrideResources
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import tools.jackson.databind.JsonNode
+import java.io.File
 import java.math.BigDecimal
 import java.math.BigInteger
+import java.net.URLClassLoader
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -65,6 +71,8 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class SchemaIntrospectorTest {
     data class Money(val cents: Long) {
@@ -594,5 +602,57 @@ class SchemaIntrospectorTest {
                 ) as Map<*, *>
                 )["x-wow-class"]
         }.assert().containsExactly(Card::class.java.name, Transfer::class.java.name)
+    }
+
+    open class BaseJsonNodeState(val extra: JsonNode)
+
+    class SubJsonNodeState(extra: JsonNode) : BaseJsonNodeState(extra)
+
+    @Test
+    fun `a property schema override naming a nonexistent or inherited property should be refused by name`() {
+        val sensitiveSchema =
+            """{"type":"object","properties":{"cardNumber":{"type":"string","x-wow-sensitive":{"level":"confidential"}}}}"""
+        val misspelledKey = "${BaseJsonNodeState::class.java.name}#extras"
+        val misspelledFailure = assertThrows<IllegalStateException> {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(misspelledKey to sensitiveSchema),
+            ).complete(stateFragment(BaseJsonNodeState::class.java))
+        }
+        misspelledFailure.message.assert().contains(misspelledKey)
+
+        val subclassKey = "${SubJsonNodeState::class.java.name}#extra"
+        val superclassKey = "${BaseJsonNodeState::class.java.name}#extra"
+        val subclassFailure = assertThrows<IllegalStateException> {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(subclassKey to sensitiveSchema),
+            ).complete(stateFragment(SubJsonNodeState::class.java))
+        }
+        subclassFailure.message.assert().contains(subclassKey, superclassKey)
+    }
+
+    @Test
+    fun `a jar-contributed invalid property schema override should warn naming the jar instead of failing`(
+        @TempDir dir: File,
+    ) {
+        val subclassKey = "${SubJsonNodeState::class.java.name}#extra"
+        val superclassKey = "${BaseJsonNodeState::class.java.name}#extra"
+        val jar = File(dir, "broken-api-1.0.0.jar")
+        ZipOutputStream(jar.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry(SchemaOverrideResources.RESOURCE))
+            zip.write(
+                """{"format":1,"overrides":{"$subclassKey":{"type":"object"}}}""".toByteArray(Charsets.UTF_8),
+            )
+            zip.closeEntry()
+        }
+        val warnings = mutableListOf<String>()
+        URLClassLoader(arrayOf(jar.toURI().toURL()), javaClass.classLoader).use { loader ->
+            SchemaIntrospector(loader, emptyMap(), WrittenModels(), warnings::add)
+                .complete(stateFragment(SubJsonNodeState::class.java))
+        }
+        warnings.any {
+            it.contains(subclassKey) && it.contains(superclassKey) && it.contains("broken-api-1.0.0.jar")
+        }.assert().isTrue()
     }
 }

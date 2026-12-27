@@ -125,7 +125,7 @@ internal class MemberWriter(private val writer: SchemaWriter) {
             }
             if (written.described) {
                 SchemaMerging.mergeMissing(schema, words)
-                SchemaMerging.mergeMissing(schema, writer.wordsOf(value.type, schema))
+                SchemaMerging.mergeMissing(schema, writer.wordsOf(value.type, schema, written.isDeclared))
             }
             return if (nullable) SchemaMerging.nullable(schema) else schema
         }
@@ -144,7 +144,7 @@ internal class MemberWriter(private val writer: SchemaWriter) {
     private fun writtenOf(value: MemberValue, includeWords: Boolean): Written? {
         val type = value.type
         val member = value.member
-        writer.declared.of(member, type.raw)?.let { return Written(it) }
+        writer.declared.of(member, type.raw)?.let { return Written(it, isDeclared = true) }
         writer.unions.identifiedOf(type, value.annotations) {
             if (includeWords) metadata.of(value) else Json.node()
         }?.let { return it }

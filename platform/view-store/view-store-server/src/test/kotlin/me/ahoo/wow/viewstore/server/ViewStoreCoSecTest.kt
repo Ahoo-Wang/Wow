@@ -423,6 +423,72 @@ class ViewStoreCoSecTest {
         store.get(SYSTEM_VIEWS, app).status.assert().isEqualTo(UNAUTHORIZED)
     }
 
+    private fun createDashboard(who: Who, definition: String, title: String, referencedViewId: String): Answer =
+        store.post(
+            VIEWS,
+            """{"definitionId":"$definition","title":"$title","config":{"kind":"dashboard","columns":24,"fixed":{"op":"and","children":[]},"tabs":[],"fields":[],"panels":[{"click":{"instanceId":"$referencedViewId"}}]}}""",
+            who,
+        )
+
+    @Test
+    fun `claim-view by a space-confined caller must not leak unspaced or other-space dashboard titles or ids`() {
+        val definition = definition()
+        val noSpaceAdmin = signedIn("admin", USER_ROLE, ViewStoreRoles.SHARED_WRITER)
+        val bobSpaceA = signedIn("bob", USER_ROLE, ViewStoreRoles.SHARED_WRITER, space = "space-a")
+        val carolSpaceB = signedIn("carol", USER_ROLE, ViewStoreRoles.SHARED_WRITER, space = "space-b")
+        val platformAdmin =
+            signedIn("sys", USER_ROLE, ViewStoreRoles.SYSTEM_WRITER, tenant = ViewStoreContext.SYSTEM_TENANT_ID)
+
+        val viewInA = create(bobSpaceA.shared, definition).assertOk().id
+
+        // 1. Referenced only by a no-space shared dashboard: 409 without leaking title, id, or boards entry.
+        val unspacedBoardTitle = "Unspaced Confidential Board"
+        val unspacedBoardId = createDashboard(noSpaceAdmin.shared, definition, unspacedBoardTitle, viewInA)
+            .assertOk().id
+        val unspacedRefusal = store.post("/view-store/view/$viewInA/claim-view", "{}", bobSpaceA.shared)
+            .assertProblem(CONFLICT, ViewStoreRejections.REFERENCED_BY_SHARED_DASHBOARD)
+        unspacedRefusal.text.assert().doesNotContain(unspacedBoardTitle).doesNotContain(unspacedBoardId)
+        unspacedRefusal.json[ViewStoreRejections.BOARDS].values().assert().isEmpty()
+
+        // 2. Also referenced by an other-space (space-b) shared dashboard: still 409 with neither board leaked.
+        val spaceBBoardTitle = "Space B Private Board"
+        val spaceBBoardId = createDashboard(carolSpaceB.shared, definition, spaceBBoardTitle, viewInA)
+            .assertOk().id
+        store.delete("/view-store/view/$unspacedBoardId", noSpaceAdmin.shared).assertOk()
+        val otherSpaceRefusal = store.post("/view-store/view/$viewInA/claim-view", "{}", bobSpaceA.shared)
+            .assertProblem(CONFLICT, ViewStoreRejections.REFERENCED_BY_SHARED_DASHBOARD)
+        otherSpaceRefusal.text.assert().doesNotContain(spaceBBoardTitle).doesNotContain(spaceBBoardId)
+        otherSpaceRefusal.json[ViewStoreRejections.BOARDS].values().assert().isEmpty()
+
+        // 3. Same-space (space-a) dashboard added alongside space-b dashboard: only same-space dashboard is named.
+        val spaceABoardTitle = "Space A Overview"
+        val spaceABoardId = createDashboard(bobSpaceA.shared, definition, spaceABoardTitle, viewInA)
+            .assertOk().id
+        val mixedRefusal = store.post("/view-store/view/$viewInA/claim-view", "{}", bobSpaceA.shared)
+            .assertProblem(CONFLICT, ViewStoreRejections.REFERENCED_BY_SHARED_DASHBOARD)
+        mixedRefusal.text.assert()
+            .contains(spaceABoardTitle)
+            .contains(spaceABoardId)
+            .doesNotContain(spaceBBoardTitle)
+            .doesNotContain(spaceBBoardId)
+        mixedRefusal.json[ViewStoreRejections.BOARDS].values()
+            .map { it["id"].asString() to it["title"].asString() }
+            .assert().containsExactly(spaceABoardId to spaceABoardTitle)
+
+        // 4. Stored system dashboard is readable by everyone and still named even for a space-confined caller.
+        store.delete("/view-store/view/$spaceABoardId", bobSpaceA.shared).assertOk()
+        store.delete("/view-store/view/$spaceBBoardId", carolSpaceB.shared).assertOk()
+        val systemBoardTitle = "Platform Summary"
+        val systemBoardId = createDashboard(platformAdmin.system, definition, systemBoardTitle, viewInA)
+            .assertOk().id
+        val systemRefusal = store.post("/view-store/view/$viewInA/claim-view", "{}", bobSpaceA.shared)
+            .assertProblem(CONFLICT, ViewStoreRejections.REFERENCED_BY_SHARED_DASHBOARD)
+        systemRefusal.text.assert().contains(systemBoardTitle).contains(systemBoardId)
+        systemRefusal.json[ViewStoreRejections.BOARDS].values()
+            .map { it["id"].asString() to it["title"].asString() }
+            .assert().containsExactly(systemBoardId to systemBoardTitle)
+    }
+
     private companion object {
         /**
          * The request header a CoSec 7 client named its application in, which CoSec 8 reads no more: the service
@@ -447,5 +513,6 @@ class ViewStoreCoSecTest {
         const val UNAUTHORIZED = 401
         const val FORBIDDEN = 403
         const val NOT_FOUND = 404
+        const val CONFLICT = 409
     }
 }

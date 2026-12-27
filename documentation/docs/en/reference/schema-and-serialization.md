@@ -107,7 +107,7 @@ wow {
 }
 ```
 
-- A property key wins over a type key; unused keys are ignored (safe for shared convention plugins).
+- A property key wins over a type key. A `<class>#<property>` key of the module whose class is on the classpath and declares no such property (misspelled, ignored, inherited from a supertype, `@JsonUnwrapped`, or written by its JSON name) fails the build by name, printing the right key when one exists; any other explicit key of the module that applies to nothing warns by name. Package shared overrides in an api module (`me.ahoo.wow.api`, `META-INF/wow/schema-overrides.json`) rather than a convention plugin: valid unused keys from api jars stay silent, while an invalid `<class>#<property>` key from an api jar warns naming the jar.
 - A declared type or property becomes a query leaf (`<State>Properties` stops at it).
 - For a declared property, the generator still adds `null` (when nullable) and query annotations.
 - Declared schemas are used by snapshot/event queries, OpenAPI, generated clients, and the compatibility check, **and must mark every `@Sensitive` field with `x-wow-sensitive`**. Nothing verifies that the serializer's runtime output still matches the declared schema — update both in the same commit.

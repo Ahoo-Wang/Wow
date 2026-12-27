@@ -36,7 +36,7 @@ import org.junit.jupiter.api.Test
 /** A view's audience change moves it to the owner the audience names (D189: only TransferOwner changes the owner). */
 class ViewAudienceSagaTest {
     private val handlers = viewAudienceSagaHandlers()
-    private val model = viewModel(sharedBoardReferences = { _, _, _ -> emptyList() })
+    private val model = viewModel(sharedBoardReferences = { _, _, _, _ -> BoardReferences() })
     private val created = ViewCreated("orders", "Orders", ViewKind.RECORD, ViewAudience.PERSONAL, APP, recordConfig())
 
     @Test
