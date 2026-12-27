@@ -116,8 +116,9 @@ internal class ReadCursor(
 
 /**
  * Holds back what is parked now in [partition] of [run] (fenced by the worker's marks so a parking resolved meanwhile
- * is never re-parked in memory, #9781) and moves [worker] to [checkpoint], its leader epoch and [firstRead] flag with
- * it: from then on its position says how far it has come.
+ * is never re-parked in memory, #9781), each entry as the ledger's pages give it (#10717), and moves [worker] to
+ * [checkpoint], its leader epoch and [firstRead] flag with it: from then on its position says how far it has come. When
+ * the ledger fails between two pages, [worker] reads nothing until the move, made again, gave it all of them.
  */
 internal suspend fun moveWorkerTo(
     run: Running,
@@ -127,8 +128,9 @@ internal suspend fun moveWorkerTo(
     firstRead: Boolean = false,
 ) {
     worker.marks.reading { mark ->
-        run.parked.parkedIn(worker.subscription, setOf(partition))[partition].orEmpty().values
-            .forEach { worker.parkedExternally(it, mark) }
+        run.parked.forEachIn(worker.subscription, setOf(partition), { checkpoint.position }) { entry ->
+            worker.parkedExternally(entry, mark)
+        }
     }
     worker.saves.saved(checkpoint)
     if (checkpoint.position > 0L) {

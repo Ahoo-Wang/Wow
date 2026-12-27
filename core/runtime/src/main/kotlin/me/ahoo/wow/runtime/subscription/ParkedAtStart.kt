@@ -36,6 +36,10 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  * but keep what an operator skipped ([ParkedAggregate.skipped]): a partition that starts below it passes over it again
  * (#10763), which [ParkStates] tells apart from a parking.
  *
+ * It holds one page of the ledger at a time, and of each entry keeps only what a start needs ([ParkedStart]): a start's
+ * memory grows neither with what the entries carry besides, nor with those of an earlier incarnation of the topic
+ * (#10717).
+ *
  * The run owns each probe of which subscriptions hold any parked entry: it runs in the run's [scope], whichever start
  * asks first, so a start that fails for a reason of its own cancels only its own wait, and the other starts get the
  * probe's answer or its own failure.
@@ -63,78 +67,109 @@ internal class ParkedAtStart(
 
     /**
      * [subscription]'s parked aggregates in [partitions], by partition, with the entry each is parked by, and those no
-     * longer parked of which something was skipped, with the entry that says what. An entry parked in another
-     * incarnation of the topic ([EntrySource.ofAnotherIncarnation]) holds nothing back: it is marked skip-only, its
-     * reason saying why after the one it parked for, and its skip drops nothing this incarnation's partitions hold.
+     * longer parked of which something was skipped past [watermarkOf] their partition, with the entry that says what:
+     * of each entry what [ParkedStart] keeps. An entry parked in another incarnation of the topic
+     * ([EntrySource.ofAnotherIncarnation]) holds nothing back: it is marked skip-only, its reason saying why after the
+     * one it parked for, and its skip drops nothing this incarnation's partitions hold.
      */
     suspend fun parkedIn(
         subscription: Subscription,
         partitions: Collection<Int>,
-    ): Map<Int, Map<AggregateRef, ParkedAggregate>> =
-        parkedIn(listOf(subscription), partitions)[subscription.id].orEmpty()
+        watermarkOf: (partition: Int) -> Long = { 0L },
+    ): Map<Int, Map<AggregateRef, ParkedAggregate>> {
+        val parked = parkedIn(listOf(subscription), partitions) { _, partition -> watermarkOf(partition) }
+        return parked[subscription.id].orEmpty()
+    }
 
     /**
-     * Each of [subscriptions]' parked aggregates in [partitions], by subscription and partition. Coalesces concurrent
-     * startup probes through [FailureLedger.parkedSubscriptions] and skips per-subscription [FailureLedger.due] queries
-     * for subscriptions with nothing parked, while each caller's own partition `due` reads stay isolated.
+     * Each of [subscriptions]' parked aggregates in [partitions], by subscription and partition, where the
+     * subscription's worker starts at [watermarkOf] each partition. Coalesces concurrent startup probes through
+     * [FailureLedger.parkedSubscriptions] and skips per-subscription [FailureLedger.due] queries for subscriptions with
+     * nothing parked, while each caller's own partition `due` reads stay isolated.
      */
     suspend fun parkedIn(
         subscriptions: Collection<Subscription>,
         partitions: Collection<Int>,
+        watermarkOf: (subscription: Subscription, partition: Int) -> Long = { _, _ -> 0L },
     ): Map<SubscriptionId, Map<Int, Map<AggregateRef, ParkedAggregate>>> {
-        if (subscriptions.isEmpty() || partitions.isEmpty()) {
-            return emptyMap()
-        }
-        val partitionSet = if (partitions is Set<Int>) partitions else partitions.toSet()
-        val active = activeSubscriptions(subscriptions, partitionSet)
-        val result = HashMap<SubscriptionId, Map<Int, Map<AggregateRef, ParkedAggregate>>>(subscriptions.size)
-        for (subscription in subscriptions) {
-            val parked = HashMap<Int, HashMap<AggregateRef, ParkedAggregate>>()
-            if (subscription in active) {
-                val earlier = readInto(parked, subscription.id, partitionSet)
-                earlier.filterNot { it.skipOnly }.forEach { entry ->
-                    // The failure it parked for stays readable: the operator skips it knowing what was not handled.
-                    val reason = "${source.anotherIncarnationOf(entry)} It parked for: ${entry.reason}"
-                    // A refused repark: resolved, or moved by another start, since the listing.
-                    val updated = entry.copyWith(reason = reason, skipOnly = true)
-                    if (entries.repark(entry.tokenInPartition, updated).changed) {
-                        logger.warn { "${subscription.name} can only skip ${entry.ref}: $reason" }
-                    }
-                }
-            }
-            if (parked.isNotEmpty()) {
-                result[subscription.id] = parked
-            }
+        val result = HashMap<SubscriptionId, HashMap<Int, HashMap<AggregateRef, ParkedAggregate>>>()
+        read(subscriptions, partitions, watermarkOf) { entry ->
+            result.getOrPut(entry.subscription) { HashMap() }
+                .getOrPut(entry.partition) { HashMap() }[entry.ref] = entry
         }
         return result
     }
 
     /**
-     * Reads [subscription]'s entries in [partitions] into [parked], by partition: those that park their aggregate, and
-     * those that keep what was skipped of one no longer parked. Returns those parked in another incarnation of the
-     * topic. What an entry of another incarnation skipped, and what an entry that parks nothing awaits alone, says
-     * nothing of what is read here: it is left to the scan that takes it off ([collectRemains]).
+     * Gives [onEntry] each entry [parkedIn] would answer of [subscription] in [partitions], a page of the ledger at a
+     * time: those of one page before the next is read. A read that fails has given the pages before it.
      */
-    private suspend fun readInto(
-        parked: HashMap<Int, HashMap<AggregateRef, ParkedAggregate>>,
-        subscription: SubscriptionId,
+    suspend fun forEachIn(
+        subscription: Subscription,
+        partitions: Collection<Int>,
+        watermarkOf: (partition: Int) -> Long = { 0L },
+        onEntry: (ParkedAggregate) -> Unit,
+    ) = read(listOf(subscription), partitions, { _, partition -> watermarkOf(partition) }, onEntry)
+
+    private suspend fun read(
+        subscriptions: Collection<Subscription>,
+        partitions: Collection<Int>,
+        watermarkOf: (Subscription, Int) -> Long,
+        onEntry: (ParkedAggregate) -> Unit,
+    ) {
+        if (subscriptions.isEmpty() || partitions.isEmpty()) {
+            return
+        }
+        val partitionSet = if (partitions is Set<Int>) partitions else partitions.toSet()
+        val active = activeSubscriptions(subscriptions, partitionSet)
+        val start = ParkedStart()
+        for (subscription in subscriptions) {
+            if (subscription in active) {
+                readPages(subscription, partitionSet, start, { watermarkOf(subscription, it) }, onEntry)
+            }
+        }
+    }
+
+    /**
+     * Reads [subscription]'s entries in [partitions], one page held at a time, and gives [onEntry] what [start] keeps
+     * of those that park their aggregate, and of those that keep what was skipped of one no longer parked. One parked
+     * in another incarnation of the topic is marked skip-only before the next page is read. What an entry of another
+     * incarnation skipped, and what an entry that parks nothing awaits alone, says nothing of what is read here: it is
+     * left to the scan that takes it off ([collectRemains]).
+     */
+    private suspend fun readPages(
+        subscription: Subscription,
         partitions: Set<Int>,
-    ): List<ParkedAggregate> {
-        val earlier = ArrayList<ParkedAggregate>()
+        start: ParkedStart,
+        watermarkOf: (Int) -> Long,
+        onEntry: (ParkedAggregate) -> Unit,
+    ) {
+        val id = subscription.id
         var after: DueCursor? = null
         do {
-            val page = ledger.due(subscription, partitions, ParkedAggregate.NEVER, after)
+            val page = ledger.due(id, partitions, ParkedAggregate.NEVER, after)
+            // The page's end as it was read: a repark takes an entry's next attempt off, which moves it to the front of
+            // its partition, so never past this. No later page gives it again, and none passes over another entry.
+            after = page.lastOrNull()?.let(DueCursor::of)
             for (entry in page) {
-                val another = source.ofAnotherIncarnation(entry)
-                when {
-                    another && entry.parked -> earlier += entry
-                    !another && (entry.parked || entry.skipped != null) ->
-                        parked.getOrPut(entry.partition) { HashMap() }[entry.ref] = entry
+                if (!source.ofAnotherIncarnation(entry)) {
+                    start.keptOf(id, entry, watermarkOf(entry.partition))?.let(onEntry)
+                } else if (entry.parked && !entry.skipOnly) {
+                    markSkipOnly(subscription, entry)
                 }
             }
-            after = page.lastOrNull()?.let(DueCursor::of)
         } while (page.size == FailureLedger.DEFAULT_PAGE)
-        return earlier
+    }
+
+    /** Marks [entry], parked in another incarnation of the topic, as one [subscription] can only skip. */
+    private suspend fun markSkipOnly(subscription: Subscription, entry: ParkedAggregate) {
+        // The failure it parked for stays readable: the operator skips it knowing what was not handled.
+        val reason = "${source.anotherIncarnationOf(entry)} It parked for: ${entry.reason}"
+        // A refused repark: resolved, or moved by another start, since the listing.
+        val updated = entry.copyWith(reason = reason, skipOnly = true)
+        if (entries.repark(entry.tokenInPartition, updated).changed) {
+            logger.warn { "${subscription.name} can only skip ${entry.ref}: $reason" }
+        }
     }
 
     private suspend fun activeSubscriptions(
