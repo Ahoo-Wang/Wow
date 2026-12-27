@@ -378,11 +378,16 @@ test('nightly/dispatch Gradle runs disable test retries and every retry block ke
   const build = readFileSync(join(ROOT, 'build.gradle.kts'), 'utf8');
   assert.match(
     build,
-    /val testRetryEnabled = isInCI &&[\s\S]*?gradleProperty\("wow\.test\.retry"\)[\s\S]*?environmentVariable\("WOW_TEST_NO_RETRY"\)/,
-    'build.gradle.kts must honor -Pwow.test.retry=false and WOW_TEST_NO_RETRY=true',
+    /val testRetryEnabled = isInCI &&\s+providers\.gradleProperty\("wow\.test\.retry"\)\.orNull\?\.lowercase\(\) != "false" &&\s+providers\.environmentVariable\("WOW_TEST_NO_RETRY"\)\.orNull\?\.lowercase\(\) !in setOf\("true", "1"\)/,
+    'build.gradle.kts must disable retries when -Pwow.test.retry=false or WOW_TEST_NO_RETRY=true|1',
   );
   const retryBlocks = [...build.matchAll(/^ {8}retry \{[\s\S]*?^ {8}\}/gm)].map(
     ([block]) => block,
+  );
+  assert.equal(
+    build.match(/\bretry\s*\{/g)?.length ?? 0,
+    retryBlocks.length,
+    'every retry block in build.gradle.kts must be matched and checked',
   );
   assert.equal(
     retryBlocks.length,
@@ -392,22 +397,37 @@ test('nightly/dispatch Gradle runs disable test retries and every retry block ke
   for (const block of retryBlocks) {
     assert.match(
       block,
-      /if \(testRetryEnabled\)/,
-      'retry block must gate maxRetries on testRetryEnabled',
-    );
-    assert.match(
-      block,
-      /maxRetries = 0/,
-      'retry block must explicitly set maxRetries = 0 when testRetryEnabled is false',
-    );
-    assert.match(
-      block,
-      /failOnPassedAfterRetry = true/,
-      'retry block must keep failOnPassedAfterRetry = true so retry-passed flakes never pass silently',
+      /if \(testRetryEnabled\) \{\s+maxRetries = 2\s+maxFailures = 20\s+\} else \{\s+maxRetries = 0\s+\}\s+failOnPassedAfterRetry = true/,
+      'retry block must enable retries only when testRetryEnabled is true, set maxRetries = 0 otherwise, and keep failOnPassedAfterRetry = true',
     );
   }
 
+  const listed = spawnSync('git', ['ls-files', '*.gradle.kts'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+  assert.equal(listed.status, 0, listed.stderr);
+  const otherRetryFiles = listed.stdout
+    .split('\n')
+    .filter(
+      file =>
+        file && file !== 'build.gradle.kts' && !file.startsWith('skills/'),
+    )
+    .filter(file =>
+      /\bretry\s*\{/.test(readFileSync(join(ROOT, file), 'utf8')),
+    );
+  assert.deepEqual(
+    otherRetryFiles,
+    [],
+    'no other tracked Gradle script may define an ungated retry block',
+  );
+
   const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+  assert.equal(
+    ci.match(/WOW_TEST_NO_RETRY/g)?.length ?? 0,
+    1,
+    'ci.yml must declare WOW_TEST_NO_RETRY once at workflow level without job overrides',
+  );
   assert.match(
     ci,
     /^ {2}WOW_TEST_NO_RETRY: \$\{\{ github\.event_name == 'workflow_dispatch' \}\}$/m,
@@ -417,6 +437,11 @@ test('nightly/dispatch Gradle runs disable test retries and every retry block ke
   const mongoCluster = readFileSync(
     join(ROOT, '.github/workflows/mongo-cluster.yml'),
     'utf8',
+  );
+  assert.equal(
+    mongoCluster.match(/WOW_TEST_NO_RETRY/g)?.length ?? 0,
+    1,
+    'mongo-cluster.yml must declare WOW_TEST_NO_RETRY once at workflow level without job overrides',
   );
   assert.match(
     mongoCluster,
