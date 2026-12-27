@@ -114,6 +114,17 @@ class SubtypePlacesCompatibilityTest {
     }
 
     @Test
+    fun `adding a second subtype does not report the first subtype's sensitive or write-only fields as newly added`() {
+        val one = arrayOf(
+            "shop.Pay" to union(ref("shop.Pay.Card")),
+            "shop.Pay.Card" to flat("shop.Pay\$Card", "card", card()),
+        )
+        val changes = ManifestCompatibility.compare(paid(ref("shop.Pay"), *one), paid(ref("shop.Pay"), *defs))
+            .changes.map { it.toString() }
+        changes.assert().noneMatch { it.contains("@Sensitive") || it.contains("write-only") }
+    }
+
+    @Test
     fun `a wrapped subtype holds what it held, in place and as a definition`() {
         fun wrapped(type: String, id: String, own: Map<String, Any?>) =
             schema(id to own + (CLASS_KEYWORD to type), required = listOf(id)) + (CLASS_KEYWORD to type)

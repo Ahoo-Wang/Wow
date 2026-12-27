@@ -253,6 +253,70 @@ class LegacySpellingsTest {
     }
 
     @Test
+    fun `a const beside an unchanged enum still reports a changed or lifted value`() {
+        val kinds = mapOf(
+            "s.Kind" to mapOf("type" to "string", "enum" to listOf("CARD", "CASH"), CLASS_KEYWORD to "s.Kind"),
+        )
+        val kind = mapOf("\$ref" to "#/\$defs/s.Kind")
+        fun now(property: Map<String, Any?>) =
+            schema("kind" to property, "number" to STRING, required = listOf("kind", "number")) +
+                (CLASS_KEYWORD to "s.T")
+        fun before(property: Map<String, Any?>) =
+            identified("CARD", schema("kind" to property, "number" to STRING, required = listOf("number")))
+
+        changes(now(kind + ("const" to "CARD")), now(kind + ("const" to "CASH")), kinds).assert().contains(
+            "BREAKING s.kind: const changed from CARD to CASH",
+            "UNREADABLE s.kind: const changed from CARD to CASH",
+        )
+        changes(before(kind), now(kind), kinds).assert().contains(
+            "ADDITIVE s.kind: enum value CASH added",
+            "BREAKING s.kind: enum value CASH added",
+        )
+        changes(now(kind + ("const" to "CARD")), now(kind), kinds).assert().contains(
+            "ADDITIVE s.kind: enum value CASH added",
+            "BREAKING s.kind: enum value CASH added",
+        )
+        val oldUnion = mapOf(
+            "anyOf" to listOf(now(kind + ("const" to "CARD"))),
+            "x-wow-type-id" to mapOf("property" to "kind"),
+        )
+        val newUnion = mapOf(
+            "anyOf" to listOf(now(kind + ("const" to "CASH"))),
+            "x-wow-type-id" to mapOf("property" to "kind"),
+        )
+        changes(oldUnion, newUnion, kinds).assert().contains(
+            "BREAKING s.anyOf[0]: alternative no longer accepted",
+            "BREAKING s.anyOf[0]: alternative added",
+            "UNREADABLE s.anyOf[0]: alternative no longer accepted",
+        )
+        val oldInUnion = mapOf(
+            "anyOf" to listOf(
+                schema(
+                    "kind" to mapOf("const" to "one"),
+                    "role" to (kind + ("const" to "CARD")),
+                    required = listOf("kind", "role"),
+                ) + (CLASS_KEYWORD to "s.T"),
+            ),
+            "x-wow-type-id" to mapOf("property" to "kind"),
+        )
+        val newInUnion = mapOf(
+            "anyOf" to listOf(
+                schema(
+                    "kind" to mapOf("const" to "one"),
+                    "role" to (kind + ("const" to "CASH")),
+                    required = listOf("kind", "role"),
+                ) + (CLASS_KEYWORD to "s.T"),
+            ),
+            "x-wow-type-id" to mapOf("property" to "kind"),
+        )
+        changes(oldInUnion, newInUnion, kinds).assert().contains(
+            "BREAKING s.anyOf[0]: alternative no longer accepted",
+            "BREAKING s.anyOf[0]: alternative added",
+            "UNREADABLE s.anyOf[0]: alternative no longer accepted",
+        )
+    }
+
+    @Test
     fun `a recursive subtype's type id beside the reference to its object is one value in either spelling`() {
         val next = mapOf("anyOf" to listOf(mapOf("type" to "null"), mapOf("\$ref" to "#/\$defs/s.T")))
         val own = schema("kind" to (STRING + ("readOnly" to true)), "next" to next, required = listOf("kind")) +

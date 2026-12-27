@@ -136,6 +136,20 @@ class OneSubtypeLostNamesTest {
     }
 
     @Test
+    fun `a directly held EXISTING_PROPERTY subtype made a plain class keeps its dropped type id in lostNames`(
+        @TempDir directory: File,
+    ) {
+        val directSubtype = schema(
+            "kind" to (STRING + ("const" to "card")),
+            "holder" to STRING,
+            required = listOf("holder", "kind"),
+        ) + (CLASS_KEYWORD to "shop.Card")
+        val before = event("10.1.0", directSubtype)
+        recorded(File(directory, "direct"), "shop.Card", before, event("11.0.0", plain()))
+            .assert().isEqualTo(LostNames(classes = mapOf("shop.PlainPay" to setOf("kind", "summary"))))
+    }
+
+    @Test
     fun `two nullable types of one subtype that say no type id keep what a subtype removed before had`(
         @TempDir directory: File,
     ) {

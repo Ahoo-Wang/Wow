@@ -356,11 +356,12 @@ internal class SchemaCompatibility(
         }
 
         private fun compareEnums(path: String, old: Map<String, Any?>, new: Map<String, Any?>, nullRefused: Boolean) {
+            if (CONST in old && CONST in new) return
             val oldEnum = requireList(old, ENUM, baselineSource, path)
             val newEnum = requireList(new, ENUM, currentSource, path)
             if (oldEnum == null && newEnum == null) return
-            val oldValues = oldEnum ?: constSingleton(old)
-            val newValues = newEnum ?: constSingleton(new)
+            val oldValues = constSingleton(old) ?: oldEnum
+            val newValues = constSingleton(new) ?: newEnum
             when {
                 oldValues == null -> narrowed(
                     path,

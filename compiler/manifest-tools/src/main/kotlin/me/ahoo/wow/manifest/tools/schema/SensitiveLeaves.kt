@@ -69,7 +69,8 @@ internal class SensitiveLeaves(private val defs: Map<String, Any?>) {
         }
         properties(schema.items, "$path[]", entered)
         (schema.additional as? Additional.Of)?.let { properties(it.schema, "$path{}", entered) }
-        schema.parts.forEach { properties(it, path, entered) }
+        val partPath = soleSubtypePath(schema, path) ?: path
+        schema.parts.forEach { properties(it, partPath, entered) }
         alternativesOf(schema, path).forEach { (at, alternative) -> properties(alternative, at, entered) }
         schema.prefixItems.forEachIndexed { index, member -> properties(member, "$path[$index]", entered) }
     }
@@ -86,9 +87,17 @@ internal class SensitiveLeaves(private val defs: Map<String, Any?>) {
         schema.properties.forEach { (name, property) -> walk(property, join(path, name), entered) }
         walk(schema.items, "$path[]", entered)
         (schema.additional as? Additional.Of)?.let { walk(it.schema, "$path{}", entered) }
-        schema.parts.forEach { walk(it, path, entered) }
+        val partPath = soleSubtypePath(schema, path) ?: path
+        schema.parts.forEach { walk(it, partPath, entered) }
         alternativesOf(schema, path).forEach { (at, alternative) -> walk(alternative, at, entered) }
         schema.prefixItems.forEachIndexed { index, member -> walk(member, "$path[$index]", entered) }
+    }
+
+    /** The type-id place of a single-member `allOf` holding one subtype (revision 2), matching the `anyOf` form. */
+    private fun soleSubtypePath(schema: Schema, path: String): String? {
+        if (schema.parts.size != 1) return null
+        val id = SubtypeIds.loneSubtypeOf(schema.tree, defs)?.id ?: return null
+        return join(path, "$ANY_OF[$id]")
     }
 
     /** The alternatives of [schema], a value at [path], each with its place. */
@@ -103,8 +112,8 @@ internal class SensitiveLeaves(private val defs: Map<String, Any?>) {
     ): List<Pair<String, Schema>> {
         if (alternatives.isEmpty()) return emptyList()
         val value = alternatives.filterNot { it.isNullAlternative }.singleOrNull()
-        val isNullable = keyword == ANY_OF && alternatives.size == 2
-        if (value != null && (isNullable || SchemaDialect.TYPE_ID in schema.tree)) return listOf(path to value)
+        val isNullable = keyword == ANY_OF && alternatives.size == 2 && SchemaDialect.TYPE_ID !in schema.tree
+        if (value != null && isNullable) return listOf(path to value)
         val union = schema.tree.filterKeys { it == keyword || it == SchemaDialect.TYPE_ID }
         val typeIds = SubtypeIds.of(union, defs).associate { it.at to it.id }
         return alternatives.mapIndexed { index, alternative ->
