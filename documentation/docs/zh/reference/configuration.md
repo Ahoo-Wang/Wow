@@ -7,7 +7,7 @@ description: "宿主 wow.* 配置的每个键：兼容级别、类型、默认�
 
 # 配置项
 
-Spring Boot 宿主读取的 `wow.*` 配置的全部键，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-analytics-catalog-client、wow-cosid 与 wow-cocache 的键。每个键都标有兼容级别（[配置键级别](../operate/configuration#key-levels)）：**承诺**键在 10.x 内保持名字、含义与默认值不变；**调优**与**实验性**键可在 10.x 次版本中改名、移除或更改默认值（在发布说明中列出；移除调优键的次版本在启动时告警而非拒绝启动）。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
+Spring Boot 宿主读取的 `wow.*` 配置的全部键，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-analytics-catalog-client、wow-cosid 与 wow-cocache 的键。每个键都标有兼容级别（[配置键级别](../operate/configuration#key-levels)）：**承诺**键在 10.x 内保持名字、含义与默认值不变；**调优**与**实验性**键可在 10.x 次版本中改名、移除或更改默认值（在发布说明中列出；移除调优或实验性键的次版本在启动时告警而非拒绝启动）。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
 
 ## `wow`
 
@@ -44,7 +44,7 @@ Per aggregate type, by `<context>.<aggregate>` (bracketed in a property name: `w
 
 | 键 | 级别 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| `wow.aggregates.[<context>.<aggregate>].allow-other-tenants` | 调优 | `Boolean` | `false` | Whether the node starts although the type's log holds commits in other tenants than the `tenant` it is fixed to, which its commands and reads no longer reach: the start is refused by default, and with `true` it warns of them each time. Refused without a `tenant`. |
+| `wow.aggregates.[<context>.<aggregate>].allow-other-tenants` | 承诺 | `Boolean` | `false` | Whether the node starts although the type's log holds commits in other tenants than the `tenant` it is fixed to, which its commands and reads no longer reach: the start is refused by default, and with `true` it warns of them each time. Refused without a `tenant`. |
 | `wow.aggregates.[<context>.<aggregate>].decide-timeout` | 承诺 | `Duration` |  | How long a decision of the type's commands may run, over `wow.executor.decide-timeout`; `0` for none. A decision past it is ended and its command answered `wow.command.decide-timeout`, nothing appended. |
 | `wow.aggregates.[<context>.<aggregate>].id-generator` | 承诺 | `String` |  | The id generator that gives the type's new ids, by name. |
 | `wow.aggregates.[<context>.<aggregate>].log.store` | 承诺 | `String` |  | The store of `wow.stores` the type's log is on, over `wow.log.store`. Choose it before the type's first commit. A later change is not supported: the start is refused while another store of `wow.stores` holds commits of the type. A store taken out of `wow.stores` in the same change is not asked: the type's aggregates then load as absent from the new, empty log, and new commits begin a second history. |
@@ -622,7 +622,7 @@ Per `@OnSchedule` job, by its name: `wow.schedules.<job>.*` holds all of the job
 | `wow.schedules.<name>.retry.initial-backoff` | 调优 | `Duration` |  | The wait after the first failure. |
 | `wow.schedules.<name>.retry.max-attempts` | 承诺 | `Integer` |  | The most attempts of the handler in all, before its aggregate parks. |
 | `wow.schedules.<name>.retry.max-backoff` | 调优 | `Duration` |  | The longest wait between two attempts. |
-| `wow.schedules.<name>.retry.max-in-place-duration` | 调优 | `Duration` |  | How long an entry may spend retrying in place before its aggregate parks; `0`, no time bound. |
+| `wow.schedules.<name>.retry.max-in-place-duration` | 承诺 | `Duration` |  | How long an entry may spend retrying in place before its aggregate parks; `0`, no time bound. |
 | `wow.schedules.<name>.retry.multiplier` | 调优 | `Double` |  | How many times longer each wait is than the one before; at least 1. |
 | `wow.schedules.<name>.retry.timeout` | 承诺 | `Duration` |  | How long one attempt may run before it is cancelled and counts as failed; `0`, as long as it takes. |
 | `wow.schedules.<name>.stalled-after` | 调优 | `Duration` |  | How long one run of the job runs before its partition is reported stalled, over `wow.subscription.stalled-after`: a batch job that legitimately runs longer raises it with its `retry.timeout`. |
@@ -751,7 +751,7 @@ How a failing handler is retried in process before its aggregate is parked; a su
 | `wow.subscription.retry.initial-backoff` | 调优 | `Duration` | `PT0.1S` | The wait after the first failure. |
 | `wow.subscription.retry.max-attempts` | 承诺 | `Integer` | `5` | The most attempts of a call in all, the first included. |
 | `wow.subscription.retry.max-backoff` | 调优 | `Duration` | `PT5S` | The longest wait between two attempts. |
-| `wow.subscription.retry.max-in-place-duration` | 调优 | `Duration` | `PT5M` | How long an entry may spend retrying in place before its aggregate parks (its own attempts and backoffs, including `Retry-After`, and its systemic attempts plus capped share of pauses other aggregates keep ending; waiting for a real outage, a probe or the throttle does not count); `0`, no time bound. Not set, or set empty, 5 minutes: a hanging attempt parks after one timeout rather than five. |
+| `wow.subscription.retry.max-in-place-duration` | 承诺 | `Duration` | `PT5M` | How long an entry may spend retrying in place before its aggregate parks (its own attempts and backoffs, including `Retry-After`, and its systemic attempts plus capped share of pauses other aggregates keep ending; waiting for a real outage, a probe or the throttle does not count); `0`, no time bound. Not set, or set empty, 5 minutes: a hanging attempt parks after one timeout rather than five. |
 | `wow.subscription.retry.multiplier` | 调优 | `Double` | `2` | How many times longer each wait is than the one before; at least 1. |
 | `wow.subscription.retry.timeout` | 承诺 | `Duration` | `PT5M` | How long one attempt of a handler may run before it is cancelled and counts as failed (a `@Blocking` handler's thread is interrupted); `0`, as long as it takes. Not set, or set empty, 5 minutes: above the 3 minutes Kafka may take to fail a send, so a broker's outage pauses the partition instead of timing out its handlers. |
 
@@ -779,7 +779,7 @@ Per subscription, by its context and name, `<context>.<name>`, bracketed in a pr
 | `wow.subscriptions.[<context>.<name>].retry.initial-backoff` | 调优 | `Duration` |  | The wait after the first failure. |
 | `wow.subscriptions.[<context>.<name>].retry.max-attempts` | 承诺 | `Integer` |  | The most attempts of the handler in all, before its aggregate parks. |
 | `wow.subscriptions.[<context>.<name>].retry.max-backoff` | 调优 | `Duration` |  | The longest wait between two attempts. |
-| `wow.subscriptions.[<context>.<name>].retry.max-in-place-duration` | 调优 | `Duration` |  | How long an entry may spend retrying in place before its aggregate parks; `0`, no time bound. |
+| `wow.subscriptions.[<context>.<name>].retry.max-in-place-duration` | 承诺 | `Duration` |  | How long an entry may spend retrying in place before its aggregate parks; `0`, no time bound. |
 | `wow.subscriptions.[<context>.<name>].retry.multiplier` | 调优 | `Double` |  | How many times longer each wait is than the one before; at least 1. |
 | `wow.subscriptions.[<context>.<name>].retry.timeout` | 承诺 | `Duration` |  | How long one attempt may run before it is cancelled and counts as failed; `0`, as long as it takes. |
 | `wow.subscriptions.[<context>.<name>].stalled-after` | 调优 | `Duration` |  | How long one of its attempts runs before its partition is reported stalled, over `wow.subscription.stalled-after`. |

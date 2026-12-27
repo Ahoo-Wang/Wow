@@ -330,7 +330,24 @@ export function removedSurfaceLines(file, files = [file]) {
     const there = files.flatMap(({ filename, patch }) =>
       names(filename) ? keysOf(patch ?? '', '+') : [],
     );
-    const removed = keysOf(file.patch, '-').filter(key => !there.includes(key));
+    const isMarkdown = path => (path ?? '').endsWith('.md');
+    const beforeLevels =
+      isMarkdown(file.filename) || isMarkdown(file.previous_filename)
+        ? new Map(
+            [
+              ...file.patch.matchAll(
+                /^-\| `([^`]+)` \| (Promised|Tuning|Experimental) \|/gm,
+              ),
+            ].map(([, key, level]) => [key, level]),
+          )
+        : metadataDescriptionLevels(file.patch).before;
+    const removed = keysOf(file.patch, '-')
+      .filter(key => !there.includes(key))
+      .map(key =>
+        beforeLevels.has(key)
+          ? `${key} (${beforeLevels.get(key)}, removed)`
+          : key,
+      );
     return [...removed, ...demotedKeysOf(file, files)];
   }
   const removed = [];

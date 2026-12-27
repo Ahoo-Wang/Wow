@@ -39,13 +39,13 @@
   }, {
     "name" : "wow.analytics.catalog.datasets.reconcile-interval",
     "type" : "java.time.Duration",
-    "description" : "How often this node reads every published dataset. Tuning: may change or be removed in a 10.x minor release.",
+    "description" : "How often this node reads every published dataset. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties$Datasets",
     "defaultValue" : "PT5M"
   }, {
     "name" : "wow.analytics.catalog.datasets.refresh-interval",
     "type" : "java.time.Duration",
-    "description" : "How often this node reads which published datasets changed. Tuning: may change or be removed in a 10.x minor release.",
+    "description" : "How often this node reads which published datasets changed. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties$Datasets",
     "defaultValue" : "PT5S"
   }, {
@@ -63,7 +63,7 @@
   }, {
     "name" : "wow.analytics.catalog.refresh-interval",
     "type" : "java.time.Duration",
-    "description" : "How often the catalog compares `system.tables` and `wow_catalog` with what it saw last and brings each changed table's source up to date. Tuning: may change or be removed in a 10.x minor release.",
+    "description" : "How often the catalog compares `system.tables` and `wow_catalog` with what it saw last and brings each changed table's source up to date. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties",
     "defaultValue" : "PT30S"
   }, {

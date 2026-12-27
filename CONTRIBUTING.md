@@ -38,7 +38,7 @@ The git pre-push script `scripts/pre-push.sh` runs what takes seconds, the forma
 - `Fixes #N` for each issue this fixes, and for no other: GitHub closes any issue named after "closes", "fixes" or "resolves", whatever the sentence says. For the rest write "see #N";
 - whether the structure of REST or of stored data changes, and where the owner agreed to it;
 - what a new refusal would stop in real services, in numbers;
-- for each named duration or default of a key that changes, `Limit: <name> <old> -> <new>; guards <against what>; Owner: <link>`, or in place of the last two `guards nothing, <why>` or `tightens, <why>`, which the reader confirms; for each new key, `Key: <key>; #<issue with its gain>`. PR Safety names what is missing;
+- for each named duration or default of a Promised or Experimental key that changes, `Limit: <name> <old> -> <new>; guards <against what>; Owner: <link>`, or in place of the last two `guards nothing, <why>` or `tightens, <why>`, which the reader confirms; for a Tuning key whose default changes, `Default: <key> <old> -> <new>; <effect>` (no owner's word needed); for each new key, `Key: <key>; #<issue with its gain>`. PR Safety names what is missing;
 - `## Breaking`: who is affected, which signatures or formats changed and what to do, or `None.`, with why when a line of the public surface goes. What is visible but breaks nobody goes under `## Behaviour changes`.
 
 **Runs that CI does not make on a pull request.** Start them on your branch, link them in the body, and read the result before merging: auto-merge does not wait for them.

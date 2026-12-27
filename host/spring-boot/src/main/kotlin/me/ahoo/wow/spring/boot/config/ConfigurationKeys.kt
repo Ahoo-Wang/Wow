@@ -210,6 +210,7 @@ class ConfigurationKeys(
     ): List<Refusal> {
         val bound = BoundKeys.of(environment, keys, storeOptions)
         val sources = environment.propertySources.filterIsInstance<EnumerablePropertySource<*>>()
+        val retiredEntries = retired.definedEntries(sources)
         val refused = sources.flatMap { source ->
             val variables = source is SystemEnvironmentPropertySource
             val checked = source.propertyNames.filter { key ->
@@ -220,7 +221,7 @@ class ConfigurationKeys(
             val unread = checked.filterNot { key ->
                 key in links || bound.isRead(source, key) || isOwned(source, key)
             }
-            val (matchedRetired, remaining) = retired.partition(source, unread)
+            val (matchedRetired, remaining) = retired.partition(source, unread, retiredEntries)
             if (matchedRetired.isNotEmpty()) onRetired(matchedRetired)
             val unknown = remaining.map { key -> unknownOf(source, key, bound) }
             val serviceLinks = links.filterKeys { bound.isRead(source, it) }.map { (key, service) ->

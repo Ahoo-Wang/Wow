@@ -36,7 +36,7 @@
 
 ## 2. 配置键
 
-宿主由 `WowPropertiesBinder` 把 `wow.*` 绑到属性类上，再装配节点。新的属性类加进它的 `ROOTS`，不标 `@ConfigurationProperties`：标了，bean 会用上应用自己的转换器，条件与未知键的检查却用不上，同一个键读出两个值（守 `ConfigurationMetadataTest`）。规矩有三条：
+宿主由 `WowPropertiesBinder` 把 `wow.*` 绑到属性类上，再装配节点。新的属性类加进它的 `ROOTS`，不标 `@ConfigurationProperties`：标了，bean 会用上应用自己的转换器，条件与未知键的检查却用不上，同一个键读出两个值（守 `ConfigurationMetadataTest`）。规矩有四条：
 
 - 一个键只有一个读者、一份默认值，都在属性类里；宿主与平台服务要用，读同一个 bean。例外有两种：提供者的选项，默认值在它的 `ProviderOption`；不引 Spring Boot 的扩展（`cosid`、`cocache`）没有它的绑定器可用，自己的键自己从 `Environment` 读，默认值在自己的属性类里。守 `ConfigurationReadersTest`（例外列在里面）`ConditionalKeysTest`。
 - 没人读的 `wow.*` 键拒绝启动：Spring 对它一声不响，拼错一个授权的键，放行一切的授权器就留在那里。10.0.0 前改名也不留别名，旧键照样拒绝，报错指向迁移指南。认得哪些，取自类路径上各模块的元数据与提供者声明的选项，所以不引 Spring Boot 的模块也自带元数据。守 `ConfigurationKeysTest`；仓库自带的配置文件守 `PositiveRulesTest`。

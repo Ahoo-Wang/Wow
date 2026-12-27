@@ -543,6 +543,24 @@ test('demoting a Promised configuration key to Tuning or Experimental adds the l
     ]),
     [{ file: CACHE, lines: ['wow.cocache.ttl (Promised -> Tuning)'] }],
   );
+  // Removing a key reports its compatibility level so reviewers can tell Promised from Tuning/Experimental.
+  assert.deepEqual(
+    breakingSurfaceFiles([
+      modified(
+        KEYS,
+        '@@ -10,2 +10,0 @@\n-| `wow.ddl` | Promised | `Ddl` | `auto` | Policy. |\n-| `wow.executor.max-in-flight` | Tuning | `Integer` | `4096` | Knob. |',
+      ),
+    ]),
+    [
+      {
+        file: KEYS,
+        lines: [
+          'wow.ddl (Promised, removed)',
+          'wow.executor.max-in-flight (Tuning, removed)',
+        ],
+      },
+    ],
+  );
 });
 
 test('a group of the metadata is told from a key by its type', () => {

@@ -248,6 +248,8 @@ class ConfigurationKeyLevels(
                         "backpressure attempts before parking an aggregate",
                     "wow.subscription.retry.timeout" to "handler attempt timeout",
                     "wow.subscription.retry.max-attempts" to "handler attempts before parking",
+                    "wow.subscription.retry.max-in-place-duration" to
+                        "in-place retry time bound before an aggregate parks",
                     "wow.subscription.parked.max-retries" to "automatic retry count for parked entries",
                     "wow.subscription.parked.initial-backoff" to "initial delay before retrying a parked entry",
                     "wow.timers.max-attempts" to "timer delivery attempts before parking",
@@ -276,6 +278,8 @@ class ConfigurationKeyLevels(
                 PromisedKey(PromisedReason.OPERATIONAL_BOUND, "overrides promised wow.peer.timeout"),
             "wow.peers.<context>.url" to
                 PromisedKey(PromisedReason.PLACE_IDENTITY_OR_STORED, "peer internal base URL"),
+            "wow.aggregates.[<context>.<aggregate>].allow-other-tenants" to
+                PromisedKey(PromisedReason.SWITCH_OR_POLICY, "tenant-safety switch permitting non-fixed tenants"),
             "wow.aggregates.[<context>.<aggregate>].decide-timeout" to
                 PromisedKey(PromisedReason.OPERATIONAL_BOUND, "overrides promised wow.executor.decide-timeout"),
             "wow.aggregates.[<context>.<aggregate>].id-generator" to
@@ -348,6 +352,11 @@ class ConfigurationKeyLevels(
                     PromisedReason.OPERATIONAL_BOUND,
                     "overrides promised wow.subscription.retry.max-attempts",
                 ),
+            "wow.subscriptions.[<context>.<name>].retry.max-in-place-duration" to
+                PromisedKey(
+                    PromisedReason.OPERATIONAL_BOUND,
+                    "overrides promised wow.subscription.retry.max-in-place-duration",
+                ),
             "wow.subscriptions.[<context>.<name>].retry.timeout" to
                 PromisedKey(PromisedReason.OPERATIONAL_BOUND, "overrides promised wow.subscription.retry.timeout"),
             "wow.subscriptions.[<context>.<name>].start" to
@@ -372,6 +381,11 @@ class ConfigurationKeyLevels(
                 PromisedKey(
                     PromisedReason.OPERATIONAL_BOUND,
                     "overrides promised wow.subscription.retry.max-attempts",
+                ),
+            "wow.schedules.<name>.retry.max-in-place-duration" to
+                PromisedKey(
+                    PromisedReason.OPERATIONAL_BOUND,
+                    "overrides promised wow.subscription.retry.max-in-place-duration",
                 ),
             "wow.schedules.<name>.retry.timeout" to
                 PromisedKey(PromisedReason.OPERATIONAL_BOUND, "overrides promised wow.subscription.retry.timeout"),
@@ -421,14 +435,21 @@ class ConfigurationKeyLevels(
             "wow.query.dataset.catalog.endpoint" to "analytics catalog client ships as incubating in 10.0",
             "wow.query.dataset.catalog.headers" to "analytics catalog client ships as incubating in 10.0",
             "wow.query.dataset.catalog.lkg-path" to "analytics catalog client ships as incubating in 10.0",
+            "wow.query.dataset.catalog.poll-interval" to "analytics catalog client ships as incubating in 10.0",
+            "wow.query.dataset.catalog.reconcile-interval" to "analytics catalog client ships as incubating in 10.0",
             "wow.query.dataset.catalog.request-timeout" to "analytics catalog client ships as incubating in 10.0",
             "wow.query.dataset.catalog.tags" to "analytics catalog client ships as incubating in 10.0",
             "wow.analytics.catalog.connection" to "analytics catalog service ships as incubating in 10.0",
             "wow.analytics.catalog.databases" to "analytics catalog service ships as incubating in 10.0",
             "wow.analytics.catalog.datasets.database" to "analytics catalog service ships as incubating in 10.0",
+            "wow.analytics.catalog.datasets.reconcile-interval" to
+                "analytics catalog service ships as incubating in 10.0",
+            "wow.analytics.catalog.datasets.refresh-interval" to
+                "analytics catalog service ships as incubating in 10.0",
             "wow.analytics.catalog.datasets.retention" to "analytics catalog service ships as incubating in 10.0",
             "wow.analytics.catalog.datasets.serving.enabled" to
                 "analytics catalog service ships as incubating in 10.0",
+            "wow.analytics.catalog.refresh-interval" to "analytics catalog service ships as incubating in 10.0",
             "wow.analytics.catalog.require-publication-approval" to
                 "analytics catalog service ships as incubating in 10.0",
             "wow.analytics.catalog.require-source-approval" to

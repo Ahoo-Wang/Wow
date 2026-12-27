@@ -32,7 +32,7 @@ The analytics catalog service's settings, `wow.analytics.catalog.*`: the warehou
 | --- | --- | --- | --- | --- |
 | `wow.analytics.catalog.connection` | Experimental | `String` | `default` | The name of the warehouse connection, the first part of each source's id. |
 | `wow.analytics.catalog.databases` | Experimental | `List<String>` |  | The databases whose tables and views are sources; `wow.clickhouse.database` when empty. |
-| `wow.analytics.catalog.refresh-interval` | Tuning | `Duration` | `PT30S` | How often the catalog compares `system.tables` and `wow_catalog` with what it saw last and brings each changed table's source up to date. |
+| `wow.analytics.catalog.refresh-interval` | Experimental | `Duration` | `PT30S` | How often the catalog compares `system.tables` and `wow_catalog` with what it saw last and brings each changed table's source up to date. |
 | `wow.analytics.catalog.require-publication-approval` | Experimental | `Boolean` | `false` | Whether every publication takes an approver (`ApproveDatasetPublication`); a publication that reads sensitive values other than into a column that masks them, joins a source without its access policy (`REFERENCE_ONLY`), or lowers a protection, takes one either way. |
 | `wow.analytics.catalog.require-source-approval` | Experimental | `Boolean` | `false` | Whether a dataset reads only the sources an approver approved (`ApproveSource`). |
 | `wow.analytics.catalog.trusted-writers` | Experimental | `Map<String,List<String>>` |  | By warehouse account, the contexts whose tables the `wow_catalog` rows of that account are trusted to describe: the account each context's Sink inserts as. Nobody is trusted by default. |
@@ -44,8 +44,8 @@ The datasets: where their views are created, how long a retired one is kept, and
 | Key | Level | Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | `wow.analytics.catalog.datasets.database` | Experimental | `String` | `wow_datasets` | The warehouse database the datasets' views are created in. |
-| `wow.analytics.catalog.datasets.reconcile-interval` | Tuning | `Duration` | `PT5M` | How often this node reads every published dataset. |
-| `wow.analytics.catalog.datasets.refresh-interval` | Tuning | `Duration` | `PT5S` | How often this node reads which published datasets changed. |
+| `wow.analytics.catalog.datasets.reconcile-interval` | Experimental | `Duration` | `PT5M` | How often this node reads every published dataset. |
+| `wow.analytics.catalog.datasets.refresh-interval` | Experimental | `Duration` | `PT5S` | How often this node reads which published datasets changed. |
 | `wow.analytics.catalog.datasets.retention` | Experimental | `Duration` | `PT168H` | How long a retired dataset's views are kept before they are dropped. |
 
 ### `wow.analytics.catalog.datasets.serving`
@@ -87,8 +87,8 @@ Subscription to an analytics catalog's incremental publication feed (`wow.query.
 | `wow.query.dataset.catalog.endpoint` | Experimental | `String` |  | Base URL of the analytics catalog service (for example `http://analytics-catalog:8087`). |
 | `wow.query.dataset.catalog.headers` | Experimental | `Map<String,String>` |  | Additional HTTP headers sent on requests to the analytics catalog publication feed. |
 | `wow.query.dataset.catalog.lkg-path` | Experimental | `String` |  | Optional disk path prefix for storing the last-known-good publication snapshot atomically for cold-start fallback. Each selection (`endpoint`, `app`, `contexts`, `tags`, and `channel`, with `contexts` and `tags` in their configured order, excluding `headers` and endpoint user info) has its own copy at `<lkg-path>.<digest>`, where `<digest>` is the first 16 hex digits of the selection URL's SHA-256. |
-| `wow.query.dataset.catalog.poll-interval` | Tuning | `Duration` | `PT30S` | How often the subscriber polls the publication feed for incremental updates. |
-| `wow.query.dataset.catalog.reconcile-interval` | Tuning | `Duration` | `PT5M` | How often the subscriber runs a full reconciliation without `since` to reconcile missed changes or deleted datasets (incremental polls already emit `RETIRED` withdrawal tombstones for retired, retargeted, or unmapped-channel datasets); `0` makes every poll a full one. |
+| `wow.query.dataset.catalog.poll-interval` | Experimental | `Duration` | `PT30S` | How often the subscriber polls the publication feed for incremental updates. |
+| `wow.query.dataset.catalog.reconcile-interval` | Experimental | `Duration` | `PT5M` | How often the subscriber runs a full reconciliation without `since` to reconcile missed changes or deleted datasets (incremental polls already emit `RETIRED` withdrawal tombstones for retired, retargeted, or unmapped-channel datasets); `0` makes every poll a full one. |
 | `wow.query.dataset.catalog.request-timeout` | Experimental | `Duration` | `PT10S` | HTTP request timeout for each call to the analytics catalog publication feed. |
 | `wow.query.dataset.catalog.tags` | Experimental | `List<String>` |  | Domain tags sent as the `tags` selector of the publication feed (OR matched). |
 

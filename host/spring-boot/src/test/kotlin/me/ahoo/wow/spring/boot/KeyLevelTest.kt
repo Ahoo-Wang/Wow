@@ -34,8 +34,8 @@ import java.nio.file.Path
  *   description as [KeyLevel.TUNING] or [KeyLevel.EXPERIMENTAL] (and matches [ConfigurationKeyLevels]).
  * - No entry in [ConfigurationKeyLevels.promised] or [ConfigurationKeyLevels.experimental] outlives its key.
  * - No shipped configuration file under `deploy/`, `examples/`, or `platform/` sets a [KeyLevel.TUNING] key (in YAML,
- *   `.properties`, Helm templates, kustomize literals, environment variables, or CLI flags, in any relaxed Spring
- *   spelling; marked [KeyLevel.EXPERIMENTAL] keys such as `wow.cosec.mode` or `wow.bff.datasets.*` are allowed).
+ *   `.properties`, kustomize literals, environment variables, `--wow.*` / `-Dwow.*` flags, or `WOW_*` / flag tokens in
+ *   Helm templates; marked [KeyLevel.EXPERIMENTAL] keys such as `wow.cosec.mode` or `wow.bff.datasets.*` are allowed).
  */
 class KeyLevelTest {
     private val repoRoot: File = Path.of("../..").toAbsolutePath().normalize().toFile()
@@ -228,7 +228,7 @@ class KeyLevelTest {
         )
         val SHIPPED_EXTENSIONS: Set<String> = setOf("yaml", "yml", "properties", "tpl")
         val ENV_TOKEN: Regex = Regex("""\b(WOW_[A-Z0-9_]+)\b""")
-        val CLI_FLAG_TOKEN: Regex = Regex("""--(wow\.[A-Za-z0-9._\[\]-]+)""")
+        val CLI_FLAG_TOKEN: Regex = Regex("""(?:--|-D)(wow\.[A-Za-z0-9._\[\]-]+)""")
         val PLACEHOLDER_SEGMENT: Regex = Regex("""^(?:<[^>]+>|\[[^\]]+])$""")
         val EMBEDDED_WOW_HINT: Regex = Regex("""(?i)(?:"wow"|wow)\s*:|wow\.""")
         val YAML_LOADER: YamlPropertySourceLoader = YamlPropertySourceLoader()
