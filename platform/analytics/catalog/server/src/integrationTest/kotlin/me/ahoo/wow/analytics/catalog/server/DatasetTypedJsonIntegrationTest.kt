@@ -80,17 +80,17 @@ class DatasetTypedJsonIntegrationTest {
         }
         execute(
             "CREATE TABLE $DATABASE.billing__invoice__state " +
-                "(tenant_id String, aggregate_id String, version UInt32, state String) " +
+                "(tenant_id String, aggregate_id String, version UInt32, state String, $ACCESS_DDL) " +
                 "ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, aggregate_id)",
         )
         execute(
             "CREATE TABLE $DATABASE.billing__credit__state " +
-                "(tenant_id String, aggregate_id String, version UInt32, state String) " +
+                "(tenant_id String, aggregate_id String, version UInt32, state String, $ACCESS_DDL) " +
                 "ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, aggregate_id)",
         )
         execute(
             "CREATE TABLE $DATABASE.billing__lookup__state " +
-                "(tenant_id String, aggregate_id String, version UInt32, state String) " +
+                "(tenant_id String, aggregate_id String, version UInt32, state String, $ACCESS_DDL) " +
                 "ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, aggregate_id)",
         )
         execute(
@@ -489,7 +489,14 @@ class DatasetTypedJsonIntegrationTest {
             SourceColumn("aggregate_id", "String"),
             SourceColumn("version", "UInt32"),
             SourceColumn("state", "String"),
+            SourceColumn("access", "String"),
+            SourceColumn("access_owner", "Nullable(String)"),
+            SourceColumn("access_space", "Nullable(String)"),
         )
+
+        /** The access columns of a Sink's table, of rows no owner or space holds; an `INSERT` by position skips them. */
+        const val ACCESS_DDL = "access String MATERIALIZED '{}', " +
+            "access_owner Nullable(String) MATERIALIZED NULL, access_space Nullable(String) MATERIALIZED NULL"
 
         fun wowState(table: String, aggregate: String, paths: List<SourcePathType>): SourceState = SourceState().apply {
             onSourcing(

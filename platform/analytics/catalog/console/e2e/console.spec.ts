@@ -94,11 +94,11 @@ let dataset: string;
 
 /**
  * A version's view in the warehouse: the readable context and name, then the
- * digest of the dataset's exact id, which the catalog computes.
+ * 32-hex digest of the dataset's exact id and compiled query.
  */
 function viewOf(context: string, name: string, version: number): RegExp {
   return new RegExp(
-    `^wow_datasets\\.ds_${context}_${name}_[0-9a-f]{10}_v${version}$`,
+    `^wow_datasets\\.ds_${context}_${name}_[0-9a-f]{32}_v${version}$`,
   );
 }
 

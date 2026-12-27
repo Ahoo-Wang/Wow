@@ -196,6 +196,61 @@ class CatalogTrustTest {
     }
 
     @Test
+    fun `a row of another format should be adopted from no one and be a policy's claim whatever its access says`() {
+        fun governedBy(vararg rows: CatalogRow, since: String? = null, adopted: Boolean = false) =
+            CatalogTrust.governedBy(
+                STATE_TABLE.database,
+                STATE_TABLE.name,
+                STATE_TABLE.uuid,
+                rows.toList(),
+                since,
+                adopted
+            )
+
+        val known = stateRow()
+        for (format in listOf(2, 0, CatalogTrust.UNREADABLE_FORMAT)) {
+            val row = stateRow(fingerprint = "newer").copy(format = format)
+            val refused = CatalogTrust.evaluate(STATE_TABLE, listOf(row), writers) as CatalogTrust.Verdict.Refused
+            refused.reasons.single().assert().contains("newer", "format", "does not support")
+            refused.refusedTrusted.single().row.assert().isEqualTo(row)
+            // Beside a row it reads, the catalog adopts that one and still says what it refused.
+            val mixed = CatalogTrust.evaluate(STATE_TABLE, listOf(row, known), writers) as CatalogTrust.Verdict.Trusted
+            mixed.row.assert().isEqualTo(known)
+            mixed.refusedTrusted.single().row.assert().isEqualTo(row)
+
+            // Written at once with the known row it is the last word, adopted or not, whatever it says of access.
+            for (access in listOf("default", "policy", "")) {
+                val claims = row.copy(access = access)
+                governedBy(
+                    claims
+                ).single().assert().contains("format", "the access policy of shop.order decides the rows")
+                governedBy(claims, known).assert().hasSize(1)
+                governedBy(claims, known, since = known.writtenAt, adopted = true).assert().hasSize(1)
+            }
+            AccessRuleSignature.of(row).assert().isNotEqualTo(AccessRuleSignature.of(known))
+            CatalogTrust.accessRuleConflict(row, "shop", "order").assert().contains("format", "cannot be compared")
+        }
+        // The writer went back to the format this version reads: its later row is its last word.
+        governedBy(stateRow().copy(format = 2), stateRow(writtenAt = "2026-10-19 10:00:01.000")).assert().isEmpty()
+    }
+
+    @Test
+    fun `a table should be a Wow table while a trusted account's row describes it, or the one it was before`() {
+        fun described(vararg rows: CatalogRow, writers: TrustedWriters = this.writers) =
+            CatalogTrust.describedByTrusted(rows.toList(), writers)
+
+        described().assert().isFalse()
+        described(stateRow()).assert().isTrue()
+        described(stateRow(writer = "other")).assert().isFalse()
+        described(stateRow(), writers = TrustedWriters.NONE).assert().isFalse()
+        described(stateRow(tableUuid = "uuid-before")).assert().isTrue()
+        // What an account that is not trusted writes of the table as it is now ends no claim of the one before.
+        described(stateRow(tableUuid = "uuid-before"), stateRow(writer = "other")).assert().isTrue()
+        described(stateRow(tableUuid = "uuid-before", writer = "other"), stateRow(writer = "other")).assert().isFalse()
+        described(stateRow().copy(format = 2, columns = emptyList())).assert().isTrue()
+    }
+
+    @Test
     fun `no warehouse should have no table`(): Unit = runBlocking {
         val none = WarehouseCatalog.NONE
         none.connection.assert().isEqualTo("none")

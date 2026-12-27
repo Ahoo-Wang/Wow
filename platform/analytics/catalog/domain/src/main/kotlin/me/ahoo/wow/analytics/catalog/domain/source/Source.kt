@@ -33,6 +33,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceStatus
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableMissing
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused
@@ -44,6 +45,7 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.KnownAggregates
 import me.ahoo.wow.analytics.catalog.domain.warehouse.TrustedWriters
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
+import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.AggregateRoot
 import me.ahoo.wow.api.annotation.Description
@@ -67,9 +69,11 @@ import me.ahoo.wow.api.decide.reject
  *   source of a table that gets one becomes a Wow source. Nor is a table an analyst's whose row, trusted or not, says
  *   an access policy decides its rows ([CatalogTrust.governedBy]): it is not drafted, and an analyst's source of a table
  *   that gets such a row, for itself or for a table with the same rows, is read by no dataset until a trusted row
- *   describes the table, or none says so. No dataset reads a Wow source either whose own row says the default rule reads
- *   its rows, while a row within the liveness window of the adopted row's latest write says a policy decides them; once
- *   no trusted row describes it, one that does not say counts too. Refusals, adoptions and losses are events: the audit.
+ *   describes the table, or none says so; nor is one whose table has the rows of a table a trusted row describes, whatever
+ *   its rule, as a view made again over a Wow table has. No dataset reads a Wow source either whose own row says the
+ *   default rule reads its rows, while a row within the liveness window of the adopted row's latest write says a policy
+ *   decides them; once no trusted row describes it, one that does not say counts too. Refusals, adoptions and losses are
+ *   events: the audit.
  *
  * Every source is in the platform's tenant ([AnalyticsCatalogContext.TENANT_ID], the type's fixed tenant), a
  * resource of that tenant ([Ownership.TENANT]); who may send what is the service's authorizer's to say.
@@ -101,6 +105,13 @@ class Source(private val state: SourceState) {
             reject(
                 SourceRejections.WOW_SOURCE,
                 "${table.database}.${table.name} is described by its trusted wow_catalog row: it is a Wow source.",
+            )
+        }
+        table.hiddenBackingState?.let { hidden ->
+            reject(
+                SourceRejections.INVALID,
+                "${table.database}.${table.name} reads backing table [$hidden], which is not visible; " +
+                    "grant SHOW TABLES on [$hidden], or adopt it as a Wow source.",
             )
         }
         rejectRowsOfWow(table, catalog, writers)
@@ -208,20 +219,22 @@ class Source(private val state: SourceState) {
 
     /**
      * Marks the analyst's source reviewed. The table's `wow_catalog` rows are read again: while one says an access policy
-     * decides the rows it is refused, and once none does, the review ends what a sync recorded of one before.
+     * decides the rows, or a trusted one that they are a Wow table's, it is refused, and once none does, the review ends
+     * what a sync recorded of one before.
      */
     // Decision: the review, and the end of a refusal, two kinds of event.
     @OnCommand(produces = [SourceReviewed::class, WowEnrichmentRefused::class])
     suspend fun onMarkReviewed(
         command: Command<MarkSourceReviewed>,
         catalog: WarehouseCatalog,
+        writers: TrustedWriters,
     ): Decision {
         CatalogApprovals.requireVersion(command)
         analystOnly()
         if (state.missing) {
             reject(SourceRejections.TABLE_MISSING, "${state.database}.${state.table} is gone.")
         }
-        rejectGoverned(governedNow(catalog))
+        rejectGoverned(governedNow(catalog, writers))
         val released = WowEnrichmentRefused(emptyList()).takeIf { state.refusals.isNotEmpty() }
         if (state.status == SourceStatus.REVIEWED) {
             return if (released == null) Decision.NoOp else Decision.events(released)
@@ -232,18 +245,27 @@ class Source(private val state: SourceState) {
         return if (released == null) Decision.events(SourceReviewed) else Decision.events(released, SourceReviewed)
     }
 
-    /** What the rows of the source's table, as it is now, say of an access policy or rule disagreement. */
-    private suspend fun governedNow(
-        catalog: WarehouseCatalog,
-        writers: TrustedWriters = TrustedWriters.NONE,
-    ): List<String> {
+    /**
+     * What the rows of the source's table, as it is now, say of an access policy or rule disagreement and, of an analyst's
+     * source, of a Wow table that has its rows.
+     */
+    private suspend fun governedNow(catalog: WarehouseCatalog, writers: TrustedWriters): List<String> {
         val table = catalog.table(state.database, state.table)
         val uuid = table?.uuid ?: state.tableUuid
         val rows = catalog.catalogRows(state.database, state.table, table?.uuid)
         val adopted = state.kind == SourceKind.WOW && !state.enrichmentLost
         val adoptedWrittenAt = SourceCatalogSync.effectiveWrittenAt(state.enrichment, rows)
         val policyClaims =
-            claims(catalog, state.database, state.table, uuid, rows, adoptedWrittenAt, adopted).governedBy
+            claims(
+                catalog,
+                state.database,
+                state.table,
+                uuid,
+                rows,
+                adoptedWrittenAt,
+                adopted,
+                ofAnalyst(writers)
+            ).governedBy
         val conflicts = SourceCatalogSync.activeRuleConflicts(state, table, rows, writers)
         return (policyClaims + conflicts).distinct().sorted()
     }
@@ -265,8 +287,11 @@ class Source(private val state: SourceState) {
     /**
      * What the [rows] of [database]'s [table], whose uuid is [uuid], and those of each table that has the same rows
      * ([WarehouseCatalog.sameRows]) say of an access policy ([CatalogTrust.governedBy]), [since] the row
-     * last adopted was written if any, which still describes the table when [adopted].
+     * last adopted was written if any, which still describes the table when [adopted]. With [wowWriters], a row one of
+     * them wrote of such a table claims its rows whatever its rule: they are a Wow table's, whose owners and spaces an
+     * analyst's description of them does not know.
      */
+    @Suppress("LongParameterList")
     private suspend fun claims(
         catalog: WarehouseCatalog,
         database: String,
@@ -275,29 +300,38 @@ class Source(private val state: SourceState) {
         rows: List<CatalogRow>,
         since: String? = null,
         adopted: Boolean = false,
+        wowWriters: TrustedWriters = TrustedWriters.NONE,
     ): Claims {
         val own = rows.takeIf { it.isNotEmpty() }
             ?.let { CatalogTrust.governedBy(database, table, uuid, it, since, adopted) }
         val others = catalog.sameRows(database, table).mapNotNull { other ->
             val otherUuid = catalog.table(other.database, other.table)?.uuid
             val said = catalog.catalogRows(other.database, other.table, otherUuid).ifEmpty { return@mapNotNull null }
-            CatalogTrust.governedBy(other.database, other.table, otherUuid.orEmpty(), said, since, adopted)
-                .map { "$it $database.$table $SAME_ROWS" }
+            val wow = rowsOfWow(database, table, other)
+                .takeIf { CatalogTrust.describedByTrusted(said, wowWriters) }
+            listOfNotNull(wow) +
+                CatalogTrust.governedBy(other.database, other.table, otherUuid.orEmpty(), said, since, adopted)
+                    .map { "$it $database.$table $SAME_ROWS" }
         }
         return Claims(own, others.takeIf { it.isNotEmpty() }?.flatten())
     }
 
+    /** [writers] of an analyst's source, whose table may not have a Wow table's rows; none of a Wow source, which may. */
+    private fun ofAnalyst(writers: TrustedWriters): TrustedWriters =
+        if (state.kind == SourceKind.ANALYST) writers else TrustedWriters.NONE
+
+    private fun rowsOfWow(database: String, table: String, other: WarehouseTableName): String =
+        "The trusted wow_catalog row of ${other.database}.${other.table} describes it, and $database.$table $SAME_ROWS"
+
     /** Rejects drafting [table] when a trusted row describes another one that has its rows: that is the Wow source. */
     private suspend fun rejectRowsOfWow(table: WarehouseTable, catalog: WarehouseCatalog, writers: TrustedWriters) {
-        catalog.sameRows(table.database, table.name).forEach { name ->
-            val other = catalog.table(name.database, name.table) ?: return@forEach
-            val otherRows = catalog.catalogRows(name.database, name.table, other.uuid)
-            val verdict = CatalogTrust.evaluate(other, otherRows, writers)
-            if (verdict is CatalogTrust.Verdict.Trusted) {
+        catalog.sameRows(table.database, table.name).forEach { other ->
+            val uuid = catalog.table(other.database, other.table)?.uuid
+            val rows = catalog.catalogRows(other.database, other.table, uuid)
+            if (CatalogTrust.describedByTrusted(rows, writers)) {
                 reject(
                     SourceRejections.WOW_SOURCE,
-                    "The trusted wow_catalog row of ${other.database}.${other.name} describes it, and " +
-                        "${table.database}.${table.name} $SAME_ROWS That one is the Wow source to read.",
+                    "${rowsOfWow(table.database, table.name, other)} That one is the Wow source to read.",
                 )
             }
         }
@@ -339,14 +373,20 @@ class Source(private val state: SourceState) {
         // No row at all says nothing: what one said before holds until a row, or an approver, says otherwise.
         val since = SourceCatalogSync.effectiveWrittenAt(state.enrichment, rows)
         val baseGovernedBy = if (readByDefault()) {
-            claims(catalog, table.database, table.name, table.uuid, rows, since)
+            claims(catalog, table.database, table.name, table.uuid, rows, since, wowWriters = ofAnalyst(writers))
                 .after(state.policyClaims())
         } else {
             emptyList()
         }
         val (ruleConflicts, tightened) = SourceCatalogSync.refusedTightening(state, table, verdict, since)
         val governedBy = (baseGovernedBy + ruleConflicts).distinct().sorted()
-        val events = followed(table, verdict, governedBy, tightened)
+        val effectiveTable = table.hiddenBackingState?.let { hidden ->
+            table.copy(
+                readMode = TableReadMode.UNSUPPORTED,
+                readProblem = "reads backing table [$hidden], which is not visible; grant SHOW TABLES on [$hidden]",
+            )
+        } ?: table
+        val events = followed(effectiveTable, verdict, governedBy, tightened)
         return if (events.isEmpty()) Decision.NoOp else Decision.events(*events.toTypedArray())
     }
 

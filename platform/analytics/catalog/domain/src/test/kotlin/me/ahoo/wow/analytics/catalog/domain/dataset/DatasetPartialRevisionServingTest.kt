@@ -177,10 +177,7 @@ class DatasetPartialRevisionServingTest {
     ): SourceState {
         val baseState = DatasetFixtures.members()
         val cols = if (governed) {
-            baseState.columns + listOf(
-                SourceColumn("access", "String"),
-                SourceColumn("access_region", "Nullable(String)"),
-            )
+            baseState.columns + SourceColumn("access_region", "Nullable(String)")
         } else {
             baseState.columns
         }
@@ -242,11 +239,14 @@ class DatasetPartialRevisionServingTest {
         columns = DEFINITION.columns.filter { it.name != "region" },
         identity = null,
     )
+
+    /** A table of the orders' shape that belongs to no owner, so it is joined without an exemption. */
+    private val linesId = DatasetFixtures.id("order_lines")
     private val rollupExpr = DEFINITION.copy(
         rollups = listOf(
             DatasetRollup(
                 "w",
-                ORDERS_ID,
+                linesId,
                 groupBy = listOf(DatasetRollupKey("tenant", "w.tenant")),
                 metrics = listOf(
                     DatasetRollupMetric(
@@ -263,7 +263,7 @@ class DatasetPartialRevisionServingTest {
         rollups = listOf(
             DatasetRollup(
                 "w",
-                ORDERS_ID,
+                linesId,
                 groupBy = listOf(DatasetRollupKey("tenant", "w.tenant")),
                 metrics = listOf(DatasetRollupMetric("cnt", DatasetRollupFunction.COUNT)),
                 filters = listOf("w.amount > 0 AND w.document = 'a'"),
@@ -363,15 +363,15 @@ class DatasetPartialRevisionServingTest {
             "non-exempt rollup metric expression input sensitivity raised while another input is gone",
             false,
             rollupExpr,
-            before = mapOf(ORDERS_ID to orders()),
-            now = mapOf(ORDERS_ID to orders(document = DISPLAY) { it != "amount" }),
+            before = mapOf(linesId to orders(ownerCol = null)),
+            now = mapOf(linesId to orders(ownerCol = null, document = DISPLAY) { it != "amount" }),
         ),
         Row(
             "non-exempt rollup filter input sensitivity raised while another input is gone",
             false,
             rollupFiltered,
-            before = mapOf(ORDERS_ID to orders()),
-            now = mapOf(ORDERS_ID to orders(document = DISPLAY) { it != "amount" }),
+            before = mapOf(linesId to orders(ownerCol = null)),
+            now = mapOf(linesId to orders(ownerCol = null, document = DISPLAY) { it != "amount" }),
         ),
         Row(
             "unnested array sensitivity raised while another source is under review",
@@ -610,7 +610,7 @@ class DatasetPartialLineageServingTest {
         )
 
     private fun undeclaredPathRows(): List<Row> {
-        val memberFilterDef = DEFINITION.copy(
+        val memberFilterDef = DatasetFixtures.MEMBERS_RESTRICTED.copy(
             columns = DEFINITION.columns.filter { it.name != "member_phone" },
             filters = listOf("m.state.customer.phone != ''"),
         )

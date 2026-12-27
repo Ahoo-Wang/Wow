@@ -1838,6 +1838,8 @@
         }
       },
       "required" : [ "context", "dataset", "name" ],
+      "additionalProperties" : true,
+      "x-wow-given-up" : [ "aggregateType", "etag" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.client.Publication"
     },
     "analytics-catalog.PublicationAccessSource" : {
@@ -2057,6 +2059,7 @@
           }
         }
       },
+      "additionalProperties" : true,
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.client.PublicationSchema"
     },
     "analytics-catalog.PublicationScope" : {
@@ -2110,6 +2113,7 @@
           "type" : "string"
         }
       },
+      "additionalProperties" : true,
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.client.PublicationSemantic"
     },
     "analytics-catalog.PublicationSensitivity" : {
@@ -2146,6 +2150,7 @@
           "type" : "string"
         }
       },
+      "additionalProperties" : true,
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.client.PublicationStorage"
     },
     "analytics-catalog.PublishedDatasetAccessSource" : {

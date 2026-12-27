@@ -577,6 +577,7 @@ export interface Publication {
   title?: string | null;
   unavailable?: string | null;
   updatedAt?: string;
+  [key: string]: unknown;
 }
 
 
@@ -661,6 +662,7 @@ export interface PublicationMetricFilter {
 /** - key: `analytics-catalog.PublicationSchema` */
 export interface PublicationSchema {
   fields?: Record<string, PublicationField>;
+  [key: string]: unknown;
 }
 
 
@@ -685,6 +687,7 @@ export interface PublicationSemantic {
   tenantField?: string | null;
   timeUnit?: string | null;
   type?: string;
+  [key: string]: unknown;
 }
 
 
@@ -703,6 +706,7 @@ export interface PublicationStorage {
   backend?: string;
   deduplicate?: string;
   table?: string;
+  [key: string]: unknown;
 }
 
 

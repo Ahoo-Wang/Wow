@@ -156,7 +156,14 @@ class DatasetBinderTest {
             joins = listOf(DatasetJoin("o", listOf(DatasetJoinKey("r.code", "o.region")))),
             columns = listOf(DatasetColumn("name", from = "r.name")),
         )
-        problems(regions).single().assert().contains("brings a tenant's rows into a shared dimension's dataset")
+        problems(regions).assert().containsExactlyInAnyOrder(
+            "The join of o brings a tenant's rows into a shared dimension's dataset, which has no tenant column to keep " +
+                "them apart.",
+            "The join of o reads the source $ORDERS_ID, whose rows belong to the owners or spaces its columns [owner] " +
+                "name: an analyst's table has no access rule to hold them to, and the dataset's scope is its subject's " +
+                "alone. Make it the subject, or join it with accessMode REFERENCE_ONLY, which takes an approver and " +
+                "reads no sensitive value.",
+        )
         val alone = bound(regions.copy(sources = regions.sources.take(1), joins = emptyList()))
         alone.tenantless.assert().isTrue()
     }

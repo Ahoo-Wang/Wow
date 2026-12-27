@@ -111,7 +111,7 @@ class DatasetRollbackSpec {
                         .isEqualTo(SensitivityLevel.CONFIDENTIAL)
                 }
             }
-            warehouse.created.keys.assert().contains("bi.ds_shop_orders_7458f44cdb_v3")
+            warehouse.created.keys.assert().contains(DatasetFixtures.ordersView(3))
         }
 
     @Test

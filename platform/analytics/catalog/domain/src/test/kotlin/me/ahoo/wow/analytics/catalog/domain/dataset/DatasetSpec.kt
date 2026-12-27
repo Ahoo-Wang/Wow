@@ -209,14 +209,14 @@ class DatasetSpec {
             expectState {
                 status.assert().isEqualTo(DatasetStatus.PUBLISHED)
                 current.assert().isEqualTo(1)
-                serving()!!.view.assert().isEqualTo("ds_shop_orders_7458f44cdb_v1")
+                "bi.${serving()!!.view}".assert().isEqualTo(DatasetFixtures.ordersView(1))
                 serving()!!.database.assert().isEqualTo("bi")
                 serving()!!.title.assert().isEqualTo("Orders")
                 serving()!!.columns.assert().isEqualTo(MemoryDatasetWarehouse.COLUMNS)
                 published()!!.definition.assert().isEqualTo(DEFINITION)
             }
         }
-        warehouse.created.keys.assert().containsExactly("bi.ds_shop_orders_7458f44cdb_v1")
+        warehouse.created.keys.assert().containsExactly(DatasetFixtures.ordersView(1))
         // Nothing to publish: the definition compiles to what is published.
         whenCommand(PublishDataset) { expectUnchanged() }
         val fewer = DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null)
@@ -233,14 +233,14 @@ class DatasetSpec {
             }
         }
         warehouse.created.keys.assert()
-            .containsExactly("bi.ds_shop_orders_7458f44cdb_v1", "bi.ds_shop_orders_7458f44cdb_v2")
+            .containsExactly(DatasetFixtures.ordersView(1), DatasetFixtures.ordersView(2, fewer))
         // Back to version 1, its view created again if it went.
-        warehouse.created.remove("bi.ds_shop_orders_7458f44cdb_v1")
+        warehouse.created.remove(DatasetFixtures.ordersView(1))
         whenCommand(RollbackDataset(1)) {
             expectEvents(DatasetRolledBack(1, from = 2))
             expectState { serving()!!.version.assert().isEqualTo(1) }
         }
-        warehouse.created.keys.assert().contains("bi.ds_shop_orders_7458f44cdb_v1")
+        warehouse.created.keys.assert().contains(DatasetFixtures.ordersView(1))
         whenCommand(RollbackDataset(1)) { expectUnchanged() }
         whenCommand(RollbackDataset(3)) {
             expectRejected(SourceRejections.INVALID) { message.assert().contains("never published") }
@@ -292,10 +292,10 @@ class DatasetSpec {
         whenCommand(DropDatasetViews) { expectUnchanged() }
         givenCommands(RetireDataset)
         whenCommand(DropDatasetViews) {
-            expectEvents(DatasetViewsDropped(listOf("bi.ds_shop_orders_7458f44cdb_v1")))
+            expectEvents(DatasetViewsDropped(listOf(DatasetFixtures.ordersView(1))))
             expectState { dropped.assert().isTrue() }
         }
-        warehouse.dropped.assert().containsExactly("bi.ds_shop_orders_7458f44cdb_v1")
+        warehouse.dropped.assert().containsExactly(DatasetFixtures.ordersView(1))
         whenCommand(DropDatasetViews) { expectUnchanged() }
         // A dropped dataset published again gets its next version.
         whenCommand(PublishDataset) {
@@ -368,14 +368,14 @@ class DatasetSpec {
             }
             whenCommand(RecompileDataset) { expectUnchanged() }
             // The view no longer holds: refused.
-            warehouse.created.remove("bi.ds_shop_orders_7458f44cdb_v2")
+            warehouse.created.remove(DatasetFixtures.ordersView(2))
             whenCommand(RecompileDataset) {
                 expectEvents(DatasetNeedsRevision(gone, serving = false))
                 expectState { serving().assert().isNull() }
             }
             // Back: the published version serves again.
-            warehouse.created["bi.ds_shop_orders_7458f44cdb_v2"] =
-                checkNotNull(warehouse.created["bi.ds_shop_orders_7458f44cdb_v1"])
+            warehouse.created[DatasetFixtures.ordersView(2)] =
+                checkNotNull(warehouse.created[DatasetFixtures.ordersView(1)])
             catalog[REGIONS_ID] = SOURCES[REGIONS_ID]
             whenCommand(RecompileDataset) {
                 expectEvents(DatasetRevisionCleared(2))
@@ -788,7 +788,13 @@ class DatasetMaskLineageSpec {
     private val catalog = linkedMapOf<String, SourceState?>(
         ordId to wow("shop__ord__state", "ord", governed = false),
         invId to wow("shop__invoice__state", "invoice", governed = true),
-        costId to wow("shop__cost__state", "cost", governed = false),
+        costId to DatasetFixtures.analyst(
+            "shop__cost__state",
+            listOf("tenant_id", "aggregate_id", "ref_id", "code").map {
+                SourceColumn(it, "String")
+            },
+            "tenant_id"
+        ),
     )
 
     private fun wow(table: String, agg: String, governed: Boolean): SourceState {

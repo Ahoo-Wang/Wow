@@ -36,10 +36,11 @@ import kotlin.coroutines.resumeWithException
  * Unavailable are a connection the client could not open, which it reports as a [ConnectionInitiationException]
  * (refused, timed out, no answer, an unknown host), any [IOException] in the cause chain (socket timeouts, HTTP
  * 502/503 connect failures, connection resets, and premature stream ends), the server's codes for overload, lost
- * Keeper, full disk, unreachable shards and lost replicas ([UNAVAILABLE_CODES]), and [MEMORY_LIMIT_EXCEEDED_CODE]
- * (241) when the server hit its total memory limit (`(total)`); of those, a server at its capacity ([BUSY_CODES]) is a
- * [StorageBusyException]. A statement that ran past its own `max_execution_time` is that statement's timeout, and a
- * statement past a query's or user's memory limit stays that statement's failure, not the store's.
+ * Keeper, full disk, unreachable shards, lost or stale replicas ([UNAVAILABLE_CODES]), and
+ * [MEMORY_LIMIT_EXCEEDED_CODE] (241) when the server hit its total memory limit (`(total)`); of those, a server at its
+ * capacity ([BUSY_CODES]) is a [StorageBusyException]. A statement that ran past its own `max_execution_time` is that
+ * statement's timeout, and a statement past a query's or user's memory limit stays that statement's failure, not the
+ * store's.
  */
 @InternalWowApi
 object ClickHouseFailures {
@@ -55,6 +56,7 @@ object ClickHouseFailures {
         252, // TOO_MANY_PARTS
         279, // ALL_CONNECTION_TRIES_FAILED
         285, // TOO_FEW_LIVE_REPLICAS
+        ALL_REPLICAS_ARE_STALE_CODE, // ALL_REPLICAS_ARE_STALE
         999, // KEEPER_EXCEPTION
     )
 
@@ -69,6 +71,9 @@ object ClickHouseFailures {
 
     /** The server code for an exceeded memory limit (`MEMORY_LIMIT_EXCEEDED`). */
     const val MEMORY_LIMIT_EXCEEDED_CODE: Int = 241
+
+    /** The server code for no replica within `max_replica_delay_for_distributed_queries` (`ALL_REPLICAS_ARE_STALE`). */
+    internal const val ALL_REPLICAS_ARE_STALE_CODE: Int = 369
 
     /** The server code for a missing privilege (`ACCESS_DENIED`). */
     const val ACCESS_DENIED_CODE: Int = 497

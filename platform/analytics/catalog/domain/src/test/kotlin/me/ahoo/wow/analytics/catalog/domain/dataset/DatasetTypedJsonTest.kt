@@ -702,10 +702,8 @@ class DatasetTypedJsonTest {
                 add(SourceColumn("aggregate_id", "String"))
                 add(SourceColumn("state", "String"))
                 addAll(extraCols)
-                if (governed) {
-                    add(SourceColumn("access", "String"))
-                    add(SourceColumn("access_region", "String"))
-                }
+                val region = listOf(SourceColumn("access", "String"), SourceColumn("access_region", "String"))
+                addAll(if (governed) region else DatasetFixtures.ACCESS_COLUMNS)
             }
             val claimed = SourceSensitivity.claimed(sensitive, cols)
             onSourcing(

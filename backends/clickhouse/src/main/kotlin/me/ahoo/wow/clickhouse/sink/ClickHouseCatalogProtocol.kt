@@ -116,50 +116,55 @@ object ClickHouseCatalogProtocol {
     internal const val WRITER_EXPRESSION: String = "currentUser()"
 
     /**
-     * Subquery returning the latest `wow_catalog` row per `(table, fingerprint, writer)` in [database].
+     * Subquery returning the latest `wow_catalog` row per `(table, fingerprint, writer, format)` in [database].
      * Uses `LIMIT 1 BY` rather than `FINAL` so an older table ordered without `writer` never drops one account's row
-     * in favour of another's; on equal `written_at`, policy rows rank ahead of default/empty access rows.
+     * in favour of another's; a row of another format never hides behind one of [ClickHouseCatalog.FORMAT]. On equal
+     * `written_at`, newer formats rank first, and policy rows rank ahead of default/empty access rows.
      */
     fun lastRowsSql(database: String, columns: String): String =
         "(SELECT $columns, ${ClickHouseCatalog.WRITER} FROM ${ClickHouseSql.identifier(database)}.${ClickHouseCatalog.TABLE} " +
             "WHERE `database` = {database:String} " +
-            "ORDER BY written_at DESC, access = '${ClickHouseCatalog.ACCESS_DEFAULT}', access = '', " +
+            "ORDER BY written_at DESC, format DESC, access = '${ClickHouseCatalog.ACCESS_DEFAULT}', access = '', " +
             "table_uuid, columns_hash " +
-            "LIMIT 1 BY `table`, fingerprint, ${ClickHouseCatalog.WRITER})"
+            "LIMIT 1 BY `table`, fingerprint, ${ClickHouseCatalog.WRITER}, format)"
 
-    /** Query reading all latest format-1 `wow_catalog` rows for `{database}` / `{table}` (by name or table UUID). */
+    /**
+     * Query reading all latest `wow_catalog` rows for `{database}` / `{table}` (by name or table UUID), of every format:
+     * a row left out may be the one that says an access policy decides the table's rows, so the reader is given each and
+     * refuses the ones whose `format` it does not know.
+     */
     fun catalogRowsSql(database: String): String {
         val inner = BASE_CATALOG_COLUMNS.joinToString()
         val outer = CATALOG_ROW_PROJECTION.joinToString()
         val lastRows = lastRowsSql(database, "$inner, format, table_uuid, written_at")
-        return "SELECT $outer, ${ClickHouseCatalog.WRITER}, toString(c.table_uuid) AS table_uuid, " +
+        return "SELECT $outer, format, ${ClickHouseCatalog.WRITER}, toString(c.table_uuid) AS table_uuid, " +
             "toString(c.written_at) AS written_at " +
             "FROM $lastRows AS c " +
-            "WHERE format = ${ClickHouseCatalog.FORMAT} AND (`table` = {table:String} OR " +
+            "WHERE (`table` = {table:String} OR " +
             "c.table_uuid != toUUID('$NO_UUID') AND c.table_uuid IN (SELECT uuid FROM system.tables " +
             "WHERE database = {database:String} AND name = {table:String}))"
     }
 
     /**
-     * Query reading all latest format-1 `wow_catalog` rows for `{database}` / `{table}` when the table's live UUID
-     * (`{table_uuid}`) has already been fetched, avoiding an inline `system.tables` subquery.
+     * As [catalogRowsSql], when the table's live UUID (`{table_uuid}`) has already been fetched, avoiding an inline
+     * `system.tables` subquery.
      */
     fun catalogRowsByUuidSql(database: String): String {
         val inner = BASE_CATALOG_COLUMNS.joinToString()
         val outer = CATALOG_ROW_PROJECTION.joinToString()
         val lastRows = lastRowsSql(database, "$inner, format, table_uuid, written_at")
-        return "SELECT $outer, ${ClickHouseCatalog.WRITER}, toString(c.table_uuid) AS table_uuid, " +
+        return "SELECT $outer, format, ${ClickHouseCatalog.WRITER}, toString(c.table_uuid) AS table_uuid, " +
             "toString(c.written_at) AS written_at " +
             "FROM $lastRows AS c " +
-            "WHERE format = ${ClickHouseCatalog.FORMAT} AND (`table` = {table:String} OR " +
+            "WHERE (`table` = {table:String} OR " +
             "(c.table_uuid != toUUID('$NO_UUID') AND c.table_uuid = toUUID({table_uuid:String})))"
     }
 
     /** Query summarizing per-table `wow_catalog` latest write timestamp and writer-row digest in [database]. */
     fun catalogChangesSql(database: String): String {
-        val lastRows = lastRowsSql(database, "`table`, fingerprint, access, written_at")
+        val lastRows = lastRowsSql(database, "`table`, fingerprint, access, format, written_at")
         return "SELECT `table`, toString(max(written_at)) AS written_at, " +
-            "toString(sum(cityHash64(c.${ClickHouseCatalog.WRITER}, c.fingerprint, c.access, c.written_at))) " +
+            "toString(sum(cityHash64(c.${ClickHouseCatalog.WRITER}, c.fingerprint, c.access, c.format, c.written_at))) " +
             "AS `rows` " +
             "FROM $lastRows AS c GROUP BY `table`"
     }

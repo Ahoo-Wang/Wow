@@ -62,11 +62,21 @@ object ClickHouseMetadata {
             "as_select, create_table_query FROM system.tables " +
             "WHERE database = {database:String} AND name IN {names:Array(String)}"
 
-    /** Lists all `Distributed` tables across `{databases}` with their `engine_full` definitions. */
-    const val DISTRIBUTED_TABLES_SQL: String =
-        "SELECT database, name, engine_full FROM system.tables " +
-            "WHERE engine = '${DistributedFinal.DISTRIBUTED}' AND database IN {databases:Array(String)} " +
-            "ORDER BY database, name"
+    /**
+     * The `system.tables` columns that say which tables a view selects from (`as_select`, a materialized view's too) and
+     * which one a materialized view writes `TO` (`create_table_query`).
+     */
+    const val VIEW_DEFINITION_COLUMNS: String =
+        "if(engine IN ('View', 'MaterializedView'), as_select, '') AS as_select, " +
+            "if(engine = 'MaterializedView', create_table_query, '') AS create_table_query"
+
+    /**
+     * Lists every table of `{databases}` the account may see, with the definition of each one whose rows are other
+     * tables': a table a definition names and this does not list is hidden from the account, or gone.
+     */
+    const val SPREAD_TABLES_SQL: String =
+        "SELECT database, name, engine, engine_full, $VIEW_DEFINITION_COLUMNS FROM system.tables " +
+            "WHERE database IN {databases:Array(String)} ORDER BY database, name"
 
     /**
      * Profile-hardening settings sent on every `system.*` metadata read, whatever the ClickHouse user profile sets:

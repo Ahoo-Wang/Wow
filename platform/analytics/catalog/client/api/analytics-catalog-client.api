@@ -14,7 +14,7 @@ public final class me/ahoo/wow/analytics/catalog/client/DecodedPublication$Withh
 	public final fun getReason ()Ljava/lang/String;
 }
 
-public final class me/ahoo/wow/analytics/catalog/client/Publication {
+public final class me/ahoo/wow/analytics/catalog/client/Publication : me/ahoo/wow/analytics/catalog/client/UnknownAware {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/analytics/catalog/client/PublicationSchema;Lme/ahoo/wow/analytics/catalog/client/PublicationScope;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/analytics/catalog/client/PublicationStorage;Ljava/util/List;Ljava/util/List;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;J)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/analytics/catalog/client/PublicationSchema;Lme/ahoo/wow/analytics/catalog/client/PublicationScope;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/analytics/catalog/client/PublicationStorage;Ljava/util/List;Ljava/util/List;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
@@ -220,7 +220,7 @@ public final class me/ahoo/wow/analytics/catalog/client/PublicationMetricFilter 
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class me/ahoo/wow/analytics/catalog/client/PublicationSchema {
+public final class me/ahoo/wow/analytics/catalog/client/PublicationSchema : me/ahoo/wow/analytics/catalog/client/UnknownAware {
 	public fun <init> ()V
 	public fun <init> (Ljava/util/Map;)V
 	public synthetic fun <init> (Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -252,7 +252,7 @@ public final class me/ahoo/wow/analytics/catalog/client/PublicationScope : me/ah
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class me/ahoo/wow/analytics/catalog/client/PublicationSemantic {
+public final class me/ahoo/wow/analytics/catalog/client/PublicationSemantic : me/ahoo/wow/analytics/catalog/client/UnknownAware {
 	public fun <init> ()V
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -300,7 +300,7 @@ public final class me/ahoo/wow/analytics/catalog/client/PublicationSensitivity :
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class me/ahoo/wow/analytics/catalog/client/PublicationStorage {
+public final class me/ahoo/wow/analytics/catalog/client/PublicationStorage : me/ahoo/wow/analytics/catalog/client/UnknownAware {
 	public fun <init> ()V
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V

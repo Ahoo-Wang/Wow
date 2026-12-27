@@ -60,4 +60,14 @@ internal object FinalReads {
     val BASE: Map<String, String> = WHOLE + mapOf("limit" to "0", "offset" to "0", "use_query_cache" to "0")
 
     val SETTINGS: Map<String, String> = MERGE + BASE
+
+    /**
+     * What a read the sink decides by adds: through a `Distributed` table it takes no replica more than a second behind,
+     * and fails as unavailable (`ALL_REPLICAS_ARE_STALE`) when there is no other, since a lagging replica answers what
+     * was there before as if it were current. No part of [SETTINGS]: a query may be answered by a replica that lags.
+     */
+    val FRESH_REPLICA_SETTINGS: Map<String, String> = mapOf(
+        "max_replica_delay_for_distributed_queries" to "1",
+        "fallback_to_stale_replicas_for_distributed_queries" to "0",
+    )
 }

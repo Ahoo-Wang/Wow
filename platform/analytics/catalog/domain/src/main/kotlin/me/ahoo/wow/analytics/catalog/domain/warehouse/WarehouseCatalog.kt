@@ -55,9 +55,10 @@ interface WarehouseCatalog {
     suspend fun catalogRows(database: String, table: String, tableUuid: String? = null): List<CatalogRow>
 
     /**
-     * The other tables of [databases] that hold or read the rows of [database]'s [table]: those a `Distributed`
-     * definition of ClickHouse links to it, over it or under it, directly or through another. What is said of their rows
-     * is said of this table's.
+     * The other tables of [databases] whose rows [database]'s [table] holds or reads: those a `Distributed` definition of
+     * ClickHouse links to it, over it or under it, and those a plain `View` selects from, directly or through another.
+     * What is said of their rows is said of this table's. A view is no such table of the ones it selects from, so two
+     * tables one view joins are not linked to each other.
      */
     suspend fun sameRows(database: String, table: String): List<WarehouseTableName>
 
@@ -110,7 +111,10 @@ data class WarehouseTableName(val database: String, val table: String)
 
 /**
  * [database]'s table [name] as the warehouse has it now: its [uuid], its [tableEngine], its [columns] in order, and
- * how a dataset view reads it ([readMode], with [readProblem] when [TableReadMode.UNSUPPORTED]).
+ * how a dataset view reads it ([readMode], with [readProblem] when [TableReadMode.UNSUPPORTED]). [hiddenBackingState]
+ * names a Sink `_state_flat` view's backing `_state` table when the catalog account lacks `SHOW TABLES` on it: a
+ * trusted Wow source may still read it via Sink DDL validation, whereas an analyst source cannot rely on an unverified
+ * hidden backing table.
  */
 data class WarehouseTable(
     val database: String,
@@ -120,6 +124,7 @@ data class WarehouseTable(
     val columns: List<SourceColumn>,
     val readMode: TableReadMode,
     val readProblem: String? = null,
+    val hiddenBackingState: String? = null,
 ) {
     init {
         require((readMode == TableReadMode.UNSUPPORTED) == (readProblem != null)) {
@@ -176,4 +181,9 @@ data class CatalogRow(
     val pathTypes: List<SourcePathType> = emptyList(),
     /** Refusal reasons when one or more `wow_catalog` columns are malformed, or empty when valid. */
     val parseProblems: List<String> = emptyList(),
+    /**
+     * The row's `wow_catalog.format`; `-1` when it is no integer. A row of another format than
+     * [CatalogTrust.SUPPORTED_FORMAT] is never adopted and counts as a claim that protects its table.
+     */
+    val format: Int = CatalogTrust.SUPPORTED_FORMAT,
 )

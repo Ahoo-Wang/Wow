@@ -129,13 +129,47 @@ class PublicationUnknownValuesTest {
         withheld(publication(field = """{"types":["string"],"new":1}""")).protection.assert().isTrue()
         withheld(publication(accessSource = accessSource(""","new":1"""))).protection.assert().isTrue()
         val decoded = PublicationCodec.decode(
-            publication(metrics = """{"name":"rows","metric":"COUNT","new":1}"""),
+            publication(
+                field = """{"types":["decimal"]}""",
+                metrics = """{"name":"rows","metric":"COUNT","new":1},""" +
+                    """{"name":"spent","metric":"SUM","field":"value","semantic":{"type":"DECIMAL","scale":2,"new":1}},""" +
+                    """{"name":"kept","metric":"SUM","field":"value","semantic":{"type":"DECIMAL","scale":2,"new":null}}""",
+            ),
         ) as DecodedPublication.Servable
-        decoded.skippedMetrics.assert().containsExactly("rows")
+        decoded.skippedMetrics.assert().containsExactly("rows", "spent")
+        decoded.dataset.metrics.map { it.name }.assert().containsExactly("kept")
 
-        // One written null says nothing, and one on a semantic type is passed over.
+        // One on a field's semantic type may change what the value means; one written null says nothing.
+        fun semantic(new: String) = """{"types":["string"],"semantic":{"type":"TEMPORAL_DATE","new":$new}}"""
+        listOf(semantic("1"), """{"kind":"array","items":${semantic("1")}}""").forEach { field ->
+            val refused = withheld(publication(field = field))
+            refused.protection.assert().describedAs(field).isTrue()
+            refused.reason.assert().describedAs(field).contains("new")
+        }
         declaredValue("""{"types":["string"],"new":null}""")
-        declaredValue("""{"types":["string"],"semantic":{"type":"TEMPORAL_DATE","new":1}}""")
+        declaredValue(semantic("null"))
+        declaredValue("""{"kind":"array","items":${semantic("null")}}""")
+    }
+
+    @Test
+    fun `a member this node does not know on the publication, its schema or its storage withholds for the protection`() {
+        fun publication(value: String, at: String) = WowJson.mapper.readValue(
+            """{"name":"shop.orders","context":"shop","dataset":"orders","scope":{"tenantless":true}
+            ${if (at == "publication") ""","new":$value""" else ""},
+            "schema":{"fields":{"value":{"types":["string"]}}${if (at == "schema") ""","new":$value""" else ""}},
+            "storage":{"table":"db.orders"${if (at == "storage") ""","new":$value""" else ""}}}""",
+            Publication::class.java,
+        )
+        listOf("publication", "schema", "storage").forEach { at ->
+            val refused = withheld(publication("1", at))
+            refused.protection.assert().describedAs(at).isTrue()
+            refused.reason.assert().describedAs(at).contains("new")
+            // Written null, it says nothing: a node goes on through a rolling upgrade of the catalog.
+            PublicationCodec.decode(publication("null", at)).assert().describedAs(at)
+                .isInstanceOf(DecodedPublication.Servable::class.java)
+            publication("null", at).assert().isEqualTo(publication("null", ""))
+            publication("1", at).hashCode().assert().isNotEqualTo(publication("null", at).hashCode())
+        }
     }
 
     @Test

@@ -116,7 +116,7 @@ class DatasetProtectionTest {
             SourceColumn("state_numbers", "Map(String, String)"),
             SourceColumn("phone", "String"),
             SourceColumn("referrerId", "String"),
-        ),
+        ) + DatasetFixtures.ACCESS_COLUMNS,
         sensitive = listOf(
             FieldSensitivity("state.phone", SensitivityLevel.DISPLAY, keepPrefix = 3, keepSuffix = 4),
             FieldSensitivity("phone", SensitivityLevel.DISPLAY, keepPrefix = 3, keepSuffix = 4),
@@ -325,7 +325,7 @@ class DatasetProtectionTest {
 
         // Filter on a CONFIDENTIAL JSON field and a map entry.
         val filtered = bound(
-            DEFINITION.copy(
+            DatasetFixtures.MEMBERS_RESTRICTED.copy(
                 filters = listOf("startsWith(m.state.card.number, '4111')", "o.phone = '13800001111'"),
             ),
             sources,
@@ -379,7 +379,7 @@ class DatasetProtectionTest {
     @Test
     fun `sensitive identity or eventTime should be refused and mask widening should ask approval`() {
         val sensitiveIdentity = DatasetBinder.bind(
-            DEFINITION.copy(identity = "phone", eventTime = "member_phone"),
+            DatasetFixtures.MEMBERS_RESTRICTED.copy(identity = "phone", eventTime = "member_phone"),
             SOURCES,
         ) as DatasetBinder.Result.Invalid
         sensitiveIdentity.problems.assert().containsExactly(
@@ -473,7 +473,16 @@ class DatasetProtectionTest {
 
     @Test
     fun `narrowing an approved sensitive filter should ask an approver again`() {
-        val probe = DEFINITION.copy(filters = listOf("startsWith(m.state.card.number, '41')"))
+        val restricted = DEFINITION.copy(
+            joins = DEFINITION.joins.map {
+                if (it.alias == "m") {
+                    it.copy(accessMode = me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode.RESTRICT)
+                } else {
+                    it
+                }
+            },
+        )
+        val probe = restricted.copy(filters = listOf("startsWith(m.state.card.number, '41')"))
         datasetSpec("shop.probe", SOURCES) {
             whenCommand(DraftDataset("shop", "probe", probe)) { expectEventTypes(DatasetDrafted::class) }
             whenCommand(PublishDataset) {
@@ -491,7 +500,7 @@ class DatasetProtectionTest {
                 }
             }
             whenCommand(ApproveDatasetPublication, expectedVersion = 2) { expectEventTypes(DatasetPublished::class) }
-            val narrower = DEFINITION.copy(filters = listOf("startsWith(m.state.card.number, '411')"))
+            val narrower = restricted.copy(filters = listOf("startsWith(m.state.card.number, '411')"))
             givenCommands(ReviseDataset(narrower))
             whenCommand(PublishDataset) {
                 expectEventTypes(DatasetPublicationRequested::class)

@@ -62,8 +62,8 @@ internal data class SourceGovernance(
  *   [pending] the keys a row lowered or no longer names, kept as they were until approved; [enrichmentLost] once no
  *   trusted row describes the table, and [refusals] the reasons its rows were last refused; [governedBy] the rows that
  *   say an access policy decides its table's rows, where the row it adopted says the default rule reads them. An
- *   analyst's source has [refusals] only while a row no one trusts says so of its table. No dataset reads either source
- *   while there is such a row ([policyClaims]).
+ *   analyst's source has [refusals] only while a row no one trusts says so of its table, or a trusted one describes a Wow
+ *   table whose rows it has. No dataset reads either source while there is such a row ([policyClaims]).
  */
 class SourceState {
     var connection: String = ""

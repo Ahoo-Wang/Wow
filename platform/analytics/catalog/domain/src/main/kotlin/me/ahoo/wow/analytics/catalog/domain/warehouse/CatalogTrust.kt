@@ -47,7 +47,8 @@ fun interface TrustedWriters {
 
 /**
  * The row-level access rule of a `wow_catalog` row or adopted [WowEnrichment]: two rows agree on row access when their
- * `access`, policy mode, digest, canonical rule, and (when governed) access attributes match.
+ * `access`, policy mode, digest, canonical rule, and (when governed) access attributes match, both read from a row of
+ * the [format] the catalog supports: what a row of another format says of access cannot be told, so it agrees with none.
  */
 internal data class AccessRuleSignature(
     val access: String,
@@ -55,6 +56,7 @@ internal data class AccessRuleSignature(
     val digest: String,
     val rule: String,
     val attributes: List<SourceAccessAttribute>,
+    val format: Int = CatalogTrust.SUPPORTED_FORMAT,
 ) {
     companion object {
         fun of(row: CatalogRow): AccessRuleSignature = AccessRuleSignature(
@@ -63,6 +65,7 @@ internal data class AccessRuleSignature(
             digest = row.accessPolicyDigest,
             rule = row.accessPolicyRule,
             attributes = if (row.access == CatalogTrust.DEFAULT_ACCESS) emptyList() else row.accessAttributes,
+            format = row.format,
         )
 
         fun of(enrichment: WowEnrichment): AccessRuleSignature = AccessRuleSignature(
@@ -80,7 +83,8 @@ internal data class AccessRuleSignature(
  *
  * 1. its `writer` is a [TrustedWriters] account, trusted for the row's context;
  * 2. its `table_uuid` is the table's current uuid, so a row of a table dropped and created again is not taken;
- * 3. its `columns` list is non-empty and every `(name, type)` it lists is present in the table's current columns with
+ * 3. its `format` is [SUPPORTED_FORMAT]: what a row of another format protects may be something this version ignores;
+ * 4. its `columns` list is non-empty and every `(name, type)` it lists is present in the table's current columns with
  *    the same type, in any order, so extra columns on the table (retained columns of a removed property, rolled-back
  *    columns, or operator-added columns) do not block adoption while datasets are restricted to the listed columns.
  *
@@ -139,6 +143,7 @@ object CatalogTrust {
             val problem = when {
                 !trustedWriter -> "the writer ${row.writer} is not trusted for ${row.context}"
                 !sameTable -> "the row is of the table ${row.tableUuid}, not ${table.uuid}"
+                row.format != SUPPORTED_FORMAT -> "the row has ${unsupportedFormat(row)}"
                 row.parseProblems.isNotEmpty() -> row.parseProblems.joinToString(" ")
                 row.columns.isEmpty() -> "the row lists no columns"
                 !matchesColumns(row, actual) -> "the row expects other columns than the table has"
@@ -163,9 +168,21 @@ object CatalogTrust {
         row.columns.isNotEmpty() && row.columns.all { actual[it.name] == it.type }
 
     /** Describes an access-rule disagreement between a trusted row [row] and the adopted row of [context].[aggregate]. */
-    internal fun accessRuleConflict(row: CatalogRow, context: String, aggregate: String): String =
-        "The wow_catalog row of ${row.writer} (${row.fingerprint.take(FINGERPRINT_PREFIX)}) declares a different " +
-            "access policy for $context.$aggregate than the adopted row of ${row.database}.${row.table}."
+    internal fun accessRuleConflict(row: CatalogRow, context: String, aggregate: String): String {
+        val writer = "The wow_catalog row of ${row.writer} (${row.fingerprint.take(FINGERPRINT_PREFIX)})"
+        return if (row.format != SUPPORTED_FORMAT) {
+            "$writer has ${unsupportedFormat(row)}: its access policy for $context.$aggregate cannot be compared with " +
+                "the one of the adopted row of ${row.database}.${row.table}."
+        } else {
+            "$writer declares a different access policy for $context.$aggregate than the adopted row of " +
+                "${row.database}.${row.table}."
+        }
+    }
+
+    /** Names the format of [row], which this version does not read. */
+    private fun unsupportedFormat(row: CatalogRow): String =
+        (if (row.format == UNREADABLE_FORMAT) "an unreadable format" else "the format ${row.format}") +
+            ", which this catalog does not support"
 
     /**
      * What the [rows] of [database]'s [table], whose uuid is [uuid], say of an access policy, whoever wrote them: why an
@@ -181,6 +198,9 @@ object CatalogTrust {
      * ages out once the running service's refreshes move past the window. While that row still describes the table
      * ([adopted]), a row that does not say is no word against it; once it does not, such a row keeps what its writer
      * said before in force.
+     *
+     * A row of another format than [SUPPORTED_FORMAT] says something this version cannot read, whatever its `access` reads
+     * as: it is a policy's, adopted or not, and it is the last word of two its writer wrote at once.
      */
     fun governedBy(
         database: String,
@@ -193,19 +213,34 @@ object CatalogTrust {
         rows.filter { it.database == database && it.table == table || it.tableUuid == uuid && isTableUuid(uuid) }
             .groupBy { it.writer }.values.mapNotNull { written ->
                 val current = written.filter { it.tableUuid == uuid }.ifEmpty { written }
-                val says = current.filter { it.access.isNotEmpty() }
+                val says = current.filter { it.access.isNotEmpty() || it.format != SUPPORTED_FORMAT }
                 val heard = if (adopted) says else current
                 (if (adopted) says else says.ifEmpty { current })
-                    .maxWithOrNull(compareBy({ it.writtenAt }, { it.access != DEFAULT_ACCESS }))
+                    .maxWithOrNull(
+                        compareBy({ it.writtenAt }, { it.format != SUPPORTED_FORMAT }, { it.access != DEFAULT_ACCESS }),
+                    )
                     ?.takeIf { since == null || isWithinLivenessWindow(heard.maxOf(CatalogRow::writtenAt), since) }
             }
-            .filter { it.access != DEFAULT_ACCESS }
+            .filter { it.access != DEFAULT_ACCESS || it.format != SUPPORTED_FORMAT }
             .map { row ->
-                val says = if (row.access.isEmpty()) "does not say whether" else "says"
+                val says = when {
+                    row.format != SUPPORTED_FORMAT -> "has ${unsupportedFormat(row)}, so it counts as saying that"
+                    row.access.isEmpty() -> "does not say whether"
+                    else -> "says"
+                }
                 val renamed = if (row.table == table) "" else ", which is $database.$table now"
                 "The wow_catalog row of ${row.writer} $says the access policy of ${row.context}.${row.aggregate} " +
                     "decides the rows of ${row.database}.${row.table}$renamed."
             }.sorted()
+
+    /**
+     * Whether one of a table's [rows] is from an account of [writers] trusted for the row's context, so that the table is
+     * a Wow table: any row marks it, of the table as it is now or of one before it that was dropped or renamed, so a table
+     * created again is one still, whatever an account that is not trusted writes of the new one. Whether the catalog can
+     * adopt the row is not asked.
+     */
+    fun describedByTrusted(rows: List<CatalogRow>, writers: TrustedWriters): Boolean =
+        rows.any { writers.trusts(it.writer, it.context) }
 
     /**
      * Whether [writtenAt] is within [LIVENESS_WINDOW] of (or newer than) [referenceAt]. Unparseable timestamps fall
@@ -247,6 +282,12 @@ object CatalogTrust {
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss[.SSS]").withZone(ZoneOffset.UTC)
 
     private const val FINGERPRINT_PREFIX = 12
+
+    /** The `format` of the `wow_catalog` rows this version reads; a row of another one is refused, never adopted. */
+    const val SUPPORTED_FORMAT: Int = 1
+
+    /** The [CatalogRow.format] of a row whose `format` is no integer. */
+    const val UNREADABLE_FORMAT: Int = -1
 
     /** The `access` of a row whose aggregate's rows are read by their scope's columns, not by an access policy. */
     internal const val DEFAULT_ACCESS: String = "default"

@@ -55,7 +55,7 @@ class ClickHouseFailuresTest {
 
     @Test
     fun `an overloaded server is unavailable, a failed statement stays the client's`() {
-        ClickHouseFailures.UNAVAILABLE_CODES.assert().contains(225, 243, 279).doesNotContain(60, 241)
+        ClickHouseFailures.UNAVAILABLE_CODES.assert().contains(225, 243, 279, 285, 369).doesNotContain(60, 241)
         ClickHouseFailures.UNAVAILABLE_CODES.forEach {
             ClickHouseFailures.translate(server(it)).assert().isInstanceOf(StorageUnavailableException::class.java)
             ClickHouseFailures.translate(ClickHouseStreamException("Code: $it. DB::Exception: failed"))
@@ -65,7 +65,7 @@ class ClickHouseFailuresTest {
         ClickHouseFailures.BUSY_CODES.forEach {
             ClickHouseFailures.translate(server(it)).assert().isInstanceOf(StorageBusyException::class.java)
         }
-        listOf(225, 243, 279, 285).forEach {
+        listOf(225, 243, 279, 285, 369).forEach {
             ClickHouseFailures.translate(server(it)).assert().isNotInstanceOf(StorageBusyException::class.java)
         }
         val notFound = server(ServerException.TABLE_NOT_FOUND)

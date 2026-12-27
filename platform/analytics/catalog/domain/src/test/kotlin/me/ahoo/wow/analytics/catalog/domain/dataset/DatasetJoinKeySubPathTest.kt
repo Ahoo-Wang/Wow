@@ -63,7 +63,7 @@ class DatasetJoinKeySubPathTest {
             SourceColumn("aggregate_id", "String"),
             SourceColumn("version", "UInt32"),
             SourceColumn("state", "String"),
-        ),
+        ) + DatasetFixtures.ACCESS_COLUMNS,
     ): SourceState = SourceState().apply {
         val claimed = SourceSensitivity.claimed(sensitive, columns)
         onSourcing(
@@ -206,8 +206,13 @@ class DatasetJoinKeySubPathTest {
         sql.assert().contains(
             "SELECT `tenant_id`, `aggregate_id`, `state` FROM `$db`.`erp__purchase_order__state` FINAL",
         )
-        sql.assert().contains("SELECT `tenant_id`, `aggregate_id`, `state` FROM `$db`.`erp__supplier__state` FINAL")
-        sql.assert().contains("SELECT `tenant_id`, `aggregate_id`, `state` FROM `$db`.`erp__invoice__state` FINAL")
+        // A joined one is held to its own owner and space, so it is read with them.
+        listOf("supplier", "invoice").forEach { joined ->
+            sql.assert().contains(
+                "SELECT `tenant_id`, `aggregate_id`, `state`, `access`, `access_owner`, `access_space` " +
+                    "FROM `$db`.`erp__${joined}__state` FINAL",
+            )
+        }
     }
 
     @Test

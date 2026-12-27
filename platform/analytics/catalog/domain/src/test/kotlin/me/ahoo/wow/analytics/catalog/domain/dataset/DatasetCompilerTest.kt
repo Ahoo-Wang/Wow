@@ -66,7 +66,7 @@ class DatasetCompilerTest {
     fun `a wide table should compile to one view of its version, reading merged sources through FINAL`() {
         val artifact = DatasetCompiler.compile(bound(DEFINITION), "shop", "orders", 3, title = "Orders")
         artifact.ddl.assert().isEqualTo(golden("orders"))
-        artifact.view.assert().isEqualTo("ds_shop_orders_7458f44cdb_v3")
+        artifact.view.assert().isEqualTo("ds_shop_orders_8a0f8068929ad405ae31aadfc06b52ab_v3")
         artifact.database.assert().isEqualTo(DatasetCompiler.DEFAULT_DATABASE)
         artifact.version.assert().isEqualTo(3)
         artifact.title.assert().isEqualTo("Orders")
@@ -395,6 +395,7 @@ class DatasetCompilerTest {
             joins = DEFINITION.joins + DatasetJoin(
                 "w",
                 on = listOf(DatasetJoinKey("o.tenant", "w.tenant"), DatasetJoinKey("o.member_id", "w.member")),
+                accessMode = me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode.REFERENCE_ONLY,
             ),
             columns = DEFINITION.columns.filter { it.name != "phone" },
         )
@@ -408,16 +409,16 @@ class DatasetCompilerTest {
                 SourceColumn("$ORDERS_ID/tenant", "String"),
                 SourceColumn("$REGIONS_ID/code", "String"),
                 SourceColumn("$REGIONS_ID/name", "String"),
-                SourceColumn("$MEMBERS_ID/id", "String"),
-                SourceColumn("$MEMBERS_ID/state", "String"),
-                SourceColumn("$MEMBERS_ID/tenant_id", "String"),
-            ),
+            ) + DatasetFixtures.ACCESS_COLUMNS.map { it.copy(name = "$MEMBERS_ID/${it.name}") } +
+                listOf("id", "state", "tenant_id").map { SourceColumn("$MEMBERS_ID/$it", "String") },
         )
     }
 
     @Test
     fun `a left join's values should keep their nulls under != and not in`() {
-        val definition = DEFINITION.copy(filters = listOf("m.state.customer.name not in ('x')", "m.id != 'y'"))
+        val definition = DatasetFixtures.MEMBERS_RESTRICTED.copy(
+            filters = listOf("m.state.customer.name not in ('x')", "m.id != 'y'")
+        )
         DatasetCompiler.compile(bound(definition), "shop", "orders", 1).ddl.assert().contains(
             "WHERE ((JSONExtractString(`m`.`state`, 'customer', 'name') NOT IN ('x') OR " +
                 "isNull(JSONExtractString(`m`.`state`, 'customer', 'name')))) AND " +
@@ -603,16 +604,18 @@ class DatasetCompilerTest {
     }
 
     @Test
-    fun `a view's name should be its readable id, the digest of the exact id and the version`() {
-        // The scheme, held to one value: the context and name readable, then the first 10 hex of SHA-256("shop.orders").
-        DatasetCompiler.viewOf("shop", "orders", 1).assert().isEqualTo("ds_shop_orders_7458f44cdb_v1")
-        DatasetCompiler.viewOf("shop", "orders", 2).assert().isEqualTo("ds_shop_orders_7458f44cdb_v2")
+    fun `a view's name should be its readable id, the digest of the exact id and the query, and the version`() {
+        // The scheme, held to values: the first 32 hex of the SHA-256 of "shop.orders", a zero byte and the query.
+        DatasetCompiler.viewOf("shop", "orders", 1, "SELECT 1").assert()
+            .isEqualTo("ds_shop_orders_1779a99800db279355e509c78aa0a79e_v1")
+        DatasetCompiler.viewOf("shop", "orders", 1, "SELECT 2").assert()
+            .isEqualTo("ds_shop_orders_a4dc2f25fdd84a1d7b55bd229ca9e0f2_v1")
         // Ids that read the same once made safe: by '-' or '_', by case, by where the context ends.
         listOf(
             listOf("shop" to "a-b", "shop" to "a_b", "shop" to "A_b"),
             listOf("a_b" to "c", "a" to "b_c"),
         ).forEach { same ->
-            val views = same.map { (context, name) -> DatasetCompiler.viewOf(context, name, 1) }
+            val views = same.map { (context, name) -> DatasetCompiler.viewOf(context, name, 1, "SELECT 1") }
             views.map { it.substringBeforeLast('_').substringBeforeLast('_') }.distinct().assert().hasSize(1)
             views.distinct().assert().hasSize(same.size)
         }
@@ -620,7 +623,12 @@ class DatasetCompilerTest {
 
     @Test
     fun `a view's name should be safe and its version positive`() {
-        DatasetCompiler.viewOf("shop-ops", "Orders", 12).assert().isEqualTo("ds_shop_ops_orders_da4e0c1d92_v12")
+        DatasetCompiler.viewOf(
+            "shop-ops",
+            "Orders",
+            12,
+            "SELECT 1"
+        ).assert().isEqualTo("ds_shop_ops_orders_9ee3860b8093e9608d8193242393b32e_v12")
         assertThrownBy<IllegalArgumentException> { DatasetCompiler.compile(bound(DEFINITION), "shop", "orders", 0) }
         DatasetCompiler.quote("a`b\\c").assert().isEqualTo("`a\\`b\\\\c`")
         DatasetCompiler.literal("it's \\").assert().isEqualTo("'it\\'s \\\\'")

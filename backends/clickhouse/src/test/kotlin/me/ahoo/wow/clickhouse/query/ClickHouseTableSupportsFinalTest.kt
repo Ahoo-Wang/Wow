@@ -382,8 +382,13 @@ class ClickHouseTableSupportsFinalTest {
     }
 
     @Test
-    fun `Merge, Buffer, and Alias tables should be refused as Unsupported rather than Direct`() {
-        listOf("Merge", "Buffer", "Alias").forEach { engine ->
+    fun `only plain storage engines and views should be read directly`() {
+        listOf("MergeTree", "ReplicatedMergeTree", "SharedMergeTree", "Memory", "Log", "TinyLog", "StripeLog", "View")
+            .forEach { table(it).finalVerdict.assert().describedAs(it).isEqualTo(DistributedFinal.Verdict.Direct) }
+        listOf("GraphiteMergeTree", "ReplicatedGraphiteMergeTree")
+            .forEach { table(it).finalVerdict.assert().describedAs(it).isEqualTo(DistributedFinal.Verdict.Final) }
+        // Forwarding engines point at other ClickHouse tables; external or unknown engines must be copied to MergeTree.
+        listOf("Merge", "Buffer", "Alias", "StorageProxy", "LiveView", "WindowView").forEach { engine ->
             val t = table(engine, "$engine('db', 'orders_.*')")
             t.supportsFinal.assert().describedAs(engine).isFalse()
             val verdict = t.finalVerdict
@@ -391,5 +396,18 @@ class ClickHouseTableSupportsFinalTest {
             (verdict as DistributedFinal.Verdict.Unsupported).reason.assert()
                 .contains("[$engine]", "underlying storage cannot be verified", "read the table behind it instead")
         }
+        listOf("MaterializedView", "Dictionary", "Join", "Set", "Null", "URL", "Remote", "PostgreSQL", "FutureEngine", "")
+            .forEach { engine ->
+                val t = table(engine, "$engine('db', 'orders_.*')")
+                t.supportsFinal.assert().describedAs(engine).isFalse()
+                val verdict = t.finalVerdict
+                verdict.assert().describedAs(engine).isInstanceOf(DistributedFinal.Verdict.Unsupported::class.java)
+                (verdict as DistributedFinal.Verdict.Unsupported).reason.assert()
+                    .contains(
+                        "[$engine]",
+                        "underlying storage cannot be verified",
+                        "copy its rows into a MergeTree table",
+                    )
+            }
     }
 }

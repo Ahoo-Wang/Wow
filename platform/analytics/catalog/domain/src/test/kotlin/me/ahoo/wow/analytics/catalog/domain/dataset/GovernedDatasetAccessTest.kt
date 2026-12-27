@@ -27,6 +27,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
+import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
@@ -36,6 +37,10 @@ import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.FakeCatalog
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
+import me.ahoo.wow.api.access.AccessRule
+import me.ahoo.wow.api.access.canonicalAccessRuleJson
+import me.ahoo.wow.api.access.sha256Hex
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import org.junit.jupiter.api.Test
 
@@ -63,6 +68,7 @@ class GovernedDatasetAccessTest {
         policyMode: String = "declarative",
         policyDigest: String = "abc123",
         policyRule: String = """{"kind":"allow"}""",
+        access: String = "policy",
     ): SourceState = SourceState().apply {
         val baseColumns = listOf(
             SourceColumn("tenant_id", "String"),
@@ -100,7 +106,7 @@ class GovernedDatasetAccessTest {
                     fingerprint = "fp-$table",
                     writer = "wow_sink",
                     writtenAt = "2026-12-15 00:00:00.000",
-                    access = "policy",
+                    access = access,
                     accessAttributes = accessAttributes,
                     accessPolicyMode = policyMode,
                     accessPolicyDigest = policyDigest,
@@ -225,6 +231,105 @@ class GovernedDatasetAccessTest {
         joined.accessColumnPrefix.assert().isEqualTo("__access_c_")
         joined.rawAccessColumn.assert().isEqualTo("__access_c__raw")
         joined.dependentColumns.assert().containsExactly("vip_level", "label")
+    }
+
+    /** The customers as an aggregate without an access policy: read by their own owner and space. */
+    private fun withDefaultCustomers(): Map<String, SourceState> {
+        val customers = governedSource(
+            table = "crm__customer__state",
+            context = "crm",
+            aggregate = "customer",
+            extraColumns = listOf(SourceColumn("vip_level", "String")),
+            accessAttributes = OWNER_AND_SPACE,
+            policyMode = "",
+            policyDigest = "",
+            policyRule = "",
+            access = "default",
+        )
+        return sources() + (customersId to customers)
+    }
+
+    @Test
+    fun `a joined source of the default rule is held to its own owner and space beside a governed subject`() {
+        listOf(
+            Triple(DatasetJoinKind.INNER, null, JoinAccessMode.RESTRICT),
+            Triple(DatasetJoinKind.LEFT, null, JoinAccessMode.MASK_COLUMNS),
+            Triple(DatasetJoinKind.LEFT, JoinAccessMode.RESTRICT, JoinAccessMode.RESTRICT),
+        ).forEach { (kind, mode, effective) ->
+            val definition = DatasetDefinition(
+                sources = listOf(DatasetSource("o", ordersId), DatasetSource("c", customersId)),
+                subject = "o",
+                joins = listOf(
+                    DatasetJoin(
+                        alias = "c",
+                        on = listOf(
+                            DatasetJoinKey("o.tenant_id", "c.tenant_id"),
+                            DatasetJoinKey("o.customer_id", "c.aggregate_id"),
+                        ),
+                        kind = kind,
+                        accessMode = mode,
+                    ),
+                ),
+                columns = listOf(
+                    DatasetColumn("order_id", from = "o.aggregate_id"),
+                    DatasetColumn("vip_level", from = "c.vip_level"),
+                ),
+            )
+            val compiled = DatasetCompiler.compile(definition, withDefaultCustomers(), "bi", "order_overview", 1)
+            val artifact = (compiled as DatasetCompilation.Compiled).artifact
+            artifact.accessSources.map { it.alias }.assert().containsExactly("o", "c")
+            val joined = artifact.accessSources.last()
+            joined.accessMode.assert().describedAs("$kind $mode").isEqualTo(effective)
+            joined.assertOwnerAndSpace()
+            artifact.select.assert()
+                .contains("`c`.`access` AS `__access_c__raw`")
+                .contains("`c`.`access_owner` AS `__access_c_owner`")
+                .contains("`c`.`access_space` AS `__access_c_space`")
+        }
+    }
+
+    @Test
+    fun `a rollup over a source of the default rule keeps the owner and space of each record`() {
+        val definition = DatasetDefinition(
+            sources = listOf(DatasetSource("o", ordersId)),
+            subject = "o",
+            rollups = listOf(
+                DatasetRollup(
+                    alias = "c",
+                    sourceId = customersId,
+                    groupBy = listOf(
+                        DatasetRollupKey("tenant_id", "c.tenant_id"),
+                        DatasetRollupKey("id", "c.aggregate_id")
+                    ),
+                    metrics = listOf(DatasetRollupMetric("customers", DatasetRollupFunction.COUNT)),
+                ),
+            ),
+            joins = listOf(
+                DatasetJoin(
+                    alias = "c",
+                    on = listOf(DatasetJoinKey("o.tenant_id", "c.tenant_id"), DatasetJoinKey("o.customer_id", "c.id")),
+                    kind = DatasetJoinKind.LEFT,
+                ),
+            ),
+            columns = listOf(DatasetColumn("customers", from = "c.customers")),
+        )
+        val compiled = DatasetCompiler.compile(definition, withDefaultCustomers(), "bi", "order_customers", 1)
+        val artifact = (compiled as DatasetCompilation.Compiled).artifact
+        val rolledUp = artifact.accessSources.single { it.alias == "c" }
+        rolledUp.accessMode.assert().isEqualTo(JoinAccessMode.MASK_COLUMNS)
+        rolledUp.dependentColumns.assert().containsExactly("customers")
+        rolledUp.assertOwnerAndSpace()
+        artifact.select.assert().contains("`__access_c__records`")
+    }
+
+    /** The rule and digest a node takes are those of the default rule written as any policy's is. */
+    @OptIn(InternalWowApi::class)
+    private fun PublishedDatasetAccessSource.assertOwnerAndSpace() {
+        val rule = canonicalAccessRuleJson(AccessRule.OwnerAndSpace)
+        attributes.assert().isEqualTo(OWNER_AND_SPACE)
+        policyMode.assert().isEqualTo("declarative")
+        policyRule.assert().isEqualTo(rule)
+        policyDigest.assert().isEqualTo(sha256Hex(rule))
     }
 
     @Test
@@ -374,5 +479,9 @@ class GovernedDatasetAccessTest {
                 "Hidden access column __access_pay__$attribute collides between aliases pay_ and pay.",
             )
         }
+    }
+
+    private companion object {
+        val OWNER_AND_SPACE = listOf(SourceAccessAttribute("owner", "string"), SourceAccessAttribute("space", "string"))
     }
 }

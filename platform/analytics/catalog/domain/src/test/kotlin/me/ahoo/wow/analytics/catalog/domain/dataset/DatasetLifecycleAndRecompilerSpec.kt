@@ -321,7 +321,7 @@ class DatasetLifecycleAndRecompilerSpec {
             }
         }
         warehouse.delegate.created.keys.assert()
-            .containsExactlyInAnyOrder("bi.ds_shop_orders_7458f44cdb_v1", "bi.ds_shop_orders_7458f44cdb_v2")
+            .containsExactlyInAnyOrder(DatasetFixtures.ordersView(1), DatasetFixtures.ordersView(2))
     }
 
     @Test
@@ -334,7 +334,7 @@ class DatasetLifecycleAndRecompilerSpec {
             PromoteDatasetChannel("stable", 1),
         )
         // What an overtaken drop records when the warehouse refuses to make the view again.
-        given(DatasetViewsDropped(listOf("bi.ds_shop_orders_7458f44cdb_v1")))
+        given(DatasetViewsDropped(listOf(DatasetFixtures.ordersView(1))))
         warehouse.unavailableOnCreate = true
         whenCommand(RecompileDataset) {
             expectEvents(DatasetDistributionConfigured(DatasetDistribution(channels = mapOf("stable" to 2))))
@@ -360,7 +360,7 @@ class DatasetLifecycleAndRecompilerSpec {
                 droppedVersions.assert().isEmpty()
             }
         }
-        warehouse.delegate.created.keys.assert().contains("bi.ds_shop_orders_7458f44cdb_v1")
+        warehouse.delegate.created.keys.assert().contains(DatasetFixtures.ordersView(1))
         // After rolling back to v1 (recreating its view) and moving to v3, promoting v1 makes no view.
         whenCommand(PublishDataset) {
             expectEventTypes(DatasetPublished::class)
@@ -399,7 +399,7 @@ class DatasetLifecycleAndRecompilerSpec {
             }
         }
         warehouse.delegate.created.keys.assert()
-            .containsExactlyInAnyOrder("bi.ds_shop_orders_7458f44cdb_v1", "bi.ds_shop_orders_7458f44cdb_v2")
+            .containsExactlyInAnyOrder(DatasetFixtures.ordersView(1), DatasetFixtures.ordersView(2, fewer()))
     }
 
     @Test
@@ -470,7 +470,7 @@ class DatasetLifecycleAndRecompilerSpec {
                 droppedVersions.assert().isEmpty()
             }
         }
-        warehouse.delegate.created.keys.assert().containsExactly("bi.ds_shop_orders_7458f44cdb_v1")
+        warehouse.delegate.created.keys.assert().containsExactly(DatasetFixtures.ordersView(1))
     }
 
     @Test
@@ -498,7 +498,7 @@ class DatasetLifecycleAndRecompilerSpec {
             // v1 drops cleanly, then v2 fails: commit DatasetViewsDropped([v1]) and reschedule DROP_VIEWS in 5 minutes.
             warehouse.unavailableOnDropView = { it.endsWith("_v2") }
             whenCommand(DropDatasetViews) {
-                expectEvents(DatasetViewsDropped(listOf("bi.ds_shop_orders_7458f44cdb_v1")))
+                expectEvents(DatasetViewsDropped(listOf(DatasetFixtures.ordersView(1))))
                 expectScheduled(DROP_VIEWS, DropDatasetViews, ScheduleRule.after(5.minutes))
                 expectState {
                     droppedVersions.assert().containsExactly(1)
@@ -517,9 +517,9 @@ class DatasetLifecycleAndRecompilerSpec {
                 }
             }
             warehouse.delegate.created.keys.assert().containsExactlyInAnyOrder(
-                "bi.ds_shop_orders_7458f44cdb_v1",
-                "bi.ds_shop_orders_7458f44cdb_v2",
-                "bi.ds_shop_orders_7458f44cdb_v3",
+                DatasetFixtures.ordersView(1),
+                DatasetFixtures.ordersView(2, fewer()),
+                DatasetFixtures.ordersView(3, fewer()),
             )
         }
     }
@@ -535,12 +535,12 @@ class DatasetLifecycleAndRecompilerSpec {
         )
         warehouse.unavailableOnDropView = { it.endsWith("_v2") }
         whenCommand(DropDatasetViews) {
-            expectEvents(DatasetViewsDropped(listOf("bi.ds_shop_orders_7458f44cdb_v1")))
+            expectEvents(DatasetViewsDropped(listOf(DatasetFixtures.ordersView(1))))
             expectScheduled(DROP_VIEWS, DropDatasetViews, ScheduleRule.after(5.minutes))
         }
         warehouse.unavailableOnDropView = { false }
         advanceTime(5.minutes) {
-            expectEvents(DatasetViewsDropped(listOf("bi.ds_shop_orders_7458f44cdb_v2")))
+            expectEvents(DatasetViewsDropped(listOf(DatasetFixtures.ordersView(2, fewer()))))
             expectState {
                 droppedVersions.assert().containsExactly(1, 2)
                 dropped.assert().isTrue()
@@ -560,7 +560,7 @@ class DatasetLifecycleAndRecompilerSpec {
         )
         warehouse.unavailableOnDropView = { it.endsWith("_v2") }
         whenCommand(DropDatasetViews) {
-            expectEvents(DatasetViewsDropped(listOf("bi.ds_shop_orders_7458f44cdb_v1")))
+            expectEvents(DatasetViewsDropped(listOf(DatasetFixtures.ordersView(1))))
             expectScheduled(DROP_VIEWS, DropDatasetViews, ScheduleRule.after(5.minutes))
             expectState {
                 current.assert().isEqualTo(1)
@@ -570,7 +570,7 @@ class DatasetLifecycleAndRecompilerSpec {
         }
         warehouse.unavailableOnDropView = { false }
         advanceTime(5.minutes) {
-            expectEvents(DatasetViewsDropped(listOf("bi.ds_shop_orders_7458f44cdb_v2")))
+            expectEvents(DatasetViewsDropped(listOf(DatasetFixtures.ordersView(2, fewer()))))
             expectState {
                 droppedVersions.assert().containsExactly(1, 2)
                 dropped.assert().isTrue()
@@ -590,7 +590,7 @@ class DatasetLifecycleAndRecompilerSpec {
         )
         warehouse.verdictFailureOnDropView = { if (it.endsWith("_v2")) "Code: 497. ACCESS_DENIED" else null }
         whenCommand(DropDatasetViews) {
-            expectEvents(DatasetViewsDropped(listOf("bi.ds_shop_orders_7458f44cdb_v1")))
+            expectEvents(DatasetViewsDropped(listOf(DatasetFixtures.ordersView(1))))
             expectScheduled(DROP_VIEWS, DropDatasetViews, ScheduleRule.after(5.minutes))
             expectState {
                 droppedVersions.assert().containsExactly(1)

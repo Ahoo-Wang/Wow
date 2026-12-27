@@ -569,7 +569,7 @@ class ClickHouseSinkAccessStampTest {
         statements.inserts.size.assert().isEqualTo(2)
     }
 
-    /** What the sink decides by is the current row: no profile of the server's user may cut the read or cache it. */
+    /** What the sink decides by is the current row: no profile of the server's user may cut the read, cache it, or read a stale replica. */
     @Test
     fun `the read of current state rows fails over a limit and takes no faster form or cached answer`() {
         ClientStatements.STATE_QUERY_SETTINGS
@@ -581,6 +581,11 @@ class ClickHouseSinkAccessStampTest {
             .containsEntry("read_overflow_mode", "throw")
             .containsEntry("timeout_overflow_mode", "throw")
             .containsEntry("http_write_exception_in_output_format", "0")
+            .containsEntry("max_replica_delay_for_distributed_queries", "1")
+            .containsEntry("fallback_to_stale_replicas_for_distributed_queries", "0")
+        me.ahoo.wow.clickhouse.FinalReads.SETTINGS.assert()
+            .doesNotContainKey("max_replica_delay_for_distributed_queries")
+            .doesNotContainKey("fallback_to_stale_replicas_for_distributed_queries")
     }
 
     @Test

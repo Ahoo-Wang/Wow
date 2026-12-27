@@ -43,6 +43,19 @@ import java.util.concurrent.atomic.AtomicReference
 /** Unit tests for [HttpCatalogFeedClient] and [DatasetCatalogOptions] lifecycle and validation. */
 class CatalogFeedClientTest {
     @Test
+    fun `http catalog feed client configures explicit NO_PROXY on its owned HttpClient`() {
+        val options = DatasetCatalogOptions(endpoint = "http://catalog.internal:8080")
+        HttpCatalogFeedClient(options).use { feedClient ->
+            val field = HttpCatalogFeedClient::class.java.getDeclaredField("httpClient").apply { isAccessible = true }
+            val httpClient = field.get(feedClient) as HttpClient
+            val selector = httpClient.proxy().orElse(null)
+            selector.assert().isNotNull()
+            selector!!.select(java.net.URI.create("http://catalog.internal:8080/analytics-catalog/publications"))
+                .assert().containsExactly(java.net.Proxy.NO_PROXY)
+        }
+    }
+
+    @Test
     fun `http catalog feed client closes its owned HttpClient and subscriber closes client on stop`() {
         val options = DatasetCatalogOptions(endpoint = "http://127.0.0.1:1")
         HttpCatalogFeedClient(options).use {

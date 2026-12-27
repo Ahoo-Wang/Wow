@@ -49,7 +49,7 @@ sealed interface DatasetCompilation {
 
 /**
  * Compiles a checked definition ([BoundDataset]) into one ClickHouse view of one version (-2), a
- * pure function: the view [viewOf] the dataset and the version, of [database] (`wow_datasets` by default), the DDL that
+ * pure function: the view [viewOf] the dataset, the version and its query, of [database] (`wow_datasets` by default), the DDL that
  * creates it, and what its queries are served by ([DatasetArtifact]): the dataset's scope, its fields and their
  * protection, its lineage.
  *
@@ -66,22 +66,29 @@ object DatasetCompiler {
     const val DEFAULT_DATABASE: String = "wow_datasets"
 
     private val UNSAFE = Regex("[^a-z0-9_]")
-    private const val DIGEST_LENGTH = 10
+
+    /** 128 bits: no one finds two queries, or two ids, that share a view by trying. */
+    private const val DIGEST_LENGTH = 32
+
+    /** What is kept of a context or a name, so that a view's name stays under the 255 bytes a file name may have. */
+    private const val MAX_READABLE_LENGTH = 64
 
     /**
      * The name of [version]'s view of the dataset [name] of [context]: `ds_<context>_<name>_<digest>_v<version>`, the
-     * context and the name lower-cased with every other character than a letter, a digit or `_` written `_`, so an
-     * operator recognizes the dataset, and the digest the first 10 hex digits of the SHA-256 of its exact id
-     * ([AnalyticsCatalogContext.datasetIdOf]), so ids that differ only by case, `-`, `_` or where the context ends get
-     * views of their own.
+     * context and the name lower-cased with every other character than a letter, a digit or `_` written `_` and cut to
+     * 64 characters each, so an operator recognizes the dataset, and the digest the first 32 hex digits of the SHA-256 of
+     * its exact id ([AnalyticsCatalogContext.datasetIdOf]) and of the view's [select], a zero byte between them. So ids
+     * that differ only by case, `-`, `_`, where the context ends or past what is cut get views of their own, and so do two
+     * publications under way at once of one version: a view is made before its publication is committed, and the one that
+     * loses must not have put its query under the name the other's columns and protection are published with.
      */
-    fun viewOf(context: String, name: String, version: Int): String {
-        val id = AnalyticsCatalogContext.datasetIdOf(context, name).toByteArray(Charsets.UTF_8)
-        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(id)).take(DIGEST_LENGTH)
+    fun viewOf(context: String, name: String, version: Int, select: String): String {
+        val content = "${AnalyticsCatalogContext.datasetIdOf(context, name)}\u0000$select".toByteArray(Charsets.UTF_8)
+        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content)).take(DIGEST_LENGTH)
         return "ds_${readable(context)}_${readable(name)}_${digest}_v$version"
     }
 
-    private fun readable(part: String): String = part.lowercase().replace(UNSAFE, "_")
+    private fun readable(part: String): String = part.lowercase().replace(UNSAFE, "_").take(MAX_READABLE_LENGTH)
 
     /**
      * Whether a view's [column] is one of its hidden access columns, which a query node tests its policies on: no field
@@ -133,11 +140,11 @@ object DatasetCompiler {
         title: String? = null,
     ): DatasetArtifact {
         require(version > 0) { "A version is 1 or more." }
-        val view = viewOf(context, name, version)
         val scope = DatasetProtection.scopeOf(dataset)
         val accessSources = DatasetProtection.accessSourcesOf(dataset)
         val read = readOf(dataset, scope, accessSources)
         val select = buildSelect(dataset, scope, accessSources, read)
+        val view = viewOf(context, name, version, select)
         return DatasetArtifact(
             context = context,
             name = name,

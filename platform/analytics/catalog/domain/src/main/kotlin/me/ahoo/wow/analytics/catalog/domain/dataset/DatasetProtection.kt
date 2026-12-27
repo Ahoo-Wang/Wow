@@ -146,7 +146,8 @@ internal data class DatasetProtection(
         )
 
         /**
-         * Governed source bindings compiled from [dataset]'s subject and joins, capturing each governed alias's join
+         * The sources of [dataset] whose rows are held to an access of their own ([DatasetRowAccess]): its subject when a
+         * policy decides its rows, and each Wow source joined to it, by a policy or the default rule; each with its join
          * mode, hidden `__access_<a>_` column prefix, attributes, dependent exposed columns, and policy metadata.
          */
         fun accessSourcesOf(dataset: BoundDataset): List<PublishedDatasetAccessSource> = buildAccessSources(
@@ -221,7 +222,9 @@ internal data class DatasetProtection(
             columns: List<Pair<String, DatasetExpression>>,
             maskLineage: DatasetMaskLineage,
         ): PublishedDatasetAccessSource? {
-            if (!DatasetSourceChecks.governs(bound.state)) return null
+            val subject = role == DatasetAccessRole.PRIMARY
+            val held = if (subject) DatasetRowAccess.ofSubject(bound.state) else DatasetRowAccess.ofJoined(bound.state)
+            val access = held ?: return null
             val enrichment = bound.state.enrichment ?: return null
             val exempt = mode == JoinAccessMode.REFERENCE_ONLY
             val masking = joinKind == DatasetJoinKind.LEFT && mode == JoinAccessMode.MASK_COLUMNS
@@ -248,12 +251,12 @@ internal data class DatasetProtection(
                 allowUnmatched = allowUnmatched,
                 accessColumnPrefix = prefix,
                 rawAccessColumn = raw,
-                attributes = if (exempt) emptyList() else enrichment.accessAttributes,
+                attributes = if (exempt) emptyList() else access.attributes,
                 dependentColumns = dependent,
                 ownership = enrichment.ownership,
-                policyMode = enrichment.accessPolicyMode,
-                policyDigest = enrichment.accessPolicyDigest,
-                policyRule = enrichment.accessPolicyRule,
+                policyMode = access.mode,
+                policyDigest = access.digest,
+                policyRule = access.rule,
                 service = enrichment.service,
             )
         }

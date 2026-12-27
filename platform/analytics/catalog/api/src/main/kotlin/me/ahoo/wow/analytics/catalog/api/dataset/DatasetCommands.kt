@@ -38,10 +38,12 @@ data class ReviseDataset(val definition: DatasetDefinition, val title: String? =
 
 /**
  * Publishes the dataset's definition as its next version (-2): compiled against the catalog as it
- * is now into the version's own view, `ds_<context>_<name>_<digest>_v<N>` (the digest that of the exact id, so ids
- * that read the same once lower-cased and made safe have views of their own), which the publication creates in the
- * warehouse (the only way the catalog changes the warehouse, audited by the event); queries then read that version.
- * A definition that compiles to what is published already changes nothing.
+ * is now into the version's own view, `ds_<context>_<name>_<digest>_v<N>` (the digest, 32 hex digits, that of the exact
+ * id and of the view's query, so ids that read the same once lower-cased, made safe and cut to 64 characters have views
+ * of their own, and so have two publications of one version at once), which the publication creates in the warehouse (the
+ * only way the catalog changes the warehouse, audited by the event); queries then read that version. A definition that
+ * compiles to what is published already changes nothing. Of two publications at once the one that is not committed leaves
+ * its view there.
  */
 @Summary("Publish the dataset's definition as its next version")
 data object PublishDataset

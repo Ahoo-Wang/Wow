@@ -32,18 +32,21 @@ internal class DatasetMaskLineage private constructor(
     /** Root source/rollup alias behind [alias] (unwrapping nested unnests), or [alias] itself. */
     fun rootOf(alias: String): String = roots[alias] ?: alias
 
-    /** Masking source aliases (`LEFT` + `MASK_COLUMNS` governed joins) whose columns [alias] depends on. */
+    /**
+     * Masking source aliases (`LEFT` + `MASK_COLUMNS` joins of a source held to its own access,
+     * [DatasetRowAccess.ofJoined]) whose columns [alias] depends on.
+     */
     fun maskedBy(alias: String): Set<String> = masked[rootOf(alias)].orEmpty()
 
     /**
-     * Refuses any row-dropping join (`INNER` in any mode, or a governed `LEFT + RESTRICT`) whose left join keys
-     * read a masked relation.
+     * Refuses any row-dropping join (`INNER` in any mode, or a `LEFT + RESTRICT` of a source held to its own access)
+     * whose left join keys read a masked relation.
      */
     fun joinProblem(join: DatasetJoin, source: BoundSource?): String? {
         val governedRestrict = join.kind == DatasetJoinKind.LEFT &&
             effectiveMode(join) == JoinAccessMode.RESTRICT &&
             source != null &&
-            DatasetSourceChecks.governs(source.state)
+            DatasetRowAccess.ofJoined(source.state) != null
         if (join.kind != DatasetJoinKind.INNER && !governedRestrict) return null
         val sources = join.on.flatMap { parsed(it.left)?.refs().orEmpty() }
             .flatMapTo(LinkedHashSet()) { maskedBy(it.alias) }
@@ -130,7 +133,7 @@ internal class DatasetMaskLineage private constructor(
             join.kind == DatasetJoinKind.LEFT &&
                 effectiveMode(join) == JoinAccessMode.MASK_COLUMNS &&
                 source != null &&
-                DatasetSourceChecks.governs(source.state)
+                DatasetRowAccess.ofJoined(source.state) != null
 
         private fun parsed(text: String): DatasetExpression? = try {
             DatasetExpression.parse(text)

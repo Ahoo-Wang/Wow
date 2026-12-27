@@ -233,7 +233,7 @@ internal object DatasetAdvancedBinder {
         return ordered
     }
 
-    /** Checks for hidden `__access_<a>_<attr>` column name collisions across governed sources. */
+    /** Checks for hidden `__access_<a>_<attr>` column name collisions across the sources held to their own access. */
     fun checkHiddenAccessCollisions(
         subject: BoundSource?,
         joins: List<BoundJoin>,
@@ -241,16 +241,15 @@ internal object DatasetAdvancedBinder {
         problems: MutableList<String>,
     ) {
         val seen = HashMap<String, String>()
-        val governedSources = buildList {
-            if (subject != null && DatasetSourceChecks.governs(subject.state)) add(subject)
-            joins.filter { it.accessMode != JoinAccessMode.REFERENCE_ONLY && DatasetSourceChecks.governs(it.source.state) }
-                .forEach { add(it.source) }
+        val held = buildList {
+            subject?.let { bound -> DatasetRowAccess.ofSubject(bound.state)?.let { add(bound to it) } }
+            joins.filter { it.accessMode != JoinAccessMode.REFERENCE_ONLY }
+                .forEach { join -> DatasetRowAccess.ofJoined(join.source.state)?.let { add(join.source to it) } }
         }
-        governedSources.forEach { bound ->
+        held.forEach { (bound, access) ->
             val names = listOf("${DatasetBinder.HIDDEN_ACCESS_PREFIX}${bound.alias}__raw") +
                 listOfNotNull(DatasetCompilerSql.recordsColumn(bound.alias).takeIf { bound.alias in rollups }) +
-                bound.state.enrichment?.accessAttributes.orEmpty()
-                    .map { "${DatasetBinder.HIDDEN_ACCESS_PREFIX}${bound.alias}_${it.name}" }
+                access.attributes.map { "${DatasetBinder.HIDDEN_ACCESS_PREFIX}${bound.alias}_${it.name}" }
             names.forEach { name ->
                 seen.put(name, bound.alias)?.let { prev ->
                     problems += "Hidden access column $name collides between aliases $prev and ${bound.alias}."

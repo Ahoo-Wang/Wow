@@ -53,7 +53,16 @@ import kotlin.time.Duration.Companion.days
  * `groupBy` key, publication approval when `identity` is omitted or finer-grained, and pre-rule recompilation.
  */
 class DatasetRollupPartialJoinTest {
-    private val orderSources = mapOf(DatasetFixtures.ORDERS_ID to DatasetFixtures.ORDERS)
+    private val paymentsId = DatasetFixtures.id("payments")
+
+    /** Payments of the orders' shape that belong to no owner, so their totals are joined without an exemption. */
+    private val payments = DatasetFixtures.analyst(
+        "payments",
+        DatasetFixtures.ORDERS.columns,
+        tenant = "tenant",
+        sensitivity = DatasetFixtures.ORDERS.sensitivity,
+    )
+    private val orderSources = mapOf(DatasetFixtures.ORDERS_ID to DatasetFixtures.ORDERS, paymentsId to payments)
     private val partialKeys = listOf(
         DatasetRollupKey("tenant", "pay.tenant"),
         DatasetRollupKey("member_id", "pay.member_id"),
@@ -75,7 +84,7 @@ class DatasetRollupPartialJoinTest {
         rollups = listOf(
             DatasetRollup(
                 alias = "pay",
-                sourceId = DatasetFixtures.ORDERS_ID,
+                sourceId = paymentsId,
                 groupBy = groupBy,
                 metrics = listOf(DatasetRollupMetric("paid", DatasetRollupFunction.SUM, "pay.amount")),
             ),
@@ -267,7 +276,7 @@ class DatasetRollupPartialJoinTest {
             reviewed = false,
         )
         val subjectId = DatasetFixtures.id("subject_orders")
-        val subjectSources = mapOf(subjectId to unreviewedSubject, DatasetFixtures.ORDERS_ID to DatasetFixtures.ORDERS)
+        val subjectSources = mapOf(subjectId to unreviewedSubject, paymentsId to payments)
 
         val withIdAbsentSubject = paymentRollupDefinition(identity = "order_id")
             .copy(sources = listOf(DatasetSource("o", subjectId)))
@@ -387,7 +396,7 @@ class DatasetRollupPartialJoinTest {
             name = "legacy_partial",
             version = 1,
             database = "bi",
-            view = DatasetCompiler.viewOf("shop", "legacy_partial", 1),
+            view = legacyNoIdArtifact.view,
             ddl = legacyNoIdArtifact.ddl,
             select = legacyNoIdArtifact.select,
             scope = DatasetScope(tenant = "tenant_id", owner = "owner_id"),

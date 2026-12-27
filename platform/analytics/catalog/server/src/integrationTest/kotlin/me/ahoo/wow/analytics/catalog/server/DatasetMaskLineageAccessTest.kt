@@ -105,8 +105,8 @@ class DatasetMaskLineageAccessTest {
         )
         execute(
             "INSERT INTO $DATABASE.costs VALUES " +
-                "('t1', 'c1', 'i1', 'COST-E', 10, ['e1'], '{\"items\":[{\"sku\":\"SKU-E\"}]}'), " +
-                "('t1', 'c2', 'i2', 'COST-W', 20, ['w1'], '{\"items\":[{\"sku\":\"SKU-W\"}]}')",
+                "('t1', 'c1', 'i1', 'COST-E', 10, ['e1'], '{\"items\":[{\"sku\":\"SKU-E\"}]}', '{}', NULL, NULL), " +
+                "('t1', 'c2', 'i2', 'COST-W', 20, ['w1'], '{\"items\":[{\"sku\":\"SKU-W\"}]}', '{}', NULL, NULL)",
         )
         execute(
             "INSERT INTO $DATABASE.governed_costs VALUES " +
@@ -433,6 +433,9 @@ class DatasetMaskLineageAccessTest {
                 SourceColumn("cost", "Int64"),
                 SourceColumn("tags", "Array(String)"),
                 SourceColumn("state", "String"),
+                SourceColumn("access", "String"),
+                SourceColumn("access_owner", "Nullable(String)"),
+                SourceColumn("access_space", "Nullable(String)"),
             ),
             pathTypes = listOf(
                 SourcePathType("state.items", SourcePathType.ARRAY, arrayDepth = 0),

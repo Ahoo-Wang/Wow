@@ -28,7 +28,39 @@ import java.nio.file.Path
 class PublicationWireTest {
     @Test
     fun `a feed is read from the wire and every member of a publication reaches the dataset`() {
-        val json = """
+        val feed = WowJson.mapper.readValue(WIRE_FEED_JSON, PublicationFeed::class.java)
+        feed.channel.assert().isEqualTo("canary")
+        feed.cursor.assert().isEqualTo(42L)
+        feed.incremental.assert().isTrue()
+        val publication = feed.datasets.single()
+        publication.accessSources.single().alias.assert().isEqualTo("o")
+        publication.metrics.single().name.assert().isEqualTo("gmv")
+        val dataset = toQueryDataset(publication)
+        dataset.name.assert().isEqualTo(DatasetName.of("shop", "metrics"))
+        dataset.scope.tenantless.assert().isTrue()
+        dataset.scope.owner?.path.assert().isEqualTo("owner_id")
+        dataset.scope.space?.path.assert().isEqualTo("space_id")
+        dataset.backend.assert().isEqualTo("postgres")
+        dataset.storage["deduplicate"].asString().assert().isEqualTo("LAST_EVENT")
+        dataset.unavailable.assert().isEqualTo("rebuilding")
+        dataset.lineage.assert().isEqualTo(QueryDatasetLineage.DECLARED)
+
+        // The same member with a value may protect the rows, so the dataset is withheld, and what it said is kept.
+        val newer = WowJson.mapper.readValue(
+            WIRE_FEED_JSON.replace(
+                "\"aMemberThisNodeDoesNotKnow\": null",
+                "\"aMemberThisNodeDoesNotKnow\": \"of another version\"",
+            ),
+            PublicationFeed::class.java,
+        ).datasets.single()
+        (PublicationCodec.decode(newer) as DecodedPublication.Withheld).protection.assert().isTrue()
+        newer.assert().isNotEqualTo(publication)
+        WowJson.mapper.readValue(WowJson.mapper.writeValueAsString(newer), Publication::class.java)
+            .assert().isEqualTo(newer)
+    }
+
+    private companion object {
+        val WIRE_FEED_JSON = """
             {
               "channel": "canary",
               "cursor": 42,
@@ -60,29 +92,13 @@ class PublicationWireTest {
                 "catalogVersion": 3,
                 "channel": "canary",
                 "status": "PUBLISHED",
-                "aMemberThisNodeDoesNotKnow": "from a catalog of another version",
+                "aMemberThisNodeDoesNotKnow": null,
                 "unavailable": "rebuilding",
                 "tags": ["finance"],
                 "updatedAt": 12345
               }]
             }
         """.trimIndent()
-        val feed = WowJson.mapper.readValue(json, PublicationFeed::class.java)
-        feed.channel.assert().isEqualTo("canary")
-        feed.cursor.assert().isEqualTo(42L)
-        feed.incremental.assert().isTrue()
-        val publication = feed.datasets.single()
-        publication.accessSources.single().alias.assert().isEqualTo("o")
-        publication.metrics.single().name.assert().isEqualTo("gmv")
-        val dataset = toQueryDataset(publication)
-        dataset.name.assert().isEqualTo(DatasetName.of("shop", "metrics"))
-        dataset.scope.tenantless.assert().isTrue()
-        dataset.scope.owner?.path.assert().isEqualTo("owner_id")
-        dataset.scope.space?.path.assert().isEqualTo("space_id")
-        dataset.backend.assert().isEqualTo("postgres")
-        dataset.storage["deduplicate"].asString().assert().isEqualTo("LAST_EVENT")
-        dataset.unavailable.assert().isEqualTo("rebuilding")
-        dataset.lineage.assert().isEqualTo(QueryDatasetLineage.DECLARED)
     }
 
     @Test

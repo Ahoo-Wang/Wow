@@ -60,17 +60,23 @@ internal fun requireKnown(declared: UnknownAware, what: String) {
 /** The names of [fields] whose values are protected; a protection this node cannot apply as written is refused. */
 internal fun protectedFields(fields: Map<String, PublicationField>): Set<String> =
     fields.filter { (name, field) ->
-        requireKnown(field, "Dataset field [$name]")
+        requireKnownField(name, field)
         requireUnprotectedItems(name, field)
         maskOf(name, field) != null
     }.keys
+
+/** Refuses the field at [path] when it, or what it says its values mean, holds a member this node does not know. */
+private fun requireKnownField(path: String, field: PublicationField) {
+    requireKnown(field, "Dataset field [$path]")
+    field.semantic?.let { requireKnown(it, "Field semantic [${it.type}]") }
+}
 
 /** A mask covers a whole field, so the items of an array declare no protection of their own. */
 private fun requireUnprotectedItems(name: String, field: PublicationField) {
     var path = "$name.items"
     var item = field.items
     while (item != null) {
-        requireKnown(item, "Dataset field [$path]")
+        requireKnownField(path, item)
         require(item.sensitive == null) { "Dataset field [$path] cannot declare sensitivity on array items." }
         item = item.items
         path = "$path.items"
@@ -207,6 +213,7 @@ private fun requirePercentileInRange(declared: PublicationMetric) {
 /** The aggregation of [declared], or null when this node cannot read it. A name or path out of form is refused. */
 private fun aggregationOf(declared: PublicationMetric): AggregationMetric? {
     if (declared.name.isBlank() || declared.unknownEntries().isNotEmpty()) return null
+    if (!declared.semantic?.unknownEntries().isNullOrEmpty()) return null
     val filter = filterOf(declared.filter) ?: return null
     val kind = declared.metric.lowercase()
     if (kind == "count") return AggregationMetric.Count.of(declared.name, filter)
