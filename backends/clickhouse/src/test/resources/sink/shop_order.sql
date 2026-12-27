@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events`
     `operator_id` String CODEC(ZSTD(1)),
     `operator_tenant_id` String CODEC(ZSTD(1)),
     `operator_acted_elsewhere` Bool,
-    `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String)) CODEC(ZSTD(1)),
+    `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String, index UInt32)) CODEC(ZSTD(1)),
     `state` String CODEC(ZSTD(1)),
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
@@ -138,9 +138,9 @@ FROM `default`.`shop__order__state_events`)
 COMMENT 'wow-sink-format:1';
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__events_mv` TO `default`.`shop__order__events` AS
-(SELECT id, tenant_id, aggregate_id, version, toUInt32(event_index) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
+(SELECT id, tenant_id, aggregate_id, version, toUInt32(event.index + 1) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
 FROM `default`.`shop__order__state_events`
-ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
+ARRAY JOIN events AS event)
 COMMENT 'wow-sink-format:1';
 
 CREATE OR REPLACE VIEW `default`.`shop__order__state_flat` AS

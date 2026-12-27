@@ -1,0 +1,278 @@
+{
+  "declarative_state" : {
+    "format" : 1,
+    "database" : "analytics",
+    "table" : "shop__order__state",
+    "table_uuid" : "00000000-0000-0000-0000-000000000001",
+    "role" : "state",
+    "service" : "shop-service",
+    "context" : "shop",
+    "aggregate" : "order",
+    "ownership" : "owner",
+    "tenant_column" : "tenant_id",
+    "owner_column" : "owner_id",
+    "space_column" : "space_id",
+    "sensitive" : [ {
+      "path" : "state.phone",
+      "level" : "display",
+      "mask" : "{\"keepPrefix\":3,\"keepSuffix\":4}",
+      "event" : "",
+      "revision" : 0
+    }, {
+      "path" : "state.card",
+      "level" : "confidential",
+      "mask" : "",
+      "event" : "",
+      "revision" : 0
+    }, {
+      "path" : "state.contact",
+      "level" : "display",
+      "mask" : "{\"strategy\":\"contact\"}",
+      "event" : "",
+      "revision" : 0
+    }, {
+      "path" : "state.secret",
+      "level" : "confidential",
+      "mask" : "{\"redact\":true}",
+      "event" : "",
+      "revision" : 0
+    } ],
+    "references" : [ {
+      "path" : "state.buyerId",
+      "context" : "crm",
+      "aggregate" : "buyer"
+    } ],
+    "event_revisions" : {
+      "order_placed" : 1,
+      "order_noted" : 2
+    },
+    "fingerprint" : "02972eb688fb5046489fc72e6d4f82b0f49d2d7ffe1d5addcab92bc08a5f3aba",
+    "columns_hash" : "8fceeda278bac4b517a9424b64e7da341e6e60532a4f3c76c816fef0afdf52de",
+    "columns" : [ {
+      "name" : "tenant_id",
+      "type" : "String"
+    }, {
+      "name" : "owner_id",
+      "type" : "String"
+    }, {
+      "name" : "space_id",
+      "type" : "String"
+    }, {
+      "name" : "state",
+      "type" : "String"
+    }, {
+      "name" : "access_region",
+      "type" : "Nullable(String)"
+    }, {
+      "name" : "total",
+      "type" : "Decimal(76, 38)"
+    } ],
+    "access" : "policy",
+    "declared_paths" : [ "state.buyerId", "state.lines", "state.lines.price", "state.phone" ],
+    "access_attributes" : [ {
+      "name" : "owner",
+      "type" : "string",
+      "multiple" : false
+    }, {
+      "name" : "space",
+      "type" : "string",
+      "multiple" : false
+    }, {
+      "name" : "region",
+      "type" : "string",
+      "multiple" : false
+    }, {
+      "name" : "colors",
+      "type" : "string",
+      "multiple" : true
+    }, {
+      "name" : "rank",
+      "type" : "integer",
+      "multiple" : false
+    }, {
+      "name" : "vip",
+      "type" : "boolean",
+      "multiple" : false
+    } ],
+    "access_policy_mode" : "declarative",
+    "access_policy_digest" : "7c26420824d890c005588f5da47d96afc775e36ff0bff936bc6fb322f118181a",
+    "access_policy_rule" : "{\"rules\":[{\"role\":\"auditor\",\"type\":\"has-role\"},{\"attribute\":\"region\",\"operator\":\"equal\",\"type\":\"comparison\",\"value\":{\"name\":\"region\",\"type\":\"caller-claim\"},\"valueType\":\"string\"}],\"type\":\"any-of\"}",
+    "path_types" : "[{\"path\":\"state.lines\",\"kind\":\"array\",\"arrayDepth\":0},{\"path\":\"state.lines.price\",\"kind\":\"scalar\",\"valueType\":\"number\",\"format\":\"decimal\",\"arrayDepth\":1},{\"path\":\"state.phone\",\"kind\":\"scalar\",\"valueType\":\"string\",\"arrayDepth\":0}]",
+    "written_at" : "2026-01-01 00:00:00.000",
+    "writer" : "wow_sink"
+  },
+  "delegated_state_flat" : {
+    "format" : 1,
+    "database" : "analytics",
+    "table" : "shop__cart__state_flat",
+    "table_uuid" : "00000000-0000-0000-0000-000000000002",
+    "role" : "state_flat",
+    "service" : "shop-service",
+    "context" : "shop",
+    "aggregate" : "cart",
+    "ownership" : "tenant",
+    "tenant_column" : "tenant_id",
+    "owner_column" : "",
+    "space_column" : "space_id",
+    "sensitive" : [ ],
+    "references" : [ ],
+    "event_revisions" : {
+      "cart_opened" : 2
+    },
+    "fingerprint" : "aadccd2d3f1f50d22988915eb4ab26689d4f9c3dab7462771531ca2cedf56c35",
+    "columns_hash" : "23a4ff75f6641e013a3b1b1887c03003b9a09918e48481c408fdef4f74679e16",
+    "columns" : [ {
+      "name" : "tenant_id",
+      "type" : "String"
+    }, {
+      "name" : "access_owner",
+      "type" : "Nullable(String)"
+    } ],
+    "access" : "policy",
+    "declared_paths" : [ ],
+    "access_attributes" : [ {
+      "name" : "owner",
+      "type" : "string",
+      "multiple" : false
+    }, {
+      "name" : "space",
+      "type" : "string",
+      "multiple" : false
+    } ],
+    "access_policy_mode" : "delegated",
+    "access_policy_digest" : "",
+    "access_policy_rule" : "",
+    "path_types" : "",
+    "written_at" : "2026-01-01 00:00:00.000",
+    "writer" : "wow_sink"
+  },
+  "default_state_events" : {
+    "format" : 1,
+    "database" : "analytics",
+    "table" : "shop__store__state_events",
+    "table_uuid" : "00000000-0000-0000-0000-000000000003",
+    "role" : "state_events",
+    "service" : "shop-service",
+    "context" : "shop",
+    "aggregate" : "store",
+    "ownership" : "tenant",
+    "tenant_column" : "tenant_id",
+    "owner_column" : "",
+    "space_column" : "space_id",
+    "sensitive" : [ {
+      "path" : "events.body.phone",
+      "level" : "display",
+      "mask" : "",
+      "event" : "store_opened",
+      "revision" : 2
+    }, {
+      "path" : "events.body.command",
+      "level" : "confidential",
+      "mask" : "",
+      "event" : "wow.schedule.ScheduleSet",
+      "revision" : 1
+    } ],
+    "references" : [ ],
+    "event_revisions" : {
+      "store_opened" : 2
+    },
+    "fingerprint" : "d35fb7d29e871c4d457aef56237c69850df6f6dcfa2a551788a16717030981fe",
+    "columns_hash" : "1357924c88d99f172f32bd848febc8c9665ca6657dc1812b100809dce791304b",
+    "columns" : [ {
+      "name" : "tenant_id",
+      "type" : "String"
+    }, {
+      "name" : "events",
+      "type" : "Array(Tuple(name LowCardinality(String), revision UInt32, body String, index UInt32))"
+    } ],
+    "access" : "default",
+    "declared_paths" : [ "events.body.command", "events.body.phone" ],
+    "access_attributes" : [ ],
+    "access_policy_mode" : "",
+    "access_policy_digest" : "",
+    "access_policy_rule" : "",
+    "path_types" : "",
+    "written_at" : "2026-01-01 00:00:00.000",
+    "writer" : "wow_sink"
+  },
+  "default_events" : {
+    "format" : 1,
+    "database" : "analytics",
+    "table" : "shop__store__events",
+    "table_uuid" : "00000000-0000-0000-0000-000000000004",
+    "role" : "events",
+    "service" : "shop-service",
+    "context" : "shop",
+    "aggregate" : "store",
+    "ownership" : "tenant",
+    "tenant_column" : "tenant_id",
+    "owner_column" : "",
+    "space_column" : "space_id",
+    "sensitive" : [ {
+      "path" : "body.phone",
+      "level" : "display",
+      "mask" : "",
+      "event" : "store_opened",
+      "revision" : 2
+    } ],
+    "references" : [ ],
+    "event_revisions" : {
+      "store_opened" : 2
+    },
+    "fingerprint" : "3974b208bec574b6837e3df32af49f40962588fbe3bce8394ff9cd8844d506fa",
+    "columns_hash" : "8bd5126cb112e3a8c5f6933149e1f046f37ca0addb9d2780ed18d1eed0d20c15",
+    "columns" : [ {
+      "name" : "tenant_id",
+      "type" : "String"
+    }, {
+      "name" : "event_index",
+      "type" : "UInt32"
+    } ],
+    "access" : "default",
+    "declared_paths" : [ "body.phone" ],
+    "access_attributes" : [ ],
+    "access_policy_mode" : "",
+    "access_policy_digest" : "",
+    "access_policy_rule" : "",
+    "path_types" : "",
+    "written_at" : "2026-01-01 00:00:00.000",
+    "writer" : "wow_sink"
+  },
+  "default_state_flat" : {
+    "format" : 1,
+    "database" : "analytics",
+    "table" : "shop__store__state_flat",
+    "table_uuid" : "00000000-0000-0000-0000-000000000005",
+    "role" : "state_flat",
+    "service" : "shop-service",
+    "context" : "shop",
+    "aggregate" : "store",
+    "ownership" : "tenant",
+    "tenant_column" : "tenant_id",
+    "owner_column" : "",
+    "space_column" : "space_id",
+    "sensitive" : [ ],
+    "references" : [ ],
+    "event_revisions" : {
+      "store_opened" : 2
+    },
+    "fingerprint" : "8a21a2e12886f1c40b6185ab80ac62ad818f8677f739337289f6509e7952b792",
+    "columns_hash" : "543a0e80c519d6042b58d15fca0139ddd7b65829c39421301c20dab11c65710d",
+    "columns" : [ {
+      "name" : "tenant_id",
+      "type" : "String"
+    }, {
+      "name" : "name",
+      "type" : "String"
+    } ],
+    "access" : "default",
+    "declared_paths" : [ ],
+    "access_attributes" : [ ],
+    "access_policy_mode" : "",
+    "access_policy_digest" : "",
+    "access_policy_rule" : "",
+    "path_types" : "",
+    "written_at" : "2026-01-01 00:00:00.000",
+    "writer" : "wow_sink"
+  }
+}

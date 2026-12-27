@@ -26,6 +26,7 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
@@ -169,6 +170,45 @@ class ClickHouseSinkIntegrationTest {
         count("shop__order__state_events").assert().isEqualTo(3)
     }
 
+    /**
+     * A commit of three events, replayed after the model retired the first and raised the second's revision: each event
+     * left keeps its stored position, so it replaces its own row and `FINAL` counts it once. The row the retired event
+     * had stays until `_events` and its view are dropped and filled again, and tables filled anew never have it.
+     */
+    @Test
+    fun `a commit replayed after its first event was retired should keep the others at their stored positions`(): Unit =
+        runTest {
+            val sink = sinks().sinkOf("shop", "order")
+            sink.write(listOf(recordOf(version = 1).copyWith(events = STORED_EVENTS)))
+            eventsOf(database).assert().containsExactly("1:order_placed@1", "2:order_noted@2", "3:order_audited@1")
+            positionsOf(database).assert().isEqualTo("0,1,2")
+
+            // In a batch with the next commit: another deduplication token, so the replayed rows are inserted.
+            val replayed = listOf(recordOf(version = 1).copyWith(events = REMAINING_EVENTS), recordOf(version = 2))
+            sink.write(replayed)
+            eventsOf(database).assert().containsExactly("1:order_placed@1", "2:order_noted@3", "3:order_audited@1")
+            positionsOf(database).assert().isEqualTo("1,2")
+            count("shop__order__state_events FINAL").assert().isEqualTo(2)
+
+            val fresh = "wow_sink_${databases.incrementAndGet()}"
+            execute("CREATE DATABASE IF NOT EXISTS $fresh")
+            sinks(ClickHouseSinkOptions(database = fresh)).sinkOf("shop", "order").write(replayed)
+            eventsOf(fresh).assert().containsExactly("2:order_noted@3", "3:order_audited@1")
+            positionsOf(fresh).assert().isEqualTo("1,2")
+        }
+
+    /** The first commit's events in [database], each `<event_index>:<name>@<revision>`, read with `FINAL`. */
+    private fun eventsOf(database: String): List<String> = client.queryAll(
+        "SELECT event_index, event_name, event_revision FROM $database.shop__order__events FINAL " +
+            "WHERE version = 1 ORDER BY event_index",
+    ).map { "${it.getLong("event_index")}:${it.getString("event_name")}@${it.getLong("event_revision")}" }
+
+    /** The stored positions of the first commit's events in [database]'s base table, read with `FINAL`. */
+    private fun positionsOf(database: String): String = row(
+        "SELECT arrayStringConcat(arrayMap(e -> toString(e.index), events), ',') AS positions " +
+            "FROM $database.shop__order__state_events FINAL WHERE version = 1",
+    ).getString("positions")
+
     @Test
     fun `without the history only the current state should be kept`(): Unit = runTest {
         val options = ClickHouseSinkOptions(
@@ -279,17 +319,23 @@ class ClickHouseSinkIntegrationTest {
 
     /**
      * A warehouse a pre-release wrote: its tables say format 1, but an event's data is `payload` where this version's
-     * is `body`. Refused under `validate` and `auto`, naming the columns and the generation that fills new tables from
-     * the log, and left as it is. `none` checks nothing, but the insert itself refuses an event's `body`, which the
-     * old tuple has no element for, rather than drop it: nothing is written.
+     * is `body`, and its place in the commit is counted by the view where this version stores it. Refused under
+     * `validate` and `auto`, naming the columns and the generation that fills new tables from the log, and left as it
+     * is. `none` checks nothing, but the insert itself refuses an event's `body`, which the old tuple has no element
+     * for, rather than drop it: nothing is written.
      */
     @Test
     fun `a table of a pre-release, an event's data its payload, is refused and left as it is`(): Unit = runTest {
         val schema = sinks().sinkOf("shop", "order").schema
         val preRelease = schema.ddl.map {
-            it.replace("revision UInt32, body String)", "revision UInt32, payload String)")
+            it.replace("revision UInt32, body String, index UInt32)", "revision UInt32, payload String)")
                 .replace("`body` String", "`payload` String")
                 .replace("event.body AS body", "event.payload AS payload")
+                .replace("toUInt32(event.index + 1) AS event_index", "toUInt32(event_index) AS event_index")
+                .replace(
+                    "ARRAY JOIN events AS event)",
+                    "ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)",
+                )
         }
         preRelease.forEach { execute(it) }
         val statements = ClientStatements(client)
@@ -574,6 +620,19 @@ class ClickHouseSinkIntegrationTest {
 
         /** More months than ClickHouse's default bound of partitions for one insert, 100. */
         private const val MONTHS = 101
+
+        /** A commit's events as first published, each at its place. */
+        private val STORED_EVENTS = listOf(
+            StateEventPayload.ofText("order_placed", 1, """{"total":12.30}"""),
+            StateEventPayload.ofText("order_noted", 2, """{"note":"fast"}"""),
+            StateEventPayload.ofText("order_audited", 1, """{"ok":true}"""),
+        )
+
+        /** The same commit's once the model retired the first event and raised the second's revision. */
+        private val REMAINING_EVENTS = listOf(
+            StateEventPayload.ofText("order_noted", 3, """{"text":"fast"}""", index = 1),
+            StateEventPayload.ofText("order_audited", 1, """{"ok":true}""", index = 2),
+        )
 
         private val container get() = WowContainers.clickHouse
 

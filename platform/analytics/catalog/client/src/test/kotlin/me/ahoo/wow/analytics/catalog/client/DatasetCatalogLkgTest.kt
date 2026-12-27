@@ -260,4 +260,51 @@ class DatasetCatalogLkgTest {
             logger.detachAppender(appender)
         }
     }
+
+    @Test
+    fun `LKG store writes schemaVersion 1 and fails closed on missing or unsupported schemaVersion`(
+        @TempDir tempDir: Path,
+    ) {
+        val file = tempDir.resolve("versioned-lkg.json")
+        val store = DatasetCatalogLkgStore(file)
+        store.save(
+            LkgSnapshot(
+                channel = "stable",
+                cursor = 7L,
+                savedAt = savedAt,
+                datasets = canaryFeed().datasets,
+            ),
+        )
+        val raw = Files.readString(file)
+        raw.assert().contains(""""schemaVersion":1""")
+        store.load().assert().isNotNull()
+
+        val secret = "SECRET-VERSION-TOKEN-9911"
+        val invalidPayloads = listOf(
+            "missing" to """{"channel":"stable","cursor":7,"savedAt":$savedAt,"datasets":[],"note":"$secret"}""",
+            "null" to """{"schemaVersion":null,"channel":"stable","cursor":7,"savedAt":$savedAt,"datasets":[]}""",
+            "zero" to """{"schemaVersion":0,"channel":"stable","cursor":7,"savedAt":$savedAt,"datasets":[]}""",
+            "negative" to """{"schemaVersion":-1,"channel":"stable","cursor":7,"savedAt":$savedAt,"datasets":[]}""",
+            "future" to """{"schemaVersion":2,"channel":"stable","cursor":7,"savedAt":$savedAt,"datasets":[]}""",
+            "string" to """{"schemaVersion":"1","channel":"stable","cursor":7,"savedAt":$savedAt,"datasets":[]}""",
+            "float" to """{"schemaVersion":1.5,"channel":"stable","cursor":7,"savedAt":$savedAt,"datasets":[]}""",
+            "boolean" to """{"schemaVersion":true,"channel":"stable","cursor":7,"savedAt":$savedAt,"datasets":[]}""",
+            "array_root" to """[{"schemaVersion":1,"secret":"$secret"}]""",
+        )
+        val logger = LoggerFactory.getLogger(DatasetCatalogLkgStore::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            invalidPayloads.forEach { (label, json) ->
+                appender.list.clear()
+                Files.writeString(file, json)
+                store.load().assert().describedAs(label).isNull()
+                val warns = appender.list.filter { it.level == Level.WARN }
+                warns.assert().describedAs(label).hasSize(1)
+                warns.single().formattedMessage.assert().describedAs(label).doesNotContain(secret)
+            }
+        } finally {
+            logger.detachAppender(appender)
+        }
+    }
 }

@@ -15,6 +15,7 @@ package me.ahoo.wow.analytics.catalog.client
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.databind.JsonNode
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -22,17 +23,30 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
-/** The Last-Known-Good copy of what a node applied, for a start while the catalog is unreachable. */
+/**
+ * The Last-Known-Good copy of what a node applied, for a start while the catalog is unreachable. [schemaVersion] is the
+ * version of the file's own shape, raised only by an incompatible change of it.
+ */
 internal data class LkgSnapshot(
+    val schemaVersion: Int = SCHEMA_VERSION,
     val channel: String = DatasetCatalogProperties.DEFAULT_CHANNEL,
     val cursor: Long = 0L,
     val savedAt: Long = 0L,
     val datasets: List<Publication> = emptyList(),
-)
+) {
+    internal companion object {
+        /** The version this node writes, and the only one it reads. */
+        const val SCHEMA_VERSION: Int = 1
+    }
+}
 
 /**
  * Saves and loads [LkgSnapshot] atomically, by a sibling temp file and `ATOMIC_MOVE`, so a crash mid-write never leaves
  * a truncated copy on disk.
+ *
+ * A copy whose `schemaVersion` is missing or not [LkgSnapshot.SCHEMA_VERSION] is not read: the node waits for the
+ * catalog rather than guess what the copy protects. A copy's age is no reason to refuse it, however old: a catalog that
+ * stays down must not take the datasets with it.
  */
 internal class DatasetCatalogLkgStore(val path: Path) {
     fun save(snapshot: LkgSnapshot) {
@@ -59,18 +73,40 @@ internal class DatasetCatalogLkgStore(val path: Path) {
         val absolute = path.toAbsolutePath().normalize()
         if (!Files.exists(absolute)) return null
         return try {
-            WowJson.mapper.readValue(Files.readAllBytes(absolute), LkgSnapshot::class.java)
-        } catch (failure: Exception) {
-            logger.warn {
-                "Failed to read dataset catalog LKG snapshot from [$absolute] (${parseFailureReason(failure)}); " +
-                    "ignoring."
+            val tree = WowJson.mapper.readTree(Files.readAllBytes(absolute))
+            val refusal = refusalOf(tree)
+            if (refusal == null) {
+                WowJson.mapper.treeToValue(tree, LkgSnapshot::class.java)
+            } else {
+                warnIgnored(absolute, refusal)
+                null
             }
+        } catch (failure: Exception) {
+            warnIgnored(absolute, parseFailureReason(failure))
             null
+        }
+    }
+
+    private fun warnIgnored(file: Path, reason: String) {
+        logger.warn { "Failed to read dataset catalog LKG snapshot from [$file] ($reason); ignoring." }
+    }
+
+    /** Why [tree] is no copy this node reads, or null when it is one. It never repeats a value but a version number. */
+    private fun refusalOf(tree: JsonNode): String? {
+        if (!tree.isObject) return "it is not a JSON object"
+        val version = tree.get(SCHEMA_VERSION_MEMBER)
+        return when {
+            version == null || version.isNull -> "it has no $SCHEMA_VERSION_MEMBER"
+            !version.isIntegralNumber || !version.canConvertToInt() -> "its $SCHEMA_VERSION_MEMBER is not an integer"
+            version.intValue() != LkgSnapshot.SCHEMA_VERSION ->
+                "its $SCHEMA_VERSION_MEMBER is ${version.intValue()}, where this node reads ${LkgSnapshot.SCHEMA_VERSION}"
+            else -> null
         }
     }
 
     internal companion object {
         private const val DIGEST_BYTES = 8
+        private const val SCHEMA_VERSION_MEMBER = "schemaVersion"
         private val logger = KotlinLogging.logger {}
 
         /**

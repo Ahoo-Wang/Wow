@@ -1,0 +1,517 @@
+{
+  "channel" : "canary",
+  "cursor" : 42,
+  "incremental" : true,
+  "datasets" : [ {
+    "name" : "shop.orders",
+    "context" : "shop",
+    "dataset" : "orders",
+    "title" : "Orders",
+    "description" : "One row per order",
+    "schema" : {
+      "fields" : {
+        "tenant_id" : {
+          "kind" : "scalar",
+          "types" : [ "string" ],
+          "nullable" : false,
+          "title" : null,
+          "description" : null,
+          "group" : null,
+          "exactNumber" : null,
+          "semantic" : null,
+          "enumValues" : [ ],
+          "items" : null,
+          "sensitive" : null
+        },
+        "owner_id" : {
+          "kind" : "scalar",
+          "types" : [ "string" ],
+          "nullable" : null,
+          "title" : null,
+          "description" : null,
+          "group" : null,
+          "exactNumber" : null,
+          "semantic" : null,
+          "enumValues" : [ ],
+          "items" : null,
+          "sensitive" : null
+        },
+        "space_id" : {
+          "kind" : "scalar",
+          "types" : [ "string" ],
+          "nullable" : null,
+          "title" : null,
+          "description" : null,
+          "group" : null,
+          "exactNumber" : null,
+          "semantic" : null,
+          "enumValues" : [ ],
+          "items" : null,
+          "sensitive" : null
+        },
+        "order_id" : {
+          "kind" : "scalar",
+          "types" : [ "string" ],
+          "nullable" : null,
+          "title" : null,
+          "description" : null,
+          "group" : null,
+          "exactNumber" : null,
+          "semantic" : {
+            "type" : "REFERENCE",
+            "contextName" : "shop",
+            "aggregateName" : "order",
+            "tenantField" : "tenant_id",
+            "currency" : null,
+            "currencyField" : null,
+            "scale" : null,
+            "timeUnit" : null,
+            "pattern" : null
+          },
+          "enumValues" : [ ],
+          "items" : null,
+          "sensitive" : null
+        },
+        "created_on" : {
+          "kind" : "scalar",
+          "types" : [ "string" ],
+          "nullable" : null,
+          "title" : null,
+          "description" : null,
+          "group" : null,
+          "exactNumber" : null,
+          "semantic" : {
+            "type" : "TEMPORAL_DATE",
+            "contextName" : null,
+            "aggregateName" : null,
+            "tenantField" : null,
+            "currency" : null,
+            "currencyField" : null,
+            "scale" : null,
+            "timeUnit" : null,
+            "pattern" : null
+          },
+          "enumValues" : [ ],
+          "items" : null,
+          "sensitive" : null
+        },
+        "created_at" : {
+          "kind" : "scalar",
+          "types" : [ "integer" ],
+          "nullable" : null,
+          "title" : null,
+          "description" : null,
+          "group" : null,
+          "exactNumber" : null,
+          "semantic" : {
+            "type" : "TEMPORAL_EPOCH",
+            "contextName" : null,
+            "aggregateName" : null,
+            "tenantField" : null,
+            "currency" : null,
+            "currencyField" : null,
+            "scale" : null,
+            "timeUnit" : "SECONDS",
+            "pattern" : null
+          },
+          "enumValues" : [ ],
+          "items" : null,
+          "sensitive" : null
+        },
+        "paid_on" : {
+          "kind" : "scalar",
+          "types" : [ "string" ],
+          "nullable" : null,
+          "title" : null,
+          "description" : null,
+          "group" : null,
+          "exactNumber" : null,
+          "semantic" : {
+            "type" : "TEMPORAL_FORMATTED",
+            "contextName" : null,
+            "aggregateName" : null,
+            "tenantField" : null,
+            "currency" : null,
+            "currencyField" : null,
+            "scale" : null,
+            "timeUnit" : null,
+            "pattern" : "yyyy-MM-dd"
+          },
+          "enumValues" : [ ],
+          "items" : null,
+          "sensitive" : null
+        },
+        "amount" : {
+          "kind" : "scalar",
+          "types" : [ "decimal" ],
+          "nullable" : true,
+          "title" : "Amount",
+          "description" : "What the buyer pays",
+          "group" : "finance",
+          "exactNumber" : true,
+          "semantic" : {
+            "type" : "MONEY",
+            "contextName" : null,
+            "aggregateName" : null,
+            "tenantField" : null,
+            "currency" : "CNY",
+            "currencyField" : null,
+            "scale" : 2,
+            "timeUnit" : null,
+            "pattern" : null
+          },
+          "enumValues" : [ ],
+          "items" : null,
+          "sensitive" : null
+        },
+        "currency" : {
+          "kind" : "scalar",
+          "types" : [ "string" ],
+          "nullable" : null,
+          "title" : null,
+          "description" : null,
+          "group" : null,
+          "exactNumber" : null,
+          "semantic" : null,
+          "enumValues" : [ ],
+          "items" : null,
+          "sensitive" : null
+        },
+        "shipping" : {
+          "kind" : "scalar",
+          "types" : [ "decimal" ],
+          "nullable" : null,
+          "title" : null,
+          "description" : null,
+          "group" : null,
+          "exactNumber" : null,
+          "semantic" : {
+            "type" : "MONEY",
+            "contextName" : null,
+            "aggregateName" : null,
+            "tenantField" : null,
+            "currency" : null,
+            "currencyField" : "currency",
+            "scale" : 2,
+            "timeUnit" : null,
+            "pattern" : null
+          },
+          "enumValues" : [ ],
+          "items" : null,
+          "sensitive" : null
+        },
+        "weight" : {
+          "kind" : "scalar",
+          "types" : [ "decimal" ],
+          "nullable" : null,
+          "title" : null,
+          "description" : null,
+          "group" : null,
+          "exactNumber" : null,
+          "semantic" : {
+            "type" : "DECIMAL",
+            "contextName" : null,
+            "aggregateName" : null,
+            "tenantField" : null,
+            "currency" : null,
+            "currencyField" : null,
+            "scale" : 3,
+            "timeUnit" : null,
+            "pattern" : null
+          },
+          "enumValues" : [ ],
+          "items" : null,
+          "sensitive" : null
+        },
+        "lead_time" : {
+          "kind" : "scalar",
+          "types" : [ "integer" ],
+          "nullable" : null,
+          "title" : null,
+          "description" : null,
+          "group" : null,
+          "exactNumber" : null,
+          "semantic" : {
+            "type" : "DURATION",
+            "contextName" : null,
+            "aggregateName" : null,
+            "tenantField" : null,
+            "currency" : null,
+            "currencyField" : null,
+            "scale" : null,
+            "timeUnit" : "MINUTES",
+            "pattern" : null
+          },
+          "enumValues" : [ ],
+          "items" : null,
+          "sensitive" : null
+        },
+        "status" : {
+          "kind" : "scalar",
+          "types" : [ "string" ],
+          "nullable" : null,
+          "title" : null,
+          "description" : null,
+          "group" : null,
+          "exactNumber" : null,
+          "semantic" : null,
+          "enumValues" : [ {
+            "value" : "PAID",
+            "description" : "Paid"
+          }, {
+            "value" : "SHIPPED",
+            "description" : null
+          } ],
+          "items" : null,
+          "sensitive" : null
+        },
+        "tags" : {
+          "kind" : "array",
+          "types" : [ ],
+          "nullable" : null,
+          "title" : null,
+          "description" : null,
+          "group" : null,
+          "exactNumber" : null,
+          "semantic" : null,
+          "enumValues" : [ ],
+          "items" : {
+            "kind" : "scalar",
+            "types" : [ "string" ],
+            "nullable" : null,
+            "title" : null,
+            "description" : null,
+            "group" : null,
+            "exactNumber" : null,
+            "semantic" : null,
+            "enumValues" : [ ],
+            "items" : null,
+            "sensitive" : null
+          },
+          "sensitive" : null
+        },
+        "phone" : {
+          "kind" : "scalar",
+          "types" : [ "string" ],
+          "nullable" : null,
+          "title" : null,
+          "description" : null,
+          "group" : null,
+          "exactNumber" : null,
+          "semantic" : null,
+          "enumValues" : [ ],
+          "items" : null,
+          "sensitive" : {
+            "level" : "display",
+            "keepPrefix" : 3,
+            "keepSuffix" : 4,
+            "redact" : false
+          }
+        },
+        "card" : {
+          "kind" : "scalar",
+          "types" : [ "string" ],
+          "nullable" : null,
+          "title" : null,
+          "description" : null,
+          "group" : null,
+          "exactNumber" : null,
+          "semantic" : null,
+          "enumValues" : [ ],
+          "items" : null,
+          "sensitive" : {
+            "level" : "confidential",
+            "keepPrefix" : 0,
+            "keepSuffix" : 0,
+            "redact" : true
+          }
+        }
+      }
+    },
+    "scope" : {
+      "tenant" : "tenant_id",
+      "owner" : "owner_id",
+      "space" : "space_id",
+      "tenantless" : false
+    },
+    "identity" : "order_id",
+    "eventTime" : "created_at",
+    "storage" : {
+      "backend" : "clickhouse",
+      "table" : "wow_datasets.ds_shop_orders_v3",
+      "deduplicate" : "LAST_EVENT"
+    },
+    "accessSources" : [ {
+      "alias" : "o",
+      "context" : "shop",
+      "aggregate" : "order",
+      "joinKind" : "INNER",
+      "role" : "PRIMARY",
+      "accessMode" : "RESTRICT",
+      "allowUnmatched" : false,
+      "accessColumnPrefix" : "__access_o_",
+      "rawAccessColumn" : "__access_o__raw",
+      "dependentColumns" : [ "order_id" ],
+      "ownership" : "owner",
+      "policyMode" : "declarative",
+      "policyDigest" : "7c26420824d890c005588f5da47d96afc775e36ff0bff936bc6fb322f118181a",
+      "policyRule" : "{\"rules\":[{\"role\":\"auditor\",\"type\":\"has-role\"},{\"attribute\":\"region\",\"operator\":\"equal\",\"type\":\"comparison\",\"value\":{\"name\":\"region\",\"type\":\"caller-claim\"},\"valueType\":\"string\"}],\"type\":\"any-of\"}",
+      "service" : "shop-service"
+    }, {
+      "alias" : "c",
+      "context" : "crm",
+      "aggregate" : "customer",
+      "joinKind" : "LEFT",
+      "role" : "LEFT",
+      "accessMode" : "MASK_COLUMNS",
+      "allowUnmatched" : true,
+      "accessColumnPrefix" : "__access_c_",
+      "rawAccessColumn" : "__access_c__raw",
+      "dependentColumns" : [ "phone" ],
+      "ownership" : "tenant",
+      "policyMode" : "delegated",
+      "policyDigest" : "",
+      "policyRule" : "",
+      "service" : "crm-service"
+    } ],
+    "metrics" : [ {
+      "name" : "paid_orders",
+      "title" : "Paid orders",
+      "description" : "Orders paid and not shipped",
+      "metric" : "count",
+      "field" : null,
+      "quantile" : null,
+      "filter" : {
+        "field" : "status",
+        "value" : "PAID",
+        "values" : [ ]
+      },
+      "semantic" : null,
+      "group" : null
+    }, {
+      "name" : "gmv",
+      "title" : null,
+      "description" : null,
+      "metric" : "sum",
+      "field" : "amount",
+      "quantile" : null,
+      "filter" : {
+        "field" : "status",
+        "value" : null,
+        "values" : [ "PAID", "SHIPPED" ]
+      },
+      "semantic" : {
+        "type" : "MONEY",
+        "contextName" : null,
+        "aggregateName" : null,
+        "tenantField" : null,
+        "currency" : "CNY",
+        "currencyField" : null,
+        "scale" : 2,
+        "timeUnit" : null,
+        "pattern" : null
+      },
+      "group" : "revenue"
+    }, {
+      "name" : "p95",
+      "title" : null,
+      "description" : null,
+      "metric" : "percentile",
+      "field" : "amount",
+      "quantile" : 0.95,
+      "filter" : null,
+      "semantic" : null,
+      "group" : null
+    }, {
+      "name" : "currencies",
+      "title" : null,
+      "description" : null,
+      "metric" : "distinct_count",
+      "field" : "currency",
+      "quantile" : null,
+      "filter" : null,
+      "semantic" : null,
+      "group" : null
+    } ],
+    "catalogVersion" : 3,
+    "channel" : "canary",
+    "status" : "PUBLISHED",
+    "unavailable" : null,
+    "tags" : [ "retail", "finance" ],
+    "updatedAt" : 1767225500000
+  }, {
+    "name" : "shop.visits",
+    "context" : "shop",
+    "dataset" : "visits",
+    "title" : null,
+    "description" : null,
+    "schema" : {
+      "fields" : {
+        "visitor" : {
+          "kind" : "scalar",
+          "types" : [ "string" ],
+          "nullable" : null,
+          "title" : null,
+          "description" : null,
+          "group" : null,
+          "exactNumber" : null,
+          "semantic" : null,
+          "enumValues" : [ ],
+          "items" : null,
+          "sensitive" : null
+        }
+      }
+    },
+    "scope" : {
+      "tenant" : null,
+      "owner" : null,
+      "space" : null,
+      "tenantless" : true
+    },
+    "identity" : null,
+    "eventTime" : null,
+    "storage" : {
+      "backend" : "clickhouse",
+      "table" : "wow_datasets.ds_shop_visits_v1",
+      "deduplicate" : "NONE"
+    },
+    "accessSources" : [ ],
+    "metrics" : [ ],
+    "catalogVersion" : 1,
+    "channel" : "canary",
+    "status" : "NEEDS_REVISION",
+    "unavailable" : "needs revision",
+    "tags" : [ ],
+    "updatedAt" : 1767225400000
+  }, {
+    "name" : "shop.legacy",
+    "context" : "shop",
+    "dataset" : "legacy",
+    "title" : null,
+    "description" : null,
+    "schema" : {
+      "fields" : { }
+    },
+    "scope" : {
+      "tenant" : null,
+      "owner" : null,
+      "space" : null,
+      "tenantless" : false
+    },
+    "identity" : null,
+    "eventTime" : null,
+    "storage" : {
+      "backend" : "",
+      "table" : "",
+      "deduplicate" : "NONE"
+    },
+    "accessSources" : [ ],
+    "metrics" : [ ],
+    "catalogVersion" : 0,
+    "channel" : "stable",
+    "status" : "RETIRED",
+    "unavailable" : null,
+    "tags" : [ ],
+    "updatedAt" : 0
+  } ]
+}

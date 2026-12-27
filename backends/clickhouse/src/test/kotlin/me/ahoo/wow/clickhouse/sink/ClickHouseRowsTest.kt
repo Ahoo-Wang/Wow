@@ -68,8 +68,8 @@ class ClickHouseRowsTest {
     fun `numbers should keep their exact text in the events, the state and the state's numbers`() {
         val row = ClickHouseRows.rowOf(SinkFixtures.recordOf())
         WowJson.mapper.writeValueAsString(row.get("events")).assert().isEqualTo(
-            """[{"name":"order_placed","revision":1,"body":"{\"total\":12.30,\"lines\":[{\"price\":0.10}]}"},""" +
-                """{"name":"order_noted","revision":2,"body":"{\"note\":\"fast\"}"}]""",
+            """[{"name":"order_placed","revision":1,"body":"{\"total\":12.30,\"lines\":[{\"price\":0.10}]}","index":0},""" +
+                """{"name":"order_noted","revision":2,"body":"{\"note\":\"fast\"}","index":1}]""",
         )
         row.get("state").asString().assert().isEqualTo(SinkFixtures.stateOf(1))
         WowJson.mapper.writeValueAsString(row.get("state_numbers")).assert().isEqualTo(
@@ -79,6 +79,21 @@ class ClickHouseRowsTest {
         ClickHouseRows.rowOf(SinkFixtures.recordOf(state = """{"tiny":1E-7,"huge":1E+3}"""))
             .get("state_numbers").let { WowJson.mapper.writeValueAsString(it) }
             .assert().isEqualTo("""{"tiny":"0.0000001","huge":"1000"}""")
+    }
+
+    @Test
+    fun `events tuple should preserve explicit stored positions after earlier events are retired`() {
+        val retiredGap = SinkFixtures.recordOf().copyWith(
+            events = listOf(
+                StateEventPayload.ofText("order_noted", 2, """{"note":"kept"}""", index = 2),
+                StateEventPayload.ofText("order_audited", 1, """{"ok":true}""", index = 4),
+            ),
+        )
+        val row = ClickHouseRows.rowOf(retiredGap)
+        WowJson.mapper.writeValueAsString(row.get("events")).assert().isEqualTo(
+            """[{"name":"order_noted","revision":2,"body":"{\"note\":\"kept\"}","index":2},""" +
+                """{"name":"order_audited","revision":1,"body":"{\"ok\":true}","index":4}]""",
+        )
     }
 
     @Test

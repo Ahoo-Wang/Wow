@@ -126,7 +126,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events`
     `operator_id` String CODEC(ZSTD(1)),
     `operator_tenant_id` String CODEC(ZSTD(1)),
     `operator_acted_elsewhere` Bool,
-    `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String)) CODEC(ZSTD(1)),
+    `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String, index UInt32)) CODEC(ZSTD(1)),
     `state` String CODEC(ZSTD(1)),
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
@@ -212,9 +212,9 @@ FROM `default`.`shop__order__state_events`)
 COMMENT 'wow-sink-format:1';
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__events_mv` TO `default`.`shop__order__events` AS
-(SELECT id, tenant_id, aggregate_id, version, toUInt32(event_index) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
+(SELECT id, tenant_id, aggregate_id, version, toUInt32(event.index + 1) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
 FROM `default`.`shop__order__state_events`
-ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
+ARRAY JOIN events AS event)
 COMMENT 'wow-sink-format:1';
 
 CREATE OR REPLACE VIEW `default`.`shop__order__state_flat` AS
@@ -250,13 +250,13 @@ Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N
 | `correlation_id`, `causation_id` | The root command's id and the direct cause, empty for a command a caller sent directly |
 | `headers` | The request facts the command carried, leaving out `remote_ip` and `user_agent` by default (set `wow.clickhouse.sink.include-client-facts: true` to retain them for audit); `_state_events` only |
 | `operator_id`, `operator_tenant_id`, `operator_acted_elsewhere` | Who committed it; empty and false when none |
-| `events` | The commit's events, each `(name, revision, body)`, the body, the event's data, as JSON text; `_state_events` only |
+| `events` | The commit's events, each `(name, revision, body, index)`: the body, the event's data, as JSON text, and the event's stored position in the commit, from 0; `_state_events` only |
 | `state`, `schema_fingerprint` | The state after the commit as JSON text, and the fingerprint of that JSON's shape, which also names the fields the state was computed without ([Protocols](../reference/protocols#snapshot)); also for an aggregate whose events are published without it (`publishState = false`), since the warehouse is the service's own. A large state takes its space in `_state_events` once per commit: `history.ttl` keeps it for a time only, `history.enabled: false` keeps the current one alone. It takes heap too, once per commit that waits for its insert ([How often the sink inserts](#how-often-the-sink-inserts)) |
 | `state_numbers` | The exact text of each top-level number of the state, which `_state_flat` reads exact numbers from |
 | `access_as_of` | The version of the aggregate its access attributes are of; 0 in a row without attributes |
 | `access_as_of_epoch` | The claim epoch of the access attributes; 0 when no walk claim wrote them |
 
-**`_events`**, one row per event: `event_index` (the event's place in its commit, from 1), `event_name`, `event_revision` and `body`, the event's data, with the commit's `id`, `tenant_id`, `aggregate_id`, `version`, `command_id`, `request_id`, `command_type`, `commit_time`, `owner_id`, `space_id`, `correlation_id` and `causation_id`.
+**`_events`**, one row per event: `event_index` (the event's stored position in its commit, from 1: its `index` in `events` plus 1, which an earlier event of the commit retired later does not change), `event_name`, `event_revision` and `body`, the event's data, with the commit's `id`, `tenant_id`, `aggregate_id`, `version`, `command_id`, `request_id`, `command_type`, `commit_time`, `owner_id`, `space_id`, `correlation_id` and `causation_id`.
 
 **The computed columns of `_state`.** After its stored columns, `_state` has columns ClickHouse computes from them when a row is inserted (`MATERIALIZED`): no insert sets them, and `SELECT *` leaves them out, so name them. Each one's comment keeps a fingerprint of its type and expression (`wow:<fingerprint>`). They are:
 
@@ -395,7 +395,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events_local` ON CLUSTE
     `operator_id` String CODEC(ZSTD(1)),
     `operator_tenant_id` String CODEC(ZSTD(1)),
     `operator_acted_elsewhere` Bool,
-    `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String)) CODEC(ZSTD(1)),
+    `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String, index UInt32)) CODEC(ZSTD(1)),
     `state` String CODEC(ZSTD(1)),
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
@@ -500,9 +500,9 @@ FROM `default`.`shop__order__state_events_local`)
 COMMENT 'wow-sink-format:1';
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__events_mv` ON CLUSTER '{cluster}' TO `default`.`shop__order__events_local` AS
-(SELECT id, tenant_id, aggregate_id, version, toUInt32(event_index) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
+(SELECT id, tenant_id, aggregate_id, version, toUInt32(event.index + 1) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
 FROM `default`.`shop__order__state_events_local`
-ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
+ARRAY JOIN events AS event)
 COMMENT 'wow-sink-format:1';
 
 CREATE OR REPLACE VIEW `default`.`shop__order__state_flat` ON CLUSTER '{cluster}' AS
@@ -579,7 +579,7 @@ Before starting and before writing, the sink checks the newest row of `_state_ev
 3. Set `wow.clickhouse.sink.generation` to one more than the highest generation that ever ran, which may be higher than the value set now (`GET /wow/ops/subscriptions` lists it under `orphans`). The default is 2, so the first raise is 3. Rename every `wow.subscriptions.[…wow.clickhouse-sink@<n>.<aggregate>]` key with it: one left under the old generation's name refuses the start.
 4. Roll the nodes.
 
-The sink then runs as new subscriptions, `wow.clickhouse-sink@<n>.<aggregate>`, one for every stream it writes, and writes each from the beginning of the log; under `ddl: auto` it creates its tables again before its first insert, whereas under `ddl: validate` you must create the replacement empty tables and views before rolling the nodes (since the new generation starts at checkpoint 0, startup refuses missing tables). Only raise the generation: a lower one resumes that generation's checkpoints, and what was dropped is not written again. While the nodes roll, the old generation and the new one both write, which the tables absorb as they absorb a replay: their `ReplacingMergeTree` engines, keyed by a commit's `ref@version`, keep each commit once. Raised without dropping the tables, the new generation writes every commit again, and the tables merge the second copy away. That does not refresh a row of `_state` the access walk stamped, which stays over its commit's row written again, state and flat columns included: to fill `_state` anew, drop it and `_state_mv` first. The merge also does not hold for `_events` when an event has been retired since the last fill: `event_index` numbers only the remaining events, so in a multi-event commit the events after the retired one are written one position lower and leave the old last row behind, causing even a `FINAL` query to count that event twice (also when `_state` alone was dropped); if any event was retired since the last fill, drop `_events` and `_events_mv` as well before raising the generation. Of the history, a read with `FINAL`, as the flat views read, counts each commit and event once at once (unless an event was retired without dropping `_events`), while a read of a table without `FINAL` may count one twice until ClickHouse merges its parts. The old generation's checkpoints stay, and so do the entries it parked: each node warns of them at its first start under the old name, and `GET /wow/ops/subscriptions` lists them as `orphans` ([Rename and rewind](./ops-console#rename-and-rewind)). Those parked entries belong to a destination that was emptied: skip them in the ops console. A lowered generation shows the higher one as an orphan the same way, which is why the generation is only raised.
+The sink then runs as new subscriptions, `wow.clickhouse-sink@<n>.<aggregate>`, one for every stream it writes, and writes each from the beginning of the log; under `ddl: auto` it creates its tables again before its first insert, whereas under `ddl: validate` you must create the replacement empty tables and views before rolling the nodes (since the new generation starts at checkpoint 0, startup refuses missing tables). Only raise the generation: a lower one resumes that generation's checkpoints, and what was dropped is not written again. While the nodes roll, the old generation and the new one both write, which the tables absorb as they absorb a replay: their `ReplacingMergeTree` engines, keyed by a commit's `ref@version`, keep each commit once. Raised without dropping the tables, the new generation writes every commit again, and the tables merge the second copy away. That does not refresh a row of `_state` the access walk stamped, which stays over its commit's row written again, state and flat columns included: to fill `_state` anew, drop it and `_state_mv` first. The merge holds for `_events` too when an event has been retired since the last fill: each event left in its commit keeps the `event_index` of its stored position, so its row written again replaces the one before it, and a `FINAL` query neither sees it moved nor counts it twice. What the replay does not replace is the row the retired event itself left, which nothing writes again: it stays in `_events` until `history.ttl` expires it, or until you drop `_events` and `_events_mv` as well before raising the generation. Of the history, a read with `FINAL`, as the flat views read, counts each commit and event once at once, while a read of a table without `FINAL` may count one twice until ClickHouse merges its parts. The old generation's checkpoints stay, and so do the entries it parked: each node warns of them at its first start under the old name, and `GET /wow/ops/subscriptions` lists them as `orphans` ([Rename and rewind](./ops-console#rename-and-rewind)). Those parked entries belong to a destination that was emptied: skip them in the ops console. A lowered generation shows the higher one as an orphan the same way, which is why the generation is only raised.
 
 **Datasets of the analytics catalog over a table whose columns changed type**, a `Float64` that is a `Decimal(76, 38)` now, are published again before they are read. Their views were made for the former type, and ClickHouse says nothing: it casts what such a view gives to the type it was made with, 0.1 to 0.09999999999999999, and computes past the bits of two decimals. The catalog ends their serving, naming each column that changed, once it has read the new table, within its `refresh-interval` (30 seconds) of the table being made ([When a source changes](../data/datasets#when-a-source-changes)). Until then a former view answers over the new table: keep the catalog's service running through the rebuild, and trust no figure of such a dataset before it is published again. With `wow.analytics.catalog.watch.enabled: false` it notices no change of a type at all, and compiles a dataset you publish again for the former types: switch the watch on first.
 

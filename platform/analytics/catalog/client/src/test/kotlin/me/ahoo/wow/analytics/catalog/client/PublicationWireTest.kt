@@ -161,6 +161,7 @@ class PublicationWireTest {
     fun `a saved copy an earlier node wrote loads from the same file`(@TempDir directory: Path) {
         val saved = """
             {
+              "schemaVersion": 1,
               "channel": "stable",
               "cursor": 42,
               "savedAt": 1700000000000,
