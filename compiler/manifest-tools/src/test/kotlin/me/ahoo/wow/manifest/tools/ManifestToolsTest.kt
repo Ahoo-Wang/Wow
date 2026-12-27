@@ -177,6 +177,8 @@ class ManifestToolsTest {
             )
         }.message.assert().contains(
             "The Manifest fragment META-INF/wow/manifest/domain.json is in project ':domain' and com.acme:domain:1.0.0",
+            "bounded context and module project path",
+            "Keep one version of the module",
         ).doesNotContain(directory.path)
     }
 

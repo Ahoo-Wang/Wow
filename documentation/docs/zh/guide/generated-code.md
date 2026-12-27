@@ -21,7 +21,7 @@ build/generated/ksp/main/
 │   └── OrderStateProperties.kt                状态查询字段常量
 └── resources/META-INF/
     ├── services/me.ahoo.wow.kernel.ModelProvider
-    └── wow/manifest/eshop-ordering-domain.json    Manifest 片段
+    └── wow/manifest/eshop-ordering/eshop-ordering-domain.json    Manifest 片段
 ```
 
 ## 模型工厂 {#model-factories}
@@ -51,11 +51,11 @@ build/generated/ksp/main/
 
 ## 绑定索引 {#the-binding-index}
 
-每个领域模块生成一个通过 `ServiceLoader` 注册的 `ModelProvider` 实现（如 `EshopOrderingDomainModelProvider`）。宿主加载类路径上所有提供者以装配上下文、Manifest 片段、模型与处理器，并在启动时校验编译器绑定版本，版本不兼容时直接提示重新构建。可在领域测试中直接加载校验（[测试领域代码](./testing#what-the-compiler-generated)）。
+每个领域模块生成一个通过 `ServiceLoader` 注册的 `ModelProvider` 实现，按限界上下文与模块名命名（如上下文 `orders` 下的 `:domain` 生成 `OrdersDomainModelProvider`，模块名已以上下文开头时保持 `EshopOrderingDomainModelProvider`）。宿主加载类路径上所有提供者以装配上下文、Manifest 片段、模型与处理器，并在启动时校验编译器绑定版本，版本不兼容时直接提示重新构建。可在领域测试中直接加载校验（[测试领域代码](./testing#what-the-compiler-generated)）。
 
 ## Manifest 片段 {#the-manifest-fragment}
 
-KSP 将模块的 Manifest 片段写入 `META-INF/wow/manifest/<module>.json`（以项目路径分段作为目录，如 `:eshop:ordering-domain` → `eshop/ordering-domain.json`，避免多模块冲突）。随后 `generateWowManifestFragment` 用编译后的 JSON Schema、查询元数据与状态指纹将其补全（[Manifest 与兼容](./manifest)）。
+KSP 将模块的 Manifest 片段写入 `META-INF/wow/manifest/<context>/<module>.json`（以限界上下文为第一段目录、项目路径分段为后续目录，如上下文 `orders` 下的 `:domain` → `orders/domain.json`、`:eshop:ordering-domain` → `eshop-ordering/eshop/ordering-domain.json`，不同上下文或同一上下文下不同项目路径的模块无论单仓还是多仓布局均不会冲突；同一上下文且项目路径相同的两个模块仍会在构建期与启动期被拒绝）。随后 `generateWowManifestFragment` 用编译后的 JSON Schema、查询元数据与状态指纹将其补全（[Manifest 与兼容](./manifest)）。
 
 ## api 模块的契约代码 {#the-contract-code-of-the-api-module}
 

@@ -114,7 +114,7 @@ class ProducesAndErrorCodeTest {
 
     private fun fragment(compilation: KotlinCompilation): Manifest {
         val file = compilation.workingDir.walkTopDown()
-            .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         return ManifestTree.read(jacksonObjectMapper().readValue(file, Map::class.java), ManifestTree.REFUSE)
     }
 
@@ -371,7 +371,7 @@ class ProducesAndErrorCodeTest {
             "error code orders.same is declared by sample.Bad.",
         )
         compilation.workingDir.walkTopDown()
-            .none { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .none { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
             .assert().isTrue()
     }
 

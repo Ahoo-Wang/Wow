@@ -153,8 +153,8 @@ class PluginRolesFunctionalTest {
         manifest.contexts.single().aggregates.single().name.assert().isEqualTo("account")
         File(root, "build/wow/openapi.json").isFile.assert().isTrue()
         ZipFile(File(root, "build/libs/bank.jar")).use { jar ->
-            // The root project's fragment: a name no project takes, whatever the checkout is called.
-            jar.getEntry("${Manifest.FRAGMENT_DIRECTORY}/${WowPlugin.ROOT_FRAGMENT}.json").assert().isNotNull()
+            // The root project's fragment under its bounded context: independent of the checkout directory.
+            jar.getEntry("${Manifest.FRAGMENT_DIRECTORY}/bank/${WowPlugin.ROOT_FRAGMENT}.json").assert().isNotNull()
             // The name the node runs under, or refuses to start: the build's, for the contexts it serves.
             val service = jar.getInputStream(jar.getEntry(ServiceRole.SERVICE_RESOURCE)).use { it.readBytes() }
             val expected = "{\n  \"format\" : 1,\n  \"name\" : \"bank-service\",\n  \"contexts\" : [ \"bank\" ]\n}\n"

@@ -48,7 +48,7 @@ import javax.inject.Inject
  */
 @CacheableTask
 internal abstract class GenerateContract @Inject constructor(private val workers: WorkerExecutor) : DefaultTask() {
-    /** The module's completed fragments, `META-INF/wow/manifest/<module>.json`. */
+    /** The module's completed fragments, `META-INF/wow/manifest/<context>/<module>.json`. */
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
     abstract val fragments: ConfigurableFileCollection

@@ -74,7 +74,7 @@ internal object ServiceRole {
             task.description = "Merges the Manifest fragments on the runtime class path into the service's manifest.json."
             // The module's own completed fragment, none when it has no model or processor, and its dependencies'.
             task.classpath.from(project.files(fragmentDirectory).builtBy(generate), runtimeClasspath)
-            val owner = "project '${project.path}'"
+            val owner = "project '${project.buildTreePath}'"
             task.owners.putAll(fragmentDirectory.map { mapOf(it.asFile.path to owner) })
             task.owners.putAll(runtimeClasspath.flatMap(::ownersOf))
             task.tools.from(tools)

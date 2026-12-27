@@ -171,7 +171,7 @@ class ModelProviderTest {
         // Generated for the binding of the kernel this compiler is released with (finding R5.A-10).
         provider.binding.assert().isEqualTo(ModelProvider.BINDING)
         ModelProviderSource.BINDING.assert().isEqualTo(ModelProvider.BINDING)
-        provider.fragment.assert().isEqualTo("${Manifest.FRAGMENT_DIRECTORY}/bank-domain.json")
+        provider.fragment.assert().isEqualTo("${Manifest.FRAGMENT_DIRECTORY}/bank/bank-domain.json")
         val loader = classLoader(compilation, result)
         loader.getResource(provider.fragment).assert().isNotNull()
 
@@ -325,16 +325,73 @@ class ModelProviderTest {
         )
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         generated(compilation, ModelProviderSource.MODEL_PROVIDER)!!.readText().assert()
-            .isEqualTo("Module9NotesModelProvider\n")
+            .isEqualTo("Notes9NotesModelProvider\n")
         provider(compilation, result).models(Dependencies.NONE).single().type.toString().assert()
             .isEqualTo("notes.note")
     }
 
+    private fun polyrepoAggregate(name: String, command: String, event: String): SourceFile = SourceFile.kotlin(
+        "$name.kt",
+        """
+        package com.acme
+
+        import me.ahoo.wow.api.annotation.AggregateRoot
+        import me.ahoo.wow.api.annotation.CreateAggregate
+
+        @CreateAggregate
+        data class $command(val label: String)
+        data class $event(val label: String)
+
+        @AggregateRoot
+        class $name(val id: String) {
+            fun onCommand(command: $command): $event = $event(command.label)
+            fun onSourcing(event: $event) = Unit
+        }
+        """.trimIndent(),
+    )
+
     @Test
-    fun `the provider's name should follow the module, and its package the module's common one`() {
-        ModelProviderSource.className("shop-domain").assert().isEqualTo("ShopDomainModelProvider")
-        ModelProviderSource.className("_9.x").assert().isEqualTo("Module9XModelProvider")
-        ModelProviderSource.className("--").assert().isEqualTo("ModuleModelProvider")
+    fun `two polyrepo domain modules of different contexts in one package keep distinct fragments and providers (#11355)`() {
+        val orders = polyrepoAggregate("Order", "PlaceOrder", "OrderPlaced")
+        val billing = polyrepoAggregate("Invoice", "IssueInvoice", "InvoiceIssued")
+        val (ordersComp, ordersResult) = compileModel("generate", modelOptions("orders", "domain"), orders)
+        ordersResult.exitCode.assert().withFailMessage { ordersResult.messages }
+            .isEqualTo(KotlinCompilation.ExitCode.OK)
+        val (billingComp, billingResult) = compileModel("generate", modelOptions("billing", "domain"), billing)
+        billingResult.exitCode.assert().withFailMessage { billingResult.messages }
+            .isEqualTo(KotlinCompilation.ExitCode.OK)
+
+        val ordersRes = generated(ordersComp, ModelProviderSource.MODEL_PROVIDER)!!.parentFile.parentFile.parentFile
+        val billingRes = generated(billingComp, ModelProviderSource.MODEL_PROVIDER)!!.parentFile.parentFile.parentFile
+        val urls = arrayOf(
+            ordersResult.outputDirectory.toURI().toURL(),
+            ordersRes.toURI().toURL(),
+            billingResult.outputDirectory.toURI().toURL(),
+            billingRes.toURI().toURL(),
+        )
+        URLClassLoader(urls, javaClass.classLoader).use { cl ->
+            val providers = ModelProvider.load(cl).sortedBy { it.context }
+            providers.map { it.javaClass.name }.assert().containsExactly(
+                "com.acme.BillingDomainModelProvider",
+                "com.acme.OrdersDomainModelProvider",
+            )
+            providers.map { it.fragment }.assert().containsExactly(
+                "META-INF/wow/manifest/billing/domain.json",
+                "META-INF/wow/manifest/orders/domain.json",
+            )
+            providers.forEach { cl.getResources(it.fragment).toList().size.assert().isEqualTo(1) }
+        }
+    }
+
+    @Test
+    fun `the provider's name should follow context and module, and its package the module's common one`() {
+        ModelProviderSource.className("shop", "shop-domain").assert().isEqualTo("ShopDomainModelProvider")
+        ModelProviderSource.className("eshop-ordering", "eshop-ordering-domain").assert()
+            .isEqualTo("EshopOrderingDomainModelProvider")
+        ModelProviderSource.className("ordering", "domain").assert().isEqualTo("OrderingDomainModelProvider")
+        ModelProviderSource.className("shop", ".root").assert().isEqualTo("ShopRootModelProvider")
+        ModelProviderSource.className("shop", null).assert().isEqualTo("ShopModelProvider")
+        ModelProviderSource.className("shop", "--").assert().isEqualTo("ShopModelProvider")
         ModelProviderSource.commonPackage(listOf("a.b.c", "a.b.d", "a.b")).assert().isEqualTo("a.b")
         ModelProviderSource.commonPackage(listOf("a.b", "c")).assert().isEqualTo("")
         ModelProviderSource.commonPackage(listOf("a.b", "")).assert().isEqualTo("")

@@ -82,7 +82,7 @@ class InternalCommandManifestTest {
         val (compilation, result) = compileModel("generate", *sources)
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         val fragment = compilation.workingDir.walkTopDown()
-            .filter { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .filter { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
             .single()
         val tree = jacksonObjectMapper().readValue(fragment, Map::class.java)
         val commands = ManifestTree.read(
@@ -157,7 +157,7 @@ class InternalCommandManifestTest {
         val (compilation, result) = compileModel("generate", *aliased)
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         val fragment = compilation.workingDir.walkTopDown()
-            .filter { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .filter { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
             .single()
         val commands = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),

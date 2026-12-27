@@ -208,7 +208,7 @@ class StagedMigrationFunctionalTest {
         domain(root, "id(\"com.google.devtools.ksp\") version \"$kspVersion\"")
         val result = runner(root, ":legacy:compileKotlin", ":domain:${WowPlugin.GENERATE_FRAGMENT_TASK}").build()
         result.task(":domain:kspKotlin")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
-        File(root, "domain/build/wow/manifest-fragment/META-INF/wow/manifest/domain.json").isFile.assert().isTrue()
+        File(root, "domain/build/wow/manifest-fragment/META-INF/wow/manifest/bank/domain.json").isFile.assert().isTrue()
     }
 
     /** The dependencies of the plugin marker publication [name], as `group:artifact:version`. */

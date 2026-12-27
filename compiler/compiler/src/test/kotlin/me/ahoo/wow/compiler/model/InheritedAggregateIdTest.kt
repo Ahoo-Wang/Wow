@@ -215,7 +215,7 @@ class InheritedAggregateIdTest {
         val marked = listOf("RecountMarked", "ReserveMarked", "ReleaseMarked", "AuditMarked")
         marked.forEach { model.assert().contains("aggregateId<sample.$it>(\"id\") { it.`id` }") }
         val fragment = compilation.workingDir.walkTopDown()
-            .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val manifest = ManifestFragmentFixtures.read(fragment).contexts.single().aggregates.single().commands
             .associateBy { it.name }
         marked.forEach { manifest.getValue(it).idProperty.assert().describedAs(it).isEqualTo("id") }
@@ -269,7 +269,7 @@ class InheritedAggregateIdTest {
             compilation.workingDir.walkTopDown().single { it.name == "StockModel.kt" }.readText()
                 .assert().contains("aggregateId<sample.Tally>(\"id\") { it.`id` }")
             val fragment = compilation.workingDir.walkTopDown()
-                .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+                .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
             ManifestFragmentFixtures.read(
                 fragment
             ).contexts.single().aggregates.single().commands.single { it.name == "Tally" }

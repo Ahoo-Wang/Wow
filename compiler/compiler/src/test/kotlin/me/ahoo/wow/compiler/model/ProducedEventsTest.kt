@@ -286,7 +286,7 @@ class ProducedEventsTest {
         result.classLoader.loadClass("sample.ScenarioKt").getMethod("run").invoke(null)
             .assert().isEqualTo("[created, Bumped(by=2), Cleared]")
         val fragment = compilation.workingDir.walkTopDown()
-            .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val aggregate = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
             ManifestTree.REFUSE

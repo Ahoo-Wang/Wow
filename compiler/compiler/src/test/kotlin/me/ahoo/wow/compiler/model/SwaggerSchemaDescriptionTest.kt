@@ -120,7 +120,7 @@ class SwaggerSchemaDescriptionTest {
 
     private fun aggregate(compilation: KotlinCompilation): AggregateManifest {
         val file = compilation.workingDir.walkTopDown()
-            .filter { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .filter { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
             .single()
         val fragment = ManifestTree.read(jacksonObjectMapper().readValue(file, Map::class.java), ManifestTree.REFUSE)
         return fragment.contexts.single().aggregates.single()

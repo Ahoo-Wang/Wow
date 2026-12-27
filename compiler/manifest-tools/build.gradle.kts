@@ -71,7 +71,7 @@ tasks.named<Test>("test") {
     val root = rootDir
     inputs.files(
         fileTree(root) {
-            include("**/manifest/baseline.json", "**/META-INF/wow/manifest/*.json", "**/META-INF/wow/contract.json")
+            include("**/manifest/baseline.json", "**/META-INF/wow/manifest/**/*.json", "**/META-INF/wow/contract.json")
             exclude("**/build/**", "**/node_modules/**", ".claude/**", ".git/**", "**/.gradle/**", "**/.kotlin/**")
         },
     ).withPropertyName("repositoryManifests").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()

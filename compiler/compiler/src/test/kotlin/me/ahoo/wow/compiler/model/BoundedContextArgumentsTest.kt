@@ -188,6 +188,6 @@ class BoundedContextArgumentsTest {
 
     /** The one context of the Manifest fragment [compilation] generated. */
     private fun context(compilation: KotlinCompilation) = compilation.workingDir.walkTopDown()
-        .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+        .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         .let { ManifestFragmentFixtures.read(it).contexts.single() }
 }

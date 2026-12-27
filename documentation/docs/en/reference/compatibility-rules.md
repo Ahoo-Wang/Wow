@@ -88,7 +88,7 @@ Also raise `@Revision` when adding a new enum constant or subtype that an older 
 
 ### Travelling upgrades on published streams
 
-For an aggregate that publishes a stream, the compiler writes `META-INF/wow/event-upgrades/<module>.json` recording the earliest revision reachable via `@Upgrade` functions declared on the event class's companion object (in the `*-api` module). `baseline.json` records this under `eventUpgrades`:
+For an aggregate that publishes a stream, the compiler writes `META-INF/wow/event-upgrades/<context>/<module>.json` recording the earliest revision reachable via `@Upgrade` functions declared on the event class's companion object (in the `*-api` module). `baseline.json` records this under `eventUpgrades`:
 
 - Raising that earliest revision (e.g. bumping `@Revision` while leaving `@Upgrade` in the domain module, or removing an `@Upgrade` from the event class) is **breaking**, because typed JVM consumers on the new API would permanently park older published records.
 - Raising an event's `@Revision` on a published stream still prints a note that Manifest-generated consumers (TypeScript / generated JVM clients) read only the latest revision in 10.0.

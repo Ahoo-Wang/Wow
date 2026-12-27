@@ -24,10 +24,10 @@ import me.ahoo.wow.gradle.WowPlugin.Companion.CONTRACT_ELEMENTS
 import me.ahoo.wow.gradle.WowPlugin.Companion.GENERATE_CONTRACT_TASK
 import me.ahoo.wow.gradle.WowPlugin.Companion.GENERATE_FRAGMENT_TASK
 import me.ahoo.wow.gradle.WowPlugin.Companion.KOTLIN_JVM
-import me.ahoo.wow.gradle.WowPlugin.Companion.fragmentName
 import me.ahoo.wow.gradle.WowPlugin.Companion.kspVersion
 import me.ahoo.wow.gradle.WowPlugin.Companion.missingKotlinJvm
 import me.ahoo.wow.gradle.WowPlugin.Companion.missingKsp
+import me.ahoo.wow.gradle.WowPlugin.Companion.moduleName
 import me.ahoo.wow.gradle.WowPlugin.Companion.requireKotlin
 import me.ahoo.wow.gradle.WowPlugin.Companion.version
 import org.gradle.api.DefaultTask
@@ -339,7 +339,7 @@ internal object DomainRole {
     ) {
         applyKsp(project, id)
         kspArg(project, MODEL_OPTION, "generate")
-        kspArg(project, MODULE_OPTION, fragmentName(project.path))
+        kspArg(project, MODULE_OPTION, moduleName(project.path))
         kspArg(project, ContextArgument(extension.context))
         val collectLeaves = project.tasks.register(COLLECT_QUERY_LEAVES_TASK, CollectQueryLeaves::class.java) { task ->
             task.description = "Collects query leaves from this module and its classpath's schema overrides."

@@ -46,7 +46,7 @@ class NoOpProjections : ModelProvider {
     }
 
     companion object {
-        /** The benchmark server's Manifest fragment, named after its project path. */
-        const val FRAGMENT: String = "META-INF/wow/manifest/benchmark-server.json"
+        /** The benchmark server's Manifest fragment, named after its bounded context and project path. */
+        const val FRAGMENT: String = "META-INF/wow/manifest/${TransferContext.NAME}/benchmark-server.json"
     }
 }

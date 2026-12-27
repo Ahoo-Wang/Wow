@@ -381,7 +381,7 @@ fun main() = runWowLocal {
 }
 ```
 
-List called services before their callers so each service receives its peers' internal URLs (`wow.peers.<context>.url`). Pass `-Dwow-local.ports=random` for ephemeral ports and `-Dwow-local.exit-on-stdin-eof=true` to stop automatically when a parent test runner closes stdin. See [eShop](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop) (`./gradlew :eshop-e2e:eshopLocal`) for a complete five-service setup.
+List called services before their callers so each service receives its peers' internal URLs (`wow.peers.<context>.url`). Pass `-Dwow-local.ports=random` for ephemeral ports and `-Dwow-local.exit-on-stdin-eof=true` to stop automatically when a parent test runner closes stdin. Polyrepo builds that share subproject paths such as `:domain` (combined via Gradle `includeBuild`) coexist on one classpath out of the box because fragments are namespaced under their bounded context (`META-INF/wow/manifest/<context>/<module>.json`); set `wow { service = "…" }` on each service, give included builds distinct Maven `group`s (or explicit dependency substitutions), and pass per-service Spring settings via `properties`. See [eShop](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop) (`./gradlew :eshop-e2e:eshopLocal`) for a complete five-service setup.
 
 ## Where to go next
 

@@ -109,7 +109,7 @@ class EShopOpenApiSnapshotTest {
          */
         fun manifest(context: String): Manifest {
             val loader = javaClass.classLoader
-            val source = "${Manifest.FRAGMENT_DIRECTORY}/eshop-$context-domain.json"
+            val source = "${Manifest.FRAGMENT_DIRECTORY}/eshop-$context/eshop-$context-domain.json"
             val bytes = checkNotNull(loader.getResourceAsStream(source)) { "$source is not on the class path" }
                 .use { it.readBytes() }
             val fragment = ManifestTree.read(

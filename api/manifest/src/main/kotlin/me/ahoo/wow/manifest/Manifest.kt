@@ -22,7 +22,7 @@ import me.ahoo.wow.api.problem.RetryAdvice
  * commands and events they speak, and their subscriptions, with the JSON Schema 2020-12 of every payload in [defs]
  * (written `$defs`).
  *
- * The same type holds a module's **fragment** (`META-INF/wow/manifest/<module>.json`, without [service]) and a
+ * The same type holds a module's **fragment** (`META-INF/wow/manifest/<context>/<module>.json`, without [service]) and a
  * service's merged Manifest ([ManifestMerger]). It is plain data: [ManifestTree] turns it into the JSON tree any
  * JSON library writes, and reads it back.
  *
@@ -123,7 +123,7 @@ class Manifest @InternalWowApi constructor(
         /** The format version of this structure; a reader refuses another. */
         const val FORMAT: Int = 1
 
-        /** Where a module's fragment lives on the classpath: `META-INF/wow/manifest/<module>.json`. */
+        /** Where a module's fragment lives on the classpath: `META-INF/wow/manifest/<context>/<module>.json`. */
         const val FRAGMENT_DIRECTORY: String = "META-INF/wow/manifest"
 
         /**
@@ -135,7 +135,7 @@ class Manifest @InternalWowApi constructor(
 
         /**
          * Where a module lists, beside its fragment, the earliest revision a typed consumer of another context reads of
-         * each of its events whose class comes from a dependency, its api module (`<module>.json`,
+         * each of its events whose class comes from a dependency, its api module (`<context>/<module>.json`,
          * `context.aggregate.Event` to that revision, the event's own when its class carries no `@Upgrade` function;
          * none when no event's does): what the compiler writes and the Manifest gate reads (#7644).
          */

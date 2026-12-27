@@ -262,7 +262,7 @@ jobs:
           VIEWS_HOME: ${{ github.workspace }}/platform/view-store/view-store-server/build/install/view-store-server
           VIEWS_MANIFEST: ${{ github.workspace }}/platform/view-store/view-store-server/manifest/baseline.json
           MIGRATE_HOME: ${{ github.workspace }}/migration/migrate-data/build/install/migrate-data
-          MANIFEST: ${{ github.workspace }}/test/migration-rehearsal/build/wow/manifest-fragment/META-INF/wow/manifest/migration-rehearsal.json
+          MANIFEST: ${{ github.workspace }}/test/migration-rehearsal/build/wow/manifest-fragment/META-INF/wow/manifest/example/migration-rehearsal.json
           WORK: ${{ runner.temp }}/rehearsal
           ORDERS: ${{ needs.settings.outputs.orders }}
           DUAL_RUN_SECONDS: ${{ needs.settings.outputs.dual_run_seconds }}
