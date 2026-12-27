@@ -88,7 +88,7 @@ outline: deep
 
 ### 发布流上随 API 流转的升级函数 {#travelling-upgrades-on-published-streams}
 
-对于发布事件流的聚合，编译器会生成 `META-INF/wow/event-upgrades/<module>.json`，记录事件类伴生对象（位于 `*-api` 模块）中 `@Upgrade` 链所能覆盖的最早修订号，并记录在 `baseline.json` 的 `eventUpgrades` 字段中：
+对于发布事件流的聚合，编译器会生成 `META-INF/wow/event-upgrades/<context>/<module>.json`，记录事件类伴生对象（位于 `*-api` 模块）中 `@Upgrade` 链所能覆盖的最早修订号，并记录在 `baseline.json` 的 `eventUpgrades` 字段中：
 
 - 提高该最早修订号（例如提升 `@Revision` 却将 `@Upgrade` 留在领域模块，或从事件类移除已有 `@Upgrade`）属于**破坏性**，因为采用新 API 的强类型 JVM 消费者会永久停放旧修订号记录。
 - 提升已发布流事件的 `@Revision` 时，检查器会提示基于 Manifest 生成的消费者（TypeScript 或生成的 JVM 客户端）在 10.0 中仅读取最新修订号。
