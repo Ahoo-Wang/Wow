@@ -80,7 +80,7 @@ On the very commit that is released:
 
    `--ref main` runs the head of `main`. If that has moved on, push a branch at the release commit and name it instead.
 
-3. **Ask admission, then the owner.** A dry run on that commit, in a clone with the whole history, names all that would refuse the version, and starts nothing. Only two reasons may be left, and both go with step 4: the GitHub release is missing, and so an `x.Y.0` names none of its breaks. Compare that list with the notes:
+3. **Ask admission, then the owner.** A dry run on that commit, in a clone with the whole history, names all that would refuse the version, and starts nothing. For an `x.Y.0`, `--dry-run` also checks live `draft` and `triage` security advisories under an admin `gh` login (counts and severities only); the tag run checks #9899 alone. Only two reasons may be left, and both go with step 4: the GitHub release is missing, and so an `x.Y.0` names none of its breaks. Compare that list with the notes:
 
    ```bash
    GITHUB_REPOSITORY=Ahoo-Wang/Wow node .github/scripts/release-admission.mjs --dry-run   # [<version>]: earlier, before the commit carries it

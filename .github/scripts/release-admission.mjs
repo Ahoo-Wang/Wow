@@ -69,10 +69,17 @@ import { publishedNames } from './publish-npm.mjs';
 //    <version>` and labelled `read-through`, closed as completed.
 // 7. No open issue carries `violates-principles`, but for those an exception
 //    of exceptions.md names that has not ended; nor is the one open that stands
-//    for the violations only private advisories describe. No exception has
-//    ended, and principles.md marks no check as wanted by this version (缺).
-//    That it names a test for every article of the constitution is a test of
-//    ours, so the full ci.yml run holds it.
+//    for the violations only private advisories describe. During a pre-tag
+//    `--dry-run` (under a `gh` login with private advisory access), an x.Y.0
+//    also queries GitHub's live private security advisories (`state=triage`
+//    then `state=draft`, plus a `state=closed` positive control proving private
+//    advisory visibility, failing closed with sanitized errors and reporting
+//    only aggregate counts and severities, never GHSA IDs or details);
+//    exceptions on #9899 do not waive this dry-run check, and the tag workflow
+//    checks #9899 alone so it requires no extra token permission. No exception
+//    has ended, and principles.md marks no check as wanted by this version
+//    (缺). That it names a test for every article of the constitution is a test
+//    of ours, so the full ci.yml run holds it.
 // 8. The milestone of the version, `10.0.1`, or `10.1` or `10.1.0` for 10.1.0,
 //    has no open issue: what a stable version freezes cannot be put right after
 //    it. An x.Y.0 has one; a patch without one is only told so.
@@ -223,6 +230,191 @@ export async function fetchReleaseNotes(repo, tag, { json, pages }) {
         (b.id ?? 0) - (a.id ?? 0),
     )[0];
   return match ? (match.body ?? '') : undefined;
+}
+
+/**
+ * Unresolved repository security advisory states checked before tagging an
+ * x.Y.0 release. Queried in `triage` -> `draft` order so an advisory promoted
+ * between requests cannot slip past both queries.
+ */
+export const SECURITY_ADVISORY_STATES = ['triage', 'draft'];
+
+const DISPLAY_ADVISORY_STATES = ['draft', 'triage'];
+const OPEN_ADVISORY_STATES = new Set(SECURITY_ADVISORY_STATES);
+const RESOLVED_ADVISORY_STATES = new Set(['published', 'closed', 'withdrawn']);
+const SECURITY_SEVERITIES = ['critical', 'high', 'medium', 'low'];
+const ALLOWED_SEVERITIES = new Set(SECURITY_SEVERITIES);
+
+/**
+ * Strips raw payload fragments and stderr details from security-advisory API
+ * errors so malformed JSON (`SyntaxError`) or `gh` stderr can never leak GHSA
+ * IDs or vulnerability text. Never attaches `cause`.
+ */
+function sanitizeAdvisoryError(state, error) {
+  if (error instanceof SyntaxError)
+    return new Error(`${state}: invalid JSON response`);
+  const detail = [error?.stderr, error?.message]
+    .filter(value => value != null)
+    .map(value =>
+      Buffer.isBuffer(value) ? value.toString('utf8') : String(value),
+    )
+    .join('\n');
+  const http = /\bHTTP ([45]\d{2})\b/.exec(detail);
+  if (http) return new Error(`${state}: HTTP ${http[1]}`);
+  if (
+    detail === `${state}: unexpected response shape` ||
+    detail === `${state}: unexpected advisory entry` ||
+    detail === `${state}: unexpected advisory state`
+  )
+    return new Error(detail);
+  return new Error(`${state}: unreadable answer`);
+}
+
+/**
+ * Reads all pages of one unresolved security advisory state (`triage` or
+ * `draft`) from GitHub's paginated REST endpoint. Returns `{ state, severity }`
+ * summaries only (stripping GHSA IDs, URLs, titles and descriptions). Fails
+ * closed with sanitized fixed-text errors on API, JSON or shape failures.
+ */
+export async function fetchSecurityAdvisoriesForState(repo, state, { pages }) {
+  let result;
+  try {
+    result = await pages(
+      `repos/${repo}/security-advisories?state=${state}&per_page=100`,
+    );
+  } catch (error) {
+    throw sanitizeAdvisoryError(state, error);
+  }
+  if (
+    !Array.isArray(result) ||
+    result.length === 0 ||
+    !result.every(Array.isArray)
+  )
+    throw new Error(`${state}: unexpected response shape`);
+  const seenIds = new Set();
+  const entries = [];
+  for (const advisory of result.flat()) {
+    if (!advisory || typeof advisory !== 'object' || Array.isArray(advisory))
+      throw new Error(`${state}: unexpected advisory entry`);
+    if (typeof advisory.state !== 'string')
+      throw new Error(`${state}: unexpected advisory state`);
+    const itemState = advisory.state.trim().toLowerCase();
+    if (itemState !== state) {
+      if (
+        RESOLVED_ADVISORY_STATES.has(itemState) ||
+        OPEN_ADVISORY_STATES.has(itemState)
+      )
+        continue;
+      throw new Error(`${state}: unexpected advisory state`);
+    }
+    const ghsaId =
+      typeof advisory.ghsa_id === 'string' && advisory.ghsa_id.trim()
+        ? advisory.ghsa_id.trim()
+        : undefined;
+    if (ghsaId !== undefined) {
+      if (seenIds.has(ghsaId)) continue;
+      seenIds.add(ghsaId);
+    }
+    const rawSeverity =
+      typeof advisory.severity === 'string'
+        ? advisory.severity.trim().toLowerCase()
+        : '';
+    const severity = ALLOWED_SEVERITIES.has(rawSeverity)
+      ? rawSeverity
+      : 'unknown';
+    entries.push({ state, severity });
+  }
+  return entries;
+}
+
+/**
+ * Reads all open private repository security advisories in `triage` and `draft`
+ * states from GitHub's paginated REST endpoint. Returns `{ draft, triage }`
+ * containing only `{ state, severity }` summaries. Fails closed with sanitized
+ * errors on API, JSON or shape failures.
+ */
+export async function fetchOpenSecurityAdvisories(repo, { pages }) {
+  const byState = {};
+  for (const state of SECURITY_ADVISORY_STATES)
+    byState[state] = await fetchSecurityAdvisoriesForState(repo, state, {
+      pages,
+    });
+  return byState;
+}
+
+/**
+ * Positive control proving the caller's `gh` login can read unpublished
+ * private security advisories on `repo`. GitHub returns HTTP 200 `[]` (not
+ * 403) to logins without advisory access; requiring at least one `closed`
+ * advisory catches silent empty responses before accepting a zero count.
+ */
+export async function requirePrivateAdvisoryAccess(repo, { json }) {
+  let result;
+  try {
+    result = await json(
+      `repos/${repo}/security-advisories?state=closed&per_page=1`,
+    );
+  } catch (error) {
+    throw sanitizeAdvisoryError('closed', error);
+  }
+  if (!Array.isArray(result))
+    throw new Error('closed: unexpected response shape');
+  for (const advisory of result) {
+    if (!advisory || typeof advisory !== 'object' || Array.isArray(advisory))
+      throw new Error('closed: unexpected advisory entry');
+    if (
+      typeof advisory.state !== 'string' ||
+      advisory.state.trim().toLowerCase() !== 'closed'
+    )
+      throw new Error('closed: unexpected advisory state');
+  }
+  assert.ok(
+    result.length > 0,
+    'this gh login cannot be shown to read private security advisories (state=closed returned none); run --dry-run under a login with repository security advisory access',
+  );
+}
+
+/**
+ * Refuses an x.Y.0 pre-tag dry run while any private security advisory in
+ * `draft` or `triage` remains open. Reports ONLY aggregate counts and
+ * severities (principles.md, "发布"), never GHSA IDs, URLs, titles or details.
+ */
+export function requireNoOpenSecurityAdvisories(advisoriesByState) {
+  assert.ok(
+    advisoriesByState &&
+      typeof advisoriesByState === 'object' &&
+      !Array.isArray(advisoriesByState),
+    'security advisories must be grouped by state',
+  );
+  const parts = [];
+  let total = 0;
+  for (const state of DISPLAY_ADVISORY_STATES) {
+    const list = advisoriesByState[state];
+    assert.ok(
+      Array.isArray(list),
+      `${state} security advisories must be an array`,
+    );
+    if (list.length === 0) continue;
+    total += list.length;
+    const counts = new Map();
+    for (const advisory of list) {
+      const raw =
+        typeof advisory?.severity === 'string'
+          ? advisory.severity.trim().toLowerCase()
+          : '';
+      const severity = ALLOWED_SEVERITIES.has(raw) ? raw : 'unknown';
+      counts.set(severity, (counts.get(severity) ?? 0) + 1);
+    }
+    const breakdown = [...SECURITY_SEVERITIES, 'unknown']
+      .filter(severity => counts.has(severity))
+      .map(severity => `${counts.get(severity)} ${severity}`)
+      .join(', ');
+    parts.push(`${state}: ${breakdown}`);
+  }
+  if (total === 0) return;
+  assert.fail(
+    `${total} open private security advisory(ies) remain (${parts.join('; ')}). Never publish an advisory early to clear this gate; fix and close each private advisory (reopening after release if disclosure is pending), or confirm disposition with the owner before tagging an x.Y.0 release (exceptions on #${SECURITY_ISSUE} do not waive this check)`,
+  );
 }
 
 /** Remote branches a release commit may come from. */
@@ -790,6 +982,24 @@ export async function admit({
         `known violations of the principles are open: ${[...new Set(open)].map(number => `#${number}`).join(', ')}. Fix each, refuse the case or declare it unsupported, and close its issue; or ask the owner for an exception whose heading names it`,
       );
     });
+    if (dryRun) {
+      const openByState = { draft: [], triage: [] };
+      for (const state of SECURITY_ADVISORY_STATES) {
+        await ask(`the private security advisories in ${state}`, async () => {
+          openByState[state] = await fetchSecurityAdvisoriesForState(
+            repo,
+            state,
+            { pages },
+          );
+        });
+      }
+      await ask('private security advisory access', () =>
+        requirePrivateAdvisoryAccess(repo, { json }),
+      );
+      await ask('the private security advisories', () =>
+        requireNoOpenSecurityAdvisories(openByState),
+      );
+    }
     await ask('the checks the principles want', () => {
       const wanted = checksWanted(read(PRINCIPLES), version);
       assert.ok(
