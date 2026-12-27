@@ -28,8 +28,26 @@ import kotlin.reflect.full.primaryConstructor
  * its Kotlin type argument does, at any depth, and a reference among them is what it refers to, or null.
  */
 internal class ContainerWriter(private val writer: SchemaWriter) {
-    /** Containers currently being expanded, so a self-recursive collection subclass (`class Chain : ArrayList<Chain>()`) stops. */
-    private val expanding = HashSet<SchemaType>()
+    /**
+     * The containers being expanded in place since the last definition was entered, so one that holds itself with no
+     * definition in between (`class Chain : ArrayList<Chain>()`) stops.
+     */
+    private var expanding = HashSet<SchemaType>()
+
+    /**
+     * Enters a `$defs` definition, which ends what is expanded in place, and answers the containers expanded around it:
+     * a class is written alike whether it is first met alone or in a container that it holds too (#10484).
+     */
+    fun enterDefinition(): HashSet<SchemaType> {
+        val saved = expanding
+        expanding = HashSet()
+        return saved
+    }
+
+    /** Restores the containers [saved] by [enterDefinition]. */
+    fun exitDefinition(saved: HashSet<SchemaType>) {
+        expanding = saved
+    }
 
     /**
      * The schema of a value of [type] when it is a container, its elements typed by the arguments of [kotlinType] where

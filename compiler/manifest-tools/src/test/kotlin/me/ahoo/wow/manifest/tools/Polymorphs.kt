@@ -15,7 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.Manifest
 
-/** Reading a polymorphic type's schema, wherever the generator puts it: a definition, or inlined at its one use. */
+/** Reading a polymorphic type's schema wherever it is: a definition, in a property that lists its subtypes, or nested. */
 object Polymorphs {
     /** [schema], or the definition it refers to (following chained `$ref`s). */
     fun resolved(defs: Map<String, Any?>, schema: Map<*, *>, seen: Set<String> = emptySet()): Map<*, *> {

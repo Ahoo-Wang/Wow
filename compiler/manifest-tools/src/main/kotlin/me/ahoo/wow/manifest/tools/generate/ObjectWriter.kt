@@ -24,6 +24,7 @@ import kotlin.reflect.KClass
 /** Writes the objects Wow's JSON writes property by property. */
 internal class ObjectWriter(private val writer: SchemaWriter, private val members: MemberWriter) {
     private val held = ObjectMembers(writer.inputs.models)
+    private val parts = UnwrappedParts(writer)
 
     /** Writes into [schema] the object a value of [type] is: its properties by name (always `{}` when empty) and required names. */
     fun write(schema: ObjectNode, type: SchemaType) {
@@ -42,7 +43,8 @@ internal class ObjectWriter(private val writer: SchemaWriter, private val member
     /**
      * The object of [type] with each unwrapped member's properties and required names merged directly into its own
      * `properties` and `required` (no `allOf` part, #10484); null for a class of no unwrapped member. A member a reader
-     * may find left out requires none of its properties, and a colliding wire property name is refused.
+     * may find left out requires none of its properties, a colliding wire property name is refused, and so is a class
+     * whose declared schema is no flat object ([UnwrappedParts]).
      */
     fun unwrappedOf(type: SchemaType): Written? {
         if (!DeclaredSchemas.isOwn(type.raw) || type.raw.isEnum) return null
@@ -70,7 +72,7 @@ internal class ObjectWriter(private val writer: SchemaWriter, private val member
                     "the class its member writes.",
             )
         }
-        val part = writer.inlined(heldType)
+        val part = parts.of(heldType, source)
         val leftOut = writer.inputs.leftOut.contains(type, member.property)
         merged.merge(part, member, source, leftOut)
     }

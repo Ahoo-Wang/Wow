@@ -15,9 +15,16 @@ outline: deep
 `manifest/baseline.json` 记录两个兼容性头字段（而非服务的次版本或补丁版本号）：
 
 - **`line`**：服务的兼容主版本线（例如 `10`）。
-- **`generatorRevision`**：产出该基线的 schema 生成器修订号（当前为 `2`）。
+- **`generatorRevision`**：产出该基线的 schema 生成器修订号（当前为 `3`）。
 
-当升级 Wow 提升了 `generatorRevision` 时，`checkWowManifest` 会先报告生成器修订号不匹配，并提示运行 `updateWowManifestBaseline`，避免误报破坏性变更。跨生成器修订号更新基线时，仍会按常规规则对比命名结构（上下文、聚合、命令、事件、修订号、别名、调度、订阅），同时接受 `$defs` 格式演进。从修订号 `1 → 2` 升级时仍会比较 schema，因为修订号 2 仅新增了 Jackson 读取元数据（`x-wow-json-alias`、`x-wow-given-up`、`x-wow-json-reader`）：
+当升级 Wow 提升了 `generatorRevision` 时，`checkWowManifest` 会先报告生成器修订号不匹配，并提示运行 `updateWowManifestBaseline`，避免误报破坏性变更。跨生成器修订号更新基线时，仍会按常规规则对比命名结构（上下文、聚合、命令、事件、修订号、别名、调度、订阅），同时接受 `$defs` 格式演进。修订号为 `1` 或 `2` 的基线还会比较 schema，因此更新到修订号 `3` 时仍会拒绝真正的破坏，并保留基线守护的字段名。
+
+修订号 `3` 只改变 schema 的写法，不改变其含义，因此模型未变时，更新不会出现破坏性或不可读变更：
+- 每个类、枚举与多态类型无论被使用几次都只有一个定义；只有一个子类型的类型写成单元素的 `anyOf`，只有一个值的枚举写成单元素的 `enum`。
+- 联合类型写明类型标识所在位置（`x-wow-type-id`）；自身属性即类型标识的子类型（`EXISTING_PROPERTY`）把 `const` 写在该属性上，不再放在 `allOf` 部分里。
+- 展开成员的属性直接位于持有它的对象中，其 `@JsonAlias` 旧名列在实际写出的属性名之下。
+
+修订号 `2` 新增了 Jackson 读取元数据（`x-wow-json-alias`、`x-wow-given-up`、`x-wow-json-reader`），修订号 `1` 的基线没有这些信息：
 - 原有的 `@JsonAlias` 旧名会带一次警告放行；若本次构建是*新加*别名，请改为提升事件 `@Revision`。
 - 修订号 1 无法区分 `@JsonAnySetter`（开放读取）与 `@JsonAppend`（仅额外写出）；若本次构建将前者改为后者，请提升事件 `@Revision`。
 - 旧基线里以 `type: "string"` 记录的数值、布尔或可空 `@JsonValue` 枚举，会按其序列化常量的 JSON 类型且不施加 `format` 放行比对。

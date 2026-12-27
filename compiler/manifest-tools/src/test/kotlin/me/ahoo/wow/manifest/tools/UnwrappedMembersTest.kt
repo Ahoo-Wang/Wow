@@ -98,8 +98,8 @@ data class UoMixed(
 data class UoMikePart(val mikeField: String)
 
 /**
- * An unwrapped member's type lists its properties in an `allOf` part, named as Jackson writes them: with the member's
- * prefix and suffix, its `required` names as well as its `properties` (#7405), at every depth.
+ * An unwrapped member's properties stand among its holder's, named as Jackson writes them: with the member's prefix and
+ * suffix, its `required` names as well as its `properties` (#7405), at every depth.
  */
 class UnwrappedMembersTest {
     private fun schemaOf(type: Class<*>): Map<String, Any?> =

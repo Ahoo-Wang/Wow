@@ -41,7 +41,6 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.aliases
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.covers
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.isReadOnly
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectProperties
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectRequired
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ownOrObjectTypes
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refers
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.requireList
@@ -268,8 +267,10 @@ internal class SchemaCompatibility(
         fun compare(path: String, baseline: Any?, current: Any?, queryPath: String?) {
             val pair = if (refers(baseline) && refers(current)) baseline to current else null
             if (pair != null && !comparing.add(pair)) return
-            val resolvedOld = resolve(baseline, baselineDefs, source = baselineSource, path = path)
-            val resolvedNew = resolve(current, currentDefs, source = currentSource, path = path)
+            val writtenOld = resolve(baseline, baselineDefs, source = baselineSource, path = path)
+            val writtenNew = resolve(current, currentDefs, source = currentSource, path = path)
+            val resolvedOld = asTypeIdAgainst(writtenOld, writtenNew, baselineDefs, baselineSource, path)
+            val resolvedNew = asTypeIdAgainst(writtenNew, writtenOld, currentDefs, currentSource, path)
             val unionOld =
                 asUnionAgainst(resolvedOld, resolvedNew, baselineDefs, baselineSource, path, wrapPlain = true)
             val unionNew = asUnionAgainst(resolvedNew, resolvedOld, currentDefs, currentSource, path)
@@ -390,8 +391,8 @@ internal class SchemaCompatibility(
         private fun compareProperties(path: String, old: Map<String, Any?>, new: Map<String, Any?>, queryPath: String?) {
             val oldProperties = objectProperties(old, baselineDefs, baselineSource, path)
             val newProperties = objectProperties(new, currentDefs, currentSource, path)
-            val oldRequired = requiredOf(old, oldProperties, baselineDefs, baselineSource, path)
-            val newRequired = requiredOf(new, newProperties, currentDefs, currentSource, path)
+            val oldRequired = requiredOf(old, oldProperties, newProperties, baselineDefs, baselineSource, path)
+            val newRequired = requiredOf(new, newProperties, oldProperties, currentDefs, currentSource, path)
             val settled = compareReads(path, old, new)
             val renamedTo = mutableSetOf<String>()
             (oldProperties - settled).forEach { (name, schema) ->
@@ -469,21 +470,6 @@ internal class SchemaCompatibility(
             if (now && !was) breaking(path, "field made write-only: its readers no longer get it")
             if (was && !now) additive(path, WRITE_ONLY_REMOVED)
             return was && now
-        }
-
-        /** The properties [schema] requires (excluding `readOnly` when reading). */
-        private fun requiredOf(
-            schema: Map<String, Any?>,
-            properties: Map<String, Any?>,
-            defs: Map<String, Any?>,
-            source: String,
-            path: String,
-        ): Set<String> {
-            val required = objectRequired(schema, defs, source, path)
-            if (direction == SchemaDirection.OUTPUT) return required
-            return required.filterTo(
-                mutableSetOf()
-            ) { !isReadOnly(properties[it], defs, source = source, path = "$path.$it") }
         }
 
         /**

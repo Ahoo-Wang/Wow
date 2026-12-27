@@ -32,7 +32,7 @@ import java.net.URLClassLoader
  * module's build meets it (#7869): one source run through the model processor, then the generation over the
  * processor's own fragment, constants and classes. The schema describes a property of a type listing two or more as
  * the alternatives of the classes listed (`anyOf`), which [StateFields] takes as a leaf, and the compiler's
- * `<State>Properties` ends the property's path there too; a type listing one is that class alone (`allOf` of it), whose
+ * `<State>Properties` ends the property's path there too; a type listing one is an `anyOf` of that class alone, whose
  * paths the schema holds, and the compiler's path continues into the type. Either way the fragment completes: every
  * constant names a path the state's schema holds. The compiler's `QueryPropertiesSubtypesTest` holds the constants of
  * the same shapes.

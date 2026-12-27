@@ -89,7 +89,7 @@ class TypeArgumentsTest {
 
     private fun ref(key: String) = mapOf("\$ref" to Manifest.schemaRef(key))
 
-    /** [node] itself, or the definition it refers to: a type used once is written in place. */
+    /** [node] itself, or the definition it refers to. */
     @Suppress("UNCHECKED_CAST")
     private fun resolved(node: Any?): Map<String, Any?> {
         val map = node as Map<String, Any?>

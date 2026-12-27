@@ -53,8 +53,8 @@ internal class GenerationInputs(
  * Writes the JSON Schemas (2020-12) of a Manifest's `$defs` from the walked model of what Wow's JSON writes and reads
  * (`WrittenModel`), in one pass over the classes a fragment names:
  *
- * - each class asked for is a definition, and so is each type referred to more than once, itself included; a type
- *   referred to once is written in its place, as every list, set, array and Jackson tree is ([Definitions]);
+ * - each class, enumeration and union is one definition, and every place that holds it refers to it, however often it
+ *   is used ([Definitions]); a scalar, a list, a set, an array, a map and a Jackson tree are written in their place;
  * - an object's properties are the ones the model holds ([ObjectWriter]), a value is written by its scalar, its
  *   enumeration's constants or its containers ([ValueWriter], [ContainerWriter]), and one of a type id as the classes
  *   it may be of ([UnionWriter]);
@@ -71,8 +71,9 @@ internal class ModelSchemaGenerator(private val inputs: GenerationInputs, privat
     )
 
     /**
-     * The schemas of [types], each under its key, of the classes the declared schemas used refer to, and of each type
-     * they refer to more than once, but those of the [existing] definitions, together with collected property indexes.
+     * The schemas of [types], each under its key, of the classes the declared schemas used refer to, and of each class,
+     * enumeration and union they hold, but those of the [existing] definitions, together with collected property
+     * indexes.
      */
     fun generate(types: Map<String, Class<*>>, existing: Set<String> = emptySet()): Generated =
         generateResolved(types.mapValues { (_, type) -> SchemaTypes.of(type) }, existing)
@@ -86,7 +87,7 @@ internal class ModelSchemaGenerator(private val inputs: GenerationInputs, privat
         generateResolved(mapOf(key to type), existing).schemas
 
     private fun generateResolved(types: Map<String, SchemaType>, existing: Set<String>): Generated {
-        val writer = SchemaWriter(inputs)
+        val writer = SchemaWriter(inputs, load)
         val roots = LinkedHashMap<String, ObjectNode>()
         types.forEach { (key, type) -> roots[key] = writer.reference(type) }
         val seen = HashSet(roots.keys + existing)
@@ -136,8 +137,11 @@ internal enum class Stage {
  */
 internal class Written(val schema: ObjectNode, val inline: Boolean = false, val described: Boolean = true)
 
-/** Writes types, one run's, into the places that hold them and the [definitions] these refer to. */
-internal class SchemaWriter(val inputs: GenerationInputs) {
+/**
+ * Writes types, one run's, into the places that hold them and the [definitions] these refer to; [load] finds a class a
+ * declared schema refers to.
+ */
+internal class SchemaWriter(val inputs: GenerationInputs, val load: (String) -> Class<*>?) {
     val definitions = Definitions()
     val declared = DeclaredSchemas(inputs.declared)
     val containers = ContainerWriter(this)
@@ -178,14 +182,16 @@ internal class SchemaWriter(val inputs: GenerationInputs) {
         if (!inPlace) {
             val schema = definitions.define(key)
             definitions.refer(key, place, nullable)
-            val saved = unions.enterDefinition()
+            val inlining = unions.enterDefinition()
+            val expanding = containers.enterDefinition()
             try {
                 val written = writtenOf(type, after)
                 val described = fill(schema, type, written, item)
                 if (described) SchemaMerging.mergeMissing(schema, wordsOf(type, schema))
                 describe(schema, type)
             } finally {
-                unions.exitDefinition(saved)
+                containers.exitDefinition(expanding)
+                unions.exitDefinition(inlining)
             }
             return
         }

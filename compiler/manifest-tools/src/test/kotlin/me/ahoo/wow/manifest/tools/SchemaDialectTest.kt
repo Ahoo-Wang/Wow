@@ -239,6 +239,55 @@ class SchemaDialectTest {
     }
 
     @Test
+    fun `the canonical spelling check lets a class's own object stand in place where a type id is around it alone`() {
+        fun self(properties: Map<String, Any?>, required: List<String>) = mapOf(
+            "type" to "object",
+            "properties" to properties,
+            "required" to required,
+            "x-wow-class" to "shop.Self",
+        )
+        val leaf = self(mapOf("id" to mapOf("type" to "string")), listOf("id"))
+        // Within itself by a property beside others, which is no wrapper around it.
+        canonicalProblems(
+            mapOf("shop.Self" to self(mapOf("id" to mapOf("type" to "string"), "next" to leaf), listOf("id"))),
+        ).assert().containsExactly(
+            "shop.Self.next inlines class/enum/union shop.Self instead of referencing \$defs",
+        )
+        // A subtype in the union of another class.
+        fun union(own: String) = mapOf(
+            "shop.Pay" to mapOf(
+                "anyOf" to listOf(leaf + ("x-wow-class" to own), mapOf("\$ref" to "#/\$defs/shop.Card")),
+                "x-wow-type-id" to mapOf("property" to "kind"),
+                "x-wow-class" to "shop.Pay",
+            ),
+        )
+        canonicalProblems(union("shop.Cash")).assert().isNotEmpty()
+        // What stands in place: an open class's own object in the union it names, and an object its type id wraps.
+        canonicalProblems(union("shop.Pay")).assert().isEmpty()
+        canonicalProblems(mapOf("shop.Self" to self(mapOf("self" to leaf), listOf("self")))).assert().isEmpty()
+        val tuple = listOf(mapOf("type" to "string", "const" to "self"), leaf)
+        canonicalProblems(
+            mapOf("shop.Self" to mapOf("type" to "array", "prefixItems" to tuple, "x-wow-class" to "shop.Self")),
+        ).assert().isEmpty()
+    }
+
+    @Test
+    fun `an open class that lists itself has its own object in its union, and nothing else in place`() {
+        listOf(
+            PolymorphicEdgeSchemasTest.SelfPayState::class.java,
+            PolymorphicEdgeSchemasTest.ExistingSelfPayState::class.java,
+            PolymorphicEdgeSchemasTest.WrappedObjSelfState::class.java,
+            PolymorphicEdgeSchemasTest.WrappedArrSelfState::class.java,
+            PolymorphicEdgeSchemasTest.RecursiveSelfState::class.java,
+        ).forEach { state ->
+            canonicalProblems(written(state)).assert().describedAs(state.simpleName).isEmpty()
+        }
+        val payment = written(PolymorphicEdgeSchemasTest.SelfPayState::class.java).values.map { it as Map<*, *> }
+            .single { it[SchemaDialect.CLASS] == PolymorphicEdgeSchemasTest.SelfPay::class.java.name }
+        (payment["anyOf"] as List<*>).map { "\$ref" in it as Map<*, *> }.assert().containsExactly(false, true)
+    }
+
+    @Test
     fun `every Manifest of the repository satisfies the closed dialect in its definitions, but the known failures`() {
         val root = File(requireNotNull(System.getProperty(SelfComparisonTest.ROOT)))
         val found = root.walkTopDown()
@@ -271,7 +320,7 @@ class SchemaDialectTest {
             val out = mutableListOf<String>()
             defs.forEach { (key, raw) ->
                 val def = raw as? Map<*, *> ?: return@forEach
-                checkCanonical(def, key, isRoot = true, parentClass = def[SchemaDialect.CLASS] as? String, out = out)
+                checkCanonical(def, key, isRoot = true, ownClass = null, out = out)
             }
             return out
         }
@@ -280,12 +329,12 @@ class SchemaDialectTest {
             node: Map<*, *>,
             path: String,
             isRoot: Boolean,
-            parentClass: String?,
+            ownClass: String?,
             out: MutableList<String>,
         ) {
             val nodeClass = node[SchemaDialect.CLASS] as? String
             val anyOf = node["anyOf"] as? List<*>
-            checkCanonicalNode(node, path, isRoot, parentClass, nodeClass, anyOf, out)
+            checkCanonicalNode(node, path, isRoot, ownClass, nodeClass, anyOf, out)
             checkCanonicalChildren(node, path, nodeClass, anyOf, out)
         }
 
@@ -293,7 +342,7 @@ class SchemaDialectTest {
             node: Map<*, *>,
             path: String,
             isRoot: Boolean,
-            parentClass: String?,
+            ownClass: String?,
             nodeClass: String?,
             anyOf: List<*>?,
             out: MutableList<String>,
@@ -308,7 +357,7 @@ class SchemaDialectTest {
             if (anyOf != null && !isNullablePair(anyOf) && SchemaDialect.TYPE_ID !in node) {
                 out += "$path is a union without ${SchemaDialect.TYPE_ID}"
             }
-            if (!isRoot && nodeClass != null && isForbiddenInline(node, parentClass, nodeClass, anyOf)) {
+            if (!isRoot && nodeClass != null && isForbiddenInline(node, ownClass, nodeClass, anyOf)) {
                 out += "$path inlines class/enum/union $nodeClass instead of referencing \$defs"
             }
         }
@@ -316,17 +365,22 @@ class SchemaDialectTest {
         private fun isNullablePair(anyOf: List<*>): Boolean =
             anyOf.size == 2 && anyOf.any { (it as? Map<*, *>)?.get("type") == "null" }
 
+        /** Whether [node] is a class's where a reference belongs; [ownClass] is the one whose object may stand here. */
         private fun isForbiddenInline(
             node: Map<*, *>,
-            parentClass: String?,
+            ownClass: String?,
             nodeClass: String,
             anyOf: List<*>?,
         ): Boolean {
-            val isWrapperBody = parentClass != null && nodeClass == parentClass
             val isPlatformScalar = node["type"] != "object" && "enum" !in node && anyOf == null && "properties" !in node
-            return !isWrapperBody && !isPlatformScalar
+            return nodeClass != ownClass && !isPlatformScalar
         }
 
+        /**
+         * A class's object stands in place, not by reference, where its type id is around it (the one required property
+         * of a `WRAPPER_OBJECT`, the second position of a `WRAPPER_ARRAY`), and as the alternative of an open class
+         * that lists itself among its subtypes, whose key names the union.
+         */
         private fun checkCanonicalChildren(
             node: Map<*, *>,
             path: String,
@@ -334,16 +388,25 @@ class SchemaDialectTest {
             anyOf: List<*>?,
             out: MutableList<String>,
         ) {
-            (node["properties"] as? Map<*, *>)?.forEach { (prop, child) ->
-                (child as? Map<*, *>)?.let { checkCanonical(it, "$path.$prop", false, nodeClass, out) }
+            val properties = (node["properties"] as? Map<*, *>).orEmpty()
+            val isWrapper = properties.size == 1 && node["required"] == properties.keys.toList()
+            properties.forEach { (prop, child) ->
+                (child as? Map<*, *>)?.let {
+                    checkCanonical(it, "$path.$prop", false, nodeClass.takeIf { isWrapper }, out)
+                }
             }
             (node["items"] as? Map<*, *>)?.let { checkCanonical(it, "$path[]", false, null, out) }
             (node["additionalProperties"] as? Map<*, *>)?.let { checkCanonical(it, "$path{}", false, null, out) }
-            (node["prefixItems"] as? List<*>)?.forEachIndexed { idx, child ->
-                (child as? Map<*, *>)?.let { checkCanonical(it, "$path[$idx]", false, nodeClass, out) }
+            val positions = (node["prefixItems"] as? List<*>).orEmpty()
+            val isTuple = positions.size == 2 && (positions.first() as? Map<*, *>)?.containsKey("const") == true
+            positions.forEachIndexed { idx, child ->
+                (child as? Map<*, *>)?.let {
+                    checkCanonical(it, "$path[$idx]", false, nodeClass.takeIf { isTuple && idx == 1 }, out)
+                }
             }
+            val unionClass = nodeClass.takeIf { SchemaDialect.TYPE_ID in node }
             anyOf?.forEachIndexed { idx, child ->
-                (child as? Map<*, *>)?.let { checkCanonical(it, "$path.anyOf[$idx]", false, nodeClass, out) }
+                (child as? Map<*, *>)?.let { checkCanonical(it, "$path.anyOf[$idx]", false, unionClass, out) }
             }
         }
 

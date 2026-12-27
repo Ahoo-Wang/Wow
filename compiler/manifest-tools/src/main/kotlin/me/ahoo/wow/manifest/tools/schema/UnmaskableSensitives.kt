@@ -259,12 +259,14 @@ internal object UnmaskableSensitives {
     }
 
     /**
-     * The first place the definition [key] of [defs], or one it refers to, marks `x-wow-sensitive`, by the definition
-     * and the property path in it (`a.Tree.secret`); null for none. [AnyGetterValues] asks it of an any-getter's values.
+     * The first place a value of the definition [key] of [defs] holds one marked `x-wow-sensitive`, by the definition
+     * and the property path from it, through each one it refers to (`a.Wallet.card.number`); null for none.
+     * [AnyGetterValues] asks it of an any-getter's values.
      */
-    fun sensitiveIn(defs: Map<String, Any?>, key: String, preservePath: Boolean = false): String? =
-        sensitiveIn(Schemas(defs), key, preservePath)
+    fun sensitiveIn(defs: Map<String, Any?>, key: String): String? =
+        sensitiveIn(Schemas(defs), key, preservePath = true)
 
+    /** [sensitiveIn], a place named by the path from [key] when [preservePath], else from the definition holding it. */
     private fun sensitiveIn(schemas: Schemas, key: String, preservePath: Boolean = false): String? {
         val seen = HashSet<String>()
         fun find(node: Any?, place: String): String? = when (node) {

@@ -101,7 +101,7 @@ class WowKeywords internal constructor(private val tree: Map<String, Any?>) {
             key.toString() to (value as? List<*>).orEmpty().filterIsInstance<String>()
         }.orEmpty()
 
-    /** Non-plain Jackson reader shape (`x-wow-json-reader`: `own` or `partial`). */
+    /** Non-plain Jackson reader shape (`x-wow-json-reader`: `own`, `partial` or `unwrapped`). */
     val jsonReader: String? get() = (tree[SchemaDialect.JSON_READER] as? String)?.takeIf(String::isNotEmpty)
 
     /** Field sensitivity classification (`x-wow-sensitive`). */

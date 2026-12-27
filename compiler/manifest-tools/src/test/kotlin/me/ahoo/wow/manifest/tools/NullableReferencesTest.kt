@@ -40,7 +40,7 @@ class NullableReferencesTest {
     /** Referred to non-null once and nullable three times. */
     data class Definition(val name: String)
 
-    /** Referred to once, nullable: written in place, as before. */
+    /** Referred to once, nullable: a definition as any other. */
     data class Once(val x: Int)
 
     /** A parameterized type whose argument is nullable, its key ending in `?`, itself referred to nullable twice. */

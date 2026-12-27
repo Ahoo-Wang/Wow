@@ -140,7 +140,7 @@ data class GrowMapTwoHolder(val payment: Map<String, GrowFieldTwo>)
 
 data class GrowMapPairLessHolder(val payment: Map<String, GrowPairLess>)
 
-/** A lone subtype whose class holds one property, a one-value enum, which the generator writes as a `const`. */
+/** A lone subtype whose class holds one property, a one-value enum, which the generator writes as an `enum` of one. */
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
 sealed interface GrowLoneEnumOne {
     @JsonTypeName("card")
@@ -162,7 +162,7 @@ data class GrowLoneEnumTwoHolder(val payment: GrowLoneEnumTwo)
 
 data class GrowNullablePlainLessHolder(val payment: GrowPlainHolderCard?)
 
-/** A one-value enum of another value under the same name as [GrowScheme]'s field, which the generator writes as a `const`. */
+/** A one-value enum of another value, held under the same name as [GrowScheme]. */
 enum class GrowBankScheme { SWIFT }
 
 /**

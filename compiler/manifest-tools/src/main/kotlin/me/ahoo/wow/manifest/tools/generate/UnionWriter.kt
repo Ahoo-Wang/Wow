@@ -29,24 +29,28 @@ import tools.jackson.databind.node.ObjectNode
 /**
  * Writes the types of a type id: a base type as `anyOf` of `$ref`s (even with one subtype) carrying `x-wow-type-id`,
  * each subtype's `$defs` definition holding its own type id directly (no `allOf` wrapper or duplicate `-2` definition),
- * and any position whose own `@JsonTypeInfo` writes another type id (or `Id.NONE`) written in place (#10484).
+ * and any position whose own `@JsonTypeInfo` writes another type id than its class does (or none, `Id.NONE`, where the
+ * class has one) written in place (#10484).
+ *
+ * One alternative is no `$ref`: an open class that lists itself among its subtypes is the union by its name, so its own
+ * object, one of the alternatives, has no name left in `$defs` and is written in the union ([listedAs]).
  */
 internal class UnionWriter(private val writer: SchemaWriter) {
     /** The open classes that list themselves among their subtypes, while their own object is written. */
     private val ownObjects = HashSet<Class<*>>()
 
-    /** Classes currently being written in place for a position-level `@JsonTypeInfo` without passing through a `$ref`. */
-    private var inlining = LinkedHashSet<Class<*>>()
+    /** Types currently being written in place for a position-level `@JsonTypeInfo` without passing through a `$ref`. */
+    private var inlining = LinkedHashSet<SchemaType>()
 
     /** Enters a `$defs` definition boundary, resetting the active inline-position chain so `$ref` breaks cycles. */
-    fun enterDefinition(): LinkedHashSet<Class<*>> {
+    fun enterDefinition(): LinkedHashSet<SchemaType> {
         val saved = inlining
         inlining = LinkedHashSet()
         return saved
     }
 
     /** Restores the active inline-position chain saved by [enterDefinition]. */
-    fun exitDefinition(saved: LinkedHashSet<Class<*>>) {
+    fun exitDefinition(saved: LinkedHashSet<SchemaType>) {
         inlining = saved
     }
 
@@ -118,13 +122,16 @@ internal class UnionWriter(private val writer: SchemaWriter) {
     }
 
     /**
-     * The value of a property of [type] whose own [annotations] give it a type id (or `Id.NONE`), written in place
-     * with [described] words merged; null for any other property. Refuses a class that reaches itself only through
-     * such inlined positions (#10484).
+     * The value of a property of [type] whose own [annotations] give it another type id than its class has, or none
+     * where it has one (`Id.NONE`), written in place with [described] words merged. Null for any other property, which
+     * refers to its class's definition, one that says the type id its class says among them. Refuses a type that
+     * reaches itself only through such inlined positions (#10484).
      */
     fun identifiedOf(type: SchemaType, annotations: MemberAnnotations, described: () -> ObjectNode): Written? {
         if (subtypesOn(type.raw) != null) return null
         val typeId = annotations.jackson(JsonTypeInfo::class.java) ?: return null
+        val listed = annotations.jackson(JsonSubTypes::class.java)
+        if (writtenIdOf(type.raw, typeId, listed) == ownIdOf(type.raw)) return null
         if (typeId.use == JsonTypeInfo.Id.NONE) {
             References.requireNotStandalone(type, writer.declared::declares)
             SchemaGuards.checkType(type.raw, writer.declared, writer.inputs.mixIns)
@@ -135,7 +142,7 @@ internal class UnionWriter(private val writer: SchemaWriter) {
         if (nameOf(type.raw, typeId, null) == null) return null
         References.requireNotStandalone(type, writer.declared::declares)
         SchemaGuards.checkType(type.raw, writer.declared, writer.inputs.mixIns)
-        return identified(type, typeId, annotations.jackson(JsonSubTypes::class.java), described(), inPlace = true)
+        return identified(type, typeId, listed, described(), inPlace = true)
     }
 
     /** A type whose type id and subtypes a mix-in of Wow's declares, or a subtype one lists; null for any other. */
@@ -199,8 +206,8 @@ internal class UnionWriter(private val writer: SchemaWriter) {
 
     /** Writes [type]'s bare object in place for a position-level `@JsonTypeInfo`, refusing inline self-recursion. */
     private fun inlinedPosition(type: SchemaType): ObjectNode {
-        check(inlining.add(type.raw)) {
-            val cycle = (inlining.map { it.name } + type.raw.name).joinToString(" -> ")
+        check(inlining.add(type)) {
+            val cycle = (inlining.toList() + type).joinToString(" -> ") { it.name }
             "Cyclic inline @JsonTypeInfo position ($cycle): a class that reaches itself only through positions " +
                 "writing another type id or Id.NONE cannot be factored into \$defs; move @JsonTypeInfo onto the class " +
                 "or break the cycle with a plain typed property."
@@ -208,7 +215,7 @@ internal class UnionWriter(private val writer: SchemaWriter) {
         return try {
             writer.inlined(type, after = Stage.TYPE_ID)
         } finally {
-            inlining.remove(type.raw)
+            inlining.remove(type)
         }
     }
 
@@ -236,9 +243,8 @@ internal class UnionWriter(private val writer: SchemaWriter) {
             schema
         }
         JsonTypeInfo.As.PROPERTY, JsonTypeInfo.As.EXISTING_PROPERTY -> {
-            val property = typeId.property.ifEmpty { typeId.use.defaultPropertyName }
             // A value of the default class is read without its id too.
-            mergePropertyTypeId(own, property, name, required = type != typeId.defaultImpl.java)
+            mergePropertyTypeId(own, propertyOf(typeId), name, required = type != typeId.defaultImpl.java)
             SchemaMerging.mergeMissing(own, words)
             own
         }
@@ -300,7 +306,7 @@ internal class UnionWriter(private val writer: SchemaWriter) {
         if (typeId.use == JsonTypeInfo.Id.NONE) return null
         val node = when (typeId.include) {
             JsonTypeInfo.As.PROPERTY, JsonTypeInfo.As.EXISTING_PROPERTY ->
-                Json.node().put("property", typeId.property.ifEmpty { typeId.use.defaultPropertyName })
+                Json.node().put("property", propertyOf(typeId))
             JsonTypeInfo.As.WRAPPER_OBJECT -> Json.node().put("wrapper", "object")
             JsonTypeInfo.As.WRAPPER_ARRAY -> Json.node().put("wrapper", "array")
             else -> return null
@@ -311,6 +317,39 @@ internal class UnionWriter(private val writer: SchemaWriter) {
         }
         return node
     }
+
+    /**
+     * The type id a value of a class is written with, as a schema tells it: where it stands ([include]), the [property]
+     * that holds it if one does, its [name], and whether a value of the class is read without it ([isDefault]).
+     */
+    private data class WrittenId(
+        val include: JsonTypeInfo.As,
+        val property: String?,
+        val name: String,
+        val isDefault: Boolean,
+    )
+
+    /** What [typeId] writes with a value of the class [type], one of those [listed]; null where no schema tells it. */
+    private fun writtenIdOf(type: Class<*>, typeId: JsonTypeInfo, listed: JsonSubTypes?): WrittenId? {
+        val name = nameOf(type, typeId, listed) ?: return null
+        return when (val include = typeId.include) {
+            JsonTypeInfo.As.PROPERTY, JsonTypeInfo.As.EXISTING_PROPERTY ->
+                WrittenId(include, propertyOf(typeId), name, isDefault = type == typeId.defaultImpl.java)
+            JsonTypeInfo.As.WRAPPER_OBJECT, JsonTypeInfo.As.WRAPPER_ARRAY ->
+                WrittenId(include, property = null, name, isDefault = false)
+            else -> null
+        }
+    }
+
+    /** The type id the class [type] declares or inherits, as its definition holds it; null for a class of none. */
+    private fun ownIdOf(type: Class<*>): WrittenId? {
+        val owner = idOwnerOf(type) ?: return null
+        val typeId = Annotations.of(owner, JsonTypeInfo::class.java, Annotations.JACKSON) ?: return null
+        return writtenIdOf(type, typeId, subtypesOn(owner))
+    }
+
+    /** The property [typeId] is held in, where a property holds it. */
+    private fun propertyOf(typeId: JsonTypeInfo): String = typeId.property.ifEmpty { typeId.use.defaultPropertyName }
 
     /** What [typeId] writes for the class [type], one of those [listed]; null for an id no schema names a class by. */
     private fun nameOf(type: Class<*>, typeId: JsonTypeInfo, listed: JsonSubTypes?): String? = when (typeId.use) {

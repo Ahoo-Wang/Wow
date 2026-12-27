@@ -16,8 +16,9 @@ package me.ahoo.wow.manifest.tools.generate
 import tools.jackson.databind.node.ObjectNode
 
 /**
- * What a definition describes: the [type], as the stages after [after] write it ([Stage]), all of them for null. A
- * class of a type id has two: its value with the id around it, and the object inside.
+ * What a definition describes: the [type], as the stages after [after] write it ([Stage]), all of them for null, as
+ * every place refers to a type. A class of a type id has the one, with the id in it; what a stage writes around the
+ * rest of a type takes that rest in place ([SchemaWriter.inlined]).
  */
 internal data class DefinitionKey(val type: SchemaType, val after: Stage?)
 

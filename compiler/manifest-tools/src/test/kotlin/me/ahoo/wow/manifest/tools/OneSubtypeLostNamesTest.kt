@@ -136,6 +136,64 @@ class OneSubtypeLostNamesTest {
     }
 
     @Test
+    fun `two nullable types of one subtype that say no type id keep what a subtype removed before had`(
+        @TempDir directory: File,
+    ) {
+        val card = mapOf(
+            "allOf" to listOf(
+                schema("holder" to STRING, required = listOf("holder")) + (CLASS_KEYWORD to "shop.Card"),
+                schema("kind" to mapOf("const" to "card"), required = listOf("kind")),
+            ),
+            CLASS_KEYWORD to "shop.Card",
+        )
+        // As revision 2 wrote `Pay?` of one subtype, and as a declared schema may still be written, on both sides.
+        val nullablePay = mapOf(
+            "anyOf" to listOf(
+                mapOf("type" to "null"),
+                mapOf("allOf" to listOf(card), CLASS_KEYWORD to "shop.Pay"),
+            ),
+        )
+        val lost = LostNames(subtypes = mapOf("shop.Pay" to mapOf("bank" to setOf("iban"))))
+        val baseline = File(directory, "baseline.json")
+        val current = File(directory, "manifest.json")
+        val report = File(directory, "report.txt")
+        Baseline.of(event("10.1.0", nullablePay), 10, lostNames = lost).write(baseline)
+        ManifestJson.write(event("10.2.0", nullablePay), current)
+        ManifestTools.recordBaseline(current, baseline, false, report, "project ':shop-server'")
+        Baseline.read(baseline).lostNames.assert().isEqualTo(lost)
+        ManifestTools.checkCompatibility(baseline, current, report, "project ':shop-server'").assert().isZero()
+    }
+
+    @Test
+    fun `a recorded path into a type of one subtype names what it leads to by the subtype's class`(
+        @TempDir directory: File,
+    ) {
+        fun owner(id: String, own: String) =
+            schema("kind" to mapOf("const" to id), own to STRING, required = listOf("kind")) +
+                (CLASS_KEYWORD to "shop.$id")
+
+        val manifest = event(
+            "10.1.0",
+            oneSubtype("owner" to mapOf("anyOf" to listOf(owner("company", "vat"), owner("person", "name")))),
+        )
+        val baseline = File(directory, "baseline.json")
+        val current = File(directory, "manifest.json")
+        ManifestJson.write(manifest, current)
+        Baseline.of(manifest, 10).write(baseline)
+        baseline.writeText(
+            baseline.readText().trimEnd().removeSuffix("}") +
+                """, "eventTombstones": { "shop.cart.ItemAdded": { "revision": 1, "fields": {""" +
+                """ "payment.owner.anyOf[kind=\"person\"].phone": { "type": "string" } } } } }""",
+        )
+        assertThrows<IllegalStateException> {
+            ManifestTools.checkCompatibility(baseline, current, File(directory, "report.txt"), "project ':shop-server'")
+        }.message.assert().contains(
+            "payment.owner.anyOf[kind=\"person\"].phone (of a subtype)",
+            "Paste under \"lostNames\": {\"subtypes\": {\"shop.Card#owner\": {\"person\": [\"phone\"]}}}",
+        )
+    }
+
+    @Test
     fun `an uncompared generator revision follows a class within a type of one subtype made a plain class`(
         @TempDir directory: File,
     ) {

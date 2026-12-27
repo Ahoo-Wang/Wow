@@ -225,7 +225,9 @@ internal class StateViewSources(
                 schema.wow.className?.let { return polymorphicType(it, alternatives, field) }
                 val values = alternatives.filterNot { it.isNullAlternative }
                 if (values.size != 1) fail(field, "it is one of several types (anyOf/oneOf)")
-                return typeOf(values.single(), field).copy(nullable = true)
+                // A union a property gives its one subtype to holds no null unless one is among its alternatives.
+                val type = typeOf(values.single(), field)
+                return type.copy(nullable = type.nullable || alternatives.any { it.isNullAlternative })
             }
             val nullable = JsonType.NULL in schema.types
             val binary = schema.wow.className

@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
@@ -235,6 +236,56 @@ class DefinitionStabilityTest {
         sharedKeys.forEach { key ->
             once.defs[key].assert().describedAs(key).isEqualTo(twice.defs[key])
         }
+    }
+
+    /** A class of containers of itself: one its constructor takes, with words of its own, and one it computes. */
+    data class Category(
+        val name: String,
+        @Description("The categories within.") val children: List<Category>,
+        val byName: Map<String, Category?>,
+    ) {
+        val leaves: List<Category> get() = children
+    }
+
+    class DirectTreeState(val id: String) {
+        var root: Category = Category("", emptyList(), emptyMap())
+    }
+
+    class ListedTreeState(val id: String) {
+        var roots: List<Category> = emptyList()
+    }
+
+    class MappedTreeState(val id: String) {
+        var roots: Map<String, Category?> = emptyMap()
+    }
+
+    class NestedTreeState(val id: String) {
+        var levels: Map<String, List<Category>> = emptyMap()
+    }
+
+    @Test
+    fun `a recursive class has one definition whether it is first met alone, in a list, in a map or in both`() {
+        val key = "shop.DefinitionStabilityTest.Category"
+        val ref = Manifest.refSchema(key)
+        val written = listOf(
+            DirectTreeState::class.java,
+            ListedTreeState::class.java,
+            MappedTreeState::class.java,
+            NestedTreeState::class.java,
+        ).associate { state ->
+            val aggregate = AggregateManifest("tree", state = StateManifest(schemaRef(state.name)))
+            state.simpleName to complete(listOf(aggregate)).defs.getValue(key) as Map<*, *>
+        }
+        val direct = written.getValue("DirectTreeState")
+        written.forEach { (state, definition) -> definition.assert().describedAs(state).isEqualTo(direct) }
+
+        val properties = direct["properties"] as Map<*, *>
+        // What the property says stands beside its list, never on what the list holds.
+        properties["children"].assert()
+            .isEqualTo(mapOf("type" to "array", "items" to ref, "description" to "The categories within."))
+        properties["leaves"].assert().isEqualTo(mapOf("type" to "array", "items" to ref, "readOnly" to true))
+        (properties["byName"] as Map<*, *>)["additionalProperties"].assert()
+            .isEqualTo(mapOf("anyOf" to listOf(mapOf("type" to "null"), ref)))
     }
 
     @Test
