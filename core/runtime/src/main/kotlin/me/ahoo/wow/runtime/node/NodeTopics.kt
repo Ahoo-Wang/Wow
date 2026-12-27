@@ -129,12 +129,13 @@ internal object NodeTopics {
         return when {
             !hasGrownCommand -> generic
             !hasOtherProblem ->
-                "Do not delete and recreate a grown command topic before exporting its extra partitions: " +
-                    "recover it as $RECOVERY says."
+                "Do not delete and recreate a grown command topic before exporting every command the intake has not " +
+                    "taken, its extra partitions included: recover it as $RECOVERY says."
 
             else ->
-                "For any grown command topic, do not delete and recreate it before exporting its extra partitions " +
-                    "(recover it as $RECOVERY says); for the others, ${generic.replaceFirstChar { it.lowercase() }}"
+                "For any grown command topic, do not delete and recreate it before exporting every command the " +
+                    "intake has not taken, its extra partitions included (recover it as $RECOVERY says); for the " +
+                    "others, ${generic.replaceFirstChar { it.lowercase() }}"
         }
     }
 
@@ -172,12 +173,12 @@ internal object NodeTopics {
 
     /**
      * Hint appended to the refusal of a command topic whose [count] is past the [partitions] of its log: it is not to
-     * be created again before the commands it holds there are taken out of it.
+     * be created again before every unread command, its extra partitions included, is taken out of it.
      */
     internal fun grownHint(count: Int, partitions: Int): String =
         if (count > partitions) {
-            " — a command topic cannot grow: no node reads the commands sent to its partitions $partitions and up, so " +
-                "recover them as $RECOVERY says"
+            " — a command topic cannot grow: no node reads the commands sent to its partitions $partitions and up, " +
+                "so export every unread command and recover it as $RECOVERY says"
         } else {
             ""
         }

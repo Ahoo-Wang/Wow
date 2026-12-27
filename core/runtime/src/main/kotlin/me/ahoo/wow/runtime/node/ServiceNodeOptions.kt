@@ -231,8 +231,8 @@ data class AdmissionPlugins(
  *   the receipts of those another context rejects are read from the saga's context's receipts topic,
  *   `wow.<context>.receipts` ([receiptsOf]).
  * - **Command intake**, when [intake] is set: each context the node hosts executes the commands of its
- *   command topic, whose partitions must be its log's, and sends the receipts of those it rejects through
- *   [producer].
+ *   command topic, whose partitions must be its log's (checked at startup and every [partitionRefreshInterval] while
+ *   running; added partitions are reported, not read), and sends the receipts of those it rejects through [producer].
  * - **Topic management**: at its start, the node validates or creates the topics its contexts own as
  *   [ddl] says, through [admin], which any [ddl] but [Ddl.NONE] needs.
  */

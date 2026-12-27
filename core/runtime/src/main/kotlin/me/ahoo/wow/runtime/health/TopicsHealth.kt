@@ -81,6 +81,9 @@ internal object TopicsHealth {
         )
         if (mismatch != null) {
             details["since"] = mismatch.since.toString()
+            if (mismatch.recreated) {
+                details["recreated"] = true
+            }
         }
         if (node.standby) {
             details[NodeHealth.STANDBY] = true

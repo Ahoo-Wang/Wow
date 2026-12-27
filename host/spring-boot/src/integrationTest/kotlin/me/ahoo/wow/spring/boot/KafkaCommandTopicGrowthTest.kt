@@ -47,6 +47,7 @@ import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.ClusterOptions
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.cluster.intakeGroup
+import me.ahoo.wow.runtime.command.CommandIntake
 import me.ahoo.wow.runtime.command.CommandSender
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.health.ComponentHealth
@@ -114,7 +115,10 @@ class KafkaCommandTopicGrowthTest {
     @AfterEach
     fun stopNodes(): Unit = runBlocking {
         nodes.forEach { it.stop() }
+        nodes.clear()
         closeClients()
+        reservations.clear()
+        mismatches.clear()
     }
 
     @AfterAll
@@ -199,6 +203,72 @@ class KafkaCommandTopicGrowthTest {
             }
         }
 
+    @Test
+    fun `a grown command topic stopped with unread commands below N is recovered from intake checkpoints`(): Unit =
+        runBlocking {
+            val prefix = "stopped-growth."
+            val commands = prefix + "wow.$STOCK.commands"
+            admin.createVisible(options, NewTopic(commands, PARTITIONS, 1.toShort()))
+            val backends = InMemoryStock()
+            val node = stockNode(backends, prefix).also { it.start() }
+            val health = healthOf(node)
+            eventually { health.readiness().status == HealthStatus.UP }
+            sender(prefix).reserve(listOf("before"))
+            eventually { reservations.size == RESERVATIONS && backlogOf(backends, commands) == 0L }
+
+            // Stop the node first, then grow the topic and let senders write unread commands to BOTH 0..N-1 and N..
+            node.stop()
+            closeClients()
+            admin.createPartitions(mapOf(commands to NewPartitions.increaseTo(GROWN))).all().get()
+
+            val below = (0 until PARTITIONS).flatMap { itemsIn(it) }
+            val extra = (PARTITIONS until GROWN).flatMap { itemsIn(it) }
+            sender(prefix).reserve(below + extra)
+            closeClients()
+
+            // Every start is refused until recovered.
+            assertThrows<IllegalStateException> { stockNode(backends, prefix).start() }.message.assert()
+                .contains("has $GROWN partitions", "export every unread command", "#recover-a-grown-command-topic")
+            closeClients()
+
+            // Export 0..N-1 from the intake's checkpoint (under the old topic's incarnation/ID) and N.. from offset 0.
+            val topicId = checkNotNull(topicAdmin.topicId(commands))
+            val intake = CheckpointGroup.of(intakeGroup(STOCK_SERVICE, STOCK), topicId)
+            val checkpoints = backends.checkpoints.list(intake, CommandIntake.NAME)
+                .associate { it.partition to it.position }
+            val unreadBelow = (0 until PARTITIONS).flatMap { partition ->
+                recordsOf(partition, commands, from = checkpoints[partition] ?: 0L).map { partition to it }
+            }
+            val unreadExtra = (PARTITIONS until GROWN).flatMap { partition ->
+                recordsOf(partition, commands, from = 0L).map { partition to it }
+            }
+            unreadBelow.assert().hasSize(below.size * RESERVATIONS)
+            unreadExtra.assert().hasSize(extra.size * RESERVATIONS)
+
+            recreate(commands)
+
+            // Write each partition 0..N-1's own unread records first, then N.. mapped to q mod N.
+            client(KafkaTopicProducer.create(options)).send(
+                commands,
+                unreadBelow.map { (partition, record) ->
+                    TopicMessage.of(record.key!!, record.value, partition, record.headers)
+                } + unreadExtra.map { (partition, record) ->
+                    TopicMessage.of(record.key!!, record.value, partition % PARTITIONS, record.headers)
+                },
+            )
+
+            val recovered = stockNode(backends, prefix).also { it.start() }
+            val healthy = healthOf(recovered)
+            eventually { healthy.readiness().status == HealthStatus.UP }
+            sender(prefix).reserve(listOf("after"))
+            val all = below + extra + "before" + "after"
+            eventually { ranOf(all).size == all.size * RESERVATIONS && backlogOf(backends, commands) == 0L }
+            all.forEach { item ->
+                ranOf(listOf(item)).map { it.second }.assert().isEqualTo((1..RESERVATIONS).toList())
+                backends.log.read(ITEM.ref(TENANT, item)).toList().assert().hasSize(RESERVATIONS)
+            }
+        }
+
     private fun <T : AutoCloseable> client(client: T): T = client.also { clients += it }
 
     private fun closeClients() {
@@ -210,7 +280,7 @@ class KafkaCommandTopicGrowthTest {
     private fun source(): KafkaPartitionedSource =
         client(KafkaPartitionedSource.create(options, OffsetGapPolicy.FAIL, Observer.NONE, topicAdmin))
 
-    private fun stockNode(backends: BackendFactory): ServiceNode {
+    private fun stockNode(backends: BackendFactory, prefix: String = PREFIX): ServiceNode {
         val channel = LoopbackClusterChannel()
         return ServiceNode(
             STOCK_SERVICE,
@@ -223,7 +293,7 @@ class KafkaCommandTopicGrowthTest {
             options = NODE_OPTIONS,
             topics = SourceTopics(
                 source(),
-                PREFIX,
+                prefix,
                 client(KafkaTopicProducer.create(options)),
                 intake = true,
                 admin = topicAdmin,
@@ -248,9 +318,9 @@ class KafkaCommandTopicGrowthTest {
     private val NodeHealth.commands: ComponentHealth get() = component(NodeHealth.TOPICS).component(COMMANDS)!!
 
     /** A sender just started: it reads how many partitions the topic has, and keeps the count. */
-    private fun sender(): CommandSender = CommandSender(
+    private fun sender(prefix: String = PREFIX): CommandSender = CommandSender(
         ContractDirectory(stockManifest()),
-        SourceTopics(source(), PREFIX, client(KafkaTopicProducer.create(options))),
+        SourceTopics(source(), prefix, client(KafkaTopicProducer.create(options))),
     )
 
     /** Sends each of [items] its [RESERVATIONS], of quantities 1, 2, … in this order. */
@@ -272,24 +342,24 @@ class KafkaCommandTopicGrowthTest {
         .filter { Partitioner.partitionOf(ITEM.ref(TENANT, it), GROWN) == partition }.take(2).toList()
 
     /** How many records of its log's partitions the intake has not settled: the topic's ends less its checkpoints. */
-    private suspend fun backlogOf(backends: InMemoryStock): Long {
-        val intake = CheckpointGroup.of(intakeGroup(STOCK_SERVICE, STOCK), checkNotNull(topicAdmin.topicId(COMMANDS)))
+    private suspend fun backlogOf(backends: InMemoryStock, topic: String = COMMANDS): Long {
+        val intake = CheckpointGroup.of(intakeGroup(STOCK_SERVICE, STOCK), checkNotNull(topicAdmin.topicId(topic)))
         val settled = backends.checkpoints.list(intake).associate { it.partition to it.position }
-        return (0 until PARTITIONS).sumOf { reader.offsets(COMMANDS, it).end - (settled[it] ?: 0L) }
+        return (0 until PARTITIONS).sumOf { reader.offsets(topic, it).end - (settled[it] ?: 0L) }
     }
 
-    /** Every record of [partition], in its order. */
-    private suspend fun recordsOf(partition: Int): List<SourceMessage> =
-        reader.read(COMMANDS, partition, ReadPosition.First.of(0), until = reader.offsets(COMMANDS, partition).end)
+    /** Every record of [partition] from [from] to the end, in its order. */
+    private suspend fun recordsOf(partition: Int, topic: String = COMMANDS, from: Long = 0L): List<SourceMessage> =
+        reader.read(topic, partition, ReadPosition.First.of(from), until = reader.offsets(topic, partition).end)
             .filterIsInstance<SourceMessage>().toList()
 
-    /** Deletes the command topic, waits until the broker no longer has it, and creates it with its log's partitions. */
-    private suspend fun recreate() {
-        admin.deleteTopics(listOf(COMMANDS)).all().get()
-        eventually { COMMANDS !in admin.listTopics().names().get() }
+    /** Deletes [topic], waits until the broker no longer has it, and creates it with its log's partitions. */
+    private suspend fun recreate(topic: String = COMMANDS) {
+        admin.deleteTopics(listOf(topic)).all().get()
+        eventually { topic !in admin.listTopics().names().get() }
         eventually {
             try {
-                admin.createVisible(options, NewTopic(COMMANDS, PARTITIONS, 1.toShort()))
+                admin.createVisible(options, NewTopic(topic, PARTITIONS, 1.toShort()))
                 true
             } catch (failure: ExecutionException) {
                 // Its deletion is not done on every broker yet.

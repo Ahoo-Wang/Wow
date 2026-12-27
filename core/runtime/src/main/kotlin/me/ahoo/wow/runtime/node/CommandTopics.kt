@@ -84,7 +84,8 @@ internal class CommandTopics(
         } else if (!ledgerTopicReady(context, check)) {
             return false
         }
-        states = states + CommandTopic(topic, context, partitions)
+        val incarnation = sources.source.incarnation(topic)?.takeIf { it.isNotBlank() }
+        states = states + CommandTopic(topic, context, partitions, incarnation)
         return true
     }
 
@@ -144,14 +145,25 @@ internal class CommandTopics(
 
     /** One round of [state]'s topic, read from [source]. */
     private suspend fun refresh(state: CommandTopic, source: PartitionedSource) {
-        val partitions = try {
-            source.partitions(state.topic).size
+        val (partitions, recreated) = try {
+            val count = source.partitions(state.topic).size
+            val known = state.mismatch
+            val recreated = when {
+                count == 0 -> false
+                count == state.expected -> false
+                known?.partitions == 0 || known?.recreated == true -> true
+                state.incarnation != null ->
+                    source.incarnation(state.topic)?.takeIf { it.isNotBlank() } != state.incarnation
+
+                else -> false
+            }
+            count to recreated
         } catch (cancelled: CancellationException) {
             // The node's stop ends the loop; a cancellation of the read's own is a read that failed.
             currentCoroutineContext().ensureActive()
             throw IllegalStateException("Partition read of ${state.topic} was cancelled.", cancelled)
         }
-        if (partitions == state.expected) matched(state) else mismatched(state, partitions)
+        if (partitions == state.expected) matched(state) else mismatched(state, partitions, recreated)
     }
 
     private fun matched(state: CommandTopic) {
@@ -164,21 +176,25 @@ internal class CommandTopics(
         }
     }
 
-    private fun mismatched(state: CommandTopic, partitions: Int) {
+    private fun mismatched(state: CommandTopic, partitions: Int, recreated: Boolean) {
         val known = state.mismatch
-        if (known?.partitions != partitions) {
-            state.mismatch = CommandTopic.Mismatch(partitions, known?.since ?: clock.instant())
+        if (known?.partitions != partitions || known.recreated != recreated) {
+            state.mismatch = CommandTopic.Mismatch(partitions, known?.since ?: clock.instant(), recreated)
             logger.error {
                 "The command topic ${state.topic} of context ${state.context} ${found(partitions)}, and its log has " +
-                    "${state.expected}: ${consequence(partitions, state.expected)}. Recover it as " +
+                    "${state.expected}: ${consequence(partitions, state.expected, recreated)}. Recover it as " +
                     "${NodeTopics.RECOVERY} says before any node of the service restarts."
             }
         }
         observer.observed(CommandTopicMismatch(state.topic, partitions, state.expected))
     }
 
-    private fun consequence(partitions: Int, expected: Int): String = when {
+    private fun consequence(partitions: Int, expected: Int, recreated: Boolean): String = when {
         partitions == 0 -> "no command reaches the context through it"
+        partitions > expected && recreated ->
+            "it was created again with more partitions, so this node reads none of its partitions until it restarts; " +
+                "export every partition before recreating it with $expected"
+
         partitions > expected ->
             "a command topic cannot grow, and no node reads the commands sent to partitions $expected and up, while " +
                 "those below $expected still run"
@@ -216,12 +232,23 @@ internal class CommandTopics(
     }
 }
 
-/** The command [topic] of [context], which an intake of the node reads and which must have [expected] partitions. */
-internal class CommandTopic(val topic: String, val context: String, val expected: Int) {
+/**
+ * The command [topic] of [context], which an intake of the node reads and which must have [expected] partitions,
+ * under the [incarnation] seen at startup (null when the source reports none).
+ */
+internal class CommandTopic(
+    val topic: String,
+    val context: String,
+    val expected: Int,
+    val incarnation: String? = null,
+) {
     /** What is wrong with it, as last read; null while it has its log's partitions. */
     @Volatile
     var mismatch: Mismatch? = null
 
-    /** The topic has [partitions] partitions, 0 when it does not exist, and another count than its log's [since] then. */
-    class Mismatch(val partitions: Int, val since: Instant)
+    /**
+     * The topic has [partitions] partitions, 0 when it does not exist, and another count than its log's [since] then;
+     * [recreated] is true when the topic was deleted and created again (another incarnation, or back from 0).
+     */
+    class Mismatch(val partitions: Int, val since: Instant, val recreated: Boolean = false)
 }

@@ -75,12 +75,17 @@ class CommandTopicsTest {
         var count: Int? = null
 
         @Volatile
+        var incarnation: String? = null
+
+        @Volatile
         var failure: Exception? = null
 
         /** The topic whose partitions are asked for and never told. */
         @Volatile
         var silent: String? = null
         val reads = AtomicInteger()
+
+        override suspend fun incarnation(topic: String): String? = incarnation
 
         override suspend fun partitions(topic: String): List<Int> {
             reads.incrementAndGet()
@@ -195,7 +200,11 @@ class CommandTopicsTest {
                 grown.message.assert()
                     .contains("$COMMANDS has 8 partitions, not 4", "a command topic cannot grow", RECOVERY)
                     .doesNotContain("num.partitions")
-                grown.fix.assert().contains("exporting its extra partitions", RECOVERY)
+                grown.fix.assert()
+                    .contains(
+                        "exporting every command the intake has not taken, its extra partitions included",
+                        RECOVERY,
+                    )
                     .doesNotContain("by hand", "Create them so")
             }
             // No log has six: the broker may have made it, and it is past the log all the same.
@@ -203,7 +212,12 @@ class CommandTopicsTest {
             // A grown command topic alongside another problem keeps recovery guidance and the other fix.
             val otherState = TopicRequirement("wow.other.state", PARTITIONS, TopicRequirement.Count.AT_LEAST, "state")
             val mixed = refusalOf(8, Ddl.VALIDATE, extra = listOf(otherState))
-            mixed.fix.assert().contains("exporting its extra partitions", RECOVERY, "for the others", "create them so")
+            mixed.fix.assert().contains(
+                "exporting every command the intake has not taken, its extra partitions included",
+                RECOVERY,
+                "for the others",
+                "create them so",
+            )
             val tooFewValidate = refusalOf(2, Ddl.VALIDATE)
             tooFewValidate.message.assert().contains("$COMMANDS has 2 partitions, not 4").doesNotContain("cannot grow")
             tooFewValidate.fix.assert().contains("Create them so").doesNotContain(RECOVERY)
@@ -287,6 +301,70 @@ class CommandTopicsTest {
             mismatches.map { it.partitions }.assert().containsExactly(8, 8, 16, 16, 2, 2, 0, 0)
         }
     }
+
+    @Test
+    fun `a topic deleted and recreated with more partitions is reported as recreated, not in-place growth`(): Unit =
+        runTest {
+            LoggedEvents.of<ServiceNode>().use { logged ->
+                val topic = watched()
+                source.count = 0
+                round()
+                topic.mismatch!!.partitions.assert().isEqualTo(0)
+                topic.mismatch!!.recreated.assert().isFalse()
+
+                source.count = 8
+                repeat(2) { round() }
+                topic.mismatch!!.partitions.assert().isEqualTo(8)
+                topic.mismatch!!.recreated.assert().isTrue()
+                val errors = logged.at(Level.ERROR)
+                errors.assert().hasSize(2)
+                errors[1].assert()
+                    .contains(
+                        "has 8 partitions",
+                        "created again with more partitions",
+                        "reads none of its partitions until it restarts",
+                        "export every partition before recreating it with 4",
+                        RECOVERY,
+                    )
+                    .doesNotContain("while those below 4 still run")
+            }
+        }
+
+    @Test
+    fun `a topic with a new incarnation and more partitions is reported as recreated in logs and health`(): Unit =
+        runTest {
+            LoggedEvents.of<ServiceNode>().use { logged ->
+                source.incarnation = "inc-1"
+                val topics = commandTopics()
+                val topic = watched(topics)
+                val node = mockk<ServiceNode> {
+                    every { topicSubscriptions } returns emptyMap()
+                    every { commandTopics } returns topics
+                    every { standby } returns false
+                }
+
+                // In-place growth keeps the same incarnation: partitions below N still run.
+                source.count = 8
+                round()
+                val since = topic.mismatch!!.since
+                topic.mismatch!!.recreated.assert().isFalse()
+                logged.at(Level.ERROR).single().assert().contains("while those below 4 still run")
+                TopicsHealth.of(node, HealthOptions()).component(COMMANDS)!!.details.keys.assert()
+                    .doesNotContain("recreated")
+
+                // Deleted and recreated with 8 partitions under a new incarnation: logs recreation, keeps `since`.
+                source.incarnation = "inc-2"
+                repeat(2) { round() }
+                topic.mismatch!!.recreated.assert().isTrue()
+                topic.mismatch!!.since.assert().isEqualTo(since)
+                val errors = logged.at(Level.ERROR)
+                errors.assert().hasSize(2)
+                errors[1].assert()
+                    .contains("created again with more partitions", "reads none of its partitions until it restarts")
+                val health = TopicsHealth.of(node, HealthOptions()).component(COMMANDS)!!
+                health.details["recreated"].assert().isEqualTo(true)
+            }
+        }
 
     @Test
     fun `a broker that does not answer is one warning an outage, and what was known of the topic stands`(): Unit =
