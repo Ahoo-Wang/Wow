@@ -18,9 +18,13 @@ import com.mongodb.ReadPreference
 import com.mongodb.client.MongoClients
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Test
 
-/** The `events` queries read the log as every reader of it does: what a majority has committed. */
+/**
+ * The `events` queries read the log as every reader of it does, what a majority has committed, and are given the
+ * partitions of the aggregates they pin ([MongoEventStreams.keysOf]).
+ */
 class MongoEventQueryStorageTest {
     @Test
     fun `the log collections the events queries read are read at majority, off the primary when asked`() {
@@ -39,5 +43,48 @@ class MongoEventQueryStorageTest {
             secondary.readConcern.assert().isEqualTo(ReadConcern.MAJORITY)
             secondary.readPreference.assert().isEqualTo(ReadPreference.secondaryPreferred())
         }
+    }
+
+    @Test
+    fun `a query of pinned aggregates is given their one partition by equality, several by membership`() {
+        val streams = MongoEventStreams(order) { PARTITIONS }
+        val (shared, elsewhere) = idsByPartition().take(2)
+        fun keysOf(vararg ids: String): String? = streams.keysOf(TENANT, ids.toList())?.toBsonDocument()?.toJson()
+        val one = partitionOf(shared.first())
+        val other = partitionOf(elsewhere.first())
+
+        keysOf(shared.first()).assert().isEqualTo("""{"partition": $one}""")
+        // Aggregates that share a partition, and one named twice, hold it equal too.
+        keysOf(shared[0], shared[1]).assert().isEqualTo("""{"partition": $one}""")
+        keysOf(shared.first(), shared.first()).assert().isEqualTo("""{"partition": $one}""")
+        keysOf(shared[0], elsewhere[0], shared[1]).assert()
+            .isEqualTo("""{"partition": {"${'$'}in": [$one, $other]}}""")
+    }
+
+    @Test
+    fun `a query of no aggregate, or on a node that does not know the partition count, is given no partition`() {
+        MongoEventStreams(order) { PARTITIONS }.keysOf(TENANT, emptyList()).assert().isNull()
+        MongoEventStreams(order) { null }.keysOf(TENANT, listOf("o-1")).assert().isNull()
+        MongoEventStreams(order) { null }.keysOf(TENANT, emptyList()).assert().isNull()
+    }
+
+    @Test
+    fun `the streams end a sort with the model's own tie-breakers, never the partition`() {
+        // Null leaves them to AdmittedQuery.tieBreakers: an order that holds whatever the log's partition count.
+        MongoEventDocuments.tieBreakers.assert().isNull()
+        MongoEventStreams(order) { PARTITIONS }.tieBreakers.assert().isNull()
+    }
+
+    private fun partitionOf(id: String): Int = Partitioner.partitionOf(order.ref(TENANT, id), PARTITIONS)
+
+    /** Aggregate ids grouped by the partition they are in, those of at least two. */
+    private fun idsByPartition(): List<List<String>> =
+        (1..IDS).map { "o-$it" }.groupBy(::partitionOf).values.filter { it.size >= 2 }
+
+    private companion object {
+        const val PARTITIONS = 4
+        const val IDS = 100
+        const val TENANT = "t1"
+        val order = AggregateType("shop", "order")
     }
 }

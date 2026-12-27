@@ -290,7 +290,7 @@ Before V10 commits anything, roll back simply by switching traffic back to 9.x. 
 ### What the operator redoes, and when
 
 - **Do not run 9.x sharding scripts on V10 collections.** Let `sharding: auto` shard empty collections on first write. If sharding manually (`sharding: none`), shard after `import`/`snapshot` before traffic (log requires `{partition: 1, _id: 1}` because partial unique indexes cannot back shard keys, plus `moveChunk` with `forceJumbo`—time chunk moves in rehearsal; see [#6479](https://github.com/Ahoo-Wang/Wow/issues/6479)). Never pre-create V10 collections outside Wow.
-- **Rebuild custom snapshot indexes on V10 field names** after `snapshot` (after dual-run `snapshot` on the online path) and before traffic. V10 already creates the snapshot key plus `{tenant_id, owner_id}` and `{tenant_id, space_id}` on non-deleted rows; rebuild only your custom query indexes on `wow_snapshot__<context>__<aggregate>`:
+- **Rebuild custom snapshot indexes on V10 field names** after `snapshot` (after dual-run `snapshot` on the online path) and before traffic. V10 already creates the snapshot key plus `{tenant_id, owner_id, _id}` and `{tenant_id, space_id, _id}` on non-deleted rows; rebuild only your custom query indexes on `wow_snapshot__<context>__<aggregate>`:
 
   | 9.x | V10 |
   | --- | --- |

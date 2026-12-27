@@ -31,8 +31,10 @@ import io.mockk.slot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoFormat
+import me.ahoo.wow.mongo.MongoFrozenShapeSupport.findIterableOf
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.MongoShards
 import me.ahoo.wow.mongo.recordedFormats
@@ -42,6 +44,7 @@ import org.bson.BsonString
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /**
  * On a replica set or standalone server, [MongoSnapshotStore.load] filters by `_id` alone so MongoDB takes its `_id`
@@ -172,9 +175,90 @@ class MongoSnapshotLoadFilterTest {
         )
     }
 
-    private fun harness(case: Case): Pair<MongoSnapshotStore, CapturingSlot<Bson>> {
+    @Test
+    fun `loadAll of no refs asks the server nothing, and a filter of none is refused`(): Unit = runBlocking {
+        for (case in listOf(REPLICA_SET, SHARDED)) {
+            val (store, filter) = harness(case, documents = listOf(snapshotDoc(ref)))
+            store.loadAll(emptyList()).assert().isEmpty()
+            filter.isCaptured.assert().isFalse()
+            assertThrows<IllegalArgumentException> { store.loadAllFilter(emptyList()) }
+                .message.assert().contains("at least one ref")
+        }
+    }
+
+    @Test
+    fun `loadAll asks a ref given twice once, by keyFilter when it is the only one of a sharded batch`(): Unit =
+        runBlocking {
+            val (sharded, single) = harness(SHARDED, documents = listOf(snapshotDoc(ref)))
+            sharded.loadAll(listOf(ref, ref)).keys.assert().containsExactly(ref)
+            rendered(single.captured).assert().isEqualTo(
+                rendered(
+                    Filters.and(
+                        Filters.eq(MongoSnapshotStore.ID, expectedId),
+                        Filters.eq(MongoSnapshotStore.TENANT_ID, "tenant-1"),
+                        Filters.eq(MongoSnapshotStore.AGGREGATE_ID, "order-1"),
+                    ),
+                ),
+            )
+
+            val (shardedPair, pair) = harness(SHARDED)
+            shardedPair.loadAll(listOf(ref, refSameTenant, ref)).assert().isEmpty()
+            rendered(pair.captured).assert().isEqualTo(
+                rendered(
+                    Filters.and(
+                        Filters.`in`(MongoSnapshotStore.ID, listOf(expectedId, idSameTenant)),
+                        Filters.eq(MongoSnapshotStore.TENANT_ID, "tenant-1"),
+                        Filters.`in`(MongoSnapshotStore.AGGREGATE_ID, listOf("order-1", "order-2")),
+                    ),
+                ),
+            )
+
+            val (replicaSet, idOnly) = harness(REPLICA_SET, documents = listOf(snapshotDoc(ref)))
+            replicaSet.loadAll(listOf(ref, ref)).keys.assert().containsExactly(ref)
+            rendered(idOnly.captured).assert()
+                .isEqualTo(rendered(Filters.`in`(MongoSnapshotStore.ID, listOf(expectedId))))
+        }
+
+    @Test
+    fun `loadAll of several tenants keeps only the refs asked, not the other pairs of their tenants and ids`(): Unit =
+        runBlocking {
+            // The tenants and the ids of (tenant-1, order-1) and (tenant-2, order-3) also pair as these two.
+            val crossed = listOf(type.ref("tenant-1", "order-3"), refSameAggregate)
+            val asked = listOf(ref, refOtherTenant)
+            for (case in listOf(REPLICA_SET, SHARDED)) {
+                val (store, filter) = harness(case, documents = (crossed + asked).map(::snapshotDoc))
+                store.loadAll(asked).keys.assert().containsExactlyInAnyOrder(ref, refOtherTenant)
+                // The filter itself asks the server for the two keys alone.
+                rendered(filter.captured).toJson().assert()
+                    .contains(rendered(Filters.`in`(MongoSnapshotStore.ID, listOf(expectedId, idOtherTenant))).inner())
+            }
+        }
+
+    private fun rendered(filter: Bson): BsonDocument = filter.toBsonDocument(Document::class.java, CODEC_REGISTRY)
+
+    /** The document's JSON without its outer braces: as it reads inside another one. */
+    private fun BsonDocument.inner(): String = toJson().removeSurrounding("{", "}")
+
+    private fun snapshotDoc(ref: AggregateRef): Document = Document()
+        .append(MongoSnapshotStore.ID, MongoSnapshotStore.keyOf(ref))
+        .append(MongoSnapshotStore.TENANT_ID, ref.tenantId)
+        .append(MongoSnapshotStore.AGGREGATE_ID, ref.id)
+        .append(MongoSnapshotStore.VERSION, 1)
+        .append(MongoSnapshotStore.SCHEMA_FINGERPRINT, "fp")
+        .append(MongoSnapshotStore.STATE, Document("id", ref.id))
+        .append(MongoSnapshotStore.DELETED, false)
+        .append(MongoSnapshotStore.FIRST_EVENT_TIME, 10L)
+        .append(MongoSnapshotStore.LAST_EVENT_TIME, 20L)
+        .append(MongoSnapshotStore.ACCESS, Document())
+        .append(MongoSnapshotStore.STATE_REVISION, 1)
+
+    /** A store on [case]'s topology whose collection answers any find with [documents], and the filter it was given. */
+    private fun harness(
+        case: Case,
+        documents: List<Document> = emptyList(),
+    ): Pair<MongoSnapshotStore, CapturingSlot<Bson>> {
         val capturedFilter = slot<Bson>()
-        val database = mockDatabase(capturedFilter, sharded = case.hello.getString("msg") == "isdbgrid")
+        val database = mockDatabase(capturedFilter, case.hello.getString("msg") == "isdbgrid", documents)
         val admin = mockk<MongoDatabase>(relaxed = true) {
             every { withTimeout(any(), any()) } returns this
             every { runCommand(any<Bson>()) } returns case.hello
@@ -200,7 +284,11 @@ class MongoSnapshotLoadFilterTest {
         return store to capturedFilter
     }
 
-    private fun mockDatabase(capturedFilter: CapturingSlot<Bson>, sharded: Boolean): MongoDatabase {
+    private fun mockDatabase(
+        capturedFilter: CapturingSlot<Bson>,
+        sharded: Boolean,
+        documents: List<Document>,
+    ): MongoDatabase {
         val emptyFind = mockk<FindIterable<Document>>(relaxed = true) {
             every { first() } returns null
         }
@@ -210,7 +298,7 @@ class MongoSnapshotLoadFilterTest {
             firstArg<ArrayList<Document>>().apply { addAll(indexDocs) }
         }
         val snapshots = mockk<MongoCollection<Document>>(relaxed = true) {
-            every { find(capture(capturedFilter)) } returns emptyFind
+            every { find(capture(capturedFilter)) } returns findIterableOf(documents)
             every { namespace } returns MongoNamespace("wow", "wow_snapshot__shop__order")
             every { withTimeout(any(), any()) } returns this
             every { listIndexes() } returns indexListing
@@ -237,7 +325,10 @@ class MongoSnapshotLoadFilterTest {
         MongoSnapshotStore.SCOPE_INDEXES.forEach { (name, field) ->
             add(
                 Document("name", name)
-                    .append("key", Document(MongoSnapshotStore.TENANT_ID, 1).append(field, 1))
+                    .append(
+                        "key",
+                        Document(MongoSnapshotStore.TENANT_ID, 1).append(field, 1).append(MongoSnapshotStore.ID, 1),
+                    )
                     .append("partialFilterExpression", MongoSnapshotStore.notDeleted()),
             )
         }
@@ -262,5 +353,7 @@ class MongoSnapshotLoadFilterTest {
 
     private companion object {
         val CODEC_REGISTRY = MongoClientSettings.getDefaultCodecRegistry()
+        val REPLICA_SET = Case(Document("setName", "rs0"), ClusterType.REPLICA_SET, Ddl.AUTO, MongoSharding.AUTO)
+        val SHARDED = Case(Document("msg", "isdbgrid"), ClusterType.SHARDED, Ddl.AUTO, MongoSharding.AUTO)
     }
 }

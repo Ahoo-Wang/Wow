@@ -188,6 +188,9 @@
       },
       "owner_id" : {
         "$numberInt" : "1"
+      },
+      "_id" : {
+        "$numberInt" : "1"
       }
     },
     "partialFilterExpression" : {
@@ -200,6 +203,9 @@
         "$numberInt" : "1"
       },
       "space_id" : {
+        "$numberInt" : "1"
+      },
+      "_id" : {
         "$numberInt" : "1"
       }
     },

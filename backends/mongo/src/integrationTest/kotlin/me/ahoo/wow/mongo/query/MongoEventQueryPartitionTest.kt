@@ -24,6 +24,8 @@ import me.ahoo.wow.api.query.AggregateIdsFilter
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -46,12 +48,18 @@ import java.util.UUID
 
 /**
  * MG-3: every index of a log collection leads with the partition, so an `events` query that pins its tenant and
- * aggregates reads the version key only once it is given their partitions. The evidence is the profiler's record of
- * the backend's own finds.
+ * aggregates reads the version key only once it is given their partitions, and one of a single aggregate reads it in
+ * order (#10716). The evidence is the profiler's record of the backend's own finds.
  */
 class MongoEventQueryPartitionTest {
     private val type = AggregateType("it_" + UUID.randomUUID().toString().replace("-", "").take(12), "order")
     private val database = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+    private val storage = MongoEventQueryStorage(
+        MongoLogFixture.client,
+        MongoLogFixture.DATABASE,
+        type.context,
+        partitions = { PARTITIONS },
+    )
 
     private val manifest = Manifest(
         contexts = listOf(
@@ -74,42 +82,51 @@ class MongoEventQueryPartitionTest {
         scope = Scope.NONE,
     )
 
-    @Test
-    fun `a query of pinned aggregates reads the version key of their partitions`(): Unit = runBlocking {
-        // The profiler this reads runs on a shard's members, not on a mongos.
-        assumeFalse(MongoLogFixture.sharded, "The profiler is not on a mongos.")
+    /** Appends [VERSIONS] streams to each of [AGGREGATES] aggregates. */
+    private suspend fun seed() {
         val log = MongoLogFixture.log(PARTITIONS, type.context, listOf(type.name))
         for (version in 1..VERSIONS) {
             log.appendAll((0 until AGGREGATES).map { Append.of(stream(it, version)) })
         }
-        val storage = MongoEventQueryStorage(
-            MongoLogFixture.client,
-            MongoLogFixture.DATABASE,
-            type.context,
-            partitions = { PARTITIONS },
-        )
+    }
+
+    private fun query(aggregates: FilterExpression, sort: List<Sort> = emptyList()) =
+        ListQuery(AndFilter(listOf(TenantIdFilter("t1"), aggregates)), sort = sort, limit = 100)
+
+    /** The streams each of [queries] answers, `<aggregate id>@<version>`, and the profiler's record of their finds. */
+    private suspend fun profiled(vararg queries: ListQuery): Pair<List<List<String>>, List<Document>> {
         val binding = checkNotNull(storage.binding(type))
         val schema = QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
             .compile(QuerySchemaContext(QueryModelRef.Events(type)), binding.storage)
             .schema()
-        val namespace = "${MongoLogFixture.DATABASE}.${storage.collection(type.name)}"
-        fun streams(filter: FilterExpression): List<String> = runBlocking {
-            binding.backend.list(QueryAdmission.Trusted.list(ListQuery(filter, limit = 100), schema)).toList()
-                .map { it.path("aggregateId").stringValue() + "@" + it.path("version").intValue() }
-        }
-
         database.runCommand(Document("profile", 2))
-        val (one, two) = try {
-            streams(AndFilter(listOf(TenantIdFilter("t1"), AggregateIdFilter("o-7")))) to
-                streams(AndFilter(listOf(TenantIdFilter("t1"), AggregateIdsFilter(listOf("o-7", "o-8")))))
+        val answers = try {
+            queries.map { query ->
+                binding.backend.list(QueryAdmission.Trusted.list(query, schema)).toList()
+                    .map { it.path("aggregateId").stringValue() + "@" + it.path("version").intValue() }
+            }
         } finally {
             database.runCommand(Document("profile", 0))
         }
-        one.assert().containsExactlyElementsOf((1..VERSIONS).map { "o-7@$it" })
-        two.assert().hasSize(2 * VERSIONS)
+        val namespace = "${MongoLogFixture.DATABASE}.${storage.collection(type.name)}"
         val finds = database.getCollection("system.profile")
             .find(Filters.and(Filters.eq("ns", namespace), Filters.eq("op", "query")))
             .toList()
+        return answers to finds
+    }
+
+    @Test
+    fun `a query of pinned aggregates reads the version key of their partitions`(): Unit = runBlocking {
+        // The profiler this reads runs on a shard's members, not on a mongos.
+        assumeFalse(MongoLogFixture.sharded, "The profiler is not on a mongos.")
+        seed()
+        val (answers, finds) = profiled(
+            query(AggregateIdFilter("o-7")),
+            query(AggregateIdsFilter(listOf("o-7", "o-8"))),
+        )
+        val (one, two) = answers
+        one.assert().containsExactlyElementsOf((1..VERSIONS).map { "o-7@$it" })
+        two.assert().hasSize(2 * VERSIONS)
         finds.size.assert().isEqualTo(2)
         finds.forEach { find ->
             find.getString("planSummary").assert().startsWith("IXSCAN { partition: 1, aggregate_id: 1")
@@ -117,6 +134,29 @@ class MongoEventQueryPartitionTest {
             find.get("docsExamined", Number::class.java).toLong().assert().isLessThanOrEqualTo(2L * VERSIONS)
         }
     }
+
+    @Test
+    fun `a query of one pinned aggregate reads the version key in order, either way, with no sort`(): Unit =
+        runBlocking {
+            assumeFalse(MongoLogFixture.sharded, "The profiler is not on a mongos.")
+            seed()
+            val (answers, finds) = profiled(
+                query(AggregateIdFilter("o-7")),
+                query(AggregateIdFilter("o-7"), listOf(Sort(QueryField("version"), Sort.Direction.DESC))),
+            )
+            val (oldestFirst, newestFirst) = answers
+            oldestFirst.assert().containsExactlyElementsOf((1..VERSIONS).map { "o-7@$it" })
+            newestFirst.assert().containsExactlyElementsOf((1..VERSIONS).reversed().map { "o-7@$it" })
+            finds.assert().hasSize(2)
+            finds.forEach { find ->
+                find.getString("planSummary").assert()
+                    .startsWith("IXSCAN { partition: 1, aggregate_id: 1, tenant_id: 1, version: 1 }")
+                    .doesNotContain("SORT")
+                // The profiler marks a find that sorted in memory, and one that did not has no mark.
+                find.getBoolean("hasSortStage", false).assert().isFalse()
+                find.get("docsExamined", Number::class.java).toLong().assert().isLessThanOrEqualTo(VERSIONS.toLong())
+            }
+        }
 
     private companion object {
         const val PARTITIONS = 4

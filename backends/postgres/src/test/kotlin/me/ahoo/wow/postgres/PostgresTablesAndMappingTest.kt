@@ -199,6 +199,23 @@ class PostgresTablesAndMappingTest {
     }
 
     @Test
+    fun `PostgresSnapshotTables ends each scope index with the tie-breaker and orders its scope column NULLS FIRST`() {
+        PostgresSnapshotTables.OWNER_KEYS.assert().containsExactly("tenant_id", "owner_id", "aggregate_id")
+        PostgresSnapshotTables.SPACE_KEYS.assert().containsExactly("tenant_id", "space_id", "aggregate_id")
+        // Plain column names, the ones a sort is looked up by, with no order of an index's key.
+        PostgresSnapshotTables.INDEX_LEADS.assert()
+            .containsExactlyInAnyOrder("tenant_id", "aggregate_id", "owner_id", "space_id")
+
+        val tables = PostgresSnapshotTables("shop", "order")
+        tables.ddl().filter { it.startsWith("CREATE INDEX") }.assert().containsExactly(
+            "CREATE INDEX IF NOT EXISTS \"${tables.ownerIndex}\" ON ${tables.snapshot} " +
+                "(tenant_id, owner_id NULLS FIRST, aggregate_id) WHERE NOT deleted",
+            "CREATE INDEX IF NOT EXISTS \"${tables.spaceIndex}\" ON ${tables.snapshot} " +
+                "(tenant_id, space_id NULLS FIRST, aggregate_id) WHERE NOT deleted",
+        )
+    }
+
+    @Test
     fun `PostgresReservationTables builds C-collated DDL and parameter-bound reservation SQL`() {
         val tables = PostgresReservationTables("shop", "order")
         tables.name.assert().isEqualTo("wow_reservation__shop__order")

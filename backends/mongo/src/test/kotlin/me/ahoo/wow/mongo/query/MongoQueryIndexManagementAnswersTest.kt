@@ -325,6 +325,101 @@ class MongoQueryIndexManagementAnswersTest {
         messages.none { it.startsWith("Ensured query indexes of ") }.assert().isTrue()
     }
 
+    @Test
+    fun `an index created by ensure stands in for an identical planned index on the first round (#10716)`() {
+        val plannedOwner = MongoQueryIndex.managed("ctx", "order", "ix_owner", listOf("tenant_id", "owner_id", "_id"))
+        val plannedSpace = MongoQueryIndex.managed("ctx", "order", "ix_space", listOf("tenant_id", "space_id", "_id"))
+        val ownerIx = plannedOwner.copy(name = "owner_ix")
+        val spaceIx = plannedSpace.copy(name = "space_ix")
+
+        // Replica set: missing collection before ensure; ensure creates owner_ix and space_ix.
+        mongos = false
+        listFailure = failure(26, "ns does not exist")
+        val report = MongoQueryIndexManagement.manage(
+            database,
+            admin,
+            Ddl.AUTO,
+            name,
+            listOf(plannedOwner, plannedSpace, index),
+        ) {
+            listFailure = null
+            listed = standing(ownerIx, spaceIx)
+        }
+        report.assert().isEqualTo(
+            QueryIndexReport(listOf(index.name), listOf(index.name), emptyList(), emptyList(), emptyList()),
+        )
+        sentCreatedNames().assert().containsExactly(index.name)
+
+        // When only scope-equivalent indexes are planned, zero createIndexes calls run on a replica set.
+        sent.clear()
+        listFailure = failure(26, "ns does not exist")
+        val scopeOnly = MongoQueryIndexManagement.manage(
+            database,
+            admin,
+            Ddl.AUTO,
+            name,
+            listOf(plannedOwner, plannedSpace),
+        ) {
+            listFailure = null
+            listed = standing(ownerIx, spaceIx)
+        }
+        scopeOnly.assert().isEqualTo(QueryIndexReport.NONE)
+        sentCreatedNames().assert().isEmpty()
+    }
+
+    @Test
+    fun `on a sharded cluster an index created by ensure is asserted under its standing name (#10716)`() {
+        val plannedOwner = MongoQueryIndex.managed("ctx", "order", "ix_owner", listOf("tenant_id", "owner_id", "_id"))
+        val ownerIx = plannedOwner.copy(name = "owner_ix")
+        mongos = true
+        listFailure = failure(26, "ns does not exist")
+        created = {
+            Document("raw", Document("sh1", Document("numIndexesBefore", 3).append("numIndexesAfter", 3)))
+        }
+        val shardedReport = MongoQueryIndexManagement.manage(
+            database,
+            admin,
+            Ddl.AUTO,
+            name,
+            listOf(plannedOwner),
+        ) {
+            listFailure = null
+            listed = standing(ownerIx)
+        }
+        shardedReport.assert().isEqualTo(QueryIndexReport.NONE)
+        sentCreatedNames().assert().containsExactly("owner_ix")
+    }
+
+    @Test
+    fun `a concurrent build started during ensure holds back every remaining planned index (#10716)`() {
+        val second = MongoQueryIndex.managed("ctx", "order", "ix_amount", listOf("tenant_id", "state.amount"))
+        mongos = false
+        listed = emptyList()
+        val report = MongoQueryIndexManagement.manage(
+            database,
+            admin,
+            Ddl.AUTO,
+            name,
+            listOf(index, second),
+        ) {
+            listed = listOf(
+                Document("spec", spec(index))
+                    .append("indexBuildInfo", Document("opid", 11).append("phaseStr", "collection scan")),
+            )
+        }
+        sentCreatedNames().assert().isEmpty()
+        report.created.assert().isEmpty()
+        report.missing.assert().containsExactly(index.name, second.name)
+        report.building.assert().containsExactly(
+            QueryIndexBuild(index.name, "opid 11", "collection scan", null, null),
+            QueryIndexBuild(second.name, "opid 11", null, null, null),
+        )
+    }
+
+    private fun sentCreatedNames(): List<String> = sent.filter { it.containsKey("createIndexes") }
+        .flatMap { it.getList("indexes", Document::class.java) }
+        .map { it.getString("name") }
+
     private fun captureIndexLogs(block: () -> Unit): List<String> {
         val logger = LoggerFactory.getLogger(MongoQueryIndexes::class.java) as Logger
         val appender = ListAppender<ILoggingEvent>()

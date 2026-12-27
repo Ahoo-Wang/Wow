@@ -266,7 +266,8 @@ class PostgresKeysValidateTest {
         val context = PostgresFixture.newContext("shape")
         PostgresSnapshotStore(dataSource, context).createTable("order")
         val tables = PostgresSnapshotTables(context, "order")
-        val columns = PostgresSnapshotTables.OWNER_KEYS.joinToString()
+        // The same keys in the same order: the predicate alone differs.
+        val columns = PostgresSnapshotTables.OWNER_INDEX_KEYS
         execute("DROP INDEX \"${tables.ownerIndex}\"")
         execute("CREATE INDEX \"${tables.ownerIndex}\" ON ${tables.snapshot} ($columns)")
 

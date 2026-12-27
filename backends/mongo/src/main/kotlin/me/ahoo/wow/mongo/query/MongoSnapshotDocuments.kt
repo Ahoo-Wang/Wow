@@ -72,7 +72,7 @@ internal object MongoSnapshotDocuments : MongoQueryDocuments {
 
     /**
      * The `_id`, `{tenant, aggregate}`, and the scope indexes a snapshot collection is made with
-     * ([MongoSnapshotStore.SCOPE_INDEXES], each led by the tenant).
+     * ([MongoSnapshotStore.SCOPE_INDEXES], each led by the tenant and ended by `_id`, the [tieBreakers]).
      */
     override val indexLeads: Set<String> = setOf(TENANT_ID, AGGREGATE_ID) + MongoSnapshotStore.SCOPE_INDEXES.values
 

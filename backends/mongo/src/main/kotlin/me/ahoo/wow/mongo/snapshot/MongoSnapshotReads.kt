@@ -112,9 +112,12 @@ internal object MongoSnapshotReads {
      * Filter of a batch [MongoSnapshotStore.loadAll]: `_id: { $in: [...] }` alone on replica sets and standalone
      * servers, and with `tenant_id` and `aggregate_id` shard-key predicates on sharded or load-balanced topologies so
      * single-tenant batches route directly to their keys' shards and multi-tenant batches prune untouched tenants
-     * instead of scatter-gathering across the whole cluster (#10716).
+     * instead of scatter-gathering across the whole cluster (#10716). The two predicates are each a set, so they alone
+     * would match any tenant of the batch with any of its aggregate ids: `_id` holds the filter to the pairs asked.
+     * [refs] are distinct and at least one: [MongoSnapshotStore.loadAll] asks nothing for none.
      */
     fun loadAllFilter(refs: List<AggregateRef>, sharded: Boolean, client: MongoClient): Bson {
+        require(refs.isNotEmpty()) { "A batch load needs at least one ref." }
         if (!sharded && !isShardedTopology(client)) {
             return Filters.`in`(ID, refs.map(::keyOf))
         }
