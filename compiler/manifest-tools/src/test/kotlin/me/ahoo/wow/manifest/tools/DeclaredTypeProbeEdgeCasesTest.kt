@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.DeclaredTypeProbeWrapperAndFidelityTest.PreservedCtorVar
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
@@ -86,8 +87,44 @@ class DeclaredTypeProbeEdgeCasesTest {
             set(@Suppress("UNUSED_PARAMETER") value) = Unit
     }
 
+    class MapValueDeclaredState(val id: String, val items: Map<String, PreservedCtorVar>)
+
+    class UnbuildableElement(val x: String) {
+        init {
+            error("unbuildable")
+        }
+    }
+
+    class UnbuildableOptWriter : ValueSerializer<Optional<UnbuildableElement>>() {
+        override fun serialize(value: Optional<UnbuildableElement>, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString("")
+        }
+    }
+
+    class UnbuildableArrWriter : ValueSerializer<Array<UnbuildableElement>>() {
+        override fun serialize(value: Array<UnbuildableElement>, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString("")
+        }
+    }
+
+    class UnbuildableListWriter : ValueSerializer<List<UnbuildableElement>>() {
+        override fun serialize(value: List<UnbuildableElement>, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString("")
+        }
+    }
+
+    class UnbuildableContainersState(
+        val id: String,
+        @field:JsonSerialize(using = UnbuildableOptWriter::class)
+        val opt: Optional<UnbuildableElement>,
+        @field:JsonSerialize(using = UnbuildableArrWriter::class)
+        val arr: Array<UnbuildableElement>,
+        @field:JsonSerialize(using = UnbuildableListWriter::class)
+        val list: List<UnbuildableElement>,
+    )
+
     @Test
-    fun `owner requiring non-empty optional passes via rebuild`() {
+    fun `owner requiring non-empty optional and map holding declared value pass`() {
         val warnings = mutableListOf<String>()
         SchemaIntrospector(
             javaClass.classLoader,
@@ -95,7 +132,31 @@ class DeclaredTypeProbeEdgeCasesTest {
             WrittenModels(),
             warnings::add,
         ).complete(stateFragment(RequiredOptOwner::class.java))
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(PreservedCtorVar::class.java.name to stringSchema),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(MapValueDeclaredState::class.java))
         warnings.assert().isEmpty()
+    }
+
+    @Test
+    fun `unbuildable containers warn when no non-empty element sample can be made`() {
+        val warnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${UnbuildableContainersState::class.java.name}#opt" to stringSchema,
+                "${UnbuildableContainersState::class.java.name}#arr" to stringSchema,
+                "${UnbuildableContainersState::class.java.name}#list" to stringSchema,
+            ),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(UnbuildableContainersState::class.java))
+        warnings.any { "#opt" in it }.assert().isTrue()
+        warnings.any { "#arr" in it }.assert().isTrue()
+        warnings.any { "#list" in it }.assert().isTrue()
     }
 
     @Test
