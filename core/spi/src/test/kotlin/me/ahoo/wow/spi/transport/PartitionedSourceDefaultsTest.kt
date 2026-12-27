@@ -61,12 +61,15 @@ class PartitionedSourceDefaultsTest {
     }
 
     @Test
-    fun `bounded offsets tell what was read beside the first failure, none by default`() {
+    fun `bounded offsets tell what was read beside per-partition failures, none by default`() {
         val read = mapOf(0 to PartitionOffsets.of(1, 4))
         val failure = TransportUnavailableException("Partition 1 has no leader.")
-        BoundedOffsets(read).failure.assert().isNull()
-        val partial = BoundedOffsets(read, failure)
+        val clean = BoundedOffsets(read)
+        clean.failures.assert().isEmpty()
+        clean.failure.assert().isNull()
+        val partial = BoundedOffsets(read, mapOf(1 to failure))
         partial.offsets.assert().isEqualTo(read)
+        partial.failures.assert().isEqualTo(mapOf(1 to failure))
         partial.failure.assert().isSameAs(failure)
     }
 

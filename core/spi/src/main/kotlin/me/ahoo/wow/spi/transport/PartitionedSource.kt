@@ -276,11 +276,15 @@ interface PartitionedSource {
 
 /**
  * What a [BoundedOffsetsSource] read of a topic's partitions by its deadline: the [offsets] of each partition that
- * answered, by partition, and the first [failure] met. A partition missing from [offsets] failed, or did not answer in
- * time; [failure] is null when none failed.
+ * answered, by partition, the [failures] of those that failed, by partition, and the first [failure] met. A partition
+ * missing from both [offsets] and [failures] did not answer in time; [failure] is null when none failed.
  */
 @InternalWowApi
-class BoundedOffsets(val offsets: Map<Int, PartitionOffsets>, val failure: Exception? = null)
+class BoundedOffsets(
+    val offsets: Map<Int, PartitionOffsets>,
+    val failures: Map<Int, Exception> = emptyMap(),
+    val failure: Exception? = failures.values.firstOrNull(),
+)
 
 /**
  * Implemented beside [PartitionedSource] by a source that reads the offsets of several partitions together and still

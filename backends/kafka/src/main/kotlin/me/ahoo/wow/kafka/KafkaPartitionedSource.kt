@@ -185,7 +185,7 @@ class KafkaPartitionedSource(
     ): BoundedOffsets {
         val deadline = TimeSource.Monotonic.markNow() + timeout
         val read = LinkedHashMap<Int, PartitionOffsets>()
-        var failure: Exception? = null
+        val failures = LinkedHashMap<Int, Exception>()
         partitions.forEachIndexed { index, partition ->
             val share = (deadline - TimeSource.Monotonic.markNow()) / (partitions.size - index)
             try {
@@ -193,10 +193,10 @@ class KafkaPartitionedSource(
             } catch (refused: Exception) {
                 // The caller's own cancellation ends the call; a failure of the read is the partition's.
                 currentCoroutineContext().ensureActive()
-                failure = failure ?: refused
+                failures.putIfAbsent(partition, refused)
             }
         }
-        return BoundedOffsets(read, failure)
+        return BoundedOffsets(read, failures)
     }
 
     override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> {

@@ -226,21 +226,32 @@ class KafkaTopicAdmin(
         return runInterruptible(dispatcher) {
             val starts = listedWithin(topic, partitions, OffsetSpec.earliest(), asked + timeout / 2)
             if (starts.offsets.isEmpty()) {
-                return@runInterruptible BoundedOffsets(emptyMap(), starts.failure)
+                return@runInterruptible BoundedOffsets(emptyMap(), starts.failures)
             }
             // After the starts, which only grow: never an end before its start.
             val ends = listedWithin(topic, starts.offsets.keys, OffsetSpec.latest(), asked + timeout)
-            BoundedOffsets(
-                ends.offsets.mapValues { (partition, end) ->
-                    PartitionOffsets.of(starts.offsets.getValue(partition), end)
-                },
-                starts.failure ?: ends.failure,
-            )
+            val failures = LinkedHashMap<Int, Exception>(starts.failures)
+            ends.failures.forEach { (partition, error) -> failures.putIfAbsent(partition, error) }
+            val resolved = LinkedHashMap<Int, PartitionOffsets>(ends.offsets.size)
+            ends.offsets.forEach { (partition, end) ->
+                val start = starts.offsets.getValue(partition)
+                if (end < start) {
+                    failures.putIfAbsent(
+                        partition,
+                        IllegalStateException(
+                            "Partition $partition of $topic ended at $end before its start $start.",
+                        ),
+                    )
+                } else {
+                    resolved[partition] = PartitionOffsets.of(start, end)
+                }
+            }
+            BoundedOffsets(resolved, failures)
         }
     }
 
-    /** The offsets some partitions told, by partition, and the first [failure] of the others, null when none failed. */
-    private class ListedOffsets(val offsets: Map<Int, Long>, val failure: Exception?)
+    /** The offsets some partitions told, by partition, and the [failures] of those that failed, by partition. */
+    private class ListedOffsets(val offsets: Map<Int, Long>, val failures: Map<Int, Exception>)
 
     /** The offset [spec] asks for, of each of [partitions] of [topic] that tells it by [deadline]. */
     private fun listedWithin(
@@ -255,7 +266,7 @@ class KafkaTopicAdmin(
             ListOffsetsOptions(IsolationLevel.READ_COMMITTED).timeoutMs(requestTimeout),
         )
         val offsets = LinkedHashMap<Int, Long>()
-        var failure: Exception? = null
+        val failures = LinkedHashMap<Int, Exception>()
         for (partition in partitions) {
             try {
                 answeredBy(result.partitionResult(TopicPartition(topic, partition)), deadline)
@@ -264,10 +275,10 @@ class KafkaTopicAdmin(
                 val translated = offsetsFailure(topic, refused)
                 // An error of the JVM is no answer of the broker's: it ends the call.
                 if (translated !is Exception) throw translated
-                failure = failure ?: translated
+                failures.putIfAbsent(partition, translated)
             }
         }
-        return ListedOffsets(offsets, failure)
+        return ListedOffsets(offsets, failures)
     }
 
     /**

@@ -246,6 +246,40 @@ class KafkaTopicAdminOffsetsWithinTest {
             source.close()
         }
 
+    @Test
+    fun `a partition whose end is below its start is omitted alone with its own failure`(): Unit = runBlocking {
+        val admin = admin { partition, end ->
+            val offset = if (partition == 1 && end) 5L else if (end) partition * 10L + 5 else partition * 10L
+            KafkaFutureImpl<ListOffsetsResultInfo>().apply {
+                complete(ListOffsetsResultInfo(offset, 0L, Optional.empty()))
+            }
+        }
+
+        val answer = admin.offsetsWithin(TOPIC, listOf(0, 1, 2), 1.minutes)
+
+        answer.offsets.assert().isEqualTo(listOf(0, 2).associateWith(::held))
+        answer.failures.keys.assert().containsExactly(1)
+        answer.failures.getValue(1).assert().isInstanceOf(IllegalStateException::class.java)
+    }
+
+    @Test
+    fun `a silent partition and a refused partition keep their own causes apart`(): Unit = runBlocking {
+        val admin = admin { partition, end ->
+            when (partition) {
+                1 -> silent()
+                2 -> failed(UnknownTopicOrPartitionException("Partition 2 is missing."))
+                else -> told(partition, end)
+            }
+        }
+
+        val answer = admin.offsetsWithin(TOPIC, listOf(0, 1, 2), SHORT)
+
+        answer.offsets.assert().isEqualTo(mapOf(0 to held(0)))
+        answer.failures.keys.assert().containsExactly(2)
+        answer.failures.getValue(2).assert().isInstanceOf(TransportUnavailableException::class.java)
+        answer.failures[1].assert().isNull()
+    }
+
     private companion object {
         const val TOPIC = "wow.sales.order.state"
 

@@ -384,19 +384,24 @@ internal suspend fun topicOffsetsWithin(
     }
     val apart = coroutineScope {
         partitions.map { partition ->
-            async { askedWithin(topic, source, listOf(partition), timeout - timeout / 2) }
+            async { partition to askedWithin(topic, source, listOf(partition), timeout - timeout / 2) }
         }.awaitAll()
     }
+    val failures = LinkedHashMap<Int, Exception>()
+    apart.forEach { (partition, result) ->
+        result.failure?.let { failures[partition] = it }
+    }
     return BoundedOffsets(
-        buildMap { apart.forEach { putAll(it.offsets) } },
-        apart.firstNotNullOfOrNull { it.failure } ?: together.failure,
+        buildMap { apart.forEach { putAll(it.second.offsets) } },
+        failures,
+        failures.values.firstOrNull() ?: together.failure,
     )
 }
 
 /**
  * One call of [source] for [partitions] of [topic], ended at [timeout]: what it answered, nothing when it failed or did
- * not answer. A [BoundedOffsetsSource] is given four fifths of [timeout], so that what it read by its own deadline is
- * back before the call is ended.
+ * not answer. A [BoundedOffsetsSource] is given a small margin inside [timeout], so that what it read by its own
+ * deadline is back before the call is ended.
  */
 @Suppress("TooGenericExceptionCaught") // Told with what was read: the sampler names the partitions left out.
 private suspend fun askedWithin(
@@ -407,7 +412,8 @@ private suspend fun askedWithin(
 ): BoundedOffsets = try {
     withTimeoutOrNull(timeout) {
         if (source is BoundedOffsetsSource) {
-            source.offsetsWithin(topic, partitions, (timeout * 4 / 5).coerceAtLeast(1.milliseconds))
+            val inner = (timeout - BOUNDED_MARGIN).coerceAtLeast(timeout / 2).coerceAtLeast(1.milliseconds)
+            source.offsetsWithin(topic, partitions, inner)
         } else {
             BoundedOffsets(source.offsets(topic, partitions))
         }
@@ -415,8 +421,10 @@ private suspend fun askedWithin(
 } catch (failure: Exception) {
     // The caller's own cancellation ends it; one the read ended with is a failure of the read.
     currentCoroutineContext().ensureActive()
-    BoundedOffsets(emptyMap(), failure)
+    BoundedOffsets(emptyMap(), failure = failure)
 }
+
+private val BOUNDED_MARGIN: Duration = 200.milliseconds
 
 /** The context's [log]. */
 internal class LogSource(private val log: EventLog) : EntrySource {

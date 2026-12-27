@@ -203,7 +203,7 @@ class NodeSampler(
                 recovered(action)
             } else {
                 unread += group to partition
-                failed(action, answer.failure)
+                failed(action, answer.failures[partition])
             }
         }
         return answer.offsets

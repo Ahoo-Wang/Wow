@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.runtime.health
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -66,12 +70,14 @@ import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -423,12 +429,13 @@ class TopicReadHealthTest : NodeHealthFixtures() {
         val held = mapOf(0 to PartitionOffsets.of(0, 3))
         val bounded = BoundedSource(topics) { partitions, timeout ->
             asked += partitions to timeout
-            BoundedOffsets(held, refused)
+            BoundedOffsets(held, mapOf(1 to refused))
         }
         val answer = topicOffsetsWithin(ORDER_TOPIC, bounded, listOf(0, 1), 5.seconds)
         answer.offsets.assert().isEqualTo(held)
+        answer.failures.assert().isEqualTo(mapOf(1 to refused))
         answer.failure.assert().isSameAs(refused)
-        asked.assert().containsExactly(listOf(0, 1) to 4.seconds)
+        asked.assert().containsExactly(listOf(0, 1) to 4800.milliseconds)
 
         // One that fails as a whole, or keeps to no bound, never holds its caller up past its time.
         val failing = BoundedSource(topics) { _, _ -> error("closed") }
@@ -478,6 +485,48 @@ class TopicReadHealthTest : NodeHealthFixtures() {
 
         reading.isCancelled.assert().isTrue()
         answers.assert().isEmpty()
+    }
+
+    @Test
+    fun `sampler logs each missing partition with its own cause across partial, whole, and recovered rounds`() {
+        val node = runBlocking { startedNode() }
+        runBlocking { eventually { Reader.entries.all { node.runtimeOf(it).positions().size == PARTITIONS } } }
+        val topic = Reader.STREAM.topic
+        val group = node.runtimeOf(Reader.STREAM).shown().display
+        val lines = ListAppender<ILoggingEvent>().also { it.start() }
+        val logger = LoggerFactory.getLogger(NodeSampler::class.java) as Logger
+        logger.addAppender(lines)
+        try {
+            runTest {
+                val sampler = NodeSampler(node, 10.seconds, readTimeout = 5.seconds)
+                // Partition 0 refuses, partition 1 answers, partition 2 hangs -> each missing partition logs its own cause.
+                source.leaderless[topic to 0] = { throw TransportUnavailableException("Partition 0 refused.") }
+                source.leaderless[topic to 2] = { awaitCancellation() }
+                sampler.sample()
+
+                // Whole topic away -> one WARN for the whole topic, keeping partition failure state until recovery.
+                source.undescribed[topic] = { throw TransportUnavailableException("Broker down.") }
+                sampler.sample()
+
+                // Back to partial (partition 0 still failing, partition 2 recovered), then all healthy.
+                source.undescribed.clear()
+                source.leaderless.remove(topic to 2)
+                sampler.sample()
+                source.leaderless.clear()
+                sampler.sample()
+            }
+        } finally {
+            logger.detachAppender(lines)
+        }
+        val warns = lines.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+        val infos = lines.list.filter { it.level == Level.INFO }.map { it.formattedMessage }
+        warns.any { "fails to read the head of partition 0 of $group" in it }.assert().isTrue()
+        warns.any { "takes longer than 5s to read the head of partition 2 of $group" in it }.assert().isTrue()
+        warns.none { "fails to read the head of partition 2 of $group" in it }.assert().isTrue()
+        warns.any { "fails to read the heads of $group" in it }.assert().isTrue()
+        infos.any { "can read the heads of $group again" in it }.assert().isTrue()
+        infos.any { "can read the head of partition 2 of $group again" in it }.assert().isTrue()
+        infos.any { "can read the head of partition 0 of $group again" in it }.assert().isTrue()
     }
 
     @ParameterizedTest
