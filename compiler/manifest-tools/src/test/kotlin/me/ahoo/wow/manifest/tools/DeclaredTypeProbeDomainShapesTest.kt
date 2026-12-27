@@ -471,4 +471,320 @@ class DeclaredTypeProbeDomainShapesTest {
                 .complete(stateFragment(AnySetterUnionState::class.java))
         }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
     }
+
+    // --- 5. Restricted installs, multi-ctor Java, populated mutable lists, discrete singletons, polymorphic mutable vars, nested unbuildable sealed ---
+    class RestrictedEnumState(
+        val id: String = "i",
+        @field:JsonSerialize(using = JavaDeclaredRecord.LevelWriter::class)
+        @param:JsonDeserialize(using = JavaDeclaredRecord.BrokenLevelReader::class)
+        val level: JavaDeclaredRecord.Level = JavaDeclaredRecord.Level.LOW,
+    ) {
+        init {
+            require(level == JavaDeclaredRecord.Level.LOW) { "only LOW" }
+        }
+    }
+
+    class DropsEnumListState(
+        val id: String = "i",
+        @field:JsonSerialize(contentUsing = JavaDeclaredRecord.LevelWriter::class)
+        @JsonDeserialize(contentUsing = JavaDeclaredRecord.BrokenLevelReader::class)
+        levels: List<JavaDeclaredRecord.Level> = emptyList(),
+    ) {
+        val levels: List<JavaDeclaredRecord.Level> = if (levels.size > 10) levels else emptyList()
+    }
+
+    class JavaMultiCtorState(val id: String, val item: JavaDeclaredRecord.JavaMultiCtor)
+
+    class UpperStringWriter : ValueSerializer<String>() {
+        override fun serialize(value: String, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.uppercase())
+        }
+    }
+
+    class LowerStringReader : ValueDeserializer<String>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): String = p.string.lowercase()
+    }
+
+    class MutableTagsState(val id: String = "i") {
+        @field:JsonSerialize(contentUsing = UpperStringWriter::class)
+        @set:JsonDeserialize(contentUsing = LowerStringReader::class)
+        var tags: List<String> = listOf("a")
+    }
+
+    class RawStringReader : ValueDeserializer<String>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): String = p.string
+    }
+
+    class RestrictedStringState(
+        val id: String = "i",
+        @field:JsonSerialize(using = UpperStringWriter::class)
+        @param:JsonDeserialize(using = RawStringReader::class)
+        val code: String = "only",
+    ) {
+        init {
+            require(code == "only" || code == "ONLY") { "fixed" }
+        }
+    }
+
+    object SingletonMarker {
+        @JsonValue
+        fun wire(): String = javaClass.simpleName
+    }
+
+    class BrokenSingletonReader : ValueDeserializer<SingletonMarker>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): SingletonMarker {
+            p.string
+            throw IllegalStateException("broken singleton")
+        }
+    }
+
+    class SingletonState(
+        val id: String,
+        @param:JsonDeserialize(using = BrokenSingletonReader::class)
+        val marker: SingletonMarker,
+    )
+
+    class FixedOptionalLevelReader : ValueDeserializer<Optional<JavaDeclaredRecord.Level>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Optional<JavaDeclaredRecord.Level> {
+            p.string
+            return Optional.of(JavaDeclaredRecord.Level.LOW)
+        }
+    }
+
+    class OptionalLevelWriter : ValueSerializer<Optional<JavaDeclaredRecord.Level>>() {
+        override fun serialize(
+            value: Optional<JavaDeclaredRecord.Level>,
+            gen: JsonGenerator,
+            ctxt: SerializationContext,
+        ) {
+            gen.writeString(value.map { it.name.lowercase() }.orElse(""))
+        }
+    }
+
+    class FixedOptionalLevelState(
+        val id: String,
+        @field:JsonSerialize(using = OptionalLevelWriter::class)
+        @param:JsonDeserialize(using = FixedOptionalLevelReader::class)
+        val opt: Optional<JavaDeclaredRecord.Level>,
+    )
+
+    class FixedListLevelReader : ValueDeserializer<List<JavaDeclaredRecord.Level>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): List<JavaDeclaredRecord.Level> {
+            p.readValueAsTree<tools.jackson.databind.JsonNode>()
+            return listOf(JavaDeclaredRecord.Level.LOW)
+        }
+    }
+
+    class ListLevelWriter : ValueSerializer<List<JavaDeclaredRecord.Level>>() {
+        override fun serialize(
+            value: List<JavaDeclaredRecord.Level>,
+            gen: JsonGenerator,
+            ctxt: SerializationContext,
+        ) {
+            gen.writeStartArray()
+            value.forEach { gen.writeString(it.name.lowercase()) }
+            gen.writeEndArray()
+        }
+    }
+
+    class FixedListLevelState(
+        val id: String,
+        @field:JsonSerialize(using = ListLevelWriter::class)
+        @param:JsonDeserialize(using = FixedListLevelReader::class)
+        val items: List<JavaDeclaredRecord.Level>,
+    )
+
+    class FixedMapLevelReader : ValueDeserializer<Map<String, JavaDeclaredRecord.Level>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Map<String, JavaDeclaredRecord.Level> {
+            val node = p.readValueAsTree<tools.jackson.databind.JsonNode>()
+            return node.propertyNames().associateWith { JavaDeclaredRecord.Level.LOW }
+        }
+    }
+
+    class MapLevelWriter : ValueSerializer<Map<String, JavaDeclaredRecord.Level>>() {
+        override fun serialize(
+            value: Map<String, JavaDeclaredRecord.Level>,
+            gen: JsonGenerator,
+            ctxt: SerializationContext,
+        ) {
+            gen.writeStartObject()
+            value.forEach { (k, v) -> gen.writeStringProperty(k, v.name.lowercase()) }
+            gen.writeEndObject()
+        }
+    }
+
+    class FixedMapLevelState(
+        val id: String,
+        @field:JsonSerialize(using = MapLevelWriter::class)
+        @param:JsonDeserialize(using = FixedMapLevelReader::class)
+        val map: Map<String, JavaDeclaredRecord.Level>,
+    )
+
+    class LossyPolyVarSubWriter : ValueSerializer<LossyPolyVar.Sub>() {
+        override fun serialize(value: LossyPolyVar.Sub, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartObject()
+            gen.writeStringProperty("id", value.id)
+            gen.writeEndObject()
+        }
+
+        override fun serializeWithType(
+            value: LossyPolyVar.Sub,
+            gen: JsonGenerator,
+            ctxt: SerializationContext,
+            typeSer: tools.jackson.databind.jsontype.TypeSerializer,
+        ) {
+            gen.writeStartObject()
+            gen.writeStringProperty("kind", "sub")
+            gen.writeStringProperty("id", value.id)
+            gen.writeEndObject()
+        }
+    }
+
+    class LossyPolyVarSubReader : ValueDeserializer<LossyPolyVar.Sub>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): LossyPolyVar.Sub {
+            val node = p.readValueAsTree<tools.jackson.databind.JsonNode>()
+            return LossyPolyVar.Sub(node.get("id").stringValue())
+        }
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(LossyPolyVar.Sub::class, name = "sub"))
+    sealed interface LossyPolyVar {
+        @JsonSerialize(using = LossyPolyVarSubWriter::class)
+        @JsonDeserialize(using = LossyPolyVarSubReader::class)
+        class Sub(val id: String) : LossyPolyVar {
+            var note: String = "n"
+        }
+    }
+
+    class LossyPolyVarState(val id: String, val item: LossyPolyVar)
+
+    class HolderOfUnbuildableSealed(val inner: UnbuildableSealed) {
+        @JsonValue
+        fun wire(): String = inner.toString()
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): HolderOfUnbuildableSealed = error("cannot read $raw")
+        }
+    }
+
+    class HolderOfUnbuildableSealedState(val id: String, val holder: HolderOfUnbuildableSealed)
+
+    @Test
+    fun `restricted constructors unpopulated enum lists java multi-ctor and populated mutable lists behave cleanly`() {
+        val restrictedWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${RestrictedEnumState::class.java.name}#level" to stringSchema),
+            WrittenModels(),
+            restrictedWarnings::add,
+        ).complete(stateFragment(RestrictedEnumState::class.java))
+        restrictedWarnings.any { "${RestrictedEnumState::class.java.name}#level" in it }.assert().isTrue()
+
+        val javaRestrictedWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${JavaDeclaredRecord.JavaRestrictedEnumHolder::class.java.name}#severity" to stringSchema),
+            WrittenModels(),
+            javaRestrictedWarnings::add,
+        ).complete(stateFragment(JavaDeclaredRecord.JavaRestrictedEnumHolder::class.java))
+        javaRestrictedWarnings.any { "severity" in it }.assert().isTrue()
+
+        val dropWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${DropsEnumListState::class.java.name}#levels" to
+                    """{"type":"array","items":{"type":"string"}}""",
+            ),
+            WrittenModels(),
+            dropWarnings::add,
+        ).complete(stateFragment(DropsEnumListState::class.java))
+        dropWarnings.any { "levels" in it }.assert().isTrue()
+
+        val multiWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(JavaDeclaredRecord.JavaMultiCtor::class.java.name to stringSchema),
+            WrittenModels(),
+            multiWarnings::add,
+        ).complete(stateFragment(JavaMultiCtorState::class.java))
+        multiWarnings.assert().isEmpty()
+
+        val mutableWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${MutableTagsState::class.java.name}#tags" to
+                    """{"type":"array","items":{"type":"string"}}""",
+            ),
+            WrittenModels(),
+            mutableWarnings::add,
+        ).complete(stateFragment(MutableTagsState::class.java))
+        mutableWarnings.assert().isEmpty()
+
+        val restrictedStringWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${RestrictedStringState::class.java.name}#code" to stringSchema),
+            WrittenModels(),
+            restrictedStringWarnings::add,
+        ).complete(stateFragment(RestrictedStringState::class.java))
+        restrictedStringWarnings.any { "code" in it }.assert().isTrue()
+    }
+
+    @Test
+    fun `discrete identities polymorphic mutable vars and nested unbuildable sealed types are enforced`() {
+        assertThrows<IllegalStateException>("SingletonState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(SingletonMarker::class.java.name to stringSchema),
+            ).complete(stateFragment(SingletonState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        assertThrows<IllegalStateException>("FixedOptionalLevelState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${FixedOptionalLevelState::class.java.name}#opt" to stringSchema),
+            ).complete(stateFragment(FixedOptionalLevelState::class.java))
+        }.message.assert().contains("enum constant HIGH")
+
+        assertThrows<IllegalStateException>("FixedListLevelState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(
+                    "${FixedListLevelState::class.java.name}#items" to
+                        """{"type":"array","items":{"type":"string"}}""",
+                ),
+            ).complete(stateFragment(FixedListLevelState::class.java))
+        }.message.assert().contains("enum constant HIGH")
+
+        assertThrows<IllegalStateException>("FixedMapLevelState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(
+                    "${FixedMapLevelState::class.java.name}#map" to
+                        """{"type":"object","additionalProperties":{"type":"string"}}""",
+                ),
+            ).complete(stateFragment(FixedMapLevelState::class.java))
+        }.message.assert().contains("enum constant HIGH")
+
+        assertThrows<IllegalStateException>("LossyPolyVarState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(LossyPolyVar.Sub::class.java.name to """{"type":"object"}"""),
+            ).complete(stateFragment(LossyPolyVarState::class.java))
+        }.message.assert().contains("does not preserve mutable member note")
+
+        val nestedSealedWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(HolderOfUnbuildableSealed::class.java.name to stringSchema),
+            WrittenModels(),
+            nestedSealedWarnings::add,
+        ).complete(stateFragment(HolderOfUnbuildableSealedState::class.java))
+        nestedSealedWarnings.any { "Hidden" in it }.assert().isTrue()
+    }
 }

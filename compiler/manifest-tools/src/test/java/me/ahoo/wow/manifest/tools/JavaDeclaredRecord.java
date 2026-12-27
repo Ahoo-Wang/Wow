@@ -329,4 +329,52 @@ public record JavaDeclaredRecord(String code, int count) {
             this.severity = lv;
         }
     }
+
+    /** Java class with an unbuildable first ctor and a buildable second ctor. */
+    @JsonSerialize(using = JavaMultiCtorWriter.class)
+    @JsonDeserialize(using = JavaMultiCtorReader.class)
+    public static final class JavaMultiCtor {
+        public final String name;
+
+        public JavaMultiCtor(JavaConstantStatus a, Object unbuildable, int n) {
+            throw new IllegalStateException("unbuildable ctor");
+        }
+
+        public JavaMultiCtor(String name) {
+            this.name = name;
+        }
+    }
+
+    public static final class JavaMultiCtorWriter extends ValueSerializer<JavaMultiCtor> {
+        @Override
+        public void serialize(JavaMultiCtor value, JsonGenerator gen, SerializationContext ctxt) {
+            gen.writeString(value.name);
+        }
+    }
+
+    public static final class JavaMultiCtorReader extends ValueDeserializer<JavaMultiCtor> {
+        @Override
+        public JavaMultiCtor deserialize(JsonParser p, DeserializationContext ctxt) {
+            return new JavaMultiCtor(p.getString());
+        }
+    }
+
+    /** Java class whose constructor rejects HIGH so variant installation fails cleanly. */
+    public static final class JavaRestrictedEnumHolder {
+        public final String id;
+        @JsonSerialize(using = LevelWriter.class)
+        @JsonDeserialize(using = BrokenLevelReader.class)
+        public final Level severity;
+
+        public JavaRestrictedEnumHolder(
+            @JsonProperty("id") String id,
+            @JsonProperty("severity") Level severity
+        ) {
+            if (severity == Level.HIGH) {
+                throw new IllegalArgumentException("HIGH disallowed");
+            }
+            this.id = id;
+            this.severity = severity;
+        }
+    }
 }
