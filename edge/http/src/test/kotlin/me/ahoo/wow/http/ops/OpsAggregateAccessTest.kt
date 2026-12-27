@@ -52,6 +52,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.JsonNode
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -177,7 +178,7 @@ class OpsAggregateAccessTest {
     }
 
     @Test
-    fun `a peer outage passes while a peer refusal hides the aggregate`(): Unit = runBlocking {
+    fun `a peer outage passes and names no aggregate, a refusal or its own failure hides it`(): Unit = runBlocking {
         val elsewhere = AggregateType("archive", "document").ref(TENANT, "d-1")
         fun queriesThrowing(failure: Throwable): NodeQueryApi = object : NodeQueryApi {
             override fun of(caller: Caller): Queries = throw failure
@@ -191,23 +192,53 @@ class OpsAggregateAccessTest {
             queriesThrowing(failure),
         )
 
-        listOf(
-            WowProblemException(FrameworkCodes.PEER_UNAVAILABLE, 503, RetryAdvice.NEW_REQUEST, 1.seconds, "Peer down."),
-            WowProblemException(FrameworkCodes.QUERY_TIMEOUT, 504, RetryAdvice.NONE, null, "Timed out."),
-            WowProblemException(FrameworkCodes.QUERY_BUSY, 429, RetryAdvice.NEW_REQUEST, 1.seconds, "Busy."),
-            WowProblemException("wow.internal", 500, RetryAdvice.NONE, null, "Peer error."),
-        ).forEach { outage ->
-            assertThrows<WowProblemException> {
-                peerAccess(outage).allows(alice, elsewhere, write = false)
-            }.code.assert().isEqualTo(outage.code)
+        // As the client words them, naming the aggregate it asked for.
+        fun problem(code: String, status: Int, retryAfter: Duration? = null, cause: Throwable? = null) =
+            WowProblemException(
+                code,
+                status,
+                if (retryAfter == null) RetryAdvice.NONE else RetryAdvice.NEW_REQUEST,
+                retryAfter,
+                "The state of $elsewhere ended as $code.",
+                cause = cause,
+            )
+
+        val outages = listOf(
+            problem(FrameworkCodes.PEER_UNAVAILABLE, 503, 1.seconds),
+            problem(FrameworkCodes.QUERY_TIMEOUT, 504),
+            problem(FrameworkCodes.QUERY_BUSY, 429, 2.seconds),
+            problem("http.502", 502),
+        )
+        outages.forEach { outage ->
+            // Thrown by itself, or as the cause of another failure.
+            listOf(outage, IllegalStateException("$elsewhere does not read.", outage)).forEach { failure ->
+                val thrown = assertThrows<WowProblemException> {
+                    peerAccess(failure).allows(alice, elsewhere, write = false)
+                }
+                thrown.code.assert().isEqualTo(outage.code)
+                thrown.status.assert().isEqualTo(outage.status)
+                thrown.retry.assert().isEqualTo(outage.retry)
+                thrown.retryAfter.assert().isEqualTo(outage.retryAfter)
+                thrown.message.assert().isEqualTo("A peer that decides who may read an aggregate did not answer.")
+                thrown.cause.assert().isSameAs(failure)
+            }
         }
+        // Nor does a problem pass that is none itself, but was caused by a store that is out.
+        val down = StorageUnavailableException("The store is unavailable.")
+        assertThrows<StorageUnavailableException> {
+            peerAccess(problem("wow.internal", 500, cause = down)).allows(alice, elsewhere, write = false)
+        }.assert().isSameAs(down)
 
         listOf(
-            WowProblemException(FrameworkCodes.AUTH_UNAUTHENTICATED, 401, RetryAdvice.NONE, null, "Unauthenticated."),
-            WowProblemException(FrameworkCodes.AUTH_FORBIDDEN, 403, RetryAdvice.NONE, null, "Forbidden."),
-            WowProblemException(FrameworkCodes.AGGREGATE_NOT_FOUND, 404, RetryAdvice.NONE, null, "Not found."),
-        ).forEach { refusal ->
-            peerAccess(refusal).allows(alice, elsewhere, write = false).assert().isFalse()
+            problem(FrameworkCodes.AUTH_UNAUTHENTICATED, 401),
+            problem(FrameworkCodes.AUTH_FORBIDDEN, 403),
+            problem(FrameworkCodes.AGGREGATE_NOT_FOUND, 404),
+            // The aggregate's own failure, whatever status it comes with, and one that may be.
+            problem(FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE, 500),
+            problem(FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE, 503, 1.seconds),
+            problem("wow.internal", 500),
+        ).forEach { hiding ->
+            peerAccess(hiding).allows(alice, elsewhere, write = false).assert().describedAs("$hiding").isFalse()
         }
     }
 

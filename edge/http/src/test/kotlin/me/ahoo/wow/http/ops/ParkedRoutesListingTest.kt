@@ -13,18 +13,24 @@
 
 package me.ahoo.wow.http.ops
 
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Queries
+import me.ahoo.wow.api.read.Snapshot
+import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.api.read.TrustedQueries
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.Answer
+import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.TENANT
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
@@ -44,6 +50,7 @@ import me.ahoo.wow.spi.subscription.Member
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.springframework.test.web.reactive.server.WebTestClient
+import tools.jackson.databind.node.ObjectNode
 import java.util.Base64
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -212,37 +219,85 @@ class ParkedRoutesListingTest : ParkedRoutesFixtures() {
         }
 
     @Test
-    fun `an unavailable peer fails list and entry with 503 instead of hiding its parked entries`(): Unit = runBlocking {
-        val remoteType = AggregateType("ordering", "order")
-        val remoteRef = remoteType.ref(TENANT, "ord-1")
-        ledger.replace(null, ParkedAggregate(ID, remoteRef, 0, 1, "peer down", FAILED_AT))
+    fun `an unavailable peer fails list and entry with 503, naming none of its parked entries`(): Unit = runBlocking {
+        parkRemote("ord-1")
+        // As `HttpQueryApi` words it.
         val unavailable = WowProblemException(
             FrameworkCodes.PEER_UNAVAILABLE,
             503,
             RetryAdvice.NEW_REQUEST,
             1.seconds,
-            "Peer ordering is unavailable.",
+            "The state of ordering.order/$TENANT/ord-1 ended as wow.peer.unavailable: " +
+                "No node of ordering could be reached.",
         )
-        val downPeer = object : NodeQueryApi {
-            override fun of(caller: Caller): Queries = throw unavailable
-            override fun of(caller: Caller, target: TargetScope): Queries = throw unavailable
-            override fun trusted(): TrustedQueries = error("unused")
+        val web = askingPeer { throw unavailable }
+
+        listOf(web.list(), web.readRemote("ord-1")).forEach { refused ->
+            refused.status.assert().isEqualTo(503)
+            refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+            refused.body["retry"].asString().assert().isEqualTo("new-request")
+            refused.headers.getFirst("Retry-After").assert().isEqualTo("1")
+            "${refused.body}".assert().doesNotContain("ord-1", "ordering.order", TENANT)
         }
-        val web = client(
-            access = OpsAggregateAccess.of(ModelRegistry(emptyList()), StateReads.NONE, WritePolicies.NONE, downPeer),
-        )
+        actions.assert().isEmpty()
+    }
+
+    @Test
+    fun `an entry whose history its peer cannot read is hidden, and those after it are listed`(): Unit = runBlocking {
+        listOf("ord-1", "ord-2", "ord-3").forEach { parkRemote(it) }
+        park("c-1")
+        val web = askingPeer { ref ->
+            if (ref.id == "ord-2") {
+                throw WowProblemException(
+                    FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE,
+                    500,
+                    RetryAdvice.NONE,
+                    null,
+                    "The state of $ref was answered HTTP 500 wow.aggregate.history-incomplete: The log lost version 2.",
+                )
+            }
+            Snapshot.of(ref, 1, Scope.NONE, emptyMap(), false, null, 0, 0, HttpJson.mapper.createObjectNode())
+        }
 
         val listed = web.list()
-        listed.status.assert().isEqualTo(503)
-        listed.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
-        listed.headers.getFirst("Retry-After").assert().isEqualTo("1")
+        listed.status.assert().isEqualTo(200)
+        listed.ids().assert().containsExactly("ord-1", "ord-3", "c-1")
+        listed.next().assert().isNull()
 
-        val entryBody = """{"subscription":"$KEY","context":"ordering","aggregate":"order",""" +
-            """"tenantId":"$TENANT","id":"ord-1"}"""
-        val read = web.post("${OpsPaths.PARKED}/${OpsPaths.ENTRY}", entryBody)
-        read.status.assert().isEqualTo(503)
-        read.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
-        read.headers.getFirst("Retry-After").assert().isEqualTo("1")
+        // Page by page too: the cursor goes on past it.
+        val first = web.page(null, """"limit":1""")
+        first.ids().assert().containsExactly("ord-1")
+        web.page(first.next(), """"limit":1""").ids().assert().containsExactly("ord-3")
+        web.readRemote("ord-2").status.assert().isEqualTo(404)
+        web.readRemote("ord-3").status.assert().isEqualTo(200)
+    }
+
+    private suspend fun parkRemote(id: String) {
+        ledger.replace(null, ParkedAggregate(ID, REMOTE.ref(TENANT, id), 0, 1, "$id failed", FAILED_AT))
+    }
+
+    private fun WebTestClient.readRemote(id: String): Answer = post(
+        "${OpsPaths.PARKED}/${OpsPaths.ENTRY}",
+        """{"subscription":"$KEY","context":"ordering","aggregate":"order","tenantId":"$TENANT","id":"$id"}""",
+    )
+
+    /** The routes of a node that serves no aggregate itself: its peers answer each state it asks for as [read] does. */
+    private fun askingPeer(read: (AggregateRef) -> Snapshot<ObjectNode>): WebTestClient {
+        fun statesOf(asked: AggregateType) =
+            object : TenantSnapshotQueries<ObjectNode> by mockk<TenantSnapshotQueries<ObjectNode>>() {
+                override suspend fun state(id: String): Snapshot<ObjectNode> = read(asked.ref(TENANT, id))
+            }
+        val queries = object : Queries by mockk<Queries>() {
+            override fun snapshots(type: AggregateType): TenantSnapshotQueries<ObjectNode> = statesOf(type)
+        }
+        val peers = object : NodeQueryApi {
+            override fun of(caller: Caller): Queries = queries
+            override fun of(caller: Caller, target: TargetScope): Queries = queries
+            override fun trusted(): TrustedQueries = error("unused")
+        }
+        return client(
+            access = OpsAggregateAccess.of(ModelRegistry(emptyList()), StateReads.NONE, WritePolicies.NONE, peers),
+        )
     }
 
     /** [leases], which answers nothing while it is [down]. */
@@ -275,5 +330,8 @@ class ParkedRoutesListingTest : ParkedRoutesFixtures() {
     private companion object {
         /** A subscription a newer release has, after the one every release has. */
         const val ADDED = "OrderProjector.onPlaced"
+
+        /** An aggregate of another context, which sorts before the cart. */
+        val REMOTE = AggregateType("ordering", "order")
     }
 }

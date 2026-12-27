@@ -30,6 +30,7 @@ import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.declares
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
@@ -180,9 +181,10 @@ private class NodeAggregateAccess(
     }
 
     /**
-     * What [read] gives of [ref]; null when it is refused or fails, since what cannot be told is not reached. An
-     * outage of a store or peer, a timeout, a cancellation and an error fatal to the JVM pass: none of them says
-     * anything of [ref].
+     * What [read] gives of [ref]; null when it is refused or fails, since what cannot be told is not reached. So is a
+     * failure of [ref]'s own ([AggregateOwnFailure]), such as a history its peer cannot read: passed on, it would fail
+     * every listing that comes to [ref]. An outage of a store or peer or a timeout ([outageOf]), a cancellation and an
+     * error fatal to the JVM pass: none of them says anything of [ref].
      */
     @Suppress("TooGenericExceptionCaught") // Whatever keeps a state from being read keeps the caller from it.
     private inline fun <T : Any> readOrNull(ref: AggregateRef, read: () -> T?): T? = try {
@@ -191,15 +193,15 @@ private class NodeAggregateAccess(
         throw cancelled
     } catch (failure: Throwable) {
         Fatals.fatalIn(failure)?.let { throw it }
-        if (causesOf(failure).any(::isOutage)) {
-            throw failure
-        }
+        outageOf(failure)?.let { throw it }
         logger.debug(failure.redacted()) { "The state of $ref does not read: no operator is judged on it." }
         null
     }
 
     private companion object {
         val logger = KotlinLogging.logger {}
+
+        const val PEER_SILENT = "A peer that decides who may read an aggregate did not answer."
 
         val OUTAGE_CODES = setOf(
             FrameworkCodes.PEER_UNAVAILABLE,
@@ -208,13 +210,44 @@ private class NodeAggregateAccess(
             FrameworkCodes.STORAGE_UNAVAILABLE,
         )
 
+        /** The statuses of a peer that may answer later. A bare 500 is none: it may be the one aggregate's. */
+        val OUTAGE_STATUSES = setOf(
+            HttpStatus.TOO_MANY_REQUESTS.value(),
+            HttpStatus.BAD_GATEWAY.value(),
+            HttpStatus.SERVICE_UNAVAILABLE.value(),
+            HttpStatus.GATEWAY_TIMEOUT.value(),
+        )
+
+        /**
+         * What to throw for [failure] when it or one of its causes is an outage; null when none is, or when it is the
+         * aggregate's own. No [WowProblemException] passes as it is: it is answered with its message, which names the
+         * aggregate asked for, to a caller not yet known to reach it. The other outages are answered with fixed words.
+         */
+        fun outageOf(failure: Throwable): Throwable? {
+            if (AggregateOwnFailure.isOwn(failure)) return null
+            val outage = causesOf(failure).firstOrNull(::isOutage)
+            return when {
+                outage is WowProblemException -> unnamed(outage, failure)
+                failure is WowProblemException -> outage
+                else -> outage?.let { failure }
+            }
+        }
+
         fun isOutage(cause: Throwable): Boolean = when (cause) {
             is StorageUnavailableException, is StorageTimeoutException, is QueryTimeoutException -> true
-            is WowProblemException -> cause.status >= HttpStatus.INTERNAL_SERVER_ERROR.value() ||
-                cause.status == HttpStatus.TOO_MANY_REQUESTS.value() ||
-                cause.code in OUTAGE_CODES
+            is WowProblemException -> cause.status in OUTAGE_STATUSES || cause.code in OUTAGE_CODES
             else -> false
         }
+
+        /** [outage] in words that name no aggregate; [failure], as its cause, is for the log alone. */
+        fun unnamed(outage: WowProblemException, failure: Throwable): WowProblemException = WowProblemException(
+            outage.code,
+            outage.status,
+            outage.retry,
+            outage.retryAfter,
+            PEER_SILENT,
+            cause = failure,
+        )
     }
 }
 

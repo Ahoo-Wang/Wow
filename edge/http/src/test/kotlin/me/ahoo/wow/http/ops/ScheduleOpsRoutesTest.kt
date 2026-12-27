@@ -30,6 +30,7 @@ import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.schedule.EnableJob
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
@@ -777,6 +778,50 @@ class ScheduleOpsRoutesTest {
             fired.status.assert().isEqualTo(200)
             fired.body!!["status"].asString().assert().isEqualTo("executed")
         }
+
+    @Test
+    fun `run-job should refuse a caller that may read a tenant's job but not change it`(): Unit = runBlocking {
+        val (node, timers) = startNode()
+        createOrder(node, "t1", "o-1")
+        enableTenantJob(node, "t1")
+        awaitUntil { timers.find(ScheduleJobModel.refOf("shop", "tenant-job", "t1"), ScheduleJobs.TICK_KEY) != null }
+        val access = OpsAggregateAccess { _, _, write -> !write }
+        val web = WebTestClient.bindToRouterFunction(
+            scheduleOpsRoutes(node.schedules, manifest, authorizer, headerCallers, access = access),
+        ).build()
+        val body = """{"context":"shop","job":"tenant-job"}"""
+
+        val refused = web.postOps("${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}", body, tenant = "t1")
+        refused.status.assert().isEqualTo(403)
+        refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        refused.body["detail"].asString().assert().isEqualTo("Caller may not run job 'tenant-job' in tenant 't1'.")
+        // No authorizer was asked, and no handler ran, whose command would have cancelled the order.
+        actions.assert().isEmpty()
+        versionOf(node, "t1", "o-1").assert().isEqualTo(1)
+
+        // The same request of a caller that may change the job does both.
+        client(node).postRunJobOk(body, tenant = "t1")["status"].asString().assert().isEqualTo("executed")
+        actions.single().type.name.assert().isEqualTo(ScheduleJobs.RUN_JOB)
+        versionOf(node, "t1", "o-1").assert().isEqualTo(2)
+    }
+
+    /** Enables `tenant-job` in [tenant], where it is off until then. */
+    private suspend fun enableTenantJob(node: ServiceNode, tenant: String) {
+        val context = node.context("shop")
+        val instance = ScheduleJobModel.refOf("shop", "tenant-job", tenant)
+        val enabled = context.coordinator.execute(
+            context.models.first { it.type == instance.type },
+            Command(
+                "c-enable-$tenant",
+                "r-enable-$tenant",
+                instance,
+                EnableJob.of("tenant-job"),
+                operator = Operator("seed", tenant),
+                wait = WaitPlan.COMMITTED,
+            ),
+        )
+        enabled.error.assert().isNull()
+    }
 
     private fun stateOf(ref: AggregateRef, scope: Scope): Snapshot<JsonNode> =
         Snapshot.of(ref, 1, scope, emptyMap(), false, null, 0, 0, HttpJson.mapper.createObjectNode())
