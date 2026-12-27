@@ -72,6 +72,29 @@ class InternalOptInTest {
     }
 
     @Test
+    fun `internal opt-in rule should excuse an allowed object by its name`(@TempDir root: File) {
+        val server = ArchitectureRules.OPS_SERVER.dir
+        val path = "$server/src/main/kotlin/me/ahoo/wow/ops/server/Wire.kt"
+        root.writeSource(
+            server,
+            "me/ahoo/wow/ops/server/Wire.kt",
+            "@file:OptIn(ExperimentalWowApi::class)\n\npackage me.ahoo.wow.ops.server\n\n" +
+                "import me.ahoo.wow.api.annotation.InternalWowApi\n\n" +
+                "@OptIn(InternalWowApi::class)\ninternal object Wire {\n    val feed = Unit\n}\n",
+        )
+        val allowed = mapOf("$path#Wire" to "reads the wire types")
+        InternalOptInRules.internalOptIns(root, allowed).assert().isEmpty()
+        InternalOptInRules.staleOptIns(root, allowed).assert().isEmpty()
+        // A member's name is not the object's.
+        val member = mapOf("$path#feed" to "not the declaration that opts in")
+        InternalOptInRules.internalOptIns(root, member).assert().containsExactly(
+            "$path:5: import me.ahoo.wow.api.annotation.InternalWowApi",
+            "$path:7: @OptIn(InternalWowApi::class)",
+        )
+        InternalOptInRules.staleOptIns(root, member).assert().containsExactly("$path#feed")
+    }
+
+    @Test
     fun `internal opt-in rule should catch an application's opt-in in its sources or build only`(@TempDir root: File) {
         val server = ArchitectureRules.OPS_SERVER.dir
         root.writeSource(
@@ -171,6 +194,36 @@ class InternalOptInTest {
             "$CATALOG_ACTIONS#inputsOf" to "lists a command body's properties through wow-manifest's SchemaProperties",
         )
 
+        private const val CATALOG_COLUMNS =
+            "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
+                "ClickHouseDatasetColumns.kt"
+        private const val CATALOG_WATCHER =
+            "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
+                "DatasetPublicationWatcher.kt"
+        private const val CATALOG_FEED =
+            "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
+                "DatasetPublicationsRoute.kt"
+        private const val CATALOG_DESCRIPTORS =
+            "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
+                "PublishedDatasetDescriptors.kt"
+
+        /**
+         * The analytics catalog server writes the publication feed its subscribers read, and reads it back as they do:
+         * its wire types and its one codec are `wow-analytics-catalog-client`'s, internal to Wow.
+         */
+        val CATALOG_PUBLICATION_WIRE: Map<String, String> = mapOf(
+            "$CATALOG_COLUMNS#ClickHouseDatasetColumns" to
+                "writes a published column as wow-analytics-catalog-client's PublicationField",
+            "$CATALOG_WATCHER#DatasetPublicationWatcher" to
+                "serves a publication as a subscriber does, through wow-analytics-catalog-client's PublicationCodec",
+            "$CATALOG_FEED#PublicationFeed" to
+                "answers the feed with wow-analytics-catalog-client's Publication as its items",
+            "$CATALOG_FEED#DatasetPublicationsRoute" to
+                "lists wow-analytics-catalog-client's Publication of each dataset for the feed",
+            "$CATALOG_DESCRIPTORS#PublishedDatasetDescriptors" to
+                "writes a compiled dataset as wow-analytics-catalog-client's Publication and decodes it",
+        )
+
         private const val OPS_CONFIGURATION =
             "platform/ops/ops-server/src/main/kotlin/me/ahoo/wow/ops/server/OpsConfiguration.kt"
 
@@ -197,6 +250,6 @@ class InternalOptInTest {
         )
 
         val ALLOWED: Map<String, String> = BENCHMARK_INSTRUMENTS + CATALOG_PROTOCOL_READERS +
-            CATALOG_SCHEMA_READERS + OPS_TOPOLOGY_LOOP + VIEW_STORE_LIMITS
+            CATALOG_SCHEMA_READERS + CATALOG_PUBLICATION_WIRE + OPS_TOPOLOGY_LOOP + VIEW_STORE_LIMITS
     }
 }

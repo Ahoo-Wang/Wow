@@ -58,6 +58,7 @@ import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetSources
 import me.ahoo.wow.analytics.catalog.domain.dataset.datasetModel
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.analytics.catalog.domain.warehouse.KnownAggregates
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
@@ -84,7 +85,7 @@ import java.util.concurrent.TimeUnit
  * pre-approval refusal of `LEFT` rollup nullable identity vs `ifNull` cursor pagination, nullable scope rejection,
  * and `ALTER` to nullable.
  */
-@OptIn(InternalWowApi::class, WowSpi::class)
+@OptIn(ExperimentalWowApi::class, InternalWowApi::class, WowSpi::class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DatasetKeyColumnsIntegrationTest {
     private val container = WowContainers.clickHouse

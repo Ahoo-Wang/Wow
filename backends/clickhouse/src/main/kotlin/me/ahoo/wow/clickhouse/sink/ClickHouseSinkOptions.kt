@@ -16,6 +16,7 @@ package me.ahoo.wow.clickhouse.sink
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.Ddl
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -29,6 +30,7 @@ import kotlin.time.Duration.Companion.seconds
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal to Wow.
  */
+@WowSpi
 @Poko
 class AggregateSinkOptions @InternalWowApi constructor(
     val history: Boolean = true,
@@ -59,6 +61,7 @@ class AggregateSinkOptions @InternalWowApi constructor(
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal to Wow.
  */
+@WowSpi
 @Poko
 class ClickHouseSinkOptions @InternalWowApi constructor(
     val database: String = DEFAULT_DATABASE,

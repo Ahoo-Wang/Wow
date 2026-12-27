@@ -15,6 +15,7 @@ package me.ahoo.wow.clickhouse.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.clickhouse.FinalReads
 import me.ahoo.wow.query.dataset.QueryDataset
 import java.time.Duration
@@ -74,6 +75,7 @@ internal data class ClickHouseDatasetStorage(
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@WowSpi
 @Poko
 class ClickHouseDatasetOptions @InternalWowApi constructor(
     /** The database of a dataset whose `table` names none: `wow.clickhouse.database`, as the Sink writes there. */

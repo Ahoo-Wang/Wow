@@ -42,6 +42,7 @@ import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.accessPolicy
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
@@ -73,7 +74,7 @@ import java.util.concurrent.TimeUnit
  * `invoices` LEFT `costs` keyed on `invoices`), verifying list masking, primary-total preservation, query filter and
  * group-by masking, chained rollup and unnest/array masking, both-governed ANDing, and row-dropping refusals.
  */
-@OptIn(InternalWowApi::class, WowSpi::class)
+@OptIn(ExperimentalWowApi::class, InternalWowApi::class, WowSpi::class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DatasetMaskLineageAccessTest {
     private class InvoiceState

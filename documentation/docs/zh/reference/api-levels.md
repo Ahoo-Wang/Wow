@@ -33,6 +33,23 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.spi.peer.PeerDiscovery` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.peer.PeerTargets` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.peer.PeerDiscoveryConfig` | class | `wow-spi` |
+| `me.ahoo.wow.query.dataset.DatasetJoinAccessMode` | class | `wow-query` |
+| `me.ahoo.wow.query.dataset.DatasetAccessSourceRole` | class | `wow-query` |
+| `me.ahoo.wow.query.dataset.QueryDatasetAccessSource` | class | `wow-query` |
+| `me.ahoo.wow.query.dataset.QueryDatasetAccess` | class | `wow-query` |
+| `me.ahoo.wow.query.dataset.QueryDatasetScope` | class | `wow-query` |
+| `me.ahoo.wow.query.dataset.QueryDataset` | class | `wow-query` |
+| `me.ahoo.wow.query.dataset.QueryDatasetBuilder` | class | `wow-query` |
+| `me.ahoo.wow.query.dataset.QueryDatasetFiles` | class | `wow-query` |
+| `me.ahoo.wow.query.dataset.QueryDatasetLineage` | class | `wow-query` |
+| `me.ahoo.wow.query.dataset.QueryDatasetSource` | class | `wow-query` |
+| `me.ahoo.wow.query.dataset.QueryDatasetChange` | interface | `wow-query` |
+| `me.ahoo.wow.query.dataset.QueryDatasetListener` | interface | `wow-query` |
+| `me.ahoo.wow.query.dataset.QueryDatasets` | class | `wow-query` |
+| `me.ahoo.wow.query.schema.DeclarationValue` | interface | `wow-query` |
+| `me.ahoo.wow.query.schema.QuerySchemaDeclaration` | class | `wow-query` |
+| `me.ahoo.wow.query.schema.QueryFieldDeclaration` | class | `wow-query` |
+| `me.ahoo.wow.query.schema.QueryFieldDeclarationBuilder` | class | `wow-query` |
 | `me.ahoo.wow.http.ops.OpsPaths` | object | `wow-http` |
 | `me.ahoo.wow.http.ops.WebhookNotifier` | class | `wow-http` |
 | `me.ahoo.wow.cosec.CoSecActions` | object | `wow-cosec` |
@@ -53,6 +70,9 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.spring.cloud.WowSpringCloudAutoConfiguration` | class | `wow-spring-cloud` |
 | `me.ahoo.wow.test.AggregateSpec.reserve` | fun | `wow-test` |
 | `me.ahoo.wow.test.routeCall` | fun | `wow-test` |
+| `me.ahoo.wow.test.query.MemoryQueries.dataset` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.dataset` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.dataset` | fun | `wow-test-query` |
 
 ## SPI 声明 {#spi-declarations}
 
@@ -228,7 +248,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.backend.chunks` | fun | `wow-query` |
 | `me.ahoo.wow.query.dataset.datasetMaskOf` | fun | `wow-query` |
 | `me.ahoo.wow.query.dataset.withRunnableMetrics` | fun | `wow-query` |
-| `me.ahoo.wow.query.dataset.DatasetVisibility.visible` | fun | `wow-query` |
+| `me.ahoo.wow.query.dataset.DatasetVisibility` | interface | `wow-query` |
 | `me.ahoo.wow.query.dataset.DECLARABLE_TYPES` | val | `wow-query` |
 | `me.ahoo.wow.query.dataset.QueryDatasetLineage.DECLARED` | enum entry | `wow-query` |
 | `me.ahoo.wow.query.dataset.QueryDatasetSources` | interface | `wow-query` |
@@ -297,6 +317,12 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.postgres.query.PostgresDatasetBindings` | class | `wow-postgres` |
 | `me.ahoo.wow.mongo.MongoPoolGauge` | class | `wow-mongo` |
 | `me.ahoo.wow.kafka.KafkaTransportProvider` | class | `wow-kafka` |
+| `me.ahoo.wow.clickhouse.ClickHouseClients` | object | `wow-clickhouse` |
+| `me.ahoo.wow.clickhouse.query.ClickHouseDatasetBindings` | class | `wow-clickhouse` |
+| `me.ahoo.wow.clickhouse.query.ClickHouseDatasetOptions` | class | `wow-clickhouse` |
+| `me.ahoo.wow.clickhouse.sink.AggregateSinkOptions` | class | `wow-clickhouse` |
+| `me.ahoo.wow.clickhouse.sink.ClickHouseSinkOptions` | class | `wow-clickhouse` |
+| `me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider` | class | `wow-clickhouse` |
 | `me.ahoo.wow.client.AccessResolveRequest` | class | `wow-client` |
 | `me.ahoo.wow.client.AccessResolveResult` | class | `wow-client` |
 | `me.ahoo.wow.client.AccessResolveException` | class | `wow-client` |

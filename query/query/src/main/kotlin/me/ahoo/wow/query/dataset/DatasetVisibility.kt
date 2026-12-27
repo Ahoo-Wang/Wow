@@ -27,9 +27,9 @@ import me.ahoo.wow.query.policy.QueryOwnership
  * routes of a dataset the caller does not see are a 404, as if it did not exist. It hides only what the caller could
  * not read anyway, and every query is still restricted by the gateway's policies.
  */
+@WowSpi
 fun interface DatasetVisibility {
     /** Whether [caller] sees [dataset]. */
-    @WowSpi
     fun visible(dataset: QueryDataset, caller: QueryCaller): Boolean
 
     companion object {

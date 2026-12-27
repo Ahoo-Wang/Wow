@@ -29,12 +29,15 @@ import me.ahoo.wow.analytics.catalog.client.PublicationSchema
 import me.ahoo.wow.analytics.catalog.client.PublicationScope
 import me.ahoo.wow.analytics.catalog.client.PublicationSemantic
 import me.ahoo.wow.analytics.catalog.client.PublicationStorage
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.query.dataset.QueryDataset
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 
+@OptIn(ExperimentalWowApi::class, InternalWowApi::class)
 class PublishedDatasetDescriptorsMetricTest {
     private fun basePublication(metrics: List<PublicationMetric>): Publication =
         Publication(

@@ -39,6 +39,7 @@ import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompilation
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.EqualFilter
@@ -65,7 +66,7 @@ import java.util.concurrent.TimeUnit
  * ClickHouse view creation (including 3+ value lists that would trigger `optimize_min_equality_disjunction_chain_length`
  * on bare `OR` chains) and exact row semantics including NULL- and missing-path-keeping `not in`.
  */
-@OptIn(InternalWowApi::class, WowSpi::class)
+@OptIn(ExperimentalWowApi::class, InternalWowApi::class, WowSpi::class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DatasetDynamicInTest {
     private val container = WowContainers.clickHouse

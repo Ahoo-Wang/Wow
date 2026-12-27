@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query.dataset
 
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
@@ -32,6 +33,7 @@ import kotlin.io.path.nameWithoutExtension
  * [IllegalArgumentException] naming the file and how to rename it; a duplicate classpath declaration also throws
  * [IllegalArgumentException].
  */
+@ExperimentalWowApi
 class QueryDatasetFiles @JvmOverloads constructor(
     configDirectory: Path = Path.of("config"),
     private val classLoader: ClassLoader =

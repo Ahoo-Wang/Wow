@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-@file:OptIn(WowSpi::class)
+@file:OptIn(ExperimentalWowApi::class, WowSpi::class)
 
 package me.ahoo.wow.analytics.catalog.server
 
@@ -30,6 +30,7 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.testing.MemoryDatasetWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouseConfiguration
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandRejectedException

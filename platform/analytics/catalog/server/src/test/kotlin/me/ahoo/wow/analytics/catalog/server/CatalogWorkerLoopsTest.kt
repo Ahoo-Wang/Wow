@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-@file:OptIn(InternalWowApi::class, WowSpi::class)
+@file:OptIn(ExperimentalWowApi::class, InternalWowApi::class, WowSpi::class)
 
 package me.ahoo.wow.analytics.catalog.server
 
@@ -32,6 +32,7 @@ import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.client.CommandClient

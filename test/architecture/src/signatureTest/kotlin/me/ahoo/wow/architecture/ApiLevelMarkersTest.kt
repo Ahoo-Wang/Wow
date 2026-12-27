@@ -117,29 +117,96 @@ class ApiLevelMarkersTest {
     }
 
     @Test
-    fun `QueryDatasetLineage DECLARED should carry WowSpi while the enum and dataset declarations are stable public API`() {
-        val classMarks = classAnnotations(ArchitectureRules.QUERY, "me/ahoo/wow/query/dataset/QueryDatasetLineage")
-        classMarks.assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
-
-        val fields = fieldAnnotations(ArchitectureRules.QUERY, "me/ahoo/wow/query/dataset/QueryDatasetLineage")
-        fields.getValue("DECLARED").assert().contains(WOW_SPI)
-        fields.getValue("SOURCE").assert().doesNotContain(WOW_SPI)
-        fields.getValue("NONE").assert().doesNotContain(WOW_SPI)
-
+    fun `host-side dataset declarations should carry ExperimentalWowApi, and QueryDatasetLineage DECLARED WowSpi`() {
         listOf(
+            "me/ahoo/wow/query/dataset/DatasetAccessSourceRole",
+            "me/ahoo/wow/query/dataset/DatasetJoinAccessMode",
             "me/ahoo/wow/query/dataset/QueryDataset",
+            "me/ahoo/wow/query/dataset/QueryDatasetAccess",
+            "me/ahoo/wow/query/dataset/QueryDatasetAccessSource",
+            "me/ahoo/wow/query/dataset/QueryDatasetBuilder",
+            "me/ahoo/wow/query/dataset/QueryDatasetChange",
+            "me/ahoo/wow/query/dataset/QueryDatasetFiles",
+            "me/ahoo/wow/query/dataset/QueryDatasetLineage",
+            "me/ahoo/wow/query/dataset/QueryDatasetListener",
+            "me/ahoo/wow/query/dataset/QueryDatasetScope",
+            "me/ahoo/wow/query/dataset/QueryDatasetSource",
             "me/ahoo/wow/query/dataset/QueryDatasets",
-            "me/ahoo/wow/query/dataset/DatasetVisibility",
+            "me/ahoo/wow/query/schema/DeclarationValue",
+            "me/ahoo/wow/query/schema/QueryFieldDeclaration",
+            "me/ahoo/wow/query/schema/QueryFieldDeclarationBuilder",
             "me/ahoo/wow/query/schema/QuerySchemaDeclaration",
+        ).forEach { internalName ->
+            classAnnotations(ArchitectureRules.QUERY, internalName)
+                .assert().describedAs(internalName).contains(EXPERIMENTAL).doesNotContain(WOW_SPI, INTERNAL)
+        }
+
+        val lineages = fieldAnnotations(ArchitectureRules.QUERY, "me/ahoo/wow/query/dataset/QueryDatasetLineage")
+        lineages.getValue("DECLARED").assert().contains(WOW_SPI)
+        lineages.getValue("SOURCE").assert().doesNotContain(WOW_SPI)
+        lineages.getValue("NONE").assert().doesNotContain(WOW_SPI)
+    }
+
+    @Test
+    fun `every MemoryQueries dataset overload should carry ExperimentalWowApi`() {
+        val overloads = overloadAnnotations(ArchitectureRules.TEST_QUERY, "me/ahoo/wow/test/query/MemoryQueries")
+            .getValue("dataset")
+        overloads.size.assert().isGreaterThanOrEqualTo(3)
+        overloads.forEach { it.assert().contains(EXPERIMENTAL).doesNotContain(WOW_SPI, INTERNAL) }
+    }
+
+    @Test
+    fun `DatasetVisibility should carry WowSpi alone`() {
+        classAnnotations(ArchitectureRules.QUERY, "me/ahoo/wow/query/dataset/DatasetVisibility")
+            .assert().contains(WOW_SPI).doesNotContain(EXPERIMENTAL, INTERNAL)
+    }
+
+    @Test
+    fun `the query vocabulary an application reads should be stable public API`() {
+        listOf(
+            "me/ahoo/wow/query/descriptor/SemanticMetricDescriptor",
+            "me/ahoo/wow/query/schema/QueryModelRef",
             "me/ahoo/wow/query/schema/QuerySemanticType",
+            "me/ahoo/wow/query/schema/QueryValueType",
+            "me/ahoo/wow/query/schema/Temporal",
         ).forEach { internalName ->
             classAnnotations(ArchitectureRules.QUERY, internalName)
                 .assert().describedAs(internalName).doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
+        }
+    }
+
+    @Test
+    fun `the ClickHouse declarations should carry WowSpi alone, and the host's client auto-configuration none`() {
+        listOf(
+            "me/ahoo/wow/clickhouse/ClickHouseClients",
+            "me/ahoo/wow/clickhouse/query/ClickHouseDatasetBindings",
+            "me/ahoo/wow/clickhouse/query/ClickHouseDatasetOptions",
+            "me/ahoo/wow/clickhouse/sink/AggregateSinkOptions",
+            "me/ahoo/wow/clickhouse/sink/ClickHouseSinkOptions",
+            "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider",
+        ).forEach { internalName ->
+            classAnnotations(ArchitectureRules.CLICKHOUSE, internalName)
+                .assert().describedAs(internalName).contains(WOW_SPI).doesNotContain(EXPERIMENTAL, INTERNAL)
         }
         classAnnotations(
             ArchitectureRules.SPRING_BOOT,
             "me/ahoo/wow/spring/boot/store/ClickHouseClientAutoConfiguration",
         ).assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
+    }
+
+    @Test
+    fun `the analytics catalog's publication wire types and codec should carry InternalWowApi`() {
+        listOf(
+            "me/ahoo/wow/analytics/catalog/client/DecodedPublication",
+            "me/ahoo/wow/analytics/catalog/client/DecodedPublication\$Servable",
+            "me/ahoo/wow/analytics/catalog/client/DecodedPublication\$Withheld",
+            "me/ahoo/wow/analytics/catalog/client/Publication",
+            "me/ahoo/wow/analytics/catalog/client/PublicationCodec",
+            "me/ahoo/wow/analytics/catalog/client/PublicationFeed",
+        ).forEach { internalName ->
+            classAnnotations(ArchitectureRules.ANALYTICS_CATALOG_CLIENT, internalName)
+                .assert().describedAs(internalName).contains(INTERNAL).doesNotContain(EXPERIMENTAL, WOW_SPI)
+        }
     }
 
     @Test
@@ -177,8 +244,13 @@ class ApiLevelMarkersTest {
         return found
     }
 
-    private fun methodAnnotations(module: WowProject, internalName: String): Map<String, Set<String>> {
-        val found = linkedMapOf<String, MutableSet<String>>()
+    /** The annotations of a class's methods by name, those of a name's overloads together. */
+    private fun methodAnnotations(module: WowProject, internalName: String): Map<String, Set<String>> =
+        overloadAnnotations(module, internalName).mapValues { (_, overloads) -> overloads.flatten().toSet() }
+
+    /** The annotations of each of a class's methods, by name: one set per overload. */
+    private fun overloadAnnotations(module: WowProject, internalName: String): Map<String, List<Set<String>>> {
+        val found = linkedMapOf<String, MutableList<Set<String>>>()
         ClassReader(classBytes(module, internalName)).accept(
             object : ClassVisitor(Opcodes.ASM9) {
                 override fun visitMethod(
@@ -188,7 +260,8 @@ class ApiLevelMarkersTest {
                     signature: String?,
                     exceptions: Array<out String>?,
                 ): MethodVisitor {
-                    val marks = found.getOrPut(name) { linkedSetOf() }
+                    val marks = linkedSetOf<String>()
+                    found.getOrPut(name) { mutableListOf() } += marks
                     return object : MethodVisitor(Opcodes.ASM9) {
                         override fun visitAnnotation(descriptor: String, visible: Boolean): AnnotationVisitor? {
                             marks += descriptor

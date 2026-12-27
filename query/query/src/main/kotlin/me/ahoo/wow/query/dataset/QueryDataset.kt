@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.dataset
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
@@ -38,6 +39,7 @@ import tools.jackson.databind.node.ObjectNode
  * the one whose id its [id] column holds. The rows are read as the aggregate's current access attributes let the
  * caller read it, whatever the row recorded when it was written.
  */
+@ExperimentalWowApi
 class QueryDatasetAccess @InternalWowApi constructor(val aggregate: AggregateType, val id: QueryField<*>) {
     override fun equals(other: Any?): Boolean =
         this === other || other is QueryDatasetAccess && aggregate == other.aggregate && id == other.id
@@ -58,6 +60,7 @@ class QueryDatasetAccess @InternalWowApi constructor(val aggregate: AggregateTyp
  * [owner] and the [space]; and, when its rows are an aggregate's, the [access] of that aggregate. A dataset either
  * names its tenant column or declares that it is tenantless, never both.
  */
+@ExperimentalWowApi
 @Poko
 class QueryDatasetScope @InternalWowApi constructor(
     /**
@@ -126,6 +129,7 @@ class QueryDatasetScope @InternalWowApi constructor(
  * Its [lineage] says where its protection comes from: by default its source's, so that the engine masks a column its
  * table's source protects whether the declaration marks it `sensitive` or not ([QueryDatasetLineage]).
  */
+@ExperimentalWowApi
 class QueryDataset @InternalWowApi constructor(
     val name: DatasetName,
     val scope: QueryDatasetScope,
@@ -372,6 +376,7 @@ class QueryDataset @InternalWowApi constructor(
 }
 
 /** Declares a [QueryDataset] in code: its profile columns, its fields and their sensitivity. */
+@ExperimentalWowApi
 class QueryDatasetBuilder(private val name: DatasetName) {
     private var tenant: QueryField<*>? = null
     private var tenantless: Boolean = false

@@ -59,11 +59,11 @@ object KotlinSignatureRules {
 
     /**
      * Stable (unmarked) public members whose Kotlin signature names a `@WowSpi` type, keyed by `class.member: type`,
-     * each with why it stays allowed (either an unavoidable supertype or a temporary entry while a sibling lane marks
-     * it). A fix removes its entry: an entry no member still triggers is stale and fails the rule.
+     * each with why it stays allowed: an unavoidable supertype. A fix removes its entry: an entry no member still
+     * triggers is stale and fails the rule.
      */
     val STABLE_SPI_ALLOWED: Map<String, String> = mapOf(
-        // Permanent supertype exceptions: test kits name the class without opt-in; its SPI members are marked @WowSpi.
+        // Test kits name the class without opt-in; its SPI members are marked @WowSpi.
         "me/ahoo/wow/kernel/memory/InMemoryTopics.<class>: me/ahoo/wow/spi/transport/TopicProducer" to
             "test and dev-host helper implementing SPI topic ports; SPI members are marked @WowSpi",
         "me/ahoo/wow/kernel/memory/InMemoryTopics.<class>: me/ahoo/wow/spi/transport/PartitionedSource" to
@@ -72,81 +72,6 @@ object KotlinSignatureRules {
             "test and dev-host helper implementing SPI topic ports; SPI members are marked @WowSpi",
         "me/ahoo/wow/test/query/MemoryQueries.<class>: me/ahoo/wow/spi/read/TenantQueryApi" to
             "test-query helper implementing TenantQueryApi so specs pass it to givenQueries without opt-in",
-        // Temporary entries for backends/clickhouse/** until the ClickHouse lane marks these declarations @WowSpi.
-        "me/ahoo/wow/clickhouse/ClickHouseClients.ENDPOINT: me/ahoo/wow/spi/config/ProviderOption" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/ClickHouseClients.USERNAME: me/ahoo/wow/spi/config/ProviderOption\$Defaulted" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/ClickHouseClients.PASSWORD: me/ahoo/wow/spi/config/ProviderOption\$Defaulted" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/ClickHouseClients.DATABASE: me/ahoo/wow/spi/config/ProviderOption\$Defaulted" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/ClickHouseClients.OPERATION_TIMEOUT: " +
-            "me/ahoo/wow/spi/config/ProviderOption\$Defaulted" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/ClickHouseClients.KEEP_ALIVE_TIMEOUT: " +
-            "me/ahoo/wow/spi/config/ProviderOption\$Defaulted" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/ClickHouseClients.CONNECTION_TTL: " +
-            "me/ahoo/wow/spi/config/ProviderOption\$Defaulted" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/query/ClickHouseDatasetBindings.<class>: " +
-            "me/ahoo/wow/query/backend/CachedQueryBindings" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/query/ClickHouseDatasetBindings.<class>: " +
-            "me/ahoo/wow/query/dataset/QueryDatasetSources" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/query/ClickHouseDatasetBindings." +
-            "<init>(Lcom/clickhouse/client/api/Client;Lme/ahoo/wow/clickhouse/query/ClickHouseDatasetOptions;" +
-            "Lme/ahoo/wow/query/dataset/QueryDatasetSources;)V: me/ahoo/wow/query/dataset/QueryDatasetSources" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkOptions.ddl: me/ahoo/wow/spi/Ddl" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.<class>: me/ahoo/wow/spi/sink/SinkProvider" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.available: me/ahoo/wow/spi/sink/SinkConfig" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.open: me/ahoo/wow/spi/sink/SinkConfig" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.open: me/ahoo/wow/spi/sink/StreamSinks" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.options: me/ahoo/wow/spi/config/ProviderOption" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.aggregateOptions: " +
-            "me/ahoo/wow/spi/config/ProviderOption" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider\$Companion.options: me/ahoo/wow/spi/sink/SinkConfig" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider\$Companion.processorOf: " +
-            "me/ahoo/wow/spi/sink/SinkConfig" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.DDL: me/ahoo/wow/spi/config/ProviderOption" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.DDL: me/ahoo/wow/spi/Ddl" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.ENABLED: " +
-            "me/ahoo/wow/spi/config/ProviderOption\$Defaulted" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.BATCH_SIZE: " +
-            "me/ahoo/wow/spi/config/ProviderOption\$Defaulted" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.MAX_BATCH_BYTES: " +
-            "me/ahoo/wow/spi/config/ProviderOption\$Defaulted" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.INSERT_INTERVAL: " +
-            "me/ahoo/wow/spi/config/ProviderOption\$Defaulted" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.DEDUPLICATION_WINDOW: " +
-            "me/ahoo/wow/spi/config/ProviderOption\$Defaulted" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.GENERATION: " +
-            "me/ahoo/wow/spi/config/ProviderOption\$Defaulted" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.INCLUDE_CLIENT_FACTS: " +
-            "me/ahoo/wow/spi/config/ProviderOption\$Defaulted" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
-        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.AGGREGATES: me/ahoo/wow/spi/config/ProviderOption" to
-            "temporary until ClickHouse lane marks @WowSpi (#10498)",
     )
 
     /**

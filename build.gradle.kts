@@ -136,7 +136,7 @@ val releaseProjects = publishedLibraries + bomProject
 val userProjects = exampleProjects + includedProjects(
     ":console-relay", ":ops-domain", ":ops-server", ":view-store-domain", ":view-store-server", ":analytics-catalog-domain",
     ":analytics-catalog-server", ":analytics-insights-server", ":architecture", ":benchmark-server", ":benchmark-search-server",
-    ":benchmark-subscriptions-server", ":migration-rehearsal", ":spi-consumer", ":analytics-catalog-client",
+    ":benchmark-subscriptions-server", ":migration-rehearsal", ":spi-consumer",
 )
 // Projects whose compile classpath carries no `:annotations` (no Wow module dependencies): passing Wow's opt-in markers
 // to their Kotlin compilation only emits unresolved-marker warnings. `:gradle-plugin` adds `:manifest`/`:kernel` in its

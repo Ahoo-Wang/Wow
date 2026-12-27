@@ -193,13 +193,14 @@ class SurfaceRulesTest {
     }
 
     @Test
-    fun `unmarked rule should hold the backends, the extensions, the edge modules, the TCKs and the compiler`(
+    fun `unmarked rule should hold the backends, the extensions, the edge modules, the TCKs, the compiler and the catalog client`(
         @TempDir root: File,
     ) {
         val modules = listOf(
             ArchitectureRules.POSTGRES,
             ArchitectureRules.MONGO,
             ArchitectureRules.KAFKA,
+            ArchitectureRules.CLICKHOUSE,
             ArchitectureRules.ELASTICSEARCH,
             ArchitectureRules.OBSERVABILITY,
             ArchitectureRules.SPRING_CLOUD,
@@ -210,6 +211,7 @@ class SurfaceRulesTest {
             ArchitectureRules.COSID,
             ArchitectureRules.COCACHE,
             ArchitectureRules.COMPILER,
+            ArchitectureRules.ANALYTICS_CATALOG_CLIENT,
         )
         modules.forEach { module ->
             File(root, "${module.dir}/src/main/kotlin").mkdirs()

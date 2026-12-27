@@ -16,6 +16,7 @@ package me.ahoo.wow.benchmark.transfer
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import org.junit.jupiter.api.Test
 import org.springframework.core.env.MapPropertySource
@@ -42,6 +43,7 @@ class BenchCallersTest {
     }
 
     @Test
+    @OptIn(ExperimentalWowApi::class)
     fun `the inlined dataset arm registers account_rows_inlined with hidden access columns`() {
         val dataset = BenchCallers().inlinedAccountRowsDataset()
         dataset.name.toString().assert().isEqualTo("transfer.account_rows_inlined")

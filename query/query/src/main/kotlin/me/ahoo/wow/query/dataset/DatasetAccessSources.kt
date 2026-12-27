@@ -16,6 +16,7 @@ package me.ahoo.wow.query.dataset
 import me.ahoo.wow.api.access.AccessRule
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 
@@ -24,6 +25,7 @@ import me.ahoo.wow.api.annotation.Poko
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
+@ExperimentalWowApi
 enum class DatasetJoinAccessMode {
     /**
      * Default for `LEFT JOIN`: outer `WHERE` retains the left/subject policy so main-table metrics stay intact,
@@ -51,6 +53,7 @@ enum class DatasetJoinAccessMode {
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
+@ExperimentalWowApi
 enum class DatasetAccessSourceRole {
     /** Principal subject table of the dataset. */
     PRIMARY,
@@ -68,6 +71,7 @@ enum class DatasetAccessSourceRole {
  * and optional declarative Layer 1 [accessRule] IR for zero-RPC local evaluation. A view that rolls the source up has
  * none of those columns: it holds the access records of a group's rows in one, `<prefix>_records`.
  */
+@ExperimentalWowApi
 @Poko
 class QueryDatasetAccessSource @InternalWowApi constructor(
     val alias: String,

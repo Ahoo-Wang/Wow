@@ -16,6 +16,7 @@ package me.ahoo.wow.analytics.catalog.client
 import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import me.ahoo.wow.api.annotation.InternalWowApi
 
 /*
  * The wire contract of the analytics catalog's publication feed (`GET /analytics-catalog/publications`): what the
@@ -34,6 +35,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties
  * [incremental], the changes since the cursor given and those shortly before it. An incremental answer withdraws a
  * dataset with a publication whose status is `RETIRED`, which names it and holds nothing else.
  */
+@InternalWowApi
 data class PublicationFeed(
     val channel: String = "stable",
     val cursor: Long = 0L,
@@ -46,6 +48,7 @@ data class PublicationFeed(
  * protects its rows and values, and where a backend reads it. The `etag` and `aggregateType` that a copy saved by an
  * earlier node holds say nothing a node reads, and are passed over.
  */
+@InternalWowApi
 @JsonIgnoreProperties("etag", "aggregateType")
 data class Publication(
     val name: String,
@@ -88,6 +91,7 @@ data class Publication(
  * The members of a message this node does not know, kept so that what they might protect is refused, not dropped; a
  * `null` one is not kept. `copy` does not carry them: a publication is decoded and saved as it was read.
  */
+@InternalWowApi
 abstract class UnknownAware internal constructor() {
     private val captured = LinkedHashMap<String, Any?>()
 
@@ -101,6 +105,7 @@ abstract class UnknownAware internal constructor() {
 }
 
 /** The fields of a published dataset, by name. */
+@InternalWowApi
 data class PublicationSchema(val fields: Map<String, PublicationField> = emptyMap()) : UnknownAware() {
     private fun state(): List<Any?> = listOf(fields, unknownEntries())
 
@@ -111,6 +116,7 @@ data class PublicationSchema(val fields: Map<String, PublicationField> = emptyMa
 }
 
 /** One field of a published dataset, as a Wow query schema declares a field. */
+@InternalWowApi
 data class PublicationField(
     val kind: String? = null,
     val types: List<String> = emptyList(),
@@ -139,6 +145,7 @@ data class PublicationField(
  * What a value means: `TEMPORAL_DATE`, `TEMPORAL_EPOCH`, `TEMPORAL_FORMATTED`, `DECIMAL`, `MONEY`, `DURATION` or
  * `REFERENCE`, with the members that type takes.
  */
+@InternalWowApi
 data class PublicationSemantic(
     val type: String = "",
     val contextName: String? = null,
@@ -162,6 +169,7 @@ data class PublicationSemantic(
 }
 
 /** One value of an enumeration field. */
+@InternalWowApi
 data class PublicationEnumValue(
     val value: String = "",
     val description: String? = null,
@@ -172,6 +180,7 @@ data class PublicationEnumValue(
  * block with none is refused). Its mask keeps [keepPrefix] and [keepSuffix] characters, or with [redact] keeps nothing
  * of a value of any type, and then takes neither.
  */
+@InternalWowApi
 data class PublicationSensitivity(
     val level: String? = null,
     val keepPrefix: Int = 0,
@@ -187,6 +196,7 @@ data class PublicationSensitivity(
 }
 
 /** The columns that hold a row's tenant, owner and space; a [tenantless] dataset has no tenant column. */
+@InternalWowApi
 data class PublicationScope(
     val tenant: String? = null,
     val owner: String? = null,
@@ -201,6 +211,7 @@ data class PublicationScope(
 }
 
 /** Where a dataset backend reads the dataset. */
+@InternalWowApi
 data class PublicationStorage(
     val backend: String = "",
     val table: String = "",
@@ -220,6 +231,7 @@ data class PublicationStorage(
  * publication with any other. The `attributes` a catalog compiled the policy from are passed over: a node applies the
  * policy alone.
  */
+@InternalWowApi
 @JsonIgnoreProperties("attributes")
 data class PublicationAccessSource(
     val alias: String = "",
@@ -253,6 +265,7 @@ data class PublicationAccessSource(
  * The filter of a KPI: [field] equals [value], or is one of [values], each a string, a number or a boolean. A node
  * leaves out a KPI whose filter has both.
  */
+@InternalWowApi
 data class PublicationMetricFilter(
     val field: String = "",
     val value: Any? = null,
@@ -282,6 +295,7 @@ data class PublicationMetricFilter(
  * `sum`, `avg`, `min`, `max`, `stddev` or `variance`. A node leaves out one it cannot read, one whose name another has
  * taken, and one that does not run against the schema.
  */
+@InternalWowApi
 data class PublicationMetric(
     val name: String = "",
     val title: String? = null,

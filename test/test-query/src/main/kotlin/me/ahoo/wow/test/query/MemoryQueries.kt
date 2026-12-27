@@ -17,6 +17,7 @@ import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
@@ -247,6 +248,7 @@ class MemoryQueries @InternalWowApi constructor(
      * [sourceProtections] (for lineage masking). Every read runs through the real `QueryEngine` and
      * `InMemoryQueryBackend` pipeline (scope, visibility, access policies, masking, budgets, and aggregations).
      */
+    @ExperimentalWowApi
     @JvmOverloads
     fun dataset(
         dataset: QueryDataset,
@@ -264,6 +266,7 @@ class MemoryQueries @InternalWowApi constructor(
     /**
      * Declares a dataset under [name] with [block] and seeds its in-memory [rows]; see [dataset].
      */
+    @ExperimentalWowApi
     fun dataset(
         name: DatasetName,
         rows: Collection<Any> = emptyList(),
@@ -274,6 +277,7 @@ class MemoryQueries @InternalWowApi constructor(
     /**
      * Declares a dataset under `{context}.{name}` with [block] and seeds its in-memory [rows]; see [dataset].
      */
+    @ExperimentalWowApi
     fun dataset(
         context: String,
         name: String,

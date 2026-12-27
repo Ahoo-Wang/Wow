@@ -15,6 +15,10 @@ package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.sink.SinkConfig
 import me.ahoo.wow.spi.sink.SinkProvider
@@ -32,15 +36,19 @@ class ClickHouseSinkSpecTest : SinkSpec() {
         ClickHouseSinkIntegrationTest.execute("CREATE DATABASE IF NOT EXISTS $database")
     }
 
+    private val sinks = ClickHouseSinks(
+        ClientStatements(ClickHouseSinkIntegrationTest.client),
+        MANIFEST,
+        ClickHouseSinkOptions(database = database),
+    )
+
     override val aggregateType: AggregateType = SinkFixtures.ORDER
 
-    override fun createSink(): Sink =
-        ClickHouseSinks(
-            ClientStatements(ClickHouseSinkIntegrationTest.client),
-            SinkFixtures.MANIFEST,
-            ClickHouseSinkOptions(database = database)
-        )
-            .sinkOf("shop", "order")
+    override val otherAggregateType: AggregateType = SHIPMENT
+
+    override fun createSink(): Sink = createSink(aggregateType)
+
+    override fun createSink(type: AggregateType): Sink = sinks.sinkOf(type.context, type.name)
 
     override fun provided(): Pair<SinkProvider, SinkConfig> = ClickHouseSinkProvider() to SinkConfig.of(
         "clickhouse",
@@ -59,14 +67,29 @@ class ClickHouseSinkSpecTest : SinkSpec() {
     )
 
     override fun record(ref: AggregateRef, version: Int): StateEventRecord =
-        SinkFixtures.recordOf(id = ref.id, version = version, tenantId = ref.tenantId)
+        SinkFixtures.recordOf(id = ref.id, version = version, tenantId = ref.tenantId, type = ref.type)
 
     override suspend fun written(ref: AggregateRef): List<Int> =
         ClickHouseSinkIntegrationTest.client.queryAll(
-            "SELECT version FROM $database.shop__order__state_events WHERE aggregate_id = '${ref.id}' ORDER BY version",
+            "SELECT version FROM $database.${ref.type.context}__${ref.type.name}__state_events " +
+                "WHERE tenant_id = '${ref.tenantId}' AND aggregate_id = '${ref.id}' ORDER BY version",
         ).map { it.getInteger("version") }
 
     private companion object {
         val databases = AtomicInteger()
+        val SHIPMENT = AggregateType(SinkFixtures.ORDER.context, "shipment")
+
+        /** The order and a shipment of its context, of the order's state. */
+        val MANIFEST = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    name = SinkFixtures.ORDER.context,
+                    aggregates = listOf(SinkFixtures.ORDER, SHIPMENT).map {
+                        AggregateManifest(it.name, state = StateManifest("#/\$defs/OrderState"))
+                    },
+                ),
+            ),
+            defs = mapOf("OrderState" to SinkFixtures.ORDER_STATE_SCHEMA),
+        )
     }
 }
