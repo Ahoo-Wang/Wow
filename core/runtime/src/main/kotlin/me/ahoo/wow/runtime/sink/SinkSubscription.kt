@@ -265,15 +265,18 @@ internal class SinkSubscription(
         val view = entry.state()
         val streamAccess = stream.access
         // A stream without the model's attributes is written with those of the state after it, as of its own version: a
-        // Sink that stamps follows it as any commit, whether the log's stamps reached it before it was read or not.
-        val hasCurrentAccess = streamAccess != null && AccessValues.hasDeclaredNames(streamAccess, model.accessNames)
-        val access = if (hasCurrentAccess) {
-            streamAccess
-        } else {
+        // Sink that stamps follows it as any commit, whether the log's stamps reached it before it was read or not. Not
+        // with those of a state that lacks a field of its events, which a node that knows it may derive others from: a
+        // Sink would stamp them over the history. The stream is then written with what it holds, or bare.
+        val derives = (streamAccess == null || !AccessValues.hasDeclaredNames(streamAccess, model.accessNames)) &&
+            (view.leftOut.isEmpty() || model.accessAttributes.isEmpty())
+        val access = if (derives) {
             AccessValues.ofStream(codec.accessAfter(model, stream, view.state), stream.scope)
+        } else {
+            streamAccess
         }
-        val accessVersion = if (hasCurrentAccess) stream.accessVersion else stream.version
-        val accessEpoch = if (hasCurrentAccess) stream.accessEpoch else accessEpochOf(type)
+        val accessVersion = if (derives) stream.version else stream.accessVersion
+        val accessEpoch = if (derives) accessEpochOf(type) else stream.accessEpoch
         val payloads = payloadsOf(stream.events, positions, entry.imported, view.hasLocalEvents(stream.events))
         val state = if (includeState) stateOf(view) else null
         grant?.built(weightOf(view, state, stream.events, positions, payloads))
@@ -346,18 +349,21 @@ internal class SinkSubscription(
      * the tree, unless the type's states are masked, which parses it to mask it. When [SerializedState.stateEncodedByCodec]
      * proves the text came from this node's [codec] for the model's current state class and [stateConforms] proves the
      * mask changes nothing for that class, the tree parse is skipped while keeping the exact bytes. Its fingerprint
-     * tells the fields the state was computed without, as its snapshot's does.
+     * tells the fields the state was computed without, as its snapshot's does; beside it goes what the model's state
+     * class declares sensitive ([PublishedState.sensitivityFingerprint]), whatever is masked here.
      */
     private fun stateOf(view: SerializedState): PublishedState {
         val version = view.version
         val text = view.state
         val fingerprint = codec.stateSchemaFingerprint(model, view.leftOut)
-        val mask = stateMask ?: return PublishedState.ofText(version, fingerprint, text)
+        val sensitivity = codec.stateSensitivityFingerprint(model)
+        val mask = stateMask ?: return PublishedState.ofText(version, fingerprint, text, sensitivity)
         if (view.stateEncodedByCodec && stateConforms) {
-            return PublishedState.ofText(version, fingerprint, text)
+            return PublishedState.ofText(version, fingerprint, text, sensitivity)
         }
-        val masked = mask(TREE_READER.readTree(text)) ?: return PublishedState.ofText(version, fingerprint, text)
-        return PublishedState.of(version, fingerprint, masked)
+        val masked = mask(TREE_READER.readTree(text))
+            ?: return PublishedState.ofText(version, fingerprint, text, sensitivity)
+        return PublishedState.of(version, fingerprint, masked, sensitivity)
     }
 
     private fun stripClientFacts(headers: Map<String, String>): Map<String, String> {

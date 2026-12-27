@@ -119,7 +119,10 @@ internal class RequestCheck(
         } catch (unavailable: StorageUnavailableException) {
             if (suppress != null) {
                 unavailable.suppress(suppress)
-                logger.warn(unavailable) { "Looking up the request of $ref's command ${command.id} failed." }
+                logger.warn(FailureReasons.DEFAULT.forLog(unavailable)) {
+                    "Looking up the request of $ref's command ${command.id} failed: " +
+                        "${FailureReasons.DEFAULT.reasonOf(unavailable)}."
+                }
             }
             throw unavailable
         } catch (
@@ -142,13 +145,14 @@ internal class RequestCheck(
 
     /** Answers [CommandOutcome.Unknown] for a non-fatal lookup failure, throwing a fatal error in it instead. */
     private fun unknownLookup(lookupFailure: Throwable, suppress: Throwable?): CommandOutcome.Unknown =
-        unknown(lookupFailure, suppress, "Looking up the request of $ref's command ${command.id} failed.")
+        unknown(lookupFailure, suppress, "Looking up the request of $ref's command ${command.id} failed")
 
     /** Answers [CommandOutcome.Unknown] for [failure], logged as [what] says; a fatal error in it is thrown instead. */
     private fun unknown(failure: Throwable, suppress: Throwable?, what: String): CommandOutcome.Unknown {
         Fatals.fatalIn(failure)?.let { throw it }
         suppress?.let(failure::suppress)
-        logger.warn(failure) { what }
+        // What is suppressed in it is looked at too, and logged with it.
+        logger.warn(FailureReasons.DEFAULT.forLog(failure)) { "$what: ${FailureReasons.DEFAULT.reasonOf(failure)}." }
         return CommandOutcome.Unknown(failure)
     }
 
@@ -226,7 +230,7 @@ internal class RequestCheck(
         @Suppress("TooGenericExceptionCaught") // Whatever stops the check, the request did commit.
         failure: Throwable,
     ) {
-        unknown(failure, suppress, "Whether the retry ${command.id} of $ref's command may be answered is undecided.")
+        unknown(failure, suppress, "Whether the retry ${command.id} of $ref's command may be answered is undecided")
     }
 
     /**
@@ -352,9 +356,16 @@ internal class RequestCheck(
         }
         val outcome = lookUp(suppress = failure.takeIf { suppressFailure })
         if (outcome != null && outcome !is CommandOutcome.Unknown) {
-            val message = { "$ref's command ${command.id} failed on a request its log holds: answered as it holds it." }
+            val message = {
+                "$ref's command ${command.id} failed on a request its log holds: answered as it holds it " +
+                    "(${FailureReasons.DEFAULT.reasonOf(failure)})."
+            }
             // What its compensations met is suppressed in it: logged, since the duplicate answer does not carry it.
-            if (failure.suppressed.isEmpty()) logger.debug(failure, message) else logger.warn(failure, message)
+            if (failure.suppressed.isNotEmpty()) {
+                logger.warn(FailureReasons.DEFAULT.forLog(failure), message)
+            } else if (logger.isDebugEnabled()) {
+                logger.debug(FailureReasons.DEFAULT.forLog(failure), message)
+            }
         }
         return outcome
     }

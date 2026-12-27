@@ -209,9 +209,11 @@ class TopicBeginningsTest {
         source.undescribed = untold.first()
         val runtime = LoggedEvents.of<SubscriptionRuntime>().use { logged ->
             start(read).also {
-                // At the first attempt already, and with what the broker said.
+                // At the first attempt already, with the failure's structured reason rather than raw broker text.
                 logged.messages.single { it.startsWith("Nothing of partition 0 of group ") }
-                    .assert().endsWith("The broker refuses.")
+                    .assert()
+                    .contains(TransportUnavailableException::class.java.name)
+                    .doesNotContain("The broker refuses.")
             }
         }
         for (way in untold) {

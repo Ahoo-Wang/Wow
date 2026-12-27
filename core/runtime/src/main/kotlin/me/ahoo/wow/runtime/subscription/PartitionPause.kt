@@ -21,6 +21,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.AggregateOwnFailure
+import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
@@ -64,7 +65,10 @@ import kotlin.time.Duration.Companion.milliseconds
  * ([failedPreparation]).
  *
  * A pause and a resume are logged once each and told to [observer]; [state] is what the health model reads
- * ([SubscriptionPauses]).
+ * ([SubscriptionPauses]). What a pause tells of the failure it began on leaves the node, through the observer and the
+ * ops routes: its reason as [classification] gives it ([FailureClassification.reasonOf]), as a parked aggregate records
+ * it, never the failure's message, which may quote a value. The node's log takes the failure as
+ * [FailureClassification.forLog] gives it.
  */
 internal class PartitionPause(
     private val group: CheckpointGroup,
@@ -73,6 +77,8 @@ internal class PartitionPause(
     private val options: SystemicFailureOptions,
     private val clock: Clock,
     private val observer: Observer = Observer.NONE,
+    /** How the failures of the partition's handler are described: the node's. */
+    private val classification: FailureClassification = RuntimeFailures.DEFAULT,
 ) {
     /** Whether a caller holds the probe while paused; guarded by the monitor. */
     private var probeHeld = false
@@ -251,7 +257,7 @@ internal class PartitionPause(
      */
     fun failedPreparation(failure: Throwable) {
         val now = clock.millis()
-        val reason = "sink preparation failed: ${describe(failure)}"
+        val reason = "sink preparation failed: ${classification.reasonOf(failure)}"
         val started = synchronized(this) {
             val current = pause
             if (current != null) {
@@ -265,14 +271,14 @@ internal class PartitionPause(
             }
         }
         if (started) {
-            logger.warn(failure) {
+            logger.warn(classification.forLog(failure)) {
                 "Subscription $subscription pauses partition $partition of group ${group.display} on $reason; " +
                     "it retries until sink preparation succeeds, saving no checkpoint above 0 meanwhile."
             }
             observer.observed(ObservedEvent.PartitionPaused(group, subscription, partition, reason))
-        } else {
-            logger.debug(failure) {
-                "Subscription $subscription keeps partition $partition paused: sink preparation failed."
+        } else if (logger.isDebugEnabled()) {
+            logger.debug(classification.forLog(failure)) {
+                "Subscription $subscription keeps partition $partition paused: $reason."
             }
         }
     }
@@ -323,29 +329,47 @@ internal class PartitionPause(
             if (isPaused) {
                 synchronized(this) { pause?.failedAlone(ref) }
             }
-            logger.debug(failure) { "Subscription $subscription charges $ref its own failure in partition $partition." }
+            if (logger.isDebugEnabled()) {
+                logger.debug(classification.forLog(failure)) {
+                    "Subscription $subscription charges $ref its own failure in partition $partition: " +
+                        "${classification.reasonOf(failure)}."
+                }
+            }
             return false
         }
-        val ended = synchronized(this) {
+        // How many probes failed when the pause goes on, null when it ran out: told outside the monitor.
+        val (ended, probes) = synchronized(this) {
             val current = pause ?: return@synchronized null
             val now = clock.millis()
             current.failed(ref, kind, probing, now)
             if (current.left(now, options.maxInferredPause).isPositive()) {
-                logger.debug(failure) {
-                    "Subscription $subscription keeps partition $partition paused: $ref failed (${current.probes} " +
-                        "failed probes)."
-                }
-                return true
+                return@synchronized current to current.probes
             }
             runOut()
-            current
+            current to null
         } ?: return pauses(ref, kind, failure)
+        if (probes != null) {
+            if (logger.isDebugEnabled()) {
+                logger.debug(classification.forLog(failure)) {
+                    "Subscription $subscription keeps partition $partition paused: $ref failed ($probes failed " +
+                        "probes) with ${classification.reasonOf(failure)}."
+                }
+            }
+            return true
+        }
         ranOut(ended, "from $ref on")
         return false
     }
 
     /** [ref]'s failure in a running partition: whether it pauses the partition, which it then logs and tells. */
     private fun pauses(ref: AggregateRef, kind: FailureClass, failure: Throwable): Boolean {
+        // Backpressure is the downstream's load, never a reason to pause, and an unrecoverable failure its aggregate's.
+        if (kind == FailureClass.UNRECOVERABLE || kind == FailureClass.BACKPRESSURE) {
+            // Unless paused meanwhile by another lane's failure, which holds this one too.
+            return synchronized(this) { pause?.failed(ref, kind, probing = false, clock.millis()) != null }
+        }
+        // Asked outside the monitor: the describers are an application's too.
+        val described = classification.reasonOf(failure)
         val reason = synchronized(this) {
             val now = clock.millis()
             // Paused meanwhile by another lane's failure: a pause just begun, which holds this one too.
@@ -354,7 +378,7 @@ internal class PartitionPause(
                 meanwhile.failed(ref, kind, probing = false, now)
                 return true
             }
-            val reason = pausing(ref, kind, failure) ?: return false
+            val reason = pausing(ref, kind, described) ?: return false
             pause = Pause(now, reason, failure.javaClass.name).also { it.failed(ref, kind, probing = false, now) }
             failing.clear()
             clean = false
@@ -365,7 +389,7 @@ internal class PartitionPause(
         if (failure is UnreadableScheduleRuleException) {
             logger.warn { "Subscription $subscription pauses partition $partition of group ${group.display} on $reason; $until" }
         } else {
-            logger.warn(failure) {
+            logger.warn(classification.forLog(failure)) {
                 "Subscription $subscription pauses partition $partition of group ${group.display} on $reason; $until"
             }
         }
@@ -373,16 +397,15 @@ internal class PartitionPause(
         return true
     }
 
-    /** Called under the monitor: why a failure of class [kind] pauses the running partition, null when it does not. */
-    private fun pausing(ref: AggregateRef, kind: FailureClass, failure: Throwable): String? = when (kind) {
-        // Backpressure is the downstream's load, never a reason to pause.
-        FailureClass.UNRECOVERABLE, FailureClass.BACKPRESSURE -> null
-        FailureClass.SYSTEMIC -> "a systemic failure: ${describe(failure)}"
-        FailureClass.RECOVERABLE -> if (!countFailing(ref)) {
-            null
-        } else {
-            "${failing.size} aggregates failed within ${options.window}, the last ($ref) with ${describe(failure)}"
-        }
+    /**
+     * Called under the monitor: why a failure of class [kind], systemic or recoverable and [described] so, pauses the
+     * running partition, null when it does not.
+     */
+    private fun pausing(ref: AggregateRef, kind: FailureClass, described: String): String? = when {
+        kind == FailureClass.SYSTEMIC -> "a systemic failure: $described"
+        countFailing(ref) ->
+            "${failing.size} aggregates failed within ${options.window}, the last ($ref) with $described"
+        else -> null
     }
 
     /** Called under the monitor: ends the pause, which ran out, and counts no failing aggregate until a success. */
@@ -451,12 +474,6 @@ internal class PartitionPause(
         failing.values.removeIf { it < since }
         clean = false
         return failing.size >= options.failingAggregates
-    }
-
-    private fun describe(failure: Throwable): String = when (failure) {
-        is UnreadableScheduleRuleException ->
-            "${failure.javaClass.name}: schedule ${failure.key} ${failure.part} not readable"
-        else -> "${failure.javaClass.name}: ${failure.message}"
     }
 
     /** A pause since [since], held from [heldSince] on by its failures classified systemic. Guarded by the monitor. */

@@ -32,6 +32,7 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.schedule.EnableJob
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.RescheduleJob
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.runtime.wait.ResultCodes
@@ -293,8 +294,9 @@ class ShardedJobs private constructor(
                     } catch (failure: Throwable) {
                         Fatals.fatalIn(failure)?.let { throw it }
                         currentCoroutineContext().ensureActive()
-                        logger.warn(failure) {
-                            "Sharded job command ${parent.id} on ${parent.ref} failed on shard ${shard.ref}."
+                        logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
+                            "Sharded job command ${parent.id} on ${parent.ref} failed on shard ${shard.ref}: " +
+                                "${FailureReasons.DEFAULT.reasonOf(failure)}."
                         }
                         val failed = failedAfterAcceptance(shard, function, failure, clock.millis())
                         if (failed.hop == fallbackHop) failed else failed.copyWith(hop = fallbackHop)

@@ -27,6 +27,7 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.RefusedCommand
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.health.asyncRecorded
@@ -222,7 +223,10 @@ internal class InheritedWaits(
             throw cancelled
         } catch (failure: Throwable) {
             if (!taken.compareAndSet(false, true)) {
-                logger.warn(failure) { "Call ${command.id} on ${command.ref} failed after its caller had gone." }
+                logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
+                    "Call ${command.id} on ${command.ref} failed after its caller had gone: " +
+                        "${FailureReasons.DEFAULT.reasonOf(failure)}."
+                }
             }
             throw failure
         }
@@ -283,8 +287,9 @@ internal class InheritedWaits(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            logger.warn(failure) {
-                "Failed to signal wait ${wait.waitId} at ${results.last().hop}; the waiter will time out."
+            logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
+                "Failed to signal wait ${wait.waitId} at ${results.last().hop} " +
+                    "(${FailureReasons.DEFAULT.reasonOf(failure)}); the waiter will time out."
             }
         }
     }
@@ -300,7 +305,10 @@ internal class InheritedWaits(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            logger.warn(failure) { "Failed to signal wait ${wait.waitId} at ${result.hop}; the waiter will time out." }
+            logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
+                "Failed to signal wait ${wait.waitId} at ${result.hop} " +
+                    "(${FailureReasons.DEFAULT.reasonOf(failure)}); the waiter will time out."
+            }
         }
     }
 

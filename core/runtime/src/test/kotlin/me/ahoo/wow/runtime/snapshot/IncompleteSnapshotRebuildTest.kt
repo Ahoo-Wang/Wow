@@ -233,7 +233,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
     }
 
     @Test
-    fun `an operator's rebuild on node N writes its snapshot, access attributes included, and leaves it to node N+1`():
+    fun `an operator's rebuild on node N writes over no complete snapshot, its access attributes in doubt, and leaves it to node N+1`():
         Unit = runBlocking {
         val n = Node("n", older)
         val n1 = Node("n1", newer)
@@ -243,13 +243,14 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
         }
         val ref = placed("a")
         // Written before the model declared the attribute: what the rebuild is asked for.
-        store.save(snapshotBy(newer, ref).copyWith(access = emptyMap(), epoch = 1)).written.assert().isTrue()
+        val complete = snapshotBy(newer, ref).copyWith(access = emptyMap(), epoch = 1)
+        store.save(complete).written.assert().isTrue()
 
         n.maintenance.rebuildForTest(ref)
 
-        store.load(ref).assert()
-            .isEqualTo(incompleteOf(ref).let { it.copyWith(epoch = 1, staleVersion = it.version) })
-        store.load(ref)!!.access.assert().isEqualTo(mapOf(NUMBER.name to "a"))
+        // Node N's lacks the discount, whatever attributes it holds: node N+1 tells which are the aggregate's.
+        store.load(ref).assert().isEqualTo(complete.copyWith(staleVersion = complete.version))
+        totalOf(ref).assert().isEqualTo(7)
         pending().assert().containsExactly(ref)
         rebuilding().assert().isTrue()
 

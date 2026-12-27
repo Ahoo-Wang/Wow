@@ -133,13 +133,14 @@ internal class SubscriptionWorker(
     internal val retryPermits = Semaphore(options.maxInFlight)
 
     /** The waits whose next hop is this subscription: whether an entry's is, and its signal once done with. */
-    internal val hops = WaitHops(subscription, signals, clock)
+    internal val hops = WaitHops(subscription, signals, clock, classification)
 
     /** Whether the handler acts on what it reads, so passes over a peer's imported records: a saga's or a reactor's. */
     private val actsOnEntries = subscription.kind == FunctionKind.SAGA || subscription.kind == FunctionKind.REACT
 
     /** Whether the partition is paused on a systemic failure, and the gate of each attempt. */
-    internal val pause = PartitionPause(group, subscription.name, partition, options.systemic, clock, observer)
+    internal val pause =
+        PartitionPause(group, subscription.name, partition, options.systemic, clock, observer, classification)
 
     /** How many handlings run at once while the downstream pushes back: live and parked retries apart (#10337). */
     private val throttles = PartitionThrottles(

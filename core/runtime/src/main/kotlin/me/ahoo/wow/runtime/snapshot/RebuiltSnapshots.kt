@@ -71,7 +71,10 @@ internal class RebuiltSnapshots(private val kernel: Kernel, private val codec: E
         return recordOf(model, ref, replayed)
     }
 
-    /** The snapshot of [ref] from [history], its whole log streamed and replayed; with no store, so a [replaying]. */
+    /**
+     * The snapshot of [ref] from [history], its whole log streamed and replayed; with no store, so a [replaying]. Its
+     * access attributes are its state's, or, where that lacks a field of the events, its last stream's ([snapshotAccess]).
+     */
     fun recordOf(
         model: AggregateModel<*>,
         ref: AggregateRef,
@@ -92,7 +95,7 @@ internal class RebuiltSnapshots(private val kernel: Kernel, private val codec: E
             last.operator,
             first.operator,
             state.schedules,
-            codec.accessOf(model, state.state),
+            model.snapshotAccess(last, state.leftOut) { codec.accessOf(model, state.state) },
             state.leftOut,
         )
     }

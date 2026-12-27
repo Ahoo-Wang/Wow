@@ -67,6 +67,7 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.TreeMap
 
 /**
@@ -515,8 +516,9 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
                         throw StorageBusyException("The log store runs as many reads as it allows at once.")
                     }
                 },
-                "the log's stamp of one that moved on" to { commits, loses ->
-                    index.before += commits
+                "the log's stamp of one that moved on" to { _, loses ->
+                    // `wow.access` has not followed the commit yet: it would have stamped the log already.
+                    index.before += { index(commit("d-1", "eng")) }
                     beforeLog += {}
                     beforeLog += loses
                 },
@@ -584,28 +586,41 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
         }
 
     @Test
-    fun `a store that is down holds back neither a retry of a subscription that does not write it nor what it follows`(): Unit =
+    fun `a log that takes no stamps holds back neither a retry of a Sink, which writes its index alone, nor what it follows`(): Unit =
         runBlocking {
-            for (behindSink in listOf(false, true)) {
-                val service = Service()
-                service.walkedBefore("d-1")
-                // Another aggregate of the partition, whose second commit changes its attributes.
-                val other = (2..99).map { "d-$it" }
-                    .first { Partitioner.partitionOf(ref(it), service.log.partitions) == 0 }
-                service.commit(other, "sales")
-                service.commit(other, "eng")
-                (if (behindSink) service.beforeLog else service.index.before).down = true
-                val held = { id: String ->
-                    if (behindSink) service.index.history(ref(id)) else history(service.log, id)
-                }
-                service.retries(
-                    if (behindSink) service.sink else service.stamping,
-                    "d-1",
-                    after = { eventually { held(other) == List(2) { access("sales") } } },
-                )
-                held("d-1").assert().isEqualTo(List(2) { access("eng") })
-                service.walkSkips("d-1").assert().isFalse()
-            }
+            val service = Service()
+            service.walkedBefore("d-1")
+            // Another aggregate of the partition, whose second commit changes its attributes.
+            val other = (2..99).map { "d-$it" }
+                .first { Partitioner.partitionOf(ref(it), service.log.partitions) == 0 }
+            service.commit(other, "sales")
+            service.commit(other, "eng")
+            service.beforeLog.down = true
+            service.retries(
+                service.sink,
+                "d-1",
+                after = { eventually { service.index.history(ref(other)) == List(2) { access("sales") } } },
+            )
+            service.index.history(ref("d-1")).assert().isEqualTo(List(2) { access("eng") })
+            history(service.log, "d-1").assert().isEqualTo(List(2) { access("sales") })
+            service.walkSkips("d-1").assert().isFalse()
+        }
+
+    @Test
+    fun `a target that does not answer fails the last stamp of wow access' retry, which leaves the log as it was`(): Unit =
+        runBlocking {
+            val service = Service()
+            service.walkedBefore("d-1")
+            service.index.before.down = true
+            // Neither is stamped: the parking stays, and a later retry stamps both.
+            assertThrows<StorageUnavailableException> { service.walking.stampRetried(ref("d-1")) }
+            service.logStamps.assert().isEmpty()
+            service.holds("d-1", "sales", "sales")
+
+            service.index.before.down = false
+            service.retries(service.stamping, "d-1")
+            service.holds("d-1", "eng", "eng")
+            service.walkSkips("d-1").assert().isFalse()
         }
 
     @Test
@@ -636,7 +651,10 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
                     { throw StorageRefusedException("The stamp is refused.") }
                 service.retries(if (behindSink) service.sink else service.stamping, "d-1")
                 service.walkSkips("d-1").assert().isTrue()
-                service.holds("d-1", "sales", "sales")
+                // The log is not stamped either way: `wow.access` stamps the index before the log, which refused it.
+                history(service.log, "d-1").assert().isEqualTo(List(2) { access("sales") })
+                service.index.history(ref("d-1")).assert()
+                    .isEqualTo(List(2) { access(if (behindSink) "sales" else "eng") })
                 // An operator's retry of what the walk skips stamps every copy, and resolves it.
                 service.walking.retry(ref("d-1")).assert().isTrue()
                 service.walkSkips("d-1").assert().isFalse()
@@ -678,7 +696,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
         }
 
     @Test
-    fun `a retry stamps the copy its subscription writes, once, the log only when a stream of it holds others`(): Unit =
+    fun `a retry of wow access stamps the index and the log, the log only when a stream of it holds others, a Sink's its index`(): Unit =
         runBlocking {
             val service = Service()
             repeat(3) { service.followed("d-1", "sales") }
@@ -688,17 +706,18 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             )
             service.retries(service.stamping, "d-1")
             service.logStamps.assert().isEmpty()
+            service.index.stamps.assert().containsExactly(listOf("d-1@3"))
 
             val fourth = service.commit("d-1", "sales", model)
             service.index(fourth)
             service.retries(service.stamping, "d-1")
             service.logStamps.assert().containsExactly("d-1@4")
-            history(service.log, "d-1").assert().isEqualTo(List(4) { access("eng") })
-            service.index.stamps.assert().isEmpty()
+            service.index.stamps.assert().containsExactly(listOf("d-1@3"), listOf("d-1@4"))
+            service.holds("d-1", "eng", "eng", "eng", "eng")
 
             service.retries(service.sink, "d-1")
             service.logStamps.assert().hasSize(1)
-            service.index.stamps.assert().containsExactly(listOf("d-1@4"))
+            service.index.stamps.assert().containsExactly(listOf("d-1@3"), listOf("d-1@4"), listOf("d-1@4"))
             service.holds("d-1", "eng", "eng", "eng", "eng")
             // Counted as what a parking held back, not as the walk's.
             observed.filterIsInstance<ObservedEvent.AccessStamped>().map { it.cause }.assert()

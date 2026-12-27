@@ -24,7 +24,8 @@ import kotlin.time.TimeSource
  * node of a newer release completes ([SnapshotRebuildLoop]): [FIRST], and twice as long each time, up to [LONGEST]. In
  * a rolling upgrade the newer node takes the table in the first wait. With none left, after a rollback, each try replays
  * every such snapshot again for nothing, so they come ever less often, and never end: what else is pending in the table
- * is this node's to rewrite.
+ * is this node's to rewrite. An access walk that met an aggregate only such a node stamps is left alone alike, by its
+ * type and claim epoch, but for the pages it still has to stamp ([me.ahoo.wow.runtime.access.PartialScans]).
  */
 internal class RebuildWaits<K : Any>(private val time: TimeSource) {
     /** A wait of [length] that ends [at]. */

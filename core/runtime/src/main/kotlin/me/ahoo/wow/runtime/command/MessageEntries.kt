@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.subscribe.CommandReceipt
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.source.TopicBeginnings
 import me.ahoo.wow.runtime.subscription.EntrySource
 import me.ahoo.wow.runtime.subscription.PassedOverMessage
@@ -38,6 +39,7 @@ import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.transport.AdvancedTo
 import me.ahoo.wow.spi.transport.Envelope
 import me.ahoo.wow.spi.transport.EnvelopeCodec
@@ -220,11 +222,14 @@ internal class MessageEntries private constructor(
         observer.observed(ObservedEvent.Undecodable(topic, partition, message.offset, parked = ref != null))
         val at = "offset ${message.offset} of partition $partition of $topic"
         val position = LogPosition(partition, message.offset + 1)
+        // No application code runs here: the failure is a codec's, whose message may quote the record.
+        val logged = failure.redacted()
+        val reason = FailureReasons.DEFAULT.reasonOf(failure)
         if (ref == null) {
-            logger.error(failure) { "Passing over $at: it holds no $kind this version reads, nor a key." }
+            logger.error(logged) { "Passing over $at: it holds no $kind this version reads, nor a key ($reason)." }
             return PassedOverMessage.entryOf(position, message.leaderEpoch)
         }
-        logger.error(failure) { "Parking $ref at $at: it holds no $kind this version reads." }
+        logger.error(logged) { "Parking $ref at $at: it holds no $kind this version reads ($reason)." }
         return UndecodableMessage.entryOf(ref, position, failure, leaderEpoch = message.leaderEpoch)
     }
 

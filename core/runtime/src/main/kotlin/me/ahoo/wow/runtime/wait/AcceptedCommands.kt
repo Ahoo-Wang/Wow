@@ -67,7 +67,8 @@ import kotlin.time.Duration.Companion.seconds
 class AcceptedCommands internal constructor(
     val context: String,
     private val ledgers: (AggregateType) -> SkipLedger?,
-    private val classification: FailureClassification = RuntimeFailures.DEFAULT,
+    /** How the node classifies, describes and logs a failure, the application's classifiers and describers included. */
+    internal val classification: FailureClassification = RuntimeFailures.DEFAULT,
     private val clock: Clock = Clock.systemUTC(),
     internal val options: Options = Options(),
 ) {
@@ -196,22 +197,23 @@ class AcceptedCommands internal constructor(
 
     private suspend fun recordLost(model: AggregateModel<*>, command: Command<*>, failure: AttemptOutcome.Failed) {
         val reason = formatReason(model, command, failure)
+        val logged = failure.cause?.let(classification::forLog)
         val target = ledgers(command.ref.type)
         if (target == null) {
-            logger.warn(failure.cause) {
+            logger.warn(logged) {
                 "Detached command ${command.id} on ${command.ref} failed without a failure ledger: $reason"
             }
             return
         }
         val attempt = ParkAttempt()
         if (tryWriteOnce(target, command, reason, attempt)) {
-            logger.warn(failure.cause) {
+            logger.warn(logged) {
                 "Detached command ${command.id} on ${command.ref} failed and was parked under $SUBSCRIPTION: $reason"
             }
             return
         }
         if (stopping.isCompleted) {
-            logger.error(failure.cause) {
+            logger.error(logged) {
                 "Detached command ${command.id} on ${command.ref} could not be recorded in the failure ledger while " +
                     "stopping: $reason"
             }
@@ -219,14 +221,14 @@ class AcceptedCommands internal constructor(
         }
         if (!tryAcquire(waitingForLedgerCount, options.maxWaitingForLedger)) {
             val totalOverflow = overflowCount.incrementAndGet()
-            logger.error(failure.cause) {
+            logger.error(logged) {
                 "Detached command ${command.id} on ${command.ref} could not be recorded in the failure ledger " +
                     "(pending limit ${options.maxWaitingForLedger} reached, overflow=$totalOverflow): $reason"
             }
             return
         }
         try {
-            waitForLedger(target, command, reason, failure.cause, attempt)
+            waitForLedger(target, command, reason, logged, attempt)
         } finally {
             waitingForLedgerCount.decrementAndGet()
         }
@@ -236,14 +238,14 @@ class AcceptedCommands internal constructor(
         target: SkipLedger,
         command: Command<*>,
         reason: String,
-        originalCause: Throwable?,
+        logged: Throwable?,
         attempt: ParkAttempt,
     ) {
         var backoff = options.ledgerInitialBackoff
         while (!stopping.isCompleted) {
             val wokeByDelay = awaitDelay(jitteredMillis(backoff))
             if (tryWriteOnce(target, command, reason, attempt)) {
-                logger.warn(originalCause) {
+                logger.warn(logged) {
                     "Detached command ${command.id} on ${command.ref} was parked under $SUBSCRIPTION after the " +
                         "ledger recovered: $reason"
                 }
@@ -252,7 +254,7 @@ class AcceptedCommands internal constructor(
             if (!wokeByDelay) break
             backoff = minOf(backoff * 2, options.ledgerMaxBackoff)
         }
-        logger.error(originalCause) {
+        logger.error(logged) {
             "Detached command ${command.id} on ${command.ref} could not be recorded in the failure ledger before " +
                 "stop: $reason"
         }
@@ -270,8 +272,9 @@ class AcceptedCommands internal constructor(
     } catch (failure: Throwable) {
         Fatals.fatalIn(failure)?.let { throw it }
         currentCoroutineContext().ensureActive()
-        logger.warn(failure) {
-            "Failed to record lost detached command ${command.id} on ${command.ref} in failure ledger."
+        logger.warn(classification.forLog(failure)) {
+            "Failed to record lost detached command ${command.id} on ${command.ref} in failure ledger: " +
+                "${classification.reasonOf(failure)}."
         }
         false
     }

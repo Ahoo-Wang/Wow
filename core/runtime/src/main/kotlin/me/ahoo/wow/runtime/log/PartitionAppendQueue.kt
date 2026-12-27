@@ -30,6 +30,7 @@ import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.InFlightLimit
 import me.ahoo.wow.runtime.health.launchWorker
 import me.ahoo.wow.spi.Fatals
@@ -600,7 +601,11 @@ class PartitionAppendQueue(
                 failure: Throwable,
             ) {
                 marks?.returned()
-                logger.debug(failure) { "A batch of ${live.size} appends failed." }
+                if (logger.isDebugEnabled()) {
+                    logger.debug(FailureReasons.DEFAULT.forLog(failure)) {
+                        "A batch of ${live.size} appends failed: ${FailureReasons.DEFAULT.reasonOf(failure)}."
+                    }
+                }
                 live.forEach { it.outcome.completeExceptionally(failure) }
                 return@withContext
             }

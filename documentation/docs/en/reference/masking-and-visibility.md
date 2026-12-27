@@ -44,7 +44,7 @@ For task-oriented guides, see [Query Snapshots](../guide/queries), [Ownership an
 | Command topics, peer calls, and timer store | Full command bodies (schedules omit `writeOnly` values) | Topic ACL/retention, internal port boundary, store grants |
 | `migrate-data compare` report | Differing 9.x and V10 field values | Report access |
 | Dataset with `"lineage": "none"` | Raw table columns except fields explicitly declared `sensitive` | Author's assertion |
-| Node logs | Full exception messages and stack traces | Log access |
+| Node logs | Application exceptions with their messages; store, client and codec failures by reason, class names and stack traces, without their messages ([Failures and Retries](../guide/failures)) | Log access |
 | Pre-`10.0.0-beta.16` failure ledger / webhooks / ops events | Historical parked reasons that may quote raw failure messages | Store/webhook/ops access |
 
 Application-authored outputs — `@ServiceRoute` custom return values not read via `call.queries`, command `putResult` values, rejection messages, and Bean Validation messages (including `${validatedValue}`) — are returned as written and are not masked automatically.

@@ -251,7 +251,10 @@ internal class ParkedRetries(
             // The partition was handed off or stopped while it ran: the entry stays parked for its next owner.
             logger.info { "The retry of ${entry.ref} by ${entry.subscription} was abandoned: ${cancelled.message}" }
         } catch (failure: Exception) {
-            logger.warn(failure) { "Failed to retry ${entry.ref} parked by ${entry.subscription}; trying again later." }
+            logger.warn(RuntimeFailures.DEFAULT.forLog(failure)) {
+                "Failed to retry ${entry.ref} parked by ${entry.subscription} " +
+                    "(${RuntimeFailures.DEFAULT.reasonOf(failure)}); trying again later."
+            }
         }
     }
 

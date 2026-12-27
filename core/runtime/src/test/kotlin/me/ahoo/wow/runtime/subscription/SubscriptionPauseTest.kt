@@ -292,7 +292,8 @@ class SubscriptionPauseTest {
         appender.append("x")
         runtime.start(setOf(0))
         eventually { runtime.paused().isNotEmpty() }
-        runtime.paused().single().reason.assert().contains("The carrier call failed.")
+        runtime.paused().single().reason.assert().contains("java.lang.IllegalStateException", "CarrierDownException")
+            .doesNotContain("The carrier call failed.")
         down.set(false)
         eventually { handled.size == 1 }
         runtime.stop()

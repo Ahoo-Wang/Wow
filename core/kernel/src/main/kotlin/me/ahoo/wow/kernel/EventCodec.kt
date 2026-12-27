@@ -49,6 +49,7 @@ import java.util.concurrent.ConcurrentHashMap
 @InternalWowApi
 class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     private val stateFingerprints = ConcurrentHashMap<Class<*>, String>()
+    private val sensitivityFingerprints = ConcurrentHashMap<Class<*>, String>()
     private val factory = mapper.tokenStreamFactory()
     private val writers = ConcurrentHashMap<Class<*>, ObjectWriter>()
     private val readers = ConcurrentHashMap<Class<*>, ObjectReader>()
@@ -439,6 +440,15 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     /** [stateSchemaFingerprint] of a state computed without the fields [leftOut] names, which it then tells. */
     fun stateSchemaFingerprint(model: AggregateModel<*>, leftOut: Set<String>): String =
         LeftOutFields.mark(stateSchemaFingerprint(model), leftOut)
+
+    /**
+     * Identifies what [model]'s state class declares `@Sensitive` or write-only, and by which masks
+     * ([StateJson.sensitivityFingerprint]): what a published state tells beside [stateSchemaFingerprint], which stays
+     * the same when only that changes. Computed once per state class.
+     */
+    fun stateSensitivityFingerprint(model: AggregateModel<*>): String =
+        sensitivityFingerprints[model.stateType]
+            ?: sensitivityFingerprints.computeIfAbsent(model.stateType) { StateJson.sensitivityFingerprint(it, mapper) }
 
     /**
      * Whether the state of [snapshot], one of [model], was computed without a field of its events that this node does

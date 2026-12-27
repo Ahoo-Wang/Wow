@@ -26,6 +26,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.lacksLessThan
 import me.ahoo.wow.kernel.misfitOf
 import me.ahoo.wow.runtime.health.currentReport
@@ -101,9 +102,11 @@ class SnapshotRefreshes(
             report.failed(action, cancelled)
         } catch (failure: UnreplayableHistoryException) {
             // The aggregate's own data, no outage. The read that offered it may have asked for an earlier version only.
-            logger.debug(failure) {
-                "The snapshot of $ref is not written again: its log does not replay to its end, which fails every " +
-                    "load of its latest state from the log too."
+            if (logger.isDebugEnabled()) {
+                logger.debug(FailureReasons.DEFAULT.forLog(failure)) {
+                    "The snapshot of $ref is not written again: its log does not replay to its end, which fails every " +
+                        "load of its latest state from the log too."
+                }
             }
             return true
         } catch (

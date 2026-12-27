@@ -18,6 +18,7 @@ import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.decide.RejectedException
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
+import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.FailureDescription
 import me.ahoo.wow.spi.subscription.FailureDescription.Companion.code
@@ -32,13 +33,15 @@ import tools.jackson.core.exc.StreamReadException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.exc.UnrecognizedPropertyException
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.ServiceLoader
 
 /**
  * The reason a parked aggregate records for a failure (`ParkedAggregate.reason`), which an operator reads and which
  * leaves the service through the ops routes, the park webhook and the ops context: what failed, never a value it
- * failed on (#6588). Parked-handler failure stack traces stay in the node's log, naming the aggregate, the
- * subscription and the version it parked at.
+ * failed on (#6588). The failure's stack trace stays in the node's log, naming the aggregate, the subscription and the
+ * version it parked at, and its messages with it unless a describer knows any of it ([forLog]).
  *
  * A reason is the failure's class name, then, after `: `, what is known of it, then each of at most [MAX_CAUSES] of
  * its causes, `caused by` its class name and what is known of it, separated by `; `:
@@ -74,6 +77,42 @@ class FailureReasons(private val describers: List<FailureDescriber>) {
         return (if (told.isEmpty()) name else "$name: ${told.joinToString("; ")}").truncateUtf16(MAX_LENGTH)
     }
 
+    /**
+     * [failure] as the node's log takes it: a copy without its messages ([redacted]: the class names, the stack traces,
+     * the causes and the suppressed throwables stay) when one of [describers] describes it, a cause of it or anything
+     * suppressed in it, since the raw message of a store, a codec or a client may quote the value that failed, and one
+     * that wraps it may quote it again; else [failure] itself, so a handler's own exception keeps its message. The line
+     * that logs it names what a copy leaves out by its [reasonOf].
+     *
+     * What only names what it wraps decides nothing by itself ([namesItsCause]), nor does a failure whose message is
+     * written for a caller ([isForCallers]): their causes and suppressed throwables do. A failure of more than
+     * [MAX_LOGGED] throwables is logged as a copy, since not all of it was looked at.
+     */
+    fun forLog(failure: Throwable): Throwable = if (isDescribed(failure)) failure.redacted() else failure
+
+    private fun isDescribed(failure: Throwable): Boolean {
+        val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+        val left = ArrayDeque<Throwable>()
+        left += failure
+        while (left.isNotEmpty()) {
+            val next = left.removeFirst()
+            if (seen.add(next)) {
+                val decides = !namesItsCause(next) && !isForCallers(next)
+                if (seen.size > MAX_LOGGED || decides && descriptionOf(next) != null) return true
+                next.cause?.let { left += it }
+                left += next.suppressed
+            }
+        }
+        return false
+    }
+
+    /**
+     * Whether [failure] is the kernel's own word that an event did not read or upgrade, whose message quotes no value:
+     * what is behind it, a codec's failure or an application's `@Upgrade` that threw, is its cause.
+     */
+    private fun namesItsCause(failure: Throwable): Boolean =
+        failure is UnreadableEventException || failure is PeerUpgradeException
+
     /** [failure]'s class name, then what is known of it. */
     private fun linkOf(failure: Throwable): String {
         val name = failure.javaClass.name
@@ -96,6 +135,9 @@ class FailureReasons(private val describers: List<FailureDescriber>) {
 
         /** The longest reason, in characters. */
         const val MAX_LENGTH: Int = 1000
+
+        /** The throwables of a failure [forLog] looks at, itself, its causes and those suppressed. */
+        private const val MAX_LOGGED = 64
 
         /**
          * The describers of the modules on the classpath (`ServiceLoader`, from a module's

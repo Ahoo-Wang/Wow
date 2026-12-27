@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.log.HandoffOptions
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.subscription.Member
@@ -112,8 +113,9 @@ internal class RouteLookup(
                 throw cancelled
             } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
                 // Whatever the lease store throws, the command runs without the lease, as it would have.
-                logger.debug(failure) {
-                    "Reading the routes of $group before running a command without the lease failed."
+                logger.debug(FailureReasons.DEFAULT.forLog(failure)) {
+                    "Reading the routes of $group before running a command without the lease failed: " +
+                        "${FailureReasons.DEFAULT.reasonOf(failure)}."
                 }
                 false
             }

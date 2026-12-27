@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.timer
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.spi.Fatals
@@ -78,8 +79,10 @@ internal class TimerRuleReading(private val loop: TimerLoop) {
             stepAfterSend(timer, now)
         } catch (failure: Throwable) {
             Fatals.fatalIn(failure)?.let { throw it }
-            // The failure's message may quote the rule: in full at DEBUG only, its class at WARN.
-            logger.debug(failure) { "Stepping the timer ${timer.id} to its next slot failed." }
+            // The failure's message may quote the rule: at DEBUG only, where no describer knows it, and its class at WARN.
+            logger.debug(FailureReasons.DEFAULT.forLog(failure)) {
+                "Stepping the timer ${timer.id} to its next slot failed."
+            }
             logger.warn {
                 "Stepping the timer ${timer.id} to its next slot failed (${failure.javaClass.name}); it moves on to " +
                     "the slot read before its send."
@@ -90,7 +93,10 @@ internal class TimerRuleReading(private val loop: TimerLoop) {
 
     /** The DEBUG line of [timer], claimed, whose rule this node cannot step through ([failure]), with the failure. */
     fun unreadable(timer: Timer, failure: UnreadableScheduleRuleException) {
-        logger.debug(failure) { "The rule of the timer ${timer.id} cannot be stepped through on this node." }
+        logger.debug(FailureReasons.DEFAULT.forLog(failure)) {
+            "The rule of the timer ${timer.id} cannot be stepped through on this node: " +
+                "${FailureReasons.DEFAULT.reasonOf(failure)}."
+        }
     }
 
     /** The WARN line of [timer]'s retry after its [attempts] on an [unreadable] rule, at most once a minute a part. */

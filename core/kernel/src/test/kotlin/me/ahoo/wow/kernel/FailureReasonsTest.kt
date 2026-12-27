@@ -155,6 +155,79 @@ class FailureReasonsTest {
         )
     }
 
+    private fun quoting(secret: String): RuntimeException = failureOf {
+        WowJson.mapper.readValue("""{"holder":"a","digits":"$secret"}""", Card::class.java)
+    } as RuntimeException
+
+    /** Every message [failure] holds, itself, its causes and what is suppressed in them. */
+    private fun messagesOf(failure: Throwable?): List<String> = failure?.let {
+        listOf(it.message.orEmpty()) + messagesOf(it.cause) + it.suppressed.flatMap(::messagesOf)
+    }.orEmpty()
+
+    @Test
+    fun `the log should take a failure a describer knows without its messages, wherever it stands`() {
+        val secret = "4111-1111"
+        val described = quoting(secret)
+        messagesOf(described).joinToString().assert().contains(secret)
+        val order = AggregateType("shop", "order").ref("t", "o-1")
+        listOf(
+            described,
+            IllegalStateException("Reading $secret failed.", described),
+            IllegalStateException("The handler failed on $secret.").apply { addSuppressed(described) },
+            IllegalStateException(
+                "a",
+                IllegalStateException("b").apply { addSuppressed(RuntimeException(secret, described)) }
+            ),
+            WowProblemException(
+                "wow.command.failed",
+                500,
+                RetryAdvice.NONE,
+                null,
+                "It failed on $secret.",
+                cause = described,
+            ),
+            UnreadableEventException(order, 2, "shop.order.Placed", 1, described),
+        ).forEach { failure ->
+            val logged = reasons.forLog(failure)
+            messagesOf(logged).assert().describedAs("$failure").noneMatch { secret in it }
+            logged.message.assert().isEqualTo(failure.javaClass.name)
+            logged.stackTrace.assert().isEqualTo(failure.stackTrace)
+            messagesOf(logged).assert().contains(described.javaClass.name)
+            FailureClassification.DEFAULT.forLog(failure).message.assert().isEqualTo(failure.javaClass.name)
+        }
+    }
+
+    @Test
+    fun `the log should take a failure no describer knows as it is, one that only names its cause among them`() {
+        val order = AggregateType("shop", "order").ref("t", "o-1")
+        val upgrade = IllegalStateException("upgrade invariant broken")
+        val looped = IllegalStateException("a").apply { addSuppressed(IllegalStateException("b", this)) }
+        listOf(
+            IllegalStateException("payment gateway down", IllegalArgumentException("no route")),
+            UnreadableEventException(order, 2, "shop.order.Placed", 1, upgrade),
+            PeerUpgradeException("shop.order.Placed", Card::class.java, 1, upgrade),
+            RejectedException(Rejection.of("shop.order.closed", "The order is closed.")),
+            looped,
+        ).forEach { reasons.forLog(it).assert().isSameAs(it) }
+    }
+
+    @Test
+    fun `the application's describers should tell what the log takes without its messages, and so should too many`() {
+        val own = FailureReasons.of(
+            listOf(
+                FailureDescriber { failure ->
+                    FailureDescription.of(FailureDescription.code(1)).takeIf { failure is NoSuchElementException }
+                },
+            ),
+        )
+        val known = NoSuchElementException("customer alice")
+        own.forLog(known).message.assert().isEqualTo("java.util.NoSuchElementException")
+        reasons.forLog(known).assert().isSameAs(known)
+        // More than is looked at: what is behind the bound may quote a value.
+        val wide = IllegalStateException("wide").apply { repeat(100) { addSuppressed(IllegalStateException("$it")) } }
+        reasons.forLog(wide).message.assert().isEqualTo("java.lang.IllegalStateException")
+    }
+
     @Test
     fun `the application's describers should come first, and one that throws should describe nothing`() {
         val first = FailureDescriber { FailureDescription.of(FailureDescription.code(1)) }

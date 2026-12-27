@@ -543,8 +543,8 @@ class TimerRunner(
         if (attempts < options.retry.maxAttempts) {
             val backoff = options.retry.backoff(attempts)
             if (unreadable == null) {
-                logger.warn(failure) {
-                    "Sending the timer ${timer.id} failed (attempt $attempts); retrying in $backoff."
+                logger.warn(classification.forLog(failure)) {
+                    "Sending the timer ${timer.id} failed (attempt $attempts) with $reason; retrying in $backoff."
                 }
             } else {
                 ruleReading.retrying(timer, unreadable, attempts, backoff)
@@ -560,8 +560,9 @@ class TimerRunner(
             return
         }
         if (unreadable == null) {
-            logger.error(failure) {
-                "Sending the timer ${timer.id} failed $attempts times; parking it under ${TimerOptions.PARKED_SUBSCRIPTION}."
+            logger.error(classification.forLog(failure)) {
+                "Sending the timer ${timer.id} failed $attempts times, the last with $reason; parking it under " +
+                    "${TimerOptions.PARKED_SUBSCRIPTION}."
             }
         } else {
             ruleReading.parking(timer, unreadable, attempts)

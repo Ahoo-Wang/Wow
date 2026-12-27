@@ -20,7 +20,11 @@ import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.log.EventStreamRecord
 import java.security.MessageDigest
 
-/** The attributes of an aggregate's history as of [version] and claim [epoch]: what a stamp wrote, or a stream carries. */
+/**
+ * The attributes the streams of an aggregate's history up to [version] hold at claim [epoch]: what a stamp wrote there,
+ * or the stream at [version] carries. A stamp ends before the history does where a later stream is not to be stamped
+ * yet ([AccessRestamps]).
+ */
 @InternalWowApi
 class Stamped(val version: Int, val access: Map<String, Any?>, val epoch: Int = 0)
 

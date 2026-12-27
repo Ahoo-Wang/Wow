@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.WaitSignal
+import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.SignalSender
@@ -29,12 +30,14 @@ import java.time.Clock
 /**
  * The waits of a [SubscriptionWorker]'s entries whose next hop is its [subscription]: whether an entry carries one
  * ([waitsHere]), and the signal the worker sends through [signals] once the entry is done with ([signal]). A side path:
- * a signal never fails the entry nor holds the checkpoint.
+ * a signal never fails the entry nor holds the checkpoint. What fails is logged as the worker logs it
+ * ([classification]), the application's describers asked too.
  */
 internal class WaitHops(
     private val subscription: Subscription,
     private val signals: SignalSender,
     private val clock: Clock,
+    private val classification: FailureClassification = RuntimeFailures.DEFAULT,
 ) {
     /** Whether the subscription is told of each entry its aggregate's park holds ([Subscription.held]). */
     val toldOfHeld: Boolean get() = subscription.held != null
@@ -83,7 +86,10 @@ internal class WaitHops(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            logger.warn(failure) { "Failed to signal wait ${wait.waitId} from ${subscription.name}." }
+            logger.warn(classification.forLog(failure)) {
+                "Failed to signal wait ${wait.waitId} from ${subscription.name}: " +
+                    "${classification.reasonOf(failure)}."
+            }
         }
     }
 
@@ -101,7 +107,11 @@ internal class WaitHops(
             rejection != null -> rejection
             failure != null || parked -> {
                 // The handler's exception stays in the ledger and the logs; the caller learns only where.
-                failure?.let { logger.debug(it) { "Wait ${wait.waitId} fails: ${subscription.name} parked." } }
+                if (failure != null && logger.isDebugEnabled()) {
+                    logger.debug(classification.forLog(failure)) {
+                        "Wait ${wait.waitId} fails: ${subscription.name} parked."
+                    }
+                }
                 ErrorInfo(
                     ResultCodes.SUBSCRIPTION_PARKED,
                     "${entry.stream.ref}@${entry.stream.version} is parked by ${subscription.name}; the failure " +
@@ -130,7 +140,10 @@ internal class WaitHops(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failed: Exception) {
-            logger.warn(failed) { "Failed to tell ${subscription.name} of ${entry.stream.ref} held behind its park." }
+            logger.warn(classification.forLog(failed)) {
+                "Failed to tell ${subscription.name} of ${entry.stream.ref} held behind its park: " +
+                    "${classification.reasonOf(failed)}."
+            }
         }
     }
 
@@ -147,7 +160,10 @@ internal class WaitHops(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failed: Exception) {
-            logger.warn(failed) { "Failed to tell ${subscription.name} of the park of ${entry.stream.ref}." }
+            logger.warn(classification.forLog(failed)) {
+                "Failed to tell ${subscription.name} of the park of ${entry.stream.ref}: " +
+                    "${classification.reasonOf(failed)}."
+            }
         }
     }
 }

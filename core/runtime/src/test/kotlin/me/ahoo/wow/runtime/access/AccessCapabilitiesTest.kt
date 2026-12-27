@@ -47,6 +47,26 @@ class AccessCapabilitiesTest {
     }
 
     @Test
+    fun `a type that declares access attributes needs a log that stamps and walks, whatever serves its events`() {
+        AccessCapabilities.declaredRefusals(
+            listOf(AccessCapabilities.Declared(cart, "outside", wow))
+        ).assert().isEmpty()
+        AccessCapabilities.declaredRefusals(
+            listOf(
+                AccessCapabilities.Declared(cart, "outside", plain),
+                AccessCapabilities.Declared(AggregateType("shop", "order"), "default", wow),
+            ),
+        ).single().assert()
+            .contains(
+                "shop.cart",
+                "declares access attributes",
+                "the store 'outside'",
+                "no AccessWalks",
+                "AccessStamps"
+            )
+    }
+
+    @Test
     fun `events served from the log need a log that stamps and walks`() {
         refusals(wow, EventsSource.Log).assert().isEmpty()
         refusals(plain, EventsSource.Log).single().assert()

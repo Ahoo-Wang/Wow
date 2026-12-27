@@ -115,7 +115,12 @@ internal class SnapshotTargetRebuild(
             }
             return !record.incomplete
         }
-        if (record.incomplete && keepsFrom(stored, record) && stored.access == record.access) return false
+        if (record.incomplete && keepsFrom(stored, record)) {
+            if (leftInDoubt(storeRebuilds, stored, record)) {
+                SnapshotTableMarks.markTable(storeRebuilds, ref.type, table)?.let { tables[name to ref.type] = it }
+            }
+            return false
+        }
         if (stored.tag.epoch > table.epoch) return false
         val rewritten = storeRebuilds.rewrite(record, stored.tag)
         if (record.incomplete) {
@@ -124,9 +129,21 @@ internal class SnapshotTargetRebuild(
         return rewritten && !record.incomplete
     }
 
+    /** Whether [stored] stays instead of [candidate], incomplete: whatever access attributes either holds, it lacks less. */
     private fun keepsFrom(stored: SnapshotRecord, candidate: SnapshotRecord): Boolean =
         stored.lacksLessThan(candidate) && stored.version >= candidate.version &&
             stored.stateRevision >= candidate.stateRevision
+
+    /**
+     * Marks [stored], which [keepsFrom] keeps, stale when its access attributes are not those of [candidate]: this node
+     * cannot tell which are the aggregate's, so what it was asked to rebuild is left to one that computes the whole
+     * state. Whether it is marked.
+     */
+    private suspend fun leftInDoubt(
+        storeRebuilds: SnapshotRebuildStore,
+        stored: SnapshotRecord,
+        candidate: SnapshotRecord,
+    ): Boolean = stored.access != candidate.access && storeRebuilds.markStale(stored.ref)
 
     private suspend fun rewriteBeforeClaim(
         store: SnapshotStore,
@@ -140,7 +157,10 @@ internal class SnapshotTargetRebuild(
             store.save(record)
             return !record.incomplete
         }
-        if (record.incomplete && keepsFrom(stored, record) && stored.access == record.access) return false
+        if (record.incomplete && keepsFrom(stored, record)) {
+            leftInDoubt(storeRebuilds, stored, record)
+            return false
+        }
         if (stored.tag.epoch > 0) {
             storeRebuilds.markStale(ref)
             return false

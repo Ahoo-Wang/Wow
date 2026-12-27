@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.health.RoundFailures
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.spi.subscription.Lease
@@ -189,7 +190,10 @@ internal class PartitionRuns(
      */
     private suspend fun failedStart(partition: Int, gate: PartitionGate, failure: Exception, log: Boolean) {
         if (log) {
-            logger.warn(failure) { "$node failed to start partition $partition of ${group.display}; releasing it." }
+            logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
+                "$node failed to start partition $partition of ${group.display} " +
+                    "(${FailureReasons.DEFAULT.reasonOf(failure)}); releasing it."
+            }
         }
         stopTimers(partition)
         stopIntake(partition)
@@ -350,7 +354,7 @@ private suspend fun runLogged(node: String, place: String, action: String, then:
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
-        logger.warn(failure) { "$node failed to $action in $place; $then." }
+        logger.warn(FailureReasons.DEFAULT.forLog(failure)) { "$node failed to $action in $place; $then." }
     }
 }
 
@@ -368,7 +372,9 @@ internal suspend fun runPast(node: String, place: String, action: String, then: 
         runLogged(node, place, action, then, block)
     } catch (cancelled: CancellationException) {
         currentCoroutineContext().ensureActive()
-        logger.warn(cancelled) { "$node failed to $action in $place, with a cancellation of its own; $then." }
+        logger.warn(FailureReasons.DEFAULT.forLog(cancelled)) {
+            "$node failed to $action in $place, with a cancellation of its own; $then."
+        }
     }
 }
 

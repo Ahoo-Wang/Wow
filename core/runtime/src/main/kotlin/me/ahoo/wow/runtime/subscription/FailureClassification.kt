@@ -17,6 +17,8 @@ import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.CommandBusyException
+import me.ahoo.wow.runtime.access.PartialStateAccessException
+import me.ahoo.wow.runtime.access.TargetCatchUpPendingException
 import me.ahoo.wow.runtime.binding.UnreadReceiptsException
 import me.ahoo.wow.runtime.command.UndeliverableReceiptException
 import me.ahoo.wow.runtime.contract.PeerRevisionException
@@ -99,7 +101,9 @@ internal enum class RuntimePhrase {
  * describes it as missing or of too few partitions for the receipt's, and what an operator does: create it, add
  * partitions to it, or grant the node `Write` on it or wait until its partitions take writes again, then retry. A
  * topic's name the description does not take (longer than a name) is left out. A committed fact's lost key describes
- * itself ([ReservationLostException.describe], #10328).
+ * itself ([ReservationLostException.describe], #10328), and so does what keeps a history from being stamped with its
+ * access attributes: a state this node computes only a part of ([PartialStateAccessException.describe]), by how many
+ * fields, and a Sink that is behind ([TargetCatchUpPendingException.describe]), by its subscription and the position.
  */
 internal object RuntimeDescriptions : FailureDescriber {
     override fun describe(failure: Throwable): FailureDescription? = when (failure) {
@@ -131,6 +135,10 @@ internal object RuntimeDescriptions : FailureDescriber {
         is PeerRevisionException -> describe(failure)
 
         is ReservationLostException -> failure.describe()
+
+        is PartialStateAccessException -> failure.describe()
+
+        is TargetCatchUpPendingException -> failure.describe()
 
         is UndeliverableReceiptException -> {
             val parts = listOfNotNull(
@@ -210,7 +218,8 @@ internal object RuntimeDescriptions : FailureDescriber {
  *   it parks its aggregate at once, for an operator.
  *
  * Classified before a handler's `@Retry` lists and application classifiers (#10765), as [me.ahoo.wow.kernel.KernelFailures]
- * is. [UndecodableEntryException], [VersionGapException], [PeerRevisionException], [UndeliverableReceiptException] and
+ * is. [UndecodableEntryException], [VersionGapException], [PeerRevisionException], [UndeliverableReceiptException],
+ * [PartialStateAccessException], [TargetCatchUpPendingException] and
  * [me.ahoo.wow.runtime.command.HungDecisionException] implement [AggregateOwnFailure] and are classified
  * [FailureClass.RECOVERABLE] by the kernel first.
  */

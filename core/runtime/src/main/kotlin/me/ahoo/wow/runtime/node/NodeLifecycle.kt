@@ -37,6 +37,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AttemptWatch
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.cluster.runPast
 import me.ahoo.wow.runtime.health.NodeFatal
@@ -231,7 +232,10 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
             // As a start's: the gateway refuses again at once, `wow.node.standby`, and `wow.node.closing` once the undo
             // has closed it.
             gateway.standby = true
-            logger.error(failure) { "Node $node of $service failed to activate from standby; stopping." }
+            logger.error(FailureReasons.DEFAULT.forLog(failure)) {
+                "Node $node of $service failed to activate from standby (${FailureReasons.DEFAULT.reasonOf(failure)}); " +
+                    "stopping."
+            }
             undo(failure, "activation")
             throw failure
         }
@@ -541,7 +545,11 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         }
 
         private fun failed(step: ServiceNode.Step, failed: Exception) {
-            logger.warn(failed) { "Node $node of $service failed to reach $step; stopping on." }
+            logger.warn(FailureReasons.DEFAULT.forLog(failed)) {
+                "Node $node of $service failed to reach $step (${FailureReasons.DEFAULT.reasonOf(
+                    failed
+                )}); stopping on."
+            }
             failure = failure ?: failed
         }
     }

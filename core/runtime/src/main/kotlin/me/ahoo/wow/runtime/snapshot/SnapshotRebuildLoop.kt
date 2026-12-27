@@ -298,6 +298,8 @@ internal class SnapshotRebuildLoop(
         }
         val stored = target.load(pending.ref) ?: return Rewrite.LEFT_INCOMPLETE
         if (stored.tag != pending.tag) return Rewrite.SKIPPED
+        // Other access attributes alone never replace what lacks less, which this partial state cannot judge; over what
+        // lacks as much, the last stream's, or none, replace those a partial state may have given it ([snapshotAccess]).
         val improves = stored.version < record.version ||
             stored.stateRevision != record.stateRevision ||
             record.lacksLessThan(stored) ||

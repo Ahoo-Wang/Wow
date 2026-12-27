@@ -1,0 +1,296 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.spi.json
+
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.fasterxml.jackson.annotation.JsonValue
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.annotation.KeepMaskStrategy
+import me.ahoo.wow.api.query.annotation.Mask
+import me.ahoo.wow.api.query.annotation.Sensitive
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import org.junit.jupiter.api.Test
+import java.util.Optional
+
+/**
+ * What a state's class declares `@Sensitive` has a fingerprint of its own: it changes with each sensitive value, its
+ * level and its mask, and the fingerprint of the JSON's shape, which a snapshot is read back by, with none of them.
+ */
+class StateSensitivityTest {
+    data class Plain(val name: String, val phone: String)
+
+    data class Displayed(
+        val name: String,
+        @field:Sensitive(SensitivityLevel.DISPLAY, mask = Mask(keepPrefix = 3, keepSuffix = 4)) val phone: String,
+    )
+
+    data class DisplayedByGetter(
+        val name: String,
+        @get:Sensitive(SensitivityLevel.DISPLAY, mask = Mask(keepPrefix = 3, keepSuffix = 4)) val phone: String,
+    )
+
+    data class Confidential(
+        val name: String,
+        @field:Sensitive(SensitivityLevel.CONFIDENTIAL, mask = Mask(keepPrefix = 3, keepSuffix = 4)) val phone: String,
+    )
+
+    data class LongerPrefix(
+        val name: String,
+        @field:Sensitive(SensitivityLevel.DISPLAY, mask = Mask(keepPrefix = 4, keepSuffix = 4)) val phone: String,
+    )
+
+    data class LongerSuffix(
+        val name: String,
+        @field:Sensitive(SensitivityLevel.DISPLAY, mask = Mask(keepPrefix = 3, keepSuffix = 5)) val phone: String,
+    )
+
+    data class ByStrategy(
+        val name: String,
+        @field:Sensitive(SensitivityLevel.DISPLAY, mask = Mask(strategy = KeepMaskStrategy::class)) val phone: String,
+    )
+
+    data class OtherField(
+        @field:Sensitive(SensitivityLevel.DISPLAY, mask = Mask(keepPrefix = 3, keepSuffix = 4)) val name: String,
+        val phone: String,
+    )
+
+    @Sensitive(SensitivityLevel.DISPLAY, mask = Mask(keepPrefix = 3, keepSuffix = 4))
+    @Target(AnnotationTarget.FIELD, AnnotationTarget.PROPERTY_GETTER)
+    @Retention(AnnotationRetention.RUNTIME)
+    annotation class PhoneMark
+
+    data class Marked(val name: String, @field:PhoneMark val phone: String)
+
+    interface Reachable {
+        @get:Sensitive(SensitivityLevel.DISPLAY, mask = Mask(keepPrefix = 3, keepSuffix = 4))
+        val phone: String
+    }
+
+    data class Inheriting(val name: String, override val phone: String) : Reachable
+
+    open class Person(
+        val name: String,
+        @field:Sensitive(SensitivityLevel.DISPLAY, mask = Mask(keepPrefix = 3, keepSuffix = 4)) open val phone: String,
+    )
+
+    class Customer(name: String, override val phone: String) : Person(name, phone)
+
+    @JvmInline
+    @Sensitive(SensitivityLevel.DISPLAY, mask = Mask(keepPrefix = 3, keepSuffix = 4))
+    value class Phone(val value: String)
+
+    @JvmInline
+    value class Number(
+        @field:Sensitive(SensitivityLevel.DISPLAY, mask = Mask(keepPrefix = 3, keepSuffix = 4)) val value: String,
+    )
+
+    @JvmInline
+    value class Wrapping(val phone: Phone)
+
+    class Written(
+        @get:JsonValue
+        @get:Sensitive(SensitivityLevel.DISPLAY, mask = Mask(keepPrefix = 3, keepSuffix = 4))
+        val value: String,
+    )
+
+    class Typed(val name: String, val phone: Phone)
+
+    class TypedByMember(val name: String, val phone: Number)
+
+    class TypedTwice(val name: String, val phone: Wrapping)
+
+    class TypedByJsonValue(val name: String, val phone: Written)
+
+    class Tightened(
+        val name: String,
+        @field:Sensitive(SensitivityLevel.CONFIDENTIAL, mask = Mask(keepPrefix = 3, keepSuffix = 4)) val phone: Phone,
+    )
+
+    class Lists(@field:Sensitive(SensitivityLevel.CONFIDENTIAL) val codes: List<String>)
+
+    class Arrays(@field:Sensitive(SensitivityLevel.CONFIDENTIAL) val codes: Array<String>)
+
+    class Sequences(@field:Sensitive(SensitivityLevel.CONFIDENTIAL) val codes: Iterable<String>)
+
+    class Optionals(@field:Sensitive(SensitivityLevel.CONFIDENTIAL) val codes: Optional<String>)
+
+    class Scalar(@field:Sensitive(SensitivityLevel.CONFIDENTIAL) val codes: String)
+
+    class Maps(@field:Sensitive(SensitivityLevel.CONFIDENTIAL) val codes: Map<String, String>)
+
+    class PhoneList(val codes: List<Phone>)
+
+    class Nested(val customer: Displayed, val others: List<Displayed>, val byName: Map<String, Displayed>)
+
+    class Pairs(val both: Pair<Displayed, String>)
+
+    data class Tree(@field:Sensitive(SensitivityLevel.CONFIDENTIAL) val secret: String, val children: List<Tree>)
+
+    data class Even(@field:Sensitive(SensitivityLevel.CONFIDENTIAL) val secret: String, val children: List<Odd>)
+
+    data class Odd(@field:Sensitive(SensitivityLevel.CONFIDENTIAL) val secret: String, val children: List<Even>)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+    @JsonSubTypes(
+        JsonSubTypes.Type(CardPayment::class, name = "card"),
+        JsonSubTypes.Type(CashPayment::class, name = "cash"),
+    )
+    sealed interface Payment
+
+    data class CardPayment(@field:Sensitive(SensitivityLevel.CONFIDENTIAL) val number: String) : Payment
+
+    data class CashPayment(val amount: Int) : Payment
+
+    class Paid(val payment: Payment)
+
+    class PaidByCard(val payment: CardPayment)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    @JsonSubTypes(JsonSubTypes.Type(WrappedCard::class, name = "card"))
+    sealed interface Wrapped
+
+    data class WrappedCard(@field:Sensitive(SensitivityLevel.CONFIDENTIAL) val number: String) : Wrapped
+
+    class PaidWrapped(val payment: Wrapped)
+
+    class CardByName(val card: CardPayment)
+
+    class PaidByName(val payment: CardByName)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_ARRAY)
+    @JsonSubTypes(JsonSubTypes.Type(ListedCard::class, name = "card"))
+    sealed interface Listed
+
+    data class ListedCard(@field:Sensitive(SensitivityLevel.CONFIDENTIAL) val number: String) : Listed
+
+    class PaidListed(val payment: Listed)
+
+    class PaidByCards(val payment: List<CardPayment>)
+
+    class Pinned(val name: String) {
+        @field:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        var pin: String = ""
+    }
+
+    class Unpinned(val name: String) {
+        var pin: String = ""
+    }
+
+    class Hidden(val name: String) {
+        @JsonIgnore
+        @Transient
+        var pin: String = ""
+    }
+
+    private fun text(type: Class<*>): String = StateSensitivity.textOf(StatePlaces(StateJson.mapper).of(type))
+
+    private inline fun <reified T> text(): String = text(T::class.java)
+
+    @Test
+    fun `a state without a sensitive value has the empty text, whatever it holds`() {
+        text<Plain>().assert().isEmpty()
+        text<Hidden>().assert().isEmpty()
+        StateJson.sensitivityFingerprint(Plain::class.java).assert().isEqualTo("e3b0c44298fc1c14")
+            .isEqualTo(StateJson.sensitivityFingerprint(CashPayment::class.java))
+    }
+
+    @Test
+    fun `the text is each path to a sensitive value, with its level and mask`() {
+        text<Displayed>().assert().isEqualTo("0: 6:.phone>1\n16:display keep 3 4")
+        text<ByStrategy>().assert().isEqualTo(
+            "display strategy ${KeepMaskStrategy::class.java.name}".let { "0: 6:.phone>1\n${it.length}:$it" },
+        )
+    }
+
+    @Test
+    fun `adding, removing or changing a sensitive value changes its fingerprint, and never the shape's`() {
+        val types = listOf(
+            Plain::class.java,
+            Displayed::class.java,
+            Confidential::class.java,
+            LongerPrefix::class.java,
+            LongerSuffix::class.java,
+            ByStrategy::class.java,
+            OtherField::class.java,
+        )
+        val fingerprints = types.map { StateJson.sensitivityFingerprint(it) }
+        fingerprints.toSet().assert().hasSize(types.size)
+        fingerprints.forEach { it.assert().hasSize(16) }
+        types.map { StateJson.fingerprint(it) }.toSet().assert().hasSize(1)
+        types.map { StateJson.shape(it) }.toSet().assert()
+            .isEqualTo(setOf("{name:java.lang.String,phone:java.lang.String}"))
+    }
+
+    @Test
+    fun `wherever a property's sensitivity is declared, its state's text is the same`() {
+        val declared = text<Displayed>()
+        text<DisplayedByGetter>().assert().isEqualTo(declared)
+        text<Marked>().assert().isEqualTo(declared)
+        text<Inheriting>().assert().isEqualTo(declared)
+        text<Customer>().assert().isEqualTo(declared)
+        text<Typed>().assert().isEqualTo(declared)
+        text<TypedByMember>().assert().isEqualTo(declared)
+        text<TypedTwice>().assert().isEqualTo(declared)
+        text<TypedByJsonValue>().assert().isEqualTo(declared)
+    }
+
+    @Test
+    fun `a property's own declaration holds over its value type's`() {
+        text<Tightened>().assert().isEqualTo(text<Confidential>()).isNotEqualTo(text<Typed>())
+    }
+
+    @Test
+    fun `a rule on what holds values is the rule of each value it holds`() {
+        text<Lists>().assert().isEqualTo("0: 6:.codes>1\n0: 2:[]>2\n21:confidential keep 0 0")
+        text<Arrays>().assert().isEqualTo(text<Lists>())
+        text<Sequences>().assert().isEqualTo(text<Lists>())
+        text<Maps>().assert().isEqualTo("0: 6:.codes>1\n0: 2:{}>2\n21:confidential keep 0 0")
+        text<Optionals>().assert().isEqualTo(text<Scalar>())
+        text<PhoneList>().assert().isEqualTo("0: 6:.codes>1\n0: 2:[]>2\n16:display keep 3 4")
+    }
+
+    @Test
+    fun `a sensitive value is found in what the state holds, in lists and maps and a platform's class`() {
+        text<Nested>().assert().contains(".customer", ".others", ".byName", ".phone").doesNotContain(".name")
+        text<Pairs>().assert().contains(".both", ".first", ".phone").doesNotContain(".second")
+    }
+
+    @Test
+    fun `two descriptions of the same paths have one text, wherever a recursive type begins again`() {
+        text<Even>().assert().isEqualTo(text<Tree>()).isEqualTo(text<Odd>())
+        text<Tree>().assert().contains(".children", ".secret")
+    }
+
+    @Test
+    fun `a polymorphic value has the paths of each class it may be written as, where its type id stands`() {
+        text<Paid>().assert().isEqualTo(text<PaidByCard>())
+        text<PaidWrapped>().assert().isEqualTo(text<PaidByName>())
+        text<PaidListed>().assert().isEqualTo(text<PaidByCards>())
+    }
+
+    @Test
+    fun `a property that is read and never written is told as left out`() {
+        text<Unpinned>().assert().isEmpty()
+        text<Pinned>().assert().isEqualTo("0: 4:.pin>1\n9:writeOnly")
+    }
+
+    @Test
+    fun `a value masked whole and one answered as null are told apart`() {
+        StateSensitivity.ruleOf("confidential").assert().isEqualTo("confidential keep 0 0")
+        StateSensitivity.redacted("confidential").assert().isEqualTo("confidential redact")
+    }
+}

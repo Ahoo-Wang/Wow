@@ -14,9 +14,12 @@
 package me.ahoo.wow.cocache
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.cocache.api.StateKey
 import me.ahoo.wow.spi.sink.CommitMark
 import me.ahoo.wow.spi.sink.MarkingSink
+import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventRecord
 import tools.jackson.databind.DatabindException
 import tools.jackson.databind.JsonNode
@@ -52,10 +55,27 @@ import kotlin.math.abs
  *
  * During a rolling upgrade between minors, a record committed by a different minor carries a
  * [me.ahoo.wow.spi.state.PublishedState.schemaFingerprint] different from this node's [schemaFingerprint]. Applying an
- * older node's [mask] or view to a newer minor's state could strip additive fields or write a newly `@Sensitive` field
- * unmasked and lock that version in Redis. Instead, the sink evicts the key ([StateViewWriter.evict]) and logs once at
- * WARN, letting readers load the complete masked JSON from a matching owner. So it does with a state computed without
- * fields of its events, whose fingerprint names them: another node may compute another state.
+ * older node's view to a newer minor's state could strip additive fields and lock that version in Redis. Instead, the
+ * sink evicts the key ([StateViewWriter.evict]) and logs once at WARN, letting readers load the complete masked JSON
+ * from a matching owner. So it does with a state computed without fields of its events, whose fingerprint names them:
+ * another node may compute another state.
+ *
+ * What a release declares `@Sensitive`, its level or its mask, changes no JSON and so no schema fingerprint. Two checks
+ * of this node's [sensitivityFingerprint], its Manifest's, keep its [mask] from writing a value that another release
+ * masks otherwise:
+ * - **On this node**: a record whose [me.ahoo.wow.spi.state.PublishedState.sensitivityFingerprint] is another is
+ *   evicted alike: its state class declares other values than the Manifest the mask is of. The record is built here, so
+ *   it tells of a node whose classes and Manifest differ, never of another release. One that tells none is taken by its
+ *   schema fingerprint alone.
+ * - **Between releases**: the owners that write the cache announce their fingerprints in it
+ *   ([StateViewSensitivities]), as their partitions start ([markIn]) and as they write. While one of another is live
+ *   there, every owner evicts instead of writing, the older one, which would store a newly sensitive value as it is,
+ *   among them; [StateViewSensitivities.LEASE] after the last sign of it, the owners left write again. What each knows
+ *   is at most [StateViewSensitivities.REFRESH] old, so that is how long the older one may write on.
+ *
+ * Neither reaches what an owner wrote before another release started, which stays until its aggregate commits, it
+ * expires or the cache is cleared; and an owner that no commit of the type reached for the lease is not live to the
+ * others until one does.
  *
  * A masked state the view no longer reads, where it reads once what the mask left out is put back (the masked values
  * still masked), holds a value the mask left out that the view requires: either a write-only property the view
@@ -73,6 +93,7 @@ internal class StateViewSink<V : Any>(
     private val mask: ((JsonNode) -> JsonNode?)?,
     private val clock: Clock,
     private val schemaFingerprint: String? = null,
+    private val sensitivityFingerprint: String? = null,
 ) : MarkingSink {
     private val codec = StateViewCodec(viewType)
 
@@ -82,11 +103,34 @@ internal class StateViewSink<V : Any>(
     /** Whether the WARN of a schema fingerprint mismatch was written. */
     private val toldSchema = AtomicBoolean()
 
+    /** Whether the WARN of a sensitivity fingerprint mismatch was written. */
+    private val toldSensitivity = AtomicBoolean()
+
+    /** Whether the WARN of another release's owner beside this one was written, and that owner is live still. */
+    private val toldForeign = AtomicBoolean()
+
+    /** One look at a time at what the other owners announce, whose answer the partitions share. */
+    private val looking = Mutex()
+
+    /** What the last look found. */
+    @Volatile
+    private var looked: Look? = null
+
+    /** What this owner knew [at] a time: whether another release's owner is live ([foreign]). */
+    private class Look(private val at: Long, val foreign: Boolean) {
+        fun holdsAt(now: Long): Boolean = now - at in 0 until StateViewSensitivities.REFRESH.toMillis()
+    }
+
     override val remedy: String get() = writer.marks.remedy
 
     override suspend fun mark(mark: CommitMark) = writer.marks.put(mark)
 
-    override suspend fun markIn(partition: Int): CommitMark? = writer.marks.of(partition)
+    /** The mark of [partition], asked as it starts here: this owner announces itself then, before its first write. */
+    override suspend fun markIn(partition: Int): CommitMark? {
+        val mark = writer.marks.of(partition)
+        sensitivityFingerprint?.let { isForeignLive(it) }
+        return mark
+    }
 
     override suspend fun write(records: List<StateEventRecord>) {
         records.forEach { record ->
@@ -95,8 +139,8 @@ internal class StateViewSink<V : Any>(
                 if (isLate(record)) writer.evict(key) else writer.delete(key, record.version)
             } else {
                 val published = checkNotNull(record.state) { "The state of ${record.id} is left out of its record." }
-                if (schemaFingerprint != null && published.schemaFingerprint != schemaFingerprint) {
-                    evictOnSchemaMismatch(key, published.schemaFingerprint)
+                if (isOfAnother(published)) {
+                    writer.evict(key)
                     return@forEach
                 }
                 val state = published.state
@@ -124,14 +168,73 @@ internal class StateViewSink<V : Any>(
      */
     private fun isLate(record: StateEventRecord): Boolean = abs(clock.millis() - record.writtenAt) >= LATE.toMillis()
 
-    private suspend fun evictOnSchemaMismatch(key: StateKey, recordFingerprint: String) {
+    /** Whether this node may not write [published]: another release's schema or masks are at work, on it or beside it. */
+    private suspend fun isOfAnother(published: PublishedState): Boolean {
+        if (schemaFingerprint != null && published.schemaFingerprint != schemaFingerprint) {
+            tellSchema(published.schemaFingerprint)
+            return true
+        }
+        val own = sensitivityFingerprint ?: return false
+        val sensitivity = published.sensitivityFingerprint
+        if (sensitivity != null && sensitivity != own) {
+            tellSensitivity(sensitivity)
+            return true
+        }
+        return isForeignLive(own)
+    }
+
+    /**
+     * Whether an owner of another sensitivity fingerprint than [own] writes the cache now, as the shared cache told at
+     * most [StateViewSensitivities.REFRESH] ago; asking announces this one. A cache that cannot be asked fails the write.
+     */
+    private suspend fun isForeignLive(own: String): Boolean {
+        looked?.takeIf { it.holdsAt(clock.millis()) }?.let { return it.foreign }
+        return looking.withLock {
+            val now = clock.millis()
+            val held = looked?.takeIf { it.holdsAt(now) }
+            if (held != null) {
+                held.foreign
+            } else {
+                writer.marks.hasForeignSensitivity(own, now).also {
+                    looked = Look(now, it)
+                    tellForeign(it)
+                }
+            }
+        }
+    }
+
+    private fun tellForeign(foreign: Boolean) {
+        if (foreign && toldForeign.compareAndSet(false, true)) {
+            log.warn {
+                "The state view cache of ${viewType.name} is written by an owner of another release too, whose " +
+                    "@Sensitive values, levels or masks are not this node's $sensitivityFingerprint: every owner " +
+                    "evicts the states it would write, and readers load them, until one release runs alone. Then " +
+                    "clear what the earlier one cached."
+            }
+        } else if (!foreign && toldForeign.compareAndSet(true, false)) {
+            log.info { "The state view cache of ${viewType.name} is written by owners of one release again." }
+        }
+    }
+
+    private fun tellSchema(recordFingerprint: String) {
         if (toldSchema.compareAndSet(false, true)) {
             log.warn {
                 "The state view cache of ${viewType.name} evicts a state whose schema fingerprint $recordFingerprint " +
                     "differs from this node's $schemaFingerprint: a reader will load the state from a matching owner."
             }
         }
-        writer.evict(key)
+    }
+
+    private fun tellSensitivity(recordFingerprint: String) {
+        if (toldSensitivity.compareAndSet(false, true)) {
+            log.warn {
+                "The state view cache of ${viewType.name} evicts a state whose sensitivity fingerprint " +
+                    "$recordFingerprint differs from this node's $sensitivityFingerprint: the @Sensitive values, " +
+                    "levels or masks its state class declares are not those of this node's Manifest, whose mask it " +
+                    "does not write by. Readers load the state from its owner. Build the node's Manifest from the " +
+                    "classes it runs; where it was, the Manifest's schema corrects what the class declares."
+            }
+        }
     }
 
     /**

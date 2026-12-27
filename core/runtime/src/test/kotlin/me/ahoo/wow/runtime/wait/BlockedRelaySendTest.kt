@@ -264,8 +264,10 @@ class BlockedRelaySendTest {
             eventually { appender.list.any { it.level == Level.WARN && it.throwableProxy != null } }
             val logged = appender.list.single { it.level == Level.WARN }
             val ref = order.type.ref("t", "o-1")
-            logged.formattedMessage.assert()
-                .isEqualTo("Command c-1 on $ref was not acknowledged on $TOPIC, after its wait had ended.")
+            logged.formattedMessage.assert().isEqualTo(
+                "Command c-1 on $ref was not acknowledged on $TOPIC, after its wait had ended: " +
+                    "java.lang.IllegalStateException.",
+            )
             logged.throwableProxy.message.assert().isEqualTo("The broker refused the connection.")
             eventually { waits.sendsLeft == 0 }
         } finally {

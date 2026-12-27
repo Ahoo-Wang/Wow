@@ -16,6 +16,7 @@ package me.ahoo.wow.cocache
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.classic.spi.ThrowableProxyUtil
 import ch.qos.logback.core.read.ListAppender
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
@@ -53,6 +54,7 @@ import me.ahoo.wow.api.read.SubscriptionQueries
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.cocache.api.StateKey
 import me.ahoo.wow.cocache.api.StateViewUnavailableException
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.read.TenantQueryApi
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -131,7 +133,41 @@ class StateViewUnavailableTest {
         events.filter { it.level == Level.DEBUG }.map { it.formattedMessage }.single().assert().contains("o-2")
     }
 
-    private fun capture(block: () -> Unit): List<ILoggingEvent> {
+    enum class Tier { GOLD }
+
+    /** A view whose tier an owner of a later release writes with a constant this reader does not know. */
+    @StateView("shop.order")
+    data class TieredOrderView(val item: String, val tier: Tier)
+
+    @Test
+    fun `a cached value a reader cannot decode is quoted in neither its failure's message nor a line`() {
+        val secret = "VIP-4111"
+        val state = WowJson.mapper.readTree("""{"item":"book","tier":"$secret"}""")
+        runBlocking { caches.writerOf(OrderView::class.java).writeRaw(key, state, 1) }.assert().isTrue()
+        runtimeOn(backend).use { other ->
+            val tiered = StateViewCaches(CoCacheFactory(other)) { queryApiOf(snapshots) }.of<TieredOrderView>()
+            val failures = ArrayList<StateViewUnavailableException>()
+            val events = captured {
+                repeat(2) { failures += readFailure { tiered.get(key) } as StateViewUnavailableException }
+            }.filter { it.throwableProxy != null }
+            failures.forEach { failure ->
+                failure.message.assert().contains("InvalidFormatException", "as Tier").doesNotContain(secret)
+                // A reader that asks for the cause still has it whole.
+                failure.cause.assert().isInstanceOf(InvalidFormatException::class.java)
+            }
+            events.map { it.level }.assert().containsExactly(Level.WARN, Level.DEBUG)
+            events.forEach { event ->
+                event.formattedMessage.assert().contains("as Tier").doesNotContain(secret)
+                ThrowableProxyUtil.asString(event.throwableProxy).assert()
+                    .contains("InvalidFormatException").doesNotContain(secret)
+            }
+        }
+    }
+
+    private fun capture(block: () -> Unit): List<ILoggingEvent> =
+        captured(block).filter { it.throwableProxy?.className == StateViewUnavailableException::class.java.name }
+
+    private fun captured(block: () -> Unit): List<ILoggingEvent> {
         val logger = LoggerFactory.getLogger("me.ahoo.wow.cocache") as Logger
         val level = logger.level
         val appender = ListAppender<ILoggingEvent>().apply { start() }
@@ -139,7 +175,7 @@ class StateViewUnavailableTest {
         logger.addAppender(appender)
         try {
             block()
-            return appender.list.filter { it.throwableProxy?.className == StateViewUnavailableException::class.java.name }
+            return appender.list.filter { it.loggerName.startsWith("me.ahoo.wow.cocache") }
         } finally {
             logger.detachAppender(appender)
             logger.level = level

@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.cluster
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import me.ahoo.wow.kernel.FailureReasons
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.DurationUnit
@@ -183,7 +184,7 @@ internal class AcquisitionGate(
         probing = false
     }
 
-    private fun Throwable?.describe(): String = this?.let { " (${it.javaClass.simpleName}: ${it.message})" }.orEmpty()
+    private fun Throwable?.describe(): String = this?.let { " (${FailureReasons.DEFAULT.reasonOf(it)})" }.orEmpty()
 
     private companion object {
         const val MAX_EXPONENT = 16

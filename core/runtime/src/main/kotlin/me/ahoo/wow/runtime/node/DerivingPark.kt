@@ -141,13 +141,14 @@ internal class DerivingPark(
         val deriving = derivingOf(execution) ?: return false
         // Wait for an active retry on this node to settle before writing: it handles the entries this parks anew.
         deriving.runtime.awaitRetry(deriving.subscription.name, deriving.partition, execution.ref)
-        when (val outcome = takeOver(deriving, execution, classification.reasonOf(failure), mark)) {
+        val reason = classification.reasonOf(failure)
+        when (val outcome = takeOver(deriving, execution, reason, mark)) {
             is Parking.Changed -> {
                 val before = outcome.before
                 val after = checkNotNull(outcome.after) { "A rejection parks its aggregate." }
-                logger.warn(failure) {
+                logger.warn(classification.forLog(failure)) {
                     "Subscription ${after.subscription} parks ${after.ref} from version ${after.fromVersion} after a " +
-                        "rejection from ${rejected.ref}."
+                        "rejection from ${rejected.ref}: $reason."
                 }
                 if (before == null || !before.parked || after.fromVersion < before.fromVersion) {
                     val stored = holdBack(deriving, after.ref) ?: after
@@ -333,9 +334,9 @@ internal class DerivingPark(
             if ((failure as? ClusterChannelException)?.unsent == true) {
                 context.ownership.refreshSoon()
             }
-            logger.debug(failure) {
-                "Could not notify ${owner.node} at ${owner.address} that ${entry.subscription} parked ${entry.ref}; " +
-                    "its next parked scan will pick it up."
+            logger.debug(classification.forLog(failure)) {
+                "Could not notify ${owner.node} at ${owner.address} that ${entry.subscription} parked ${entry.ref} " +
+                    "(${classification.reasonOf(failure)}); its next parked scan will pick it up."
             }
         }
     }

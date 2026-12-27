@@ -23,6 +23,7 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.DecideTimeoutException
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.NonContiguousHistoryException
 import me.ahoo.wow.kernel.ScheduleNotDueException
 import me.ahoo.wow.kernel.UndeclaredEventException
@@ -96,7 +97,10 @@ internal class LocalExecution(
         } catch (closed: ExecutorClosedException) {
             return refused(command, function, hop, ResultCodes.NODE_CLOSING, closed.message!!)
         } catch (unavailable: StorageUnavailableException) {
-            logger.warn(unavailable) { "Command ${command.id} on ${command.ref} failed: a store is unavailable." }
+            logger.warn(reasons.forLog(unavailable)) {
+                "Command ${command.id} on ${command.ref} failed: a store is unavailable " +
+                    "(${reasons.reasonOf(unavailable)})."
+            }
             return refused(command, function, hop, ResultCodes.STORAGE_UNAVAILABLE, unavailable.message!!, unavailable)
         } catch (early: ScheduleNotDueException) {
             logger.warn { "Clock skew at node ${origin().node}: ${early.message}" }
@@ -127,7 +131,10 @@ internal class LocalExecution(
             return failed(command, function, hop, failure)
         }
         if (outcome is CommandOutcome.Unknown) {
-            logger.warn(outcome.cause) { "Whether command ${command.id} on ${command.ref} committed is unknown." }
+            logger.warn(reasons.forLog(outcome.cause)) {
+                "Whether command ${command.id} on ${command.ref} committed is unknown: " +
+                    "${reasons.reasonOf(outcome.cause)}."
+            }
         }
         return settled(command, function, wait, outcome)
     }
@@ -174,7 +181,8 @@ internal class LocalExecution(
             return Settlement(result.failed(ResultCodes.DECIDE_TIMEOUT, failure.message!!), cause = failure)
         }
         if (failure is UnreadableEventException) {
-            logger.error(failure) {
+            // Its message names the event, its revision and its version, and describes the cause without a value.
+            logger.error(reasons.forLog(failure)) {
                 "Command ${command.id} on ${command.ref} failed while loading state: ${failure.message}"
             }
             return Settlement(
@@ -188,7 +196,8 @@ internal class LocalExecution(
             )
         }
         if (failure is NonContiguousHistoryException) {
-            logger.error(failure) {
+            // Its message is the kernel's own: the aggregate and the version its log lacks or holds twice.
+            logger.error(reasons.forLog(failure)) {
                 "Command ${command.id} on ${command.ref} failed while loading state: ${failure.message}"
             }
             return Settlement(
@@ -196,7 +205,9 @@ internal class LocalExecution(
                 cause = failure,
             )
         }
-        logger.error(failure) { "Command ${command.id} on ${command.ref} failed: its handling threw." }
+        logger.error(reasons.forLog(failure)) {
+            "Command ${command.id} on ${command.ref} failed: its handling threw ${reasons.reasonOf(failure)}."
+        }
         return Settlement(
             result.failed(
                 ResultCodes.FAILED,
@@ -258,6 +269,9 @@ internal class LocalExecution(
     }
 
     private companion object {
+        /** How the node's log takes a failure, and what a line names of one it takes without its messages. */
+        val reasons: FailureReasons get() = FailureReasons.DEFAULT
+
         // The lines moved from the coordinator keep its logger's name.
         val logger = KotlinLogging.logger(WaitCoordinator::class.java.name)
     }

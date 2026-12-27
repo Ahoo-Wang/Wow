@@ -38,6 +38,7 @@ import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.cluster.TopicRouter
@@ -480,7 +481,10 @@ class WaitCoordinator(
             throw cancelled
         } catch (failure: Throwable) {
             Fatals.fatalIn(failure)?.let { throw it }
-            logger.warn(failure) { "Command ${command.id} on ${command.ref} failed after it was accepted." }
+            logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
+                "Command ${command.id} on ${command.ref} failed after it was accepted: " +
+                    "${FailureReasons.DEFAULT.reasonOf(failure)}."
+            }
             waiting.offer(failedAfterAcceptance(command, function, failure, clock.millis()))
             return
         }
@@ -542,7 +546,10 @@ class WaitCoordinator(
             throw cancelled
         } catch (failure: Throwable) {
             if (!taken.compareAndSet(false, true)) {
-                logger.warn(failure) { "Command ${command.id} on ${command.ref} failed after its waiter had gone." }
+                logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
+                    "Command ${command.id} on ${command.ref} failed after its waiter had gone: " +
+                        "${FailureReasons.DEFAULT.reasonOf(failure)}."
+                }
             }
             throw failure
         }

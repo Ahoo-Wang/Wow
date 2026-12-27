@@ -176,7 +176,7 @@ sms.send(customer.state.phone, text)
 
 ### 脱敏边界 {#where-masking-stops}
 
-`@Sensitive` 管控**读取输出与发布流**，而非静态存储加密。底层事件日志、快照存储、ClickHouse/Elasticsearch 原始表、自定义 `SinkProvider`、命令主题/定时器、节点日志以及应用代码自行构造的输出（`@ServiceRoute` 自定义返回、`putResult`、拒绝/校验消息）仍保存原值，由各自的存储与访问边界保护。
+`@Sensitive` 管控**读取输出与发布流**，而非静态存储加密。底层事件日志、快照存储、ClickHouse/Elasticsearch 原始表、自定义 `SinkProvider`、命令主题/定时器、节点日志（你自己的异常的消息；[日志里有什么](./failures)）以及应用代码自行构造的输出（`@ServiceRoute` 自定义返回、`putResult`、拒绝/校验消息）仍保存原值，由各自的存储与访问边界保护。
 
 读取、发布流与 CoCache 视图同时执行封闭对象裁剪并剔除 `writeOnly` 属性。完整的边界表、schema 遍历规则、`writeOnly` 限制、递归/`@JsonAnyGetter` 禁令、敏感值类型与滚动升级行为，见[脱敏、可见性与访问属性规则](../reference/masking-and-visibility)。
 

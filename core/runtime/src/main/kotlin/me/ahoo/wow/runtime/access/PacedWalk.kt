@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.access
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.spi.StorageBusyException
 import kotlin.time.Duration
@@ -47,7 +48,9 @@ internal class PacedWalk(
                 work()
             } catch (failure: Exception) {
                 if (!refused(failure)) throw failure
-                logger.debug(failure) { "The log store refused a read of the access walk of $type." }
+                logger.debug(FailureReasons.DEFAULT.forLog(failure)) {
+                    "The log store refused a read of the access walk of $type."
+                }
                 pace.press()
                 if (!held.paused(WalkPace.PERIOD)) return false
                 continue

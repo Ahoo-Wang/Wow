@@ -23,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.cluster.PartitionOwnership
 import me.ahoo.wow.runtime.node.NodeSample
 import me.ahoo.wow.runtime.node.NodeSampler
@@ -507,7 +508,9 @@ class NodeHealth(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            logger.debug(failure) { "The health probe of $activity failed." }
+            logger.debug(FailureReasons.DEFAULT.forLog(failure)) {
+                "The health probe of $activity failed: ${FailureReasons.DEFAULT.reasonOf(failure)}."
+            }
             activity.probeFailed()
         } finally {
             activity.probeEnded()

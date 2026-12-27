@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.spi.state
 
+import com.fasterxml.jackson.annotation.JsonIgnore
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.json.WowJson
@@ -30,6 +31,11 @@ import tools.jackson.databind.JsonNode
  * A sink makes one from that view's text ([ofText]): the tree is then parsed on its first read, once, and a writer of
  * the record writes the text as it is ([stateText]).
  *
+ * The [sensitivityFingerprint] tells what the class the state was computed with declares `@Sensitive` or write-only,
+ * and by which masks ([me.ahoo.wow.spi.json.StateJson.sensitivityFingerprint]), which the [schemaFingerprint] does not:
+ * a sink that masks the state by rules of its own keeps no copy when they are not those. Null when who made the record
+ * does not say.
+ *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
@@ -39,13 +45,17 @@ class PublishedState private constructor(
     @Volatile private var tree: JsonNode?,
     /** The state as the JSON text it was made from; null when it was made from a tree. */
     @property:InternalWowApi val stateText: String?,
+    /**
+     * In-process sensitivity fingerprint for owner-node sinks; omitted from the frozen state-event wire format.
+     */
+    @get:JsonIgnore val sensitivityFingerprint: String?,
 ) {
     @InternalWowApi
     constructor(
         version: Int,
         schemaFingerprint: String,
         state: JsonNode,
-    ) : this(version, schemaFingerprint, state, null)
+    ) : this(version, schemaFingerprint, state, null, null)
 
     /** The state as a JSON tree, numbers exact: the one it was made from, or its text parsed on first read, once. */
     val state: JsonNode
@@ -54,6 +64,9 @@ class PublishedState private constructor(
     init {
         require(version >= 1) { "A committed state has a version from 1." }
         require(schemaFingerprint.isNotBlank()) { "A published state names the fingerprint of its schema." }
+        require(sensitivityFingerprint == null || sensitivityFingerprint.isNotBlank()) {
+            "A published state that tells what it holds of sensitive values names its fingerprint."
+        }
     }
 
     override fun equals(other: Any?): Boolean =
@@ -62,15 +75,23 @@ class PublishedState private constructor(
     override fun hashCode(): Int = valueFields().hashCode()
 
     /** Its version and its schema, never a value of the state: the text goes to logs and exceptions (#7529). */
-    override fun toString(): String = "PublishedState(version=$version, schemaFingerprint=$schemaFingerprint)"
+    override fun toString(): String {
+        val sensitivity = sensitivityFingerprint?.let { ", sensitivityFingerprint=$it" }.orEmpty()
+        return "PublishedState(version=$version, schemaFingerprint=$schemaFingerprint$sensitivity)"
+    }
 
-    private fun valueFields(): List<Any?> = listOf(version, schemaFingerprint, state)
+    private fun valueFields(): List<Any?> = listOf(version, schemaFingerprint, state, sensitivityFingerprint)
 
     companion object {
         /** A PublishedState of the given fields; parameters added later come last, with a default. */
         @JvmStatic
-        fun of(version: Int, schemaFingerprint: String, state: JsonNode): PublishedState =
-            PublishedState(version, schemaFingerprint, state)
+        @JvmOverloads
+        fun of(
+            version: Int,
+            schemaFingerprint: String,
+            state: JsonNode,
+            sensitivityFingerprint: String? = null,
+        ): PublishedState = PublishedState(version, schemaFingerprint, state, null, sensitivityFingerprint)
 
         /**
          * A PublishedState of the state's JSON [text], the codec's own: a writer of the record writes it as it is, and
@@ -78,7 +99,12 @@ class PublishedState private constructor(
          */
         @InternalWowApi
         @JvmStatic
-        fun ofText(version: Int, schemaFingerprint: String, text: String): PublishedState =
-            PublishedState(version, schemaFingerprint, null, text)
+        @JvmOverloads
+        fun ofText(
+            version: Int,
+            schemaFingerprint: String,
+            text: String,
+            sensitivityFingerprint: String? = null,
+        ): PublishedState = PublishedState(version, schemaFingerprint, null, text, sensitivityFingerprint)
     }
 }

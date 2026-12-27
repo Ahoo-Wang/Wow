@@ -39,10 +39,11 @@ import java.util.TreeSet
  * the polymorphic values it meets.
  *
  * Which classes a value is written as, and by which type ids, is what [mapper] itself answers, so nothing here finds
- * subtypes a second way. The Manifest's generator does, for its schemas: a test holds the two equal.
+ * subtypes a second way. The Manifest's generator does, for its schemas: a test holds the two equal. [StatePlaces] asks
+ * here too, for what `@Sensitive` declares of the same values; what it asks says nothing of the text.
  */
 internal class StateShape(private val mapper: JsonMapper) {
-    private val context = mapper._serializationContext()
+    val context = mapper._serializationContext()
     private val config = context.config
     private val introspector = context.annotationIntrospector
 
@@ -94,7 +95,7 @@ internal class StateShape(private val mapper: JsonMapper) {
      * classes, and domain container classes that Jackson writes as containers (not by a serializer, converter,
      * `@JsonValue`, or POJO format of their own).
      */
-    private fun isNamed(type: JavaType): Boolean = type.isPrimitive ||
+    fun isNamed(type: JavaType): Boolean = type.isPrimitive ||
         StateJson.isPlatform(type.rawClass) ||
         type.isContainerType && !isWrittenByItself(type) && !visit(type).isObject
 
@@ -211,7 +212,7 @@ internal class StateShape(private val mapper: JsonMapper) {
     }
 
     private fun describeAlternative(alternative: Alternative, place: Place, within: List<PlaceKey>): String {
-        val type = unwrapRecursive(context.constructSpecializedType(place.type, alternative.type))
+        val type = specialized(place.type, alternative.type)
         val mark = if (alternative.isDefault) "*" else ""
         val id = alternative.id?.let { escaped(it) + ":" }.orEmpty()
         val position = if (alternative.type == place.type.rawClass) place.position else Position.PLAIN
@@ -225,7 +226,7 @@ internal class StateShape(private val mapper: JsonMapper) {
      * What a value declared as [type] at [position] is written as, where [Position.holder] is the property whose
      * annotations speak of it; null when it is written as [type] alone with no type id, as far as [mapper] knows.
      */
-    private fun unionOf(type: JavaType, position: Position): Union? {
+    fun unionOf(type: JavaType, position: Position): Union? {
         if (isExcludedFromUnion(type, position)) {
             return null
         }
@@ -345,7 +346,7 @@ internal class StateShape(private val mapper: JsonMapper) {
      * An annotation names such a converter by its class. An instance is the Kotlin module's: it boxes a value class
      * again that the getter returns unboxed, and what is written is still the value within, with its type id.
      */
-    private fun positionOf(member: AnnotatedMember): Position {
+    fun positionOf(member: AnnotatedMember): Position {
         val isWhole = introspector.findSerializer(config, member) != null ||
             introspector.findSerializationConverter(config, member) is Class<*>
         if (isWhole) {
@@ -364,7 +365,11 @@ internal class StateShape(private val mapper: JsonMapper) {
     private fun hasTypeAnnotations(member: AnnotatedMember): Boolean =
         hasPropertyTypeInfo(member) || member.hasAnnotation(JsonSubTypes::class.java)
 
-    private fun unwrapRecursive(declared: JavaType): JavaType {
+    /** The class [type] of a value declared as [declared], with the type arguments [declared] gives it. */
+    fun specialized(declared: JavaType, type: Class<*>): JavaType =
+        unwrapRecursive(context.constructSpecializedType(declared, type))
+
+    fun unwrapRecursive(declared: JavaType): JavaType {
         var current = declared
         while (current is ResolvedRecursiveType) {
             current = current.selfReferencedType ?: break
@@ -376,7 +381,7 @@ internal class StateShape(private val mapper: JsonMapper) {
      * Structural identity of [declared]: its raw class and recursively normalized type arguments (or array component
      * type), independent of Jackson's `TypeFactory` cache state and `ResolvedRecursiveType` object identity.
      */
-    private fun typeKey(declared: JavaType, seen: List<JavaType> = emptyList()): TypeKey {
+    fun typeKey(declared: JavaType, seen: List<JavaType> = emptyList()): TypeKey {
         val type = unwrapRecursive(declared)
         val idx = seen.indexOfFirst { it === type }
         if (idx >= 0) {
@@ -391,7 +396,8 @@ internal class StateShape(private val mapper: JsonMapper) {
         return TypeKey(type.rawClass, args)
     }
 
-    private fun visit(type: JavaType): Visitor = Visitor().also { mapper.acceptJsonFormatVisitor(type, it) }
+    /** What [mapper] says it writes a value of [type] as. */
+    fun visit(type: JavaType): Visitor = Visitor().also { mapper.acceptJsonFormatVisitor(type, it) }
 
     private fun place(
         type: JavaType,
@@ -410,7 +416,7 @@ internal class StateShape(private val mapper: JsonMapper) {
     )
 
     /** Structural key for a [JavaType] used for cycle detection and [PlaceKey] equality. */
-    private data class TypeKey(val rawClass: Class<*>, val args: List<TypeKey>, val backRef: Int = 0)
+    data class TypeKey(val rawClass: Class<*>, val args: List<TypeKey>, val backRef: Int = 0)
 
     /**
      * Structural identity of a [Place] (independent of Jackson's `TypeFactory` cache): two places of one type are one
@@ -439,9 +445,9 @@ internal class StateShape(private val mapper: JsonMapper) {
     )
 
     /** What a polymorphic value is written as, and [where] its type id is; a set, since Jackson keeps no order. */
-    private data class Union(val where: String, val alternatives: Set<Alternative>)
+    data class Union(val where: String, val alternatives: Set<Alternative>)
 
-    private data class Alternative(val type: Class<*>, val id: String?, val isDefault: Boolean)
+    data class Alternative(val type: Class<*>, val id: String?, val isDefault: Boolean)
 
     /**
      * Where a value stands: [holder] is the property whose annotations speak of it, and [isWhole] tells that the
@@ -449,7 +455,7 @@ internal class StateShape(private val mapper: JsonMapper) {
      * type id and subtypes for the property's value and, where that is a container or a reference, for its [content], no
      * deeper; and [ValueClasses] for what a value class [held] there is written as, as if that stood in its place.
      */
-    private data class Position(
+    data class Position(
         val holder: AnnotatedMember? = null,
         val isWhole: Boolean = false,
         val isContentWhole: Boolean = false,
@@ -476,7 +482,7 @@ internal class StateShape(private val mapper: JsonMapper) {
     }
 
     /** Collects the serialized properties of a bean, or the serialized constants of an enum. */
-    private class Visitor : JsonFormatVisitorWrapper.Base() {
+    class Visitor : JsonFormatVisitorWrapper.Base() {
         val properties = TreeMap<String, BeanProperty>()
         val constants = TreeSet<String>()
         var isObject = false

@@ -33,22 +33,27 @@ internal class AccessWalkTargets(
     /** Where an aggregate whose stamps a store refuses is parked; none: its failure stops the run. */
     private val skips: MaintenanceSkips?,
 ) {
-    private val stores = ConcurrentHashMap<AggregateType, MutableList<AccessStamps>>()
+    /** One [store] of a type's history, and the [subscription] that writes it from the log; null when none is known. */
+    class Target(val store: AccessStamps, val subscription: String?)
 
-    fun add(type: AggregateType, store: AccessStamps) {
-        stores.computeIfAbsent(type) { CopyOnWriteArrayList() } += store
+    private val targets = ConcurrentHashMap<AggregateType, MutableList<Target>>()
+
+    fun add(type: AggregateType, store: AccessStamps, subscription: String?) {
+        targets.computeIfAbsent(type) { CopyOnWriteArrayList() } += Target(store, subscription)
     }
 
-    fun of(type: AggregateType): List<AccessStamps> = stores[type].orEmpty()
+    fun of(type: AggregateType): List<Target> = targets[type].orEmpty()
 
-    /** Writes [stamp] to each store of its type. */
-    suspend fun stamp(stamp: AccessStamp) = of(stamp.ref.type).forEach { it.stampAllIn(listOf(stamp), batch) }
+    /** Writes [stamp] to [target]. */
+    suspend fun stamp(target: Target, stamp: AccessStamp) {
+        target.store.stampAllIn(listOf(stamp), batch)
+    }
 
     /** Writes [stamps], a page's of [type], to each of its stores; false when there is nothing to write or none. */
     suspend fun flush(type: AggregateType, stamps: List<AccessStamp>): Boolean {
         val written = of(type)
         if (written.isEmpty() || stamps.isEmpty()) return false
-        written.forEach { flush(it, stamps) }
+        written.forEach { flush(it.store, stamps) }
         return true
     }
 

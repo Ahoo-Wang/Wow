@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
@@ -173,9 +174,9 @@ class NodeFatals(
         if (fatal != null) {
             record(loop?.component ?: ObservedEvent.Fatal.Component.NODE, loop?.name ?: node, fatal)
         } else {
-            logger.error(failure) {
-                "A coroutine of ${loop?.let { where(it.component, it.name, null) } ?: "node $node"} failed; nothing " +
-                    "restarts it."
+            logger.error(FailureReasons.DEFAULT.forLog(failure)) {
+                "A coroutine of ${loop?.let { where(it.component, it.name, null) } ?: "node $node"} failed " +
+                    "(${FailureReasons.DEFAULT.reasonOf(failure)}); nothing restarts it."
             }
         }
     }

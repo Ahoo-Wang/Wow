@@ -20,8 +20,11 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.CommandBusyException
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
+import me.ahoo.wow.runtime.subscription.text
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -75,6 +78,28 @@ class TimerRunnerFailuresTest : TimerRunnerFixtures() {
             status("pay").attempts.assert().isEqualTo(3)
             awaitUntil { ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")) != null }
         }
+
+    data class Amount(val amount: Int)
+
+    @Test
+    fun `a failed send a describer knows is logged by its reason, retried and parked, and another with its message`():
+        Unit = runTimerTest {
+        val secret = "SECRETTIMER1"
+        answers["pay"] = runCatching { WowJson.mapper.readValue("""{"amount":"$secret"}""", Amount::class.java) }
+            .exceptionOrNull()!!
+        answers["remind"] = ArithmeticException("the carrier is closed")
+        store.put(timer("pay"))
+        store.put(timer("remind"))
+        LoggedEvents.of<TimerRunner>().use { logged ->
+            runner(loop = loop(maxAttempts = 2)).startPartition(0)
+            awaitUntil { status("pay").attempts == 1 && status("remind").attempts == 1 }
+            clock.advance(1.seconds)
+            awaitUntil { status("pay").status == TimerStatus.PARKED && status("remind").status == TimerStatus.PARKED }
+            logged.text().assert()
+                .contains("(attempt 1)", "parking it under", "cannot read 'amount'", "the carrier is closed")
+                .doesNotContain(secret)
+        }
+    }
 
     @Test
     fun `an error or a cancellation the sending throws itself is a failed attempt, retried`(): Unit = runTimerTest {

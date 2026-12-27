@@ -103,6 +103,13 @@ class CachedState(
     internal val metadata: KernelLifecycle.Metadata get() = KernelLifecycle.Metadata(scope, deleted, schedules)
 
     /**
+     * Whether the state was computed with every field of its events ([leftOut] names none): what is derived from it is
+     * the aggregate's. What is derived from a state that lacks one is this node's alone, and is never written as the
+     * aggregate's access attributes: a node that knows the field may derive others.
+     */
+    val whole: Boolean get() = leftOut.isEmpty()
+
+    /**
      * The requests the aggregate committed most recently, derived from the log when the kernel loaded
      * it and added to by each commit; null when it was not derived (a state handed to the kernel, say).
      */

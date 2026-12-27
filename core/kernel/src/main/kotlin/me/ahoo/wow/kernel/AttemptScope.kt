@@ -418,9 +418,10 @@ internal class AttemptScope(
                     if (fatal == null) fatal = met else fatal.suppress(met)
                 } else {
                     if (next.counted) recordHookFailure(CommandHookFailed.Kind.COMPENSATION)
-                    cause?.suppress(failure) ?: logger.warn(failure) {
+                    cause?.suppress(failure) ?: logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
                         val why = reason?.let { " (${it.label})" }.orEmpty()
-                        "A compensation of ${command.ref}'s command ${command.id} ($commandType) failed$why."
+                        "A compensation of ${command.ref}'s command ${command.id} ($commandType) failed$why: " +
+                            "${FailureReasons.DEFAULT.reasonOf(failure)}."
                     }
                 }
             }
@@ -452,9 +453,9 @@ internal class AttemptScope(
                     if (fatal == null) fatal = met else fatal.suppress(met)
                 } else {
                     if (next.counted) recordHookFailure(CommandHookFailed.Kind.AFTER_APPEND)
-                    logger.warn(failure) {
+                    logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
                         "An after-append action of ${command.ref}'s command ${command.id} ($commandType) failed; " +
-                            "the events are committed."
+                            "the events are committed: ${FailureReasons.DEFAULT.reasonOf(failure)}."
                     }
                 }
             }

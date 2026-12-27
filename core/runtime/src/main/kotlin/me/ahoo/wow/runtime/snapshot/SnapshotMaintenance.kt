@@ -25,6 +25,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.runtime.access.ClaimEpochs
@@ -301,8 +302,9 @@ class SnapshotMaintenance(
                     failure: Exception,
                 ) {
                     if (throwOnFailure) throw failure
-                    logger.warn(failure) {
-                        "Could not check foreign snapshot claim of $type in $store on startup; maintenance retries."
+                    logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
+                        "Could not check foreign snapshot claim of $type in $store on startup " +
+                            "(${FailureReasons.DEFAULT.reasonOf(failure)}); maintenance retries."
                     }
                 }
             }
@@ -580,11 +582,8 @@ class SnapshotMaintenance(
     }
 
     private fun storeOf(name: String): SnapshotStore = targets.stores.getValue(name)
-
     private fun rebuildsOf(name: String): SnapshotRebuildStore = storeOf(name).rebuilds
-
     private fun revisionOf(type: AggregateType): Int = models.getValue(type).stateRevision
-
     private fun rebuildGroup(store: String, type: AggregateType): LeaseGroup =
         LeaseGroup.of(group.service, "${group.name}#snapshot-rebuild/$store/${type.name}")
 

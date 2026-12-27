@@ -234,9 +234,10 @@ internal class WorkerStarts(
         } catch (failure: TransportUnavailableException) {
             // None, not those told: one saved alone says that the group read the partition before, and after a restart
             // one that starts where it joins would start at the end ([startOf]).
-            logger.warn(failure) {
+            logger.warn(RuntimeFailures.DEFAULT.forLog(failure)) {
                 "Nothing of partition $partition of group ${shown().display} is read, and no first checkpoint is " +
-                    "saved, until the source tells where each subscription starts there: ${failure.message}"
+                    "saved, until the source tells where each subscription starts there: " +
+                    "${RuntimeFailures.DEFAULT.reasonOf(failure)}."
             }
             emptyMap()
         }

@@ -184,6 +184,11 @@ internal class Preparation(
      * aggregate out of its caller's reach ([leaves]), checked once the events evolved the state, on the attributes the
      * stream records.
      *
+     * A stream on a state that lacks a field of its events ([CachedState.whole]) records no attributes when [model]
+     * declares any: those derived here still decide this command, but a node that knows the field may derive others, and
+     * a stream's attributes are stamped over the aggregate's whole history. It is left as a stream appended without
+     * them is, for a node that computes the whole state to stamp.
+     *
      * The events are encoded as the decision returned them, before they evolve the state: an evolve function may keep
      * a mutable value of its event in the state, which the next event changes, and the log records the decision, so
      * that a replay rebuilds the state the command left. They evolve it as their records give them back, and it is
@@ -222,6 +227,8 @@ internal class Preparation(
         leaves(command, reach, version, metadata.scope, before, declared)?.let {
             return Prepared.Done(it, evolved = true)
         }
+        // Owner and space alone change only by events every node knows: they are written whatever the state lacks.
+        val attributed = loaded.whole || model.accessAttributes.isEmpty()
         val stream = EventStreamRecord(
             ref = command.ref,
             version = version + 1,
@@ -234,12 +241,12 @@ internal class Preparation(
             causation = command.causation,
             headers = headersOf(command, rejection, scope.writtenAt.takeIf { scope.declaresTime }),
             operator = command.operator,
-            access = AccessValues.ofStream(codec.stored(declared), metadata.scope),
+            access = if (attributed) AccessValues.ofStream(codec.stored(declared), metadata.scope) else null,
             // The attributes after this commit are of its own version, until a later change stamps them.
-            accessVersion = version + 1,
+            accessVersion = if (attributed) version + 1 else null,
             // A refused decision's reservations are given up and its releases undone: its stream names no key.
             keyChanges = if (rejection == null) scope.keyChanges() else null,
-            accessEpoch = accessEpochs(model.type),
+            accessEpoch = if (attributed) accessEpochs(model.type) else 0,
         )
         val after = loaded.with(evolved, stream.version, metadata)
         after.access = declared

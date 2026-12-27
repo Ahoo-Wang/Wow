@@ -267,7 +267,10 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            logger.warn(failure) { "Failed to read the ledger entry of $ref, or to put it back: checked next scan." }
+            logger.warn(RuntimeFailures.DEFAULT.forLog(failure)) {
+                "Failed to read the ledger entry of $ref, or to put it back " +
+                    "(${RuntimeFailures.DEFAULT.reasonOf(failure)}): checked next scan."
+            }
             null
         }
         if (held == null) {
