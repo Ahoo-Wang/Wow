@@ -66,6 +66,7 @@ import me.ahoo.wow.spi.observation.CommandTopicMismatch
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceMessage
@@ -112,8 +113,13 @@ class KafkaCommandTopicGrowthTest {
     private val reservations = CopyOnWriteArrayList<Pair<String, Int>>()
     private val mismatches = CopyOnWriteArrayList<CommandTopicMismatch>()
 
+    /** Item whose quantity-1 command fails so it parks on the intake, holding later commands behind it. */
+    @Volatile
+    private var failItem: String? = null
+
     @AfterEach
     fun stopNodes(): Unit = runBlocking {
+        failItem = null
         nodes.forEach { it.stop() }
         nodes.clear()
         closeClients()
@@ -213,8 +219,21 @@ class KafkaCommandTopicGrowthTest {
             val node = stockNode(backends, prefix).also { it.start() }
             val health = healthOf(node)
             eventually { health.readiness().status == HealthStatus.UP }
-            sender(prefix).reserve(listOf("before"))
+            val sender = sender(prefix)
+            sender.reserve(listOf("before"))
             eventually { reservations.size == RESERVATIONS && backlogOf(backends, commands) == 0L }
+
+            // Park one aggregate at quantity=1 and hold quantity=2 behind it so the checkpoint moves past both.
+            val parked = generateSequence(0) { it + 1 }.map { "parked-$it" }
+                .first { Partitioner.partitionOf(ITEM.ref(TENANT, it), GROWN) < PARTITIONS }
+            failItem = parked
+            sender.reserve(listOf(parked))
+            val intakeSub = SubscriptionId(STOCK, CommandIntake.NAME)
+            eventually {
+                backends.ledger.list(intakeSub).any { it.ref.id == parked } &&
+                    backlogOf(backends, commands) == 0L
+            }
+            failItem = null
 
             // Stop the node first, then grow the topic and let senders write unread commands to BOTH 0..N-1 and N..
             node.stop()
@@ -223,7 +242,9 @@ class KafkaCommandTopicGrowthTest {
 
             val below = (0 until PARTITIONS).flatMap { itemsIn(it) }
             val extra = (PARTITIONS until GROWN).flatMap { itemsIn(it) }
-            sender(prefix).reserve(below + extra)
+            val stoppedSender = sender(prefix)
+            stoppedSender.reserve(below + extra)
+            stoppedSender.reserveOne(parked, 3)
             closeClients()
 
             // Every start is refused until recovered.
@@ -231,43 +252,69 @@ class KafkaCommandTopicGrowthTest {
                 .contains("has $GROWN partitions", "export every unread command", "#recover-a-grown-command-topic")
             closeClients()
 
-            // Export 0..N-1 from the intake's checkpoint (under the old topic's incarnation/ID) and N.. from offset 0.
-            val topicId = checkNotNull(topicAdmin.topicId(commands))
-            val intake = CheckpointGroup.of(intakeGroup(STOCK_SERVICE, STOCK), topicId)
-            val checkpoints = backends.checkpoints.list(intake, CommandIntake.NAME)
-                .associate { it.partition to it.position }
-            val unreadBelow = (0 until PARTITIONS).flatMap { partition ->
-                recordsOf(partition, commands, from = checkpoints[partition] ?: 0L).map { partition to it }
-            }
-            val unreadExtra = (PARTITIONS until GROWN).flatMap { partition ->
-                recordsOf(partition, commands, from = 0L).map { partition to it }
-            }
-            unreadBelow.assert().hasSize(below.size * RESERVATIONS)
-            unreadExtra.assert().hasSize(extra.size * RESERVATIONS)
-
+            val replay = exportStoppedTopic(backends, commands, intakeSub, below.size, extra.size)
             recreate(commands)
-
-            // Write each partition 0..N-1's own unread records first, then N.. mapped to q mod N.
-            client(KafkaTopicProducer.create(options)).send(
-                commands,
-                unreadBelow.map { (partition, record) ->
-                    TopicMessage.of(record.key!!, record.value, partition, record.headers)
-                } + unreadExtra.map { (partition, record) ->
-                    TopicMessage.of(record.key!!, record.value, partition % PARTITIONS, record.headers)
-                },
-            )
+            client(KafkaTopicProducer.create(options)).send(commands, replay)
 
             val recovered = stockNode(backends, prefix).also { it.start() }
             val healthy = healthOf(recovered)
             eventually { healthy.readiness().status == HealthStatus.UP }
             sender(prefix).reserve(listOf("after"))
             val all = below + extra + "before" + "after"
-            eventually { ranOf(all).size == all.size * RESERVATIONS && backlogOf(backends, commands) == 0L }
+            eventually {
+                ranOf(all).size == all.size * RESERVATIONS &&
+                    ranOf(listOf(parked)).size == 3 &&
+                    backlogOf(backends, commands) == 0L
+            }
+            ranOf(listOf(parked)).map { it.second }.assert().isEqualTo(listOf(1, 2, 3))
+            backends.log.read(ITEM.ref(TENANT, parked)).toList().assert().hasSize(3)
             all.forEach { item ->
                 ranOf(listOf(item)).map { it.second }.assert().isEqualTo((1..RESERVATIONS).toList())
                 backends.log.read(ITEM.ref(TENANT, item)).toList().assert().hasSize(RESERVATIONS)
             }
         }
+
+    /**
+     * Exports a stopped service's grown command topic in replay order: parked-and-held records `[fromPosition, checkpoint)`
+     * by key first, then unread `0..N-1` records `[checkpoint, end)`, then extra `N..` records `[0, end)` mapped to
+     * `q mod N`.
+     */
+    private suspend fun exportStoppedTopic(
+        backends: InMemoryStock,
+        commands: String,
+        intakeSub: SubscriptionId,
+        belowCount: Int,
+        extraCount: Int,
+    ): List<TopicMessage> {
+        val topicId = checkNotNull(topicAdmin.topicId(commands))
+        val intake = CheckpointGroup.of(intakeGroup(STOCK_SERVICE, STOCK), topicId)
+        val checkpoints = backends.checkpoints.list(intake, CommandIntake.NAME)
+            .associate { it.partition to it.position }
+        val parkedAndHeld = backends.ledger.list(intakeSub)
+            .filter { it.fromIncarnation == topicId && it.fromPosition != null }
+            .flatMap { entry ->
+                val end = checkpoints[entry.partition] ?: 0L
+                recordsOf(entry.partition, commands, from = entry.fromPosition!!, until = end)
+                    .filter { it.key == entry.ref.toString() }
+                    .map { entry.partition to it }
+            }
+        val unreadBelow = (0 until PARTITIONS).flatMap { partition ->
+            recordsOf(partition, commands, from = checkpoints[partition] ?: 0L).map { partition to it }
+        }
+        val unreadExtra = (PARTITIONS until GROWN).flatMap { partition ->
+            recordsOf(partition, commands, from = 0L).map { partition to it }
+        }
+        parkedAndHeld.assert().hasSize(RESERVATIONS)
+        unreadBelow.assert().hasSize(belowCount * RESERVATIONS + 1)
+        unreadExtra.assert().hasSize(extraCount * RESERVATIONS)
+        return parkedAndHeld.map { (partition, record) ->
+            TopicMessage.of(record.key!!, record.value, partition, record.headers)
+        } + unreadBelow.map { (partition, record) ->
+            TopicMessage.of(record.key!!, record.value, partition, record.headers)
+        } + unreadExtra.map { (partition, record) ->
+            TopicMessage.of(record.key!!, record.value, partition % PARTITIONS, record.headers)
+        }
+    }
 
     private fun <T : AutoCloseable> client(client: T): T = client.also { clients += it }
 
@@ -327,11 +374,16 @@ class KafkaCommandTopicGrowthTest {
     private suspend fun CommandSender.reserve(items: List<String>) {
         for (item in items) {
             for (quantity in 1..RESERVATIONS) {
-                val id = "$item-$quantity"
-                val command = Command("c-$id", "r-$id", ITEM.ref(TENANT, item), Reserve(quantity))
-                send(ClusterCodec.wire("$STOCK.item.Reserve", command))
+                reserveOne(item, quantity)
             }
         }
+    }
+
+    /** Sends one [Reserve] command of [quantity] for [item]. */
+    private suspend fun CommandSender.reserveOne(item: String, quantity: Int) {
+        val id = "$item-$quantity"
+        val command = Command("c-$id", "r-$id", ITEM.ref(TENANT, item), Reserve(quantity))
+        send(ClusterCodec.wire("$STOCK.item.Reserve", command))
     }
 
     /** The reservations of [items] that ran, in their order. */
@@ -348,10 +400,17 @@ class KafkaCommandTopicGrowthTest {
         return (0 until PARTITIONS).sumOf { reader.offsets(topic, it).end - (settled[it] ?: 0L) }
     }
 
-    /** Every record of [partition] from [from] to the end, in its order. */
-    private suspend fun recordsOf(partition: Int, topic: String = COMMANDS, from: Long = 0L): List<SourceMessage> =
-        reader.read(topic, partition, ReadPosition.First.of(from), until = reader.offsets(topic, partition).end)
+    /** Every record of [partition] from [from] to [until] (partition end by default), in its order. */
+    private suspend fun recordsOf(
+        partition: Int,
+        topic: String = COMMANDS,
+        from: Long = 0L,
+        until: Long? = null,
+    ): List<SourceMessage> {
+        val end = until ?: reader.offsets(topic, partition).end
+        return reader.read(topic, partition, ReadPosition.First.of(from), until = end)
             .filterIsInstance<SourceMessage>().toList()
+    }
 
     /** Deletes [topic], waits until the broker no longer has it, and creates it with its log's partitions. */
     private suspend fun recreate(topic: String = COMMANDS) {
@@ -386,6 +445,7 @@ class KafkaCommandTopicGrowthTest {
     private fun stockModel(): AggregateModel<ItemState> = aggregate<ItemState>(STOCK, "item") {
         initial { ItemState() }
         decide<Reserve>(Creation.ALLOWED) { _, body ->
+            check(!(command.ref.id == failItem && body.quantity == 1)) { "Transient failure for ${command.ref.id}" }
             reservations += command.ref.id to body.quantity
             Decision.events(Reserved(body.quantity))
         }
@@ -396,7 +456,8 @@ class KafkaCommandTopicGrowthTest {
     private class InMemoryStock : BackendFactory {
         val log = InMemoryEventLog(PARTITIONS)
         val checkpoints = InMemoryCheckpointStore()
-        private val opened = ContextBackends(log, checkpoints, InMemoryLeaseStore(), InMemoryFailureLedger())
+        val ledger = InMemoryFailureLedger()
+        private val opened = ContextBackends(log, checkpoints, InMemoryLeaseStore(), ledger)
 
         override fun backends(context: String): ContextBackends = opened
     }

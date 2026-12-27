@@ -65,13 +65,23 @@ internal class CommandTopics(
      * whose ledger's topic is ready ([ledgerTopicReady]).
      */
     suspend fun running(intakes: Set<ContextNode>): Set<ContextNode> =
-        intakes.filterTo(LinkedHashSet()) { runs(it.context, it.backends.log.partitions) }
+        intakes.filterTo(LinkedHashSet()) { context ->
+            runs(context.context, context.backends.log.partitions) {
+                context.intake?.shown()?.incarnation?.takeIf { it.isNotEmpty() }
+            }
+        }
 
     /**
      * Whether the intake of [context], whose log has [partitions] partitions, runs: its command topic is then one of
-     * the [states]. Fails for a context that takes commands and whose topic is not as it must be.
+     * the [states], with [readingIncarnation] returning the topic incarnation its intake actually reads (null before
+     * resolved or for a source that reports none). Fails for a context that takes commands and whose topic is not as
+     * it must be.
      */
-    suspend fun runs(context: String, partitions: Int): Boolean {
+    suspend fun runs(
+        context: String,
+        partitions: Int,
+        readingIncarnation: () -> String? = { null },
+    ): Boolean {
         val sources = checkNotNull(topics) { "The intake of $context reads a topic." }
         val topic = sources.commandsOf(context)
         val check = suspend {
@@ -84,8 +94,7 @@ internal class CommandTopics(
         } else if (!ledgerTopicReady(context, check)) {
             return false
         }
-        val incarnation = sources.source.incarnation(topic)?.takeIf { it.isNotBlank() }
-        states = states + CommandTopic(topic, context, partitions, incarnation)
+        states = states + CommandTopic(topic, context, partitions, readingIncarnation)
         return true
     }
 
@@ -149,13 +158,8 @@ internal class CommandTopics(
             val count = source.partitions(state.topic).size
             val known = state.mismatch
             val recreated = when {
-                count == 0 -> false
-                count == state.expected -> false
-                known?.partitions == 0 || known?.recreated == true -> true
-                state.incarnation != null ->
-                    source.incarnation(state.topic)?.takeIf { it.isNotBlank() } != state.incarnation
-
-                else -> false
+                count == 0 || count == state.expected -> false
+                else -> isRecreated(state, source, known)
             }
             count to recreated
         } catch (cancelled: CancellationException) {
@@ -164,6 +168,24 @@ internal class CommandTopics(
             throw IllegalStateException("Partition read of ${state.topic} was cancelled.", cancelled)
         }
         if (partitions == state.expected) matched(state) else mismatched(state, partitions, recreated)
+    }
+
+    /**
+     * Whether [state]'s topic was recreated under the intake: when both the intake's resolved incarnation and the
+     * broker's current incarnation are known, their comparison decides alone (so a transient 0-partition blip never
+     * sticks once the IDs match); otherwise falls back to a transition from 0 partitions.
+     */
+    private suspend fun isRecreated(
+        state: CommandTopic,
+        source: PartitionedSource,
+        known: CommandTopic.Mismatch?,
+    ): Boolean {
+        val reading = state.readingIncarnation()?.takeIf { it.isNotBlank() }
+        val current = if (reading != null) source.incarnation(state.topic)?.takeIf { it.isNotBlank() } else null
+        return when {
+            reading != null && current != null -> current != reading
+            else -> known?.partitions == 0 || known?.recreated == true
+        }
     }
 
     private fun matched(state: CommandTopic) {
@@ -233,14 +255,15 @@ internal class CommandTopics(
 }
 
 /**
- * The command [topic] of [context], which an intake of the node reads and which must have [expected] partitions,
- * under the [incarnation] seen at startup (null when the source reports none).
+ * The command [topic] of [context], which an intake of the node reads and which must have [expected] partitions.
+ * [readingIncarnation] returns the topic incarnation the intake actually reads once resolved (null before resolved or
+ * for a source that reports none).
  */
 internal class CommandTopic(
     val topic: String,
     val context: String,
     val expected: Int,
-    val incarnation: String? = null,
+    val readingIncarnation: () -> String? = { null },
 ) {
     /** What is wrong with it, as last read; null while it has its log's partitions. */
     @Volatile

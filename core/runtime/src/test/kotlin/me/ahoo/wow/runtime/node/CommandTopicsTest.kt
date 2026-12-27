@@ -78,6 +78,9 @@ class CommandTopicsTest {
         var incarnation: String? = null
 
         @Volatile
+        var incarnationFailure: Exception? = null
+
+        @Volatile
         var failure: Exception? = null
 
         /** The topic whose partitions are asked for and never told. */
@@ -85,7 +88,10 @@ class CommandTopicsTest {
         var silent: String? = null
         val reads = AtomicInteger()
 
-        override suspend fun incarnation(topic: String): String? = incarnation
+        override suspend fun incarnation(topic: String): String? {
+            incarnationFailure?.let { throw it }
+            return incarnation
+        }
 
         override suspend fun partitions(topic: String): List<Int> {
             reads.incrementAndGet()
@@ -127,8 +133,11 @@ class CommandTopicsTest {
     )
 
     /** The command topic of [STOCK], found right at a start and watched from now on. */
-    private suspend fun TestScope.watched(topics: CommandTopics = commandTopics()): CommandTopic {
-        topics.runs(STOCK, PARTITIONS).assert().isTrue()
+    private suspend fun TestScope.watched(
+        topics: CommandTopics = commandTopics(),
+        readingIncarnation: () -> String? = { null },
+    ): CommandTopic {
+        topics.runs(STOCK, PARTITIONS, readingIncarnation).assert().isTrue()
         topics.start(backgroundScope)
         return topics.states.single()
     }
@@ -336,7 +345,7 @@ class CommandTopicsTest {
             LoggedEvents.of<ServiceNode>().use { logged ->
                 source.incarnation = "inc-1"
                 val topics = commandTopics()
-                val topic = watched(topics)
+                val topic = watched(topics) { "inc-1" }
                 val node = mockk<ServiceNode> {
                     every { topicSubscriptions } returns emptyMap()
                     every { commandTopics } returns topics
@@ -352,19 +361,36 @@ class CommandTopicsTest {
                 TopicsHealth.of(node, HealthOptions()).component(COMMANDS)!!.details.keys.assert()
                     .doesNotContain("recreated")
 
+                // Transient 0-partition blip followed by 8 with the SAME incarnation does not stick as recreated.
+                source.count = 0
+                round()
+                topic.mismatch!!.partitions.assert().isEqualTo(0)
+                source.count = 8
+                round()
+                topic.mismatch!!.partitions.assert().isEqualTo(8)
+                topic.mismatch!!.recreated.assert().isFalse()
+                topic.mismatch!!.since.assert().isEqualTo(since)
+                TopicsHealth.of(node, HealthOptions()).component(COMMANDS)!!.details.keys.assert()
+                    .doesNotContain("recreated")
+
                 // Deleted and recreated with 8 partitions under a new incarnation: logs recreation, keeps `since`.
                 source.incarnation = "inc-2"
                 repeat(2) { round() }
                 topic.mismatch!!.recreated.assert().isTrue()
                 topic.mismatch!!.since.assert().isEqualTo(since)
-                val errors = logged.at(Level.ERROR)
-                errors.assert().hasSize(2)
-                errors[1].assert()
+                logged.at(Level.ERROR).last().assert()
                     .contains("created again with more partitions", "reads none of its partitions until it restarts")
                 val health = TopicsHealth.of(node, HealthOptions()).component(COMMANDS)!!
                 health.details["recreated"].assert().isEqualTo(true)
             }
         }
+
+    @Test
+    fun `a failed incarnation read at startup does not stop a command-taking or ledger-only node`(): Unit = runTest {
+        source.incarnationFailure = TransportUnavailableException("Incarnation unavailable.")
+        commandTopics(takesCommands = true).runs(STOCK, PARTITIONS).assert().isTrue()
+        commandTopics(takesCommands = false).runs(STOCK, PARTITIONS).assert().isTrue()
+    }
 
     @Test
     fun `a broker that does not answer is one warning an outage, and what was known of the topic stands`(): Unit =
@@ -535,6 +561,27 @@ class CommandTopicsTest {
         delay(100.milliseconds)
         mismatches.assert().hasSize(seen)
     }
+
+    @Test
+    fun `a topic recreated while on standby that later grows in place is not reported as recreated`(): Unit =
+        runBlocking {
+            source.incarnation = "inc-1"
+            val node = stockNode()
+            val health = healthOf(node)
+            node.start(standby = true)
+
+            // Recreated while the node is on standby, then activated: intake resolves and reads inc-2.
+            source.incarnation = "inc-2"
+            node.activate("operator")
+            eventually { node.contexts.getValue(STOCK).intake!!.shown().incarnation == "inc-2" }
+
+            // Grows in place under inc-2: the intake still reads partitions below N, so not recreated.
+            source.count = 8
+            eventually { health.commands.status == HealthStatus.DEGRADED }
+            health.commands.details["partitions"].assert().isEqualTo(8)
+            health.commands.details.keys.assert().doesNotContain("recreated")
+            node.commandTopics.states.single().mismatch!!.recreated.assert().isFalse()
+        }
 
     @Test
     fun `sustained partition read failures degrade loops health and clear when the broker answers again`(): Unit =
