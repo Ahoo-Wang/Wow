@@ -25,6 +25,7 @@ import {
   checksWanted,
   fetchBreakingPullRequests,
   fetchJson,
+  fetchOpenSecurityAdvisories,
   fetchPages,
   fetchReleaseNotes,
   isBreaking,
@@ -37,6 +38,7 @@ import {
   PATROL,
   readExceptions,
   releaseKind,
+  SECURITY_ADVISORY_STATES,
   TEST_JDKS,
   missingFromNotes,
   pullRequestOf,
@@ -48,6 +50,7 @@ import {
   requireBreakingChangesInNotes,
   requireCompletedRun,
   requireNightly,
+  requireNoOpenSecurityAdvisories,
   requirePatrol,
   requirePublishedPackages,
   requireReleaseBranch,
@@ -1111,6 +1114,8 @@ const BREAKING =
 const NIGHTLY =
   'actions/runs?branch=main&event=workflow_dispatch&status=completed&actor=github-actions%5Bbot%5D&per_page=20';
 const JOBS = `actions/runs/100/jobs?per_page=${JOBS_PER_PAGE}`;
+const DRAFT_ADVISORIES = 'security-advisories?state=draft&per_page=100';
+const TRIAGE_ADVISORIES = 'security-advisories?state=triage&per_page=100';
 const ciJobs = (red, conclusion = 'failure') => ({
   jobs: [
     'ci-gate',
@@ -1180,6 +1185,8 @@ function release(
     [READ_THROUGHS]: [record(3, { title: `Read-through: ${version}` })],
     [VIOLATIONS]: [{ number: 3, state: 'closed' }],
     'issues/9899': { number: 9899, state: 'closed' },
+    [DRAFT_ADVISORIES]: [],
+    [TRIAGE_ADVISORIES]: [],
     [MILESTONES]: [{ number: 4, title: version }],
     [IN_MILESTONE]: [],
     [`actions/runs?head_sha=${sha}&event=workflow_dispatch&per_page=100`]:
@@ -1627,6 +1634,240 @@ test('a dry run says what the release would lack, and starts and waits for nothi
     ready.logged.includes('10.1.0: 0 breaking commit(s) since v10.0.0'),
   );
   assert.deepEqual([...of.started, ...ready.started], []);
+});
+
+test('pre-tag x.Y.0 dry-run checks paginated draft and triage security advisories without leaking identifiers', async () => {
+  assert.deepEqual(SECURITY_ADVISORY_STATES, ['draft', 'triage']);
+
+  // Positive control: paginated draft + triage advisories are detected, deduplicated,
+  // stripped of private details, and non-matching states are ignored.
+  const seenPaths = [];
+  const fetched = await fetchOpenSecurityAdvisories('Ahoo-Wang/Wow', {
+    pages: async path => {
+      seenPaths.push(path);
+      if (path.includes('state=draft')) {
+        return [
+          [
+            {
+              ghsa_id: 'GHSA-1111-2222-3333',
+              html_url: 'https://example.test/advisories/GHSA-1111-2222-3333',
+              severity: 'high',
+              state: 'draft',
+              summary: 'private draft exploit detail',
+            },
+            {
+              ghsa_id: 'GHSA-closed-0000-0000',
+              severity: 'critical',
+              state: 'closed',
+            },
+          ],
+          [
+            {
+              ghsa_id: 'GHSA-1111-2222-3333',
+              severity: 'high',
+              state: 'draft',
+            },
+            {
+              ghsa_id: 'GHSA-4444-5555-6666',
+              severity: 'LOW',
+              state: 'draft',
+              summary: 'second page draft summary',
+            },
+          ],
+        ];
+      }
+      return [
+        [
+          {
+            ghsa_id: 'GHSA-7777-8888-9999',
+            html_url: 'https://example.test/advisories/GHSA-7777-8888-9999',
+            severity: null,
+            state: 'triage',
+            summary: 'incoming private vulnerability report',
+          },
+          {
+            ghsa_id: 'GHSA-aaaa-bbbb-cccc',
+            severity: 'GHSA-injected-severity',
+            state: 'triage',
+          },
+        ],
+      ];
+    },
+  });
+  assert.deepEqual(seenPaths, [
+    'repos/Ahoo-Wang/Wow/security-advisories?state=draft&per_page=100',
+    'repos/Ahoo-Wang/Wow/security-advisories?state=triage&per_page=100',
+  ]);
+  assert.deepEqual(fetched, {
+    draft: [
+      { state: 'draft', severity: 'high' },
+      { state: 'draft', severity: 'low' },
+    ],
+    triage: [
+      { state: 'triage', severity: 'unknown' },
+      { state: 'triage', severity: 'unknown' },
+    ],
+  });
+  assert.doesNotMatch(
+    JSON.stringify(fetched),
+    /GHSA-|exploit detail|second page|incoming|injected|https:/,
+  );
+
+  // Clean pass when both draft and triage are empty.
+  assert.doesNotThrow(() =>
+    requireNoOpenSecurityAdvisories({ draft: [], triage: [] }),
+  );
+
+  // Refusal prints ONLY aggregate counts and severities (principles.md, "发布"):
+  // zero GHSA IDs, URLs, titles, or summaries.
+  assert.throws(
+    () => requireNoOpenSecurityAdvisories(fetched),
+    error => {
+      assert.match(
+        error.message,
+        /^4 open private security advisory\(ies\) remain \(draft: 1 high, 1 low; triage: 2 unknown\)\./,
+      );
+      assert.doesNotMatch(
+        error.message,
+        /GHSA-|https:\/\/|exploit detail|second page|incoming|injected/,
+      );
+      return true;
+    },
+  );
+
+  // Malformed response shapes fail closed.
+  await assert.rejects(
+    () =>
+      fetchOpenSecurityAdvisories('Ahoo-Wang/Wow', {
+        pages: async () => [{ message: 'Must have admin rights' }],
+      }),
+    /unexpected response from security-advisories endpoint/,
+  );
+  await assert.rejects(
+    () =>
+      fetchOpenSecurityAdvisories('Ahoo-Wang/Wow', {
+        pages: async () => [['not-an-object']],
+      }),
+    /unexpected advisory entry from security-advisories endpoint/,
+  );
+
+  // End-to-end admit() integration:
+  // (a) dryRun=true on x.Y.0 refuses when draft or triage advisories exist, with zero GHSA leakage.
+  for (const [label, answers, expected] of [
+    [
+      'draft and triage open',
+      {
+        [DRAFT_ADVISORIES]: [
+          {
+            ghsa_id: 'GHSA-1111-2222-3333',
+            severity: 'high',
+            state: 'draft',
+            summary: 'secret draft summary',
+          },
+          {
+            ghsa_id: 'GHSA-2222-3333-4444',
+            severity: 'medium',
+            state: 'draft',
+          },
+        ],
+        [TRIAGE_ADVISORIES]: [
+          {
+            ghsa_id: 'GHSA-5555-6666-7777',
+            severity: 'critical',
+            state: 'triage',
+            summary: 'secret triage summary',
+          },
+        ],
+      },
+      /3 open private security advisory\(ies\) remain \(draft: 1 high, 1 medium; triage: 1 critical\)\./,
+    ],
+    [
+      'triage-only open',
+      {
+        [DRAFT_ADVISORIES]: [],
+        [TRIAGE_ADVISORIES]: [
+          {
+            ghsa_id: 'GHSA-8888-9999-0000',
+            severity: null,
+            state: 'triage',
+          },
+        ],
+      },
+      /1 open private security advisory\(ies\) remain \(triage: 1 unknown\)\./,
+    ],
+    [
+      'HTTP 403 / missing auth fails closed',
+      {
+        [DRAFT_ADVISORIES]: Object.assign(new Error('Command failed'), {
+          stderr: 'gh: Resource not accessible by integration (HTTP 403)',
+        }),
+      },
+      /no answer about the private security advisories \(gh: Resource not accessible by integration \(HTTP 403\)\); re-run this job/,
+    ],
+    [
+      'triage HTTP 403 fails closed even when draft is empty',
+      {
+        [DRAFT_ADVISORIES]: [],
+        [TRIAGE_ADVISORIES]: Object.assign(new Error('Command failed'), {
+          stderr: 'gh: Must have admin rights to Repository. (HTTP 403)',
+        }),
+      },
+      /no answer about the private security advisories \(gh: Must have admin rights to Repository\. \(HTTP 403\)\); re-run this job/,
+    ],
+  ]) {
+    const dry = release('10.1.0', {
+      dryRun: true,
+      answers,
+      sleep: () => assert.fail('waited'),
+    });
+    ['ci.yml', ...FOUR].forEach(workflow => dry.add(workflow));
+    const refusal = await refusalOf(dry);
+    assert.match(refusal, expected, label);
+    assert.doesNotMatch(
+      `${refusal}\n${dry.logged.join('\n')}`,
+      /GHSA-|secret draft|secret triage/,
+      label,
+    );
+    assert.deepEqual(dry.started, [], label);
+  }
+
+  // (b) dryRun=true on x.Y.0 with 0 draft + 0 triage passes cleanly.
+  const cleanDry = release('10.1.0', {
+    dryRun: true,
+    answers: { [DRAFT_ADVISORIES]: [], [TRIAGE_ADVISORIES]: [] },
+    sleep: () => assert.fail('waited'),
+  });
+  ['ci.yml', ...FOUR].forEach(workflow => cleanDry.add(workflow));
+  await cleanDry.admit();
+  assert.ok(cleanDry.asked.includes(DRAFT_ADVISORIES));
+  assert.ok(cleanDry.asked.includes(TRIAGE_ADVISORIES));
+
+  // (c) Tag/CI run (dryRun=false) NEVER queries security-advisories (no extra token scope or tag burn),
+  //     and non-x.Y.0 dry runs do not query security-advisories either.
+  for (const [version, dryRun] of [
+    ['10.1.0', false],
+    ['10.0.1', true],
+    ['10.1.0-rc.1', true],
+    ['10.1.0-beta.1', true],
+  ]) {
+    const other = release(version, {
+      dryRun,
+      answers: {
+        [DRAFT_ADVISORIES]: new Error('HTTP 403 must not be called'),
+        [TRIAGE_ADVISORIES]: new Error('HTTP 403 must not be called'),
+      },
+    });
+    ['ci.yml', ...FOUR].forEach(workflow => other.add(workflow));
+    await other.admit();
+    assert.ok(
+      !other.asked.includes(DRAFT_ADVISORIES),
+      `${version} dry=${dryRun}`,
+    );
+    assert.ok(
+      !other.asked.includes(TRIAGE_ADVISORIES),
+      `${version} dry=${dryRun}`,
+    );
+  }
 });
 
 test('a clone that lacks the history since the previous release gets no answer', async () => {
