@@ -29,10 +29,7 @@ export interface ConfirmOrderStock {
  * The order awaits its stock validation
  * - key: `eshop-ordering.order.OrderAwaitingValidation`
  */
-export interface OrderAwaitingValidation {
-
-}
-
+export type OrderAwaitingValidation = Record<string, unknown>;
 
 /**
  * The order was cancelled
@@ -65,10 +62,7 @@ export interface OrderPaid {
  * The order was shipped
  * - key: `eshop-ordering.order.OrderShipped`
  */
-export interface OrderShipped {
-
-}
-
+export type OrderShipped = Record<string, unknown>;
 
 /** - key: `eshop-ordering.order` */
 export interface OrderState {
@@ -88,10 +82,7 @@ export type OrderStatus = 'SUBMITTED' | 'AWAITING_VALIDATION' | 'STOCK_CONFIRMED
  * The inventory reserved every product of the order; it awaits its payment
  * - key: `eshop-ordering.order.OrderStockConfirmed`
  */
-export interface OrderStockConfirmed {
-
-}
-
+export type OrderStockConfirmed = Record<string, unknown>;
 
 /**
  * The inventory reserved one of the order's products

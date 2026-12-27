@@ -9,7 +9,7 @@
     "eshop-ordering/order/commandClient.ts": "ae2d25baddea0f977185fc02fc8dd4d7ae7dc70434b71ec7b53d56bb820b3a9f",
     "eshop-ordering/order/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "eshop-ordering/order/queryClient.ts": "0ea5a4e8a619d12dfce0906c5f8226dcff3293122a7e09cfc513d71f22268ef8",
-    "eshop-ordering/types.ts": "f6315335c00bada52d43bdc15d375c3ef5c0c633218d4b6da7911071b273124d",
+    "eshop-ordering/types.ts": "7ab2fffbefa98869f96e2f23baa18cb7b2896550ccbd2c2c53f21b61de7c44f5",
     "index.ts": "502f8adf40ef0a48b03fa0dfdf1aff2e47d030196e214b0911ac087c74273a4a"
   }
 }

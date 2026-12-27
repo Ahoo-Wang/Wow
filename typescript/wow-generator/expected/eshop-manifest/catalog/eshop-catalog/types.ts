@@ -163,10 +163,7 @@ export interface ProductPriceChanged {
  * A product was published on the storefront
  * - key: `eshop-catalog.product.ProductPublished`
  */
-export interface ProductPublished {
-
-}
-
+export type ProductPublished = Record<string, unknown>;
 
 /** - key: `eshop-catalog.product` */
 export interface ProductState {

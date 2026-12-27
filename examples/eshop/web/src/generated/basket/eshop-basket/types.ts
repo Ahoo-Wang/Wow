@@ -25,10 +25,7 @@ export interface BasketCheckedOut {
  * The basket was cleared
  * - key: `eshop-basket.basket.BasketCleared`
  */
-export interface BasketCleared {
-
-}
-
+export type BasketCleared = Record<string, unknown>;
 
 /** - key: `eshop-basket.BasketItem` */
 export interface BasketItem {

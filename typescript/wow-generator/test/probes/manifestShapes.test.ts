@@ -110,9 +110,16 @@ describe('the generated clients and contract', () => {
       manifest(
         {
           commands: [command('Clear')],
-          events: [{ name: 'Cleared', schema: schema('a.Cleared') }],
+          events: [
+            { name: 'Cleared', schema: schema('a.Cleared') },
+            { name: 'Reset', schema: schema('a.Reset') },
+          ],
         },
-        { ...EMPTY, 'a.Cleared': { type: 'object' } },
+        {
+          ...EMPTY,
+          'a.Cleared': { type: 'object' },
+          'a.Reset': { type: 'object', properties: {} },
+        },
       ),
       `import { ThingCommandClient } from './out/index.js';
        const things = new ThingCommandClient();
@@ -122,8 +129,9 @@ describe('the generated clients and contract', () => {
     );
     const types = read('probe/types.ts');
     expect(types).toContain('export type Empty = Record<string, never>;');
-    // An event, which a newer service may add to, stays open.
+    // An event, which a newer service may add to, stays open in both legacy and canonical empty-object forms.
     expect(types).toContain('export type Cleared = Record<string, unknown>;');
+    expect(types).toContain('export type Reset = Record<string, unknown>;');
   });
 
   it('send a lifecycle body as wow-client types it, whatever $defs holds', async () => {

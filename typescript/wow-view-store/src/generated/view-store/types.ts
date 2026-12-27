@@ -46,10 +46,7 @@ export interface DatasetWordingCapabilities {
  * A dataset's wording was cleared
  * - key: `view-store.dataset_wording.DatasetWordingCleared`
  */
-export interface DatasetWordingCleared {
-
-}
-
+export type DatasetWordingCleared = Record<string, unknown>;
 
 /**
  * A dataset's wording was set
@@ -261,10 +258,7 @@ export interface ViewSaved {
  * A view was made shared; its owner becomes (shared)
  * - key: `view-store.view.ViewShared`
  */
-export interface ViewShared {
-
-}
-
+export type ViewShared = Record<string, unknown>;
 
 /** - key: `view-store.view` */
 export interface ViewState {

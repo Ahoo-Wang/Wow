@@ -188,7 +188,7 @@ describe('the read type', () => {
     );
   });
 
-  it('declares an event body of no property as the interface it has always been', () => {
+  it('declares an event body of no property as an open record, matching output and read', () => {
     const document = manifest(
       {
         events: [
@@ -205,8 +205,8 @@ describe('the read type', () => {
       .model.types;
     for (const name of ['Opened', 'Closed']) {
       const type = declared.find(it => it.name === name)!;
-      expect(type.properties).toEqual([]);
-      expect(type.type).toBeUndefined();
+      expect(type.properties).toBeUndefined();
+      expect(type.type).toBe('Record<string, unknown>');
     }
   });
 });

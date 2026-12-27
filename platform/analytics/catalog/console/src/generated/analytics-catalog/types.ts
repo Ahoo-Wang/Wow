@@ -856,10 +856,7 @@ export interface SourceAccessAttribute {
  * A source was approved for the datasets
  * - key: `analytics-catalog.source.SourceApproved`
  */
-export interface SourceApproved {
-
-}
-
+export type SourceApproved = Record<string, unknown>;
 
 /** - key: `analytics-catalog.SourceColumn` */
 export interface SourceColumn {
@@ -910,10 +907,7 @@ export interface SourceReference {
  * An analyst's source was reviewed
  * - key: `analytics-catalog.source.SourceReviewed`
  */
-export interface SourceReviewed {
-
-}
-
+export type SourceReviewed = Record<string, unknown>;
 
 /**
  * An analyst's source was revised
@@ -996,10 +990,7 @@ export interface SourceTableChanged {
  * A source's table is missing
  * - key: `analytics-catalog.source.SourceTableMissing`
  */
-export interface SourceTableMissing {
-
-}
-
+export type SourceTableMissing = Record<string, unknown>;
 
 /** - key: `wow.result.Stage` */
 export type Stage = 'accepted' | 'committed' | 'handled';
