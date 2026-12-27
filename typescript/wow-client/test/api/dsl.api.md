@@ -715,16 +715,6 @@ const fieldFilters: {
 };
 
 // @public
-export interface FieldLookup {
-    fieldAt(path: string): ModelField | undefined;
-    isMasked(path: string): boolean;
-    resolve(path: string, scope?: string): ModelField | undefined;
-}
-
-// @public
-export function fieldLookupOf(descriptor: QueryModelDescriptor): FieldLookup;
-
-// @public
 export type FieldPresenceFilter<FIELDS extends string = string> = {
     op: typeof FilterOperator.IS_EMPTY | typeof FilterOperator.IS_EMPTY_STRING | typeof FilterOperator.IS_NOT_EMPTY_STRING | typeof FilterOperator.IS_NULL | typeof FilterOperator.IS_NOT_NULL | typeof FilterOperator.EXISTS | typeof FilterOperator.NOT_EXISTS;
     field: QueryField<FIELDS>;
@@ -1012,13 +1002,6 @@ const metricBuilders: {
     distinctCount<FIELDS extends string>(expression: AggregationExpression<FIELDS>, alias: string, input?: AggregationMetricOptions<FIELDS>): DistinctCountAggregationMetric<FIELDS>;
     percentile<FIELDS extends string>(expression: AggregationExpression<FIELDS>, alias: string, input: PercentileAggregationOptions<FIELDS>): PercentileAggregationMetric<FIELDS>;
 };
-
-// @public
-export interface ModelField extends Omit<FieldDescriptor, 'project'> {
-    readonly dynamic: boolean;
-    readonly masked: boolean;
-    readonly project?: boolean;
-}
 
 // @public
 type NarrowedQuery<Q, P extends ProjectionInput> = P extends {
@@ -1427,9 +1410,6 @@ export type ReferenceSemantic = {
 export interface RelativeTimeFilterOptions {
     timeZone?: string;
 }
-
-// @public
-export function resolveModelField(descriptor: QueryModelDescriptor, path: string, scope?: string): ModelField | undefined;
 
 // @public
 export const RunningFunction: {

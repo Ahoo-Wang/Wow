@@ -1,11 +1,11 @@
 ---
 title: 'Issue Codes'
-description: 'Every issue code the view engine reports, with its default wording, generated from the public surface list — @ahoo-wang/wow-view-engine'
+description: 'Every issue code the view engine reports, with its default wording, generated from its source — @ahoo-wang/wow-view-engine'
 ---
 
 # Issue Codes
 
-Every kernel of the engine reports a problem in one shape: `Issue`. Wording is not in the model: `code` is the stable key to branch on, `params` carries the values a sentence needs, and the UI layer looks the sentence up in the catalogue by `code`. So a host can branch on a `code` (to handle one kind of failure its own way) and reword by key ([wording](./host#api-MessagesProvider)).
+Every kernel of the engine reports a problem in one shape: `Issue`. Wording is not in the model: `code` is the key to branch on, `params` carries the values a sentence needs, and the UI layer looks the sentence up in the catalogue by `code`. So a host can branch on a `code` (to handle one kind of failure its own way) and reword by key ([wording](./host#api-MessagesProvider)).
 
 Guides: [Writing a Definition](../../../typescript/view-engine/definitions.md) (reading and fixing what `admit` reports); [Fitting the View Engine into a Host](../../../typescript/view-engine/host.md#messages) (rewording by key).
 
@@ -28,9 +28,9 @@ export type IssueSeverity = 'error' | 'warning' | 'note';
 export type IssuePath = (string | number)[];
 ```
 
-## Codes are public surface
+## Codes are experimental
 
-The tables below are `test/surface/issues.txt` — every code the engine can raise — with the default wording the English catalogue gives each. Renaming or removing a code is a breaking change like removing an export, made only in a major release from 10.0.0 on and listed in its release notes; adding one is free.
+`Issue` is frozen, its `code` is `@experimental`: a minor release may add, split, rename or remove a code, and its release notes say so ([compatibility](../../../typescript/compatibility.md#experimental-declarations)). So give a branch on a code a fallback for one it does not know, and read whether a finding blocks from `severity`, not from the code. The tables below are every code this version can raise, with the default wording the English catalogue gives each.
 
 The list holds the codes `issue('…')` raises directly and those raised through a helper: `defineView`'s admission findings (`definition.field.undescribed`, `definition.field.unlabelled`, the `definition.field.*-wider` warnings and the rest), a board click's warnings, the base code of a failed command (`view.open.failed` and its kin).
 
@@ -38,7 +38,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 
 `{field}`, `{max}` and the like in the wording are `params` placeholders; plural forms such as `-one` are not codes, and a count picks them.
 
-<!-- Generated region: from test/surface/issues.txt and the en catalogue.
+<!-- Generated region: from the codes the source raises and the en catalogue.
      Regenerate with: pnpm --filter @ahoo-wang/wow-view-engine reference:docs -->
 
 <!-- issue-codes:begin -->
@@ -261,6 +261,8 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `config.refresh.not-an-integer` | The refresh interval must be whole seconds. |
 | `config.refresh.too-long` | The refresh interval cannot exceed {max} seconds. |
 | `config.refresh.too-short` | The refresh interval must be at least {min} seconds. |
+| `config.requires.invalid` | The features this was saved with could not be read. |
+| `config.requires.unsupported` | This was saved with features this version of the application does not have: {features}. |
 
 ### `dashboard.*` {#issues-dashboard}
 
@@ -417,6 +419,8 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `definition.record.row-key-unsortable` | The row key {field} must be sortable: every page is ordered by it last, so a row never shows on two pages. |
 | `definition.record.row-name-not-a-path` | The row name {field} is a search or metadata handle, not a value a row holds. |
 | `definition.record.row-name-unknown` | The row name {field} is not a declared field. |
+| `definition.requires.invalid` | The features a definition requires must be a list of names. |
+| `definition.requires.unsupported` | The definition requires features this version of the engine does not have: {features}. |
 | `definition.search.reference-label` | {field} searches {references}, which hold ids read as names: the server matches the stored id, not the name shown. Denormalize the name into the read model (customerName, say) and search that field. |
 | `definition.source.unregistered` | No source is registered for {source}: register this definition with its source. |
 | `definition.text.fallback` | The words in force give none for the key {key}; the engine’s starting words say it instead. |
@@ -669,5 +673,5 @@ The list holds the codes `issue('…')` raises directly and those raised through
 
 ## The full working version
 
-- The list and its test: [`test/surface/issues.txt`](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/surface/issues.txt), [`test/fixtures/issueCodes.ts`](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/fixtures/issueCodes.ts).
+- What reads the codes off the source: [`test/fixtures/issueCodes.ts`](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/fixtures/issueCodes.ts).
 - The catalogue: [`src/ui/messages/en.ts`](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/src/ui/messages/en.ts); `Issue` is [`src/model/issue.ts`](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/src/model/issue.ts).

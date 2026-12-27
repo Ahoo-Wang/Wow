@@ -45,7 +45,10 @@ export interface HierarchyNode {
   partial?: true;
 }
 
-/** What a sunburst or tree chart draws: the nested groups and their values. */
+/**
+ * What a sunburst or tree chart draws: the nested groups and their values.
+ * @experimental
+ */
 export interface HierarchyData {
   type: 'sunburst' | 'tree';
   /** The outermost level's parts, each holding the next. */
@@ -189,7 +192,10 @@ export interface SankeyLink {
   partial?: true;
 }
 
-/** What a sankey chart draws: its nodes and the links between them. */
+/**
+ * What a sankey chart draws: its nodes and the links between them.
+ * @experimental
+ */
 export interface SankeyData {
   type: 'sankey';
   /** Level by level, each level largest first (a date level earliest first). */

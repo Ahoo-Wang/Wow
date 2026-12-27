@@ -12,11 +12,8 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  fieldLookupOf,
-  FilterOperator,
-  SensitivityLevel,
-} from '@ahoo-wang/wow-client/dsl';
+import { FilterOperator, SensitivityLevel } from '@ahoo-wang/wow-client/dsl';
+import { fieldLookupOf } from '@ahoo-wang/wow-client/spi';
 import {
   createWowCatalogProvider,
   createWowClientTools,

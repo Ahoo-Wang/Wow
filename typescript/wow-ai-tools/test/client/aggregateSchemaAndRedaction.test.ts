@@ -21,13 +21,13 @@ import {
   AggregationGroupType,
   AggregationMetricType,
   DerivedExpressionType,
-  fieldLookupOf,
   FilterOperator,
   SensitivityLevel,
   WindowFunction,
   type AggregationQuery,
   type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
+import { fieldLookupOf } from '@ahoo-wang/wow-client/spi';
 import type {
   ToolJsonObject,
   ToolSchemaObject,

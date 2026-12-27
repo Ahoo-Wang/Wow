@@ -18,10 +18,18 @@
  * `wow-ai-tools` agree with Kotlin `SchemaProperties.readOnly`.
  */
 
-/** A JSON Schema object node of a Wow Manifest. */
+/**
+ * A JSON Schema object node of a Wow Manifest.
+ *
+ * @experimental
+ */
 export type ManifestSchemaObject = Readonly<Record<string, unknown>>;
 
-/** A Manifest's `$defs` table or a lookup function resolving `$defs` keys. */
+/**
+ * A Manifest's `$defs` table or a lookup function resolving `$defs` keys.
+ *
+ * @experimental
+ */
 export type ManifestSchemaDefs =
   | Readonly<Record<string, ManifestSchemaObject>>
   | ((key: string) => ManifestSchemaObject | undefined);
@@ -52,6 +60,8 @@ function resolveDefinition(
 /**
  * Whether `node` is a JSON Schema `null` alternative: `type: 'null'`, or a
  * non-empty `type` array whose entries are all `'null'`.
+ *
+ * @experimental
  */
 export function isNullAlternative(node: unknown): boolean {
   if (!isRecord(node)) return false;
@@ -85,6 +95,8 @@ function collectSchemaParts(
 /**
  * Every schema part that holds together at `schema`: itself, its `#/$defs/`
  * `$ref` target, and each of its `allOf` parts, with cycle protection.
+ *
+ * @experimental
  */
 export function schemaPartsOf(
   schema: unknown,
@@ -131,6 +143,8 @@ function isComputedInner(
  * service and never read back, resolved through `$ref`, `allOf`, and a single
  * non-null `anyOf` or `oneOf` alternative (matching Kotlin
  * `SchemaProperties.readOnly`).
+ *
+ * @experimental
  */
 export function isComputed(schema: unknown, defs: ManifestSchemaDefs): boolean {
   return isComputedInner(schema, defs, new Set());
@@ -141,6 +155,8 @@ export function isComputed(schema: unknown, defs: ManifestSchemaDefs): boolean {
  * ({@link isComputed}). A name declared non-computed by any part (such as a
  * subtype's `EXISTING_PROPERTY` discriminator beside its class's `readOnly`
  * property) is excluded so it stays required in inputs.
+ *
+ * @experimental
  */
 export function computedNames(
   parts: readonly ManifestSchemaObject[],
@@ -163,6 +179,8 @@ export function computedNames(
  * `place` holds the schema parts applying together at `part` (including `part`
  * itself). Omits any name that `part` itself marks computed or that every part
  * in `place` declaring it marks computed.
+ *
+ * @experimental
  */
 export function requiredInputNames(
   part: ManifestSchemaObject,

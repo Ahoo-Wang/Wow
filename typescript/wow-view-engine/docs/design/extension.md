@@ -75,7 +75,7 @@ export interface FieldKind {
 
 两种记录查询都带 `projection.include`：一页只向数据源要视图显示的字段与宿主代码要读的字段，不要整份文档（`recordProjection`，规则见 [kernels.md#一页要哪些字段](kernels.md#一页要哪些字段)）。
 
-本包只使用查询 DSL（`@ahoo-wang/wow-client/dsl`）的 `FilterExpression` 与 `Filter*Query` 系列；架构测试只许从 `/dsl` 入口导入 Wow，`FilterLeaf` 的编译结果类型固定为 `FilterExpression`。
+本包只使用查询 DSL（`@ahoo-wang/wow-client/dsl`）的 `FilterExpression` 与 `Filter*Query` 系列；架构测试只许从 `/dsl` 入口导入 Wow，点名放行的几处除外（如 `capabilities/match.ts` 从 `/spi` 取 `resolveModelField`），`FilterLeaf` 的编译结果类型固定为 `FilterExpression`。
 
 `AnalysisViewConfig` 覆盖 `AggregationQuery` 的全部字段：`filter`、`elements`、`groupBy`、六种 `metrics`、`having`、`sort`、`limit`。Wow 端的能力（是否支持 aggregate、支持哪些 group 类型、函数与扩展能力）由 `AnalysisCapability` 在定义中声明；内核只按声明编译，不探测后端。
 

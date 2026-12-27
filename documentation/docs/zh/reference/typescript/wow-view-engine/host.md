@@ -239,7 +239,7 @@ export declare class ActionInputError extends Error {
 模型只带 `code` 和 `params`，不带任何文案，这让应用能翻译或改写其中任何一句。措辞目录是另一半：一张扁平的表里有两个命名空间——issue 的 `code`，以及组件自己写的文字用的 `label.*` 键。缺了的键回落成键本身，所以缺口显示为它一直显示的那个 code，而不是什么都没有。
 
 - `en` 与 `zhCN` 是引擎自带的两份目录，逐键对应。宿主改几句时铺开一份、再覆盖要改的键，如下面的例子。
-- 改写引擎自己的键时写 `satisfies MessageOverrides`：引擎改名或删掉的键在宿主那边成为编译错误，而不是悄悄回落成引擎的句子。宿主自己的键（定义的 `text(key)`）另放在开放的 `ViewMessages` 里。消息键与 issue code 都是公开面，列在 `test/surface/messages.txt` 与 `issues.txt`。
+- 改写引擎自己的键时写 `satisfies MessageOverrides`：引擎改名或删掉的键在宿主那边成为编译错误，而不是悄悄回落成引擎的句子。宿主自己的键（定义的 `text(key)`）另放在开放的 `ViewMessages` 里。消息键与 issue code 都是 `@experimental`：次版本可能新增、改名或删掉一个，所以改写要由编译器核对。
 - `ViewSurface`（每个工作台与嵌入都用它）会渲染 `MessagesProvider`，所以把 `messages` 交给 `ViewHost` 或界面就够了；`MessagesProvider` 单独存在，是给用组件拼自己界面的宿主。每个 Provider 合并在上一层之上，而不是合并在缺省目录之上。
 
 ```ts

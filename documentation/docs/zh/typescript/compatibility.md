@@ -68,9 +68,13 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 
 实验性的 TypeScript 声明在 TSDoc 中带有 `@experimental`（与 Kotlin 的 `@ExperimentalWowApi` 相对应，见 [API 级别](../reference/api-levels#experimental-declarations)），编辑器悬停时会显示。10.0 API 的冻结不覆盖它们：10.x 的次版本可能改动或移除其中的声明，并在发布说明中写明。
 
-在 10.0.0 中，`@ahoo-wang/wow-client`（全部入口，包括聚合协议、数据集查询与操作以及查询 schema 类型）、`@ahoo-wang/wow-view-store`、`@ahoo-wang/wow-generator` 生成的代码、视图定义以及 `@ahoo-wang/wow-view-engine` 正在使用的导出（连同它们带出的类型与 `--fve-*` 主题变量）已冻结。`@ahoo-wang/wow-react`、`@ahoo-wang/wow-ai-tools`（全部四个入口）、`@ahoo-wang/wow-generator` 的编程入口、`@ahoo-wang/wow-view-engine/spi`（不含同时从根入口导出的 `MetricFunction` 与 `NewFilter`）以及 `@ahoo-wang/wow-view-engine` 其余未冻结的导出（包括未使用的 `/testing` 导出）均带有 `@experimental` 标记。
+在 10.0.0 中，`@ahoo-wang/wow-client`（除 `/spi` 外的全部入口，包括聚合协议、数据集查询与操作以及查询 schema 类型）、`@ahoo-wang/wow-view-store`、`@ahoo-wang/wow-generator` 生成的代码、视图定义以及 `@ahoo-wang/wow-view-engine` 正在使用的导出（连同它们带出的类型与 `--fve-*` 主题变量）已冻结。`@ahoo-wang/wow-react`、`@ahoo-wang/wow-ai-tools`（全部四个入口）、`@ahoo-wang/wow-generator` 的编程入口、`@ahoo-wang/wow-view-engine/spi`（不含同时从根入口导出的 `MetricFunction` 与 `NewFilter`）以及 `@ahoo-wang/wow-view-engine` 其余未冻结的导出（包括未使用的 `/testing` 导出）均带有 `@experimental` 标记，`@ahoo-wang/wow-client/spi`（各 Wow 包共用的 Manifest schema 与字段查找辅助函数）也全部如此。
 
 已保存的分析视图（视图存储中的 `AnalysisViewConfig`）直接持久化了聚合协议的线缆名称与结构；打开视图时 `validateAnalysis` 会校验存储配置，拒绝不符合当前协议的形状。
+
+视图引擎里，宿主按名字而不是按类型读取的东西同样是实验性的：消息键（`MessageKey`、`MessageOverrides`）、issue code（`Issue.code`），以及图表所画的数据（`ChartData`、它的各个成员与 `AnalysisProjection.chart`）。它们外面的类型仍然冻结：`ViewMessages`、`Issue`、`AnalysisProjection`、`RecordData` 与各个运行时。所以改写措辞时写 `satisfies MessageOverrides`，键一变构建就会失败；按 issue code 分支时留一条兜底。
+
+存储的视图，或以 JSON 保存的视图定义，可以在 `requires` 里写出读取它的一方必须理解的功能。10.0.0 不写任何名字，也不认识任何名字。一个版本遇到不认识的名字，或读不懂的 `requires`，会在读取其余部分之前整个拒绝它：视图打开时带着 `config.requires.unsupported` 或 `config.requires.invalid`，不发查询，也不能被覆盖保存；需要它的面板单独停用，仪表盘的其余部分照常运行；定义不可用（`definition.requires.unsupported`、`definition.requires.invalid`）。存储的内容保持原样。这样，以后的 10.x 可以给已存储的成员新的含义，而旧版本不会按旧的含义去读它。
 
 下面的列表由各包的源码生成，附上导入每个声明的入口：
 
@@ -250,6 +254,17 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `WithheldToken` | interface | `@ahoo-wang/wow-ai-tools/view` |
 | `Withholds` | type | `@ahoo-wang/wow-ai-tools/view` |
 | `WithholdsPath` | type | `@ahoo-wang/wow-ai-tools/view` |
+| `computedNames` | function | `@ahoo-wang/wow-client/spi` |
+| `FieldLookup` | interface | `@ahoo-wang/wow-client/spi` |
+| `fieldLookupOf` | function | `@ahoo-wang/wow-client/spi` |
+| `isComputed` | function | `@ahoo-wang/wow-client/spi` |
+| `isNullAlternative` | function | `@ahoo-wang/wow-client/spi` |
+| `ManifestSchemaDefs` | type | `@ahoo-wang/wow-client/spi` |
+| `ManifestSchemaObject` | type | `@ahoo-wang/wow-client/spi` |
+| `ModelField` | interface | `@ahoo-wang/wow-client/spi` |
+| `requiredInputNames` | function | `@ahoo-wang/wow-client/spi` |
+| `resolveModelField` | function | `@ahoo-wang/wow-client/spi` |
+| `schemaPartsOf` | function | `@ahoo-wang/wow-client/spi` |
 | `ApiClientConfiguration` | interface | `@ahoo-wang/wow-generator` |
 | `CodeGenerator` | class | `@ahoo-wang/wow-generator` |
 | `ConsoleLogger` | class | `@ahoo-wang/wow-generator` |
@@ -300,9 +315,15 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `ActionRefusal` | interface | `@ahoo-wang/wow-view-engine` |
 | `ActionRow` | type | `@ahoo-wang/wow-view-engine` |
 | `AnalysisLimitBounds` | interface | `@ahoo-wang/wow-view-engine` |
+| `AnalysisProjection.chart` | property | `@ahoo-wang/wow-view-engine` |
+| `BoxplotData` | interface | `@ahoo-wang/wow-view-engine` |
 | `BUILTIN_FIELD_KINDS` | const | `@ahoo-wang/wow-view-engine` |
 | `builtinFieldKindRegistry` | const | `@ahoo-wang/wow-view-engine` |
 | `CachedDatasetList` | interface | `@ahoo-wang/wow-view-engine` |
+| `CalendarData` | interface | `@ahoo-wang/wow-view-engine` |
+| `CandlestickData` | interface | `@ahoo-wang/wow-view-engine` |
+| `CartesianData` | interface | `@ahoo-wang/wow-view-engine` |
+| `ChartData` | type | `@ahoo-wang/wow-view-engine` |
 | `ChartFit` | interface | `@ahoo-wang/wow-view-engine` |
 | `ChartUnfit` | type | `@ahoo-wang/wow-view-engine` |
 | `ComparisonOperatorName` | type | `@ahoo-wang/wow-view-engine` |
@@ -340,10 +361,14 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `ExportFormat` | type | `@ahoo-wang/wow-view-engine` |
 | `FilterCompileContext` | interface | `@ahoo-wang/wow-view-engine` |
 | `FilterPath` | type | `@ahoo-wang/wow-view-engine` |
+| `FunnelData` | interface | `@ahoo-wang/wow-view-engine` |
+| `GaugeData` | interface | `@ahoo-wang/wow-view-engine` |
 | `hasAsked` | function | `@ahoo-wang/wow-view-engine` |
 | `hasResult` | function | `@ahoo-wang/wow-view-engine` |
 | `HavingOperator` | type | `@ahoo-wang/wow-view-engine` |
 | `HavingRow` | interface | `@ahoo-wang/wow-view-engine` |
+| `HeatmapData` | interface | `@ahoo-wang/wow-view-engine` |
+| `HierarchyData` | interface | `@ahoo-wang/wow-view-engine` |
 | `HttpFetcherLike` | interface | `@ahoo-wang/wow-view-engine` |
 | `HttpResponseLike` | interface | `@ahoo-wang/wow-view-engine` |
 | `invalidateDatasetDirectoryCache` | function | `@ahoo-wang/wow-view-engine` |
@@ -352,6 +377,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `isRecordRuntime` | function | `@ahoo-wang/wow-view-engine` |
 | `isReferenceLabelTimeoutError` | function | `@ahoo-wang/wow-view-engine` |
 | `issue` | function | `@ahoo-wang/wow-view-engine` |
+| `Issue.code` | property | `@ahoo-wang/wow-view-engine` |
 | `isViewCommandError` | function | `@ahoo-wang/wow-view-engine` |
 | `isViewStoreError` | function | `@ahoo-wang/wow-view-engine` |
 | `isViewWriteError` | function | `@ahoo-wang/wow-view-engine` |
@@ -359,19 +385,24 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `localViewStore` | function | `@ahoo-wang/wow-view-engine` |
 | `LocalViewStore` | interface | `@ahoo-wang/wow-view-engine` |
 | `LocalViewStoreOptions` | interface | `@ahoo-wang/wow-view-engine` |
+| `MapData` | interface | `@ahoo-wang/wow-view-engine` |
 | `MAX_VIEW_CONFIG_BYTES` | const | `@ahoo-wang/wow-view-engine` |
 | `MAX_VIEW_TITLE_LENGTH` | const | `@ahoo-wang/wow-view-engine` |
+| `MetricCardData` | interface | `@ahoo-wang/wow-view-engine` |
 | `MetricMove` | interface | `@ahoo-wang/wow-view-engine` |
 | `MetricMoveStop` | interface | `@ahoo-wang/wow-view-engine` |
 | `PanelDefinition` | interface | `@ahoo-wang/wow-view-engine` |
 | `PanelReference` | interface | `@ahoo-wang/wow-view-engine` |
 | `PanelReferences` | type | `@ahoo-wang/wow-view-engine` |
+| `ParallelData` | interface | `@ahoo-wang/wow-view-engine` |
 | `Picked` | type | `@ahoo-wang/wow-view-engine` |
+| `PieData` | interface | `@ahoo-wang/wow-view-engine` |
 | `probeRemoteViewStoreCapabilities` | function | `@ahoo-wang/wow-view-engine` |
 | `projectAnalysis` | function | `@ahoo-wang/wow-view-engine` |
 | `ProjectAnalysisOptions` | interface | `@ahoo-wang/wow-view-engine` |
 | `projectRecord` | function | `@ahoo-wang/wow-view-engine` |
 | `ProjectRecordOptions` | interface | `@ahoo-wang/wow-view-engine` |
+| `RadarData` | interface | `@ahoo-wang/wow-view-engine` |
 | `ReferenceFilterValue` | interface | `@ahoo-wang/wow-view-engine` |
 | `ReferenceItem` | interface | `@ahoo-wang/wow-view-engine` |
 | `ReferenceLabelTimeoutError` | class | `@ahoo-wang/wow-view-engine` |
@@ -380,6 +411,8 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `RelativeDateUnit` | type | `@ahoo-wang/wow-view-engine` |
 | `resolveDatasetEntry` | function | `@ahoo-wang/wow-view-engine` |
 | `sameEntityReference` | function | `@ahoo-wang/wow-view-engine` |
+| `SankeyData` | interface | `@ahoo-wang/wow-view-engine` |
+| `ScatterData` | interface | `@ahoo-wang/wow-view-engine` |
 | `scopedSource` | function | `@ahoo-wang/wow-view-engine` |
 | `serializeCsv` | function | `@ahoo-wang/wow-view-engine` |
 | `ShapeContext` | interface | `@ahoo-wang/wow-view-engine` |
@@ -390,6 +423,8 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `synthesizeDefaultDatasetViews` | function | `@ahoo-wang/wow-view-engine` |
 | `TEMPORAL_FIELD_KIND_IDS` | const | `@ahoo-wang/wow-view-engine` |
 | `textKeyOf` | function | `@ahoo-wang/wow-view-engine` |
+| `ThemeRiverData` | interface | `@ahoo-wang/wow-view-engine` |
+| `TreemapData` | interface | `@ahoo-wang/wow-view-engine` |
 | `validateAnalysis` | function | `@ahoo-wang/wow-view-engine` |
 | `ValidateAnalysisOptions` | interface | `@ahoo-wang/wow-view-engine` |
 | `validateDashboard` | function | `@ahoo-wang/wow-view-engine` |
@@ -409,6 +444,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `ViewStoreError` | class | `@ahoo-wang/wow-view-engine` |
 | `ViewStoreErrorCode` | type | `@ahoo-wang/wow-view-engine` |
 | `ViewWriteError` | class | `@ahoo-wang/wow-view-engine` |
+| `WaterfallData` | interface | `@ahoo-wang/wow-view-engine` |
 | `withFieldKinds` | function | `@ahoo-wang/wow-view-engine` |
 | `withText` | function | `@ahoo-wang/wow-view-engine` |
 | `WriteAction` | type | `@ahoo-wang/wow-view-engine` |
@@ -617,6 +653,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `panelsOf` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `panelTab` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `PanelTime` | type | `@ahoo-wang/wow-view-engine/spi` |
+| `parseCapabilities` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `plainFile` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `PlainFile` | interface | `@ahoo-wang/wow-view-engine/spi` |
 | `PlainReading` | interface | `@ahoo-wang/wow-view-engine/spi` |
@@ -717,6 +754,8 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `MarkdownPanel` | function | `@ahoo-wang/wow-view-engine/ui` |
 | `MarkdownPanelProps` | interface | `@ahoo-wang/wow-view-engine/ui` |
 | `MessageFormatters` | interface | `@ahoo-wang/wow-view-engine/ui` |
+| `MessageKey` | type | `@ahoo-wang/wow-view-engine/ui` |
+| `MessageOverrides` | type | `@ahoo-wang/wow-view-engine/ui` |
 | `MessagesProvider` | function | `@ahoo-wang/wow-view-engine/ui` |
 | `MessagesProviderProps` | interface | `@ahoo-wang/wow-view-engine/ui` |
 | `NewPanelSpot` | interface | `@ahoo-wang/wow-view-engine/ui` |

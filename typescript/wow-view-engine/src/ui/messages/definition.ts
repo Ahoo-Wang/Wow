@@ -18,6 +18,10 @@
  * than by the person using the view — they name the declaration at fault.
  */
 export const definitionMessages = {
+  'definition.requires.invalid':
+    'The features a definition requires must be a list of names.',
+  'definition.requires.unsupported':
+    'The definition requires features this version of the engine does not have: {features}.',
   'definition.field.search-fields-unknown':
     '{field} searches {missing}, which the definition does not declare.',
   'definition.search.reference-label':

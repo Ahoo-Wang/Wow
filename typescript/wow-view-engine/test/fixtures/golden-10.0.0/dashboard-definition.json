@@ -1,0 +1,28 @@
+{
+  "id": "overview",
+  "title": "Overview",
+  "kind": "dashboard",
+  "views": [
+    {
+      "id": "start",
+      "title": "Start here",
+      "config": {
+        "refresh": { "interval": null },
+        "kind": "dashboard",
+        "columns": 24,
+        "fixed": { "op": "and", "children": [] },
+        "tabs": [],
+        "fields": [],
+        "panels": [
+          {
+            "id": "all",
+            "kind": "view",
+            "instanceId": "system:orders:all",
+            "bindings": [],
+            "layout": { "x": 0, "y": 0, "w": 24, "h": 8 }
+          }
+        ]
+      }
+    }
+  ]
+}

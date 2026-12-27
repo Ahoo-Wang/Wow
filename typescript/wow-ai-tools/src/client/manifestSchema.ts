@@ -16,7 +16,7 @@ import {
   requiredInputNames,
   schemaPartsOf as clientSchemaPartsOf,
   type ManifestSchemaObject,
-} from '@ahoo-wang/wow-client';
+} from '@ahoo-wang/wow-client/spi';
 import { toToolJsonValue } from '../core/budget.js';
 import type { ToolJsonValue } from '../core/contract.js';
 import { ownValue, setOwnKey } from '../core/ownKeys.js';
@@ -25,7 +25,7 @@ import { isPlainObject } from './descriptorValidation.js';
 export { isComputed };
 
 /**
- * Delegates to `@ahoo-wang/wow-client`'s `schemaPartsOf`, optionally sharing a
+ * Delegates to `@ahoo-wang/wow-client/spi`'s `schemaPartsOf`, optionally sharing a
  * caller-owned `met` cycle-tracking set across nested `anyOf`/`oneOf` branches.
  */
 export function schemaPartsOf(
@@ -203,7 +203,7 @@ export function heldSchemas(schema: SchemaPart): HeldSchema[] {
 /**
  * The names `part` requires of a caller, `place` being the parts that hold
  * together with it, itself among them. Delegates to
- * `@ahoo-wang/wow-client`'s {@link requiredInputNames}.
+ * `@ahoo-wang/wow-client/spi`'s {@link requiredInputNames}.
  */
 export function requiredOf(
   part: SchemaPart,

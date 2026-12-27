@@ -36,14 +36,18 @@ import type {
   RuntimeLimits,
   ViewScope,
 } from '../../model/index.js';
-import { isPlainObject, type FieldKindRegistry } from '../../filter/index.js';
+import {
+  configRequiresIssues,
+  isPlainObject,
+  type FieldKindRegistry,
+} from '../../filter/index.js';
 import { validateAnalysis } from '../../analysis/index.js';
-import { validateShape } from '../../analysis/validateShape.js';
 import {
   validateDashboardInZone,
   type PanelDefinition,
   type PanelReferences,
 } from '../../dashboard/index.js';
+import { storedShapeIssues } from '../storedConfig.js';
 import { panelOf } from './panels.js';
 
 /** One owned analysis the kernel refused, and why. */
@@ -71,6 +75,9 @@ export function ownedRefusals(
   kinds: FieldKindRegistry,
   limits: RuntimeLimits,
 ): OwnedRefusal[] {
+  // A board that requires what this release does not understand may have any
+  // shape: nothing else is said of it, its owned panels included.
+  if (configRequiresIssues(config).length > 0) return [];
   // The dashboard kernel has already refused a board whose panels are not a
   // list, and an owned view that is not an object naming an analysis.
   if (!Array.isArray(config.panels)) return [];
@@ -88,7 +95,7 @@ export function ownedRefusals(
     const found =
       target?.analysis !== undefined
         ? validateAnalysis(target, analysis, kinds, { limits })
-        : validateShape(analysis);
+        : storedShapeIssues(analysis);
     const errors = found.filter(entry => entry.severity === 'error');
     if (errors.length === 0) return [];
     const path: IssuePath = ['panels', index, 'owned', 'config'];

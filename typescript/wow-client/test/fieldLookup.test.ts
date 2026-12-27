@@ -13,17 +13,16 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  fieldLookupOf,
   FilterOperator,
   QueryModels,
   QueryValueKind,
   QueryValueTypes,
-  resolveModelField,
   SensitivityLevel,
   type DynamicFieldDescriptor,
   type FieldDescriptor,
   type QueryModelDescriptor,
 } from '../src/dsl.js';
+import { fieldLookupOf, resolveModelField } from '../src/spi.js';
 
 function field(
   path: string,

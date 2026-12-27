@@ -26,7 +26,11 @@ import {
 } from '../capabilities/index.js';
 import { validateShape as dashboardShape } from '../dashboard/validateShape.js';
 import { validateShape as recordShape } from '../record/validateShape.js';
-import { readFilter, type FieldKindRegistry } from '../filter/index.js';
+import {
+  configRequiresIssues,
+  readFilter,
+  type FieldKindRegistry,
+} from '../filter/index.js';
 import type {
   AnalysisCapability,
   AnalysisViewConfig,
@@ -48,9 +52,13 @@ import type {
  * What the store holds is data, not a typed config (#9068). One whose
  * skeleton does not hold is no config of its kind: nothing reads it as one —
  * it is not renamed, regrouped or read anew — and it is handed on as it was
- * stored, for admission to refuse in these words, naming the view.
+ * stored, for admission to refuse in these words, naming the view. The same
+ * holds, and is asked first, for one that requires what this release does
+ * not understand: its skeleton may hold and mean something else.
  */
 export function storedShapeIssues(config: ViewConfig): Issue[] {
+  const requires = configRequiresIssues(config);
+  if (requires.length > 0) return requires;
   if (config.kind === 'record') return recordShape(config);
   if (config.kind === 'analysis') return analysisShape(config);
   return dashboardShape(config);

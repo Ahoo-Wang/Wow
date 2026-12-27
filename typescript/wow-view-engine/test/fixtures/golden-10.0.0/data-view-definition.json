@@ -1,0 +1,80 @@
+{
+  "id": "orders",
+  "title": "Orders",
+  "recordNoun": "order",
+  "kind": "data",
+  "source": "orders",
+  "fields": [
+    { "name": "id", "label": "Order", "kind": "string", "sortable": true },
+    { "name": "warehouse", "label": "Warehouse", "kind": "string" },
+    {
+      "name": "status",
+      "label": "Status",
+      "kind": "enum",
+      "options": [
+        { "value": "PENDING", "label": "Pending", "tone": "warning" },
+        { "value": "SHIPPED", "label": "Shipped", "tone": "success" }
+      ]
+    },
+    {
+      "name": "amount",
+      "label": "Amount",
+      "kind": "number",
+      "numberFormat": {
+        "style": "currency",
+        "currency": "CNY",
+        "maximumFractionDigits": 2
+      },
+      "sortable": true,
+      "summary": ["sum", "avg"]
+    },
+    {
+      "name": "createdAt",
+      "label": "Created",
+      "kind": "datetime",
+      "sortable": true,
+      "summary": ["min", "max"]
+    }
+  ],
+  "fieldGroups": [
+    { "id": "order", "label": "Order", "fields": ["id", "status", "amount"] }
+  ],
+  "record": {
+    "rowKey": "id",
+    "paging": "paged",
+    "layouts": ["table", "card", "kanban"]
+  },
+  "analysis": {
+    "count": true,
+    "fields": [
+      { "field": "warehouse", "groups": ["terms"], "functions": [] },
+      { "field": "status", "groups": ["terms"], "functions": [] },
+      {
+        "field": "createdAt",
+        "groups": ["date_histogram"],
+        "functions": [],
+        "dateUnits": ["day", "month"]
+      },
+      { "field": "amount", "groups": [], "functions": ["sum", "avg"] }
+    ],
+    "defaultLimit": 100
+  },
+  "views": [
+    {
+      "id": "all",
+      "title": "All orders",
+      "config": {
+        "filter": { "op": "and", "children": [] },
+        "filterMode": "simple",
+        "refresh": { "interval": null },
+        "kind": "record",
+        "sort": [],
+        "pageSize": 20,
+        "layout": "table",
+        "table": { "columns": [{ "field": "id" }, { "field": "amount" }] },
+        "card": { "title": "id", "fields": ["amount"] }
+      }
+    }
+  ],
+  "timeField": "createdAt"
+}

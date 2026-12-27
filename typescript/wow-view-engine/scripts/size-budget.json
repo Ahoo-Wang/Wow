@@ -30,8 +30,8 @@
       "reason": "Set 2026-12-15 with dashboard sub-entry (D623/D624: DashboardWorkbench, EmbeddedDashboard, DashboardGrid, content panels, authoring extensions), about 17% over the 810,835 B measured (unminified library output per #9475)."
     },
     "./testing": {
-      "gzip": 149000,
-      "reason": "Raised 2026-12-14 to 149,000 B, about 17% over the 127,002 B measured after disabling JS minification (`build.minify: false`, stripping JSDoc/legal comments) for #9475. mingo is still external, an optional peer the host installs."
+      "gzip": 175000,
+      "reason": "Raised 2026-12-27 to 175,000 B, about 17% over the 149,284 B measured after adding fail-closed persisted view `requires` validation (filter/requires.ts, reached by admit() in ./testing) on top of 149,000 B set on 2026-12-14. mingo is still external, an optional peer the host installs."
     },
     "./react-router": {
       "gzip": 500,

@@ -15,25 +15,10 @@ import type { Issue } from '../../model/index.js';
 import { LIST_PARAM_SEPARATOR, PANEL_PLACE_PREFIX } from '../../model/issue.js';
 import { formatNumber } from '../../runtime/reading/numbers.js';
 import { en, type MessageKey } from '../messages/en.js';
+import type { ViewMessages } from '../messages/types.js';
 
 export type { MessageKey } from '../messages/en.js';
-
-/**
- * Wording, by key.
- *
- * The model carries `code` and `params` and no copy at all, which is what
- * lets an application translate or reword any of it. This is the other half
- * of that decision: without a catalogue the codes reach the screen, and
- * `record.summary.unsupported` is not a sentence anybody should read.
- *
- * Two namespaces share one flat map: an issue's `code`, and a `label.*` key
- * for the text a component writes itself. A missing key falls back to the key,
- * so a gap shows up as the code it always used to show rather than as nothing.
- *
- * A host's overrides stay a plain string map: it may key wording of its own
- * off the same catalogue, and nothing here ever reads a key it did not ship.
- */
-export type ViewMessages = Readonly<Record<string, string>>;
+export type { ViewMessages } from '../messages/types.js';
 
 /**
  * A host's rewording of the engine's own keys, checked against them: write
@@ -41,7 +26,10 @@ export type ViewMessages = Readonly<Record<string, string>>;
  * renames or drops is a compile error rather than wording that silently
  * falls back to the engine's sentence. Keys of the host's own (a
  * definition's `text(key)`) go beside it in a `ViewMessages`, which stays
- * open. The keys are public surface, listed in `test/surface/messages.txt`.
+ * open. The keys themselves may change in a minor release, which is why an
+ * override is checked rather than trusted.
+ *
+ * @experimental
  */
 export type MessageOverrides = Partial<Record<MessageKey, string>>;
 

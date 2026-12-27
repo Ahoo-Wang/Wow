@@ -28,6 +28,8 @@ const KEY_SEGMENT = '{key}';
 /**
  * A resolved field of a {@link QueryModelDescriptor}, whether declared in
  * `fields` or matched by one or more `dynamic` map patterns.
+ *
+ * @experimental
  */
 export interface ModelField extends Omit<FieldDescriptor, 'project'> {
   /** Whether a projection may select it; absent for a dynamic key. */
@@ -49,6 +51,8 @@ export interface ModelField extends Omit<FieldDescriptor, 'project'> {
  * dynamic `{key}` patterns (respecting per-slot `excludedKeys` and conservative
  * multi-pattern merging with strictest sensitivity), inherited ancestor
  * sensitivity, and `access.maskedColumns` (including masked ancestors).
+ *
+ * @experimental
  */
 export interface FieldLookup {
   /**
@@ -300,6 +304,8 @@ function toDynamicModelField(
 
 /**
  * Builds a reusable {@link FieldLookup} index for `descriptor`.
+ *
+ * @experimental
  */
 export function fieldLookupOf(descriptor: QueryModelDescriptor): FieldLookup {
   const byPath = new Map<string, FieldDescriptor>();
@@ -449,6 +455,8 @@ const descriptorLookupCache = new WeakMap<QueryModelDescriptor, FieldLookup>();
  * Convenience single-shot wrapper around {@link fieldLookupOf} for resolving
  * one full logical `path` in an exact `scope` (`undefined` for root).
  * Reuses a cached index per `descriptor` reference.
+ *
+ * @experimental
  */
 export function resolveModelField(
   descriptor: QueryModelDescriptor,

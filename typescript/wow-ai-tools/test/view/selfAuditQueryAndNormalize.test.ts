@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -34,6 +34,7 @@ import {
   type DataViewDefinition,
   type FieldDefinition,
 } from '@ahoo-wang/wow-view-engine';
+import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import {
   createViewEngineTools,
@@ -63,14 +64,35 @@ function abortedCtx(): ToolCallContext {
 
 describe('wow-view-engine tools self-audit: hints, normalizers, validation, and edge hardening', () => {
   it('maps 100% of config.*, filter.*, record.*, analysis.*, and chart.* issue codes to actionable hints', () => {
-    const issuesPath = resolve(
+    // Read directly from wow-view-engine's English message catalogues under
+    // typescript/wow-view-engine (which selects wow-ai-tools in ci-scope.mjs).
+    const messagesDir = resolve(
       __dirname,
-      '../../../wow-view-engine/test/surface/issues.txt',
+      '../../../wow-view-engine/src/ui/messages',
     );
-    const codes = readFileSync(issuesPath, 'utf8')
-      .split('\n')
-      .map(line => line.trim())
-      .filter(line => line !== '' && !line.startsWith('#'));
+    const nonCatalogue = new Set([
+      'en.ts',
+      'types.ts',
+      'wireKey.ts',
+      'zh-CN.ts',
+    ]);
+    const files = readdirSync(messagesDir)
+      .filter(file => file.endsWith('.ts') && !nonCatalogue.has(file))
+      .sort();
+    const rawKeys = new Set<string>();
+    for (const file of files) {
+      const source = readFileSync(resolve(messagesDir, file), 'utf8');
+      for (const [, key] of source.matchAll(/^\s*'([^']+)':/gm)) {
+        rawKeys.add(key);
+      }
+    }
+    const plural = /^(.+)-(?:zero|one|two|few|many)$/;
+    const codes = [...rawKeys].filter(key => {
+      if (key.startsWith('label.') || key.startsWith('chart.fit.'))
+        return false;
+      const base = plural.exec(key)?.[1];
+      return !(base !== undefined && rawKeys.has(base));
+    });
 
     const validatedPrefixes = [
       'config.',
@@ -83,6 +105,17 @@ describe('wow-view-engine tools self-audit: hints, normalizers, validation, and 
       validatedPrefixes.some(prefix => code.startsWith(prefix)),
     );
     expect(checked.length).toBeGreaterThan(100);
+    for (const control of [
+      'config.requires.invalid',
+      'config.requires.unsupported',
+      'record.action.unfetched',
+      'record.detail.failed',
+      'record.detail.forbidden',
+    ]) {
+      expect(checked, `Control code "${control}" missing from audit`).toContain(
+        control,
+      );
+    }
     for (const code of checked) {
       const hint = validationIssueHint(code);
       expect(hint, `Missing hint for issue code "${code}"`).toBeTruthy();
@@ -256,6 +289,20 @@ describe('wow-view-engine tools self-audit: hints, normalizers, validation, and 
       sort: 'not-an-array',
     });
     expect(nonArraySort.sort).toBe('not-an-array');
+
+    // What a config requires of its reader is kept for admission to refuse,
+    // never dropped with the rest read by today's meaning.
+    for (const kind of ['record', 'analysis'] as const) {
+      const config = normalizeAdHocConfig(def, engine.limits, kind, {
+        requires: ['future-shape'],
+      });
+      expect(
+        validateDataConfig(
+          { definition: def, kinds: engine.kinds, limits: engine.limits },
+          config,
+        ).map(found => found.code),
+      ).toEqual(['config.requires.unsupported']);
+    }
   });
 
   it('hardens view_query across abort, switchView errors, record/analysis edge cases, and malformed inputs', async () => {

@@ -68,9 +68,13 @@ If you publish a shared client library built with `wow-generator`, do not pin an
 
 Experimental TypeScript declarations carry `@experimental` in their TSDoc, which an editor shows on hover (corresponding to Kotlin's `@ExperimentalWowApi`, [API Levels](../reference/api-levels#experimental-declarations)). The freeze of the 10.0 API does not cover them: a 10.x minor release may change or remove one, and its release notes say so.
 
-In 10.0.0, `@ahoo-wang/wow-client` (every entry, including the aggregation protocol, dataset queries and actions, and query schema types), `@ahoo-wang/wow-view-store`, the code `@ahoo-wang/wow-generator` writes, view definitions, and the `@ahoo-wang/wow-view-engine` names in use (with the types they bring and the `--fve-*` theming variables) are frozen. `@ahoo-wang/wow-react`, `@ahoo-wang/wow-ai-tools` (all four entries), the programmatic entry of `@ahoo-wang/wow-generator`, `@ahoo-wang/wow-view-engine/spi` (except `MetricFunction` and `NewFilter`, which are also exported from the root entry), and every other export of `@ahoo-wang/wow-view-engine` (including unused `/testing` exports) carry `@experimental`.
+In 10.0.0, `@ahoo-wang/wow-client` (every entry but `/spi`, including the aggregation protocol, dataset queries and actions, and query schema types), `@ahoo-wang/wow-view-store`, the code `@ahoo-wang/wow-generator` writes, view definitions, and the `@ahoo-wang/wow-view-engine` names in use (with the types they bring and the `--fve-*` theming variables) are frozen. `@ahoo-wang/wow-react`, `@ahoo-wang/wow-ai-tools` (all four entries), the programmatic entry of `@ahoo-wang/wow-generator`, `@ahoo-wang/wow-view-engine/spi` (except `MetricFunction` and `NewFilter`, which are also exported from the root entry), and every other export of `@ahoo-wang/wow-view-engine` (including unused `/testing` exports) carry `@experimental`, and so does all of `@ahoo-wang/wow-client/spi`, the Manifest schema and field lookup helpers that the Wow packages share.
 
 A stored analysis view (`AnalysisViewConfig` in the view store) persists the aggregation protocol's wire names and shapes directly; `validateAnalysis` checks a stored config on open and rejects shapes that do not match the current protocol.
+
+In the view engine, what a host reads by name rather than by type is experimental as well: the message keys (`MessageKey`, `MessageOverrides`), the issue codes (`Issue.code`), and the data a chart draws (`ChartData`, its members and `AnalysisProjection.chart`). The types around them stay frozen: `ViewMessages`, `Issue`, `AnalysisProjection`, `RecordData` and the runtimes. So write a rewording with `satisfies MessageOverrides`, which fails your build when a key changes, and give a branch on an issue code a fallback.
+
+A stored view, or a view definition kept as JSON, may name in `requires` the features whoever reads it has to understand. 10.0.0 writes none and knows none. A release that meets a name it does not know, or a `requires` it cannot read, refuses the whole of it before it reads anything else: a view opens with `config.requires.unsupported` or `config.requires.invalid`, runs no query and cannot be saved over; a panel that needs it is put out while the rest of its board runs; a definition is not usable (`definition.requires.unsupported`, `definition.requires.invalid`). What is stored stays as it was. A later 10.x can therefore give a stored member a new meaning without an older one reading it by the old.
 
 The list is generated from the packages' sources, with the entry each is imported from:
 
@@ -250,6 +254,17 @@ The list is generated from the packages' sources, with the entry each is importe
 | `WithheldToken` | interface | `@ahoo-wang/wow-ai-tools/view` |
 | `Withholds` | type | `@ahoo-wang/wow-ai-tools/view` |
 | `WithholdsPath` | type | `@ahoo-wang/wow-ai-tools/view` |
+| `computedNames` | function | `@ahoo-wang/wow-client/spi` |
+| `FieldLookup` | interface | `@ahoo-wang/wow-client/spi` |
+| `fieldLookupOf` | function | `@ahoo-wang/wow-client/spi` |
+| `isComputed` | function | `@ahoo-wang/wow-client/spi` |
+| `isNullAlternative` | function | `@ahoo-wang/wow-client/spi` |
+| `ManifestSchemaDefs` | type | `@ahoo-wang/wow-client/spi` |
+| `ManifestSchemaObject` | type | `@ahoo-wang/wow-client/spi` |
+| `ModelField` | interface | `@ahoo-wang/wow-client/spi` |
+| `requiredInputNames` | function | `@ahoo-wang/wow-client/spi` |
+| `resolveModelField` | function | `@ahoo-wang/wow-client/spi` |
+| `schemaPartsOf` | function | `@ahoo-wang/wow-client/spi` |
 | `ApiClientConfiguration` | interface | `@ahoo-wang/wow-generator` |
 | `CodeGenerator` | class | `@ahoo-wang/wow-generator` |
 | `ConsoleLogger` | class | `@ahoo-wang/wow-generator` |
@@ -300,9 +315,15 @@ The list is generated from the packages' sources, with the entry each is importe
 | `ActionRefusal` | interface | `@ahoo-wang/wow-view-engine` |
 | `ActionRow` | type | `@ahoo-wang/wow-view-engine` |
 | `AnalysisLimitBounds` | interface | `@ahoo-wang/wow-view-engine` |
+| `AnalysisProjection.chart` | property | `@ahoo-wang/wow-view-engine` |
+| `BoxplotData` | interface | `@ahoo-wang/wow-view-engine` |
 | `BUILTIN_FIELD_KINDS` | const | `@ahoo-wang/wow-view-engine` |
 | `builtinFieldKindRegistry` | const | `@ahoo-wang/wow-view-engine` |
 | `CachedDatasetList` | interface | `@ahoo-wang/wow-view-engine` |
+| `CalendarData` | interface | `@ahoo-wang/wow-view-engine` |
+| `CandlestickData` | interface | `@ahoo-wang/wow-view-engine` |
+| `CartesianData` | interface | `@ahoo-wang/wow-view-engine` |
+| `ChartData` | type | `@ahoo-wang/wow-view-engine` |
 | `ChartFit` | interface | `@ahoo-wang/wow-view-engine` |
 | `ChartUnfit` | type | `@ahoo-wang/wow-view-engine` |
 | `ComparisonOperatorName` | type | `@ahoo-wang/wow-view-engine` |
@@ -340,10 +361,14 @@ The list is generated from the packages' sources, with the entry each is importe
 | `ExportFormat` | type | `@ahoo-wang/wow-view-engine` |
 | `FilterCompileContext` | interface | `@ahoo-wang/wow-view-engine` |
 | `FilterPath` | type | `@ahoo-wang/wow-view-engine` |
+| `FunnelData` | interface | `@ahoo-wang/wow-view-engine` |
+| `GaugeData` | interface | `@ahoo-wang/wow-view-engine` |
 | `hasAsked` | function | `@ahoo-wang/wow-view-engine` |
 | `hasResult` | function | `@ahoo-wang/wow-view-engine` |
 | `HavingOperator` | type | `@ahoo-wang/wow-view-engine` |
 | `HavingRow` | interface | `@ahoo-wang/wow-view-engine` |
+| `HeatmapData` | interface | `@ahoo-wang/wow-view-engine` |
+| `HierarchyData` | interface | `@ahoo-wang/wow-view-engine` |
 | `HttpFetcherLike` | interface | `@ahoo-wang/wow-view-engine` |
 | `HttpResponseLike` | interface | `@ahoo-wang/wow-view-engine` |
 | `invalidateDatasetDirectoryCache` | function | `@ahoo-wang/wow-view-engine` |
@@ -352,6 +377,7 @@ The list is generated from the packages' sources, with the entry each is importe
 | `isRecordRuntime` | function | `@ahoo-wang/wow-view-engine` |
 | `isReferenceLabelTimeoutError` | function | `@ahoo-wang/wow-view-engine` |
 | `issue` | function | `@ahoo-wang/wow-view-engine` |
+| `Issue.code` | property | `@ahoo-wang/wow-view-engine` |
 | `isViewCommandError` | function | `@ahoo-wang/wow-view-engine` |
 | `isViewStoreError` | function | `@ahoo-wang/wow-view-engine` |
 | `isViewWriteError` | function | `@ahoo-wang/wow-view-engine` |
@@ -359,19 +385,24 @@ The list is generated from the packages' sources, with the entry each is importe
 | `localViewStore` | function | `@ahoo-wang/wow-view-engine` |
 | `LocalViewStore` | interface | `@ahoo-wang/wow-view-engine` |
 | `LocalViewStoreOptions` | interface | `@ahoo-wang/wow-view-engine` |
+| `MapData` | interface | `@ahoo-wang/wow-view-engine` |
 | `MAX_VIEW_CONFIG_BYTES` | const | `@ahoo-wang/wow-view-engine` |
 | `MAX_VIEW_TITLE_LENGTH` | const | `@ahoo-wang/wow-view-engine` |
+| `MetricCardData` | interface | `@ahoo-wang/wow-view-engine` |
 | `MetricMove` | interface | `@ahoo-wang/wow-view-engine` |
 | `MetricMoveStop` | interface | `@ahoo-wang/wow-view-engine` |
 | `PanelDefinition` | interface | `@ahoo-wang/wow-view-engine` |
 | `PanelReference` | interface | `@ahoo-wang/wow-view-engine` |
 | `PanelReferences` | type | `@ahoo-wang/wow-view-engine` |
+| `ParallelData` | interface | `@ahoo-wang/wow-view-engine` |
 | `Picked` | type | `@ahoo-wang/wow-view-engine` |
+| `PieData` | interface | `@ahoo-wang/wow-view-engine` |
 | `probeRemoteViewStoreCapabilities` | function | `@ahoo-wang/wow-view-engine` |
 | `projectAnalysis` | function | `@ahoo-wang/wow-view-engine` |
 | `ProjectAnalysisOptions` | interface | `@ahoo-wang/wow-view-engine` |
 | `projectRecord` | function | `@ahoo-wang/wow-view-engine` |
 | `ProjectRecordOptions` | interface | `@ahoo-wang/wow-view-engine` |
+| `RadarData` | interface | `@ahoo-wang/wow-view-engine` |
 | `ReferenceFilterValue` | interface | `@ahoo-wang/wow-view-engine` |
 | `ReferenceItem` | interface | `@ahoo-wang/wow-view-engine` |
 | `ReferenceLabelTimeoutError` | class | `@ahoo-wang/wow-view-engine` |
@@ -380,6 +411,8 @@ The list is generated from the packages' sources, with the entry each is importe
 | `RelativeDateUnit` | type | `@ahoo-wang/wow-view-engine` |
 | `resolveDatasetEntry` | function | `@ahoo-wang/wow-view-engine` |
 | `sameEntityReference` | function | `@ahoo-wang/wow-view-engine` |
+| `SankeyData` | interface | `@ahoo-wang/wow-view-engine` |
+| `ScatterData` | interface | `@ahoo-wang/wow-view-engine` |
 | `scopedSource` | function | `@ahoo-wang/wow-view-engine` |
 | `serializeCsv` | function | `@ahoo-wang/wow-view-engine` |
 | `ShapeContext` | interface | `@ahoo-wang/wow-view-engine` |
@@ -390,6 +423,8 @@ The list is generated from the packages' sources, with the entry each is importe
 | `synthesizeDefaultDatasetViews` | function | `@ahoo-wang/wow-view-engine` |
 | `TEMPORAL_FIELD_KIND_IDS` | const | `@ahoo-wang/wow-view-engine` |
 | `textKeyOf` | function | `@ahoo-wang/wow-view-engine` |
+| `ThemeRiverData` | interface | `@ahoo-wang/wow-view-engine` |
+| `TreemapData` | interface | `@ahoo-wang/wow-view-engine` |
 | `validateAnalysis` | function | `@ahoo-wang/wow-view-engine` |
 | `ValidateAnalysisOptions` | interface | `@ahoo-wang/wow-view-engine` |
 | `validateDashboard` | function | `@ahoo-wang/wow-view-engine` |
@@ -409,6 +444,7 @@ The list is generated from the packages' sources, with the entry each is importe
 | `ViewStoreError` | class | `@ahoo-wang/wow-view-engine` |
 | `ViewStoreErrorCode` | type | `@ahoo-wang/wow-view-engine` |
 | `ViewWriteError` | class | `@ahoo-wang/wow-view-engine` |
+| `WaterfallData` | interface | `@ahoo-wang/wow-view-engine` |
 | `withFieldKinds` | function | `@ahoo-wang/wow-view-engine` |
 | `withText` | function | `@ahoo-wang/wow-view-engine` |
 | `WriteAction` | type | `@ahoo-wang/wow-view-engine` |
@@ -617,6 +653,7 @@ The list is generated from the packages' sources, with the entry each is importe
 | `panelsOf` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `panelTab` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `PanelTime` | type | `@ahoo-wang/wow-view-engine/spi` |
+| `parseCapabilities` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `plainFile` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `PlainFile` | interface | `@ahoo-wang/wow-view-engine/spi` |
 | `PlainReading` | interface | `@ahoo-wang/wow-view-engine/spi` |
@@ -717,6 +754,8 @@ The list is generated from the packages' sources, with the entry each is importe
 | `MarkdownPanel` | function | `@ahoo-wang/wow-view-engine/ui` |
 | `MarkdownPanelProps` | interface | `@ahoo-wang/wow-view-engine/ui` |
 | `MessageFormatters` | interface | `@ahoo-wang/wow-view-engine/ui` |
+| `MessageKey` | type | `@ahoo-wang/wow-view-engine/ui` |
+| `MessageOverrides` | type | `@ahoo-wang/wow-view-engine/ui` |
 | `MessagesProvider` | function | `@ahoo-wang/wow-view-engine/ui` |
 | `MessagesProviderProps` | interface | `@ahoo-wang/wow-view-engine/ui` |
 | `NewPanelSpot` | interface | `@ahoo-wang/wow-view-engine/ui` |

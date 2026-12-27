@@ -13,6 +13,7 @@
 
 import { dequal } from 'dequal';
 import type { ViewConfig, ViewInstance } from '../model/index.js';
+import { configRequiresIssues } from '../filter/index.js';
 
 /**
  * Whether the conditions in force are other than the ones the view was saved
@@ -27,7 +28,11 @@ export function conditionsDrifted(
   saved: ViewInstance | null,
 ): boolean | null {
   const baseline = saved?.config;
-  if (applied.kind === 'dashboard' || baseline?.kind !== applied.kind)
+  if (
+    applied.kind === 'dashboard' ||
+    baseline?.kind !== applied.kind ||
+    configRequiresIssues(baseline).length > 0
+  )
     return null;
   return !dequal(applied.filter, baseline.filter);
 }

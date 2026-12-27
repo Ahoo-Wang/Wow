@@ -35,7 +35,12 @@ import { SourceCapabilities } from './capabilities.js';
 import { readsInForce } from './definitionInForce.js';
 import { Resources } from './resources.js';
 import { reportingStore } from './failure/failures.js';
-import { requireTitle, savableState, storable } from './commandChecks.js';
+import {
+  requireSupportedConfig,
+  requireTitle,
+  savableState,
+  storable,
+} from './commandChecks.js';
 import { readReferences } from './publish.js';
 import { ViewOpening } from './viewOpening.js';
 
@@ -201,6 +206,8 @@ export async function saveEngineRuntime(
   runtime: ViewRuntime,
 ): Promise<ViewInstance> {
   const target = internals.runtimes.require(runtime);
+  const currentSaved = target.getSnapshot().saved;
+  if (currentSaved) requireSupportedConfig(currentSaved.config);
   const dispatch = internals.ledger.begin();
   const state = await savableState(target);
   if (!state.saved) {
@@ -217,6 +224,7 @@ export async function saveEngineRuntime(
     )) as ViewInstance;
   }
   const saved = state.saved;
+  requireSupportedConfig(saved.config);
   internals.guard.requireInstance(saved, 'save');
   const payload: WritePayload = {
     action: 'save',

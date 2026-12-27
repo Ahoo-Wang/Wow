@@ -5,7 +5,16 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -235,6 +244,75 @@ test('a public name neither marked @experimental nor listed frozen fails classif
   );
 });
 
+test('an experimental entry of a frozen package must be marked whole, and its other entries not at all', t => {
+  const PKG = '@ahoo-wang/wow-client';
+  const root = mkdtempSync(join(tmpdir(), 'wow-surface-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'client/test/surface'), { recursive: true });
+  const surface = (stem, ...lines) =>
+    writeFileSync(
+      join(root, `client/test/surface/${stem}.txt`),
+      lines.join('\n'),
+    );
+  surface(
+    'root',
+    `# ${PKG} — from src/index.ts.`,
+    'value CommandClient',
+    'value Leaked',
+  );
+  surface(
+    'spi',
+    `# ${PKG}/spi — from src/spi.ts.`,
+    'type  FieldLookup',
+    'value fieldLookupOf',
+  );
+  const read = path => readFileSync(join(root, path), 'utf8');
+  const packages = [{ name: PKG, dir: 'client' }];
+  const declared = (name, marked, entries) => ({
+    name,
+    kind: 'function',
+    marked,
+    entry: entries[0],
+    entries,
+  });
+  const frozen = {
+    packages: [PKG],
+    experimentalEntries: [`${PKG}/spi`, `${PKG}/gone`],
+    // Listing a name frozen does not excuse it in an experimental entry.
+    entries: { [`${PKG}/spi`]: ['FieldLookup'] },
+  };
+  const declarations = [
+    declared('CommandClient', false, [PKG]),
+    declared('Leaked', true, [PKG]),
+    declared('FieldLookup', false, [`${PKG}/spi`]),
+    declared('fieldLookupOf', true, [`${PKG}/spi`]),
+  ];
+  assert.deepEqual(
+    unclassifiedExports(root, read, declarations, frozen, packages),
+    [
+      { entry: PKG, name: 'Leaked', reason: 'marked-but-frozen' },
+      {
+        entry: `${PKG}/gone`,
+        name: '*',
+        reason: 'unknown-experimental-entry',
+      },
+      { entry: `${PKG}/spi`, name: 'FieldLookup', reason: 'unclassified' },
+    ],
+  );
+  // Without the entry named, the package is frozen whole and says nothing of
+  // an unmarked helper.
+  assert.deepEqual(
+    unclassifiedExports(
+      root,
+      read,
+      [declared('FieldLookup', false, [`${PKG}/spi`])],
+      { packages: [PKG] },
+      packages,
+    ),
+    [],
+  );
+});
+
 test('a frozen declaration cannot reference an @experimental type of its own entry', () => {
   const markedByEntry = new Map([
     [
@@ -333,6 +411,158 @@ test('a frozen declaration cannot reference an @experimental type of its own ent
       },
     ],
   );
+});
+
+test('a member its sibling entry marks @experimental does not taint the frozen types around its inlined owner', () => {
+  const ENGINE = '@ahoo-wang/wow-view-engine';
+  const report = [
+    '```ts',
+    'interface AnalysisProjection {',
+    '    chart?: ChartData;',
+    '    columns: string[];',
+    '    legend?: {',
+    '        data: ChartData;',
+    '    };',
+    '    rows: RecordData[];',
+    '}',
+    '',
+    'interface CartesianData {',
+    '    points: number[];',
+    '}',
+    '',
+    'type ChartData = CartesianData;',
+    '',
+    'interface ProjectedAnalysis {',
+    '    // (undocumented)',
+    '    data: AnalysisProjection;',
+    '}',
+    '',
+    'type RecordData = Readonly<Record<string, unknown>>;',
+    '',
+    '// @public',
+    'export interface ViewHostProps {',
+    '    result?: ProjectedAnalysis;',
+    '}',
+    '',
+    '// @public',
+    'export function drawChart(data: ChartData): void;',
+    '```',
+  ].join('\n');
+  const marked = (...members) =>
+    new Map(
+      ['CartesianData', 'ChartData', ...members].map(name => [name, ENGINE]),
+    );
+  const dependenciesWith = siblingMarked =>
+    unmarkedReportDependencies(
+      report,
+      `${ENGINE}/ui`,
+      new Map(),
+      siblingMarked,
+    ).map(({ name }) => name);
+  assert.deepEqual(
+    dependenciesWith(
+      marked('AnalysisProjection.chart', 'AnalysisProjection.legend'),
+    ),
+    ['drawChart'],
+  );
+  // The control: one unmarked member that names an experimental type, the
+  // one written over several lines here, still reaches the frozen export.
+  assert.deepEqual(dependenciesWith(marked('AnalysisProjection.chart')), [
+    'drawChart',
+    'ViewHostProps.result',
+  ]);
+  assert.deepEqual(dependenciesWith(marked()), [
+    'drawChart',
+    'ViewHostProps.result',
+  ]);
+
+  // Controls: an unmarked index signature, quoted property, or call signature
+  // directly following a marked member must terminate that member and still taint.
+  for (const [label, memberLine] of [
+    ['index signature', '    [key: string]: ChartData;'],
+    ['quoted member', '    "a-b"?: ChartData;'],
+    ['call signature', '    (x: ChartData): void;'],
+  ]) {
+    const memberReport = [
+      '```ts',
+      'type ChartData = { kind: string };',
+      '',
+      'interface Projection {',
+      '    chart?: ChartData;',
+      memberLine,
+      '}',
+      '',
+      'export interface Frozen {',
+      '    p: Projection;',
+      '}',
+      '```',
+    ].join('\n');
+    assert.deepEqual(
+      unmarkedReportDependencies(
+        memberReport,
+        `${ENGINE}/ui`,
+        new Map(),
+        marked('Projection.chart'),
+      ).map(({ name }) => name),
+      ['Frozen.p'],
+      label,
+    );
+  }
+
+  // Exported interface controls: index/quoted/call signatures (first or after
+  // another member) and multi-line union/generic continuations must still report.
+  for (const [label, bodyLines, expected] of [
+    [
+      'exported index signature after member',
+      ['    a: string;', '    [key: string]: ChartData;'],
+      ['Frozen'],
+    ],
+    [
+      'exported index signature first',
+      ['    [key: string]: ChartData;', '    a: string;'],
+      ['Frozen'],
+    ],
+    [
+      'exported quoted member after member',
+      ['    a: string;', '    "b-c"?: ChartData;'],
+      ['Frozen'],
+    ],
+    [
+      'exported call signature after member',
+      ['    a: string;', '    (x: ChartData): void;'],
+      ['Frozen'],
+    ],
+    [
+      'exported multi-line union',
+      ['    a:', '    | string', '    | ChartData;'],
+      ['Frozen.a'],
+    ],
+    [
+      'exported multi-line generic closing >',
+      ['    f<', '        T', '    >(x: ChartData): void;'],
+      ['Frozen.f'],
+    ],
+  ]) {
+    const exportedReport = [
+      '```ts',
+      'type ChartData = { kind: string };',
+      '',
+      'export interface Frozen {',
+      ...bodyLines,
+      '}',
+      '```',
+    ].join('\n');
+    assert.deepEqual(
+      unmarkedReportDependencies(
+        exportedReport,
+        `${ENGINE}/ui`,
+        new Map(),
+        marked(),
+      ).map(({ name }) => name),
+      expected,
+      label,
+    );
+  }
 });
 
 test('a stable exported declaration or member cannot depend on an imported @experimental symbol', () => {
@@ -519,8 +749,12 @@ test('the compatibility page lists the packages’ experimental declarations by 
     '@ahoo-wang/wow-client/dsl QueryValueType',
     '@ahoo-wang/wow-client/dsl QueryValueTypes',
     '@ahoo-wang/wow-client/dsl SemanticMetricDescriptor',
+    '@ahoo-wang/wow-view-engine AnalysisProjection',
+    '@ahoo-wang/wow-view-engine AnalysisViewRuntime',
+    '@ahoo-wang/wow-view-engine Issue',
     '@ahoo-wang/wow-view-engine MetricFunction',
     '@ahoo-wang/wow-view-engine NewFilter',
+    '@ahoo-wang/wow-view-engine RecordData',
     '@ahoo-wang/wow-view-engine Text',
     '@ahoo-wang/wow-view-engine ViewEngine',
     '@ahoo-wang/wow-view-engine/react useDatasets',
@@ -538,8 +772,13 @@ test('the compatibility page lists the packages’ experimental declarations by 
     '@ahoo-wang/wow-ai-tools/client createWowCatalogProvider',
     '@ahoo-wang/wow-ai-tools/client createWowClientTools',
     '@ahoo-wang/wow-ai-tools runWowToolWithApproval',
+    '@ahoo-wang/wow-client/spi fieldLookupOf',
+    '@ahoo-wang/wow-client/spi schemaPartsOf',
     '@ahoo-wang/wow-generator CodeGenerator',
     '@ahoo-wang/wow-react useDatasets',
+    '@ahoo-wang/wow-view-engine AnalysisProjection.chart',
+    '@ahoo-wang/wow-view-engine ChartData',
+    '@ahoo-wang/wow-view-engine Issue.code',
     '@ahoo-wang/wow-view-engine compileAnalysis',
     '@ahoo-wang/wow-view-engine/react useWorkbench',
     '@ahoo-wang/wow-view-engine/spi settleAction',

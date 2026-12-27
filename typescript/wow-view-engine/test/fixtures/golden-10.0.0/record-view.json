@@ -1,0 +1,42 @@
+{
+  "id": "orders-record",
+  "definitionId": "orders",
+  "title": "Pending orders",
+  "scope": "shared",
+  "revision": "3",
+  "config": {
+    "filter": {
+      "op": "and",
+      "children": [
+        { "field": "status", "operator": "in", "value": ["PENDING"] },
+        {
+          "op": "or",
+          "children": [
+            { "field": "amount", "operator": "gte", "value": 10 },
+            { "field": "warehouse", "operator": "eq", "value": "CN" }
+          ]
+        }
+      ]
+    },
+    "filterMode": "advanced",
+    "refresh": { "interval": 60 },
+    "kind": "record",
+    "sort": [
+      { "field": "createdAt", "direction": "desc" },
+      { "field": "id", "direction": "asc" }
+    ],
+    "pageSize": 20,
+    "summaries": [{ "field": "amount", "function": "sum" }],
+    "layout": "table",
+    "table": {
+      "columns": [
+        { "field": "id", "pinned": true, "width": 160 },
+        { "field": "status" },
+        { "field": "amount" },
+        { "field": "warehouse", "hidden": true }
+      ]
+    },
+    "card": { "title": "id", "fields": ["status", "amount"], "perRow": 2 },
+    "kanban": { "lane": "status", "hidden": ["SHIPPED"] }
+  }
+}

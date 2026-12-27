@@ -281,6 +281,7 @@ export interface Candle {
 /**
  * What a candlestick chart draws: one candle per period, from the shaped
  * result.
+ * @experimental
  */
 export interface CandlestickData {
   type: 'candlestick';

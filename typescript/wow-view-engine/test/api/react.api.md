@@ -1091,6 +1091,7 @@ interface DashboardDefinition {
     id: string;
     // (undocumented)
     kind: 'dashboard';
+    requires?: readonly string[];
     // (undocumented)
     title: string;
     // (undocumented)
@@ -1539,6 +1540,7 @@ interface DataViewDefinition {
     // (undocumented)
     record?: RecordCapability;
     recordNoun?: string;
+    requires?: readonly string[];
     source: string;
     timeField?: string;
     // (undocumented)
@@ -4303,6 +4305,7 @@ type ViewConfig = RecordViewConfig | AnalysisViewConfig | DashboardViewConfig;
 interface ViewConfigBase {
     // (undocumented)
     refresh: RefreshConfig;
+    requires?: readonly string[];
 }
 
 // @public

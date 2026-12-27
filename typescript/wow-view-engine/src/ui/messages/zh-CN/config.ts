@@ -29,4 +29,8 @@ export const configZhCN = {
   'config.filterMode.unknown': '这个视图的筛选模式是未知的。',
   'config.filterMode.not-simple': '这些条件要用高级编辑器才能完整显示。',
   'config.invalid': '这个视图无法读取。',
+  // 两句都不说「视图」：仪表盘也用同样的话拒绝。
+  'config.requires.invalid': '保存时用到的功能无法读取。',
+  'config.requires.unsupported':
+    '保存时用到了当前版本的应用没有的功能：{features}。',
 } satisfies Record<keyof typeof configMessages, string>;

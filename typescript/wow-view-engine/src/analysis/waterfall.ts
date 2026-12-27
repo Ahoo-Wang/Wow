@@ -46,7 +46,10 @@ export interface WaterfallStep {
   unmeasured?: true;
 }
 
-/** What a waterfall chart draws: its steps and their running total. */
+/**
+ * What a waterfall chart draws: its steps and their running total.
+ * @experimental
+ */
 export interface WaterfallData {
   type: 'waterfall';
   steps: WaterfallStep[];

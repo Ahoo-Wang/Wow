@@ -112,6 +112,10 @@ const ISSUE_HINTS: Readonly<Record<string, string>> = {
     'Omit "refresh" or set { "interval": null } to disable auto-refresh (or pass a positive integer meeting the minimum interval).',
   'config.refresh.too-long':
     'Set config.refresh to { "interval": null } or a smaller integer interval within the allowed range.',
+  'config.requires.invalid':
+    'Omit "requires" from a config you write; on a saved view it cannot be read, and the view must be saved again by the application that wrote it.',
+  'config.requires.unsupported':
+    'Omit "requires" from a config you write; a saved view that requires features this version does not have can only be opened by a newer version of the application. Do not remove it from a saved view.',
 
   // Record config hints
   'record.capability.missing':

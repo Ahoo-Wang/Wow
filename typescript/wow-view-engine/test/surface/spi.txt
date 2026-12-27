@@ -107,6 +107,7 @@ value offeredAt
 value operatorsOf
 value panelTab
 value panelsOf
+value parseCapabilities
 value plainFile
 value readInstant
 value refusalsByReason

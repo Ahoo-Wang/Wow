@@ -21,6 +21,7 @@ import {
 } from '../model/index.js';
 import { isBlankLeafValue, type FieldKindRegistry } from './fieldKind.js';
 import { readFilter } from './read.js';
+import { configRequiresIssues } from './requires.js';
 import { isFilterGroup, isFilterNode } from './tree.js';
 
 /**
@@ -69,6 +70,8 @@ export function askedConfig<C extends { filter: FilterTree }>(
   fields: readonly FieldDefinition[],
   kinds: FieldKindRegistry,
 ): C {
+  if (configRequiresIssues(config).length > 0 || !isFilterGroup(config.filter))
+    return config;
   return {
     ...config,
     filter: withoutBlankLeaves(fields, config.filter, kinds),

@@ -42,6 +42,12 @@ import { AggregationMetricTypes } from './wire.js';
 export type ViewDefinition = DataViewDefinition | DashboardDefinition;
 
 /**
+ * The names this release understands in a definition's `requires`: none, as
+ * for a config's (`VIEW_CONFIG_FEATURES`).
+ */
+export const VIEW_DEFINITION_FEATURES: ReadonlySet<string> = new Set();
+
+/**
  * A data view's definition: its source, fields, capabilities and the views it
  * ships.
  */
@@ -49,6 +55,14 @@ export interface DataViewDefinition {
   /** Must not contain ':': system view ids are composed with it. */
   id: string;
   title: string;
+  /**
+   * The features whoever reads this definition has to understand, by name,
+   * for one that is kept as JSON. A release that does not know one of them
+   * refuses the definition whole (`definition.requires.unsupported`), as
+   * `ViewConfigBase.requires` does a config. Left out or empty, it asks for
+   * none.
+   */
+  requires?: readonly string[];
   /**
    * What one record is, as a reader counts them: 「订单」, 「客户」,
    * 「定价事件」. The analysis says it as its counting unit (「计数单位：订单」)
@@ -223,6 +237,8 @@ export interface FieldGroupDefinition {
 export interface DashboardDefinition {
   id: string;
   title: string;
+  /** As `DataViewDefinition.requires`. */
+  requires?: readonly string[];
   kind: 'dashboard';
   views?: SystemView[];
 }

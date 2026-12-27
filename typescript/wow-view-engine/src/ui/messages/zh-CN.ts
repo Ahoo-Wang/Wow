@@ -12,6 +12,7 @@
  */
 
 import type { MessageKey } from './en.js';
+import type { ViewMessages } from './types.js';
 import { fileWords } from '../../runtime/reading/words.js';
 import { saveZhCN } from './zh-CN/save.js';
 import { headerZhCN } from './zh-CN/header.js';
@@ -46,7 +47,8 @@ import { reorderZhCN } from './zh-CN/reorder.js';
  * 简体中文文案，与 `en` 逐键对应。
  *
  * `satisfies Record<MessageKey, string>` 让少一个键或多一个键都成为编译错误，
- * 类型取自 `en` 本身，因为文案目录在 `kit` 之下、不向上引用。
+ * 类型取自 `en` 本身，因为文案目录在 `kit` 之下、不向上引用。对外它与 `en` 同是
+ * `ViewMessages`，声明里不承诺有哪些键。
  * `test/messages.test.tsx` 另外核对每句里的 `{param}` 占位符。
  *
  * 文案按区分文件（`zh-CN/`），与 `en` 的各区同名、同序：每区
@@ -56,7 +58,7 @@ import { reorderZhCN } from './zh-CN/reorder.js';
  * 宿主要改其中几句，把它铺开再覆盖即可：
  * `messages={{ ...zhCN, 'label.filter.apply': '确定' }}`。
  */
-export const zhCN: Readonly<Record<MessageKey, string>> = {
+export const zhCN: ViewMessages = {
   ...saveZhCN,
   ...headerZhCN,
   ...recordZhCN,

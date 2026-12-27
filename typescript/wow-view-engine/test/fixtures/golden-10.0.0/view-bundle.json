@@ -1,0 +1,68 @@
+{
+  "format": "wow-view-bundle/1",
+  "namespace": "shop",
+  "exportedAt": "2026-09-16T10:30:00.000Z",
+  "instances": [
+    {
+      "id": "bundled-record",
+      "definitionId": "orders",
+      "title": "Shipped orders",
+      "scope": "personal",
+      "revision": "1",
+      "config": {
+        "filter": {
+          "op": "and",
+          "children": [
+            { "field": "status", "operator": "in", "value": ["SHIPPED"] }
+          ]
+        },
+        "filterMode": "simple",
+        "refresh": { "interval": null },
+        "kind": "record",
+        "sort": [{ "field": "id", "direction": "asc" }],
+        "pageSize": 50,
+        "layout": "card",
+        "table": { "columns": [{ "field": "id" }] },
+        "card": { "title": "id", "fields": ["amount"] }
+      }
+    },
+    {
+      "id": "bundled-analysis",
+      "definitionId": "orders",
+      "title": "Revenue by status",
+      "scope": "shared",
+      "revision": "4",
+      "config": {
+        "filter": { "op": "and", "children": [] },
+        "filterMode": "simple",
+        "refresh": { "interval": null },
+        "kind": "analysis",
+        "groups": [{ "alias": "status", "field": "status", "type": "terms" }],
+        "metrics": [
+          {
+            "alias": "revenue",
+            "type": "numeric",
+            "function": "sum",
+            "expression": { "type": "field", "field": "amount" }
+          }
+        ],
+        "sort": [{ "alias": "revenue", "direction": "desc" }],
+        "limit": 10,
+        "layout": "table",
+        "table": { "columns": [], "totals": true },
+        "chart": {
+          "type": "pie",
+          "pie": { "category": "status", "value": "revenue" }
+        }
+      }
+    }
+  ],
+  "preferences": {
+    "orders": {
+      "revision": "2",
+      "order": ["bundled-analysis", "bundled-record"],
+      "defaultInstanceId": "bundled-record",
+      "autoRun": true
+    }
+  }
+}

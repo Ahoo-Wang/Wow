@@ -18,7 +18,8 @@ import { join } from 'node:path';
 // from their sources as docs-reference-kotlin.mjs reads the Kotlin ones
 // (D486 ②, D658 ⑤): a declaration whose TSDoc carries `@experimental`.
 // Each entry's public names come from `test/surface/*.txt`. Every public name
-// must be either `@experimental` or listed in `typescript-frozen-api.json`
+// must be either `@experimental` or listed in `typescript-frozen-api.json`,
+// by its package, but for the package's `experimentalEntries`, or by its name
 // (`unclassifiedExports`), and no frozen declaration or member may reference
 // an `@experimental` declaration — across entries or within its own entry
 // (`unmarkedExperimentalDependencies`). The compatibility page lists all
@@ -162,7 +163,7 @@ const compareEntryStem = (a, b) => {
 
 /**
  * Code entries of one package read from `test/surface/*.txt` (skipping
- * non-code surfaces such as `bin.txt`, `issues.txt`, and `messages.txt`).
+ * a surface that names no code, such as `bin.txt`).
  */
 export function packageSurfaceEntries(root, read, pkg, dir) {
   const surfaceDir = join(root, dir, 'test/surface');
@@ -252,13 +253,17 @@ export function experimentalOf(declarations) {
 
 /**
  * Checks every public surface export of `packages` against `frozen`
- * (`{ packages, entries, pendingEntries? }`):
- * - fails on any export neither marked `@experimental` nor listed frozen
- *   (`reason: 'unclassified'`);
- * - fails on any listed frozen name that is also marked `@experimental`
+ * (`{ packages, experimentalEntries?, entries, pendingEntries? }`). Every
+ * entry of a package in `packages` is frozen whole, but those in
+ * `experimentalEntries`, which are experimental whole:
+ * - fails on any export neither marked `@experimental` nor frozen, and on any
+ *   unmarked export of an experimental entry (`reason: 'unclassified'`);
+ * - fails on any frozen name that is also marked `@experimental`
  *   (`reason: 'marked-but-frozen'`);
  * - fails on any listed frozen name no longer exported by that entry
- *   (`reason: 'unknown-frozen'`).
+ *   (`reason: 'unknown-frozen'`);
+ * - fails on any experimental entry no package has, under the name `*`
+ *   (`reason: 'unknown-experimental-entry'`).
  */
 export function unclassifiedExports(
   root,
@@ -268,6 +273,7 @@ export function unclassifiedExports(
   packages = TYPESCRIPT_PACKAGES,
 ) {
   const frozenPackages = new Set(frozen.packages ?? []);
+  const experimentalEntries = new Set(frozen.experimentalEntries ?? []);
   const pendingEntries = new Set(frozen.pendingEntries ?? []);
   const frozenEntries = frozen.entries ?? {};
   const markedByEntry = markedNamesByEntry(declarations);
@@ -276,16 +282,17 @@ export function unclassifiedExports(
 
   for (const { name: pkg, dir } of packages) {
     const surfaces = packageSurfaceEntries(root, read, pkg, dir);
-    const pkgFrozen = frozenPackages.has(pkg);
     for (const { entry, names } of surfaces) {
       seenEntries.add(entry);
-      if (pkgFrozen || pendingEntries.has(entry)) continue;
+      if (pendingEntries.has(entry)) continue;
+      const experimental = experimentalEntries.has(entry);
+      const entryFrozen = frozenPackages.has(pkg) && !experimental;
       const marked = markedByEntry.get(entry) ?? new Set();
       const listed = new Set(frozenEntries[entry] ?? []);
       for (const name of names) {
         const isMarked = marked.has(name);
-        const isFrozen = listed.has(name);
-        if (!isMarked && !isFrozen)
+        const isFrozen = entryFrozen || listed.has(name);
+        if (!isMarked && (experimental || !isFrozen))
           problems.push({ entry, name, reason: 'unclassified' });
         else if (isMarked && isFrozen)
           problems.push({ entry, name, reason: 'marked-but-frozen' });
@@ -300,6 +307,10 @@ export function unclassifiedExports(
     if (seenEntries.has(entry)) continue;
     for (const name of listed)
       problems.push({ entry, name, reason: 'unknown-frozen' });
+  }
+  for (const entry of experimentalEntries) {
+    if (!seenEntries.has(entry))
+      problems.push({ entry, name: '*', reason: 'unknown-experimental-entry' });
   }
   return problems.sort(
     (a, b) =>
@@ -421,11 +432,40 @@ function parseReportBlocks(lines) {
   return blocks;
 }
 
+const isBody = (kind, block) =>
+  (kind === 'interface' || kind === 'class') && block[0].includes('{');
+
+/** The line after the member of an interface or class `block` that starts at `start`. */
+function memberEnd(block, start) {
+  let end = start + 1;
+  while (
+    end < block.length &&
+    block[end] !== '}' &&
+    !/^ {4}[^\s})\]|&>.]/.test(block[end])
+  )
+    end++;
+  return end;
+}
+
+/** `block` without the members of `owner` that `marked` holds as `owner.member`. */
+function withoutMarkedMembers(owner, block, marked) {
+  const kept = [block[0]];
+  for (let k = 1; k < block.length; k++) {
+    const member = REPORT_MEMBER.exec(block[k]);
+    const end = member ? memberEnd(block, k) : k + 1;
+    if (!member || !marked.has(`${owner}.${member[1]}`))
+      kept.push(...block.slice(k, end));
+    k = end - 1;
+  }
+  return kept;
+}
+
 /**
  * Unmarked exported declarations (or members of exported interfaces/classes)
  * in one API `report` for `entry` whose signature references an `@experimental`
  * declaration — either imported from another entry or defined in `entry`
- * itself.
+ * itself. `siblingMarked` holds the marked names of the package's entries, a
+ * member as `Owner.member`, by the entry that marks them.
  */
 export function unmarkedReportDependencies(
   report,
@@ -485,14 +525,20 @@ export function unmarkedReportDependencies(
     }
   }
   if (experimentalRefs.size === 0) return [];
-  // Propagate references through unexported helper declarations in the same report.
+  // Propagate references through unexported helper declarations in the same
+  // report. A member that its sibling entry marks passes none on: whoever
+  // names the frozen owner does not promise that member.
   let grew = true;
   while (grew) {
     grew = false;
-    for (const { isExported, name, prefixLen, block } of blocks) {
+    for (const { isExported, kind, name, prefixLen, block } of blocks) {
       if (isExported || aliasToPublic.has(name) || experimentalRefs.has(name))
         continue;
-      const body = block.join('\n').slice(prefixLen);
+      const lines =
+        siblingMarked && isBody(kind, block)
+          ? withoutMarkedMembers(name, block, siblingMarked)
+          : block;
+      const body = lines.join('\n').slice(prefixLen);
       const refs = referencedExperimental(body, experimentalRefs);
       if (refs.length > 0) {
         experimentalRefs.set(name, refs);
@@ -506,7 +552,7 @@ export function unmarkedReportDependencies(
     const publicName = isExported ? rawName : aliasToPublic.get(rawName);
     if (!publicName) continue;
     if (localMarked.has(publicName)) continue;
-    if ((kind === 'interface' || kind === 'class') && block[0].includes('{')) {
+    if (isBody(kind, block)) {
       const header = block[0].slice(0, block[0].indexOf('{'));
       recordDependent(
         found,
@@ -516,19 +562,22 @@ export function unmarkedReportDependencies(
       );
       for (let k = 1; k < block.length; k++) {
         const member = REPORT_MEMBER.exec(block[k]);
-        if (!member) continue;
-        const memberName = member[1];
-        const memberLines = [block[k]];
-        let p = k + 1;
-        while (
-          p < block.length &&
-          block[p] !== '}' &&
-          !/^ {4}(?:\/\/|[A-Za-z_$])/.test(block[p])
-        ) {
-          memberLines.push(block[p]);
-          p++;
+        if (!member) {
+          const line = block[k];
+          if (line !== '}' && !/^\s*\/\//.test(line)) {
+            recordDependent(
+              found,
+              publicName,
+              entry,
+              referencedExperimental(line, experimentalRefs),
+            );
+          }
+          continue;
         }
-        k = p - 1;
+        const memberName = member[1];
+        const end = memberEnd(block, k);
+        const memberLines = block.slice(k, end);
+        k = end - 1;
         const fullName =
           memberName === 'constructor'
             ? publicName
@@ -587,7 +636,7 @@ export function unmarkedExperimentalDependencies(
       markedByPackage.set(pkg, map);
     }
     for (const name of names) {
-      if (!name.includes('.') && !map.has(name)) map.set(name, entry);
+      if (!map.has(name)) map.set(name, entry);
     }
   }
   return packages

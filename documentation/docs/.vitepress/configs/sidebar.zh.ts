@@ -109,6 +109,7 @@ const typescriptZh: DefaultTheme.SidebarItem[] = [
             {text: '/dsl（英文）', base: '/reference/typescript/wow-client/', link: 'symbols-dsl'},
             {text: '/errors（英文）', base: '/reference/typescript/wow-client/', link: 'symbols-errors'},
             {text: '/routes（英文）', base: '/reference/typescript/wow-client/', link: 'symbols-routes'},
+            {text: '/spi（英文）', base: '/reference/typescript/wow-client/', link: 'symbols-spi'},
             {text: '/testing（英文）', base: '/reference/typescript/wow-client/', link: 'symbols-testing'},
         ],
     },

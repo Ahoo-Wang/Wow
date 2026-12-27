@@ -16,10 +16,10 @@
  * (`documentation/docs/{en,zh}/reference/typescript/wow-view-engine/`), held
  * to what they are generated from, without a build:
  *
- * - the issue-code tables of the two `issues.md` pages, rendered from
- *   `test/surface/issues.txt` and each language's catalogue between their
- *   `issue-codes:begin` / `issue-codes:end` comments — regenerate with
- *   `pnpm --filter @ahoo-wang/wow-view-engine reference:docs`;
+ * - the issue-code tables of the two `issues.md` pages, rendered from the
+ *   codes the source can raise (`raisedCodes`) and each language's catalogue
+ *   between their `issue-codes:begin` / `issue-codes:end` comments —
+ *   regenerate with `pnpm --filter @ahoo-wang/wow-view-engine reference:docs`;
  * - the English symbol index, one page per entry, which
  *   `scripts/api-report.mjs` writes from the built declarations (`test:api
  *   -u`): here its names are held to the entry's surface list and its
@@ -40,6 +40,7 @@ import {
   curatedCoverage,
   parseIndex,
 } from '../scripts/symbol-index.mjs';
+import { raisedCodes } from './fixtures/issueCodes.js';
 
 type Language = 'en' | 'zh';
 
@@ -76,13 +77,16 @@ const cell = (text: string) =>
     .replace(/>/g, '&gt;')
     .replace(/\|/g, '\\|');
 
+/** Every issue code the package can raise, sorted. */
+const CODES = raisedCodes().codes;
+
 /**
  * The issue codes, a table per namespace (the code's first segment), each
  * with the wording the language's catalogue gives it.
  */
 function issueTables(language: Language): string {
   const byNamespace = new Map<string, string[]>();
-  for (const code of listed('issues.txt')) {
+  for (const code of CODES) {
     const namespace = code.split('.')[0];
     byNamespace.set(namespace, [...(byNamespace.get(namespace) ?? []), code]);
   }

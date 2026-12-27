@@ -31,6 +31,7 @@ import { newRequestId } from './requestId.js';
 import type { ViewStore, WriteOptions } from '../store/ViewStore.js';
 import type { ManagedViewRuntime, ViewRuntime } from './viewRuntimeTypes.js';
 import type { ViewChange } from './viewChanges.js';
+import { overwritePayload } from './commandChecks.js';
 import { requireSystemPanels, type ReferenceOf } from './publish.js';
 import { applyWriteEffect, writeKey } from './writeEffects.js';
 import {
@@ -285,7 +286,7 @@ export class WriteLedger {
       return this.reload(state, runtime);
     }
     return this.dispatchWrite(
-      withRevision(state.payload, state.remote),
+      overwritePayload(state.payload, state.remote),
       runtime,
       options,
       requestId,
@@ -660,22 +661,4 @@ function refusalIssue(payload: WritePayload, error: ViewStoreError): Issue {
 
 function isRuntime(target: WriteTarget): target is ViewRuntime {
   return typeof (target as ViewRuntime).getSnapshot === 'function';
-}
-
-/** The same intent, expecting the revision a conflict reported instead. */
-function withRevision(
-  payload: WritePayload,
-  remote: ViewInstance | ViewPreferences,
-): WritePayload {
-  switch (payload.action) {
-    case 'preferences':
-      return {
-        ...payload,
-        next: { ...payload.next, revision: remote.revision },
-      };
-    case 'create':
-      return payload;
-    default:
-      return { ...payload, revision: remote.revision };
-  }
 }

@@ -11,7 +11,7 @@
 
 它是 `@ahoo-wang/wow-client` 之上的展示层，也是 `@ahoo-wang/fetcher-viewer` 的继任者。完整指南与参考见[文档站](https://wow.ahoo.me/zh/typescript/view-engine/)；本页覆盖安装、渐进式快速开始与各个入口。
 
-> **兼容性。** 从 10.0.0 起，只有主版本才会破坏公开面：除 `/spi` 外每个入口的导出，包括后端实现的 `ViewStore` 端口；CSS 合同（[什么是公开的](https://wow.ahoo.me/zh/typescript/view-engine/theming#什么是公开的)）；消息键与 issue code；以及 `wow-view-engine` 命令，`theme-check --json` 所打印的形状除外。`/spi` 是实验性的，次版本可能改动它。发布说明逐条列出每个破坏与迁移步骤；Wow 包请停在同一个次版本上，见[版本范围](https://wow.ahoo.me/zh/typescript/compatibility#version-ranges)。存储的视图按原样读取：读取时不迁移任何存储的配置，引擎读不了的配置带着它的问题打开、等待修正，从不被改写。
+> **兼容性。** 从 10.0.0 起，只有主版本才会破坏公开面：每个入口里没有标 `@experimental` 的导出，包括后端实现的 `ViewStore` 端口；CSS 合同（[什么是公开的](https://wow.ahoo.me/zh/typescript/view-engine/theming#什么是公开的)）；以及 `wow-view-engine` 命令，`theme-check --json` 所打印的形状除外。`/spi`、消息键（`MessageKey`）、issue code（`Issue.code`）、图表所画的数据（`ChartData`）以及其他标了 `@experimental` 的导出是实验性的，次版本可能改动它们：改写措辞写 `satisfies MessageOverrides`，按 code 分支留一条兜底。发布说明逐条列出每个破坏与迁移步骤；Wow 包请停在同一个次版本上，见[版本范围](https://wow.ahoo.me/zh/typescript/compatibility#version-ranges)。存储的视图按原样读取：读取时不迁移任何存储的配置，引擎读不了的配置带着它的问题打开、等待修正，从不被改写。视图或定义用到旧版本会读错的功能时，把它的名字写在 `requires` 里；不认识这个名字的版本整个拒绝它，而不是按旧的意思读其余部分。
 
 ## 安装
 

@@ -14,7 +14,10 @@
 import type { GaugeSpec, RecordData } from '../model/index.js';
 import { measure, orNull, type RowReader } from './chartRows.js';
 
-/** What a gauge draws: one value against its range. */
+/**
+ * What a gauge draws: one value against its range.
+ * @experimental
+ */
 export interface GaugeData {
   type: 'gauge';
   /** The one number, `null` when the row has none. */

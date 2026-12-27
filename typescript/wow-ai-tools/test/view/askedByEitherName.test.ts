@@ -404,6 +404,7 @@ describe('a field its source gives another name', () => {
   // Every member a view's configuration has: one it gets is to be added here.
   const RECORD: Required<RecordViewConfig> = {
     kind: 'record',
+    requires: [],
     refresh: { interval: null },
     filter: under,
     filterMode: 'advanced',
@@ -417,6 +418,7 @@ describe('a field its source gives another name', () => {
   };
   const ANALYSIS: Required<AnalysisViewConfig> = {
     kind: 'analysis',
+    requires: [],
     refresh: { interval: null },
     filter: under,
     filterMode: 'advanced',

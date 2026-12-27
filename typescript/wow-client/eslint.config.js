@@ -42,9 +42,9 @@ export default tseslint.config(
  * here is an error. The client modules at the top of src/ (commands, http,
  * queries, streams, …) build on the DSL's types only, the DSL loads no HTTP
  * code and nothing of the client, and testing/ loads no test runner. The
- * entries (src/index.ts, src/dsl.ts, src/testing.ts) only re-export.
- * verify-package.mjs still checks the built /dsl and /testing entries as a
- * second line.
+ * entries (src/index.ts, src/dsl.ts, src/spi.ts, …) only re-export.
+ * verify-package.mjs still checks the built /dsl, /spi and /testing entries as
+ * a second line.
  */
 function layerBoundaries() {
   const layer = {
@@ -102,11 +102,26 @@ function layerBoundaries() {
       ]),
     },
     {
+      // The /spi entry holds what the companion packages share, and the view
+      // engine loads it: no HTTP client code and no fetcher package.
+      files: ['src/spi.ts'],
+      rules: rule([
+        deny(
+          'spi',
+          '^\\./(commands|datasets|descriptorNumbers|http|index|manifest|queries|readAllPages|routes|state|streams)\\.js$',
+        ),
+        deny('spi', packages.fetcher),
+        deny('spi', packages.decorator),
+        deny('spi', packages.reflect),
+      ]),
+    },
+    {
       files: ['src/*.ts'],
       ignores: [
         'src/index.ts',
         'src/dsl.ts',
         'src/errors.ts',
+        'src/spi.ts',
         'src/testing.ts',
       ],
       rules: rule([

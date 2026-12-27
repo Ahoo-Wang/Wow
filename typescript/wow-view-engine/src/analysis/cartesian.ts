@@ -62,6 +62,7 @@ import {
 /**
  * What a bar, line, area or combo chart draws: the categories, each series'
  * values and the derived lines.
+ * @experimental
  */
 export interface CartesianData {
   type: 'cartesian';

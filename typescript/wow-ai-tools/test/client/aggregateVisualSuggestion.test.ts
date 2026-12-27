@@ -19,13 +19,13 @@ import {
   AggregationGroupType,
   AggregationMetricType,
   type AggregationQuery,
-  fieldLookupOf,
   FilterOperator,
   type QueryModelDescriptor,
   QuerySemanticTypes,
   QueryValueKind,
   QueryValueTypes,
 } from '@ahoo-wang/wow-client/dsl';
+import { fieldLookupOf } from '@ahoo-wang/wow-client/spi';
 import { createWowClientTools } from '../../src/client.js';
 import { buildVisualSuggestion } from '../../src/client/aggregateVisualSuggestion.js';
 import { jsonResponse, stubFetch, testFetcher } from '../fixtures/fetchStub.js';

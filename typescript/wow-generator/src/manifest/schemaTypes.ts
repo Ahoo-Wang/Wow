@@ -16,7 +16,7 @@ import {
   isComputed,
   requiredInputNames,
   schemaPartsOf,
-} from '@ahoo-wang/wow-client';
+} from '@ahoo-wang/wow-client/spi';
 import { GeneratorError } from '../api/errors';
 import { schemaConstType, schemaEnumType } from './exactNumberLiterals';
 import { resolvePropertyName } from '../naming/naming';

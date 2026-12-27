@@ -921,6 +921,7 @@ export interface DashboardDefinition {
     id: string;
     // (undocumented)
     kind: 'dashboard';
+    requires?: readonly string[];
     // (undocumented)
     title: string;
     // (undocumented)
@@ -1327,6 +1328,7 @@ export interface DataViewDefinition {
     // (undocumented)
     record?: RecordCapability;
     recordNoun?: string;
+    requires?: readonly string[];
     source: string;
     timeField?: string;
     // (undocumented)
@@ -3699,6 +3701,7 @@ export type ViewConfig = RecordViewConfig | AnalysisViewConfig | DashboardViewCo
 export interface ViewConfigBase {
     // (undocumented)
     refresh: RefreshConfig;
+    requires?: readonly string[];
 }
 
 // @public

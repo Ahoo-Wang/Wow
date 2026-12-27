@@ -18,7 +18,13 @@
  * carries the values a message needs, so the model stays free of copy.
  */
 export interface Issue {
-  /** Stable machine-readable key, e.g. `record.sort.not-sortable`. */
+  /**
+   * Machine-readable key, e.g. `record.sort.not-sortable`. A minor release may
+   * add, split or rename a code, so a branch on one needs a fallback; whether
+   * a finding blocks is its `severity`.
+   *
+   * @experimental
+   */
   code: string;
   severity: IssueSeverity;
   /** Location inside the config, e.g. `['sort', 0, 'field']`. */

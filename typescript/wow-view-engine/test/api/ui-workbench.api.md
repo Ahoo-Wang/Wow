@@ -912,6 +912,7 @@ interface DashboardDefinition {
     id: string;
     // (undocumented)
     kind: 'dashboard';
+    requires?: readonly string[];
     // (undocumented)
     title: string;
     // (undocumented)
@@ -1396,6 +1397,7 @@ interface DataViewDefinition {
     // (undocumented)
     record?: RecordCapability;
     recordNoun?: string;
+    requires?: readonly string[];
     source: string;
     timeField?: string;
     // (undocumented)
@@ -1652,7 +1654,7 @@ interface ElementTitleView {
 type EmptyWayOut = 'restore' | 'edit' | 'clear' | 'add';
 
 // @public
-export const en: Readonly<Record<MessageKey, string>>;
+export const en: ViewMessages;
 
 // @public
 const enCatalogue: {
@@ -1755,6 +1757,8 @@ const enCatalogue: {
     'label.capability.first-last': string;
     'capability.descriptor.disagrees': string;
     'capability.descriptor.unavailable': string;
+    'definition.requires.invalid': string;
+    'definition.requires.unsupported': string;
     'definition.field.search-fields-unknown': string;
     'definition.search.reference-label': string;
     'definition.field.element-search-fields-required': string;
@@ -3433,6 +3437,8 @@ const enCatalogue: {
     'config.filterMode.unknown': string;
     'config.filterMode.not-simple': string;
     'config.invalid': string;
+    'config.requires.invalid': string;
+    'config.requires.unsupported': string;
     'filter.value.expected-duration': string;
     'filter.value.duration-same-time': string;
     'filter.value.duration-from-unknown': string;
@@ -7891,6 +7897,7 @@ type ViewConfig = RecordViewConfig | AnalysisViewConfig | DashboardViewConfig;
 interface ViewConfigBase {
     // (undocumented)
     refresh: RefreshConfig;
+    requires?: readonly string[];
 }
 
 // @public
@@ -8755,7 +8762,7 @@ type WriteState = {
 type WriteTarget = ViewRuntime | WriteHandle;
 
 // @public
-export const zhCN: Readonly<Record<MessageKey, string>>;
+export const zhCN: ViewMessages;
 
 // (No @packageDocumentation comment for this package)
 

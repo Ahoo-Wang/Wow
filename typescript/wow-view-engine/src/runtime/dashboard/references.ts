@@ -21,7 +21,7 @@ import {
   referencedInstance,
   type PanelReference,
 } from '../../dashboard/index.js';
-import { issue } from '../../filter/index.js';
+import { configRequiresIssues, issue } from '../../filter/index.js';
 import { isViewCommandError } from '../write.js';
 
 /** Loads what a panel references; rejects when it is gone or unreadable. */
@@ -110,6 +110,7 @@ export class PanelReferenceLoads {
    * and no trace on screen, so its failure becomes this panel's issue.
    */
   load(config: DashboardViewConfig, awaited: boolean): boolean {
+    if (configRequiresIssues(config).length > 0) return false;
     const wanted = new Set(
       panelsOf(config)
         .map(referencedInstance)

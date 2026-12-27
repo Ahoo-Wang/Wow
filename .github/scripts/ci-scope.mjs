@@ -260,11 +260,6 @@ const RULES = [
     /^typescript\/wow-(?:client|react|generator|view-store|ai-tools)\/(?:test|expected|scripts)\//,
     [TYPESCRIPT, SDK],
   ],
-  // wow-ai-tools' selfAuditQueryAndNormalize.test.ts checks view-engine's issue surface.
-  [
-    /^typescript\/wow-view-engine\/test\/surface\/issues\.txt$/,
-    [TYPESCRIPT, SDK, VIEW_ENGINE],
-  ],
   [/^typescript\/wow-view-engine\/test\//, [TYPESCRIPT, VIEW_ENGINE]],
   // View-engine and the stories build on the client and the React hooks; the
   // site compiles its samples against the client and the generator.
@@ -561,10 +556,6 @@ const UNIT_RULES = [
   [
     /^compiler\/manifest-tools\/src\/main\/kotlin\/me\/ahoo\/wow\/manifest\/tools\/codegen\/ContractSources\.kt$/,
     () => ['wow-generator'],
-  ],
-  [
-    /^typescript\/wow-view-engine\/test\/surface\/issues\.txt$/,
-    () => ['wow-ai-tools'],
   ],
   [
     /^query\/query\/src\/main\/kotlin\/me\/ahoo\/wow\/query\/(?:descriptor\/QueryModelDescriptor|events\/UnpinnedEvents|schema\/Query(?:SchemaTypes|SemanticType|Violation)|spec\/FilterOperatorSpec)\.kt$/,

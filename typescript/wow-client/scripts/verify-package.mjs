@@ -59,6 +59,7 @@ const SURFACE_LISTS = {
   './errors': 'test/surface/errors.txt',
   './testing': 'test/surface/testing.txt',
   './routes': 'test/surface/routes.txt',
+  './spi': 'test/surface/spi.txt',
 };
 
 /** The code entries: every `exports` key but `./package.json`. */
@@ -130,9 +131,9 @@ assert.deepEqual(
   'dist holds CommonJS artifacts; package is ESM-only',
 );
 
-// 4. The DSL and errors entries load no HTTP code: none of their modules,
-//    followed through the chunks they import, imports a fetcher package or
-//    reflect-metadata (and /errors reaches no client module).
+// 4. The DSL, errors and spi entries load no HTTP code: none of their
+//    modules, followed through the chunks they import, imports a fetcher
+//    package or reflect-metadata (and /errors reaches no client module).
 const HTTP_PACKAGES =
   /from\s*["'](@ahoo-wang\/fetcher[^"']*|reflect-metadata)["']|require\(["'](@ahoo-wang\/fetcher[^"']*|reflect-metadata)["']\)/;
 const CLIENT_MODULES =
@@ -140,6 +141,7 @@ const CLIENT_MODULES =
 for (const path of [
   manifest.exports['./dsl'].import,
   manifest.exports['./errors'].import,
+  manifest.exports['./spi'].import,
 ]) {
   const seen = new Set();
   const pending = [new URL(path, packageRoot)];
@@ -229,19 +231,23 @@ const sizes = checkSizes({
   packageName: name,
   budgetFile: fileURLToPath(new URL('scripts/size-budget.json', packageRoot)),
   measured: Object.fromEntries(
-    ['.', './dsl', './errors', './testing', './routes'].map(subpath => [
-      subpath,
-      gzippedSize(
-        staticClosure(
-          fileURLToPath(new URL(manifest.exports[subpath].import, packageRoot)),
+    ['.', './dsl', './errors', './testing', './routes', './spi'].map(
+      subpath => [
+        subpath,
+        gzippedSize(
+          staticClosure(
+            fileURLToPath(
+              new URL(manifest.exports[subpath].import, packageRoot),
+            ),
+          ),
         ),
-      ),
-    ]),
+      ],
+    ),
   ),
 });
 
 console.log(
-  `${entries.length} ES-only entries resolve to one module under import and require and export at run time exactly the ${checked} values their surface lists name, the DSL and errors entries load no HTTP code, the testing entry no test runner, importing only readProblem and Hop loads no fetcher package, no CommonJS artifact or declaration map ships, and the ES entries weigh, gzipped against their ceilings, ${sizes}.`,
+  `${entries.length} ES-only entries resolve to one module under import and require and export at run time exactly the ${checked} values their surface lists name, the DSL, errors and spi entries load no HTTP code, the testing entry no test runner, importing only readProblem and Hop loads no fetcher package, no CommonJS artifact or declaration map ships, and the ES entries weigh, gzipped against their ceilings, ${sizes}.`,
 );
 
 /**

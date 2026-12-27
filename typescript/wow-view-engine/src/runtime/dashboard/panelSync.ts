@@ -22,6 +22,7 @@
  */
 
 import { dequal } from 'dequal';
+import { configRequiresIssues } from '../../filter/index.js';
 import type {
   DashboardFilters,
   DashboardViewConfig,
@@ -112,7 +113,8 @@ export class PanelSync {
     // What the filters hold, read against the board as it now is: a filter
     // taken off holds nothing, a required one never less than its default.
     const filters = this.host.values().on(applied);
-    this.host.values().askLabels(applied, filters);
+    if (configRequiresIssues(applied).length === 0)
+      this.host.values().askLabels(applied, filters);
     const panels = boardPanels({
       applied,
       issues,

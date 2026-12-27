@@ -28,6 +28,7 @@ export const ENTRIES = {
   '@ahoo-wang/wow-client/errors': 'src/errors.ts',
   '@ahoo-wang/wow-client/testing': 'src/testing.ts',
   '@ahoo-wang/wow-client/routes': 'src/routes.ts',
+  '@ahoo-wang/wow-client/spi': 'src/spi.ts',
 } as const;
 
 export type Entry = keyof typeof ENTRIES;

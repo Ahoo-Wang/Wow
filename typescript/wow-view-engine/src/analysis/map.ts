@@ -31,7 +31,10 @@ export interface MapRegion {
   value: number;
 }
 
-/** What a map chart draws: a value per region. */
+/**
+ * What a map chart draws: a value per region.
+ * @experimental
+ */
 export interface MapData {
   type: 'map';
   /** The measured regions, largest first — the order the reading lists them. */

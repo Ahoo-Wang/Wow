@@ -12,14 +12,13 @@
  */
 
 import {
-  type FieldLookup,
-  type ModelField,
   QueryValueKind,
   QueryValueTypes,
   type SensitivityDescriptor,
   SensitivityLevel,
   sensitivityLevelOf,
 } from '@ahoo-wang/wow-client/dsl';
+import type { FieldLookup, ModelField } from '@ahoo-wang/wow-client/spi';
 import type { ToolJsonObject } from '../core/contract.js';
 import { isSensitiveKey } from '../core/sensitiveKey.js';
 import { isPlainObject as isCorePlainObject } from '../core/textUtils.js';

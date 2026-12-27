@@ -14,7 +14,6 @@
 import {
   AggregationGroupType,
   AggregationMetricType,
-  fieldLookupOf,
   FilterOperator,
   QueryValueKind,
   QueryValueTypes,
@@ -23,6 +22,7 @@ import {
   type FieldDescriptor,
   type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
+import { fieldLookupOf } from '@ahoo-wang/wow-client/spi';
 import { describe, expect, it } from 'vitest';
 import {
   buildEffectiveConfidentialPaths,

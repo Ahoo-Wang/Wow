@@ -298,7 +298,7 @@ V10 的视图存储服务在 `platform/view-store`（7.2a，#4474；配置的系
 
 请求经由 wow-generator 从服务的 Manifest 基线（`platform/view-store/view-store-server/manifest/baseline.json`，服务自己的 `check` 守着它等于所服务的）生成的客户端发出，提交在 `src/generated/`，包里的 `generated.test.ts` 逐字节核对；不导出，只供手写的 store 用。服务自己的三条路由也在 Manifest 里（`routes`），生成为 `ViewStoreRoutes`（`src/generated/view-store/routes.ts`，经 `@ahoo-wang/wow-client/routes`）：
 
-- `capabilities`：`GET /view-store/capabilities`，按当前调用者答写入权限快照与 HTTP 上限（`ViewStoreCapabilities`）；
+- `capabilities`：`GET /view-store/capabilities`，按当前调用者答写入权限快照与 HTTP 上限（`ViewStoreCapabilities`）。`WowViewStore` 与引擎自己的探测（`probeRemoteViewStoreCapabilities`）用同一个严格读法（`/spi` 的 `parseCapabilities`）：缺一项或类型不对都是失败，不从坏的回答里猜权限；引擎的探测另认只有 `available: false` 一个成员的回答，读作没有视图存储；
 - `systemViews`：`GET /view-store/system-views?definitionId=`，调用者租户与应用的系统视图（配置的与存储的，`scope: "system"`）；
 - `view`：`GET /view-store/views/{id}`，按 id 一次读，服务端依次找调用者自己的个人视图、租户的共享视图、系统视图，答 `ViewEntry`（带 `scope`；系统视图另带 `source` 与 `version`）。
 

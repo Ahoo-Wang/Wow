@@ -62,8 +62,6 @@ value LifecycleCommands
 value MANIFEST_FEATURES
 value MANIFEST_FORMAT
 type  Manifest
-type  ManifestSchemaDefs
-type  ManifestSchemaObject
 type  NoAccess
 type  Operator
 value OwnStateClient
@@ -123,13 +121,6 @@ type  TextNumbersOr
 type  TransferOwner
 type  TransferSpace
 type  TransformedFrom
-type  ViewStoreAudienceCapabilities
-type  ViewStoreAudienceWriteCapabilities
-type  ViewStoreCapabilities
-type  ViewStoreDatasetWordingCapabilities
-type  ViewStoreLimits
-type  ViewStorePreferenceCapabilities
-type  ViewStoreSystemCapabilities
 type  Violation
 value WaitPlan
 type  WowClientDefaults
@@ -138,7 +129,6 @@ value WowHeaders
 value WowProblemError
 value WowRequestError
 value buildAggregateEventLogQuery
-value computedNames
 value createAggregateEventLogQuery
 value developmentCaller
 value developmentCallerHeaders
@@ -154,9 +144,7 @@ value getWowClientOptions
 value httpStatusOf
 value isCommandFailedError
 value isCommandRejectedError
-value isComputed
 value isNotFoundProblem
-value isNullAlternative
 value isProblem
 value isWowProblemError
 value isWowRequestError
@@ -173,9 +161,7 @@ value problemOf
 value readAllPages
 value readProblem
 value requestIdOf
-value requiredInputNames
 value retryOf
-value schemaPartsOf
 value setDefaultWowClientOptions
 value setWowClientOptions
 value settlesCommand

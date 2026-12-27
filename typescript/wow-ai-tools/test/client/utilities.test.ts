@@ -17,7 +17,7 @@ import {
   CommandRejectedError,
   WowProblemError,
 } from '@ahoo-wang/wow-client';
-import { fieldLookupOf } from '@ahoo-wang/wow-client/dsl';
+import { fieldLookupOf } from '@ahoo-wang/wow-client/spi';
 import {
   jsonByteLength,
   toToolJsonValue,

@@ -18,16 +18,18 @@
  */
 
 import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
-import type {
-  DataViewDefinition,
-  Issue,
-  RuntimeLimits,
-  ViewDefinition,
-  ViewInstance,
+import {
+  VIEW_DEFINITION_FEATURES,
+  type DataViewDefinition,
+  type Issue,
+  type RuntimeLimits,
+  type ViewDefinition,
+  type ViewInstance,
 } from '../model/index.js';
 import {
   isPlainObject,
   issue,
+  validateRequires,
   type FieldKindRegistry,
 } from '../filter/index.js';
 import { isOwnedPanel, panelsOf } from '../dashboard/index.js';
@@ -315,6 +317,14 @@ export class SourceCapabilities {
    * which `effective` refuses: what it marks is marked all the same.
    */
   inForce(definition: DataViewDefinition): DataViewDefinition {
+    if (
+      validateRequires(
+        definition.requires,
+        'definition',
+        VIEW_DEFINITION_FEATURES,
+      ).length > 0
+    )
+      return definition;
     const descriptor = this.cache.current(definition.source);
     return descriptor
       ? this.exactly(

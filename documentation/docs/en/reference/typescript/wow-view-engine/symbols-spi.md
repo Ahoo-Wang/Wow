@@ -121,6 +121,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first
 | `operatorsOf` | function | Operators a field actually offers: its own list narrows its kind's. | — |
 | `panelTab` | function | The tab a panel is read as sitting on: its own when the board has that tab, the first otherwise, and `null` on a board without tabs. | — |
 | `panelsOf` | function | The panels a config holds, read as the untrusted thing a stored config is. | — |
+| `parseCapabilities` | function | Reads the answer of `GET /view-store/capabilities` strictly: every permission is a boolean and every limit a non-negative integer, an unbounded `maxPageSize` being `null` or left out. | — |
 | `plainFile` | function | A view's rows as a CSV, written where no surface is, each column headed and every time, choice, reference, number and amount read as the view's own export does it (`viewFile`). | — |
 | `readInstant` | function | The instant one of this kind's values names, or `undefined` when it names none. | — |
 | `refusalsByReason` | function | — | — |

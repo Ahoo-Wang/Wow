@@ -59,6 +59,7 @@ const ENTRIES = {
   'dist/errors.d.ts': 'errors',
   'dist/testing.d.ts': 'testing',
   'dist/routes.d.ts': 'routes',
+  'dist/spi.d.ts': 'spi',
 };
 
 /** Report name → the entry it reports and its symbol index page. */
@@ -77,6 +78,7 @@ const PAGES = {
     entry: '@ahoo-wang/wow-client/routes',
     page: 'symbols-routes.md',
   },
+  spi: { entry: '@ahoo-wang/wow-client/spi', page: 'symbols-spi.md' },
 };
 
 /** The site's reference folder of this package, where the index pages go. */

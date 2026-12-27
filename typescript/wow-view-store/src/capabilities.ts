@@ -17,6 +17,7 @@ import {
   type ViewScope,
   viewPermissionsFromCapabilities,
 } from '@ahoo-wang/wow-view-engine';
+import { parseCapabilities } from '@ahoo-wang/wow-view-engine/spi';
 import { failureOf, guard } from './errors.js';
 import type { ViewStoreRoutes } from './generated/view-store/routes.js';
 
@@ -145,79 +146,4 @@ export function probeCapabilities(
 
 function isUnavailableStatus(status: number | undefined): boolean {
   return status === 404 || status === 501;
-}
-
-function parseCapabilities(raw: unknown): ViewStoreCapabilities {
-  const root = expectRecord(raw, 'capabilities');
-  const audiences = expectRecord(root.audiences, 'audiences');
-  const personal = expectAudience(audiences.personal, 'audiences.personal');
-  const shared = expectAudience(audiences.shared, 'audiences.shared');
-  const system = expectRecord(audiences.system, 'audiences.system');
-  const preferences = expectRecord(root.preferences, 'preferences');
-  const datasetWording = expectRecord(root.datasetWording, 'datasetWording');
-  const limits = expectRecord(root.limits, 'limits');
-  return {
-    available: expectBool(root.available, 'available'),
-    audiences: {
-      personal,
-      shared,
-      system: { edit: expectBool(system.edit, 'audiences.system.edit') },
-    },
-    changeAudience: expectBool(root.changeAudience, 'changeAudience'),
-    preferences: {
-      reorder: expectBool(preferences.reorder, 'preferences.reorder'),
-      setDefault: expectBool(preferences.setDefault, 'preferences.setDefault'),
-    },
-    datasetWording: {
-      edit: expectBool(datasetWording.edit, 'datasetWording.edit'),
-    },
-    limits: {
-      maxPageSize: expectNullableLimit(
-        limits.maxPageSize,
-        'limits.maxPageSize',
-      ),
-      maxViewConfigBytes: expectNonNegativeInt(
-        limits.maxViewConfigBytes,
-        'limits.maxViewConfigBytes',
-      ),
-    },
-  };
-}
-
-function expectRecord(value: unknown, name: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new SyntaxError(`Invalid view-store ${name} payload`);
-  }
-  return value as Record<string, unknown>;
-}
-
-function expectAudience(value: unknown, name: string): AudienceCapabilities {
-  const rec = expectRecord(value, name);
-  return {
-    create: expectBool(rec.create, `${name}.create`),
-    save: expectBool(rec.save, `${name}.save`),
-    rename: expectBool(rec.rename, `${name}.rename`),
-    delete: expectBool(rec.delete, `${name}.delete`),
-  };
-}
-
-function expectBool(value: unknown, name: string): boolean {
-  if (typeof value !== 'boolean') {
-    throw new SyntaxError(`Invalid view-store ${name}: expected boolean`);
-  }
-  return value;
-}
-
-function expectNonNegativeInt(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-    throw new SyntaxError(
-      `Invalid view-store ${name}: expected non-negative integer`,
-    );
-  }
-  return value;
-}
-
-function expectNullableLimit(value: unknown, name: string): number | null {
-  if (value === null || value === undefined) return null;
-  return expectNonNegativeInt(value, name);
 }
