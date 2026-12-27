@@ -44,8 +44,10 @@ internal object LostNamesAudit {
     )
 
     internal data class ParallelWalkResult(
-        val renames: Map<String, String>,
+        val renames: Map<String, Set<String>>,
         val unionToPlain: Map<String, String>,
+        val sanctionedDroppedClasses: Set<String> = emptySet(),
+        val sanctionedDroppedUnions: Set<String> = emptySet(),
     )
 
     fun checkAndPruneUncompared(
@@ -86,9 +88,9 @@ internal object LostNamesAudit {
             collector,
             refusals,
         )
-        checkUncomparedClasses(carried, oldReachable, currentByClass, refusals)
-        checkUncomparedGivenUp(oldGivenUp, oldReachable, currentByClass, refusals)
-        checkUncomparedSubtypes(carried, oldReachable, collector, refusals)
+        checkUncomparedClasses(carried, oldReachable, walk.sanctionedDroppedClasses, currentByClass, refusals)
+        checkUncomparedGivenUp(oldGivenUp, oldReachable, walk.sanctionedDroppedClasses, currentByClass, refusals)
+        checkUncomparedSubtypes(carried, oldReachable, walk.sanctionedDroppedUnions, collector, refusals)
         refusals += unmatchedRefusals(
             existing.manifest,
             current,
@@ -103,7 +105,7 @@ internal object LostNamesAudit {
     private fun applyUncomparedUnionToPlain(
         unionToPlain: Map<String, String>,
         existingLost: LostNames,
-        renames: Map<String, String>,
+        renames: Map<String, Set<String>>,
         currentByClass: Map<String, MergedClassReads>,
         collector: LostNames.Collector,
         refusals: MutableList<ManifestChange>,
@@ -113,7 +115,8 @@ internal object LostNamesAudit {
             if (byId.isEmpty()) return@forEach
             collector.markSubtypeUsed(oldKey)
             val owner = oldKey.substringBefore('#')
-            collector.markSubtypeUsed((renames[owner] ?: owner) + oldKey.substring(owner.length))
+            val suffix = oldKey.substring(owner.length)
+            renames[owner].orEmpty().forEach { target -> collector.markSubtypeUsed(target + suffix) }
             val info = currentByClass[newCls] ?: return@forEach
             val eventRead = EventRead(info.held)
             val remaining = mutableSetOf<String>()
@@ -134,6 +137,7 @@ internal object LostNamesAudit {
     private fun checkUncomparedClasses(
         carried: LostNames,
         oldReachable: ReachableKeys,
+        sanctionedDropped: Set<String>,
         currentByClass: Map<String, MergedClassReads>,
         refusals: MutableList<ManifestChange>,
     ) {
@@ -144,7 +148,7 @@ internal object LostNamesAudit {
                 priorLost.filter { it in info.readNames }.forEach { name ->
                     refusals += eventRead.refusal("${info.path}.$name", "'$name' of $cls ${eventRead.held.rule}")
                 }
-            } else {
+            } else if (cls !in sanctionedDropped) {
                 val origin = oldReachable.classes[cls] ?: return@forEach
                 val eventRead = EventRead(origin.held)
                 priorLost.forEach { name ->
@@ -161,6 +165,7 @@ internal object LostNamesAudit {
     private fun checkUncomparedGivenUp(
         oldGivenUp: Map<String, Pair<Set<String>, BodyOrigin>>,
         oldReachable: ReachableKeys,
+        sanctionedDropped: Set<String>,
         currentByClass: Map<String, MergedClassReads>,
         refusals: MutableList<ManifestChange>,
     ) {
@@ -169,7 +174,7 @@ internal object LostNamesAudit {
             val info = currentByClass[cls]
             if (info != null) {
                 checkClassGivenUp(cls, info, EventRead(info.held), priorGivenUp, refusals)
-            } else {
+            } else if (cls !in sanctionedDropped) {
                 val bodyOrigin = oldReachable.classes[cls] ?: origin
                 val eventRead = EventRead(bodyOrigin.held)
                 priorGivenUp.forEach { name ->
@@ -186,11 +191,12 @@ internal object LostNamesAudit {
     private fun checkUncomparedSubtypes(
         carried: LostNames,
         oldReachable: ReachableKeys,
+        sanctionedDropped: Set<String>,
         collector: LostNames.Collector,
         refusals: MutableList<ManifestChange>,
     ) {
         carried.subtypes.forEach { (key, byId) ->
-            if (key in collector.usedSubtypes) return@forEach
+            if (key in collector.usedSubtypes || key in sanctionedDropped) return@forEach
             val origin = oldReachable.unions[key] ?: return@forEach
             val eventRead = EventRead(origin.held)
             val fields = byId.entries.joinToString(", ") { (id, names) -> "$id=${names.sorted()}" }
@@ -203,18 +209,18 @@ internal object LostNamesAudit {
 
     fun unmatchedRefusals(
         existing: Manifest,
-        current: Manifest,
+        @Suppress("UNUSED_PARAMETER") current: Manifest,
         existingLost: LostNames,
         usedClasses: Set<String>,
         usedSubtypes: Set<String>,
-        remappedClasses: Map<String, String> = emptyMap(),
+        remappedClasses: Map<String, Set<String>> = emptyMap(),
     ): List<ManifestChange> {
         if (existingLost.isEmpty()) return emptyList()
-        val dropped = collectDroppedReachable(existing, current)
+        val baselineReachable = collectBaselineReachable(existing)
         val refusals = mutableListOf<ManifestChange>()
         existingLost.classes.keys.sorted().forEach { cls ->
-            val mapped = remappedClasses[cls] ?: cls
-            if (cls !in usedClasses && mapped !in usedClasses && cls !in dropped.classes) {
+            val targets = remappedClasses[cls].orEmpty() + cls
+            if (targets.none { it in usedClasses } && cls !in baselineReachable.classes) {
                 refusals += ManifestChange(
                     ChangeKind.UNREADABLE,
                     "${Baseline.LOST_NAMES}.$CLASSES[$cls]",
@@ -226,8 +232,9 @@ internal object LostNamesAudit {
         }
         existingLost.subtypes.keys.sorted().forEach { key ->
             val owner = key.substringBefore('#')
-            val mapped = (remappedClasses[owner] ?: owner) + key.substring(owner.length)
-            if (key !in usedSubtypes && mapped !in usedSubtypes && key !in dropped.unions) {
+            val suffix = key.substring(owner.length)
+            val targets = remappedClasses[owner].orEmpty().map { it + suffix } + key
+            if (targets.none { it in usedSubtypes } && key !in baselineReachable.unions) {
                 refusals += ManifestChange(
                     ChangeKind.UNREADABLE,
                     "${Baseline.LOST_NAMES}.$SUBTYPES[$key]",
@@ -242,31 +249,15 @@ internal object LostNamesAudit {
         return refusals
     }
 
-    private fun collectDroppedReachable(existing: Manifest, current: Manifest): ReachableKeys {
-        val droppedSchemas = mutableListOf<String>()
-        existing.contexts.forEach { oldContext ->
-            val currentContext = current.contexts.firstOrNull { it.name == oldContext.name }
-            oldContext.aggregates.forEach { oldAgg ->
-                val currentAgg = currentContext?.aggregates?.firstOrNull { it.name == oldAgg.name }
-                val scope = "${oldContext.name}.${oldAgg.name}"
-                val same = { left: String, right: String -> sameStoredName(scope, left, right) }
-                oldAgg.events.forEach { oldEvent ->
-                    val matched = currentAgg?.events?.firstOrNull {
-                        it.name == oldEvent.name || it.aliases.any { alias -> same(oldEvent.name, alias) }
-                    }
-                    if (matched == null || matched.revision != oldEvent.revision) {
-                        droppedSchemas += oldEvent.schema
-                    }
-                }
-                oldAgg.commands.forEach { oldCommand ->
-                    val matched = currentAgg?.commands?.firstOrNull {
-                        it.name == oldCommand.name || it.aliases.any { alias -> same(oldCommand.name, alias) }
-                    }
-                    if (matched == null) droppedSchemas += oldCommand.schema
-                }
+    private fun collectBaselineReachable(existing: Manifest): ReachableKeys {
+        val schemas = mutableListOf<String>()
+        existing.contexts.forEach { context ->
+            context.aggregates.forEach { agg ->
+                agg.events.forEach { schemas += it.schema }
+                agg.commands.forEach { schemas += it.schema }
             }
         }
-        val bodies = droppedSchemas.map { KeptBody("", it, it, HeldBy.records(1)) }
+        val bodies = schemas.map { KeptBody("", it, it, HeldBy.records(1)) }
         return LostNamesWalk.collectReachable(bodies, existing.defs, emptyMap())
     }
 
@@ -363,7 +354,7 @@ internal object LostNamesAudit {
     private fun collectOldGivenUp(
         kept: List<KeptBody>,
         defs: Map<String, Any?>,
-        renames: Map<String, String>,
+        renames: Map<String, Set<String>>,
     ): Map<String, Pair<Set<String>, BodyOrigin>> {
         val names = linkedMapOf<String, MutableSet<String>>()
         val origins = linkedMapOf<String, BodyOrigin>()
@@ -372,8 +363,10 @@ internal object LostNamesAudit {
             val reachable = SchemaWalk.reachable(listOf(Manifest.schemaKey(body.oldSchema)), defs)
             reachable.values.forEach { node ->
                 collectObjectSchemas(node, defs) { reads ->
-                    val cls = reads.className?.let { renames[it] ?: it } ?: return@collectObjectSchemas
-                    if (reads.givenUp.isNotEmpty()) {
+                    val rawCls = reads.className ?: return@collectObjectSchemas
+                    if (reads.givenUp.isEmpty()) return@collectObjectSchemas
+                    val targets = renames[rawCls].orEmpty().ifEmpty { setOf(rawCls) }
+                    targets.forEach { cls ->
                         names.getOrPut(cls) { linkedSetOf() } += reads.givenUp
                         origins.putIfAbsent(cls, origin)
                     }

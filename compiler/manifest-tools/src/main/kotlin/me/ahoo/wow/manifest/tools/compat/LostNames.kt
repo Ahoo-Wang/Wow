@@ -41,20 +41,23 @@ internal data class LostNames(
 
     fun subtypesOf(baseClass: String): Map<String, Set<String>> = subtypes[baseClass].orEmpty()
 
-    /** Remaps class keys (and `<class>#<path>` subtype keys) according to [renames]. */
-    fun remap(renames: Map<String, String>): LostNames {
+    /** Remaps class keys (and `<class>#<path>` subtype keys) to every target class named in [renames]. */
+    fun remap(renames: Map<String, Set<String>>): LostNames {
         if (renames.isEmpty() || isEmpty()) return this
         val nextClasses = linkedMapOf<String, MutableSet<String>>()
         classes.forEach { (cls, names) ->
-            nextClasses.getOrPut(renames[cls] ?: cls) { linkedSetOf() } += names
+            val targets = renames[cls].orEmpty().ifEmpty { setOf(cls) }
+            targets.forEach { target -> nextClasses.getOrPut(target) { linkedSetOf() } += names }
         }
         val nextSubtypes = linkedMapOf<String, MutableMap<String, MutableSet<String>>>()
         subtypes.forEach { (key, byId) ->
             val owner = key.substringBefore('#')
             val suffix = key.substring(owner.length)
-            val mappedKey = (renames[owner] ?: owner) + suffix
-            val bucket = nextSubtypes.getOrPut(mappedKey) { linkedMapOf() }
-            byId.forEach { (id, names) -> bucket.getOrPut(id) { linkedSetOf() } += names }
+            val targets = renames[owner].orEmpty().ifEmpty { setOf(owner) }
+            targets.forEach { target ->
+                val bucket = nextSubtypes.getOrPut(target + suffix) { linkedMapOf() }
+                byId.forEach { (id, names) -> bucket.getOrPut(id) { linkedSetOf() } += names }
+            }
         }
         return LostNames(
             classes = nextClasses.mapValues { (_, v) -> v.toSortedSet() }.toSortedMap(),
@@ -219,7 +222,7 @@ internal data class LostNames(
             existingLost: LostNames,
             usedClasses: Set<String>,
             usedSubtypes: Set<String>,
-            remappedClasses: Map<String, String> = emptyMap(),
+            remappedClasses: Map<String, Set<String>> = emptyMap(),
         ): List<ManifestChange> =
             LostNamesAudit.unmatchedRefusals(
                 existing,
@@ -227,7 +230,7 @@ internal data class LostNames(
                 existingLost,
                 usedClasses,
                 usedSubtypes,
-                remappedClasses
+                remappedClasses,
             )
 
         private fun unreadable(file: File, reason: String): Nothing = throw UnreadableBaselineException(file, reason)
@@ -279,4 +282,27 @@ internal fun objectOwnerClass(schema: Map<String, Any?>, defs: Map<String, Any?>
     if (SchemaCompatibility.ALTERNATIVES.any { it in schema }) return null
     val own = SchemaShapes.parts(schema, defs).firstOrNull { TYPE in it } ?: schema
     return (own[CLASS_KEYWORD] as? String).takeUnless { JsonReading.wraps(schema, defs) }
+}
+
+/** Records each side's nearest enclosing named object so property-level unions keep a stable key. */
+internal fun SchemaCompatibility.Comparison.updateEnclosingOwner(
+    path: String,
+    old: Map<String, Any?>,
+    new: Map<String, Any?>,
+) {
+    val oldClass = objectOwnerClass(old, schemas.baselineDefs)
+    val newClass = objectOwnerClass(new, schemas.currentDefs)
+    if (oldClass != null || newClass != null) {
+        enclosingOwner = enclosingOwner.update(path, oldClass, newClass)
+    }
+}
+
+/** The polymorphic base class `x-wow-class` of [schema] (unwrapping a nullable one-subtype union if needed). */
+internal fun baseClassOf(schema: Map<String, Any?>, defs: Map<String, Any?>): String? {
+    (schema[CLASS_KEYWORD] as? String)?.let { return it }
+    val keyword = SchemaCompatibility.ALTERNATIVES.singleOrNull { it in schema } ?: return null
+    val alternatives = SchemaShapes.requireList(schema, keyword) ?: return null
+    val nonNull = alternatives.filterNot { SchemaShapes.types(SchemaShapes.resolve(it, defs)) == setOf(SchemaShapes.NULL) }
+    val sole = nonNull.singleOrNull() ?: return null
+    return SchemaShapes.resolve(sole, defs)[CLASS_KEYWORD] as? String
 }

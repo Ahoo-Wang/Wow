@@ -19,14 +19,20 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PREFIX_ITEMS
 
 internal object LostNamesWalk {
+    private class WalkState(
+        val renames: MutableMap<String, MutableSet<String>> = linkedMapOf(),
+        val unionToPlain: MutableMap<String, String> = linkedMapOf(),
+        val sanctionedClasses: MutableSet<String> = linkedSetOf(),
+        val sanctionedUnions: MutableSet<String> = linkedSetOf(),
+        val seen: MutableSet<Pair<Any?, Any?>> = mutableSetOf(),
+    )
+
     fun walkParallelBodies(
         kept: List<LostNamesAudit.KeptBody>,
         oldDefs: Map<String, Any?>,
         newDefs: Map<String, Any?>,
     ): LostNamesAudit.ParallelWalkResult {
-        val renames = linkedMapOf<String, String>()
-        val unionToPlain = linkedMapOf<String, String>()
-        val seen = mutableSetOf<Pair<Any?, Any?>>()
+        val state = WalkState()
         kept.forEach { body ->
             walkPair(
                 mapOf("\$ref" to body.oldSchema),
@@ -35,12 +41,15 @@ internal object LostNamesWalk {
                 newDefs,
                 EnclosingOwner(),
                 "",
-                renames,
-                unionToPlain,
-                seen,
+                state,
             )
         }
-        return LostNamesAudit.ParallelWalkResult(renames, unionToPlain)
+        return LostNamesAudit.ParallelWalkResult(
+            state.renames,
+            state.unionToPlain,
+            state.sanctionedClasses,
+            state.sanctionedUnions,
+        )
     }
 
     private fun walkPair(
@@ -50,35 +59,23 @@ internal object LostNamesWalk {
         newDefs: Map<String, Any?>,
         enclosing: EnclosingOwner,
         path: String,
-        renames: MutableMap<String, String>,
-        unionToPlain: MutableMap<String, String>,
-        seen: MutableSet<Pair<Any?, Any?>>,
+        state: WalkState,
     ) {
         val pair = if (SchemaShapes.refers(oldRaw) && SchemaShapes.refers(newRaw)) oldRaw to newRaw else null
-        if (pair != null && !seen.add(pair)) return
+        if (pair != null && !state.seen.add(pair)) return
         val old = SchemaShapes.resolve(oldRaw, oldDefs)
         val new = SchemaShapes.resolve(newRaw, newDefs)
         val unionOld = asUnionAgainst(old, new, oldDefs)
         val unionNew = asUnionAgainst(new, old, newDefs)
         val oldIsUnion = SchemaCompatibility.ALTERNATIVES.any { it in unionOld }
         val newIsUnion = SchemaCompatibility.ALTERNATIVES.any { it in unionNew }
-        recordPairMapping(old, new, oldIsUnion, newIsUnion, oldDefs, newDefs, enclosing, path, renames, unionToPlain)
+        recordPairMapping(old, new, oldIsUnion, newIsUnion, oldDefs, newDefs, enclosing, path, state)
         val nextEnclosing = nextEnclosing(enclosing, path, old, new, oldDefs, newDefs)
         if (oldIsUnion && newIsUnion) {
-            walkUnionAlternatives(
-                unionOld,
-                unionNew,
-                oldDefs,
-                newDefs,
-                nextEnclosing,
-                path,
-                renames,
-                unionToPlain,
-                seen,
-            )
+            walkUnionAlternatives(unionOld, unionNew, oldDefs, newDefs, nextEnclosing, path, state)
         }
-        walkObjectMembers(old, new, oldDefs, newDefs, nextEnclosing, path, renames, unionToPlain, seen)
-        walkCollectionMembers(old, new, oldDefs, newDefs, nextEnclosing, path, renames, unionToPlain, seen)
+        walkObjectMembers(old, new, oldDefs, newDefs, nextEnclosing, path, state)
+        walkCollectionMembers(old, new, oldDefs, newDefs, nextEnclosing, path, state)
     }
 
     private fun recordPairMapping(
@@ -90,26 +87,27 @@ internal object LostNamesWalk {
         newDefs: Map<String, Any?>,
         enclosing: EnclosingOwner,
         path: String,
-        renames: MutableMap<String, String>,
-        unionToPlain: MutableMap<String, String>,
+        state: WalkState,
     ) {
         val oldCls = objectOwnerClass(old, oldDefs)
         val newCls = objectOwnerClass(new, newDefs)
-        recordRename(oldCls, newCls, renames)
+        recordRename(oldCls, newCls, state.renames)
         if (oldIsUnion && newIsUnion) {
-            recordRename(baseClassOf(old, oldDefs), baseClassOf(new, newDefs), renames)
+            recordRename(baseClassOf(old, oldDefs), baseClassOf(new, newDefs), state.renames)
         }
         val oldUnion = oldIsUnion || soleMember(old) != null
         val becamePlain = oldUnion && !newIsUnion && soleMember(new) == null
         if (becamePlain && newCls != null) {
             listOfNotNull(baseClassOf(old, oldDefs), enclosing.keyFor(path, baselineSide = true)).forEach { key ->
-                unionToPlain.putIfAbsent(key, newCls)
+                state.unionToPlain.putIfAbsent(key, newCls)
             }
         }
     }
 
-    private fun recordRename(oldName: String?, newName: String?, renames: MutableMap<String, String>) {
-        if (oldName != null && newName != null && oldName != newName) renames.putIfAbsent(oldName, newName)
+    private fun recordRename(oldName: String?, newName: String?, renames: MutableMap<String, MutableSet<String>>) {
+        if (oldName != null && newName != null) {
+            renames.getOrPut(oldName) { linkedSetOf() } += newName
+        }
     }
 
     private fun nextEnclosing(
@@ -132,15 +130,13 @@ internal object LostNamesWalk {
         newDefs: Map<String, Any?>,
         enclosing: EnclosingOwner,
         path: String,
-        renames: MutableMap<String, String>,
-        unionToPlain: MutableMap<String, String>,
-        seen: MutableSet<Pair<Any?, Any?>>,
+        state: WalkState,
     ) {
         val (before, after) = SubtypeIds.paired(old, oldDefs, new, newDefs)
         val afterById = after.mapNotNull { sub -> sub.id?.let { it to sub } }.toMap()
         before.forEach { oldSub ->
             val newSub = oldSub.id?.let(afterById::get) ?: return@forEach
-            walkPair(oldSub.body, newSub.body, oldDefs, newDefs, enclosing, path, renames, unionToPlain, seen)
+            walkPair(oldSub.body, newSub.body, oldDefs, newDefs, enclosing, path, state)
         }
     }
 
@@ -151,32 +147,56 @@ internal object LostNamesWalk {
         newDefs: Map<String, Any?>,
         enclosing: EnclosingOwner,
         path: String,
-        renames: MutableMap<String, String>,
-        unionToPlain: MutableMap<String, String>,
-        seen: MutableSet<Pair<Any?, Any?>>,
+        state: WalkState,
     ) {
         val oldProps = SchemaShapes.objectProperties(old, oldDefs)
         val newProps = SchemaShapes.objectProperties(new, newDefs)
-        if (oldProps.isEmpty() || newProps.isEmpty()) return
+        if (oldProps.isEmpty()) return
         val newReads = ObjectReads(new, newDefs)
         oldProps.forEach { (oldName, oldSchema) ->
             val targetName = when {
                 oldName in newProps -> oldName
                 else -> newReads.of(oldName).by.singleOrNull()?.takeIf { it in newProps }
-            } ?: return@forEach
+            }
+            if (targetName == null) {
+                if (oldName in newReads.givenUp || newReads.of(oldName).computed) {
+                    recordSanctionedDrop(oldSchema, oldDefs, enclosing, "$path.$oldName", state)
+                }
+                return@forEach
+            }
+            val newPropSchema = newProps[targetName]
+            if (newReads.of(targetName).computed || isWidenedFreeObject(oldSchema, newPropSchema, oldDefs, newDefs)) {
+                recordSanctionedDrop(oldSchema, oldDefs, enclosing, "$path.$oldName", state)
+            }
             val childOwner = enclosing.withAlias(oldName, targetName)
-            walkPair(
-                oldSchema,
-                newProps[targetName],
-                oldDefs,
-                newDefs,
-                childOwner,
-                "$path.$targetName",
-                renames,
-                unionToPlain,
-                seen,
-            )
+            walkPair(oldSchema, newPropSchema, oldDefs, newDefs, childOwner, "$path.$targetName", state)
         }
+    }
+
+    private fun isWidenedFreeObject(
+        oldRaw: Any?,
+        newRaw: Any?,
+        oldDefs: Map<String, Any?>,
+        newDefs: Map<String, Any?>,
+    ): Boolean {
+        val newResolved = SchemaShapes.resolve(newRaw, newDefs)
+        val oldResolved = SchemaShapes.resolve(oldRaw, oldDefs)
+        return objectOwnerClass(oldResolved, oldDefs) != null && holdsAnyObject(newResolved, newDefs)
+    }
+
+    private fun recordSanctionedDrop(
+        oldSchema: Any?,
+        oldDefs: Map<String, Any?>,
+        enclosing: EnclosingOwner,
+        path: String,
+        state: WalkState,
+    ) {
+        val classes = linkedMapOf<String, LostNamesAudit.BodyOrigin>()
+        val unions = linkedMapOf<String, LostNamesAudit.BodyOrigin>()
+        val origin = LostNamesAudit.BodyOrigin("", HeldBy.records(1))
+        walkReachable(oldSchema, oldDefs, enclosing, path, origin, emptyMap(), classes, unions, mutableSetOf())
+        state.sanctionedClasses += classes.keys
+        state.sanctionedUnions += unions.keys
     }
 
     private fun walkCollectionMembers(
@@ -186,35 +206,33 @@ internal object LostNamesWalk {
         newDefs: Map<String, Any?>,
         enclosing: EnclosingOwner,
         path: String,
-        renames: MutableMap<String, String>,
-        unionToPlain: MutableMap<String, String>,
-        seen: MutableSet<Pair<Any?, Any?>>,
+        state: WalkState,
     ) {
         if (ITEMS in old && ITEMS in new) {
-            walkPair(old[ITEMS], new[ITEMS], oldDefs, newDefs, enclosing, "$path[]", renames, unionToPlain, seen)
+            walkPair(old[ITEMS], new[ITEMS], oldDefs, newDefs, enclosing, "$path[]", state)
         }
         val oldPrefix = SchemaShapes.requireList(old, PREFIX_ITEMS).orEmpty()
         val newPrefix = SchemaShapes.requireList(new, PREFIX_ITEMS).orEmpty()
         oldPrefix.zip(newPrefix).forEachIndexed { idx, (o, n) ->
-            walkPair(o, n, oldDefs, newDefs, enclosing, "$path[$idx]", renames, unionToPlain, seen)
+            walkPair(o, n, oldDefs, newDefs, enclosing, "$path[$idx]", state)
         }
         val oldAdd = old[ADDITIONAL_PROPERTIES] as? Map<*, *>
         val newAdd = new[ADDITIONAL_PROPERTIES] as? Map<*, *>
         if (oldAdd != null && newAdd != null) {
-            walkPair(oldAdd, newAdd, oldDefs, newDefs, enclosing, "$path{}", renames, unionToPlain, seen)
+            walkPair(oldAdd, newAdd, oldDefs, newDefs, enclosing, "$path{}", state)
         }
     }
 
     fun collectReachable(
         bodies: List<LostNamesAudit.KeptBody>,
         defs: Map<String, Any?>,
-        renames: Map<String, String>,
+        renames: Map<String, Set<String>>,
     ): LostNamesAudit.ReachableKeys {
         val classes = linkedMapOf<String, LostNamesAudit.BodyOrigin>()
         val unions = linkedMapOf<String, LostNamesAudit.BodyOrigin>()
         bodies.forEach { body ->
             val origin = LostNamesAudit.BodyOrigin(body.path, body.held)
-            val seen = mutableSetOf<Any?>()
+            val seen = mutableSetOf<Pair<Any?, String?>>()
             walkReachable(
                 mapOf("\$ref" to body.oldSchema),
                 defs,
@@ -236,14 +254,14 @@ internal object LostNamesWalk {
         enclosing: EnclosingOwner,
         path: String,
         origin: LostNamesAudit.BodyOrigin,
-        renames: Map<String, String>,
+        renames: Map<String, Set<String>>,
         classes: MutableMap<String, LostNamesAudit.BodyOrigin>,
         unions: MutableMap<String, LostNamesAudit.BodyOrigin>,
-        seen: MutableSet<Any?>,
+        seen: MutableSet<Pair<Any?, String?>>,
     ) {
-        if (SchemaShapes.refers(raw) && !seen.add(raw)) return
         val resolved = SchemaShapes.resolve(raw, defs)
         recordReachableNode(resolved, defs, enclosing, path, origin, renames, classes, unions)
+        if (SchemaShapes.refers(raw) && !seen.add(raw to enclosing.oldClass)) return
         val nextCls = objectOwnerClass(resolved, defs)
         val nextEnclosing = if (nextCls != null) enclosing.update(path, nextCls, nextCls) else enclosing
         walkReachableChildren(resolved, defs, nextEnclosing, path, origin, renames, classes, unions, seen)
@@ -255,25 +273,28 @@ internal object LostNamesWalk {
         enclosing: EnclosingOwner,
         path: String,
         origin: LostNamesAudit.BodyOrigin,
-        renames: Map<String, String>,
+        renames: Map<String, Set<String>>,
         classes: MutableMap<String, LostNamesAudit.BodyOrigin>,
         unions: MutableMap<String, LostNamesAudit.BodyOrigin>,
     ) {
         objectOwnerClass(resolved, defs)?.let { cls ->
-            classes.putIfAbsent(renames[cls] ?: cls, origin)
+            val targets = renames[cls].orEmpty().ifEmpty { setOf(cls) }
+            targets.forEach { target -> classes.putIfAbsent(target, origin) }
         }
         if (!isPolymorphicNode(resolved, defs)) return
         val keys = listOfNotNull(baseClassOf(resolved, defs), enclosing.keyFor(path, baselineSide = true))
         keys.forEach { key ->
             val owner = key.substringBefore('#')
-            val mapped = (renames[owner] ?: owner) + key.substring(owner.length)
-            unions.putIfAbsent(mapped, origin)
+            val suffix = key.substring(owner.length)
+            val targets = renames[owner].orEmpty().ifEmpty { setOf(owner) }
+            targets.forEach { target -> unions.putIfAbsent(target + suffix, origin) }
         }
     }
 
     private fun isPolymorphicNode(resolved: Map<String, Any?>, defs: Map<String, Any?>): Boolean {
-        if (SchemaCompatibility.ALTERNATIVES.any { it in resolved } || soleMember(resolved) != null) return true
-        return isObject(resolved, defs) && SubtypeIds.typeIdPropertyOf(resolved, defs) != null
+        val effective = unwrapNullableAlternative(resolved, defs) ?: resolved
+        if (SchemaCompatibility.ALTERNATIVES.any { it in effective } || soleMember(effective) != null) return true
+        return isObject(effective, defs) && SubtypeIds.typeIdPropertyOf(effective, defs) != null
     }
 
     private fun walkReachableChildren(
@@ -282,10 +303,10 @@ internal object LostNamesWalk {
         enclosing: EnclosingOwner,
         path: String,
         origin: LostNamesAudit.BodyOrigin,
-        renames: Map<String, String>,
+        renames: Map<String, Set<String>>,
         classes: MutableMap<String, LostNamesAudit.BodyOrigin>,
         unions: MutableMap<String, LostNamesAudit.BodyOrigin>,
-        seen: MutableSet<Any?>,
+        seen: MutableSet<Pair<Any?, String?>>,
     ) {
         SchemaShapes.objectProperties(resolved, defs).forEach { (name, propSchema) ->
             walkReachable(propSchema, defs, enclosing, "$path.$name", origin, renames, classes, unions, seen)
