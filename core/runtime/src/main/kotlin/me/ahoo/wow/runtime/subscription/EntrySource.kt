@@ -15,9 +15,15 @@ package me.ahoo.wow.runtime.subscription
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.spi.StorageTimeoutException
@@ -32,6 +38,8 @@ import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.AdvancedTo
+import me.ahoo.wow.spi.transport.BoundedOffsets
+import me.ahoo.wow.spi.transport.BoundedOffsetsSource
 import me.ahoo.wow.spi.transport.OffsetGapException
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
@@ -41,6 +49,8 @@ import me.ahoo.wow.spi.transport.SourceGap
 import me.ahoo.wow.spi.transport.SourceGapException
 import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TruncatedPartitionException
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * One entry a [SubscriptionRuntime] hands its subscriptions: a committed [stream] at its [position] in the source's
@@ -137,6 +147,20 @@ internal interface EntrySource {
      * ([headOf]). What a node's sampler measures its subscriptions against, in as few calls as the source needs.
      */
     suspend fun offsetsOf(partitions: Collection<Int>): Map<Int, PartitionOffsets>
+
+    /**
+     * Whether [offsetsWithin] bounds the read itself and leaves out the partitions it could not read: a topic, whose
+     * partitions each have a leader of their own. The context's log answers for all its partitions, or for none.
+     */
+    val perPartitionHeads: Boolean get() = false
+
+    /**
+     * [offsetsOf] of [partitions] for a sampler that gives them [timeout]. With [perPartitionHeads] it takes no longer,
+     * and tells the first failure beside the offsets of the partitions that answered; without, it is one plain call,
+     * whose failure is thrown and which the caller bounds.
+     */
+    suspend fun offsetsWithin(partitions: Collection<Int>, timeout: Duration): BoundedOffsets =
+        BoundedOffsets(offsetsOf(partitions))
 
     /**
      * The heads of the valid partitions among [partitions] (0 when empty; a partition this source does not have is
@@ -333,6 +357,66 @@ private fun isLostFromPosition(gap: SourceGapException, fromPosition: Long, matc
         is OffsetGapException -> fromPosition < gap.start || fromPosition >= gap.end
         is TruncatedPartitionException -> !matchedStart || gap.divergedAt?.let { it <= fromPosition } == true
     }
+
+/**
+ * What each of [partitions] of [topic] holds, as far as [source] tells it within [timeout]: a partition that fails or
+ * does not answer, one without a leader say, is left out, and hides none of the others.
+ *
+ * A [BoundedOffsetsSource] tells its partitions apart itself. Any other source is asked for all of them in one call,
+ * for half of [timeout]; only when that does not answer for every one is each partition asked on its own, all of them
+ * at once, for the other half.
+ */
+internal suspend fun topicOffsetsWithin(
+    topic: String,
+    source: PartitionedSource,
+    partitions: Collection<Int>,
+    timeout: Duration,
+): BoundedOffsets {
+    if (partitions.isEmpty()) {
+        return BoundedOffsets(emptyMap())
+    }
+    if (source is BoundedOffsetsSource || partitions.size == 1) {
+        return askedWithin(topic, source, partitions, timeout)
+    }
+    val together = askedWithin(topic, source, partitions, timeout / 2)
+    if (together.offsets.keys.containsAll(partitions)) {
+        return together
+    }
+    val apart = coroutineScope {
+        partitions.map { partition ->
+            async { askedWithin(topic, source, listOf(partition), timeout - timeout / 2) }
+        }.awaitAll()
+    }
+    return BoundedOffsets(
+        buildMap { apart.forEach { putAll(it.offsets) } },
+        apart.firstNotNullOfOrNull { it.failure } ?: together.failure,
+    )
+}
+
+/**
+ * One call of [source] for [partitions] of [topic], ended at [timeout]: what it answered, nothing when it failed or did
+ * not answer. A [BoundedOffsetsSource] is given four fifths of [timeout], so that what it read by its own deadline is
+ * back before the call is ended.
+ */
+@Suppress("TooGenericExceptionCaught") // Told with what was read: the sampler names the partitions left out.
+private suspend fun askedWithin(
+    topic: String,
+    source: PartitionedSource,
+    partitions: Collection<Int>,
+    timeout: Duration,
+): BoundedOffsets = try {
+    withTimeoutOrNull(timeout) {
+        if (source is BoundedOffsetsSource) {
+            source.offsetsWithin(topic, partitions, (timeout * 4 / 5).coerceAtLeast(1.milliseconds))
+        } else {
+            BoundedOffsets(source.offsets(topic, partitions))
+        }
+    } ?: BoundedOffsets(emptyMap())
+} catch (failure: Exception) {
+    // The caller's own cancellation ends it; one the read ended with is a failure of the read.
+    currentCoroutineContext().ensureActive()
+    BoundedOffsets(emptyMap(), failure)
+}
 
 /** The context's [log]. */
 internal class LogSource(private val log: EventLog) : EntrySource {

@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
+import kotlin.time.Duration
 
 /**
  * Where a [PartitionedSource.read] begins in a partition: either a brand-new subscription's first read ([First]) or a
@@ -257,11 +258,11 @@ interface PartitionedSource {
     suspend fun offsets(topic: String, partition: Int): PartitionOffsets
 
     /**
-     * The [offsets] of each of [partitions], by partition: it fails when one of them cannot be read. A node asks it of
-     * every partition it reads, every few seconds. One read after the other by default; Wow's Kafka source asks its
-     * broker for them together.
+     * The [offsets] of each of [partitions], by partition, none for no partitions: it fails when one of them cannot be
+     * read, such as one the topic lacks, rather than leave it out. A node asks it of every partition it reads, every
+     * few seconds. One read after the other by default; a source whose broker answers for several partitions at once
+     * overrides it, as Wow's Kafka source does.
      */
-    @InternalWowApi
     suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> =
         partitions.associateWith { offsets(topic, it) }
 
@@ -271,4 +272,25 @@ interface PartitionedSource {
      * when `from.offset >= until`).
      */
     fun read(topic: String, partition: Int, from: ReadPosition, until: Long? = null): Flow<SourceSignal>
+}
+
+/**
+ * What a [BoundedOffsetsSource] read of a topic's partitions by its deadline: the [offsets] of each partition that
+ * answered, by partition, and the first [failure] met. A partition missing from [offsets] failed, or did not answer in
+ * time; [failure] is null when none failed.
+ */
+@InternalWowApi
+class BoundedOffsets(val offsets: Map<Int, PartitionOffsets>, val failure: Exception? = null)
+
+/**
+ * Implemented beside [PartitionedSource] by a source that reads the offsets of several partitions together and still
+ * bounds each of them, so one that does not answer, such as a partition without a leader, hides none of the others.
+ */
+@InternalWowApi
+interface BoundedOffsetsSource {
+    /**
+     * What each of [partitions] of [topic] holds, as far as it was read within [timeout]: a partition that fails or
+     * does not answer is left out of the [BoundedOffsets], unlike [PartitionedSource.offsets], which fails for it.
+     */
+    suspend fun offsetsWithin(topic: String, partitions: Collection<Int>, timeout: Duration): BoundedOffsets
 }

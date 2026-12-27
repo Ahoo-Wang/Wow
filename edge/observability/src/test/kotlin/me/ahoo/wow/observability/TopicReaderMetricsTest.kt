@@ -72,12 +72,17 @@ class TopicReaderMetricsTest {
     @Volatile
     private var undescribed = false
 
+    /** The partition of the topics whose reach the broker does not say, as one without a leader; none by default. */
+    @Volatile
+    private var leaderless: Int? = null
+
     /** Whether the broker refuses reads of the topics' partitions. */
     @Volatile
     private var refusing = false
     private val source = object : PartitionedSource by topics {
         override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
             if (undescribed) throw TransportUnavailableException("The broker refuses $topic.")
+            if (leaderless in partitions) throw TransportUnavailableException("Partition $leaderless has no leader.")
             return topics.offsets(topic, partitions)
         }
 
@@ -186,6 +191,45 @@ class TopicReaderMetricsTest {
             gauge(WowMetrics.THROTTLED_PARTITIONS).assert().containsExactly(0.0)
             gauge(WowMetrics.STALLED).assert().containsExactly(0.0, 0.0)
         }
+
+    @ParameterizedTest
+    @EnumSource(Reader::class)
+    fun `a partition whose head cannot be read keeps its last gauges, while the others' follow the topic`(
+        reader: Reader,
+    ): Unit = runBlocking {
+        node.start()
+        node.topicSubscriptions.getValue(STREAM_TOPIC).awaitStarted()
+        val metrics = NodeMetrics(node, telemetry.meters, NodeSampler(node))
+        fun gauge(metric: MetricSpec, partition: Int): Double = telemetry.meters.get(metric.name)
+            .tags(WowMetrics.GROUP, reader.group, WowMetrics.SUBSCRIPTION, reader.subscription)
+            .tag(WowMetrics.PARTITION, partition.toString())
+            .gauge().value()
+        val (readable, missing) = 0 to 1
+        metrics.sample()
+        listOf(readable, missing).forEach {
+            gauge(WowMetrics.BACKLOG, it).assert().isEqualTo(0.0)
+            gauge(WowMetrics.PROGRESS, it).assert().isEqualTo(1.0)
+        }
+
+        // The reads wait: what each partition holds from now on is its backlog.
+        leaderless = missing
+        var sent = 0
+        while ((0 until PARTITIONS).any { topics.offsets(reader.topic, it).end == 0L }) {
+            send(reader, "new-${sent++}")
+        }
+        metrics.sample()
+        gauge(WowMetrics.BACKLOG, readable).assert().isEqualTo(topics.offsets(reader.topic, readable).end.toDouble())
+        gauge(WowMetrics.PROGRESS, readable).assert().isEqualTo(0.0)
+        gauge(WowMetrics.BACKLOG, missing).assert().isEqualTo(0.0)
+        gauge(WowMetrics.PROGRESS, missing).assert().isEqualTo(1.0)
+
+        leaderless = null
+        metrics.sample()
+        listOf(readable, missing).forEach {
+            gauge(WowMetrics.BACKLOG, it).assert().isEqualTo(topics.offsets(reader.topic, it).end.toDouble())
+            gauge(WowMetrics.PROGRESS, it).assert().isEqualTo(0.0)
+        }
+    }
 
     @ParameterizedTest
     @EnumSource(Reader::class)

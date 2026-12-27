@@ -20,6 +20,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.causesOf
+import me.ahoo.wow.spi.transport.BoundedOffsets
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.TopicAdmin
 import me.ahoo.wow.spi.transport.TransportUnavailableException
@@ -29,6 +30,7 @@ import org.apache.kafka.clients.admin.ListOffsetsOptions
 import org.apache.kafka.clients.admin.NewTopic
 import org.apache.kafka.clients.admin.OffsetSpec
 import org.apache.kafka.common.IsolationLevel
+import org.apache.kafka.common.KafkaFuture
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.Uuid
 import org.apache.kafka.common.config.ConfigResource
@@ -38,6 +40,8 @@ import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.slf4j.LoggerFactory
 import java.util.Optional
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -52,7 +56,8 @@ import kotlin.time.toJavaDuration
  *   null) and the topic [configs] (`retention.ms`, `min.insync.replicas`, ...); a topic that exists already is left
  *   as it is. It then waits, at most [visibleWithin], until every topic can be described, as metadata reaches the
  *   brokers a moment after the controller created it.
- * - [topicId] and [offsets] read, for [KafkaPartitionedSource], a topic's incarnation and how far its partitions reach.
+ * - [topicId], [offsets] and [offsetsWithin] read, for [KafkaPartitionedSource], a topic's incarnation and how far its
+ *   partitions reach.
  * - [durability] reads what a topic's writes survive: its replication factor and its
  *   `min.insync.replicas`, which an `acks=all` producer's acknowledgement rests on.
  *
@@ -180,15 +185,19 @@ class KafkaTopicAdmin(
     /**
      * What each of [partitions] of [topic] holds now, by partition, at [IsolationLevel.READ_COMMITTED] to match the
      * consumers' isolation: in two requests to each of their leaders, however many there are. No call waits for
-     * another's, unlike a consumer's.
+     * another's, unlike a consumer's. It waits for every partition, and fails when one cannot be read.
      */
-    internal suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> =
-        runInterruptible(dispatcher) {
+    internal suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
+        if (partitions.isEmpty()) {
+            return emptyMap()
+        }
+        return runInterruptible(dispatcher) {
             val starts = listed(topic, partitions, OffsetSpec.earliest())
             // After the starts, which only grow: never an end before its start.
             val ends = listed(topic, partitions, OffsetSpec.latest())
             starts.mapValues { (partition, start) -> PartitionOffsets.of(start, ends.getValue(partition)) }
         }
+    }
 
     private fun listed(topic: String, partitions: Collection<Int>, spec: OffsetSpec): Map<Int, Long> = try {
         admin.listOffsets(
@@ -197,14 +206,100 @@ class KafkaTopicAdmin(
         ).all().get()
             .entries.associate { (partition, listed) -> partition.partition() to listed.offset() }
     } catch (failure: ExecutionException) {
+        throw offsetsFailure(topic, failure)
+    }
+
+    /**
+     * What each of [partitions] of [topic] holds now, as [offsets] reads it, but for those that failed or did not
+     * answer within [timeout]: a partition without a leader never answers, and hides none of the others. The starts
+     * take at most half of [timeout], so that the ends of the partitions that told theirs have the rest.
+     */
+    internal suspend fun offsetsWithin(
+        topic: String,
+        partitions: Collection<Int>,
+        timeout: Duration,
+    ): BoundedOffsets {
+        if (partitions.isEmpty()) {
+            return BoundedOffsets(emptyMap())
+        }
+        val asked = TimeSource.Monotonic.markNow()
+        return runInterruptible(dispatcher) {
+            val starts = listedWithin(topic, partitions, OffsetSpec.earliest(), asked + timeout / 2)
+            if (starts.offsets.isEmpty()) {
+                return@runInterruptible BoundedOffsets(emptyMap(), starts.failure)
+            }
+            // After the starts, which only grow: never an end before its start.
+            val ends = listedWithin(topic, starts.offsets.keys, OffsetSpec.latest(), asked + timeout)
+            BoundedOffsets(
+                ends.offsets.mapValues { (partition, end) ->
+                    PartitionOffsets.of(starts.offsets.getValue(partition), end)
+                },
+                starts.failure ?: ends.failure,
+            )
+        }
+    }
+
+    /** The offsets some partitions told, by partition, and the first [failure] of the others, null when none failed. */
+    private class ListedOffsets(val offsets: Map<Int, Long>, val failure: Exception?)
+
+    /** The offset [spec] asks for, of each of [partitions] of [topic] that tells it by [deadline]. */
+    private fun listedWithin(
+        topic: String,
+        partitions: Collection<Int>,
+        spec: OffsetSpec,
+        deadline: TimeSource.Monotonic.ValueTimeMark,
+    ): ListedOffsets {
+        val requestTimeout = millisLeft(deadline).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        val result = admin.listOffsets(
+            partitions.associate { TopicPartition(topic, it) to spec },
+            ListOffsetsOptions(IsolationLevel.READ_COMMITTED).timeoutMs(requestTimeout),
+        )
+        val offsets = LinkedHashMap<Int, Long>()
+        var failure: Exception? = null
+        for (partition in partitions) {
+            try {
+                answeredBy(result.partitionResult(TopicPartition(topic, partition)), deadline)
+                    ?.let { offsets[partition] = it.offset() }
+            } catch (refused: ExecutionException) {
+                val translated = offsetsFailure(topic, refused)
+                // An error of the JVM is no answer of the broker's: it ends the call.
+                if (translated !is Exception) throw translated
+                failure = failure ?: translated
+            }
+        }
+        return ListedOffsets(offsets, failure)
+    }
+
+    /**
+     * What [future] answers by [deadline], null when it does not. Past the deadline an answer already there still
+     * counts: the partitions asked together with one that used the time up lose nothing to it.
+     */
+    private fun <T : Any> answeredBy(future: KafkaFuture<T>, deadline: TimeSource.Monotonic.ValueTimeMark): T? {
+        val left = millisLeft(deadline)
+        return try {
+            when {
+                left > 0L -> future.get(left, TimeUnit.MILLISECONDS)
+                future.isDone -> future.get()
+                else -> null
+            }
+        } catch (_: TimeoutException) {
+            null
+        }
+    }
+
+    private fun millisLeft(deadline: TimeSource.Monotonic.ValueTimeMark): Long =
+        (deadline - TimeSource.Monotonic.markNow()).inWholeMilliseconds
+
+    /** What [failure] of an offsets request of [topic] says: a partition the broker does not know is unavailable. */
+    private fun offsetsFailure(topic: String, failure: ExecutionException): Throwable {
         val cause = failure.cause ?: failure
         if (cause is UnknownTopicOrPartitionException) {
-            throw TransportUnavailableException(
+            return TransportUnavailableException(
                 "Topic $topic or its partition is not available yet; retry later.",
                 cause,
             )
         }
-        throw KafkaFailures.translate(cause)
+        return KafkaFailures.translate(cause)
     }
 
     override suspend fun create(topics: Map<String, Int>) {

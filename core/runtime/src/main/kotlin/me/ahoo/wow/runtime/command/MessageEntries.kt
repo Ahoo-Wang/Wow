@@ -31,6 +31,7 @@ import me.ahoo.wow.runtime.subscription.UnrecoverableException
 import me.ahoo.wow.runtime.subscription.requireHeld
 import me.ahoo.wow.runtime.subscription.requireIncarnationOf
 import me.ahoo.wow.runtime.subscription.requirePlaced
+import me.ahoo.wow.runtime.subscription.topicOffsetsWithin
 import me.ahoo.wow.runtime.subscription.topicRetryEntries
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventRecord
@@ -41,6 +42,7 @@ import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.transport.AdvancedTo
+import me.ahoo.wow.spi.transport.BoundedOffsets
 import me.ahoo.wow.spi.transport.Envelope
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeKind
@@ -49,6 +51,7 @@ import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceGap
 import me.ahoo.wow.spi.transport.SourceMessage
+import kotlin.time.Duration
 
 /**
  * The partitions of a topic of commands or receipts as a subscription runtime reads them: each
@@ -142,6 +145,11 @@ internal class MessageEntries private constructor(
 
     override suspend fun offsetsOf(partitions: Collection<Int>): Map<Int, PartitionOffsets> =
         source.offsets(topic, partitions)
+
+    override val perPartitionHeads: Boolean get() = true
+
+    override suspend fun offsetsWithin(partitions: Collection<Int>, timeout: Duration): BoundedOffsets =
+        topicOffsetsWithin(topic, source, partitions, timeout)
 
     override suspend fun partitionOf(ref: AggregateRef): Int = Partitioner.partitionOf(ref, logPartitions)
 
