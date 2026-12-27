@@ -409,4 +409,25 @@ public record JavaDeclaredRecord(String code, int count) {
             this.severity = lv;
         }
     }
+
+    /** Java class whose 1-arg ctor lacks the declared property type so rebuild skips it for the 2-arg ctor. */
+    public static final class JavaOneArgSkipEnumHolder {
+        public final String id;
+        @JsonSerialize(using = LevelWriter.class)
+        @JsonDeserialize(using = BrokenLevelReader.class)
+        public final Level severity;
+
+        public JavaOneArgSkipEnumHolder(String only) {
+            this.id = only;
+            this.severity = Level.LOW;
+        }
+
+        public JavaOneArgSkipEnumHolder(
+            @JsonProperty("id") String id,
+            @JsonProperty("severity") Level lv
+        ) {
+            this.id = id;
+            this.severity = lv;
+        }
+    }
 }

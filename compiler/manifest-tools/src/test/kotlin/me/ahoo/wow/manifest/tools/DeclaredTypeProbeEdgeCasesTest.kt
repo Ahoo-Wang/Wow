@@ -1,0 +1,128 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import tools.jackson.core.JsonGenerator
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonSerialize
+import java.util.Optional
+
+/**
+ * End-to-end behavioral tests through [SchemaIntrospector.complete] for constructor-guarded owners,
+ * non-storing mutable properties, write-only any-setters, and Java multi-constructor fallback (#10389).
+ */
+class DeclaredTypeProbeEdgeCasesTest {
+    private val stringSchema = """{"type":"string"}"""
+
+    class OptStrWriter : ValueSerializer<Optional<String>>() {
+        override fun serialize(value: Optional<String>, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.orElse(""))
+        }
+    }
+
+    class OptStrReader : ValueDeserializer<Optional<String>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Optional<String> =
+            Optional.ofNullable(p.string.takeIf { it.isNotEmpty() })
+    }
+
+    class RequiredOptOwner(
+        val id: String,
+        @field:JsonSerialize(using = OptStrWriter::class)
+        @param:JsonDeserialize(using = OptStrReader::class)
+        val opt: Optional<String>,
+    ) {
+        init {
+            require(opt.isPresent) { "opt required" }
+        }
+    }
+
+    class ImpossibleOwner(
+        val id: String,
+        @field:JsonSerialize(using = OptStrWriter::class)
+        @param:JsonDeserialize(using = OptStrReader::class)
+        val opt: Optional<String>,
+    ) {
+        init {
+            require(id == "impossible-sentinel") { "impossible" }
+        }
+    }
+
+    class NullableStrWriter : ValueSerializer<String?>() {
+        override fun serialize(value: String?, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.orEmpty())
+        }
+    }
+
+    class NullableStrReader : ValueDeserializer<String?>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): String = p.string
+    }
+
+    class NoOpNullVarState(val id: String) {
+        @field:JsonSerialize(using = NullableStrWriter::class)
+        @field:JsonDeserialize(using = NullableStrReader::class)
+        var note: String? = null
+            set(@Suppress("UNUSED_PARAMETER") value) = Unit
+    }
+
+    @Test
+    fun `owner requiring non-empty optional passes via rebuild`() {
+        val warnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${RequiredOptOwner::class.java.name}#opt" to stringSchema),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(RequiredOptOwner::class.java))
+        warnings.assert().isEmpty()
+    }
+
+    @Test
+    fun `unbuildable owner and no-op nullable var warn while Java skip-ctor holder refuses`() {
+        val impossibleWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${ImpossibleOwner::class.java.name}#opt" to stringSchema),
+            WrittenModels(),
+            impossibleWarnings::add,
+        ).complete(stateFragment(ImpossibleOwner::class.java))
+        impossibleWarnings.any { "constructor fails" in it }.assert().isTrue()
+
+        val noOpWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${NoOpNullVarState::class.java.name}#note" to stringSchema),
+            WrittenModels(),
+            noOpWarnings::add,
+        ).complete(stateFragment(NoOpNullVarState::class.java))
+        noOpWarnings.any { "no non-null, non-empty sample" in it }.assert().isTrue()
+
+        assertThrows<IllegalStateException>("JavaOneArgSkipEnumHolder") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${JavaDeclaredRecord.JavaOneArgSkipEnumHolder::class.java.name}#severity" to stringSchema),
+            ).complete(stateFragment(JavaDeclaredRecord.JavaOneArgSkipEnumHolder::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+    }
+}
