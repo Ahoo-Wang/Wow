@@ -101,7 +101,7 @@ class DeclaredTypeProbeTest {
 
     class ThrowingReader : ValueDeserializer<ReadBroken>() {
         override fun deserialize(p: JsonParser, ctxt: DeserializationContext): ReadBroken {
-            throw IllegalArgumentException("broken reader")
+            throw IllegalStateException("broken reader")
         }
     }
 

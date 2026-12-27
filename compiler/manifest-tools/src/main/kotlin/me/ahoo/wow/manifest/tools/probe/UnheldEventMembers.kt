@@ -94,6 +94,7 @@ internal object UnheldEventMembers {
         val told = HashSet<String>()
         val warnOnce = { warning: String -> if (told.add(warning)) warn(warning) }
         val probed = LinkedHashSet<JavaType>()
+        val undecidedCustom = LinkedHashMap<JavaType, MutableSet<Pair<String, Class<*>>>>()
         val own = ReachedObjects.readBackIn(model)
             .filter { (it.readsProperties || it.readerKind == Node.ReaderKind.CUSTOM) && !isPlatform(it.type.rawClass) }
             .flatMap { owner ->
@@ -103,10 +104,22 @@ internal object UnheldEventMembers {
                     owner,
                     onProbed = { probed += owner.type },
                     onFallback = { memberName -> warnOnce(fallbackWarning(owner.type, memberName)) },
+                    onUndecided = { memberName, valueType ->
+                        undecidedCustom.getOrPut(owner.type) { LinkedHashSet() } += memberName to valueType
+                    },
                 ).unheld()
             }
             .map { (type, name, why) -> Found(label, type, name, why) }
-        probed.forEach { type -> UnprobedClasses.reasonOf(type)?.let { warnOnce(UnprobedClasses.warning(type, it)) } }
+        probed.forEach { type ->
+            val classReason = UnprobedClasses.reasonOf(type)
+            if (classReason != null) {
+                warnOnce(UnprobedClasses.warning(type, classReason))
+            } else {
+                undecidedCustom[type].orEmpty().forEach { (name, valueType) ->
+                    warnOnce(undecidedWarning(type, name, valueType))
+                }
+            }
+        }
         return own
             .plus(UnheldStateMembers.unheldOf(label, model, partly = true, warnOnce))
             .distinctBy { it.type to it.name }
@@ -127,9 +140,19 @@ internal object UnheldEventMembers {
         "The build could not verify ${type.rawClass.name}#$memberName by a snapshot round trip: its custom reader " +
             "mapped synthetic probe values to a fallback constant. Verify that the event log preserves $memberName."
 
+    private fun undecidedWarning(type: JavaType, memberName: String, valueType: Class<*>): String =
+        "The build could not verify ${type.rawClass.name}#$memberName by a snapshot round trip: no distinct sample " +
+            "value could be constructed for ${valueType.name}. Verify that the event log preserves " +
+            "$memberName."
+
     private sealed interface CustomOutcome {
         data object Survived : CustomOutcome
-        data object Undecided : CustomOutcome
+        data class Undecided(
+            val member: Carried,
+            val ownDefinitions: List<BeanPropertyDefinition>,
+            val names: Set<String>,
+        ) : CustomOutcome
+
         data class Lost(val member: Carried, val why: Why) : CustomOutcome
         data class Fallback(
             val member: Carried,
@@ -145,6 +168,7 @@ internal object UnheldEventMembers {
         val owner: Node.Object,
         private val onProbed: () -> Unit,
         private val onFallback: (String) -> Unit,
+        private val onUndecided: (String, Class<*>) -> Unit,
     ) {
         private val type = owner.type
         private val writes = writing.introspectBeanDescription(type)
@@ -196,9 +220,37 @@ internal object UnheldEventMembers {
                         onFallback(outcome.member.name)
                         null
                     }
-                    CustomOutcome.Survived, CustomOutcome.Undecided -> null
+                    is CustomOutcome.Undecided -> {
+                        if (isSuspiciousCustomMember(outcome.member, outcome.ownDefinitions, outcome.names)) {
+                            onUndecided(outcome.member.name, outcome.member.valueType)
+                        }
+                        null
+                    }
+                    CustomOutcome.Survived -> null
                 }
             }
+        }
+
+        private fun isSuspiciousCustomMember(
+            member: Carried,
+            ownDefinitions: List<BeanPropertyDefinition>,
+            names: Set<String>,
+        ): Boolean {
+            val isWritten = names.any { it in written }
+            if (!isWritten || member.transientField || UnheldStateMembers.isIgnoredType(reading, member.valueType)) {
+                return true
+            }
+            val excluded = includedNames != null && member.name !in includedNames &&
+                names.none { it in includedNames } && ownDefinitions.none { it.name in includedNames }
+            return excluded || isExplicitlyIgnored(
+                member = member,
+                ownDefinitions = ownDefinitions,
+                names = names,
+                marked = marked,
+                accessMarks = accessMarks,
+                memberIgnoredNames = reads.ignoredPropertyNames,
+                classIgnoredNames = classIgnoredNames,
+            )
         }
 
         private fun probeCustomMember(member: Carried): CustomOutcome? {
@@ -214,7 +266,7 @@ internal object UnheldEventMembers {
             val matchByEffect = member.declaring != type.rawClass
             val strict = StateSnapshotProbe.roundTripsGiven(type, member.name, read, matchByEffect, false)
             if (strict == true) return CustomOutcome.Survived
-            if (strict == null) return CustomOutcome.Undecided
+            if (strict == null) return CustomOutcome.Undecided(member, ownDefinitions, names)
             val lenient = StateSnapshotProbe.roundTripsGiven(type, member.name, read, matchByEffect, true)
             return if (lenient == null) {
                 CustomOutcome.Fallback(member, ownDefinitions, names)

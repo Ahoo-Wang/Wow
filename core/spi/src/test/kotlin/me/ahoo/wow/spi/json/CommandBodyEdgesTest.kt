@@ -287,7 +287,26 @@ class CommandBodyEdgesTest {
 
         written.assert().isEqualTo("""{"a":"a","part":{"width":2,"kind":"leaf"}}""")
         CommandBodyJson.text(body).assert().isEqualTo(written)
+        CommandBodyJson.text(body, WowJson.mapper.constructType(body.javaClass)).assert().isEqualTo(written)
         String(CommandBodyJson.bytes(body)).assert().isEqualTo(written)
+    }
+
+    /** A body whose read property getter throws while writing under an explicit JavaType. */
+    class FailingTypedBody {
+        @Suppress("unused")
+        var broken: String
+            get() = error("boom")
+            set(_) {}
+    }
+
+    @Test
+    fun `typed text clears caches when serialization fails and keeps subsequent writes healthy`() {
+        assertThrows<Throwable> {
+            CommandBodyJson.text(FailingTypedBody(), WowJson.mapper.constructType(FailingTypedBody::class.java))
+        }
+        val body = Settle("a", Bill(5))
+        CommandBodyJson.text(body, WowJson.mapper.constructType(Settle::class.java)).assert()
+            .isEqualTo("""{"a":"a","tender":{"kind":"bill","cents":5}}""")
     }
 
     companion object {

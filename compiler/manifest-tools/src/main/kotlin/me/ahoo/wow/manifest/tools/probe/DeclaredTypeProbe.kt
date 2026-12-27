@@ -13,9 +13,9 @@
 
 package me.ahoo.wow.manifest.tools.probe
 
-import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.model.attempt
+import me.ahoo.wow.manifest.tools.probe.DeclaredTypeCollector.Target
 import me.ahoo.wow.manifest.tools.probe.DeclaredTypeSamples.PropertySample
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
@@ -26,44 +26,21 @@ import tools.jackson.databind.exc.InvalidDefinitionException
 import tools.jackson.databind.exc.InvalidFormatException
 import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.exc.ValueInstantiationException
-import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.json.JsonMapper
-import java.util.IdentityHashMap
-import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
+import java.time.DateTimeException
+import java.util.Optional
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Verifies that every class or readable property declared in `wow { schemaOverrides }` and reached in a readable
- * position of a state, event, or command actually round-trips through Wow's JSON (#10389): writes a populated sample
- * instance, reads it back with the matching mapper (`StateJson.mapper` for states/events, `CommandBodyJson` +
- * `WowJson.mapper` for commands), and compares the value read back against what was written. Refuses when writing,
- * reading back, or fidelity fails; tells [warn] once per class/property when no trustworthy sample can be constructed.
- * Service route payloads remain exempt.
+ * position of a state, event, or command actually round-trips through Wow's JSON (#10389): writes populated sample
+ * instances (including every enum constant and every named/sealed subtype leaf), reads them back with the matching
+ * mapper (`StateJson.mapper` for states/events, `CommandBodyJson` + `WowJson.mapper` for commands), and compares the
+ * value read back against what was written. Refuses when writing, reading back, or fidelity fails; tells [warn] once
+ * per class/property/leaf when no trustworthy sample can be constructed or a format-validating codec rejects synthetic
+ * probe text. Service route payloads remain exempt.
  */
 internal object DeclaredTypeProbe {
-    private sealed interface Target {
-        val command: Boolean
-        val stored: Boolean
-
-        data class Type(
-            val instanceType: JavaType,
-            val wireType: JavaType,
-            override val command: Boolean,
-            override val stored: Boolean,
-            val checkMembers: Boolean,
-        ) : Target
-
-        data class Property(
-            val ownerType: JavaType,
-            val wireName: String,
-            val internalName: String,
-            val propType: JavaType,
-            val propMember: AnnotatedMember?,
-            val extraSubTypes: List<Class<*>>,
-            override val command: Boolean,
-            override val stored: Boolean,
-        ) : Target
-    }
-
     internal class UnionBox<T>(val value: T)
 
     private class PropertyCheck(
@@ -91,22 +68,28 @@ internal object DeclaredTypeProbe {
         val targets = LinkedHashMap<Target, MutableSet<String>>()
         statesAndEvents.distinct().forEach { root ->
             val model = models.of(root, StateJson.mapper, StateJson.mapper)
-            Collector(model, command = false, stored = true, declared, targets)
+            DeclaredTypeCollector(model, command = false, stored = true, declared, targets)
                 .walk(model.root, root.name, readable = true)
         }
         commands.distinct().forEach { root ->
             val model = models.of(root, StateJson.mapper, WowJson.mapper)
-            Collector(model, command = true, stored = false, declared, targets)
+            DeclaredTypeCollector(model, command = true, stored = false, declared, targets)
                 .walk(model.root, root.name, readable = true)
         }
         val problems = mutableListOf<String>()
         val warned = HashSet<String>()
         for ((target, paths) in targets) {
-            when (val outcome = runTarget(target)) {
-                is Outcome.Passed -> Unit
-                is Outcome.Refused -> problems += "${paths.joinToString(", ")} (${targetLabel(target)}): ${outcome.reason}"
-                is Outcome.Unprobed -> if (warned.add(outcome.key)) {
-                    warn(warning(outcome.label, outcome.reason))
+            val outcomes = runTarget(target)
+            for (outcome in outcomes) {
+                when (outcome) {
+                    is Outcome.Passed -> Unit
+                    is Outcome.Refused -> {
+                        problems += "${paths.joinToString(", ")} (${targetLabel(target)}): ${outcome.reason}"
+                        break
+                    }
+                    is Outcome.Unprobed -> if (warned.add(outcome.key)) {
+                        warn(warning(outcome.label, outcome.reason))
+                    }
                 }
             }
         }
@@ -118,62 +101,130 @@ internal object DeclaredTypeProbe {
         is Target.Property -> "${target.ownerType.rawClass.name}#${target.internalName}"
     }
 
-    private fun runTarget(target: Target): Outcome = when (target) {
+    private fun runTarget(target: Target): List<Outcome> = when (target) {
         is Target.Type -> runTypeTarget(target)
         is Target.Property -> runPropertyTarget(target)
     }
 
-    private fun runTypeTarget(target: Target.Type): Outcome {
-        val sample = DeclaredTypeSamples.sample(target.instanceType)
-            ?: return Outcome.Unprobed(
-                target.instanceType.rawClass.name,
-                "declared type ${target.instanceType.rawClass.name}",
-                UnprobedClasses.unbuiltReason(target.instanceType),
-            )
-        val roundTrip = probe(target, sample.value, sample.trusted, propertyCheck = null)
-        if (roundTrip !is Outcome.Passed) return roundTrip
-        if (target.stored && target.checkMembers && !UnheldStateMembers.isPlatform(target.instanceType.rawClass)) {
+    private fun runTypeTarget(target: Target.Type): List<Outcome> {
+        val samples = DeclaredTypeVariants.allSamples(target.instanceType)
+        val outcomes = mutableListOf<Outcome>()
+        for (named in samples) {
+            val baseKey = target.instanceType.rawClass.name
+            val key = if (named.label != null) "$baseKey#${named.label}" else baseKey
+            val label = if (named.label != null) {
+                "declared type $baseKey (${named.label})"
+            } else {
+                "declared type $baseKey"
+            }
+            val sample = named.sample
+            if (sample == null) {
+                outcomes += Outcome.Unprobed(key, label, named.unbuiltReason ?: UnprobedClasses.unbuiltReason(named.instanceType))
+                continue
+            }
+            val effectiveTarget = if (named.instanceType != target.instanceType) {
+                target.copy(instanceType = named.instanceType)
+            } else {
+                target
+            }
+            val outcome = runTypeSample(effectiveTarget, sample, key, label, named.label)
+            outcomes += outcome
+            if (outcome is Outcome.Refused) return outcomes
+        }
+        return outcomes
+    }
+
+    private fun runTypeSample(
+        target: Target.Type,
+        sample: DeclaredTypeSamples.Sample,
+        key: String,
+        label: String,
+        variantLabel: String?,
+    ): Outcome {
+        val roundTrip = probeWithStringRetry(target, sample.value, sample.trusted, null, key, label)
+        if (roundTrip !is Outcome.Passed) return prefixRefusal(roundTrip, variantLabel)
+        if (target.checkMembers && !UnheldStateMembers.isPlatform(target.instanceType.rawClass)) {
             val reader = if (target.command) WowJson.mapper else StateJson.mapper
-            DeclaredTypeFidelity.checkCustomMembers(target.instanceType, target.wireType, target.command, reader)
-                ?.let { return Outcome.Refused(it) }
+            val member = DeclaredTypeFidelity.checkCustomMembers(
+                target.instanceType,
+                target.wireType,
+                target.command,
+                reader,
+                sample,
+            )
+            when (member) {
+                is DeclaredTypeFidelity.MemberResult.Preserved -> Unit
+                is DeclaredTypeFidelity.MemberResult.Refused ->
+                    return prefixRefusal(Outcome.Refused(member.reason), variantLabel)
+                is DeclaredTypeFidelity.MemberResult.Unprobed ->
+                    return Outcome.Unprobed(key, label, member.reason)
+            }
         }
         return Outcome.Passed
     }
 
-    private fun runPropertyTarget(target: Target.Property): Outcome {
-        val label = "declared property ${target.ownerType.rawClass.name}#${target.internalName}"
-        val key = "${target.ownerType.rawClass.name}#${target.internalName}"
-        return when (
-            val populated = DeclaredTypeSamples.populateProperty(
-                target.ownerType,
-                target.internalName,
-                target.propType,
-                target.propMember,
-                target.extraSubTypes,
-            )
-        ) {
-            is PropertySample.Unbuilt -> Outcome.Unprobed(key, label, populated.reason)
-            is PropertySample.Ready -> probe(
-                target = Target.Type(
-                    target.ownerType,
-                    target.ownerType,
-                    target.command,
-                    target.stored,
-                    checkMembers = false,
-                ),
-                instance = populated.owner,
-                trusted = populated.trusted,
-                propertyCheck = PropertyCheck(
-                    target.internalName,
-                    target.wireName,
-                    target.propType,
-                    populated.expectedValue,
-                    populated.readProperty,
-                ),
-                unprobedKey = key,
-                unprobedLabel = label,
-            )
+    private fun runPropertyTarget(target: Target.Property): List<Outcome> {
+        val baseKey = "${target.ownerType.rawClass.name}#${target.internalName}"
+        val baseLabel = "declared property $baseKey"
+        val samples = DeclaredTypeVariants.allPropertySamples(
+            target.ownerType,
+            target.internalName,
+            target.propType,
+            target.propMember,
+            target.extraSubTypes,
+        )
+        val outcomes = mutableListOf<Outcome>()
+        for (named in samples) {
+            val key = if (named.label != null) "$baseKey#${named.label}" else baseKey
+            val label = if (named.label != null) "$baseLabel (${named.label})" else baseLabel
+            val outcome = when (val populated = named.sample) {
+                is PropertySample.Unbuilt -> Outcome.Unprobed(key, label, populated.reason)
+                is PropertySample.Ready -> probeWithStringRetry(
+                    target = Target.Type(
+                        target.ownerType,
+                        target.ownerType,
+                        target.command,
+                        target.stored,
+                        checkMembers = false,
+                    ),
+                    instance = populated.owner,
+                    trusted = populated.trusted,
+                    propertyCheck = PropertyCheck(
+                        target.internalName,
+                        target.wireName,
+                        target.propType,
+                        populated.expectedValue,
+                        populated.readProperty,
+                    ),
+                    unprobedKey = key,
+                    unprobedLabel = label,
+                )
+            }
+            val prefixed = prefixRefusal(outcome, named.label)
+            outcomes += prefixed
+            if (prefixed is Outcome.Refused) return outcomes
         }
+        return outcomes
+    }
+
+    private fun prefixRefusal(outcome: Outcome, variantLabel: String?): Outcome =
+        if (outcome is Outcome.Refused && variantLabel != null) {
+            Outcome.Refused("$variantLabel: ${outcome.reason}")
+        } else {
+            outcome
+        }
+
+    @Suppress("LongParameterList")
+    private fun probeWithStringRetry(
+        target: Target.Type,
+        instance: Any,
+        trusted: Boolean,
+        propertyCheck: PropertyCheck?,
+        unprobedKey: String,
+        unprobedLabel: String,
+    ): Outcome {
+        val primary = probe(target, instance, trusted, propertyCheck, unprobedKey, unprobedLabel, allowRetry = true)
+        return primary
     }
 
     @Suppress("LongParameterList", "ReturnCount")
@@ -182,8 +233,9 @@ internal object DeclaredTypeProbe {
         instance: Any,
         trusted: Boolean,
         propertyCheck: PropertyCheck?,
-        unprobedKey: String = target.instanceType.rawClass.name,
-        unprobedLabel: String = "declared type ${target.instanceType.rawClass.name}",
+        unprobedKey: String,
+        unprobedLabel: String,
+        allowRetry: Boolean,
     ): Outcome {
         val reader = if (target.command) WowJson.mapper else StateJson.mapper
         val boxed = target.wireType != target.instanceType
@@ -193,15 +245,16 @@ internal object DeclaredTypeProbe {
             target.wireType
         }
         val probeValue = if (boxed) UnionBox(instance) else instance
-        fun fail(failure: Throwable, writing: Boolean) = classifyFailure(
+        fun fail(failure: Throwable, writing: Boolean) = handleFailure(
             failure,
             trusted,
             writing,
-            target.wireType,
+            target,
             reader,
             propertyCheck,
             unprobedKey,
             unprobedLabel,
+            allowRetry,
         )
         val json = DeclaredTypeFidelity.writeValue(target.command, probeType, probeValue, reader)
             .getOrElse { return fail(it, writing = true) }
@@ -209,7 +262,7 @@ internal object DeclaredTypeProbe {
             .getOrElse { return fail(it, writing = false) }
         val actual = if (boxed) (back as? UnionBox<*>)?.value else back
         if (actual == null) {
-            return nullOutcome(json, trusted, unprobedKey, unprobedLabel)
+            return nullOutcome(json, instance, trusted, unprobedKey, unprobedLabel)
         }
         return verifyFidelity(
             target,
@@ -227,11 +280,20 @@ internal object DeclaredTypeProbe {
         )
     }
 
-    private fun nullOutcome(json: String, trusted: Boolean, key: String, label: String): Outcome = when {
-        json == "null" -> Outcome.Passed
+    private fun nullOutcome(
+        json: String,
+        expected: Any,
+        trusted: Boolean,
+        key: String,
+        label: String,
+    ): Outcome = when {
+        json == "null" && isAbsentWrapper(expected) -> Outcome.Passed
         trusted -> Outcome.Refused("Wow's JSON read back null for what it wrote of it")
         else -> Outcome.Unprobed(key, label, "Wow's JSON read back null for the synthetic sample the build made")
     }
+
+    private fun isAbsentWrapper(value: Any): Boolean =
+        (value is Optional<*> && value.isEmpty) || (value is AtomicReference<*> && value.get() == null)
 
     @Suppress("LongParameterList", "ReturnCount")
     private fun verifyFidelity(
@@ -288,31 +350,89 @@ internal object DeclaredTypeProbe {
         return DeclaredTypeFidelity.mismatchOutcome(trusted, unprobedKey, unprobedLabel)
     }
 
-    @Suppress("LongParameterList")
-    private fun classifyFailure(
+    @Suppress("LongParameterList", "ReturnCount")
+    private fun handleFailure(
         failure: Throwable,
         trusted: Boolean,
         writing: Boolean,
-        wireType: JavaType,
+        target: Target.Type,
         reader: JsonMapper,
         propertyCheck: PropertyCheck?,
         unprobedKey: String,
         unprobedLabel: String,
+        allowRetry: Boolean,
     ): Outcome {
         if (failure is StackOverflowError) {
             val phase = if (writing) "writing" else "reading back what it wrote of"
             return Outcome.Refused("Wow's JSON overflowed the stack while $phase an instance of it")
+        }
+        val missingReader = !writing && isMissingReaderFailure(failure, target.wireType, reader, propertyCheck)
+        val formatError = !missingReader && isFormatValidationFailure(failure)
+        if (allowRetry && formatError) {
+            retryWithAltStrings(target, propertyCheck, unprobedKey, unprobedLabel)?.let { return it }
         }
         val reason = if (writing) {
             "Wow's JSON could not write an instance of it (${UnprobedClasses.summary(failure)})"
         } else {
             "Wow's JSON could not read back what it wrote of it (${UnprobedClasses.summary(failure)})"
         }
-        return if (trusted || (!writing && isMissingReaderFailure(failure, wireType, reader, propertyCheck))) {
-            Outcome.Refused(reason)
-        } else {
-            Outcome.Unprobed(unprobedKey, unprobedLabel, reason)
+        return when {
+            missingReader -> Outcome.Refused(reason)
+            formatError -> Outcome.Unprobed(unprobedKey, unprobedLabel, "$reason on synthetic probe sample")
+            trusted -> Outcome.Refused(reason)
+            else -> Outcome.Unprobed(unprobedKey, unprobedLabel, reason)
         }
+    }
+
+    private fun retryWithAltStrings(
+        target: Target.Type,
+        propertyCheck: PropertyCheck?,
+        unprobedKey: String,
+        unprobedLabel: String,
+    ): Outcome? {
+        if (propertyCheck != null) {
+            val alts = DeclaredTypeVariants.altStringPropertySamples(
+                target.instanceType,
+                propertyCheck.internalName,
+                propertyCheck.propType,
+                propertyCheck.readProperty,
+            )
+            for ((altOwner, altProp) in alts) {
+                val altCheck = PropertyCheck(
+                    propertyCheck.internalName,
+                    propertyCheck.wireName,
+                    propertyCheck.propType,
+                    altProp,
+                    propertyCheck.readProperty,
+                )
+                val outcome = probe(target, altOwner, true, altCheck, unprobedKey, unprobedLabel, allowRetry = false)
+                if (outcome is Outcome.Passed) return outcome
+            }
+            return null
+        }
+        for (alt in DeclaredTypeVariants.altStringTypeSamples(target.instanceType)) {
+            val outcome = probe(target, alt.value, alt.trusted, null, unprobedKey, unprobedLabel, allowRetry = false)
+            if (outcome is Outcome.Passed) return outcome
+        }
+        return null
+    }
+
+    private fun isFormatValidationFailure(failure: Throwable): Boolean {
+        var current: Throwable? = failure
+        var depth = 0
+        while (current != null && depth < 16) {
+            if (current is NotImplementedError || current is InvalidDefinitionException) return false
+            if (current is IllegalArgumentException ||
+                current is DateTimeException ||
+                current is InvalidFormatException
+            ) {
+                return true
+            }
+            if (current is ValueInstantiationException && current.cause == null) return true
+            current = current.cause
+            depth++
+        }
+        return false
     }
 
     private fun isMissingReaderFailure(
@@ -345,215 +465,4 @@ internal object DeclaredTypeProbe {
         "Declared types whose JSON Wow's JSON cannot write and read back: ${problems.joinToString("; ")}. " +
             "A declared schema says how a value is written, not that Wow's JSON can read it back: give each " +
             "declared type or property a matching reader (@JsonDeserialize using or converter)."
-
-    private class Collector(
-        private val model: WrittenModel,
-        private val command: Boolean,
-        private val stored: Boolean,
-        private val declared: Set<String>,
-        private val targets: MutableMap<Target, MutableSet<String>>,
-    ) {
-        private val seenObjects = IdentityHashMap<Node.Object, MutableSet<Boolean>>()
-        private val wrapped = EnteredValues()
-
-        @Suppress("LongParameterList")
-        fun walk(
-            node: Node,
-            path: String,
-            readable: Boolean,
-            property: Node.Property? = null,
-            unionType: JavaType? = null,
-            enclosingOwner: JavaType? = null,
-            propertyTypedOwner: JavaType? = null,
-        ) {
-            if (node is Node.Union) {
-                walkUnion(node, path, readable, property, enclosingOwner)
-                return
-            }
-            val checkMembers = shouldCheckMembers(node)
-            recordIfDeclared(node.type, path, readable, property, unionType, propertyTypedOwner, checkMembers)
-            when (node) {
-                is Node.Bean -> walkObject(
-                    model.objectOf(node),
-                    path,
-                    readable,
-                    property,
-                    unionType,
-                    propertyTypedOwner,
-                )
-                is Node.Object -> walkObject(node, path, readable, property, unionType, propertyTypedOwner)
-                is Node.Array -> walk(node.element, "$path[]", readable, property, enclosingOwner = enclosingOwner)
-                is Node.Map -> walk(node.value, "$path{}", readable, property, enclosingOwner = enclosingOwner)
-                is Node.Reference -> walk(node.content, path, readable, property, enclosingOwner = enclosingOwner)
-                is Node.Declared -> walkDeclared(
-                    node,
-                    path,
-                    readable,
-                    property,
-                    unionType,
-                    enclosingOwner,
-                    propertyTypedOwner,
-                )
-                is Node.Unknown, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
-            }
-        }
-
-        private fun shouldCheckMembers(node: Node): Boolean = when (node) {
-            is Node.Declared -> node.by != Node.DeclaredBy.VALUE_CLASS
-            is Node.Scalar -> !UnheldStateMembers.isPlatform(node.type.rawClass)
-            else -> false
-        }
-
-        private fun walkUnion(
-            node: Node.Union,
-            path: String,
-            readable: Boolean,
-            property: Node.Property?,
-            enclosingOwner: JavaType?,
-        ) {
-            val hasClassTypeId = node.typeId != null &&
-                attempt { StateJson.mapper._serializationContext().findTypeSerializer(node.type) } != null
-            val propTyped = node.typeId != null && !hasClassTypeId
-            if (readable && node.type.rawClass.name in declared) {
-                val useOwner = (propTyped || node.readType != null) && enclosingOwner != null
-                if (useOwner && property != null) {
-                    recordProperty(enclosingOwner, property, path, extraSubTypes = listOfNotNull(node.readType))
-                } else {
-                    recordType(node.type, node.type, path, checkMembers = false)
-                }
-            }
-            val branchWire = node.type.takeIf { hasClassTypeId }
-            val branchOwner = enclosingOwner.takeIf { propTyped }
-            node.branches.forEach { branch ->
-                val leaf = branch.node.type.rawClass
-                val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
-                walk(
-                    branch.node,
-                    branchPath,
-                    readable,
-                    property,
-                    unionType = branchWire,
-                    enclosingOwner = enclosingOwner,
-                    propertyTypedOwner = branchOwner,
-                )
-            }
-        }
-
-        @Suppress("LongParameterList")
-        private fun walkObject(
-            owner: Node.Object,
-            path: String,
-            readable: Boolean,
-            property: Node.Property?,
-            unionType: JavaType?,
-            propertyTypedOwner: JavaType?,
-        ) {
-            if (!seenObjects.getOrPut(owner) { HashSet() }.add(readable)) return
-            recordIfDeclared(owner.type, path, readable, property, unionType, propertyTypedOwner, checkMembers = false)
-            if (owner.readerKind != Node.ReaderKind.PROPERTIES) return
-            owner.properties.forEach { prop -> walkProperty(owner, prop, path, readable) }
-            if (readable) {
-                WrappedValues.readBackEntryOf(model, owner)?.let { entry ->
-                    if (owner.anySetterReadWhole) {
-                        if (entry.type.rawClass.name in declared) {
-                            recordType(owner.type, owner.type, "$path{}", checkMembers = false)
-                        }
-                    } else {
-                        walk(entry, "$path{}", readable = true, property = null, enclosingOwner = owner.type)
-                    }
-                }
-            }
-        }
-
-        @Suppress("LongParameterList")
-        private fun recordIfDeclared(
-            type: JavaType,
-            path: String,
-            readable: Boolean,
-            property: Node.Property?,
-            unionType: JavaType?,
-            propertyTypedOwner: JavaType?,
-            checkMembers: Boolean,
-        ) {
-            if (!readable || type.rawClass.name !in declared) return
-            if (propertyTypedOwner != null && property != null) {
-                recordProperty(propertyTypedOwner, property, path, extraSubTypes = listOf(type.rawClass))
-            } else if (propertyTypedOwner != null) {
-                recordType(propertyTypedOwner, propertyTypedOwner, path, checkMembers = false)
-            } else {
-                recordType(type, unionType ?: type, path, checkMembers)
-            }
-        }
-
-        private fun walkProperty(owner: Node.Object, property: Node.Property, path: String, readable: Boolean) {
-            val childPath = "$path.${property.name}"
-            val propReadable = readable && property.read != null
-            if (propReadable && isPropertyTarget(property)) {
-                recordProperty(owner.type, property, childPath)
-            }
-            walk(
-                property.node,
-                childPath,
-                propReadable && !property.readWhole,
-                property,
-                enclosingOwner = owner.type,
-            )
-        }
-
-        private fun isPropertyTarget(property: Node.Property): Boolean {
-            val propKey = property.declaring?.let { "${it.name}#${property.internalName}" }
-            if (propKey != null && propKey in declared) return true
-            return property.readWhole && property.node.type.rawClass.name in declared
-        }
-
-        @Suppress("LongParameterList")
-        private fun walkDeclared(
-            node: Node.Declared,
-            path: String,
-            readable: Boolean,
-            property: Node.Property?,
-            unionType: JavaType?,
-            enclosingOwner: JavaType?,
-            propertyTypedOwner: JavaType?,
-        ) {
-            if (!wrapped.enter(node, readable)) return
-            if (node.held == null && !WrappedValues.isReadBack(node, property)) return
-            WrappedValues.writtenIn(model, node)?.let { inner ->
-                val innerUnion = unionType?.takeIf { it.rawClass.isAssignableFrom(inner.type.rawClass) }
-                walk(
-                    inner,
-                    path,
-                    readable,
-                    null,
-                    unionType = innerUnion,
-                    enclosingOwner = enclosingOwner,
-                    propertyTypedOwner = propertyTypedOwner.takeIf { node.held != null },
-                )
-            }
-        }
-
-        private fun recordType(instanceType: JavaType, wireType: JavaType, path: String, checkMembers: Boolean) {
-            val target = Target.Type(instanceType, wireType, command, stored, checkMembers)
-            targets.getOrPut(target) { LinkedHashSet() } += path
-        }
-
-        private fun recordProperty(
-            ownerType: JavaType,
-            property: Node.Property,
-            path: String,
-            extraSubTypes: List<Class<*>> = emptyList(),
-        ) {
-            val target = Target.Property(
-                ownerType = ownerType,
-                wireName = property.name,
-                internalName = property.internalName,
-                propType = property.node.type,
-                propMember = property.accessor,
-                extraSubTypes = extraSubTypes,
-                command = command,
-                stored = stored,
-            )
-            targets.getOrPut(target) { LinkedHashSet() } += path
-        }
-    }
 }

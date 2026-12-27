@@ -59,7 +59,7 @@ outline: deep
 **事件专属规则**：
 - 事件禁止使用只写属性（`@JsonProperty(access = WRITE_ONLY)`）；命令允许使用，因为节点重写的命令体会保留只写属性。
 - 提交节点直接用内存中的事件对象演进状态，而后续重放则读取反序列化后的 JSON。因此事件同时禁止任何经构造传入或构造后赋值、但既不写出也不读回（`@JsonIgnore`、`@JsonIgnoreProperties`、`@JvmField @Transient`）或只写不读（`@JsonProperty(access = READ_ONLY)` 含构造参数、`@JsonIgnoreProperties(allowGetters = true)`、无 `@JsonAnySetter` 的 `@JsonAnyGetter`）的成员，也禁止首次访问时才赋值的缓存字段（`private var`、Java `transient`）。请改用计算属性、`by lazy` 或基于构造参数计算的 `val`。Java 构造函数计算的 `final` 字段（无排除注解时）允许通过。
-- 使用自定义反序列化器、转换器或委托创建器（delegating creator）的类将整体放行，不再深入检查，但 `@JsonAnySetter` 值类型校验仍会跟进反序列化转换器与委托创建器。值类或 `@JsonValue` 类写出的内容在其类按该值读回时按直接持有同等检查（除非由自定义反序列化器或转换器读取）；由 `@JsonAnySetter` 按该类型读回的 `@JsonAnyGetter` 条目亦然。
+- 使用自定义反序列化器或转换器的类在状态与事件上会通过真实 JSON 往返探测所携带成员是否丢失（无法构造可信样本时告警）；委托创建器（delegating creator）整体放行，且 `@JsonAnySetter` 值类型校验仍会跟进反序列化转换器与委托创建器。值类或 `@JsonValue` 类写出的内容在其类按该值读回时按直接持有同等检查（除非由自定义反序列化器或转换器读取）；由 `@JsonAnySetter` 按该类型读回的 `@JsonAnyGetter` 条目亦然。
 
 ### 状态与快照往返探测 {#states-and-snapshot-round-trip-probing}
 

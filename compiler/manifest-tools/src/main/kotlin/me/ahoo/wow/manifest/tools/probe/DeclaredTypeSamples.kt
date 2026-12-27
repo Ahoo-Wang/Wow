@@ -203,7 +203,7 @@ internal object DeclaredTypeSamples {
             ?: ProbeScalars.distinct(raw, null)
     }
 
-    private fun isContainerOrReference(raw: Class<*>): Boolean =
+    internal fun isContainerOrReference(raw: Class<*>): Boolean =
         raw == Optional::class.java ||
             raw == AtomicReference::class.java ||
             raw.isArray ||
@@ -303,8 +303,25 @@ internal object DeclaredTypeSamples {
         return if (requireNonEmpty) null else Sample(container, trusted = true)
     }
 
-    private fun emptyContainer(type: JavaType): Any? = StateSnapshotProbe.newEmptyContainer(type)
+    internal fun emptyContainer(type: JavaType): Any? = StateSnapshotProbe.newEmptyContainer(type)
         ?: attempt { type.rawClass.getDeclaredConstructor().apply { isAccessible = true }.newInstance() }
+
+    internal fun subtypeLeaves(
+        raw: Class<*>,
+        propertyMember: AnnotatedMember?,
+        extraSubTypes: List<Class<*>>,
+    ): List<Class<*>> {
+        val listed = propertyMember?.getAnnotation(JsonSubTypes::class.java)?.value
+            ?.map { it.value.java }
+            .orEmpty()
+        val hierarchies = WrittenHierarchies(
+            StateJson.mapper._serializationContext(),
+            StateJson.mapper._deserializationContext(),
+        )
+        return (extraSubTypes + listed + attempt { hierarchies.leavesOf(raw, null) }.orEmpty())
+            .distinct()
+            .filter { it != raw }
+    }
 
     private fun sampleSubtype(
         type: JavaType,
@@ -313,16 +330,8 @@ internal object DeclaredTypeSamples {
         propertyMember: AnnotatedMember?,
         extraSubTypes: List<Class<*>>,
     ): Sample? {
-        val listed = propertyMember?.getAnnotation(JsonSubTypes::class.java)?.value
-            ?.map { it.value.java }
-            .orEmpty()
-        val hierarchies = WrittenHierarchies(
-            StateJson.mapper._serializationContext(),
-            StateJson.mapper._deserializationContext(),
-        )
-        val leaves = (extraSubTypes + listed + attempt { hierarchies.leavesOf(raw, null) }.orEmpty()).distinct()
+        val leaves = subtypeLeaves(raw, propertyMember, extraSubTypes)
         val fromLeaf = leaves.firstNotNullOfOrNull { leaf ->
-            if (leaf == raw) return@firstNotNullOfOrNull null
             val specialized = attempt { StateJson.mapper.typeFactory.constructSpecializedType(type, leaf) }
                 ?: StateJson.mapper.constructType(leaf)
             sample(specialized, depth + 1)
