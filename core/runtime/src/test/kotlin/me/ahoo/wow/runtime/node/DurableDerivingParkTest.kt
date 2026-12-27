@@ -291,7 +291,7 @@ internal class DurableDerivingParkTest : DurableDerivingParkFixtures() {
             val elsewhere = parkElsewhere()
             stockNode().start()
             val mark = startedSales().parkedOrder().awaited!!.receipt!!
-            mark.partition.assert().isEqualTo(topics.partitionOf(RECEIPTS, order.toString()))
+            mark.partition.assert().isEqualTo(Partitioner.partitionOf(order, PARTITIONS))
             mark.position.assert().isEqualTo(1L)
             closeGate()
             val remains = handedOver()

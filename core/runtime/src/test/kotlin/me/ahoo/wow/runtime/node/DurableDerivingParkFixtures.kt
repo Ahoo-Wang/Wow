@@ -200,7 +200,7 @@ internal abstract class DurableDerivingParkFixtures : CommandIntakeFixtures() {
             options = fastNodeOptions().copyWith(subscription = testOptions().copyWith(parked = options)),
             subscriptions = SubscriptionBindings(mapOf(SALES to listOf(reservingSaga()))),
             contracts = ContractDirectory(salesManifest(), listOf(peer(stockManifest()))),
-            topics = SourceTopics(InMemoryTopics(2), PREFIX, InMemoryTopics(2)),
+            topics = SourceTopics(InMemoryTopics(PARTITIONS), PREFIX, InMemoryTopics(PARTITIONS)),
             clock = clock,
         )
         nodes += node
