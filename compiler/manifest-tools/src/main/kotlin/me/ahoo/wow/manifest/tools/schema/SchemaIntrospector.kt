@@ -23,6 +23,7 @@ import me.ahoo.wow.manifest.tools.compat.Baseline
 import me.ahoo.wow.manifest.tools.generate.DeclaredSchemas
 import me.ahoo.wow.manifest.tools.generate.GenerationInputs
 import me.ahoo.wow.manifest.tools.generate.ModelSchemaGenerator
+import me.ahoo.wow.manifest.tools.generate.OverrideUsage
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.AnySetterValues
 import me.ahoo.wow.manifest.tools.probe.DashNamedProperties
@@ -117,18 +118,78 @@ import tools.jackson.module.kotlin.KotlinModule
  * - A Kotlin `internal` property (or setter-only `internal set` on a route payload not already refused by
  *   [UnwrittenReads]) that Jackson writes or reads under its `$<module>`-mangled JVM accessor name warns via [warn],
  *   naming the property, wire name, and ways out ([InternalSerializedProperties]).
+ * - A declared schema the run applied to nothing is told of by its key ([UnappliedOverrides]): a `<class>#<property>`
+ *   key in the module's [schemaOverrides] that is no key of a property the class declares fails the generation, with
+ *   the right key where there is one, and warns via [warn] where only an api jar holds it, naming the jar; any other
+ *   unused key of the module's own warns via [warn].
  */
 internal class SchemaIntrospector(
     private val classLoader: ClassLoader,
     private val schemaOverrides: Map<String, String> = emptyMap(),
     private val models: WrittenModels,
-    /** Told build warnings: unprobed snapshot classes and module-mangled Kotlin `internal` properties. */
+    /**
+     * Told build warnings: unprobed snapshot classes, module-mangled Kotlin `internal` properties, declared types that
+     * could not be probed, and the schema overrides that applied to nothing without failing the build, each by its key.
+     */
     private val warn: (String) -> Unit = {},
 ) {
     private val mapper: JsonMapper = JsonMapper.builder().addModule(KotlinModule.Builder().build()).build()
 
+    private class ContractTypes(
+        val aggregates: List<AggregateManifest>,
+        val types: Map<String, Class<*>>,
+        val states: List<Class<*>>,
+        val events: List<Class<*>>,
+        val commands: List<Class<*>>,
+        val responses: List<Class<*>>,
+        val requests: List<Class<*>>,
+    ) {
+        val all: List<Class<*>> = types.values + states
+        val payloads: List<Class<*>> = states + events + commands + responses
+    }
+
     fun complete(fragment: Manifest): Manifest {
-        val declaredOverrides = SchemaOverrideResources.resolve(classLoader, schemaOverrides, mapper)
+        val overrides = SchemaOverrideResources.resolveWithSources(classLoader, schemaOverrides, mapper)
+        val declaredOverrides = overrides.schemas
+        val usage = OverrideUsage()
+        val contract = contractTypesOf(fragment)
+        val told = HashSet<String>()
+        val warnOnce = { warning: String -> if (told.add(warning)) warn(warning) }
+        verifyContractTypes(fragment, contract, declaredOverrides.keys, warnOnce)
+        val declared = DeclaredSchemas(declaredOverrides, usage)
+        val anyGetters = AnyGetterValues(declared)
+        val marks = WriteOnlyMarks()
+        val leftOut = UnwrappedMembers.leftOutOf(
+            contract.responses,
+            contract.states + contract.events + contract.commands + contract.requests,
+            models,
+        )
+        val inputs = GenerationInputs(
+            models,
+            declaredOverrides,
+            contract.states.toSet(),
+            leftOut,
+            anyGetters,
+            marks,
+            usage = usage,
+        )
+        val generator = ModelSchemaGenerator(inputs, ::loadOrNull)
+        val generated = generator.generate(contract.types, fragment.defs.keys)
+        // No sensitive value among an any-getter's entries, under keys no schema declares (#7771).
+        anyGetters.requireUnsensitive { key, type -> generator.generateType(key, type, fragment.defs.keys) }
+        // Once every class is described, an any-getter's values among them, what would answer a value its author hid.
+        requireHiddenUnanswered(marks, contract.aggregates)
+        val normalized = NeutralSchemaKeys.rewrite(fragment, generated.schemas, ::loadOrNull)
+        val defs = normalized.defs
+        verifyGeneratedDefs(normalized, defs)
+        verifyWrittenModels(fragment, contract, normalized, defs, declaredOverrides.keys, warnOnce)
+        // Last, once every schema is written: only a declared schema copied into one counts as applied.
+        UnappliedOverrides(overrides, ::loadOrNull, warnOnce).requireNoneInvalid(usage.applied)
+        val indexedDefs = (defs + queryIndexes(normalized, generated.propertyIndexes, defs)).toSortedMap()
+        return withFingerprints(normalized, defs).copyWith(defs = indexedDefs)
+    }
+
+    private fun contractTypesOf(fragment: Manifest): ContractTypes {
         val aggregates = fragment.contexts.flatMap { it.aggregates }
         val types = fragment.unresolvedSchemaRefs.map(Manifest::schemaKey)
             .filterNot { it.startsWith(CommandRoutes.SYSTEM_SEGMENT_PREFIX) }.associateWith(::load) +
@@ -142,51 +203,39 @@ internal class SchemaIntrospector(
             .filter(Manifest::isSchemaRef).mapNotNull { types[Manifest.schemaKey(it)] }
         val requests = fragment.contexts.flatMap { it.routes }.mapNotNull { it.request }.flatMap(Manifest::refsOf)
             .filter(Manifest::isSchemaRef).mapNotNull { types[Manifest.schemaKey(it)] }
-        val told = HashSet<String>()
-        val warnOnce = { warning: String -> if (told.add(warning)) warn(warning) }
-        // Refuse unsupported contract shapes, verify query/unwrapping/value-class/read rules before generating schemas.
-        verifyContractTypes(
-            fragment,
-            types,
-            states,
-            events,
-            commands,
-            responses,
-            requests,
-            declaredOverrides.keys,
-            warnOnce,
-        )
-        val declared = DeclaredSchemas(declaredOverrides)
-        val anyGetters = AnyGetterValues(declared)
-        val marks = WriteOnlyMarks()
-        val leftOut = UnwrappedMembers.leftOutOf(responses, states + events + commands + requests, models)
-        val inputs = GenerationInputs(models, declaredOverrides, states.toSet(), leftOut, anyGetters, marks)
-        val generator = ModelSchemaGenerator(inputs, ::loadOrNull)
-        val generated = generator.generate(types, fragment.defs.keys)
-        // No sensitive value among an any-getter's entries, under keys no schema declares (#7771).
-        anyGetters.requireUnsensitive { key, type -> generator.generateType(key, type, fragment.defs.keys) }
-        // Once every class is described, an any-getter's values among them, what would answer a value its author hid.
-        requireHiddenUnanswered(marks, aggregates)
-        val normalized = NeutralSchemaKeys.rewrite(fragment, generated.schemas, ::loadOrNull)
-        val defs = normalized.defs
-        verifyGeneratedDefs(normalized, defs)
+        return ContractTypes(aggregates, types, states, events, commands, responses, requests)
+    }
+
+    @Suppress("LongParameterList")
+    private fun verifyWrittenModels(
+        fragment: Manifest,
+        contract: ContractTypes,
+        normalized: Manifest,
+        defs: Map<String, Any?>,
+        declaredOverrides: Set<String>,
+        warnOnce: (String) -> Unit,
+    ) {
         // Closed-world refusal of unclassed shapes, #7959 round-trip checks, and schema-vs-WrittenModel parity (#7812).
         WrittenModelRefusals.requireSupported(
-            all = types.values + states,
-            statesAndEvents = states + events,
-            commands = commands,
-            responses = responses,
-            requests = requests,
-            declared = declaredOverrides.keys,
+            all = contract.all,
+            statesAndEvents = contract.states + contract.events,
+            commands = contract.commands,
+            responses = contract.responses,
+            requests = contract.requests,
+            declared = declaredOverrides,
             models = models,
         )
         // An any-setter whose value type the Manifest does not describe, so a lost field or precision loss would go
         // unseen (#11115). Runs after structural round-trip checks so broken shapes keep their own error message.
-        AnySetterValues.refuse(fragment, types, models)
-        DeclaredTypeProbe.requireRoundTrips(states + events, commands, declaredOverrides.keys, models, warnOnce)
-        WrittenTypeIdParity.require(normalized, defs, declaredOverrides.keys, models, ::loadOrNull)
-        val indexedDefs = (defs + queryIndexes(normalized, generated.propertyIndexes, defs)).toSortedMap()
-        return withFingerprints(normalized, defs).copyWith(defs = indexedDefs)
+        AnySetterValues.refuse(fragment, contract.types, models)
+        DeclaredTypeProbe.requireRoundTrips(
+            contract.states + contract.events,
+            contract.commands,
+            declaredOverrides,
+            models,
+            warnOnce,
+        )
+        WrittenTypeIdParity.require(normalized, defs, declaredOverrides, models, ::loadOrNull)
     }
 
     /** [manifest] with the fingerprint of each aggregate's state, whose schema [defs] holds. */
@@ -304,21 +353,16 @@ internal class SchemaIntrospector(
 
     private fun verifyContractTypes(
         fragment: Manifest,
-        types: Map<String, Class<*>>,
-        states: List<Class<*>>,
-        events: List<Class<*>>,
-        commands: List<Class<*>>,
-        responses: List<Class<*>>,
-        requests: List<Class<*>>,
+        contract: ContractTypes,
         declaredOverrides: Set<String>,
         warnOnce: (String) -> Unit,
     ) {
-        val all = types.values + states
-        val payloads = states + events + commands + responses
+        val all = contract.all
+        val payloads = contract.payloads
         WrittenModelRefusals.requireEarly(all = all, declared = declaredOverrides, models = models)
         // A dash-named Kotlin property is written under its getter's name cut at the dash: its own cause, ahead of
         // the reads it leaves unwritten (#9077). A class only a route reads, as its request, is read by its own names.
-        val requestSet = requests.toSet()
+        val requestSet = contract.requests.toSet()
         DashNamedProperties.refuse(all.filterNot { it in requestSet && it !in payloads }, models)
         val held = all.distinct().flatMap { StoredQueryTypes.of(it, models) }
         check(held.isEmpty()) { StoredQueryTypes.problem(held) }
@@ -327,26 +371,31 @@ internal class SchemaIntrospector(
         val unread = ParameterMarks.problems(payloads, models)
         check(unread.isEmpty()) { ParameterMarks.problem(unread) }
         UnsignedValueClasses.refuse(payloads, models)
-        UnreadValueClasses.refuse(states + events, commands + requests, responses, models)
-        val uncarried = CommandBodyProperties.problems(fragment, types)
+        UnreadValueClasses.refuse(
+            contract.states + contract.events,
+            contract.commands + contract.requests,
+            contract.responses,
+            models,
+        )
+        val uncarried = CommandBodyProperties.problems(fragment, contract.types)
         check(uncarried.isEmpty()) { CommandBodyProperties.problem(uncarried) }
-        val unwritten = UnwrittenReads.problems(fragment, types, models)
+        val unwritten = UnwrittenReads.problems(fragment, contract.types, models)
         check(unwritten.isEmpty()) { UnwrittenReads.problem(unwritten) }
         // A state's member a sourcing function can assign that Wow's JSON does not write and read back (#9181).
-        val unheld = UnheldStateMembers.problems(fragment, types, models, warnOnce)
+        val unheld = UnheldStateMembers.problems(fragment, contract.types, models, warnOnce)
         check(unheld.isEmpty()) { UnheldStateMembers.problem(unheld) }
         // An event's member that Wow's JSON does not write and read back (#9188, #9839, #10001).
-        val unheldEvents = UnheldEventMembers.problems(fragment, types, models, warnOnce)
+        val unheldEvents = UnheldEventMembers.problems(fragment, contract.types, models, warnOnce)
         check(unheldEvents.isEmpty()) { UnheldEventMembers.problem(unheldEvents) }
         // A Kotlin `internal` property written or read under its `$<module>`-mangled JVM name (#10571).
         InternalSerializedProperties.warn(all, models, warnOnce)
         // A name that the Manifest says an event or a command reads, which Jackson passes over (#10338).
-        PassedOverNames.refuse(fragment, types, models)
+        PassedOverNames.refuse(fragment, contract.types, models)
         val unknowable = PolymorphicTypes.problems(all, declaredOverrides, models)
         check(unknowable.isEmpty()) { PolymorphicTypes.problem(unknowable) }
         val reshaped = FormatShapes.problems(all, declaredOverrides, models)
         check(reshaped.isEmpty()) { FormatShapes.problem(reshaped) }
-        requireFinalEnumHandlerKeys(fragment, types)
+        requireFinalEnumHandlerKeys(fragment, contract.types)
     }
 
     /**

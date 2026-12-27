@@ -283,8 +283,13 @@ class DeclaredTypeProbeEdgeCasesTest {
             WrittenModels(),
             warnings::add,
         ).complete(stateFragment(NullWritingEmptyAtomicState::class.java))
-        warnings.size.assert().isEqualTo(3)
-        warnings.all { "its base sample could not be round-tripped for member verification" in it }.assert().isTrue()
+        // Each unboxed value class warns once for unprobed member verification and once because the generator ignores
+        // type-level overrides on unboxed value-class properties.
+        warnings.filter { "its base sample could not be round-tripped for member verification" in it }
+            .assert().hasSize(3)
+        warnings.filter { "never applied in this module" in it }
+            .assert().hasSize(3)
+        warnings.size.assert().isEqualTo(6)
     }
 
     @Test

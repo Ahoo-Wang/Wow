@@ -798,7 +798,9 @@ class DeclaredTypeProbeFidelityTest {
             javaClass.classLoader,
             mapOf(TimeZone::class.java.name to stringSchema),
         ).complete(responseFragment(CustomKeyMapState::class.java)).defs.assert().isNotEmpty()
-        warnings.assert().isEmpty()
+        // TimeZone is only a map key here (MapKeys does not consult schemaOverrides), so only the unused-key warning fires.
+        warnings.single().assert().contains(TimeZone::class.java.name, "never applied in this module")
+        warnings.clear()
 
         SchemaIntrospector(
             javaClass.classLoader,

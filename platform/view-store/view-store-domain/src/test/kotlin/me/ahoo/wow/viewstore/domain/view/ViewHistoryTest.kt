@@ -46,7 +46,7 @@ import tools.jackson.databind.json.JsonMapper
 @OptIn(InternalWowApi::class)
 class ViewHistoryTest {
     private val provider = ModelProvider.load().single()
-    private val model = provider.models(Dependencies.of(SharedBoardReferences { _, _, _ -> emptyList() }))
+    private val model = provider.models(Dependencies.of(SharedBoardReferences { _, _, _, _ -> BoardReferences() }))
         .single { it.type.name == ViewStoreContract.View.NAME }
     private val log = InMemoryEventLog(4)
     private val kernel = Kernel(log)

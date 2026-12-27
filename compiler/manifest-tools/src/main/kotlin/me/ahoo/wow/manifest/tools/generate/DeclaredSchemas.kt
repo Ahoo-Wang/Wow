@@ -27,9 +27,14 @@ import java.lang.reflect.Modifier
  * The schemas a module declares (`wow { schemaOverrides }`), in place of what the generator would write: of a class, by
  * its binary name, or of a property, by its declaring class's binary name, `#` and its declared name.
  *
- * The classes the ones used refer to (`#/$defs/<class>`) are definitions of the run too ([takeReferences]).
+ * The classes the ones used refer to (`#/$defs/<class>`) are definitions of the run too ([takeReferences]). Only a
+ * schema given to be written ([of]) is recorded in the run's [usage] as applied: whether one is declared ([declares])
+ * is a lookup alone.
  */
-internal class DeclaredSchemas(private val declared: Map<String, ObjectNode>) {
+internal class DeclaredSchemas(
+    private val declared: Map<String, ObjectNode>,
+    private val usage: OverrideUsage,
+) {
     private val described = HashMap<Class<*>, DescribedClass>()
     private val references = LinkedHashSet<String>()
 
@@ -66,6 +71,7 @@ internal class DeclaredSchemas(private val declared: Map<String, ObjectNode>) {
     fun takeReferences(): Set<String> = references.toSet().also { references.clear() }
 
     private fun copyOf(key: String): ObjectNode? = declared[key]?.deepCopy()?.also {
+        usage.record(key)
         references += SchemaWalk.refKeys(Json.mapOf(it))
     }
 

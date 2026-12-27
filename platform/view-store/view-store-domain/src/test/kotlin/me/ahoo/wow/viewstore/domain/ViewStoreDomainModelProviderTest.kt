@@ -19,6 +19,7 @@ import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.api.ViewStoreContract
+import me.ahoo.wow.viewstore.domain.view.BoardReferences
 import me.ahoo.wow.viewstore.domain.view.SharedBoardReferences
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.json.JsonMapper
@@ -26,7 +27,7 @@ import tools.jackson.databind.json.JsonMapper
 /** What the compiler generated for the view store: its three aggregates, its saga and the Manifest fragment. */
 class ViewStoreDomainModelProviderTest {
     private val provider = ModelProvider.load().single()
-    private val dependencies = Dependencies.of(SharedBoardReferences { _, _, _ -> emptyList() })
+    private val dependencies = Dependencies.of(SharedBoardReferences { _, _, _, _ -> BoardReferences() })
 
     @Test
     fun `the binding index should build the view store's models and saga`() {

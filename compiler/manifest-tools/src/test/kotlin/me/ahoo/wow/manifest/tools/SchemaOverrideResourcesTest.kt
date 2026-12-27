@@ -209,6 +209,25 @@ class SchemaOverrideResourcesTest {
             val resolved = SchemaOverrideResources.resolve(loader, emptyMap())
             resolved.keys.assert().containsExactly(SharedMoney::class.java.name)
             resolved[SharedMoney::class.java.name]?.get("pattern")?.asString().assert().isEqualTo("^[0-9]+$")
+
+            // Who declares it: both jars, by name, until the module does itself.
+            val own = mapOf("other.Code" to """{"type":"string"}""")
+            val packaged = SchemaOverrideResources.resolveWithSources(loader, own)
+            packaged.schemas.keys.assert().containsExactlyInAnyOrder(SharedMoney::class.java.name, "other.Code")
+            packaged.explicitKeys.assert().containsExactly("other.Code")
+            packaged.classpathSources.assert().isEqualTo(
+                mapOf(
+                    SharedMoney::class.java.name to
+                        listOf(jarA, jarB).map { "${it.path}!/${SchemaOverrideResources.RESOURCE}" },
+                ),
+            )
+            val explicit = SchemaOverrideResources.resolveWithSources(
+                loader,
+                mapOf(SharedMoney::class.java.name to """{"type":"string","minLength":1}"""),
+            )
+            explicit.explicitKeys.assert().containsExactly(SharedMoney::class.java.name)
+            explicit.classpathSources.assert().isEmpty()
+            explicit.schemas.getValue(SharedMoney::class.java.name).has("minLength").assert().isTrue()
         }
     }
 

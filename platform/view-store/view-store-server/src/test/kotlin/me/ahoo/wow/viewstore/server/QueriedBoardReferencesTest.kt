@@ -30,6 +30,8 @@ import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.api.ViewStoreContract
+import me.ahoo.wow.viewstore.domain.view.BoardReference
+import me.ahoo.wow.viewstore.domain.view.BoardReferences
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
@@ -37,7 +39,7 @@ import tools.jackson.databind.node.ObjectNode
 /**
  * The shared-dashboard check of a claim reads every dashboard, a keyset page at a time, and only their panels
  * (review A3-18): a reference on the last page of many is found. The stored system dashboards are read too: every
- * reader sees them, as a shared one (D486 ④).
+ * reader sees them, as a shared one (D486 ④). Only the ones the caller's space may read are named.
  */
 class QueriedBoardReferencesTest {
     private val asked = mutableListOf<CursorQuery>()
@@ -72,6 +74,17 @@ class QueriedBoardReferencesTest {
         return mockk { every { trusted().snapshots(view).dynamic(ObjectNode::class.java) } returns rows }
     }
 
+    /** The [shared] dashboards of the tenant and the stored [system] ones, each served in one page. */
+    private fun served(shared: List<ObjectNode>, system: List<ObjectNode> = emptyList()): NodeQueryApi {
+        val rows = mockk<RowQueries<ObjectNode>> {
+            coEvery { cursor(any()) } answers {
+                val tenantId = firstArg<CursorQuery>().scope().first
+                CursorPage.of(if (tenantId == ViewStoreContext.SYSTEM_TENANT_ID) system else shared, null)
+            }
+        }
+        return mockk { every { trusted().snapshots(view).dynamic(ObjectNode::class.java) } returns rows }
+    }
+
     private fun board(index: Int, referencing: String): ObjectNode {
         val record = WowJson.mapper.createObjectNode().put("aggregateId", "b-$index")
         val state = record.putObject("state").put("title", "Board $index")
@@ -85,23 +98,23 @@ class QueriedBoardReferencesTest {
             val total = QueriedBoardReferences.PAGE * 2 + 5
             val api = dashboards(total)
             val references = QueriedBoardReferences { api }
-            val found = references.referencingBoards("t", "app", "v-1")
-            found.map { it.id }.assert().containsExactly("b-${total - 1}")
-            found.single().title.assert().isEqualTo("Board ${total - 1}")
+            val found = references.referencingBoards("t", "app", "v-1", null)
+            found.assert().isEqualTo(BoardReferences(listOf(BoardReference("b-${total - 1}", "Board ${total - 1}"))))
             // Three pages of shared dashboards, then the stored system ones.
             asked.size.assert().isEqualTo(4)
             asked.map { it.size }.toSet().assert().containsExactly(QueriedBoardReferences.PAGE)
             asked.first().projection.include.map { it.path }.assert()
-                .containsExactly("aggregateId", "state.title", "state.config")
-            references.referencingBoards("t", "app", "v-none").assert().isEmpty()
+                .containsExactly("aggregateId", "spaceId", "state.title", "state.config")
+            references.referencingBoards("t", "app", "v-none", null).isEmpty.assert().isTrue()
         }
 
     @Test
     fun `a stored system dashboard should count as a shared one`(): Unit = runBlocking {
         val system = board(0, referencing = "v-1").put("aggregateId", "s-0")
         val api = dashboards(1, system = listOf(system, board(1, referencing = "v-other")))
-        val found = QueriedBoardReferences { api }.referencingBoards("t", "app", "v-1")
-        found.map { it.id to it.title }.assert().containsExactly("b-0" to "Board 0", "s-0" to "Board 0")
+        val found = QueriedBoardReferences { api }.referencingBoards("t", "app", "v-1", null)
+        found.visible.map { it.id to it.title }.assert().containsExactly("b-0" to "Board 0", "s-0" to "Board 0")
+        found.hasHidden.assert().isFalse()
         asked.map { it.scope() }.assert().containsExactly(
             "t" to ViewStoreContext.SHARED_OWNER_ID,
             ViewStoreContext.SYSTEM_TENANT_ID to ViewStoreContext.SYSTEM_OWNER_ID,
@@ -109,16 +122,71 @@ class QueriedBoardReferencesTest {
     }
 
     @Test
+    fun `only the shared dashboards of the caller's space should be named, the others only told of`(): Unit =
+        runBlocking {
+            val own = board(1, referencing = "v-1").put("spaceId", "space-a")
+            val other = board(2, referencing = "v-1").put("spaceId", "space-b")
+            val unspaced = board(3, referencing = "v-1").putNull("spaceId")
+            val absent = board(4, referencing = "v-1")
+            val references = QueriedBoardReferences { served(listOf(own, other, unspaced, absent)) }
+            // A caller that names a space reads that space's dashboards alone.
+            references.referencingBoards("t", "app", "v-1", "space-a").assert()
+                .isEqualTo(BoardReferences(listOf(BoardReference("b-1", "Board 1")), hasHidden = true))
+            references.referencingBoards("t", "app", "v-1", "space-c").assert()
+                .isEqualTo(BoardReferences(emptyList(), hasHidden = true))
+            // One that names none compares none.
+            val all = references.referencingBoards("t", "app", "v-1", null)
+            all.visible.map { it.id }.assert().containsExactly("b-1", "b-2", "b-3", "b-4")
+            all.hasHidden.assert().isFalse()
+            // Each of another space, of none, and of no such field hides alone.
+            listOf(other, unspaced, absent).forEach { hidden ->
+                QueriedBoardReferences { served(listOf(hidden)) }.referencingBoards("t", "app", "v-1", "space-a")
+                    .assert().isEqualTo(BoardReferences(hasHidden = true))
+            }
+            // One that does not show the view is nothing to tell of.
+            val unrelated = board(5, referencing = "v-other").put("spaceId", "space-b")
+            QueriedBoardReferences { served(listOf(unrelated)) }.referencingBoards("t", "app", "v-1", "space-a")
+                .isEmpty.assert().isTrue()
+        }
+
+    @Test
+    fun `a dashboard's reference to itself should count neither as a visible nor as a hidden one`(): Unit =
+        runBlocking {
+            val itself = board(1, referencing = "b-1")
+            val shared = QueriedBoardReferences { served(listOf(itself.deepCopy().put("spaceId", "space-b"))) }
+            shared.referencingBoards("t", "app", "b-1", "space-a").assert().isEqualTo(BoardReferences())
+            shared.referencingBoards("t", "app", "b-1", "space-b").assert().isEqualTo(BoardReferences())
+            shared.referencingBoards("t", "app", "b-1", null).assert().isEqualTo(BoardReferences())
+            QueriedBoardReferences { served(emptyList(), system = listOf(itself)) }
+                .referencingBoards("t", "app", "b-1", "space-a").assert().isEqualTo(BoardReferences())
+        }
+
+    @Test
+    fun `a stored system dashboard should be named to a caller of any space`(): Unit = runBlocking {
+        val system = listOf(
+            board(1, referencing = "v-1"),
+            board(2, referencing = "v-1").put("spaceId", "space-b"),
+        )
+        QueriedBoardReferences { served(emptyList(), system) }.referencingBoards("t", "app", "v-1", "space-a")
+            .assert().isEqualTo(
+                BoardReferences(listOf(BoardReference("b-1", "Board 1"), BoardReference("b-2", "Board 2"))),
+            )
+    }
+
+    @Test
     fun `a node without snapshot queries should know of no reference`(): Unit = runBlocking {
         val unserved = mockk<NodeQueryApi> {
             every { trusted().snapshots(view) } throws QueryNotServedException(QueryModelRef.Snapshot(view))
         }
-        QueriedBoardReferences { unserved }.referencingBoards("t", "app", "v-1").assert().isEmpty()
+        QueriedBoardReferences { unserved }.referencingBoards("t", "app", "v-1", "space-a").assert()
+            .isEqualTo(BoardReferences())
     }
 
     @Test
     fun `a query the node got wrong should fail, not pass for a node without queries`(): Unit = runBlocking {
         val wrong = mockk<NodeQueryApi> { every { trusted().snapshots(view) } throws IllegalArgumentException("wrong") }
-        assertThrows<IllegalArgumentException> { QueriedBoardReferences { wrong }.referencingBoards("t", "app", "v-1") }
+        assertThrows<IllegalArgumentException> {
+            QueriedBoardReferences { wrong }.referencingBoards("t", "app", "v-1", null)
+        }
     }
 }

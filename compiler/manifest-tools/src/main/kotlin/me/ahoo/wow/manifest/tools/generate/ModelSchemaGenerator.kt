@@ -37,7 +37,8 @@ import tools.jackson.databind.node.ObjectNode
  * schemas the module [declared], by class or property, the [states] whose properties may lead a query index, the
  * unwrapped properties a reader may find [leftOut] ([LeftOutMembers], keyed by instantiated [SchemaType] and property),
  * of which a schema requires none, optional [anyGetters] tracking, and [marks] recording untaken `WRITE_ONLY`
- * annotations.
+ * annotations. Every writer of the run, the one of an any-getter's values too, records in the one [usage] which of the
+ * [declared] schemas it applied.
  */
 internal class GenerationInputs(
     val models: WrittenModels,
@@ -47,6 +48,7 @@ internal class GenerationInputs(
     val anyGetters: AnyGetterValues? = null,
     val marks: WriteOnlyMarks = WriteOnlyMarks(),
     val mixIns: WowMixInSchemas = WowMixInSchemas.WOW_JSON,
+    val usage: OverrideUsage = OverrideUsage(),
 )
 
 /**
@@ -133,9 +135,15 @@ internal enum class Stage {
 
 /**
  * A type or a property as a stage writes it, its [schema]: in each place it is used when [inline], else as a definition
- * of its own; with the words of its class, and of its property, beside it when [described].
+ * of its own; with the words of its class, and of its property, beside it when [described]. The module declares it when
+ * [isDeclared].
  */
-internal class Written(val schema: ObjectNode, val inline: Boolean = false, val described: Boolean = true)
+internal class Written(
+    val schema: ObjectNode,
+    val inline: Boolean = false,
+    val described: Boolean = true,
+    val isDeclared: Boolean = false,
+)
 
 /**
  * Writes types, one run's, into the places that hold them and the [definitions] these refer to; [load] finds a class a
@@ -143,7 +151,7 @@ internal class Written(val schema: ObjectNode, val inline: Boolean = false, val 
  */
 internal class SchemaWriter(val inputs: GenerationInputs, val load: (String) -> Class<*>?) {
     val definitions = Definitions()
-    val declared = DeclaredSchemas(inputs.declared)
+    val declared = DeclaredSchemas(inputs.declared, inputs.usage)
     val containers = ContainerWriter(this)
     val unions = UnionWriter(this)
     private val members = MemberWriter(this)
@@ -187,7 +195,7 @@ internal class SchemaWriter(val inputs: GenerationInputs, val load: (String) -> 
             try {
                 val written = writtenOf(type, after)
                 val described = fill(schema, type, written, item)
-                if (described) SchemaMerging.mergeMissing(schema, wordsOf(type, schema))
+                if (described) SchemaMerging.mergeMissing(schema, wordsOf(type, schema, written?.isDeclared == true))
                 describe(schema, type)
             } finally {
                 containers.exitDefinition(expanding)
@@ -198,7 +206,7 @@ internal class SchemaWriter(val inputs: GenerationInputs, val load: (String) -> 
         val written = writtenOf(type, after)
         val described = fill(place, type, written, item)
         if (nullable) SchemaMerging.nullable(place)
-        if (described) SchemaMerging.mergeMissing(place, wordsOf(type, place))
+        if (described) SchemaMerging.mergeMissing(place, wordsOf(type, place, written?.isDeclared == true))
         describe(place, type)
     }
 
@@ -241,17 +249,19 @@ internal class SchemaWriter(val inputs: GenerationInputs, val load: (String) -> 
 
     /**
      * What the class of [type] says of itself beside [schema]: its words, and the values of a map, which a map met as
-     * a type of its own is described by.
+     * a type of its own is described by. Not the values where a schema the module declares ([isDeclared]) says them:
+     * the definition of their class would be referred to by nothing, and an override of it taken for applied.
      */
-    fun wordsOf(type: SchemaType, schema: ObjectNode): ObjectNode {
+    fun wordsOf(type: SchemaType, schema: ObjectNode, isDeclared: Boolean): ObjectNode {
         val words = Json.node()
         SchemaWords.titleOf(type.raw)?.let { words.put(SchemaWords.TITLE, it) }
         val description = SchemaWords.descriptionOf(type.raw)
             ?: Annotations.of(type.raw, JsonClassDescription::class.java, Annotations.JACKSON)?.value
         description?.let { words.put(SchemaWords.DESCRIPTION, it) }
         val types = schema.path(SchemaMerging.TYPE)
-        val named = types.stringValue(null) == OBJECT || types.any { it.asString() == OBJECT }
-        if (type.isMap && (named || types.isMissingNode)) {
+        val isObject = types.isMissingNode || types.stringValue(null) == OBJECT || types.any { it.asString() == OBJECT }
+        val saysValues = isDeclared && schema.has(SchemaMerging.ADDITIONAL_PROPERTIES)
+        if (type.isMap && isObject && !saysValues) {
             val value = SchemaTypes.argumentFor(type, Map::class.java, 1)
             if (!References.isAmongValues(value) && !value.isAny) {
                 words.set(SchemaMerging.ADDITIONAL_PROPERTIES, reference(value))

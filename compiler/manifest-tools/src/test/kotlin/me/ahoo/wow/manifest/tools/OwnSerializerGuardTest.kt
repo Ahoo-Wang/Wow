@@ -252,20 +252,28 @@ class OwnSerializerGuardTest {
             ReadablePoint::class.java.name to """{"type":"object","properties":{"xy":{"type":"string"}}}""",
         )
         val warnings = mutableListOf<String>()
-        val declaring = SchemaIntrospector(javaClass.classLoader, declared, WrittenModels(), warnings::add)
+
+        // Each state is completed with the key of what it holds alone: one that applies to nothing would warn.
+        fun declaring(type: Class<*>) = SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(type.name to declared.getValue(type.name)),
+            WrittenModels(),
+            warnings::add,
+        )
         listOf(
             ReadableLevelState::class.java to ReadableLevel::class.java,
             ReadablePriceState::class.java to ReadablePrice::class.java,
             ReadablePointState::class.java to ReadablePoint::class.java,
         ).forEach { (state, type) ->
-            lastDefinition(declaring.complete(stateFragment(state)), state).assert()
+            lastDefinition(declaring(type).complete(stateFragment(state)), state).assert()
                 .isEqualTo(JsonMapper.builder().build().readValue(declared.getValue(type.name), Map::class.java))
         }
         warnings.assert().isEmpty()
 
         val expectedShapeSchema = JsonMapper.builder().build()
             .readValue(declared.getValue(ReadableShape::class.java.name), Map::class.java)
-        val shapeCompleted = declaring.complete(stateFragment(ReadableShapeState::class.java))
+        val shapeCompleted =
+            declaring(ReadableShape::class.java).complete(stateFragment(ReadableShapeState::class.java))
         lastDefinition(shapeCompleted, ReadableShapeState::class.java).assert().isEqualTo(expectedShapeSchema)
         warnings.assert().hasSize(1)
         warnings.single().assert().contains(ReadableShape::class.java.name, "it is an interface")

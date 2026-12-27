@@ -25,6 +25,10 @@ internal object WrittenShapes {
     /** The platform's packages, whose classes are no application's: Kotlin's and the JDK's. */
     val PLATFORM_PACKAGES: List<String> = listOf("java.", "javax.", "kotlin.")
 
+    /** Whether [type] is an application's class: not a primitive, array, or platform package class. */
+    fun isOwn(type: Class<*>): Boolean =
+        !type.isArray && !type.isPrimitive && PLATFORM_PACKAGES.none { type.name.startsWith(it) }
+
     /** The packages a walk of what a mapper writes or reads does not enter: the platform's and Jackson 3's own. */
     val UNWALKED_PACKAGES: List<String> = PLATFORM_PACKAGES + "tools.jackson."
 

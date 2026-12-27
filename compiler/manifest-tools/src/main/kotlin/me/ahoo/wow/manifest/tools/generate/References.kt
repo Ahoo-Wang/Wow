@@ -59,7 +59,7 @@ internal object References {
      * gives its class's schema; otherwise its referent, or a stop when no schema describes this reference shape.
      */
     fun referentOf(type: SchemaType, where: String, declared: (Class<*>) -> Boolean): SchemaType? {
-        if (declared(type.raw) || !isReference(type)) return null
+        if (!isReference(type) || declared(type.raw)) return null
         return referentOf(type) ?: error(
             "Wow's JSON writes $where, a ${nameOf(type)}, as what it refers to, " +
                 "${javaTypeOf(type).referencedType.toCanonical()}, and the build describes a reference only where its " +
@@ -69,7 +69,7 @@ internal object References {
 
     /** Stops when [type] is a reference met as a type on its own (not as a property or container element). */
     fun requireNotStandalone(type: SchemaType, declared: (Class<*>) -> Boolean) {
-        check(declared(type.raw) || !isReference(type)) {
+        check(!isReference(type) || declared(type.raw)) {
             "Wow's JSON writes a ${nameOf(type)} as what it refers to, and the build describes a reference only as a " +
                 "property or a container's element, not as a type met on its own: $REMEDY"
         }

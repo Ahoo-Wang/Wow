@@ -408,8 +408,10 @@ export class WowViewStore implements ViewStore {
    * matches.
    *
    * A shared view a shared dashboard or a stored system dashboard shows
-   * stays shared: the service refuses the claim and names the boards, and
-   * the refusal carries them by **title** in `boards`, as they are stored.
+   * stays shared: the service refuses the claim and carries in `boards`
+   * only the referencing dashboards the caller may read (by **title**, as
+   * stored; `boards` may be empty when another dashboard outside the
+   * caller's space shows the view).
    */
   changeAudience(
     id: string,

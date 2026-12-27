@@ -49,7 +49,7 @@ class ViewStoreServerTest {
             )
                 .status.assert().isEqualTo(NOT_FOUND)
             val references = QueriedBoardReferences { store.context.getBean(NodeQueryApi::class.java) }
-            runBlocking { references.referencingBoards("(0)", "app", "view-1") }.assert().isEmpty()
+            runBlocking { references.referencingBoards("(0)", "app", "view-1", null) }.isEmpty.assert().isTrue()
             // Without snapshot queries, the configured system views alone, and no saved view by id.
             store.get("/view-store/system-views", Who.user("a")).assertOk().json["views"].values()
                 .map { it["id"].asString() }.assert().isEmpty()

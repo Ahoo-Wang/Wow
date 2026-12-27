@@ -15,6 +15,7 @@ package me.ahoo.wow.viewstore.domain.view
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.ReservedTargets
@@ -66,10 +67,11 @@ import org.junit.jupiter.api.Test
  */
 class ViewSpec {
     private val boards = mutableListOf<BoardReference>()
-    private val asked = mutableListOf<Triple<String, String, String>>()
-    private val references = SharedBoardReferences { tenantId, appId, viewId ->
-        asked += Triple(tenantId, appId, viewId)
-        boards.toList()
+    private var hasHidden = false
+    private val asked = mutableListOf<List<String?>>()
+    private val references = SharedBoardReferences { tenantId, appId, viewId, spaceId ->
+        asked += listOf(tenantId, appId, viewId, spaceId)
+        BoardReferences(boards.toList(), hasHidden)
     }
 
     /** The view [ID] in [tenantId], Alice's commands in her application by default. */
@@ -213,7 +215,7 @@ class ViewSpec {
             expectEvents(ViewClaimed(BOB))
             expectState { audience.assert().isEqualTo(ViewAudience.PERSONAL) }
         }
-        asked.assert().containsExactly(Triple(TENANT, APP, ID))
+        asked.assert().containsExactly(listOf(TENANT, APP, ID, null))
         whenCommand(TransferOwner.of(BOB), caller = SAGA) { expectScope(owner(BOB)) }
         // Claimed again by its owner: nothing changes; by anyone else as themselves, it is out of their reach.
         whenCommand(ClaimView, caller = user(BOB)) { expectUnchanged() }
@@ -256,6 +258,49 @@ class ViewSpec {
             expectEvents(ViewClaimed(BOB))
         }
     }
+
+    @Test
+    fun `a claim should ask by the caller's space, and tell of a dashboard outside it only that there is one`() =
+        viewSpec {
+            val space = Scope(ViewStoreContext.SHARED_OWNER_ID, "space-a")
+            val claimant = reserved(user(BOB, space = "space-a"), space)
+            created(ViewStoreContext.SHARED_OWNER_ID, caller = nobody(space))
+            hasHidden = true
+            whenCommand(ClaimView, caller = claimant) {
+                expectRejected(ViewStoreRejections.REFERENCED_BY_SHARED_DASHBOARD) {
+                    message.assert().isEqualTo("The view is shown by a shared dashboard you cannot see.")
+                    extensions.assert().isEqualTo(mapOf(ViewStoreRejections.BOARDS to emptyList<BoardReference>()))
+                }
+                expectState { audience.assert().isEqualTo(ViewAudience.SHARED) }
+            }
+            asked.assert().containsExactly(listOf(TENANT, APP, ID, "space-a"))
+            // The view's own reference is no visible one: it neither names the view nor stands for the hidden one.
+            boards += BoardReference(ID, "Itself")
+            whenCommand(ClaimView, caller = claimant) {
+                expectRejected(ViewStoreRejections.REFERENCED_BY_SHARED_DASHBOARD) {
+                    message.assert().isEqualTo("The view is shown by a shared dashboard you cannot see.")
+                    extensions.assert().isEqualTo(mapOf(ViewStoreRejections.BOARDS to emptyList<BoardReference>()))
+                }
+            }
+        }
+
+    @Test
+    fun `a claim refused for dashboards inside and outside the caller's space should name the ones inside alone`() =
+        viewSpec {
+            created(ViewStoreContext.SHARED_OWNER_ID)
+            boards += BoardReference("board-1", "Weekly board")
+            boards += BoardReference("board-2", "Monthly board")
+            hasHidden = true
+            whenCommand(ClaimView, target = TargetScope.of(TENANT, SHARED), caller = reserved(user(BOB), SHARED)) {
+                expectRejected(ViewStoreRejections.REFERENCED_BY_SHARED_DASHBOARD) {
+                    message.assert().isEqualTo(
+                        "The view is shown by the shared dashboards \"Weekly board\" (board-1), \"Monthly board\" " +
+                            "(board-2) and by another dashboard you cannot see.",
+                    )
+                    extensions.assert().isEqualTo(mapOf(ViewStoreRejections.BOARDS to boards))
+                }
+            }
+        }
 
     @Test
     fun `a stored system view should be global and never move audience`() = viewSpec(
