@@ -22,14 +22,22 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.Transport
+import me.ahoo.wow.spi.log.TransportCodec
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 
@@ -53,13 +61,18 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
                 "region" to region
             )
             val (east, west, north) = listOf(access("east"), access("west"), access("north"))
-            val history = listOf(
-                stream("a", 1),
-                stream("a", 2, access = east).copyWith(accessEpoch = 1),
-                stream("a", 3, access = east).copyWith(accessEpoch = 1),
-                stream("a", 4, access = west).copyWith(accessEpoch = 1),
+            val appended = log.appendWhole(
+                listOf(
+                    wholeStream("a", 1),
+                    wholeStream("a", 2, access = east).copyWith(accessEpoch = 1),
+                    wholeStream("a", 3, access = east).copyWith(accessEpoch = 1),
+                    wholeStream("a", 4, access = west).copyWith(accessEpoch = 1),
+                ),
             )
-            history.forEach { (log.append(it) is AppendOutcome.Committed).assert().isTrue() }
+            // Another aggregate, stamped lower than every stamp below: one that reached past its ref would write it.
+            val untouched = log.appendWhole(
+                listOf(wholeStream("untouched", 1, access = east).copyWith(accessEpoch = 1)),
+            )
             val ref = type.ref("tenant", "a")
             fun stamped() = runBlocking { log.read(ref).toList().map { it.access } }
             fun versions() = runBlocking { log.read(ref).toList().map { it.accessVersion } }
@@ -68,36 +81,34 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
             versions().assert().containsExactly(null, 2, 3, 4)
             epochs().assert().containsExactly(0, 1, 1, 1)
             // The commit at 4 changed them: the streams before it take them, the unstamped one too.
-            stamps.stamp(AccessStamp(ref, west, asOf = 4, epoch = 1, from = 1, until = 4)).assert().isEqualTo(3)
+            val toWest = AccessStamp(ref, west, asOf = 4, epoch = 1, from = 1, until = 4)
+            stamps.stamp(toWest).assert().isEqualTo(3)
             stamped().assert().containsExactly(west, west, west, west)
             versions().assert().containsExactly(4, 4, 4, 4)
             epochs().assert().containsExactly(1, 1, 1, 1)
+            log.assertHolds(appended.stampedBy(toWest))
             // A replay of the earlier change writes nothing over a later stamp.
             stamps.stamp(AccessStamp(ref, east, asOf = 2, epoch = 2, from = 1, until = 2)).assert().isEqualTo(0)
             // A stamp as of the same version and same or higher epoch writes again.
-            stamps.stamp(AccessStamp(ref, north, asOf = 4, epoch = 1, from = 1, until = 3)).assert().isEqualTo(2)
+            val toNorth = AccessStamp(ref, north, asOf = 4, epoch = 1, from = 1, until = 3)
+            stamps.stamp(toNorth).assert().isEqualTo(2)
             stamped().assert().containsExactly(north, north, west, west)
             // A range past the history, and an aggregate without one, hold nothing to write.
             stamps.stamp(AccessStamp(ref, east, asOf = 9, epoch = 1, from = 5, until = 9)).assert().isEqualTo(0)
             stamps.stamp(AccessStamp(type.ref("tenant", "b"), east, asOf = 2, epoch = 1, from = 1, until = 2))
                 .assert().isEqualTo(0)
-            // The entries and the request keys read what the stamp wrote.
-            log.readEntries(ref, 1, 1).toList().single().stream.let {
-                it.access.assert().isEqualTo(north)
-                it.accessVersion.assert().isEqualTo(4)
-                it.accessEpoch.assert().isEqualTo(1)
-            }
-            checkNotNull(
-                log.findByRequestId(type, "tenant", history[0].requestId).committed()
-            ).let {
-                it.access.assert().isEqualTo(north)
-                it.accessEpoch.assert().isEqualTo(1)
-            }
-            // A tail read, the subscriptions', reads the stamp too.
-            withTimeout(tailTimeout) {
-                log.tail(Partitioner.partitionOf(ref, log.partitions)).take(history.size).toList()
-            }.map { it.stream.accessVersion to it.stream.accessEpoch }
-                .assert().containsExactly(4 to 1, 4 to 1, 4 to 1, 4 to 1)
+            // The entries and the request keys read what the stamps wrote, and every other fact and position as appended;
+            // the other aggregate is as it was, its attributes too.
+            val expected = appended.stampedBy(toWest).stampedBy(toNorth)
+            expected.map { it.stream.access }.assert().containsExactly(north, north, west, west)
+            log.assertHolds(expected)
+            log.assertHolds(untouched)
+            // A tail read, the subscriptions', reads the stamps too; the other aggregate may share the partition.
+            val partition = Partitioner.partitionOf(ref, log.partitions)
+            val inPartition = (expected + untouched).filter { it.position.partition == partition }
+                .sortedBy { it.position.sequence }
+            withTimeout(tailTimeout) { log.tail(partition).take(inPartition.size).toList() }
+                .assertSameEntries(inPartition)
         }
 
     @Test
@@ -144,40 +155,110 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
                 region: String
             ) = linkedMapOf<String, Any?>("owner" to "owner", "space" to null, "region" to region)
             val (east, west) = listOf(access("east"), access("west"))
-            listOf("a", "b", "c").forEach { id -> (1..3).forEach { log.append(stream(id, it)) } }
+            val (ofA, ofB, ofC) = listOf("a", "b", "c").map { id ->
+                log.appendWhole((1..3).map { wholeStream(id, it) })
+            }
             val (a, b, c) = listOf("a", "b", "c").map { type.ref("tenant", it) }
             // b's first stream is stamped as of a later version already.
-            stamps.stamp(AccessStamp(b, west, asOf = 9, epoch = 1, from = 1, until = 2)).assert().isEqualTo(1)
-            stamps.stampAll(
-                listOf(
-                    AccessStamp(a, east, asOf = 3, epoch = 1, from = 1, until = 3),
-                    AccessStamp(a, east, asOf = 3, epoch = 1, from = 3, until = 4),
-                    AccessStamp(b, east, asOf = 3, epoch = 1, from = 1, until = 4),
-                    AccessStamp(type.ref("tenant", "none"), east, asOf = 1, epoch = 1, from = 1, until = 2),
-                ),
-            ).assert().isEqualTo(5)
+            val later = AccessStamp(b, west, asOf = 9, epoch = 1, from = 1, until = 2)
+            stamps.stamp(later).assert().isEqualTo(1)
+            val firstOfA = AccessStamp(a, east, asOf = 3, epoch = 1, from = 1, until = 3)
+            val restOfA = AccessStamp(a, east, asOf = 3, epoch = 1, from = 3, until = 4)
+            val allOfB = AccessStamp(b, east, asOf = 3, epoch = 1, from = 1, until = 4)
+            val ofNone = AccessStamp(type.ref("tenant", "none"), east, asOf = 1, epoch = 1, from = 1, until = 2)
+            stamps.stampAll(listOf(firstOfA, restOfA, allOfB, ofNone)).assert().isEqualTo(5)
             suspend fun versions(ref: AggregateRef) = log.read(ref).toList().map { it.accessVersion }
             versions(a).assert().containsExactly(3, 3, 3)
             versions(b).assert().containsExactly(9, 3, 3)
             log.read(b).toList().map { it.access }.assert().containsExactly(west, east, east)
             versions(c).assert().containsExactly(null, null, null)
+            // No other fact or position of theirs is written; c, which the page does not name, is as appended.
+            val stampedA = ofA.stampedBy(firstOfA).stampedBy(restOfA)
+            val stampedB = ofB.stampedBy(allOfB).stampedBy(later)
+            log.assertHolds(stampedA)
+            log.assertHolds(stampedB)
+            log.assertHolds(ofC)
             // Two that overlap leave the later (asOf, epoch), in whatever order they are given.
-            stamps.stampAll(
-                listOf(
-                    AccessStamp(c, west, asOf = 7, epoch = 2, from = 1, until = 4),
-                    AccessStamp(c, east, asOf = 7, epoch = 1, from = 1, until = 4),
-                ),
-            )
+            val kept = AccessStamp(c, west, asOf = 7, epoch = 2, from = 1, until = 4)
+            stamps.stampAll(listOf(kept, AccessStamp(c, east, asOf = 7, epoch = 1, from = 1, until = 4)))
             versions(c).assert().containsExactly(7, 7, 7)
             log.read(c).toList().map { it.accessEpoch }.distinct().assert().containsExactly(2)
             log.read(c).toList().map { it.access }.distinct().assert().containsExactly(west)
+            log.assertHolds(ofC.stampedBy(kept))
             // Lexicographic (asOf, epoch): a higher asOf beats a higher epoch at a lower asOf.
-            stamps.stamp(AccessStamp(c, east, asOf = 8, epoch = 1, from = 1, until = 4)).assert().isEqualTo(3)
+            val higher = AccessStamp(c, east, asOf = 8, epoch = 1, from = 1, until = 4)
+            stamps.stamp(higher).assert().isEqualTo(3)
             versions(c).assert().containsExactly(8, 8, 8)
             log.read(c).toList().map { it.accessEpoch }.distinct().assert().containsExactly(1)
             log.read(c).toList().map { it.access }.distinct().assert().containsExactly(east)
             stamps.stampAll(emptyList()).assert().isEqualTo(0)
+            // Each aggregate holds its own stamps alone, whatever was stamped on the others since.
+            listOf(stampedA, stampedB, ofC.stampedBy(higher)).forEach { log.assertHolds(it) }
         }
+
+    /** A [stream] that holds every fact a stream may hold, so that a stamp that wrote over any of them would show. */
+    private fun wholeStream(id: String, version: Int, access: Map<String, Any?>? = null): EventStreamRecord = stream(
+        id,
+        version,
+        scope = Scope("owner ü", "space"),
+        causation = Causation("root", "$context.aggregate/tenant/cause@3"),
+        headers = mapOf("app" to "console", "quote" to "\" é"),
+        operator = Operator("alice ü", "home", actedElsewhere = true),
+        access = access,
+    ).copyWith(
+        keyChanges = KeyChanges.of(reserved = listOf(reservedKey("user-name", "$id-$version")), hold = "$id-$version"),
+    )
+
+    /** Appends [streams], one aggregate's from its first, each with a transport: the entries the log then holds. */
+    private suspend fun EventLog.appendWhole(streams: List<EventStreamRecord>): List<LogEntry> {
+        val transport = TransportCodec.encode(Transport(trace = mapOf("traceparent" to "t")))
+        streams.forEach { append(it, transport).assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+        val positions = readEntries(streams.first().ref, 1, streams.size).toList().map { it.position }
+        positions.size.assert().isEqualTo(streams.size)
+        val entries = positions.zip(streams) { position, stream -> LogEntry(position, stream, transport) }
+        assertHolds(entries)
+        return entries
+    }
+
+    /** These entries as [stamp] leaves them: the attributes of the streams in its range written, and nothing else. */
+    private fun List<LogEntry>.stampedBy(stamp: AccessStamp): List<LogEntry> = map { entry ->
+        val stream = entry.stream
+        if (stream.version in stamp.from until stamp.until) {
+            entry.copyWith(
+                stream = stream.copyWith(
+                    access = stamp.access,
+                    accessVersion = stamp.asOf,
+                    accessEpoch = stamp.epoch,
+                ),
+            )
+        } else {
+            entry
+        }
+    }
+
+    /** Every read of one aggregate gives [expected], all of its entries: each fact as given, at its position. */
+    private suspend fun EventLog.assertHolds(expected: List<LogEntry>) {
+        val ref = expected.first().stream.ref
+        val streams = expected.map { it.stream }
+        readEntries(ref, 1, expected.size).toList().assertSameEntries(expected)
+        listOf(
+            read(ref).toList(),
+            readTail(ref, fromVersion = 1, earlier = 0).streams,
+            streams.map { checkNotNull(findByRequestId(ref, it.requestId).committed()) },
+            streams.map { checkNotNull(findByRequestId(ref.type, ref.tenantId, it.requestId).committed()) },
+        ).forEach { it.assertSameStreams(streams) }
+    }
+
+    private fun List<LogEntry>.assertSameEntries(expected: List<LogEntry>) {
+        map { it.position }.assert().isEqualTo(expected.map { it.position })
+        map { it.transport?.toList() }.assert().isEqualTo(expected.map { it.transport?.toList() })
+        map { it.stream }.assertSameStreams(expected.map { it.stream })
+    }
+
+    private fun List<EventStreamRecord>.assertSameStreams(expected: List<EventStreamRecord>) {
+        size.assert().isEqualTo(expected.size)
+        zip(expected).forEach { (stream, original) -> stream.assertSameAs(original) }
+    }
 
     @Test
     fun `a type's aggregates are paged once each, in the log's order, whatever their tenants`(): Unit =

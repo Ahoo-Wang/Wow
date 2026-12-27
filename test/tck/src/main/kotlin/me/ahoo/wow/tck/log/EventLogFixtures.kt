@@ -278,8 +278,12 @@ abstract class EventLogFixtures internal constructor() {
     }
 }
 
-/** Asserts this is [expected], comparing payloads as JSON: a backend may store them as JSON and reformat them. */
+/**
+ * Asserts this is [expected], each event by its name, its revision and its payload, which is compared as JSON: a
+ * backend may store payloads as JSON and reformat them.
+ */
 internal fun EventStreamRecord.assertSameAs(expected: EventStreamRecord) {
-    events.map { ExactJson.of(it.body) }.assert().isEqualTo(expected.events.map { ExactJson.of(it.body) })
+    events.map { Triple(it.name, it.revision, ExactJson.of(it.body)) }.assert()
+        .isEqualTo(expected.events.map { Triple(it.name, it.revision, ExactJson.of(it.body)) })
     copyWith(events = expected.events).assert().isEqualTo(expected)
 }

@@ -1,6 +1,6 @@
 # 08 数据协议
 
-存下、发出与节点间传的结构及其缘由和规矩。JSON（§6）见 [JSON 与数字](08-json.md)，数仓表见 [ClickHouse 的表](08-clickhouse-tables.md)，字段与 JSON 样例见[线上协议](../docs/zh/reference/protocols.md)（`ProtocolSamplesTest` 守）；日志各存储栏目暂无公开页（#10342），存法见 [03](03-log-and-snapshot.md)。
+存下、发出与节点间传的结构及其缘由和规矩。JSON（§6）见 [JSON 与数字](08-json.md)，数仓表见 [ClickHouse 的表](08-clickhouse-tables.md)，字段与 JSON 样例见[线上协议](../docs/zh/reference/protocols.md)（`ProtocolSamplesTest` 守）；日志存储栏目见[日志的存储格式](../docs/zh/reference/protocols.md#日志的存储格式-stored-log-format)（存法见 [03](03-log-and-snapshot.md)）。
 
 | 结构 | 走哪里 | 格式号记在 |
 |---|---|---|
