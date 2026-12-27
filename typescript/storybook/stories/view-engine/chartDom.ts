@@ -12,6 +12,7 @@
  */
 
 import { expect, waitFor } from 'storybook/test';
+import { findMarkPoint, roundedCenter } from './markPoint.js';
 
 /**
  * What a chart drawn by the library put on the screen, read off its SVG.
@@ -257,10 +258,12 @@ export function axisTicks(
 }
 
 /**
- * A press on a mark where a pointer would land: its middle, as the three
- * mouse events a press is. The library reads where a press landed off each
- * event's own coordinates; `userEvent`'s pointer sequence reached it with
- * none it could place, and a press that lands on nothing opens nothing.
+ * A press on a mark where a pointer would land: a painted pixel on the mark
+ * (its rounded middle when that sits inside paint, otherwise another interior
+ * or stroked pixel found by `findMarkPoint`), as the three mouse events a
+ * press is. The library reads where a press landed off each event's own
+ * coordinates; `userEvent`'s pointer sequence reached it with none it could
+ * place, and a press that lands on nothing opens nothing.
  */
 export function pressMark(mark: Element): void {
   // A mark the library drew again after it was found is off the page: a
@@ -271,12 +274,15 @@ export function pressMark(mark: Element): void {
     throw new Error(
       'pressMark: the mark was drawn again after it was found; find it right before the press',
     );
-  const box = mark.getBoundingClientRect();
+  const point = findMarkPoint(mark);
+  if (!point)
+    throw new Error(
+      `pressMark: no painted point found on <${mark.tagName.toLowerCase()}>`,
+    );
   const at = {
     bubbles: true,
     cancelable: true,
-    clientX: box.left + box.width / 2,
-    clientY: box.top + box.height / 2,
+    ...point,
   };
   for (const type of ['mousedown', 'mouseup', 'click'])
     mark.dispatchEvent(new MouseEvent(type, at));
@@ -327,16 +333,17 @@ export function markCentres(root: ParentNode): number[] {
 }
 
 /**
- * The pointer moved over a mark's middle, as the library hears a pointer:
- * what raises the mark's tooltip.
+ * The pointer moved over a painted point of a mark (its rounded middle when
+ * that is on paint, otherwise another painted pixel found by `findMarkPoint`),
+ * as the library hears a pointer: what raises the mark's tooltip. Stays
+ * tolerant of marks that have no painted point because `raiseTooltip` probes
+ * candidates in turn.
  */
 export function hoverMark(mark: Element): void {
-  const box = mark.getBoundingClientRect();
   mark.dispatchEvent(
     new MouseEvent('mousemove', {
       bubbles: true,
-      clientX: box.left + box.width / 2,
-      clientY: box.top + box.height / 2,
+      ...(findMarkPoint(mark) ?? roundedCenter(mark)),
     }),
   );
 }
