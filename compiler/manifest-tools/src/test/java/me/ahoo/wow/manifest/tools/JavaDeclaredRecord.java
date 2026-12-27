@@ -174,4 +174,78 @@ public record JavaDeclaredRecord(String code, int count) {
             return new LossyJavaClass("USD", cents);
         }
     }
+
+    /** Java 1-arg String constructor class for altStringTypeSamples coverage. */
+    public static final class JavaStringCode {
+        public final String raw;
+
+        public JavaStringCode(String raw) {
+            this.raw = raw;
+        }
+    }
+
+    /** Java class built via public static final constant field. */
+    public static final class JavaConstantHolder {
+        public static final JavaConstantHolder DEFAULT = new JavaConstantHolder("def");
+        public final String code;
+
+        private JavaConstantHolder(String code) {
+            this.code = code;
+        }
+    }
+
+    /** Java class with two String params so type-only match is ambiguous and unmatched returns null. */
+    public static final class JavaTwoStrings {
+        public final String first;
+        public final String second;
+
+        public JavaTwoStrings(String a, String b) {
+            this.first = a;
+            this.second = b;
+        }
+    }
+
+    /** Java class with non-public ctor whose custom wire representation changes its field. */
+    public static final class JavaPrivateChanged {
+        public final String code;
+
+        private JavaPrivateChanged(String code) {
+            this.code = code;
+        }
+
+        @JsonValue
+        public String wire() {
+            return code.toUpperCase();
+        }
+
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static JavaPrivateChanged of(String code) {
+            return new JavaPrivateChanged(code);
+        }
+    }
+
+    /** Java class with public ctor invariant rejecting single-argument variation while changing on round trip. */
+    public static final class JavaInvariantRange {
+        public final int from;
+        public final int to;
+
+        public JavaInvariantRange(int from, int to) {
+            if (from != to) {
+                throw new IllegalArgumentException("from != to");
+            }
+            this.from = from;
+            this.to = to;
+        }
+
+        @JsonValue
+        public String wire() {
+            return Math.max(from, 100) + ":" + Math.max(to, 100);
+        }
+
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static JavaInvariantRange of(String raw) {
+            String[] parts = raw.split(":");
+            return new JavaInvariantRange(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
+        }
+    }
 }

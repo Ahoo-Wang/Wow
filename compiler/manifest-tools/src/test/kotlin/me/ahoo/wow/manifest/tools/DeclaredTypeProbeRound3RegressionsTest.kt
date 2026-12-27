@@ -791,12 +791,10 @@ class DeclaredTypeProbeRound3RegressionsTest {
 
     class ThrowingReadBackAnyGetterState(val id: String = "i") {
         private val extras = LinkedHashMap<String, SafeBadge>()
-        private var writes = 0
 
         @JsonAnyGetter
         fun all(): Map<String, SafeBadge> {
-            writes++
-            if (writes > 1) error("getter failed on readback")
+            if (calls++ > 0) error("getter failed on readback")
             return extras
         }
 
@@ -804,6 +802,10 @@ class DeclaredTypeProbeRound3RegressionsTest {
         @JsonDeserialize(contentUsing = SafeBadgeReader::class)
         fun put(name: String, badge: SafeBadge) {
             extras[name] = badge
+        }
+
+        companion object {
+            var calls: Int = 0
         }
     }
 
@@ -899,6 +901,7 @@ class DeclaredTypeProbeRound3RegressionsTest {
         ).complete(stateFragment(ThrowingInstallAnySetterState::class.java))
         installWarnings.any { ThrowingInstallAnySetterState::class.java.name in it }.assert().isTrue()
 
+        ThrowingReadBackAnyGetterState.calls = 0
         val readbackWarnings = mutableListOf<String>()
         SchemaIntrospector(
             javaClass.classLoader,
