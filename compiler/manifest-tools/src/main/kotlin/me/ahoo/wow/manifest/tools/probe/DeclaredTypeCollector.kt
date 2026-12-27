@@ -29,19 +29,16 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 internal class DeclaredTypeCollector(
     private val model: WrittenModel,
     private val command: Boolean,
-    private val stored: Boolean,
     private val declared: Set<String>,
     private val targets: MutableMap<Target, MutableSet<String>>,
 ) {
     sealed interface Target {
         val command: Boolean
-        val stored: Boolean
 
         data class Type(
             val instanceType: JavaType,
             val wireType: JavaType,
             override val command: Boolean,
-            override val stored: Boolean,
             val checkMembers: Boolean,
         ) : Target
 
@@ -53,7 +50,12 @@ internal class DeclaredTypeCollector(
             val propMember: AnnotatedMember?,
             val extraSubTypes: List<Class<*>>,
             override val command: Boolean,
-            override val stored: Boolean,
+        ) : Target
+
+        data class AnyEntry(
+            val ownerType: JavaType,
+            val entryType: JavaType,
+            override val command: Boolean,
         ) : Target
     }
 
@@ -160,7 +162,7 @@ internal class DeclaredTypeCollector(
             WrappedValues.readBackEntryOf(model, owner)?.let { entry ->
                 if (owner.anySetterReadWhole) {
                     if (holdsDeclared(entry)) {
-                        recordType(owner.type, owner.type, "$path{}", checkMembers = false)
+                        recordAnyEntry(owner.type, entry.type, "$path{}")
                     }
                 } else {
                     walk(entry, "$path{}", readable = true, property = null, enclosingOwner = owner.type)
@@ -250,7 +252,12 @@ internal class DeclaredTypeCollector(
     }
 
     private fun recordType(instanceType: JavaType, wireType: JavaType, path: String, checkMembers: Boolean) {
-        val target = Target.Type(instanceType, wireType, command, stored, checkMembers)
+        val target = Target.Type(instanceType, wireType, command, checkMembers)
+        targets.getOrPut(target) { LinkedHashSet() } += path
+    }
+
+    private fun recordAnyEntry(ownerType: JavaType, entryType: JavaType, path: String) {
+        val target = Target.AnyEntry(ownerType, entryType, command)
         targets.getOrPut(target) { LinkedHashSet() } += path
     }
 
@@ -268,7 +275,6 @@ internal class DeclaredTypeCollector(
             propMember = property.accessor,
             extraSubTypes = extraSubTypes,
             command = command,
-            stored = stored,
         )
         targets.getOrPut(target) { LinkedHashSet() } += path
     }

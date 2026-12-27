@@ -345,7 +345,7 @@ class DeclaredTypeProbeReviewRegressionsTest {
     // --- F5: contentUsing on List / Map / Optional holding declared type ---
     class ContactWriter : ValueSerializer<Contact>() {
         override fun serialize(value: Contact, gen: JsonGenerator, ctxt: SerializationContext) {
-            gen.writeString(value.email)
+            gen.writeNumber(value.code)
         }
     }
 
@@ -357,9 +357,9 @@ class DeclaredTypeProbeReviewRegressionsTest {
 
     @JsonSerialize(using = ContactWriter::class)
     sealed interface Contact {
-        val email: String
+        val code: Int
 
-        data class Email(override val email: String) : Contact
+        data class Numbered(override val code: Int) : Contact
     }
 
     class ContentListState(
@@ -382,7 +382,7 @@ class DeclaredTypeProbeReviewRegressionsTest {
 
     @Test
     fun `F5 probes declared types held in List, Map, and Optional read by contentUsing`() {
-        val overrides = mapOf(Contact::class.java.name to stringSchema)
+        val overrides = mapOf(Contact::class.java.name to """{"type":"integer","format":"int32"}""")
         listOf(
             ContentListState::class.java,
             ContentMapState::class.java,

@@ -262,16 +262,16 @@ internal object UnheldStateMembers {
         }
     }
 
-    /**
-     * Probes assignable members of an object whose reader is a custom deserializer or converter ([Node.ReaderKind.CUSTOM],
-     * #10389): refuses any member whose value is lost across a snapshot round trip, and triggers [onProbed] so an
-     * uninstantiable class is warned of.
-     */
     private fun unprobedCustomWarning(type: JavaType, member: Assignable): String =
         "The build could not verify ${type.rawClass.name}#${member.name} by a snapshot round trip: no distinct " +
             "sample value could be constructed for ${member.valueType.name}. Verify that snapshots " +
             "preserve ${member.name}."
 
+    /**
+     * Probes assignable members of an object whose reader is a custom deserializer or converter ([Node.ReaderKind.CUSTOM],
+     * #10389): refuses any member whose value is lost across a snapshot round trip, warns via [onUnprobed] when no
+     * distinct sample can be constructed for a member, and triggers [onProbed] so an uninstantiable class is warned of.
+     */
     private fun unheldCustom(
         writing: SerializationContext,
         reading: DeserializationContext,
@@ -344,8 +344,7 @@ internal object UnheldStateMembers {
         val excluded = includedNames != null && member.name !in includedNames && names.none { it in includedNames }
         val ignoredType = isIgnoredType(reading, member.valueType)
         if (roundTrip == null) {
-            val hidden = !isWritten || member.transientField || ignoredType
-            if (hidden || explicitlyIgnored || excluded) onUnprobed(member)
+            onUnprobed(member)
             return null
         }
         return member to whyRoundTripLost(ignoredType, excluded, isWritten, explicitlyIgnored, member.transientField)

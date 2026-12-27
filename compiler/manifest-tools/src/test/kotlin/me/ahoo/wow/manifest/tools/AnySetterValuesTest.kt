@@ -768,15 +768,27 @@ class AnySetterValuesTest {
         override fun serialize(value: GrowingLoop<*>, gen: JsonGenerator, ctxt: SerializationContext) {
             gen.writeStartObject()
             value.value?.let { gen.writePOJOProperty("value", it) }
+            value.next?.let { gen.writePOJOProperty("next", it) }
             gen.writeEndObject()
         }
     }
 
     class GrowingLoopNextDeser : StdDeserializer<GrowingLoop<*>>(GrowingLoop::class.java) {
-        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): GrowingLoop<*> {
-            p.skipChildren()
-            return GrowingLoop<Any>(null, null)
+        private fun decode(node: JsonNode?): Any? = when {
+            node == null || node.isNull -> null
+            node.isArray -> (0 until node.size()).map { decode(node.get(it)) }
+            node.isString -> node.asString()
+            else -> null
         }
+
+        private fun decodeLoop(node: JsonNode?): GrowingLoop<Any>? {
+            if (node == null || node.isNull || !node.isObject) return null
+            @Suppress("UNCHECKED_CAST")
+            return GrowingLoop(decode(node.get("value")), decodeLoop(node.get("next")) as GrowingLoop<List<Any>>?)
+        }
+
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): GrowingLoop<*> =
+            decodeLoop(ctxt.readTree(p)) ?: GrowingLoop<Any>(null, null)
     }
 
     @JsonSerialize(using = GrowingLoopSer::class)

@@ -97,7 +97,6 @@ internal object WrittenModelRefusals {
         models: WrittenModels,
         responses: Collection<Class<*>> = emptyList(),
         requests: Collection<Class<*>> = emptyList(),
-        warn: (String) -> Unit = {},
     ) {
         val problems = all.distinct().flatMap { root ->
             ShapeWalk(declared, earlyOnly = false).also {
@@ -143,8 +142,6 @@ internal object WrittenModelRefusals {
         check(unwrappedNulls.isEmpty()) { unwrappedNullProblem(unwrappedNulls) }
         val apart = unwrapped.flatMap { it.apart }.distinct()
         check(apart.isEmpty()) { UnwrappedPlaces.problem(apart) }
-
-        DeclaredTypeProbe.requireRoundTrips(statesAndEvents, commands, declared, models, warn)
     }
 
     private fun unreadableOf(

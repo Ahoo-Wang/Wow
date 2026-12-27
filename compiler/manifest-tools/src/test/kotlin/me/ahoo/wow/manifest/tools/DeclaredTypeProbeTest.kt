@@ -56,12 +56,12 @@ class DeclaredTypeProbeTest {
     }
 
     class PassReader : ValueDeserializer<WriteBroken>() {
-        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): WriteBroken = WriteBroken(p.string)
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): WriteBroken = WriteBroken(p.intValue)
     }
 
     @JsonSerialize(using = ThrowingWriter::class)
     @JsonDeserialize(using = PassReader::class)
-    class WriteBroken(val text: String)
+    class WriteBroken(val count: Int)
 
     class WriteBrokenState(val id: String, val value: WriteBroken)
 
@@ -101,19 +101,19 @@ class DeclaredTypeProbeTest {
 
     class ThrowingReader : ValueDeserializer<ReadBroken>() {
         override fun deserialize(p: JsonParser, ctxt: DeserializationContext): ReadBroken {
-            throw IllegalStateException("broken reader")
+            throw IllegalArgumentException("broken reader")
         }
     }
 
     class GoodWriter : ValueSerializer<ReadBroken>() {
         override fun serialize(value: ReadBroken, gen: JsonGenerator, ctxt: SerializationContext) {
-            gen.writeString(value.text)
+            gen.writeNumber(value.count)
         }
     }
 
     @JsonSerialize(using = GoodWriter::class)
     @JsonDeserialize(using = ThrowingReader::class)
-    class ReadBroken(val text: String)
+    class ReadBroken(val count: Int)
 
     class ReadBrokenPayload(val id: String, val value: ReadBroken)
 

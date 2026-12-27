@@ -300,7 +300,7 @@ class CommandBodyEdgesTest {
     }
 
     @Test
-    fun `typed text clears caches when serialization fails and keeps subsequent writes healthy`() {
+    fun `typed text propagates serialization failures and keeps subsequent writes healthy`() {
         assertThrows<Throwable> {
             CommandBodyJson.text(FailingTypedBody(), WowJson.mapper.constructType(FailingTypedBody::class.java))
         }

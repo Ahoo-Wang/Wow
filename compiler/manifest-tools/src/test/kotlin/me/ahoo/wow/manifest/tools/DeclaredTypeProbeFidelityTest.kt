@@ -113,7 +113,7 @@ class DeclaredTypeProbeFidelityTest {
 
     class AbstractMapState(val id: String, val entries: AbstractStringMap)
 
-    interface AnyEntry {
+    sealed interface AnyEntry {
         val code: String
     }
 

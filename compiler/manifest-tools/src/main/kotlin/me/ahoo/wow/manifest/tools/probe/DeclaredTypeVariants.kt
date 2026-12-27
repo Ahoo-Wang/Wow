@@ -13,12 +13,15 @@
 
 package me.ahoo.wow.manifest.tools.probe
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import me.ahoo.wow.manifest.tools.model.attempt
 import me.ahoo.wow.manifest.tools.probe.DeclaredTypeSamples.PropertySample
 import me.ahoo.wow.manifest.tools.probe.DeclaredTypeSamples.Sample
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.introspect.AnnotatedMember
+import java.lang.reflect.Constructor
 import java.lang.reflect.Modifier
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -34,6 +37,7 @@ import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.util.Calendar
 import java.util.Date
+import java.util.IdentityHashMap
 import java.util.Optional
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicReference
@@ -98,6 +102,7 @@ internal object DeclaredTypeVariants {
         "US",
         "USD",
         "23",
+        "AA-01",
         "2025-01-02",
         "00000000-0000-0000-0000-000000000001",
     )
@@ -194,10 +199,10 @@ internal object DeclaredTypeVariants {
             )
         val raw = propType.rawClass
         val multi = when {
-            raw.isEnum || raw.isInterface || Modifier.isAbstract(raw.modifiers) ->
-                allSamples(propType, propMember, extraSubTypes)
             DeclaredTypeSamples.isContainerOrReference(raw) ->
                 containerElementSamples(propType, propMember, extraSubTypes)
+            raw.isEnum || raw.isInterface || Modifier.isAbstract(raw.modifiers) ->
+                allSamples(propType, propMember, extraSubTypes)
             else -> emptyList()
         }
         if (multi.size <= 1) {
@@ -208,7 +213,7 @@ internal object DeclaredTypeVariants {
                 ),
             )
         }
-        return multi.map { named ->
+        val builtAll = multi.map { named ->
             val built = named.sample
                 ?: return@map NamedPropertySample(
                     named.label,
@@ -217,6 +222,19 @@ internal object DeclaredTypeVariants {
             val sample = installSample(ownerType, internalName, built, reader)
             NamedPropertySample(named.label, sample)
         }
+        if (builtAll.all { it.sample is PropertySample.Unbuilt }) {
+            val fallback = DeclaredTypeSamples.populateProperty(
+                ownerType,
+                internalName,
+                propType,
+                propMember,
+                extraSubTypes,
+            )
+            if (fallback is PropertySample.Ready) {
+                return listOf(NamedPropertySample(null, fallback))
+            }
+        }
+        return builtAll
     }
 
     private fun containerElementSamples(
@@ -247,7 +265,7 @@ internal object DeclaredTypeVariants {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun wrapContainer(containerType: JavaType, inner: Sample): Sample? {
+    internal fun wrapContainer(containerType: JavaType, inner: Sample): Sample? {
         val raw = containerType.rawClass
         return when {
             raw == Optional::class.java -> Sample(Optional.of(inner.value), inner.trusted)
@@ -274,15 +292,130 @@ internal object DeclaredTypeVariants {
         propSample: Sample,
         reader: (Any) -> Any?,
     ): PropertySample {
-        val installedOwner = DeclaredTypeSamples.installProperty(ownerType, internalName, propSample.value)
+        val ownerSample = DeclaredTypeSamples.installPropertySample(ownerType, internalName, propSample.value)
             ?: return PropertySample.Unbuilt(
                 "property $internalName (${ownerType.rawClass.name}) could not be installed with sample value",
             )
-        val installed = attempt { reader(installedOwner) }
+        val installed = attempt { reader(ownerSample.value) }
         if (DeclaredTypeSamples.isUnpopulated(installed)) {
             return PropertySample.Unbuilt("property $internalName has no non-null, non-empty sample the build can make")
         }
-        return PropertySample.Ready(installedOwner, installed, reader, propSample.trusted)
+        return PropertySample.Ready(ownerSample.value, installed, reader, ownerSample.trusted && propSample.trusted)
+    }
+
+    /** Whether [value] holds the synthetic probe text `"wowprobe1"` / `"wowprobe2"` directly or inside a member/container. */
+    fun valueContainsSyntheticText(value: Any?, seen: IdentityHashMap<Any, Boolean> = IdentityHashMap()): Boolean {
+        if (value == null) return false
+        if (value is String) return value == PROBE_TEXT || value == PROBE_TEXT_ALT
+        if (seen.put(value, true) != null) return false
+        return when (value) {
+            is Optional<*> -> value.isPresent && valueContainsSyntheticText(value.get(), seen)
+            is AtomicReference<*> -> valueContainsSyntheticText(value.get(), seen)
+            is Iterable<*> -> value.any { valueContainsSyntheticText(it, seen) }
+            is Map<*, *> -> value.entries.any {
+                valueContainsSyntheticText(it.key, seen) || valueContainsSyntheticText(it.value, seen)
+            }
+            else -> containerOrObjectSyntheticText(value, seen)
+        }
+    }
+
+    private fun containerOrObjectSyntheticText(value: Any, seen: IdentityHashMap<Any, Boolean>): Boolean {
+        val raw = value.javaClass
+        if (raw.isArray) {
+            return (0 until JvmArray.getLength(value)).any { i ->
+                valueContainsSyntheticText(JvmArray.get(value, i), seen)
+            }
+        }
+        if (raw.isEnum || UnheldStateMembers.isPlatform(raw)) return false
+        return generateSequence<Class<*>>(raw) { it.superclass }
+            .takeWhile { !UnheldStateMembers.isPlatform(it) }
+            .flatMap { it.declaredFields.asSequence() }
+            .filter { !it.isSynthetic && !Modifier.isStatic(it.modifiers) }
+            .any { field ->
+                val v = attempt {
+                    field.isAccessible = true
+                    field.get(value)
+                }
+                valueContainsSyntheticText(v, seen)
+            }
+    }
+
+    /** Whether [value] is an enum constant, Kotlin `object` singleton, or container/reference of one. */
+    fun isDiscreteIdentity(value: Any?): Boolean = when {
+        value == null -> false
+        value is Enum<*> -> true
+        value is Optional<*> -> value.isPresent && isDiscreteIdentity(value.get())
+        value is AtomicReference<*> -> isDiscreteIdentity(value.get())
+        value is Collection<*> -> value.isNotEmpty() && value.all(::isDiscreteIdentity)
+        value is Map<*, *> -> value.isNotEmpty() && value.values.all(::isDiscreteIdentity)
+        value.javaClass.isArray -> {
+            val len = JvmArray.getLength(value)
+            len > 0 && (0 until len).all { isDiscreteIdentity(JvmArray.get(value, it)) }
+        }
+        else -> attempt { value.javaClass.kotlin.objectInstance } != null
+    }
+
+    /** Installs a sampled `@JsonAnySetter` entry under [key] into a fresh instance of [ownerType] (#10389). */
+    @Suppress("UNCHECKED_CAST")
+    fun installAnyEntry(ownerType: JavaType, key: String, entry: Sample): Sample? {
+        val owner = DeclaredTypeSamples.sample(ownerType) ?: return null
+        val raw = ownerType.rawClass
+        val setterMethod = generateSequence<Class<*>>(raw) { it.superclass }
+            .takeWhile { it != Any::class.java }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull { it.isAnnotationPresent(JsonAnySetter::class.java) && it.parameterCount == 2 }
+        if (setterMethod != null) {
+            attempt {
+                setterMethod.isAccessible = true
+                setterMethod.invoke(owner.value, key, entry.value)
+                true
+            } ?: return null
+            return Sample(owner.value, owner.trusted && entry.trusted)
+        }
+        val setterField = generateSequence<Class<*>>(raw) { it.superclass }
+            .takeWhile { it != Any::class.java }
+            .flatMap { it.declaredFields.asSequence() }
+            .firstOrNull { it.isAnnotationPresent(JsonAnySetter::class.java) }
+        if (setterField != null) {
+            val map = attempt {
+                setterField.isAccessible = true
+                setterField.get(owner.value) as? MutableMap<Any?, Any?>
+            } ?: return null
+            attempt {
+                map[key] = entry.value
+                true
+            } ?: return null
+            return Sample(owner.value, owner.trusted && entry.trusted)
+        }
+        return null
+    }
+
+    /** Reads [key] back from [owner]'s `@JsonAnyGetter` map if present (#10389). */
+    fun readAnyEntry(owner: Any, key: String): Any? {
+        val raw = owner.javaClass
+        val getterMethod = generateSequence<Class<*>>(raw) { it.superclass }
+            .takeWhile { it != Any::class.java }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull { it.isAnnotationPresent(JsonAnyGetter::class.java) && it.parameterCount == 0 }
+        if (getterMethod != null) {
+            val map = attempt {
+                getterMethod.isAccessible = true
+                getterMethod.invoke(owner) as? Map<*, *>
+            }
+            return map?.get(key)
+        }
+        val getterField = generateSequence<Class<*>>(raw) { it.superclass }
+            .takeWhile { it != Any::class.java }
+            .flatMap { it.declaredFields.asSequence() }
+            .firstOrNull { it.isAnnotationPresent(JsonAnyGetter::class.java) }
+        if (getterField != null) {
+            val map = attempt {
+                getterField.isAccessible = true
+                getterField.get(owner) as? Map<*, *>
+            }
+            return map?.get(key)
+        }
+        return null
     }
 
     /** Alternative domain-shaped string instances for retrying a format-checking codec (#10389). */
@@ -310,11 +443,11 @@ internal object DeclaredTypeVariants {
         internalName: String,
         propType: JavaType,
         reader: (Any) -> Any?,
-    ): List<Pair<Any, Any>> = altStringTypeSamples(propType).mapNotNull { candidate ->
-        val owner = DeclaredTypeSamples.installProperty(ownerType, internalName, candidate.value)
+    ): List<Pair<Sample, Any>> = altStringTypeSamples(propType).mapNotNull { candidate ->
+        val owner = DeclaredTypeSamples.installPropertySample(ownerType, internalName, candidate.value)
             ?: return@mapNotNull null
-        val actual = attempt { reader(owner) } ?: return@mapNotNull null
-        owner to actual
+        val actual = attempt { reader(owner.value) } ?: return@mapNotNull null
+        Sample(owner.value, owner.trusted && candidate.trusted) to actual
     }
 
     private fun singleStringKotlinParam(raw: Class<*>): String? {
@@ -323,5 +456,64 @@ internal object DeclaredTypeVariants {
         if (ctor.visibility != KVisibility.PUBLIC) return null
         val single = ctor.parameters.singleOrNull() ?: return null
         return single.name?.takeIf { single.type.classifier == String::class }
+    }
+
+    /** Rebuilds a Java record or public-constructor class with [internalName] replaced by [value] (#10389). */
+    fun rebuildJavaWith(ownerType: JavaType, internalName: String, value: Any): Sample? {
+        val raw = ownerType.rawClass
+        if (raw.isAnnotationPresent(Metadata::class.java) || UnheldStateMembers.isPlatform(raw)) return null
+        if (raw.isRecord) return rebuildJavaRecord(ownerType, raw, internalName, value)
+        val tf = StateJson.mapper.typeFactory
+        val reader = DeclaredTypeSamples.propertyReader(ownerType, internalName)
+        for (ctor in DeclaredTypeSamples.javaPublicCtors(raw)) {
+            val paramTypes = ctor.genericParameterTypes.map { tf.resolveMemberType(it, ownerType.bindings) }
+            val byName = ctor.parameters.indexOfFirst { it.isNamePresent && it.name == internalName }
+            val idx = if (byName >= 0) {
+                byName
+            } else {
+                paramTypes.indices.filter { paramTypes[it].rawClass.isAssignableFrom(value.javaClass) }.singleOrNull()
+                    ?: continue
+            }
+            val built = invokeJavaCtorWith(ctor, paramTypes, idx, value) ?: continue
+            if (reader == null || StateSnapshotProbe.valuesEqual(attempt { reader(built.value) }, value)) {
+                return built
+            }
+        }
+        return null
+    }
+
+    private fun rebuildJavaRecord(ownerType: JavaType, raw: Class<*>, internalName: String, value: Any): Sample? {
+        val components = raw.recordComponents ?: return null
+        val idx = components.indexOfFirst { it.name == internalName }
+        if (idx < 0) return null
+        val ctor = attempt { raw.getDeclaredConstructor(*components.map { it.type }.toTypedArray()) } ?: return null
+        val tf = StateJson.mapper.typeFactory
+        val paramTypes = components.map { tf.resolveMemberType(it.genericType, ownerType.bindings) }
+        return invokeJavaCtorWith(ctor, paramTypes, idx, value)
+    }
+
+    private fun invokeJavaCtorWith(
+        ctor: Constructor<*>,
+        paramTypes: List<JavaType>,
+        replaceIndex: Int,
+        value: Any,
+    ): Sample? {
+        val isPublic = Modifier.isPublic(ctor.modifiers)
+        val args = arrayOfNulls<Any>(paramTypes.size)
+        var trusted = isPublic
+        for (i in paramTypes.indices) {
+            if (i == replaceIndex) {
+                args[i] = value
+                continue
+            }
+            val sampled = DeclaredTypeSamples.sample(paramTypes[i], depth = 1) ?: return null
+            args[i] = sampled.value
+            trusted = trusted && sampled.trusted
+        }
+        val instance = attempt {
+            ctor.isAccessible = true
+            ctor.newInstance(*args)
+        } ?: return null
+        return Sample(instance, trusted = trusted && DeclaredTypeSamples.hasNoNullReferenceFields(instance))
     }
 }

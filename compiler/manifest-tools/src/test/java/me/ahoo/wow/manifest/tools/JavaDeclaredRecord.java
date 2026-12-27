@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonValue;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.JsonParser;
@@ -65,5 +66,78 @@ public record JavaDeclaredRecord(String code, int count) {
         public static LossyMoney of(long cents) {
             return new LossyMoney("USD", cents);
         }
+    }
+
+    public enum Level { LOW, HIGH }
+
+    public static final class LevelWriter extends ValueSerializer<Level> {
+        @Override
+        public void serialize(Level value, JsonGenerator gen, SerializationContext ctxt) {
+            gen.writeString(value.name().toLowerCase());
+        }
+    }
+
+    public static final class BrokenLevelReader extends ValueDeserializer<Level> {
+        @Override
+        public Level deserialize(JsonParser p, DeserializationContext ctxt) {
+            String raw = p.getString();
+            if ("low".equals(raw)) {
+                return Level.LOW;
+            }
+            throw new IllegalStateException("broken level " + raw);
+        }
+    }
+
+    /** F14: Java record with declared enum property whose reader fails on the second constant. */
+    public record EnumOrder(
+        String id,
+        @JsonSerialize(using = LevelWriter.class)
+        @JsonDeserialize(using = BrokenLevelReader.class)
+        Level level
+    ) {
+    }
+
+    @JsonSubTypes({
+        @JsonSubTypes.Type(value = FirstLeaf.class, name = "first"),
+        @JsonSubTypes.Type(value = SecondLeaf.class, name = "second"),
+    })
+    public sealed interface SealedKind permits FirstLeaf, SecondLeaf {
+    }
+
+    public record FirstLeaf(int a) implements SealedKind {
+    }
+
+    public record SecondLeaf(int b) implements SealedKind {
+    }
+
+    public static final class SealedWriter extends ValueSerializer<SealedKind> {
+        @Override
+        public void serialize(SealedKind value, JsonGenerator gen, SerializationContext ctxt) {
+            if (value instanceof FirstLeaf f) {
+                gen.writeString("first:" + f.a());
+            } else if (value instanceof SecondLeaf s) {
+                gen.writeString("second:" + s.b());
+            }
+        }
+    }
+
+    public static final class BrokenSealedReader extends ValueDeserializer<SealedKind> {
+        @Override
+        public SealedKind deserialize(JsonParser p, DeserializationContext ctxt) {
+            String raw = p.getString();
+            if (raw.startsWith("first:")) {
+                return new FirstLeaf(Integer.parseInt(raw.substring(6)));
+            }
+            throw new IllegalStateException("broken sealed " + raw);
+        }
+    }
+
+    /** F14: Java record with declared sealed property whose reader fails on the second leaf. */
+    public record SealedOrder(
+        String id,
+        @JsonSerialize(using = SealedWriter.class)
+        @JsonDeserialize(using = BrokenSealedReader.class)
+        SealedKind kind
+    ) {
     }
 }

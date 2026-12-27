@@ -221,36 +221,12 @@ internal object UnheldEventMembers {
                         null
                     }
                     is CustomOutcome.Undecided -> {
-                        if (isSuspiciousCustomMember(outcome.member, outcome.ownDefinitions, outcome.names)) {
-                            onUndecided(outcome.member.name, outcome.member.valueType)
-                        }
+                        onUndecided(outcome.member.name, outcome.member.valueType)
                         null
                     }
                     CustomOutcome.Survived -> null
                 }
             }
-        }
-
-        private fun isSuspiciousCustomMember(
-            member: Carried,
-            ownDefinitions: List<BeanPropertyDefinition>,
-            names: Set<String>,
-        ): Boolean {
-            val isWritten = names.any { it in written }
-            if (!isWritten || member.transientField || UnheldStateMembers.isIgnoredType(reading, member.valueType)) {
-                return true
-            }
-            val excluded = includedNames != null && member.name !in includedNames &&
-                names.none { it in includedNames } && ownDefinitions.none { it.name in includedNames }
-            return excluded || isExplicitlyIgnored(
-                member = member,
-                ownDefinitions = ownDefinitions,
-                names = names,
-                marked = marked,
-                accessMarks = accessMarks,
-                memberIgnoredNames = reads.ignoredPropertyNames,
-                classIgnoredNames = classIgnoredNames,
-            )
         }
 
         private fun probeCustomMember(member: Carried): CustomOutcome? {

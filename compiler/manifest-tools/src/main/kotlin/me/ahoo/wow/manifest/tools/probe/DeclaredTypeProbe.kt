@@ -15,32 +15,30 @@ package me.ahoo.wow.manifest.tools.probe
 
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.model.attempt
+import me.ahoo.wow.manifest.tools.model.isValueClass
 import me.ahoo.wow.manifest.tools.probe.DeclaredTypeCollector.Target
 import me.ahoo.wow.manifest.tools.probe.DeclaredTypeSamples.PropertySample
+import me.ahoo.wow.manifest.tools.probe.DeclaredTypeSamples.Sample
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JavaType
-import tools.jackson.databind.deser.AbstractDeserializer
-import tools.jackson.databind.deser.bean.BeanDeserializerBase
-import tools.jackson.databind.exc.InvalidDefinitionException
-import tools.jackson.databind.exc.InvalidFormatException
-import tools.jackson.databind.exc.MismatchedInputException
-import tools.jackson.databind.exc.ValueInstantiationException
 import tools.jackson.databind.json.JsonMapper
-import java.time.DateTimeException
+import java.lang.reflect.Modifier
 import java.util.Optional
 import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Verifies that every class or readable property declared in `wow { schemaOverrides }` and reached in a readable
  * position of a state, event, or command actually round-trips through Wow's JSON (#10389): writes populated sample
- * instances (including every enum constant and every named/sealed subtype leaf), reads them back with the matching
- * mapper (`StateJson.mapper` for states/events, `CommandBodyJson` + `WowJson.mapper` for commands), and compares the
- * value read back against what was written. Refuses when writing, reading back, or fidelity fails; tells [warn] once
- * per class/property/leaf when no trustworthy sample can be constructed or a format-validating codec rejects synthetic
- * probe text. Service route payloads remain exempt.
+ * instances (including every enum constant, every named/sealed subtype leaf, and `@JsonAnySetter` entries), reads them
+ * back with the matching mapper (`StateJson.mapper` for states/events, `CommandBodyJson` + `WowJson.mapper` for
+ * commands), and compares the value read back against what was written. Refuses structural/missing-reader failures,
+ * non-synthetic codec failures, and value/member loss; tells [warn] once per class/property/leaf when no trustworthy
+ * sample can be constructed or a custom codec rejects synthetic probe text. Service route payloads remain exempt.
  */
 internal object DeclaredTypeProbe {
+    private const val ANY_ENTRY_KEY = "wow_any"
+
     internal class UnionBox<T>(val value: T)
 
     private class PropertyCheck(
@@ -49,7 +47,10 @@ internal object DeclaredTypeProbe {
         val propType: JavaType,
         val expectedValue: Any?,
         val readProperty: (Any) -> Any?,
+        val isAnyEntry: Boolean = false,
     )
+
+    private class ProbeResult(val outcome: Outcome, val sample: Sample)
 
     sealed interface Outcome {
         data object Passed : Outcome
@@ -68,12 +69,12 @@ internal object DeclaredTypeProbe {
         val targets = LinkedHashMap<Target, MutableSet<String>>()
         statesAndEvents.distinct().forEach { root ->
             val model = models.of(root, StateJson.mapper, StateJson.mapper)
-            DeclaredTypeCollector(model, command = false, stored = true, declared, targets)
+            DeclaredTypeCollector(model, command = false, declared, targets)
                 .walk(model.root, root.name, readable = true)
         }
         commands.distinct().forEach { root ->
             val model = models.of(root, StateJson.mapper, WowJson.mapper)
-            DeclaredTypeCollector(model, command = true, stored = false, declared, targets)
+            DeclaredTypeCollector(model, command = true, declared, targets)
                 .walk(model.root, root.name, readable = true)
         }
         val problems = mutableListOf<String>()
@@ -99,11 +100,13 @@ internal object DeclaredTypeProbe {
     private fun targetLabel(target: Target): String = when (target) {
         is Target.Type -> target.instanceType.rawClass.name
         is Target.Property -> "${target.ownerType.rawClass.name}#${target.internalName}"
+        is Target.AnyEntry -> "${target.ownerType.rawClass.name}{}"
     }
 
     private fun runTarget(target: Target): List<Outcome> = when (target) {
         is Target.Type -> runTypeTarget(target)
         is Target.Property -> runPropertyTarget(target)
+        is Target.AnyEntry -> runAnyEntryTarget(target)
     }
 
     private fun runTypeTarget(target: Target.Type): List<Outcome> {
@@ -119,7 +122,11 @@ internal object DeclaredTypeProbe {
             }
             val sample = named.sample
             if (sample == null) {
-                outcomes += Outcome.Unprobed(key, label, named.unbuiltReason ?: UnprobedClasses.unbuiltReason(named.instanceType))
+                outcomes += Outcome.Unprobed(
+                    key,
+                    label,
+                    named.unbuiltReason ?: UnprobedClasses.unbuiltReason(named.instanceType),
+                )
                 continue
             }
             val effectiveTarget = if (named.instanceType != target.instanceType) {
@@ -136,13 +143,13 @@ internal object DeclaredTypeProbe {
 
     private fun runTypeSample(
         target: Target.Type,
-        sample: DeclaredTypeSamples.Sample,
+        sample: Sample,
         key: String,
         label: String,
         variantLabel: String?,
     ): Outcome {
-        val roundTrip = probeWithStringRetry(target, sample.value, sample.trusted, null, key, label)
-        if (roundTrip !is Outcome.Passed) return prefixRefusal(roundTrip, variantLabel)
+        val result = probe(target, sample, null, key, label, allowRetry = true)
+        if (result.outcome !is Outcome.Passed) return prefixRefusal(result.outcome, variantLabel)
         if (target.checkMembers && !UnheldStateMembers.isPlatform(target.instanceType.rawClass)) {
             val reader = if (target.command) WowJson.mapper else StateJson.mapper
             val member = DeclaredTypeFidelity.checkCustomMembers(
@@ -150,7 +157,7 @@ internal object DeclaredTypeProbe {
                 target.wireType,
                 target.command,
                 reader,
-                sample,
+                result.sample,
             )
             when (member) {
                 is DeclaredTypeFidelity.MemberResult.Preserved -> Unit
@@ -179,16 +186,14 @@ internal object DeclaredTypeProbe {
             val label = if (named.label != null) "$baseLabel (${named.label})" else baseLabel
             val outcome = when (val populated = named.sample) {
                 is PropertySample.Unbuilt -> Outcome.Unprobed(key, label, populated.reason)
-                is PropertySample.Ready -> probeWithStringRetry(
+                is PropertySample.Ready -> probe(
                     target = Target.Type(
                         target.ownerType,
                         target.ownerType,
                         target.command,
-                        target.stored,
                         checkMembers = false,
                     ),
-                    instance = populated.owner,
-                    trusted = populated.trusted,
+                    sample = Sample(populated.owner, populated.trusted),
                     propertyCheck = PropertyCheck(
                         target.internalName,
                         target.wireName,
@@ -198,8 +203,54 @@ internal object DeclaredTypeProbe {
                     ),
                     unprobedKey = key,
                     unprobedLabel = label,
-                )
+                    allowRetry = true,
+                ).outcome
             }
+            val prefixed = prefixRefusal(outcome, named.label)
+            outcomes += prefixed
+            if (prefixed is Outcome.Refused) return outcomes
+        }
+        return outcomes
+    }
+
+    private fun runAnyEntryTarget(target: Target.AnyEntry): List<Outcome> {
+        val baseKey = "${target.ownerType.rawClass.name}{}"
+        val baseLabel = "declared @JsonAnySetter entry on ${target.ownerType.rawClass.name}"
+        val entrySamples = DeclaredTypeVariants.allSamples(target.entryType)
+        val outcomes = mutableListOf<Outcome>()
+        for (named in entrySamples) {
+            val key = if (named.label != null) "$baseKey#${named.label}" else baseKey
+            val label = if (named.label != null) "$baseLabel (${named.label})" else baseLabel
+            val entry = named.sample
+            if (entry == null) {
+                outcomes += Outcome.Unprobed(
+                    key,
+                    label,
+                    named.unbuiltReason ?: UnprobedClasses.unbuiltReason(named.instanceType),
+                )
+                continue
+            }
+            val installed = DeclaredTypeVariants.installAnyEntry(target.ownerType, ANY_ENTRY_KEY, entry)
+            if (installed == null) {
+                outcomes += Outcome.Unprobed(key, label, "no @JsonAnySetter entry could be installed on the owner")
+                continue
+            }
+            val check = PropertyCheck(
+                internalName = ANY_ENTRY_KEY,
+                wireName = ANY_ENTRY_KEY,
+                propType = target.entryType,
+                expectedValue = entry.value,
+                readProperty = { owner -> DeclaredTypeVariants.readAnyEntry(owner, ANY_ENTRY_KEY) },
+                isAnyEntry = true,
+            )
+            val outcome = probe(
+                target = Target.Type(target.ownerType, target.ownerType, target.command, checkMembers = false),
+                sample = installed,
+                propertyCheck = check,
+                unprobedKey = key,
+                unprobedLabel = label,
+                allowRetry = true,
+            ).outcome
             val prefixed = prefixRefusal(outcome, named.label)
             outcomes += prefixed
             if (prefixed is Outcome.Refused) return outcomes
@@ -214,29 +265,15 @@ internal object DeclaredTypeProbe {
             outcome
         }
 
-    @Suppress("LongParameterList")
-    private fun probeWithStringRetry(
-        target: Target.Type,
-        instance: Any,
-        trusted: Boolean,
-        propertyCheck: PropertyCheck?,
-        unprobedKey: String,
-        unprobedLabel: String,
-    ): Outcome {
-        val primary = probe(target, instance, trusted, propertyCheck, unprobedKey, unprobedLabel, allowRetry = true)
-        return primary
-    }
-
     @Suppress("LongParameterList", "ReturnCount")
     private fun probe(
         target: Target.Type,
-        instance: Any,
-        trusted: Boolean,
+        sample: Sample,
         propertyCheck: PropertyCheck?,
         unprobedKey: String,
         unprobedLabel: String,
         allowRetry: Boolean,
-    ): Outcome {
+    ): ProbeResult {
         val reader = if (target.command) WowJson.mapper else StateJson.mapper
         val boxed = target.wireType != target.instanceType
         val probeType = if (boxed) {
@@ -244,10 +281,10 @@ internal object DeclaredTypeProbe {
         } else {
             target.wireType
         }
-        val probeValue = if (boxed) UnionBox(instance) else instance
+        val probeValue = if (boxed) UnionBox(sample.value) else sample.value
         fun fail(failure: Throwable, writing: Boolean) = handleFailure(
             failure,
-            trusted,
+            sample,
             writing,
             target,
             reader,
@@ -258,26 +295,37 @@ internal object DeclaredTypeProbe {
         )
         val json = DeclaredTypeFidelity.writeValue(target.command, probeType, probeValue, reader)
             .getOrElse { return fail(it, writing = true) }
+        if (propertyCheck != null && propertyCheck.isAnyEntry && attempt { reader.readTree(json).has(ANY_ENTRY_KEY) } != true) {
+            return ProbeResult(
+                Outcome.Unprobed(
+                    unprobedKey,
+                    unprobedLabel,
+                    "written JSON did not include the installed @JsonAnySetter entry"
+                ),
+                sample,
+            )
+        }
         val back = DeclaredTypeFidelity.readValue(probeType, json, reader)
             .getOrElse { return fail(it, writing = false) }
         val actual = if (boxed) (back as? UnionBox<*>)?.value else back
         if (actual == null) {
-            return nullOutcome(json, instance, trusted, unprobedKey, unprobedLabel)
+            return ProbeResult(nullOutcome(json, sample.value, sample.trusted, unprobedKey, unprobedLabel), sample)
         }
-        return verifyFidelity(
+        val outcome = verifyFidelity(
             target,
             probeType,
             probeValue,
-            instance,
+            sample.value,
             actual,
             json,
             boxed,
             reader,
             propertyCheck,
-            trusted,
+            sample.trusted,
             unprobedKey,
             unprobedLabel,
         )
+        return ProbeResult(outcome, sample)
     }
 
     private fun nullOutcome(
@@ -292,8 +340,16 @@ internal object DeclaredTypeProbe {
         else -> Outcome.Unprobed(key, label, "Wow's JSON read back null for the synthetic sample the build made")
     }
 
-    private fun isAbsentWrapper(value: Any): Boolean =
-        (value is Optional<*> && value.isEmpty) || (value is AtomicReference<*> && value.get() == null)
+    private fun isAbsentWrapper(value: Any): Boolean = when {
+        value is Optional<*> -> value.isEmpty || isAbsentWrapper(value.get())
+        value is AtomicReference<*> -> value.get() == null || isAbsentWrapper(value.get())
+        value.javaClass.isValueClass() -> {
+            val field = value.javaClass.declaredFields.firstOrNull { !it.isSynthetic && !Modifier.isStatic(it.modifiers) }
+            val inner = field?.let { attempt { it.apply { isAccessible = true }.get(value) } }
+            inner == null || isAbsentWrapper(inner)
+        }
+        else -> false
+    }
 
     @Suppress("LongParameterList", "ReturnCount")
     private fun verifyFidelity(
@@ -313,6 +369,9 @@ internal object DeclaredTypeProbe {
         if (propertyCheck != null) {
             val actualProp = attempt { propertyCheck.readProperty(actual) }
             if (StateSnapshotProbe.valuesEqual(actualProp, propertyCheck.expectedValue)) return Outcome.Passed
+            if (DeclaredTypeVariants.isDiscreteIdentity(propertyCheck.expectedValue)) {
+                return DeclaredTypeFidelity.mismatchOutcome(trusted, unprobedKey, unprobedLabel)
+            }
             return DeclaredTypeFidelity.verifyPropertySubtree(
                 command = target.command,
                 ownerType = probeType,
@@ -330,6 +389,9 @@ internal object DeclaredTypeProbe {
             )
         }
         if (expected == actual) return Outcome.Passed
+        if (DeclaredTypeVariants.isDiscreteIdentity(expected)) {
+            return DeclaredTypeFidelity.mismatchOutcome(trusted, unprobedKey, unprobedLabel)
+        }
         val rewritten = DeclaredTypeFidelity.writeValue(
             target.command,
             probeType,
@@ -353,7 +415,7 @@ internal object DeclaredTypeProbe {
     @Suppress("LongParameterList", "ReturnCount")
     private fun handleFailure(
         failure: Throwable,
-        trusted: Boolean,
+        sample: Sample,
         writing: Boolean,
         target: Target.Type,
         reader: JsonMapper,
@@ -361,25 +423,79 @@ internal object DeclaredTypeProbe {
         unprobedKey: String,
         unprobedLabel: String,
         allowRetry: Boolean,
-    ): Outcome {
+    ): ProbeResult {
         if (failure is StackOverflowError) {
             val phase = if (writing) "writing" else "reading back what it wrote of"
-            return Outcome.Refused("Wow's JSON overflowed the stack while $phase an instance of it")
+            return ProbeResult(
+                Outcome.Refused("Wow's JSON overflowed the stack while $phase an instance of it"),
+                sample,
+            )
         }
-        val missingReader = !writing && isMissingReaderFailure(failure, target.wireType, reader, propertyCheck)
-        val formatError = !missingReader && isFormatValidationFailure(failure)
-        if (allowRetry && formatError) {
+        val hardRefuse = DeclaredTypeFailures.isHardRefuse(failure)
+        val missingReader = !writing && DeclaredTypeFailures.isMissingReaderFailure(
+            failure,
+            target.wireType,
+            reader,
+            propertyCheck?.wireName,
+        )
+        val syntheticRejection = !hardRefuse &&
+            !missingReader &&
+            isSyntheticFormatRejection(failure, sample, writing, target, reader, propertyCheck, retrying = !allowRetry)
+        if (allowRetry && syntheticRejection) {
             retryWithAltStrings(target, propertyCheck, unprobedKey, unprobedLabel)?.let { return it }
         }
+        val outcome = classifyFailureOutcome(
+            failure,
+            sample,
+            writing,
+            hardRefuse || missingReader,
+            syntheticRejection,
+            unprobedKey,
+            unprobedLabel,
+        )
+        return ProbeResult(outcome, sample)
+    }
+
+    private fun isSyntheticFormatRejection(
+        failure: Throwable,
+        sample: Sample,
+        writing: Boolean,
+        target: Target.Type,
+        reader: JsonMapper,
+        propertyCheck: PropertyCheck?,
+        retrying: Boolean,
+    ): Boolean {
+        val value = propertyCheck?.expectedValue ?: sample.value
+        if (!retrying && !DeclaredTypeVariants.valueContainsSyntheticText(value)) return false
+        return writing || DeclaredTypeFailures.isCustomReader(
+            target.wireType,
+            reader,
+            propertyCheck?.wireName,
+            propertyCheck?.propType,
+            propertyCheck?.isAnyEntry == true,
+            failure,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun classifyFailureOutcome(
+        failure: Throwable,
+        sample: Sample,
+        writing: Boolean,
+        mustRefuse: Boolean,
+        syntheticRejection: Boolean,
+        unprobedKey: String,
+        unprobedLabel: String,
+    ): Outcome {
         val reason = if (writing) {
             "Wow's JSON could not write an instance of it (${UnprobedClasses.summary(failure)})"
         } else {
             "Wow's JSON could not read back what it wrote of it (${UnprobedClasses.summary(failure)})"
         }
         return when {
-            missingReader -> Outcome.Refused(reason)
-            formatError -> Outcome.Unprobed(unprobedKey, unprobedLabel, "$reason on synthetic probe sample")
-            trusted -> Outcome.Refused(reason)
+            mustRefuse -> Outcome.Refused(reason)
+            syntheticRejection -> Outcome.Unprobed(unprobedKey, unprobedLabel, "$reason on synthetic probe sample")
+            sample.trusted -> Outcome.Refused(reason)
             else -> Outcome.Unprobed(unprobedKey, unprobedLabel, reason)
         }
     }
@@ -389,8 +505,8 @@ internal object DeclaredTypeProbe {
         propertyCheck: PropertyCheck?,
         unprobedKey: String,
         unprobedLabel: String,
-    ): Outcome? {
-        if (propertyCheck != null) {
+    ): ProbeResult? {
+        if (propertyCheck != null && !propertyCheck.isAnyEntry) {
             val alts = DeclaredTypeVariants.altStringPropertySamples(
                 target.instanceType,
                 propertyCheck.internalName,
@@ -405,56 +521,17 @@ internal object DeclaredTypeProbe {
                     altProp,
                     propertyCheck.readProperty,
                 )
-                val outcome = probe(target, altOwner, true, altCheck, unprobedKey, unprobedLabel, allowRetry = false)
-                if (outcome is Outcome.Passed) return outcome
+                val result = probe(target, altOwner, altCheck, unprobedKey, unprobedLabel, allowRetry = false)
+                if (result.outcome is Outcome.Passed || result.outcome is Outcome.Refused) return result
             }
             return null
         }
+        if (propertyCheck != null) return null
         for (alt in DeclaredTypeVariants.altStringTypeSamples(target.instanceType)) {
-            val outcome = probe(target, alt.value, alt.trusted, null, unprobedKey, unprobedLabel, allowRetry = false)
-            if (outcome is Outcome.Passed) return outcome
+            val result = probe(target, alt, null, unprobedKey, unprobedLabel, allowRetry = false)
+            if (result.outcome is Outcome.Passed || result.outcome is Outcome.Refused) return result
         }
         return null
-    }
-
-    private fun isFormatValidationFailure(failure: Throwable): Boolean {
-        var current: Throwable? = failure
-        var depth = 0
-        while (current != null && depth < 16) {
-            if (current is NotImplementedError || current is InvalidDefinitionException) return false
-            if (current is IllegalArgumentException ||
-                current is DateTimeException ||
-                current is InvalidFormatException
-            ) {
-                return true
-            }
-            if (current is ValueInstantiationException && current.cause == null) return true
-            current = current.cause
-            depth++
-        }
-        return false
-    }
-
-    private fun isMissingReaderFailure(
-        failure: Throwable,
-        wireType: JavaType,
-        reader: JsonMapper,
-        propertyCheck: PropertyCheck?,
-    ): Boolean {
-        if (failure is NotImplementedError) return true
-        if (failure is InvalidFormatException || failure is ValueInstantiationException) return false
-        if (failure is InvalidDefinitionException) return true
-        if (failure !is MismatchedInputException) return false
-        val rootDeserializer = attempt { reader._deserializationContext().findRootValueDeserializer(wireType) }
-        val propDeserializer = if (propertyCheck != null && rootDeserializer is BeanDeserializerBase) {
-            rootDeserializer.properties().asSequence()
-                .firstOrNull { it.name == propertyCheck.wireName }
-                ?.valueDeserializer
-        } else {
-            null
-        }
-        val deserializer = propDeserializer ?: rootDeserializer
-        return deserializer == null || deserializer is AbstractDeserializer || deserializer is BeanDeserializerBase
     }
 
     private fun warning(label: String, reason: String): String =

@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools.probe
 
 import me.ahoo.wow.manifest.tools.model.attempt
+import me.ahoo.wow.manifest.tools.probe.DeclaredTypeSamples.Sample
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
@@ -22,27 +23,22 @@ import tools.jackson.databind.json.JsonMapper
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
-import java.util.Optional
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.reflect.KFunction
 import kotlin.reflect.KParameter
-import kotlin.reflect.KVisibility
 import kotlin.reflect.full.memberProperties
-import kotlin.reflect.full.primaryConstructor
 import kotlin.reflect.jvm.isAccessible
 import kotlin.reflect.jvm.javaField
 
 /**
  * Member-preservation and property-subtree fidelity checks for [DeclaredTypeProbe] (#10389).
  *
- * Uses separator-free clean values (`"wowprobe1"`/`"wowprobe2"`, `23`/`24`, and time pairs differing in every field)
- * and trusts only public constructors, so derived fields behind private constructors, hyphen-joined `@JsonValue` types,
- * coarse time formats (`HH:mm`, `yyyy-MM-dd`), plain-parameter opaque types, and canonicalizing writers are never
- * falsely refused, while genuine member drops (including Java records and final-field classes) are still caught.
+ * Uses separator-free clean values (`"wowprobe1"`/`"wowprobe2"`, `23`/`24`, and time pairs differing in every field),
+ * varies one leaf at a time (recursing into containers and nested constructor members), and trusts only public
+ * constructors, so derived fields behind private constructors, hyphen-joined `@JsonValue` types, coarse time formats
+ * (`HH:mm`, `yyyy-MM-dd`), plain-parameter opaque types, and canonicalizing writers are never falsely refused, while
+ * genuine member drops (including inside containers/nested objects, Java records, and final-field classes) are caught.
  */
 internal object DeclaredTypeFidelity {
-    private const val MAX_VARIANT_DEPTH = 2
-
     private class Context(
         val instanceType: JavaType,
         val wireType: JavaType,
@@ -52,10 +48,6 @@ internal object DeclaredTypeFidelity {
         val baseJson: String,
         val baseBack: Any,
     )
-
-    private class Variant(val memberName: String?, val value: Any, val confirmed: Boolean)
-
-    private class ParamVariants(val variants: List<Variant>, val hadUnvaried: Boolean)
 
     private enum class MemberOutcome { PRESERVED, LOST, UNDECIDED }
 
@@ -73,40 +65,20 @@ internal object DeclaredTypeFidelity {
     /**
      * Checks that a declared type preserves its mutable `var`s and (when publicly constructible) its constructor
      * `val`s / Java final fields across a JSON round trip. Returns [MemberResult.Refused] on confirmed loss,
-     * [MemberResult.Unprobed] when a member changed behind a non-public constructor or unvaried type, and
+     * [MemberResult.Unprobed] when the base sample fails or a differing member cannot be confirmed, and
      * [MemberResult.Preserved] otherwise.
      */
-    private fun checkMutableMembers(
-        ctx: Context,
-        mutableNames: MutableSet<String>,
-    ): Pair<String?, Boolean> {
-        var anyUndecided = false
-        for (member in AssignableMembers.of(ctx.instanceType)) {
-            mutableNames += member.name
-            val slot = member.snapshotSlot ?: continue
-            when (checkMutable(ctx, slot)) {
-                MemberOutcome.LOST -> return (
-                    "its custom serializer/reader does not preserve mutable member ${member.name} " +
-                        "across a JSON round trip"
-                    ) to anyUndecided
-                MemberOutcome.UNDECIDED -> anyUndecided = true
-                MemberOutcome.PRESERVED -> Unit
-            }
-        }
-        return null to anyUndecided
-    }
-
     @Suppress("ReturnCount")
     fun checkCustomMembers(
         instanceType: JavaType,
         wireType: JavaType,
         command: Boolean,
         reader: JsonMapper,
-        baseSample: DeclaredTypeSamples.Sample? = null,
+        baseSample: Sample? = null,
     ): MemberResult {
         val base = baseSample ?: DeclaredTypeSamples.sample(instanceType) ?: return MemberResult.Preserved
         val (baseJson, baseBack) = roundTrip(command, instanceType, wireType, base.value, reader)
-            ?: return MemberResult.Preserved
+            ?: return MemberResult.Unprobed("its base sample could not be round-tripped for member verification")
         if (!base.trusted) {
             return if (hasDifferingReadableMember(base.value, baseBack)) {
                 MemberResult.Unprobed("its custom serializer/reader changed a member behind a non-public constructor")
@@ -118,7 +90,7 @@ internal object DeclaredTypeFidelity {
         val mutableNames = HashSet<String>()
         val (lostMutable, anyUndecided) = checkMutableMembers(ctx, mutableNames)
         if (lostMutable != null) return MemberResult.Refused(lostMutable)
-        val ctor = publicKotlinCtor(instanceType.rawClass)
+        val ctor = DeclaredTypeLeafVariants.publicKotlinCtor(instanceType.rawClass)
         val ctorResult = if (ctor != null) {
             checkKotlinCtorVals(ctx, ctor, mutableNames)
         } else {
@@ -131,14 +103,37 @@ internal object DeclaredTypeFidelity {
         }
     }
 
+    private fun checkMutableMembers(
+        ctx: Context,
+        mutableNames: MutableSet<String>,
+    ): Pair<String?, Boolean> {
+        var anyUndecided = false
+        for (member in AssignableMembers.of(ctx.instanceType)) {
+            mutableNames += member.name
+            val slot = member.snapshotSlot ?: continue
+            val (outcome, lostName) = checkMutable(ctx, member.name, slot)
+            when (outcome) {
+                MemberOutcome.LOST -> return (
+                    "its custom serializer/reader does not preserve mutable member ${lostName ?: member.name} " +
+                        "across a JSON round trip"
+                    ) to anyUndecided
+                MemberOutcome.UNDECIDED -> anyUndecided = true
+                MemberOutcome.PRESERVED -> Unit
+            }
+        }
+        return null to anyUndecided
+    }
+
     private fun checkKotlinCtorVals(ctx: Context, ctor: KFunction<Any>, mutableNames: Set<String>): MemberResult {
         var anyUndecided = false
         for (param in ctor.parameters) {
             val name = param.name ?: continue
             if (name in mutableNames) continue
-            when (checkCtorVal(ctx, name, param)) {
+            val (outcome, lostName) = checkCtorVal(ctx, name, param)
+            when (outcome) {
                 MemberOutcome.LOST -> return MemberResult.Refused(
-                    "its custom serializer/reader does not preserve member $name across a JSON round trip",
+                    "its custom serializer/reader does not preserve member ${lostName ?: name} " +
+                        "across a JSON round trip",
                 )
                 MemberOutcome.UNDECIDED -> anyUndecided = true
                 MemberOutcome.PRESERVED -> Unit
@@ -156,8 +151,7 @@ internal object DeclaredTypeFidelity {
         val fields = readableJavaFields(raw, mutableNames)
         if (fields.isEmpty()) return MemberResult.Preserved
         val tf = StateJson.mapper.typeFactory
-        val ctors = DeclaredTypeSamples.javaPublicCtors(raw)
-        for (ctor in ctors) {
+        for (ctor in DeclaredTypeSamples.javaPublicCtors(raw)) {
             val paramTypes = ctor.genericParameterTypes.map { tf.resolveMemberType(it, ctx.instanceType.bindings) }
             val baseArgs = paramTypes.map { DeclaredTypeSamples.sample(it, depth = 1)?.value }
             if (baseArgs.any { it == null }) continue
@@ -179,28 +173,46 @@ internal object DeclaredTypeFidelity {
     ): MemberResult {
         var anyUndecided = false
         for (index in paramTypes.indices) {
-            val altArg = distinctCleanValue(paramTypes[index], baseArgs[index], 0, preferAlt = true)
-            if (altArg == null) {
-                anyUndecided = true
-                continue
-            }
-            val args = baseArgs.toMutableList().also { it[index] = altArg }
-            val rebuilt = attempt { ctor.newInstance(*args.toTypedArray()) } ?: continue
-            val changedField = fields.firstOrNull { field ->
-                !StateSnapshotProbe.valuesEqual(attempt { field.get(rebuilt) }, attempt { field.get(ctx.baseValue) })
-            } ?: continue
-            val reader: (Any) -> Any? = { target -> changedField.get(target) }
-            if (lostAfterRoundTrip(ctx, rebuilt, attempt { changedField.get(rebuilt) }, reader)) {
-                return MemberResult.Refused(
-                    "its custom serializer/reader does not preserve member ${changedField.name} " +
-                        "across a JSON round trip",
-                )
+            val variants = DeclaredTypeLeafVariants.leafVariants(
+                paramTypes[index],
+                baseArgs[index],
+                0,
+                preferAlt = true,
+            )
+            if (variants.hadUnvaried || variants.variants.isEmpty()) anyUndecided = true
+            for (variant in variants.variants) {
+                val args = baseArgs.toMutableList().also { it[index] = variant.value }
+                when (val result = probeJavaCtorVariant(ctx, ctor, args, fields)) {
+                    is MemberResult.Refused -> return result
+                    is MemberResult.Unprobed -> anyUndecided = true
+                    MemberResult.Preserved -> Unit
+                }
             }
         }
         return if (anyUndecided && hasDifferingReadableMember(ctx.baseValue, ctx.baseBack)) {
             MemberResult.Unprobed("the build could not vary a member that changed on round trip")
         } else {
             MemberResult.Preserved
+        }
+    }
+
+    private fun probeJavaCtorVariant(
+        ctx: Context,
+        ctor: Constructor<*>,
+        args: List<Any>,
+        fields: List<Field>,
+    ): MemberResult {
+        val rebuilt = attempt { ctor.newInstance(*args.toTypedArray()) } ?: return MemberResult.Unprobed("")
+        val changedField = fields.firstOrNull { field ->
+            !StateSnapshotProbe.valuesEqual(attempt { field.get(rebuilt) }, attempt { field.get(ctx.baseValue) })
+        } ?: return MemberResult.Preserved
+        val reader: (Any) -> Any? = { target -> changedField.get(target) }
+        return when (probeVariant(ctx, rebuilt, attempt { changedField.get(rebuilt) }, reader)) {
+            MemberOutcome.LOST -> MemberResult.Refused(
+                "its custom serializer/reader does not preserve member ${changedField.name} across a JSON round trip",
+            )
+            MemberOutcome.UNDECIDED -> MemberResult.Unprobed("")
+            MemberOutcome.PRESERVED -> MemberResult.Preserved
         }
     }
 
@@ -231,81 +243,106 @@ internal object DeclaredTypeFidelity {
             .onEach { attempt { it.isAccessible = true } }
             .toList()
 
-    private fun isContainerType(raw: Class<*>): Boolean =
-        raw.isArray ||
-            Collection::class.java.isAssignableFrom(raw) ||
-            Map::class.java.isAssignableFrom(raw) ||
-            Optional::class.java.isAssignableFrom(raw) ||
-            AtomicReference::class.java.isAssignableFrom(raw)
-
-    private fun checkMutable(ctx: Context, slot: StateSnapshotProbe.Slot): MemberOutcome {
-        val v1 = attempt { slot.read(ctx.baseValue) }
-        val v2 = distinctCleanValue(slot.valueType, v1, 0)
-            ?: if (isContainerType(slot.valueType.rawClass)) {
-                slot.kotlinType?.let { StateSnapshotProbe.distinctForKType(it, v1, 0, slot.memberBindings) }
-                    ?: StateSnapshotProbe.distinctForJavaType(slot.valueType, v1, 0)
-            } else {
-                null
-            }
-        if (v2 == null) {
-            val back1 = attempt { slot.read(ctx.baseBack) }
-            return if (StateSnapshotProbe.valuesEqual(v1, back1)) MemberOutcome.PRESERVED else MemberOutcome.UNDECIDED
-        }
-        val fresh = DeclaredTypeSamples.sample(ctx.instanceType)?.value ?: return MemberOutcome.PRESERVED
-        val changed = attempt {
-            slot.write(fresh, v2)
-            slot.read(fresh)
-        }
-        return if (!StateSnapshotProbe.valuesEqual(changed, v1) && lostAfterRoundTrip(ctx, fresh, changed, slot.read)) {
-            MemberOutcome.LOST
+    private fun freshCopy(ctx: Context): Any? {
+        val boxed = ctx.wireType != ctx.instanceType
+        val probeType = if (boxed) {
+            ctx.reader.typeFactory.constructParametricType(DeclaredTypeProbe.UnionBox::class.java, ctx.wireType)
         } else {
-            MemberOutcome.PRESERVED
+            ctx.wireType
         }
+        val reread = readValue(probeType, ctx.baseJson, ctx.reader).getOrNull()
+        val unwrapped = if (boxed) (reread as? DeclaredTypeProbe.UnionBox<*>)?.value else reread
+        return unwrapped ?: DeclaredTypeSamples.sample(ctx.instanceType)?.value
     }
 
-    private fun checkCtorVal(ctx: Context, name: String, param: KParameter): MemberOutcome {
+    private fun checkMutable(
+        ctx: Context,
+        name: String,
+        slot: StateSnapshotProbe.Slot,
+    ): Pair<MemberOutcome, String?> {
+        val v1 = attempt { slot.read(ctx.baseValue) }
+        val back1 = attempt { slot.read(ctx.baseBack) }
+        val baseDiffers = !StateSnapshotProbe.valuesEqual(v1, back1)
+        val resolved = DeclaredTypeLeafVariants.leafVariants(slot.valueType, v1, 0, prefix = name)
+        var anyFailed = resolved.hadUnvaried || resolved.variants.isEmpty()
+        var anySurvived = false
+        for (variant in resolved.variants) {
+            val fresh = freshCopy(ctx)
+            if (fresh == null) {
+                anyFailed = true
+                continue
+            }
+            val changed = attempt {
+                slot.write(fresh, variant.value)
+                slot.read(fresh)
+            }
+            if (StateSnapshotProbe.valuesEqual(changed, v1)) continue
+            when (probeVariant(ctx, fresh, changed, slot.read)) {
+                MemberOutcome.LOST -> return MemberOutcome.LOST to (variant.memberName ?: name)
+                MemberOutcome.UNDECIDED -> anyFailed = true
+                MemberOutcome.PRESERVED -> anySurvived = true
+            }
+        }
+        val outcome = if (baseDiffers && (anyFailed || !anySurvived)) MemberOutcome.UNDECIDED else MemberOutcome.PRESERVED
+        return outcome to null
+    }
+
+    private fun checkCtorVal(ctx: Context, name: String, param: KParameter): Pair<MemberOutcome, String?> {
         val propReader = DeclaredTypeSamples.propertyReader(ctx.instanceType, name)
         val paramType = StateSnapshotProbe.resolveKType(param.type, ctx.instanceType.bindings)
-        if (propReader == null || paramType == null) return MemberOutcome.PRESERVED
+        if (propReader == null || paramType == null) return MemberOutcome.PRESERVED to null
         val v1 = attempt { propReader(ctx.baseValue) }
-        val v2 = distinctCleanValue(paramType, v1, 0)
-            ?: if (isContainerType(paramType.rawClass)) {
-                StateSnapshotProbe.distinctForKType(param.type, v1, 0, ctx.instanceType.bindings)
-            } else {
-                null
+        val baseDiffers = !StateSnapshotProbe.valuesEqual(v1, attempt { propReader(ctx.baseBack) })
+        val resolved = DeclaredTypeLeafVariants.leafVariants(paramType, v1, 0, prefix = name)
+        var anyFailed = resolved.hadUnvaried || resolved.variants.isEmpty()
+        var anySurvived = false
+        for (variant in resolved.variants) {
+            when (tryCtorVariant(ctx, name, v1, variant.value, propReader)) {
+                MemberOutcome.LOST -> return MemberOutcome.LOST to (variant.memberName ?: name)
+                MemberOutcome.UNDECIDED -> anyFailed = true
+                MemberOutcome.PRESERVED -> anySurvived = true
+                null -> Unit
             }
-        if (v2 == null) {
-            val back1 = attempt { propReader(ctx.baseBack) }
-            return if (StateSnapshotProbe.valuesEqual(v1, back1)) MemberOutcome.PRESERVED else MemberOutcome.UNDECIDED
         }
-        val rebuilt = DeclaredTypeSamples.rebuildKotlinWith(ctx.instanceType, name, v2)
-            ?: return MemberOutcome.PRESERVED
-        val changed = attempt { propReader(rebuilt) }
-        return if (!StateSnapshotProbe.valuesEqual(changed, v1) && lostAfterRoundTrip(ctx, rebuilt, changed, propReader)) {
-            MemberOutcome.LOST
-        } else {
-            MemberOutcome.PRESERVED
-        }
+        val outcome = if (baseDiffers && (anyFailed || !anySurvived)) MemberOutcome.UNDECIDED else MemberOutcome.PRESERVED
+        return outcome to null
     }
 
-    private fun lostAfterRoundTrip(
+    private fun tryCtorVariant(
+        ctx: Context,
+        name: String,
+        v1: Any?,
+        altValue: Any,
+        propReader: (Any) -> Any?,
+    ): MemberOutcome? {
+        val rebuilt = DeclaredTypeSamples.rebuildKotlinFrom(ctx.instanceType, ctx.baseValue, name, altValue)
+            ?: return MemberOutcome.UNDECIDED
+        val changed = attempt { propReader(rebuilt) }
+        if (StateSnapshotProbe.valuesEqual(changed, v1)) return null
+        return probeVariant(ctx, rebuilt, changed, propReader)
+    }
+
+    private fun probeVariant(
         ctx: Context,
         mutated: Any,
         expectedMember: Any?,
         readMember: (Any) -> Any?,
-    ): Boolean {
+    ): MemberOutcome {
         val (json2, back2) = roundTrip(ctx.command, ctx.instanceType, ctx.wireType, mutated, ctx.reader)
-            ?: return false
+            ?: return MemberOutcome.UNDECIDED
         val readBack2 = attempt { readMember(back2) }
-        if (StateSnapshotProbe.valuesEqual(readBack2, expectedMember)) return false
+        if (StateSnapshotProbe.valuesEqual(readBack2, expectedMember)) return MemberOutcome.PRESERVED
         val back1 = attempt { readMember(ctx.baseBack) }
-        return StateSnapshotProbe.valuesEqual(readBack2, back1) || sameJson(ctx.baseJson, json2, ctx.reader)
+        if (StateSnapshotProbe.valuesEqual(readBack2, back1) || sameJson(ctx.baseJson, json2, ctx.reader)) {
+            return MemberOutcome.LOST
+        }
+        return MemberOutcome.PRESERVED
     }
 
     /**
      * Verifies a declared property whose read-back value did not equal [expectedValue] by comparing its written JSON
-     * subtree, checking that varying the property (or its domain members) actually changes that JSON subtree, and
-     * isolating non-determinism checks to the property's own subtree rather than the whole owner.
+     * subtree, checking that varying each leaf of the property actually changes that JSON subtree, and isolating
+     * non-determinism checks to the property's own subtree rather than the whole owner.
      */
     @Suppress("LongParameterList", "ReturnCount")
     fun verifyPropertySubtree(
@@ -363,12 +400,20 @@ internal object DeclaredTypeFidelity {
         unprobedKey: String,
         unprobedLabel: String,
     ): DeclaredTypeProbe.Outcome {
-        val resolved = distinctPropertyVariants(propType, expectedValue)
+        val resolved = DeclaredTypeLeafVariants.leafVariants(propType, expectedValue, 0)
         var verifiedAny = false
         var undecided = resolved.hadUnvaried
         for (variant in resolved.variants) {
-            val altOwner = DeclaredTypeSamples.installProperty(ownerType, internalName, variant.value) ?: continue
-            val altNode = writtenSubtree(command, ownerType, altOwner, wireName, reader) ?: continue
+            val altOwner = DeclaredTypeSamples.installProperty(ownerType, internalName, variant.value)
+            if (altOwner == null) {
+                undecided = true
+                continue
+            }
+            val altNode = writtenSubtree(command, ownerType, altOwner, wireName, reader)
+            if (altNode == null) {
+                undecided = true
+                continue
+            }
             if (altNode == expectedNode) {
                 if (!variant.confirmed) {
                     undecided = true
@@ -392,82 +437,6 @@ internal object DeclaredTypeFidelity {
                 unprobedLabel,
                 "its property serializer could not be verified for member preservation",
             )
-        }
-    }
-
-    private fun distinctPropertyVariants(propType: JavaType, current: Any?): ParamVariants {
-        val members = kotlinParamVariants(propType, current, 0)
-        if (members.variants.isNotEmpty() || members.hadUnvaried) return members
-        val scalar = distinctCleanValue(propType, current, 0)
-            ?: return ParamVariants(emptyList(), hadUnvaried = false)
-        return ParamVariants(
-            listOf(Variant(null, scalar, confirmed = !StateSnapshotProbe.valuesEqual(scalar, current))),
-            hadUnvaried = false,
-        )
-    }
-
-    private fun kotlinParamVariants(type: JavaType, current: Any?, depth: Int): ParamVariants {
-        val ctor = publicKotlinCtor(type.rawClass) ?: return ParamVariants(emptyList(), hadUnvaried = false)
-        val variants = mutableListOf<Variant>()
-        var hadUnvaried = false
-        for (param in ctor.parameters) {
-            val (variant, unvaried) = kotlinParamVariant(type, param, current, depth)
-            if (unvaried) hadUnvaried = true
-            if (variant != null) variants += variant
-        }
-        return ParamVariants(variants, hadUnvaried)
-    }
-
-    private fun kotlinParamVariant(
-        type: JavaType,
-        param: KParameter,
-        current: Any?,
-        depth: Int,
-    ): Pair<Variant?, Boolean> {
-        val name = param.name
-        val paramType = StateSnapshotProbe.resolveKType(param.type, type.bindings)
-        if (name == null || paramType == null) return null to true
-        val propReader = DeclaredTypeSamples.propertyReader(type, name)
-        val currentVal = if (current != null && propReader != null) attempt { propReader(current) } else null
-        val altVal = distinctCleanValue(paramType, currentVal, depth, preferAlt = propReader == null)
-            ?: if (isContainerType(paramType.rawClass)) {
-                StateSnapshotProbe.distinctForKType(param.type, currentVal, depth, type.bindings)
-            } else {
-                null
-            }
-        val rebuilt = altVal?.let { DeclaredTypeSamples.rebuildKotlinWith(type, name, it) } ?: return null to true
-        if (propReader != null && StateSnapshotProbe.valuesEqual(attempt { propReader(rebuilt) }, currentVal)) {
-            return null to true
-        }
-        return Variant(name, rebuilt, confirmed = propReader != null) to false
-    }
-
-    private fun distinctCleanValue(
-        type: JavaType,
-        current: Any?,
-        depth: Int,
-        preferAlt: Boolean = false,
-    ): Any? {
-        if (depth > MAX_VARIANT_DEPTH) return null
-        val raw = type.rawClass
-        distinctCleanScalar(raw, current, preferAlt)?.let { return it }
-        kotlinParamVariants(type, current, depth + 1).variants.firstOrNull()?.value?.let { return it }
-        if (isContainerType(raw)) {
-            StateSnapshotProbe.distinctForJavaType(type, current, depth)
-                ?.takeIf { !StateSnapshotProbe.valuesEqual(it, current) }
-                ?.let { return it }
-        }
-        val concrete = current?.javaClass
-        if (concrete != null && concrete != raw) {
-            return distinctCleanValue(StateJson.mapper.constructType(concrete), current, depth + 1, preferAlt)
-        }
-        return null
-    }
-
-    private fun publicKotlinCtor(raw: Class<*>): KFunction<Any>? {
-        if (!raw.isAnnotationPresent(Metadata::class.java) || UnheldStateMembers.isPlatform(raw)) return null
-        return attempt { raw.kotlin.primaryConstructor }?.takeIf {
-            it.visibility == KVisibility.PUBLIC && it.parameters.isNotEmpty()
         }
     }
 
