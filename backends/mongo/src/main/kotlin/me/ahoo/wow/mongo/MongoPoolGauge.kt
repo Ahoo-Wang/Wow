@@ -19,6 +19,7 @@ import com.mongodb.event.ConnectionCheckOutStartedEvent
 import com.mongodb.event.ConnectionCheckedOutEvent
 import com.mongodb.event.ConnectionPoolCreatedEvent
 import com.mongodb.event.ConnectionPoolListener
+import me.ahoo.wow.api.annotation.WowSpi
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -31,20 +32,24 @@ import java.util.concurrent.atomic.AtomicInteger
  * It is a [ConnectionPoolListener] the client is built with: the host adds it to the `MongoClient` it or Spring Boot
  * makes. An application that builds its own client adds it itself, with [applyTo] after the settings that size the
  * pool (a connection string's `maxPoolSize`, say), and gives it to the store as a
- * bean (the store's `pool-gauge` option names it when there are several):
+ * bean (the store's `pool-gauge` option names it when there are several). It opts in to `WowSpi` where it does:
  *
  * ```kotlin
- * val gauge = MongoPoolGauge()
- * val settings = MongoClientSettings.builder()
- *     .applyConnectionString(uri)
- *     .applyToConnectionPoolSettings(gauge::applyTo)
- *     .build()
- * val client = MongoClients.create(settings)
+ * @OptIn(WowSpi::class)
+ * fun mongoClient(uri: ConnectionString): MongoClient {
+ *     val gauge = MongoPoolGauge()
+ *     val settings = MongoClientSettings.builder()
+ *         .applyConnectionString(uri)
+ *         .applyToConnectionPoolSettings(gauge::applyTo)
+ *         .build()
+ *     return MongoClients.create(settings)
+ * }
  * ```
  *
  * A store without one, or with one no client was built with, says nothing of its pool: its queries take the default
  * bound.
  */
+@WowSpi
 class MongoPoolGauge : ConnectionPoolListener {
     @Volatile
     private var maxSize: Int? = null

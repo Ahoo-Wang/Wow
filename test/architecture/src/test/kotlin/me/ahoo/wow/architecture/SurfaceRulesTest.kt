@@ -193,6 +193,59 @@ class SurfaceRulesTest {
     }
 
     @Test
+    fun `unmarked rule should hold the backends, the extensions, the edge modules, the TCKs and the compiler`(
+        @TempDir root: File,
+    ) {
+        val modules = listOf(
+            ArchitectureRules.POSTGRES,
+            ArchitectureRules.MONGO,
+            ArchitectureRules.KAFKA,
+            ArchitectureRules.ELASTICSEARCH,
+            ArchitectureRules.OBSERVABILITY,
+            ArchitectureRules.SPRING_CLOUD,
+            ArchitectureRules.TCK,
+            ArchitectureRules.QUERY_TCK,
+            ArchitectureRules.REACTOR,
+            ArchitectureRules.OPENAPI,
+            ArchitectureRules.COSID,
+            ArchitectureRules.COCACHE,
+            ArchitectureRules.COMPILER,
+        )
+        modules.forEach { module ->
+            File(root, "${module.dir}/src/main/kotlin").mkdirs()
+            File(root, "${module.dir}/src/main/kotlin/Surface.kt").writeText(
+                "package me.ahoo.wow.leveled\n\n@WowSpi\nclass Marked\n\nclass Unmarked\n",
+            )
+        }
+        SurfaceRules.unmarkedDeclarations(root, emptyMap()).assert().containsExactlyInAnyOrderElementsOf(
+            modules.map { "${it.dir}/src/main/kotlin/Surface.kt:6: class Unmarked" },
+        )
+    }
+
+    @Test
+    fun `the test matrix and the ops and view store APIs should be unpublished, without an ABI dump or an exception`() {
+        val unpublished = listOf(
+            ArchitectureRules.TEST_MATRIX,
+            ArchitectureRules.OPS_API,
+            ArchitectureRules.VIEW_STORE_API,
+        )
+        val buildScript = File(repositoryRoot, "build.gradle.kts").readText()
+        val abi = Regex("""val abiProjects = includedProjects\(([\s\S]*?)\)""").find(buildScript)
+            ?.groupValues?.get(1).orEmpty()
+        val extraPublished = Regex("""val publishedLibraries = abiProjects \+ includedProjects\(([\s\S]*?)\)""")
+            .find(buildScript)?.groupValues?.get(1).orEmpty()
+        val projectRef = Regex("""":([\w-]+)"""")
+        val buildRelease = (projectRef.findAll(abi) + projectRef.findAll(extraPublished))
+            .map { it.groupValues[1] }.toSet() + "bom"
+        buildRelease.assert().isEqualTo(ArchitectureRules.RELEASE_PROJECTS)
+        ArchitectureRules.RELEASE_PROJECTS.assert().doesNotContainAnyElementsOf(unpublished.map { it.name })
+        unpublished.map { File(repositoryRoot, "${it.dir}/api/${it.name}.api") }.filter { it.exists() }
+            .assert().isEmpty()
+        SurfaceRules.DATA_CLASS_EXCEPTIONS.keys.assert()
+            .noneMatch { it.startsWith("me/ahoo/wow/ops/api/") || it.startsWith("me/ahoo/wow/viewstore/api/") }
+    }
+
+    @Test
     fun `the ABI of the api, spi and manifest modules should hold no data class but the listed exceptions`() {
         SurfaceRules.dataClassMembers(repositoryRoot).assert().isEmpty()
     }

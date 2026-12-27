@@ -149,6 +149,13 @@ object KotlinSignatureRules {
             "temporary until ClickHouse lane marks @WowSpi (#10498)",
     )
 
+    /**
+     * Stable (unmarked) public members whose Kotlin signature names an `@ExperimentalWowApi` type, keyed by
+     * `class.member: type`, each with why it stays allowed. A fix removes its entry: an entry no member still triggers
+     * is stale and fails the rule.
+     */
+    val STABLE_EXPERIMENTAL_ALLOWED: Map<String, String> = emptyMap()
+
     private const val WOW_SPI = "Lme/ahoo/wow/api/annotation/WowSpi;"
     private const val EXPERIMENTAL = "Lme/ahoo/wow/api/annotation/ExperimentalWowApi;"
 
@@ -225,13 +232,7 @@ object KotlinSignatureRules {
      * The stable (unmarked) public classes and members of the ABI dumps of [MODULES] whose Kotlin signature names a
      * `@WowSpi` type (or a nested type of one), outside [allowed] ([STABLE_SPI_ALLOWED]), as
      * `dump: class.member: type`, and each allowed `class.member: type` no declaration still exposes (a stale entry).
-     *
-     * A class marked `@WowSpi` or `@ExperimentalWowApi` (or nested in one) is skipped, as is any member or property
-     * whose property-level metadata or every ABI-listed accessor/field carries either mark. Companion `@JvmField`
-     * properties emitted onto their enclosing outer class are checked against the outer class's listed fields and
-     * reported as `Outer.NAME`. ABI-absent declarations (`inline fun <reified>`, `@JvmSynthetic`, `typealias`, and
-     * context parameters) are outside this rule's scope. A listed class [classBytes] cannot find fails the rule so a
-     * missing build is never a silent pass.
+     * What counts as stable, and what is out of scope, is with `stableExposuresOf`.
      */
     fun stableSpiExposures(
         repositoryRoot: File,
@@ -239,8 +240,41 @@ object KotlinSignatureRules {
         classBytes: ClassBytes = { module, name -> compiledClass(repositoryRoot, module, name) },
         spiMark: String = WOW_SPI,
         experimentalMark: String = EXPERIMENTAL,
+    ): List<String> =
+        stableExposuresOf(spiMark, setOf(spiMark, experimentalMark), repositoryRoot, allowed, classBytes)
+
+    /**
+     * The stable (unmarked) public classes and members of the ABI dumps of [MODULES] whose Kotlin signature names an
+     * `@ExperimentalWowApi` type (or a nested type of one), outside [allowed] ([STABLE_EXPERIMENTAL_ALLOWED]), reported
+     * as [stableSpiExposures] reports: a declaration frozen for 10.x would otherwise carry a type a minor may change.
+     */
+    fun stableExperimentalExposures(
+        repositoryRoot: File,
+        allowed: Map<String, String> = STABLE_EXPERIMENTAL_ALLOWED,
+        classBytes: ClassBytes = { module, name -> compiledClass(repositoryRoot, module, name) },
+        spiMark: String = WOW_SPI,
+        experimentalMark: String = EXPERIMENTAL,
+    ): List<String> =
+        stableExposuresOf(experimentalMark, setOf(spiMark, experimentalMark), repositoryRoot, allowed, classBytes)
+
+    /**
+     * The stable classes and members of the ABI dumps of [MODULES] whose Kotlin signature names a type marked
+     * [exposedMark], or nested in one that is, outside [allowed].
+     *
+     * A class that carries one of [nonStableMarks] (or is nested in one that does) is skipped, as is any member or
+     * property whose property-level metadata or every ABI-listed accessor/field carries one. Companion `@JvmField`
+     * properties emitted onto their enclosing outer class are checked against the outer class's listed fields and
+     * reported as `Outer.NAME`. ABI-absent declarations (`inline fun <reified>`, `@JvmSynthetic`, `typealias`, and
+     * context parameters) are outside this rule's scope. A listed class [classBytes] cannot find fails the rule so a
+     * missing build is never a silent pass.
+     */
+    private fun stableExposuresOf(
+        exposedMark: String,
+        nonStableMarks: Set<String>,
+        repositoryRoot: File,
+        allowed: Map<String, String>,
+        classBytes: ClassBytes,
     ): List<String> {
-        val nonStableMarks = setOf(spiMark, experimentalMark)
         val classes = listed(repositoryRoot)
         val missing = mutableListOf<String>()
         val loaded = linkedMapOf<Listed, LoadedClass>()
@@ -255,10 +289,8 @@ object KotlinSignatureRules {
         }
         val loadedByName = loaded.entries.associate { (listed, info) -> listed.name to (listed to info) }
         val classMarks = loaded.entries.associate { (listed, info) -> listed.name to info.annotations.classMarks }
-        val spiTypes = loaded.keys.map { it.name }.filter { hasMarkInHierarchy(it, classMarks, spiMark) }.toSet()
-        val nonStableClasses = loaded.keys.map { it.name }
-            .filter { hasAnyMarkInHierarchy(it, classMarks, nonStableMarks) }
-            .toSet()
+        val exposedTypes = markedClasses(classMarks, setOf(exposedMark))
+        val nonStableClasses = markedClasses(classMarks, nonStableMarks)
         val matchedAllowed = mutableSetOf<String>()
         val violations = loaded.entries.flatMap { (listed, info) ->
             if (listed.name in nonStableClasses) return@flatMap emptyList()
@@ -266,7 +298,7 @@ object KotlinSignatureRules {
             val outer = companionOuter(metadata, listed.name)?.let(loadedByName::get)
             val named = stableNamedTypes(metadata, listed, info, outer, nonStableMarks)
             named.flatMap { (ownerMember, types) ->
-                types.filter { it in spiTypes }.map { ownerMember to it }
+                types.filter { it in exposedTypes }.map { ownerMember to it }
             }.distinct().mapNotNull { (ownerMember, type) ->
                 val key = "$ownerMember: $type"
                 if (key in allowed) {
@@ -287,11 +319,9 @@ object KotlinSignatureRules {
             null
         }
 
-    private fun hasMarkInHierarchy(name: String, marks: Map<String, Set<String>>, mark: String): Boolean =
-        hierarchyOf(name).any { mark in marks[it].orEmpty() }
-
-    private fun hasAnyMarkInHierarchy(name: String, marks: Map<String, Set<String>>, wanted: Set<String>): Boolean =
-        hierarchyOf(name).any { marks[it].orEmpty().any(wanted::contains) }
+    /** The classes of [marks] that carry one of [wanted], or are nested in one that does. */
+    private fun markedClasses(marks: Map<String, Set<String>>, wanted: Set<String>): Set<String> =
+        marks.keys.filter { name -> hierarchyOf(name).any { marks[it].orEmpty().any(wanted::contains) } }.toSet()
 
     private fun hierarchyOf(name: String): Sequence<String> = generateSequence(name) { current ->
         current.substringBeforeLast('$', missingDelimiterValue = "").takeIf(String::isNotEmpty)

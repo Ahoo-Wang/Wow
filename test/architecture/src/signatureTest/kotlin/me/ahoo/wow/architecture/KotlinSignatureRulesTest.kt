@@ -34,6 +34,11 @@ class KotlinSignatureRulesTest {
     }
 
     @Test
+    fun `stable public declarations should expose no @ExperimentalWowApi type`() {
+        KotlinSignatureRules.stableExperimentalExposures(repositoryRoot).assert().isEmpty()
+    }
+
+    @Test
     fun `the SPI exposure rule should catch supertypes, constructors, generics, suspend returns, and properties`(
         @TempDir root: File,
     ) {
@@ -137,6 +142,107 @@ class KotlinSignatureRulesTest {
     }
 
     @Test
+    fun `the experimental exposure rule should catch supertypes, constructors, erased types, and properties`(
+        @TempDir root: File,
+    ) {
+        val dump = writeFixtureDump(
+            root,
+            """
+            public abstract interface class $FIXTURE/TrialPort {
+            }
+
+            public final class $FIXTURE/TrialPort${'$'}Nested {
+                public fun <init> ()V
+                public final fun back ()L$FIXTURE/TrialPort;
+            }
+
+            public final class $FIXTURE/StableExposingTrial : $FIXTURE/TrialPort {
+                public fun <init> (L$FIXTURE/TrialPort;)V
+                public final fun bounded (L$FIXTURE/TrialPort;)L$FIXTURE/TrialPort;
+                public final fun genericTrial ()Ljava/util/List;
+                public final fun getCtorArg ()L$FIXTURE/TrialPort;
+                public final fun getMarkedProp ()L$FIXTURE/TrialPort;
+                public final fun getUnmarkedProp ()L$FIXTURE/TrialPort;
+                public final fun markedMethod ()L$FIXTURE/TrialPort;
+                public final fun spiMethod ()L$FIXTURE/TrialPort;
+                public final fun suspendTrial (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+            }
+
+            public final class $FIXTURE/Missing {
+            }
+            """.trimIndent(),
+        )
+        experimentalExposures(root).assert().containsExactlyInAnyOrder(
+            "$dump: $FIXTURE/Missing: no compiled class; build the module first",
+            "$dump: $FIXTURE/StableExposingTrial.<class>: $FIXTURE/TrialPort",
+            "$dump: $FIXTURE/StableExposingTrial.<init>(L$FIXTURE/TrialPort;)V: $FIXTURE/TrialPort",
+            "$dump: $FIXTURE/StableExposingTrial.bounded: $FIXTURE/TrialPort",
+            "$dump: $FIXTURE/StableExposingTrial.ctorArg: $FIXTURE/TrialPort",
+            "$dump: $FIXTURE/StableExposingTrial.genericTrial: $FIXTURE/TrialPort${'$'}Nested",
+            "$dump: $FIXTURE/StableExposingTrial.suspendTrial: $FIXTURE/TrialPort",
+            "$dump: $FIXTURE/StableExposingTrial.unmarkedProp: $FIXTURE/TrialPort",
+        )
+        // An allowed exposure is no violation; an allowed one no declaration makes any more is a stale entry.
+        val allowed = mapOf(
+            "$FIXTURE/StableExposingTrial.<class>: $FIXTURE/TrialPort" to "allowed supertype",
+            "$FIXTURE/StableExposingTrial.gone: $FIXTURE/TrialPort" to "stale",
+        )
+        experimentalExposures(root, allowed).assert()
+            .contains("stale entry: $FIXTURE/StableExposingTrial.gone: $FIXTURE/TrialPort")
+            .noneMatch { "<class>" in it }
+    }
+
+    @Test
+    fun `the experimental exposure rule should catch companions and file facades, and pass marked owners and SPI types`(
+        @TempDir root: File,
+    ) {
+        val dump = writeFixtureDump(
+            root,
+            """
+            public abstract interface class $FIXTURE/TrialPort {
+            }
+
+            public abstract interface class $FIXTURE/SpiPort {
+            }
+
+            public final class $FIXTURE/TrialCompanionOwner {
+                public static final field Companion L$FIXTURE/TrialCompanionOwner${'$'}Companion;
+                public static final field MARKED_FIELD Ljava/util/List;
+                public static final field UNMARKED_FIELD Ljava/util/List;
+                public fun <init> (I)V
+            }
+
+            public final class $FIXTURE/TrialCompanionOwner${'$'}Companion {
+                public final fun companionTrial ()L$FIXTURE/TrialPort;
+            }
+
+            public final class $FIXTURE/SignatureFixturesKt {
+                public static final fun topLevelMarkedTrial ()L$FIXTURE/TrialPort;
+                public static final fun topLevelSpi ()L$FIXTURE/SpiPort;
+                public static final fun topLevelTrial ()L$FIXTURE/TrialPort;
+                public static final fun trialReceiver (L$FIXTURE/TrialPort;)I
+            }
+
+            public final class $FIXTURE/ExperimentalHolder {
+                public fun <init> ()V
+                public final fun usesTrial ()L$FIXTURE/TrialPort;
+            }
+
+            public final class $FIXTURE/SpiHolder {
+                public fun <init> ()V
+                public final fun usesTrial ()L$FIXTURE/TrialPort;
+            }
+            """.trimIndent(),
+        )
+        experimentalExposures(root).assert().containsExactlyInAnyOrder(
+            "$dump: $FIXTURE/TrialCompanionOwner.UNMARKED_FIELD: $FIXTURE/TrialPort",
+            "$dump: $FIXTURE/TrialCompanionOwner${'$'}Companion.companionTrial: $FIXTURE/TrialPort",
+            "$dump: $FIXTURE/SignatureFixturesKt.topLevelTrial: $FIXTURE/TrialPort",
+            "$dump: $FIXTURE/SignatureFixturesKt.trialReceiver: $FIXTURE/TrialPort",
+        )
+    }
+
+    @Test
     fun `the rule should see a type a suspend result, generic argument, or companion JvmField names`(
         @TempDir root: File,
     ) {
@@ -180,6 +286,9 @@ class KotlinSignatureRulesTest {
             "stale entry: $FIXTURE/Gone",
         )
     }
+
+    private fun experimentalExposures(root: File, allowed: Map<String, String> = emptyMap()): List<String> =
+        KotlinSignatureRules.stableExperimentalExposures(root, allowed, fixtureBytes, FIXTURE_SPI, FIXTURE_EXP)
 
     private fun writeFixtureDump(root: File, content: String): String {
         val module = ArchitectureRules.KERNEL

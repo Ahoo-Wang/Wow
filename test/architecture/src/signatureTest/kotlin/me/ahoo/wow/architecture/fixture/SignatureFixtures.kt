@@ -106,4 +106,59 @@ fun topLevelMixed(port: SpiPort): Int = port.hashCode()
 @FixtureExperimental
 class ExperimentalHolder {
     fun usesSpi(): SpiPort = throw UnsupportedOperationException()
+
+    fun usesTrial(): TrialPort = throw UnsupportedOperationException()
 }
+
+@FixtureSpi
+class SpiHolder {
+    fun usesTrial(): TrialPort = throw UnsupportedOperationException()
+}
+
+@FixtureExperimental
+interface TrialPort {
+    class Nested {
+        fun back(): TrialPort = throw UnsupportedOperationException()
+    }
+}
+
+class StableExposingTrial(val ctorArg: TrialPort) : TrialPort {
+    suspend fun suspendTrial(): TrialPort = ctorArg
+
+    fun genericTrial(): List<TrialPort.Nested> = emptyList()
+
+    fun <T : TrialPort> bounded(value: T): T = value
+
+    @FixtureExperimental
+    fun markedMethod(): TrialPort = ctorArg
+
+    @FixtureSpi
+    fun spiMethod(): TrialPort = ctorArg
+
+    @property:FixtureExperimental
+    val markedProp: TrialPort
+        get() = ctorArg
+
+    val unmarkedProp: TrialPort
+        get() = ctorArg
+}
+
+class TrialCompanionOwner(val id: Int = 0) {
+    companion object {
+        @JvmField
+        val UNMARKED_FIELD: List<TrialPort> = emptyList()
+
+        @FixtureExperimental
+        @JvmField
+        val MARKED_FIELD: List<TrialPort> = emptyList()
+
+        fun companionTrial(): TrialPort = throw UnsupportedOperationException()
+    }
+}
+
+fun topLevelTrial(): TrialPort = throw UnsupportedOperationException()
+
+fun TrialPort.trialReceiver(): Int = hashCode()
+
+@FixtureExperimental
+fun topLevelMarkedTrial(): TrialPort = throw UnsupportedOperationException()

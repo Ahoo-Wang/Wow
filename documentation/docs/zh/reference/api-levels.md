@@ -293,7 +293,9 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.store.QueryIndexReport` | class | `wow-query` |
 | `me.ahoo.wow.query.store.QueryIndexBuild` | class | `wow-query` |
 | `me.ahoo.wow.query.store.StoreQueryOptions` | class | `wow-query` |
+| `me.ahoo.wow.postgres.query.PostgresDatasetOptions` | class | `wow-postgres` |
 | `me.ahoo.wow.postgres.query.PostgresDatasetBindings` | class | `wow-postgres` |
+| `me.ahoo.wow.mongo.MongoPoolGauge` | class | `wow-mongo` |
 | `me.ahoo.wow.kafka.KafkaTransportProvider` | class | `wow-kafka` |
 | `me.ahoo.wow.client.AccessResolveRequest` | class | `wow-client` |
 | `me.ahoo.wow.client.AccessResolveResult` | class | `wow-client` |

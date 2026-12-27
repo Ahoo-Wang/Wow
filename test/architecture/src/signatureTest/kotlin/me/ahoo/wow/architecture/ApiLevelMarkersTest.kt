@@ -106,6 +106,17 @@ class ApiLevelMarkersTest {
     }
 
     @Test
+    fun `PostgresDatasetOptions and MongoPoolGauge should carry WowSpi alone`() {
+        listOf(
+            ArchitectureRules.POSTGRES to "me/ahoo/wow/postgres/query/PostgresDatasetOptions",
+            ArchitectureRules.MONGO to "me/ahoo/wow/mongo/MongoPoolGauge",
+        ).forEach { (module, internalName) ->
+            classAnnotations(module, internalName)
+                .assert().describedAs(internalName).contains(WOW_SPI).doesNotContain(EXPERIMENTAL, INTERNAL)
+        }
+    }
+
+    @Test
     fun `QueryDatasetLineage DECLARED should carry WowSpi while the enum and dataset declarations are stable public API`() {
         val classMarks = classAnnotations(ArchitectureRules.QUERY, "me/ahoo/wow/query/dataset/QueryDatasetLineage")
         classMarks.assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
