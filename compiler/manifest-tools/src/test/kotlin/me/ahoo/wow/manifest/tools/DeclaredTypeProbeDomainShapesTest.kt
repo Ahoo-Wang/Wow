@@ -1554,4 +1554,246 @@ class DeclaredTypeProbeDomainShapesTest {
             ).complete(stateFragment(NullableInlineState::class.java))
         }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
     }
+
+    // --- 9. Empty discrete containers, non-idempotent property, non-null wrappers, custom MapDeserializer, and non-Jackson exception ---
+    class EmptyOptionalLevelReader : ValueDeserializer<Optional<JavaDeclaredRecord.Level>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Optional<JavaDeclaredRecord.Level> {
+            p.string
+            return Optional.empty()
+        }
+    }
+
+    class EmptyOptionalLevelState(
+        val id: String,
+        @field:JsonSerialize(using = OptionalLevelWriter::class)
+        @param:JsonDeserialize(using = EmptyOptionalLevelReader::class)
+        val opt: Optional<JavaDeclaredRecord.Level>,
+    )
+
+    class EmptyListLevelReader : ValueDeserializer<List<JavaDeclaredRecord.Level>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): List<JavaDeclaredRecord.Level> {
+            p.readValueAsTree<tools.jackson.databind.JsonNode>()
+            return emptyList()
+        }
+    }
+
+    class EmptyListLevelState(
+        val id: String,
+        @field:JsonSerialize(using = ListLevelWriter::class)
+        @param:JsonDeserialize(using = EmptyListLevelReader::class)
+        val items: List<JavaDeclaredRecord.Level>,
+    )
+
+    class EmptyMapLevelReader : ValueDeserializer<Map<String, JavaDeclaredRecord.Level>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Map<String, JavaDeclaredRecord.Level> {
+            p.readValueAsTree<tools.jackson.databind.JsonNode>()
+            return emptyMap()
+        }
+    }
+
+    class EmptyMapLevelState(
+        val id: String,
+        @field:JsonSerialize(using = MapLevelWriter::class)
+        @param:JsonDeserialize(using = EmptyMapLevelReader::class)
+        val map: Map<String, JavaDeclaredRecord.Level>,
+    )
+
+    class EmptyArrayLevelReader : ValueDeserializer<Array<JavaDeclaredRecord.Level>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Array<JavaDeclaredRecord.Level> {
+            p.readValueAsTree<tools.jackson.databind.JsonNode>()
+            return emptyArray()
+        }
+    }
+
+    class EmptyArrayLevelState(
+        val id: String,
+        @field:JsonSerialize(using = ArrayLevelWriter::class)
+        @param:JsonDeserialize(using = EmptyArrayLevelReader::class)
+        val levels: Array<JavaDeclaredRecord.Level>,
+    )
+
+    class AlteredAtomicReader : ValueDeserializer<AtomicReference<String>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): AtomicReference<String> =
+            AtomicReference("${p.string}-other")
+    }
+
+    class AlteredAtomicState(
+        val id: String,
+        @field:JsonSerialize(using = NullAtomicWriter::class)
+        @param:JsonDeserialize(using = AlteredAtomicReader::class)
+        val ref: AtomicReference<String>,
+    )
+
+    @JvmInline
+    value class NonNullInline(val raw: String)
+
+    class NonNullInlineWriter : ValueSerializer<NonNullInline>() {
+        override fun serialize(value: NonNullInline, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.raw)
+        }
+    }
+
+    class NonNullInlineReader : ValueDeserializer<NonNullInline>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): NonNullInline =
+            NonNullInline("${p.string}-other")
+    }
+
+    class NonNullInlineState(
+        val id: String,
+        @field:JsonSerialize(using = NonNullInlineWriter::class)
+        @field:JsonDeserialize(using = NonNullInlineReader::class)
+        val code: NonNullInline,
+    )
+
+    class AppendingWriter : ValueSerializer<String>() {
+        override fun serialize(value: String, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString("$value!")
+        }
+    }
+
+    class NonIdempotentPropertyState(
+        val id: String,
+        @field:JsonSerialize(using = AppendingWriter::class)
+        @param:JsonDeserialize(using = RawStringReader::class)
+        val tag: String,
+    )
+
+    class CustomWholeMapReader : ValueDeserializer<Map<String, String>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Map<String, String> {
+            val node = p.readValueAsTree<tools.jackson.databind.JsonNode>()
+            val firstKey = node.propertyNames().firstOrNull().orEmpty()
+            require(firstKey.startsWith("K-")) { "need K-" }
+            return mapOf(firstKey to node.get(firstKey).stringValue())
+        }
+    }
+
+    class CustomWholeMapState(
+        val id: String,
+        @field:JsonSerialize(using = MapStringWriter::class)
+        @param:JsonDeserialize(using = CustomWholeMapReader::class)
+        val attrs: Map<String, String>,
+    )
+
+    class PlainCausedMismatchReader : ValueDeserializer<String>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): String {
+            val raw = p.string
+            throw tools.jackson.databind.exc.MismatchedInputException.from(p, String::class.java, "bad $raw")
+                .apply { initCause(IllegalArgumentException("root")) }
+        }
+    }
+
+    class PlainCausedMismatchState(
+        val id: String,
+        @field:JsonSerialize(using = CanonicalLowerWriter::class)
+        @param:JsonDeserialize(using = PlainCausedMismatchReader::class)
+        val code: String,
+    )
+
+    class UncheckedFailureReader : ValueDeserializer<String>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): String {
+            p.string
+            throw IllegalStateException("plain unchecked failure")
+        }
+    }
+
+    class UncheckedFailureState(
+        val id: String,
+        @field:JsonSerialize(using = CanonicalLowerWriter::class)
+        @param:JsonDeserialize(using = UncheckedFailureReader::class)
+        val code: String,
+    )
+
+    @Test
+    fun `empty discrete containers altered non-null wrappers and non-idempotent property writers refuse cleanly`() {
+        assertThrows<IllegalStateException>("EmptyOptionalLevelState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${EmptyOptionalLevelState::class.java.name}#opt" to stringSchema),
+            ).complete(stateFragment(EmptyOptionalLevelState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        assertThrows<IllegalStateException>("EmptyListLevelState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(
+                    "${EmptyListLevelState::class.java.name}#items" to
+                        """{"type":"array","items":{"type":"string"}}""",
+                ),
+            ).complete(stateFragment(EmptyListLevelState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        assertThrows<IllegalStateException>("EmptyMapLevelState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(
+                    "${EmptyMapLevelState::class.java.name}#map" to
+                        """{"type":"object","additionalProperties":{"type":"string"}}""",
+                ),
+            ).complete(stateFragment(EmptyMapLevelState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        assertThrows<IllegalStateException>("EmptyArrayLevelState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(
+                    "${EmptyArrayLevelState::class.java.name}#levels" to
+                        """{"type":"array","items":{"type":"string"}}""",
+                ),
+            ).complete(stateFragment(EmptyArrayLevelState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        assertThrows<IllegalStateException>("AlteredAtomicState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${AlteredAtomicState::class.java.name}#ref" to stringSchema),
+            ).complete(stateFragment(AlteredAtomicState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        assertThrows<IllegalStateException>("NonNullInlineState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${NonNullInlineState::class.java.name}#code" to stringSchema),
+            ).complete(stateFragment(NonNullInlineState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+    }
+
+    @Test
+    fun `non-idempotent properties refuse while custom whole-map readers caused mismatches and unchecked custom rejections warn cleanly`() {
+        assertThrows<IllegalStateException>("NonIdempotentPropertyState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${NonIdempotentPropertyState::class.java.name}#tag" to stringSchema),
+            ).complete(stateFragment(NonIdempotentPropertyState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        val wholeMapWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${CustomWholeMapState::class.java.name}#attrs" to
+                    """{"type":"object","additionalProperties":{"type":"string"}}""",
+            ),
+            WrittenModels(),
+            wholeMapWarnings::add,
+        ).complete(stateFragment(CustomWholeMapState::class.java))
+        wholeMapWarnings.any { "attrs" in it }.assert().isTrue()
+
+        val causedWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${PlainCausedMismatchState::class.java.name}#code" to stringSchema),
+            WrittenModels(),
+            causedWarnings::add,
+        ).complete(stateFragment(PlainCausedMismatchState::class.java))
+        causedWarnings.any { "code" in it }.assert().isTrue()
+
+        val uncheckedWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${UncheckedFailureState::class.java.name}#code" to stringSchema),
+            WrittenModels(),
+            uncheckedWarnings::add,
+        ).complete(stateFragment(UncheckedFailureState::class.java))
+        uncheckedWarnings.any { "code" in it }.assert().isTrue()
+    }
 }
