@@ -106,7 +106,7 @@ internal data class LegacyRemovedFields(
                 val target = resolvePathOwner(root, prefix, current.defs) ?: return@forEach
                 val isUnion = SchemaCompatibility.ALTERNATIVES.any { it in target.schema } ||
                     soleMember(target.schema) != null ||
-                    (isObject(target.schema, current.defs) && SubtypeIds.typeIdPropertyOf(target.schema, current.defs) != null)
+                    SubtypeIds.loneSubtypeOf(target.schema, current.defs) != null
                 if (isUnion) {
                     val unionKey = baseClassOf(target.schema, current.defs)
                         ?: target.enclosing.keyFor(target.path, baselineSide = false)

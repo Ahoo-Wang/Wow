@@ -57,7 +57,7 @@ internal object LostNamesAudit {
     ): LostNames.UncomparedCheck {
         val kept = keptBodies(existing.manifest, current, peers, existing.storedCommands)
         if (kept.isEmpty()) {
-            val unmatched = unmatchedRefusals(existing.manifest, current, existing.lostNames, emptySet(), emptySet())
+            val unmatched = unmatchedRefusals(existing.manifest, existing.lostNames, emptySet(), emptySet())
             return LostNames.UncomparedCheck(LostNames.EMPTY, unmatched)
         }
         val walk = LostNamesWalk.walkParallelBodies(kept, existing.manifest.defs, current.defs)
@@ -93,7 +93,6 @@ internal object LostNamesAudit {
         checkUncomparedSubtypes(carried, oldReachable, walk.sanctionedDroppedUnions, collector, refusals)
         refusals += unmatchedRefusals(
             existing.manifest,
-            current,
             existing.lostNames,
             collector.usedClasses,
             collector.usedSubtypes,
@@ -209,7 +208,6 @@ internal object LostNamesAudit {
 
     fun unmatchedRefusals(
         existing: Manifest,
-        @Suppress("UNUSED_PARAMETER") current: Manifest,
         existingLost: LostNames,
         usedClasses: Set<String>,
         usedSubtypes: Set<String>,

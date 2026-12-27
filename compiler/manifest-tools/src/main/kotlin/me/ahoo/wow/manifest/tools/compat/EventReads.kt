@@ -308,12 +308,6 @@ internal fun Comparison.eventWithin(old: Any?, new: Any?): EventRead? = event?.l
 internal fun isObject(schema: Map<String, Any?>, defs: Map<String, Any?>): Boolean =
     ownOrObjectTypes(schema, defs)?.contains(OBJECT) == true
 
-/** Whether [schema] may hold an object whose names it does not say: a tree, an untyped value, a map, or a union. */
-internal fun holdsAnyObject(schema: Map<String, Any?>, defs: Map<String, Any?>): Boolean =
-    SchemaCompatibility.ALTERNATIVES.any { it in schema } ||
-        SchemaShapes.admitsObject(schema, defs) && SchemaShapes.ENUM !in schema && SchemaShapes.CONST !in schema &&
-        additionalPropertiesOf(schema, defs) != false && SchemaShapes.parts(schema, defs).none { CLASS_KEYWORD in it }
-
 /** Whether the value of [schema], and all it holds, is read in Jackson's place, or as the property holding it says. */
 private fun readsApart(schema: Any?, defs: Map<String, Any?>): Boolean =
     schema is Map<*, *> && SchemaShapes.parts(schema, defs).any { it[JsonReading.READER] == JsonReading.OWN }

@@ -269,7 +269,6 @@ object ManifestCompatibility {
         if (schemas) {
             changes.list += LostNames.unmatchedRefusals(
                 baseline,
-                current,
                 lostNames,
                 changes.nextLostNames.usedClasses,
                 changes.nextLostNames.usedSubtypes,

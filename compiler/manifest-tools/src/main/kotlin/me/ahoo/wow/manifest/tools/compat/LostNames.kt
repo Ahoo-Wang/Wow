@@ -214,11 +214,10 @@ internal data class LostNames(
 
         /**
          * Refuses any entry in [existingLost] that neither matched a compared schema ([usedClasses] / [usedSubtypes])
-         * nor belonged to an event or command dropped or revision-bumped between [existing] and [current] (#10491).
+         * nor is reachable from [existing]'s own event and command schemas (#10491).
          */
         fun unmatchedRefusals(
             existing: Manifest,
-            current: Manifest,
             existingLost: LostNames,
             usedClasses: Set<String>,
             usedSubtypes: Set<String>,
@@ -226,7 +225,6 @@ internal data class LostNames(
         ): List<ManifestChange> =
             LostNamesAudit.unmatchedRefusals(
                 existing,
-                current,
                 existingLost,
                 usedClasses,
                 usedSubtypes,

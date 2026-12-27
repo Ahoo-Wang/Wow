@@ -18,10 +18,12 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonTypeName
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.CLASS_KEYWORD
+import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.BASELINE
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
 import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.Build
@@ -359,6 +361,262 @@ class LostNamesRound3RegressionsTest {
         ManifestTools.recordBaseline(current, baseline, true, report, owner, discardHistory = true)
         ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
     }
+
+    @Test
+    fun `LN-22 root-body WRAPPER_OBJECT 2-to-1 keeps guard on unchanged follow-up build and refuses card return`(
+        @TempDir directory: File,
+    ) {
+        val build = Build(directory)
+        build.write(Member.EVENT.manifest(WoSealedUnionHolder::class.java, "10.1.0", root = true))
+        build.record()
+        build.write(Member.EVENT.manifest(WoSealedDirectBankHolder::class.java, "11.0.0", root = true))
+        build.record(discardHistory = true)
+        build.lostNames().subtypes.assert().isEqualTo(
+            mapOf(WoSealedPay.Bank::class.java.name to mapOf("card" to setOf("holder", "number"))),
+        )
+        // Unchanged follow-up build must NOT drop the root-body guard!
+        build.check().assert().isZero()
+        build.write(Member.EVENT.manifest(WoSealedRestoredHolder::class.java, "12.0.0", root = true))
+        assertThrows<IllegalStateException> { build.record(discardHistory = true) }.message.assert()
+            .contains("${Member.EVENT.path}.schema.anyOf[1].card.number", "which no version and no flag allows")
+    }
+
+    @Test
+    fun `LN-23 union to unmatched plain class refuses formerly computed name and keeps WRAPPER_OBJECT keys`(
+        @TempDir directory: File,
+    ) {
+        // (a) Pay = Card{holder, computed label} | Bank{iban} -> PaymentInfo{holder, iban, label: Int?} REFUSED PINNED!
+        val compDir = File(directory, "computed-reclaim")
+        val compBase = File(compDir, "baseline.json")
+        val compCur = File(compDir, "manifest.json")
+        val compRep = File(compDir, "report.txt")
+        val card = schema("kind" to mapOf("const" to "card"), "holder" to STRING, "label" to (STRING + ("readOnly" to true))) +
+            (CLASS_KEYWORD to "shop.Card")
+        val bank = schema("kind" to mapOf("const" to "bank"), "iban" to STRING) + (CLASS_KEYWORD to "shop.Bank")
+        val unionPay = mapOf("anyOf" to listOf(card, bank), CLASS_KEYWORD to "shop.Pay")
+        val paymentInfoReclaims = schema("holder" to STRING, "iban" to STRING, "label" to nullableInt) +
+            (CLASS_KEYWORD to "shop.PaymentInfo")
+        val v1 = BASELINE.def("shop.ItemAdded", schema("payment" to unionPay) + (CLASS_KEYWORD to "shop.ItemAdded"))
+            .copyWith(service = ServiceInfo("shop-service", "10.1.0"))
+        val v2 = BASELINE
+            .def("shop.ItemAdded", schema("payment" to paymentInfoReclaims) + (CLASS_KEYWORD to "shop.ItemAdded"))
+            .copyWith(service = ServiceInfo("shop-service", "11.0.0"))
+        ManifestJson.write(v1, compCur)
+        ManifestTools.recordBaseline(compCur, compBase, false, compRep, owner)
+        ManifestJson.write(v2, compCur)
+        assertThrows<IllegalStateException> {
+            ManifestTools.recordBaseline(compCur, compBase, true, compRep, owner, discardHistory = true)
+        }.message.assert().contains("payment.label", "which no version and no flag allows")
+
+        // (b) WRAPPER_OBJECT union [card, bank] -> plain BankAccount directly records `card` and `bank` wrapper keys!
+        val woBuild = Build(File(directory, "wo-direct-plain"))
+        woBuild.write(memberManifest(Member.EVENT, WoSealedUnionHolder::class.java, "10.1.0"))
+        woBuild.record()
+        woBuild.write(memberManifest(Member.EVENT, PlainBankAccountHolder::class.java, "11.0.0"))
+        woBuild.record(discardHistory = true)
+        woBuild.lostNames().classes.assert().isEqualTo(
+            mapOf(PlainBankAccount::class.java.name to setOf("bank", "card", "holder", "number")),
+        )
+        woBuild.check().assert().isZero()
+    }
+
+    @Test
+    fun `uncompared generator revision handles union-to-plain, unmatched subtypes, collection renames, and empty kept`(
+        @TempDir directory: File,
+    ) {
+        val card = schema("kind" to mapOf("const" to "card"), "holder" to STRING) + (CLASS_KEYWORD to "shop.Card")
+        val bank = schema("kind" to mapOf("const" to "bank"), "iban" to STRING) + (CLASS_KEYWORD to "shop.Bank")
+        val unionPay = mapOf("anyOf" to listOf(card, bank), CLASS_KEYWORD to "shop.Pay")
+        val plainBank = schema("iban" to STRING) + (CLASS_KEYWORD to "shop.PlainBank")
+        val plainReclaiming = schema("iban" to STRING, "number" to nullableInt) + (CLASS_KEYWORD to "shop.PlainBank")
+        val oldEvent = BASELINE
+            .def("shop.ItemAdded", schema("payment" to unionPay) + (CLASS_KEYWORD to "shop.ItemAdded"))
+            .copyWith(service = ServiceInfo("shop-service", "10.1.0"))
+        val lostSub = LostNames(subtypes = mapOf("shop.Pay" to mapOf("card" to setOf("number"))))
+
+        // (a) Uncompared union -> plain: refuses reclaimed name and carries remaining names into lostNames.classes.
+        val upDir = File(directory, "uncompared-union-plain")
+        val upBase = File(upDir, "baseline.json")
+        val upCur = File(upDir, "manifest.json")
+        val upRep = File(upDir, "report.txt")
+        Baseline.of(oldEvent, 10, generatorRevision = 99, lostNames = lostSub).write(upBase)
+        ManifestJson.write(
+            BASELINE.def("shop.ItemAdded", schema("payment" to plainReclaiming) + (CLASS_KEYWORD to "shop.ItemAdded"))
+                .copyWith(service = ServiceInfo("shop-service", "11.0.0")),
+            upCur,
+        )
+        assertThrows<IllegalStateException> {
+            ManifestTools.recordBaseline(upCur, upBase, true, upRep, owner, discardHistory = true)
+        }.message.assert().contains("number", "which no version and no flag allows")
+        ManifestJson.write(
+            BASELINE.def("shop.ItemAdded", schema("payment" to plainBank) + (CLASS_KEYWORD to "shop.ItemAdded"))
+                .copyWith(service = ServiceInfo("shop-service", "11.0.0")),
+            upCur,
+        )
+        ManifestTools.recordBaseline(upCur, upBase, true, upRep, owner, discardHistory = true)
+        Baseline.read(upBase).lostNames.classes["shop.PlainBank"].assert().isEqualTo(setOf("number"))
+
+        // (b) Uncompared union -> typed map refuses lost subtype fields via checkUncomparedSubtypes.
+        val umDir = File(directory, "uncompared-union-map")
+        val umBase = File(umDir, "baseline.json")
+        val umCur = File(umDir, "manifest.json")
+        val umRep = File(umDir, "report.txt")
+        Baseline.of(oldEvent, 10, generatorRevision = 99, lostNames = lostSub).write(umBase)
+        val typedMap = mapOf("type" to "object", "additionalProperties" to mapOf("type" to "integer"))
+        ManifestJson.write(
+            BASELINE.def("shop.ItemAdded", schema("payment" to typedMap) + (CLASS_KEYWORD to "shop.ItemAdded"))
+                .copyWith(service = ServiceInfo("shop-service", "11.0.0")),
+            umCur,
+        )
+        assertThrows<IllegalStateException> {
+            ManifestTools.recordBaseline(umCur, umBase, true, umRep, owner, discardHistory = true)
+        }.message.assert().contains("lost subtype fields of shop.Pay", "could not be matched")
+    }
+
+    @Test
+    fun `uncompared collections follow renames and empty kept checks unmatched classes`(
+        @TempDir directory: File,
+    ) {
+        val oldItem = schema("sku" to STRING) + (CLASS_KEYWORD to "shop.OldItem")
+        val newItem = schema("sku" to STRING, "summary" to nullableInt) + (CLASS_KEYWORD to "shop.NewItem")
+        val oldBody = schema(
+            "items" to mapOf("type" to "array", "items" to mapOf("\$ref" to "#/\$defs/shop.OldItem")),
+            "byKey" to mapOf("type" to "object", "additionalProperties" to mapOf("\$ref" to "#/\$defs/shop.OldItem")),
+            "pair" to mapOf("type" to "array", "prefixItems" to listOf(STRING, mapOf("\$ref" to "#/\$defs/shop.OldItem"))),
+        ) + (CLASS_KEYWORD to "shop.ItemAdded")
+        val newBody = schema(
+            "items" to mapOf("type" to "array", "items" to mapOf("\$ref" to "#/\$defs/shop.NewItem")),
+            "byKey" to mapOf("type" to "object", "additionalProperties" to mapOf("\$ref" to "#/\$defs/shop.NewItem")),
+            "pair" to mapOf("type" to "array", "prefixItems" to listOf(STRING, mapOf("\$ref" to "#/\$defs/shop.NewItem"))),
+        ) + (CLASS_KEYWORD to "shop.ItemAdded")
+        val colDir = File(directory, "collections")
+        val colBase = File(colDir, "baseline.json")
+        val colCur = File(colDir, "manifest.json")
+        val colRep = File(colDir, "report.txt")
+        Baseline.of(
+            BASELINE.def("shop.ItemAdded", oldBody).def("shop.OldItem", oldItem)
+                .copyWith(service = ServiceInfo("shop-service", "10.1.0")),
+            10,
+            generatorRevision = 99,
+            lostNames = LostNames(classes = mapOf("shop.OldItem" to setOf("summary"))),
+        ).write(colBase)
+        ManifestJson.write(
+            BASELINE.def("shop.ItemAdded", newBody).def("shop.NewItem", newItem)
+                .copyWith(service = ServiceInfo("shop-service", "11.0.0")),
+            colCur,
+        )
+        assertThrows<IllegalStateException> {
+            ManifestTools.recordBaseline(colCur, colBase, true, colRep, owner, discardHistory = true)
+        }.message.assert().contains("summary", "which no version and no flag allows")
+
+        // Empty kept (all events raised revision) still refuses a mistyped hand-written lostNames.classes entry.
+        val empDir = File(directory, "empty-kept")
+        val empBase = File(empDir, "baseline.json")
+        val empCur = File(empDir, "manifest.json")
+        val empRep = File(empDir, "report.txt")
+        val v1 = BASELINE.def("shop.ItemAdded", schema("id" to STRING) + (CLASS_KEYWORD to "shop.ItemAdded"))
+            .copyWith(service = ServiceInfo("shop-service", "10.1.0"))
+        Baseline.of(
+            v1,
+            10,
+            generatorRevision = 99,
+            lostNames = LostNames(classes = mapOf("shop.TypoClass" to setOf("ghost"))),
+        ).write(empBase)
+        val v2 = v1.cart { agg ->
+            agg.copyWith(events = listOf(EventManifest("ItemAdded", revision = 2, schema = "#/\$defs/shop.ItemAdded")))
+        }.copyWith(service = ServiceInfo("shop-service", "11.0.0"))
+        ManifestJson.write(v2, empCur)
+        assertThrows<IllegalStateException> {
+            ManifestTools.recordBaseline(empCur, empBase, true, empRep, owner)
+        }.message.assert().contains("lostNames.classes[shop.TypoClass]", "matched no kept event or stored command")
+    }
+
+    @Test
+    fun `lone subtype replaced during expansion and union to anonymous plain object are guarded`(
+        @TempDir directory: File,
+    ) {
+        // (a) [bank] -> [card, cash] records bank as removed subtype during 1 -> 2 expansion.
+        val repBuild = Build(File(directory, "lone-replaced-on-expand"))
+        repBuild.write(memberManifest(Member.EVENT, WoPropOneBankHolder::class.java, "10.1.0"))
+        repBuild.record()
+        repBuild.write(memberManifest(Member.EVENT, WoPropCardCashHolder::class.java, "11.0.0"))
+        repBuild.record(discardHistory = true)
+        repBuild.lostNames().subtypes.assert().isEqualTo(
+            mapOf("${WoPropCardCashHolder::class.java.name}#payment" to mapOf("bank" to setOf("iban"))),
+        )
+
+        // (b) Union -> anonymous plain object without x-wow-class refuses pinned (cannot keep lost name).
+        val anonDir = File(directory, "union-to-anon")
+        val anonBase = File(anonDir, "baseline.json")
+        val anonCur = File(anonDir, "manifest.json")
+        val anonRep = File(anonDir, "report.txt")
+        val card = schema("kind" to mapOf("const" to "card"), "holder" to STRING) + (CLASS_KEYWORD to "shop.Card")
+        val bank = schema("kind" to mapOf("const" to "bank"), "iban" to STRING) + (CLASS_KEYWORD to "shop.Bank")
+        val unionPay = mapOf("anyOf" to listOf(card, bank), CLASS_KEYWORD to "shop.Pay")
+        val anonPlain = schema("iban" to STRING)
+        val v1 = BASELINE.def("shop.ItemAdded", schema("payment" to unionPay) + (CLASS_KEYWORD to "shop.ItemAdded"))
+            .copyWith(service = ServiceInfo("shop-service", "10.1.0"))
+        val v2 = BASELINE.def("shop.ItemAdded", schema("payment" to anonPlain) + (CLASS_KEYWORD to "shop.ItemAdded"))
+            .copyWith(service = ServiceInfo("shop-service", "11.0.0"))
+        ManifestJson.write(v1, anonCur)
+        ManifestTools.recordBaseline(anonCur, anonBase, false, anonRep, owner)
+        ManifestJson.write(v2, anonCur)
+        assertThrows<IllegalStateException> {
+            ManifestTools.recordBaseline(anonCur, anonBase, true, anonRep, owner, discardHistory = true)
+        }.message.assert().contains("cannot keep lost name", "no $CLASS_KEYWORD")
+    }
+
+    @Test
+    fun `legacy refusal prints hints for list, map, storedCommands, and union-now-plain paths`(
+        @TempDir directory: File,
+    ) {
+        val base = File(directory, "baseline.json")
+        val cur = File(directory, "manifest.json")
+        val rep = File(directory, "report.txt")
+        val card = schema("kind" to mapOf("const" to "card"), "holder" to STRING) + (CLASS_KEYWORD to "shop.Card")
+        val bank = schema("kind" to mapOf("const" to "bank"), "iban" to STRING) + (CLASS_KEYWORD to "shop.Bank")
+        val propUnion = mapOf("anyOf" to listOf(card, bank))
+        val lineSchema = schema("pay" to propUnion) + (CLASS_KEYWORD to "shop.Line")
+        val eventBody = schema(
+            "lines" to mapOf("type" to "array", "items" to mapOf("\$ref" to "#/\$defs/shop.Line")),
+            "byKey" to mapOf("type" to "object", "additionalProperties" to mapOf("\$ref" to "#/\$defs/shop.Line")),
+            "nowPlain" to (schema("iban" to STRING) + (CLASS_KEYWORD to "shop.PlainBank")),
+        ) + (CLASS_KEYWORD to "shop.ItemAdded")
+        val manifest = BASELINE
+            .def("shop.ItemAdded", eventBody)
+            .def("shop.Line", lineSchema)
+            .copyWith(service = ServiceInfo("shop-service", "10.1.0"))
+        ManifestJson.write(manifest, cur)
+        Baseline.of(manifest, 10).write(base)
+        val mapper = me.ahoo.wow.spi.json.StateJson.mapper
+
+        @Suppress("UNCHECKED_CAST")
+        val raw = mapper.readValue(base.readText(), MutableMap::class.java) as MutableMap<String, Any?>
+        raw["eventTombstones"] = mapOf(
+            "shop.cart.ItemAdded" to mapOf(
+                "revision" to 1,
+                "fields" to mapOf(
+                    "lines[].pay.anyOf[kind=\"card\"].number" to STRING,
+                    "byKey{}.pay.anyOf[kind=\"card\"].cvv" to STRING,
+                    "nowPlain.anyOf[kind=\"card\"].holder" to STRING,
+                ),
+            ),
+        )
+        raw["storedCommands"] = mapOf(
+            "shop.cart.AddItem" to mapOf(
+                "fields" to mapOf("legacyField" to STRING),
+            ),
+        )
+        base.writeText(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(raw))
+        val error = assertThrows<IllegalStateException> {
+            ManifestTools.recordBaseline(cur, base, false, rep, owner)
+        }
+        error.message.assert().contains(
+            "Paste under \"lostNames\": {\"subtypes\": {\"shop.Line#pay\": {\"card\": [\"cvv\", \"number\"]}}}",
+            "nowPlain.anyOf[kind=\"card\"].holder: the type is now plain class shop.PlainBank",
+            "storedCommands of shop.cart.AddItem: legacyField",
+        )
+    }
 }
 
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
@@ -465,3 +723,14 @@ private data class WaPropRestoredHolder(
 
 private data class PlainBankAccount(val iban: String)
 private data class PlainBankAccountHolder(val payment: PlainBankAccount)
+
+private data class WoPropCash(val cashier: String) : WoPropPay
+
+private data class WoPropCardCashHolder(
+    @field:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    @field:JsonSubTypes(
+        JsonSubTypes.Type(WoPropCard::class, name = "card"),
+        JsonSubTypes.Type(WoPropCash::class, name = "cash"),
+    )
+    val payment: WoPropPay,
+)

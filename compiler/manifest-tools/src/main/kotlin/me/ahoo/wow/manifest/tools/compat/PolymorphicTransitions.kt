@@ -85,7 +85,7 @@ private fun Comparison.carryLoneSubtypes(
     val ownNew = baseClassOf(resolvedNew, schemas.currentDefs)
     val propNew = enclosingOwner.keyFor(path, baselineSide = false)
     val isNewSealed = soleMember(newEffective) != null
-    val isWrapperSelfClass = newLone?.bodyPath?.isNotEmpty() == true && ownNew == nowReads.className
+    val isWrapperSelfClass = propNew != null && newLone?.bodyPath?.isNotEmpty() == true && ownNew == nowReads.className
     val baseOwn = ownNew.takeUnless { isWrapperSelfClass }
     priorSubtypeEntries(resolvedOld, path, event).forEach { (oldKey, byId) ->
         val newBase = loneTargetBase(isNewSealed, '#' in oldKey, baseOwn, propNew)
@@ -220,18 +220,36 @@ private fun Comparison.transitionPolymorphicToPlain(
     val survivorBody = resolvePlainSurvivorBody(path, oldIsUnion, oldSubtypes, survivor, resolvedOld, resolvedNew)
     val survivorLive = survivorLiveNames(survivorBody, nowReads)
     val priorSubtypeRetired = retiredNamesOfSubtypes(oldSubtypes, event)
-    val mustStayLost = (priorFromSubtypes + typeIds + priorSubtypeRetired).toSet()
+    val unmatchedComputed = if (survivor == null) computedOnlyNamesOfSubtypes(oldSubtypes) else emptyList()
+    val mustStayLost = (priorFromSubtypes + typeIds + priorSubtypeRetired + unmatchedComputed).toSet()
         .filterNot { it in survivorLive || (it in typeIds && nowReads.isTypeId(it)) }
     val keptMustStay = if (mustStayLost.isNotEmpty()) {
         checkIncomingLostNames(path, event, nowReads, mustStayLost, "was in a removed subtype and ")
     } else {
         emptyList()
     }
+    val wrapperKeys = oldSubtypes.mapNotNull { sub ->
+        sub.id?.takeIf { sub.bodyPath.startsWith(".") && it !in nowReads.names && it !in mustStayLost }
+    }
     val removedLive = oldSubtypes.filter { it !== survivor }.flatMap { sub ->
         SubtypeIds.storedFieldNames(sub, schemas.baselineDefs, event.lost.classes)
             .filterNot { it in nowReads.names || it in mustStayLost }
     }
-    recordClassOrRefuse(path, event, nowReads.className, (keptMustStay + removedLive).toSet())
+    recordClassOrRefuse(path, event, nowReads.className, (keptMustStay + removedLive + wrapperKeys).toSet())
+}
+
+private fun Comparison.computedOnlyNamesOfSubtypes(oldSubtypes: List<SubtypeIds.Subtype>): List<String> {
+    if (oldSubtypes.isEmpty()) return emptyList()
+    val liveAnywhere = linkedSetOf<String>()
+    val computed = linkedSetOf<String>()
+    oldSubtypes.forEach { sub ->
+        val reads = ObjectReads(resolve(sub.body, schemas.baselineDefs), schemas.baselineDefs)
+        reads.properties.keys.forEach { name ->
+            if (reads.of(name).computed) computed += name else liveAnywhere += name
+        }
+        liveAnywhere += reads.aliased
+    }
+    return computed.filterNot { it in liveAnywhere }
 }
 
 private fun Comparison.findPlainSurvivor(
