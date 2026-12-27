@@ -1258,4 +1258,300 @@ class DeclaredTypeProbeDomainShapesTest {
             ).complete(stateFragment(JavaDeclaredRecord.JavaFallbackCtorEnumHolder::class.java))
         }.message.assert().contains("enum constant HIGH")
     }
+
+    // --- 8. String converter shape mismatch, contentConverter, any-setter mismatch, canonicalizing sensitivity, ctor var, property-level @JsonTypeInfo, abstract subtype reason ---
+    class IdentityStringConverter : StdConverter<String, String>() {
+        override fun convert(value: String): String = value
+    }
+
+    class ObjectForStringWriter : ValueSerializer<String>() {
+        override fun serialize(value: String, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartObject()
+            gen.writeEndObject()
+        }
+    }
+
+    class ConverterStringShapeMismatchState(
+        val id: String,
+        @field:JsonSerialize(using = ObjectForStringWriter::class)
+        @param:JsonDeserialize(converter = IdentityStringConverter::class)
+        val code: String,
+    )
+
+    class StrictPrefixConverter : StdConverter<String, String>() {
+        override fun convert(value: String): String {
+            require(value.startsWith("P-")) { "need P-" }
+            return value
+        }
+    }
+
+    class ContentConverterListState(
+        val id: String,
+        @field:JsonSerialize(contentUsing = UpperStringWriter::class)
+        @param:JsonDeserialize(contentConverter = StrictPrefixConverter::class)
+        val codes: List<String>,
+    )
+
+    data class AnyMismatchBadge(val raw: String)
+
+    class AnyMismatchBadgeWriter : ValueSerializer<AnyMismatchBadge>() {
+        override fun serialize(value: AnyMismatchBadge, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.raw)
+        }
+    }
+
+    class AnyMismatchBadgeReader : ValueDeserializer<AnyMismatchBadge>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): AnyMismatchBadge {
+            val raw = p.string
+            if (!raw.startsWith("ANY-")) {
+                ctxt.reportInputMismatch<AnyMismatchBadge>(AnyMismatchBadge::class.java, "need ANY- in %s", raw)
+            }
+            return AnyMismatchBadge(raw)
+        }
+    }
+
+    class MismatchAnyEntryState(val id: String = "i") {
+        private val extras = LinkedHashMap<String, AnyMismatchBadge>()
+
+        @JsonAnyGetter
+        @JsonSerialize(contentUsing = AnyMismatchBadgeWriter::class)
+        fun all(): Map<String, AnyMismatchBadge> = extras
+
+        @JsonAnySetter
+        @JsonDeserialize(contentUsing = AnyMismatchBadgeReader::class)
+        fun put(name: String, value: AnyMismatchBadge) {
+            extras[name] = value
+        }
+    }
+
+    class CanonicalUpperReader : ValueDeserializer<String>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): String = p.string.uppercase()
+    }
+
+    class CanonicalLowerWriter : ValueSerializer<String>() {
+        override fun serialize(value: String, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.lowercase())
+        }
+    }
+
+    class CanonicalizingPropertyState(
+        val id: String,
+        @field:JsonSerialize(using = CanonicalLowerWriter::class)
+        @param:JsonDeserialize(using = CanonicalUpperReader::class)
+        val code: String,
+    )
+
+    class LossyCtorVar(val id: String, var note: String) {
+        @JsonValue
+        fun wire(): String = id
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): LossyCtorVar = LossyCtorVar(raw, "fixed")
+        }
+    }
+
+    class LossyCtorVarState(val id: String, val item: LossyCtorVar)
+
+    class DecimalPairLossy(val a: BigDecimal, val b: BigDecimal) {
+        @JsonValue
+        fun wire(): String = a.toPlainString()
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): DecimalPairLossy = DecimalPairLossy(BigDecimal(raw), BigDecimal("999.0"))
+        }
+    }
+
+    class DecimalPairLossyState(val id: String, val pair: DecimalPairLossy)
+
+    class HardRefuseOnRetryReader : ValueDeserializer<String>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): String {
+            val raw = p.string
+            require(raw != "wowprobe1") { "bad probe" }
+            throw NotImplementedError("unimplemented reader")
+        }
+    }
+
+    class HardRefuseOnRetryState(
+        val id: String,
+        @field:JsonSerialize(using = CanonicalLowerWriter::class)
+        @param:JsonDeserialize(using = HardRefuseOnRetryReader::class)
+        val code: String,
+    )
+
+    class UnbuildableAbstractWriter : ValueSerializer<UnbuildableAbstract>() {
+        override fun serialize(value: UnbuildableAbstract, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString("abs")
+        }
+    }
+
+    class UnbuildableAbstractReader : ValueDeserializer<UnbuildableAbstract>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UnbuildableAbstract =
+            error("unreadable")
+    }
+
+    @JsonSubTypes(JsonSubTypes.Type(UnbuildableAbstract.Hidden::class, name = "hidden"))
+    @JsonSerialize(using = UnbuildableAbstractWriter::class)
+    @JsonDeserialize(using = UnbuildableAbstractReader::class)
+    abstract class UnbuildableAbstract {
+        class Hidden private constructor(val x: String) : UnbuildableAbstract()
+    }
+
+    class UnbuildableAbstractPropState(val id: String, val item: UnbuildableAbstract)
+
+    @JsonSubTypes(JsonSubTypes.Type(PropTypedUnion.Leaf::class, name = "leaf"))
+    sealed interface PropTypedUnion {
+        data class Leaf(val code: String) : PropTypedUnion
+    }
+
+    class PropTypedUnionWriter : ValueSerializer<PropTypedUnion>() {
+        override fun serialize(value: PropTypedUnion, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString((value as PropTypedUnion.Leaf).code)
+        }
+
+        override fun serializeWithType(
+            value: PropTypedUnion,
+            gen: JsonGenerator,
+            ctxt: SerializationContext,
+            typeSer: tools.jackson.databind.jsontype.TypeSerializer,
+        ) {
+            serialize(value, gen, ctxt)
+        }
+    }
+
+    class PropTypedUnionReader : ValueDeserializer<PropTypedUnion>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): PropTypedUnion =
+            PropTypedUnion.Leaf(p.string)
+
+        override fun deserializeWithType(
+            p: JsonParser,
+            ctxt: DeserializationContext,
+            typeDeserializer: tools.jackson.databind.jsontype.TypeDeserializer,
+        ): PropTypedUnion = deserialize(p, ctxt)
+    }
+
+    class PropTypedUnionState(
+        val id: String,
+        @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+        @field:JsonSerialize(using = PropTypedUnionWriter::class)
+        @param:JsonDeserialize(using = PropTypedUnionReader::class)
+        val item: PropTypedUnion,
+    )
+
+    @JvmInline
+    value class NullableInline(val raw: String?)
+
+    class NullableInlineWriter : ValueSerializer<NullableInline>() {
+        override fun serialize(value: NullableInline, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.raw ?: "")
+        }
+    }
+
+    class NullableInlineReader : ValueDeserializer<NullableInline>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): NullableInline {
+            p.string
+            return NullableInline(null)
+        }
+    }
+
+    class NullableInlineState(
+        val id: String,
+        @field:JsonSerialize(using = NullableInlineWriter::class)
+        @field:JsonDeserialize(using = NullableInlineReader::class)
+        val code: NullableInline,
+    )
+
+    @Test
+    fun `string converter mismatch contentConverter any-setter mismatch canonical property and retry hard-refusal behave cleanly`() {
+        assertThrows<IllegalStateException>("ConverterStringShapeMismatchState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${ConverterStringShapeMismatchState::class.java.name}#code" to """{"type":"object"}"""),
+            ).complete(stateFragment(ConverterStringShapeMismatchState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        val contentConvWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${ContentConverterListState::class.java.name}#codes" to
+                    """{"type":"array","items":{"type":"string"}}""",
+            ),
+            WrittenModels(),
+            contentConvWarnings::add,
+        ).complete(stateFragment(ContentConverterListState::class.java))
+        contentConvWarnings.any { "codes" in it }.assert().isTrue()
+
+        val anyWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(AnyMismatchBadge::class.java.name to stringSchema),
+            WrittenModels(),
+            anyWarnings::add,
+        ).complete(stateFragment(MismatchAnyEntryState::class.java))
+        anyWarnings.any { MismatchAnyEntryState::class.java.name in it }.assert().isTrue()
+
+        val canonWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${CanonicalizingPropertyState::class.java.name}#code" to stringSchema),
+            WrittenModels(),
+            canonWarnings::add,
+        ).complete(stateFragment(CanonicalizingPropertyState::class.java))
+        canonWarnings.assert().isEmpty()
+
+        assertThrows<IllegalStateException>("HardRefuseOnRetryState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${HardRefuseOnRetryState::class.java.name}#code" to stringSchema),
+            ).complete(stateFragment(HardRefuseOnRetryState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+    }
+
+    @Test
+    fun `ctor vars decimal drops abstract unbuildable subtypes property-level type info and absent value classes behave cleanly`() {
+        assertThrows<IllegalStateException>("LossyCtorVarState") {
+            SchemaIntrospector(javaClass.classLoader, mapOf(LossyCtorVar::class.java.name to stringSchema))
+                .complete(stateFragment(LossyCtorVarState::class.java))
+        }.message.assert().contains("does not preserve mutable member note")
+
+        assertThrows<IllegalStateException>("DecimalPairLossyState") {
+            SchemaIntrospector(javaClass.classLoader, mapOf(DecimalPairLossy::class.java.name to stringSchema))
+                .complete(stateFragment(DecimalPairLossyState::class.java))
+        }.message.assert().contains("does not preserve member b")
+
+        val abstractWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${UnbuildableAbstractPropState::class.java.name}#item" to stringSchema,
+                UnbuildableAbstract::class.java.name to stringSchema,
+            ),
+            WrittenModels(),
+            abstractWarnings::add,
+        ).complete(stateFragment(UnbuildableAbstractPropState::class.java))
+        abstractWarnings.any { "Hidden" in it }.assert().isTrue()
+
+        val propTypedWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${PropTypedUnionState::class.java.name}#item" to stringSchema,
+                PropTypedUnion::class.java.name to stringSchema,
+            ),
+            WrittenModels(),
+            propTypedWarnings::add,
+        ).complete(stateFragment(PropTypedUnionState::class.java))
+        propTypedWarnings.assert().isEmpty()
+
+        assertThrows<IllegalStateException>("NullableInlineState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${NullableInlineState::class.java.name}#code" to stringSchema),
+            ).complete(stateFragment(NullableInlineState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+    }
 }
