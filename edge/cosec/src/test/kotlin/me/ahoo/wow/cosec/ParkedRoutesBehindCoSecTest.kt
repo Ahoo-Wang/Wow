@@ -122,14 +122,17 @@ class ParkedRoutesBehindCoSecTest {
             ledger.parked(SubscriptionId(CONTEXT, NAME), CART.ref(tenant, skipped))?.request
                 .assert().isIn(null, LedgerRequest.SKIP)
             // Each permitted by the pipeline as a request, then authorized by CoSec as the ledger's system command of
-            // the entry's context, on its aggregate.
+            // the entry's context, on its aggregate; an action also asks `wow.ledger.Read` to decide whether to show
+            // the entry in the answer.
             cosec.asked.map { it.action }.assert().containsExactly(
                 "http:POST",
                 "$CONTEXT:${Ledger.READ}",
                 "http:POST",
                 "$CONTEXT:${Ledger.RETRY_PARKED}",
+                "$CONTEXT:${Ledger.READ}",
                 "http:POST",
                 "$CONTEXT:${Ledger.SKIP_PARKED}",
+                "$CONTEXT:${Ledger.READ}",
             )
         }
 
