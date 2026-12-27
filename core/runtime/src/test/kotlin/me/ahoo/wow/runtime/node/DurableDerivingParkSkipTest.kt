@@ -20,10 +20,14 @@ import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.command.AVAILABLE
 import me.ahoo.wow.runtime.command.CancelOrder
 import me.ahoo.wow.runtime.command.ConfirmOrder
+import me.ahoo.wow.runtime.command.ORDER
+import me.ahoo.wow.runtime.command.SALES
+import me.ahoo.wow.runtime.command.TENANT
 import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.ledger.ReceiptMark
 import me.ahoo.wow.spi.ledger.SkippedRange
+import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
@@ -386,6 +390,160 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
         row().assert().isEqualTo(remains)
         handled.assert().isEmpty()
     }
+
+    @Test
+    fun `(23) a rejection absorbed inside a skipped range should be retried`(): Unit =
+        rejectedInsideSkippedRange(heldBehind = true, reversedArrival = false)
+
+    @Test
+    fun `(24) a rejection displaced inside a skipped range should be retried`(): Unit =
+        rejectedInsideSkippedRange(heldBehind = true, reversedArrival = true)
+
+    @Test
+    fun `(25) two rejections after a skip with nothing held behind should both be retried`(): Unit =
+        rejectedInsideSkippedRange(heldBehind = false, reversedArrival = false)
+
+    private fun rejectedInsideSkippedRange(heldBehind: Boolean, reversedArrival: Boolean): Unit = runBlocking {
+        stock.available = 0
+        confirmedItemOf = { "o-1-confirmed-$it" }
+        val gate1 = closeGate()
+        val gate2 = closeGate("o-1-confirmed-2")
+        val gate3 = closeGate("o-1-confirmed-3")
+        stockNode().start()
+        val sales = startedSales()
+
+        sales.place(order.id, 1)
+        sales.commit("confirm-2", ConfirmOrder())
+        sales.commit("confirm-3", ConfirmOrder())
+        eventually { handled.size == 3 }
+
+        gate1.complete(Unit)
+        eventually { row()?.let { it.parked && it.nextAttemptAt != null } == true }
+        if (heldBehind) {
+            sales.commit("confirm-4", ConfirmOrder())
+            eventually { row()?.heldThrough == sequenceOf(4) }
+        }
+        val expectedRange = SkippedRange.of(1, sequenceOf(if (heldBehind) 4 else 1))
+        sales.skipOrder().let {
+            it.skipped.assert().isEqualTo(expectedRange)
+            it.awaited!!.skippedVersions.assert().isEqualTo(setOf(1))
+        }
+        handled.clear()
+
+        if (reversedArrival) {
+            gate3.complete(Unit)
+            eventually { row()?.let { it.parked && it.fromVersion == 3 } == true }
+            gate2.complete(Unit)
+        } else {
+            gate2.complete(Unit)
+            eventually { row()?.let { it.parked && it.fromVersion == 2 } == true }
+            gate3.complete(Unit)
+        }
+        eventually { row()?.let { it.parked && it.fromVersion == 2 && it.awaited?.coveredVersions == setOf(3) } == true }
+        receiptsHandled()
+
+        stock.available = AVAILABLE
+        retriedAndSettled()
+        scanned()
+        handled.assert().containsExactly(2, 3)
+        committedOf("o-1-confirmed-2").assert().isEqualTo(1)
+        committedOf("o-1-confirmed-3").assert().isEqualTo(1)
+        committedOf("o-1-confirmed-4").assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `(26) a retry from an earlier version should pass over a covered version an operator skipped`(): Unit =
+        runBlocking {
+            stock.available = 0
+            confirmedItemOf = { "o-1-confirmed-$it" }
+            val gate1 = closeGate()
+            val gate2 = closeGate("o-1-confirmed-2")
+            val gate3 = closeGate("o-1-confirmed-3")
+            stockNode().start()
+            val sales = startedSales()
+
+            sales.place(order.id, 1)
+            sales.commit("confirm-2", ConfirmOrder())
+            sales.commit("confirm-3", ConfirmOrder())
+            eventually { handled.size == 3 }
+
+            gate2.complete(Unit)
+            eventually { row()?.let { it.parked && it.fromVersion == 2 } == true }
+            gate3.complete(Unit)
+            eventually { row()?.let { it.parked && it.awaited?.coveredVersions == setOf(3) } == true }
+
+            val skipped = sales.skipOrder()
+            skipped.skipped.assert().isEqualTo(SkippedRange.of(2, sequenceOf(3)))
+            skipped.awaited!!.skippedVersions.assert().isEqualTo(setOf(2, 3))
+            handled.clear()
+
+            gate1.complete(Unit)
+            eventually { row()?.let { it.parked && it.fromVersion == 1 } == true }
+            stock.available = AVAILABLE
+            retriedAndSettled()
+            handled.assert().containsExactly(1)
+            committedOf(order.id).assert().isEqualTo(1)
+            committedOf("o-1-confirmed-2").assert().isEqualTo(0)
+            committedOf("o-1-confirmed-3").assert().isEqualTo(0)
+        }
+
+    @Test
+    fun `(27) a restart below a skipped covered version should not handle the covered version again`(): Unit =
+        runBlocking {
+            stock.available = 0
+            confirmedItemOf = { "o-1-confirmed-$it" }
+            val partition = Partitioner.partitionOf(order, PARTITIONS)
+            val blocker = (2..1_000).map { ORDER.ref(TENANT, "o-$it") }
+                .first { Partitioner.partitionOf(it, PARTITIONS) == partition }
+            val blockerEntered = CompletableDeferred<Unit>()
+            val releaseBlocker = CompletableDeferred<Unit>()
+            beforeHandle = { ref, _ ->
+                if (ref == blocker) {
+                    blockerEntered.complete(Unit)
+                    releaseBlocker.await()
+                }
+            }
+            val gate1 = closeGate()
+            val gate2 = closeGate("o-1-confirmed-2")
+            stockNode().start()
+            val first = startedSales("sales-1")
+
+            // Blocker sits below order in the same partition, keeping the stored checkpoint at 0 across the skip.
+            first.place(blocker.id, 1)
+            blockerEntered.await()
+
+            first.place(order.id, 1)
+            first.commit("confirm-2", ConfirmOrder())
+            eventually { handled.size == 2 }
+
+            gate2.complete(Unit)
+            eventually { row()?.let { it.parked && it.fromVersion == 2 } == true }
+            gate1.complete(Unit)
+            eventually {
+                row()?.let { it.parked && it.fromVersion == 1 && it.awaited?.coveredVersions == setOf(2) } == true
+            }
+
+            val skipped = first.skipOrder()
+            skipped.skipped.assert().isEqualTo(SkippedRange.of(1, sequenceOf(2)))
+            skipped.awaited!!.skippedVersions.assert().isEqualTo(setOf(1, 2))
+            val group = first.sagas().group
+            first.stop()
+            releaseBlocker.complete(Unit)
+
+            // Stored checkpoint never passed order's version 1: sales-2 restarts below both v1 and covered v2.
+            val stored = salesBackends.backends(SALES).checkpoints.loadCheckpoint(group, SAGA.name, partition)
+            (stored == null || stored.position < sequenceOf(1)).assert().isTrue()
+            beforeHandle = { _, _ -> }
+            handled.clear()
+            stock.available = AVAILABLE
+
+            val second = startedSales("sales-2")
+            second.commit("confirm-3", ConfirmOrder())
+            eventually { committedOf("o-1-confirmed-3") == 1 }
+            handled.assert().containsExactly(3)
+            committedOf(order.id).assert().isEqualTo(0)
+            committedOf("o-1-confirmed-2").assert().isEqualTo(0)
+        }
 
     /** Places the order, whose handling fails, and skips that. */
     private suspend fun ServiceNode.firstSkipped() {

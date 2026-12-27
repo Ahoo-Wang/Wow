@@ -301,4 +301,21 @@ class RejectedAtTest {
         handed.awaited!!.coveredVersions.assert().isEmpty()
         handed.rejectedAt(rejectionOf(2), late)!!.fromVersion.assert().isEqualTo(2)
     }
+
+    @Test
+    fun `handing over clears an unrecoverable mark so a subsequent rejection is still retried automatically`() {
+        val unrecoverable = entry(fromVersion = 3, parkingId = "park-1").copyWith(
+            retrySpec = spec,
+            recoverable = Recoverable.UNRECOVERABLE,
+            revision = 2,
+        )
+        val handed = unrecoverable.awaiting(3, 0, false, setOf("c-1"))!!.handedOver(expiresAt = 950)!!
+        handed.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+        handed.retrySpec.assert().isEqualTo(spec)
+
+        val reparked = handed.rejectedAt(rejection, receipt)!!
+        reparked.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+        reparked.retryable(spec).assert().isTrue()
+        reparked.retrySpec.assert().isEqualTo(spec)
+    }
 }

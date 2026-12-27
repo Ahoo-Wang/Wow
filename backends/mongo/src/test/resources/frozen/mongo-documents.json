@@ -697,6 +697,11 @@
             "$numberInt" : "7"
           }, {
             "$numberInt" : "9"
+          } ],
+          "coveredVersions" : [ {
+            "$numberInt" : "6"
+          }, {
+            "$numberInt" : "8"
           } ]
         },
         "held_through" : {

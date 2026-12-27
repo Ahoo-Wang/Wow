@@ -67,8 +67,8 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
             .toList()
 
     /**
-     * How many entries [subscription] has parked, up to [max]: counted by the ledger ([FailureLedger.count]), which
-     * reads none of them.
+     * How many entries [subscription] has parked, up to [max]: counted by the ledger ([FailureLedger.count]) without
+     * returning rows.
      */
     suspend fun count(subscription: ParkedSubscription, max: Int): Int {
         require(max >= 1) { "At least one parked entry is counted." }

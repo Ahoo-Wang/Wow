@@ -152,6 +152,12 @@ internal class ParkedRetryRun(
         /** What an operator skipped of the aggregate before, which it passes over; null for nothing. */
         var skipped: SkippedRange? = null
 
+        /**
+         * Later versions of this log aggregate whose rejections were absorbed into this parking
+         * ([me.ahoo.wow.spi.ledger.AwaitedReceipts.coveredVersions]): a skipped range must not pass over them.
+         */
+        var covered: Set<Int> = emptySet()
+
         /** The last entry it handled, when that entry ended unrecorded (nothing written to the log). */
         var unrecorded: SourcedEntry? = null
 
@@ -260,13 +266,15 @@ internal class ParkedRetryRun(
         }
 
         /**
-         * Whether an operator [skipped] [entry]. Not the entry it is parked from: that one failed since, and the retry
-         * was asked of it.
+         * Whether an operator [skipped] [entry]. Not the entry it is parked from, nor a later version whose rejection
+         * was absorbed into this parking ([covered]): those failed since, and this retry must handle them.
          */
         private fun passesSkipped(entry: SourcedEntry): Boolean {
             val range = skipped ?: return false
             val ordinal = source.ordinalOf(entry)
-            return ordinal != startOrdinal && range.covers(ordinal, entry.position.sequence)
+            if (ordinal == startOrdinal) return false
+            if (source.topic == null && entry.stream.version in covered) return false
+            return range.covers(ordinal, entry.position.sequence)
         }
 
         /**
@@ -382,6 +390,9 @@ internal class ParkedRetryRun(
         if (named == null && (from !== item.parked || parkedSince(current, item.parked))) pass.parked = current
         pass.startOrdinal = source.ordinalOf(pass.parked)
         pass.skipped = current.skipped.takeIf { current.partition == pass.parked.partition }
+        pass.covered = current.awaited?.coveredVersions
+            ?.takeIf { source.topic == null && current.partition == pass.parked.partition }
+            .orEmpty()
         // The ledger entry parks the aggregate meanwhile: its new entries from there on, which the walk reads, are held
         // until the retry reads on to them (#9782).
         val holdFrom = maxOf(source.ordinalOf(current), pass.startOrdinal)

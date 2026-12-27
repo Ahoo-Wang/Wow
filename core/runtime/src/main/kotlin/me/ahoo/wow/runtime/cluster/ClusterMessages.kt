@@ -365,8 +365,9 @@ class CommandWire private constructor(
  * topic gains partitions. Only the sender knows its log's partition count, so the reply names it; one that does not, or
  * names a negative one, is refused where the reply is read, as below, never taken for partition 0.
  *
- * [committed] asks for the success receipt too: the saga has an `@OnCommitted` handler of the command, so the target
- * sends the receipt of its commit there as well; defaults to `false` when omitted.
+ * [committed] asks for the success receipt too: the saga has an `@OnCommitted` handler of the command, or a parked
+ * retry of a log saga awaits the commit of its parked version to settle its ledger state, so the target sends the
+ * receipt of its commit there as well; defaults to `false` when omitted.
  *
  * A reply that cannot name its execution does not exist (#8133): its fields are those of an [ExecutionId], built once
  * here, so a context holding `.`, `:` or `%`, or a version below 1, is refused where the reply is read (inside a command

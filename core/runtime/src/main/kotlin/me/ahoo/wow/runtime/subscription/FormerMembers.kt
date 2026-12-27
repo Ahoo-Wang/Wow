@@ -63,8 +63,10 @@ internal class FormerMemberEntries(
      * (#7456).
      *
      * An entry that parks nothing is not taken over: what an operator skipped for a member alone, the others may still
-     * have to handle, and [subscription] reads from the lowest of their checkpoints ([takenOverBy]). It is taken off
-     * once [subscription]'s own checkpoint is past it ([collectRemains]).
+     * have to handle, and [subscription] reads from the lowest of their checkpoints ([takenOverBy]). Any awaited
+     * receipts on such an entry stay behind too, so a late rejection of that execution under the shared subscription
+     * starts its retry count anew. The former member's entry is taken off once [subscription]'s own checkpoint is past
+     * what it skipped and its await window has ended ([collectRemains]).
      */
     suspend fun adopt(
         subscription: Subscription,

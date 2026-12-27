@@ -51,10 +51,11 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  * written by a newer minor — are never rewritten. [hold] is an unconditional commutative write that bumps `revision`
  * and raises [ParkedAggregate.heldThrough] in one round trip without touching other columns.
  *
- * The owner of a partition reads only what is due there ([due]), and the gauges count the entries without reading
- * them ([count]): a ledger answers both from an index, on (subscription, partition, next attempt), so neither grows
- * with the entries that are not due, nor with the nodes of the service. A listing of one tenant's entries
- * ([list] with a tenant) is answered from an index too.
+ * The owner of a partition reads only what is due there ([due]), from an index on (subscription, partition, next
+ * attempt), so it does not grow with the entries that are not due, nor with the nodes of the service. A listing of one
+ * tenant's entries ([list] with a tenant) is answered from an index too. [count] counts up to its bound from the
+ * subscription's key range without returning rows to the caller; entries that park nothing ([ParkedAggregate.parked]
+ * is false) are filtered out along that scan.
  *
  * **Adjacent-minor format rules**:
  * - [LedgerRequest] is open to unrecognized wire values written by a later minor: an older minor keeps an

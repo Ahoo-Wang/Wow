@@ -199,7 +199,7 @@ internal class ParkWrites(
      * Has [parked] await the receipts of [commands] ([ParkedAggregates.awaitCommands]), which a retry of its execution
      * at [version] is about to send to other contexts, [retries] automatic retries made. Returns the entry that awaits
      * them, stored now or by an earlier try whose answer was lost; null when the parking is not this retry's any more,
-     * parked anew, re-homed or resolved meanwhile: what stands instead is left as it is.
+     * parked anew or resolved meanwhile: what stands instead is left as it is.
      *
      * A write that fails is thrown, before anything is sent: it fails the handling, which is then tried again as after
      * any failure of what the handler depends on.

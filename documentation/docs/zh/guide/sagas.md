@@ -188,7 +188,7 @@ fun onReserveCommitted(
     ConfirmOrderStock(committed.ref.id).toCommandRequest(committed.source.id)
 ```
 
-只有声明了 `@OnCommitted` 的命令类才会请求提交回执，对其他命令零额外开销。跨上下文回执经 `wow.<sender>.receipts` 返回，携带 `source`、`ref` 与结果元数据（不含目标状态）。在 `@OnCommitted` 或 `@OnRejected` 内部派生的命令不会再请求提交回执。
+首次处理时，只有声明了 `@OnCommitted` 的命令类才会请求提交回执，对其他命令零额外开销；日志 Saga 在重试停放版本时，也会为该停放版本派生的命令请求提交回执，以便在目标提交后结清待回执的重试状态。跨上下文回执经 `wow.<sender>.receipts` 返回，携带 `source`、`ref` 与结果元数据（不含目标状态）。在 `@OnCommitted` 或 `@OnRejected` 内部派生的命令不会再请求提交回执。
 
 ## 处理业务拒绝 {#handle-a-rejection}
 

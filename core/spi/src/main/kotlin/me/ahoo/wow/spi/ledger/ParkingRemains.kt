@@ -28,9 +28,8 @@ import me.ahoo.wow.api.annotation.WowSpi
  * range is of no use once the stored checkpoint is at [through] or past it. The two are not measured alike, so neither
  * bounds the other: a topic that starts at an aggregate's version 500 holds it at sequence 1.
  *
- * It counts for the partition and the topic incarnation of the [ParkedAggregate] that carries it, and for no other. So
- * where a published topic gains partitions and an aggregate's later records go to another one, its next parking there
- * drops the range of the partition it left: a restart below that range handles its entries there again.
+ * It counts for the partition and the topic incarnation of the [ParkedAggregate] that carries it, and for no other: a
+ * safety check so a range recorded for one partition or topic incarnation is never applied against another.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */

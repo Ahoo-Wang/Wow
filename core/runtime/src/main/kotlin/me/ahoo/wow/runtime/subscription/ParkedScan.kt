@@ -42,13 +42,8 @@ internal class ParkedScan(
         }
         // A paused partition's worker as well: it is told what is parked, and retries nothing ([ParkedRetries]).
         failures.attempt("scan parked retries") {
-            retries.scan(
-                run.scope,
-                directory.values.map { it.id }.sorted(),
-                reading,
-                workerIn = { run.workers[it.subscription.name to it.partition] },
-            ) { entries ->
-                entries.map { entry -> run.workers[entry.subscription.name to entry.partition] }
+            retries.scan(run.scope, directory.values.map { it.id }.sorted(), reading) { entry ->
+                run.workers[entry.subscription.name to entry.partition]
             }
         }
         // A parking whose ledger entry was resolved behind its worker is replayed ([SubscriptionWorker]).

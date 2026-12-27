@@ -66,7 +66,7 @@ class ParkedRequestRefusedTest {
         ).park(ParkedAggregate.of(id, ref, 0, 1, "gone", 0, skipOnly = true, request = LedgerRequest.RETRY))
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         try {
-            retries.scan(scope, listOf(id), setOf(0)) { entries -> entries.map { worker } }
+            retries.scan(scope, listOf(id), setOf(0)) { worker }
             testScheduler.runCurrent()
 
             calls.get().assert().isEqualTo(0)

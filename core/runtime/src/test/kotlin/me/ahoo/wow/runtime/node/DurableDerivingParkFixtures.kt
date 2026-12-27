@@ -110,6 +110,14 @@ internal abstract class DurableDerivingParkFixtures : CommandIntakeFixtures() {
     @Volatile
     protected var alsoConfirmed: List<String> = emptyList()
 
+    /** The primary item the saga reserves for an [OrderConfirmed] at a given stream version. */
+    @Volatile
+    protected var confirmedItemOf: (Int) -> String = { CONFIRMED_ITEM }
+
+    /** Optional hook invoked before [reservingSaga] handles an event (e.g. to hold up another aggregate's lane). */
+    @Volatile
+    protected var beforeHandle: suspend (AggregateRef, Int) -> Unit = { _, _ -> }
+
     /** The rejection the saga's `@OnRejected` handler accepts, when it has one. */
     @Volatile
     protected var accepted = FrameworkCodes.AGGREGATE_NOT_FOUND
@@ -132,14 +140,15 @@ internal abstract class DurableDerivingParkFixtures : CommandIntakeFixtures() {
             rejections = if (takesRejections) listOf(onRejected) else emptyList(),
             derives = listOf(Reserve::class.java),
         ) { event, _ ->
-            handled += event.version
+            beforeHandle(event.ref, event.version)
+            if (event.ref == order) handled += event.version
             check(event.version !in failingVersions) { "The saga cannot handle version ${event.version}." }
             event.events.flatMap { body ->
                 when (body) {
                     is OrderPlaced -> (listOf(event.ref.id) + alsoReserved).map { item ->
                         CommandRequest.to(ITEM.ref(TENANT, item), Reserve(body.quantity))
                     }
-                    is OrderConfirmed -> (listOf(CONFIRMED_ITEM) + alsoConfirmed).map { item ->
+                    is OrderConfirmed -> (listOf(confirmedItemOf(event.version)) + alsoConfirmed).map { item ->
                         CommandRequest.to(ITEM.ref(TENANT, item), Reserve(1))
                     }
                     else -> emptyList()

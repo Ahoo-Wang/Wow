@@ -209,8 +209,10 @@ fun ParkedAggregate.awaiting(
 /**
  * This entry with its parking ended by a retry that handled everything it held back: null when nothing remains, else
  * what does. While it awaits receipts it does so until [expiresAt]; displaced covered versions are cleared since the
- * retry ran past them, and the last receipt answered is kept only beside what was skipped. That is kept until
- * [skippedUntil] at least, as a skip keeps it ([skippedTo]): null for a subscription whose aggregates no receipt parks.
+ * retry ran past them, and the last receipt answered is kept only beside what was skipped. An
+ * [Recoverable.UNRECOVERABLE] mark from the resolved failure is cleared so a subsequent rejection of what the retry
+ * sent is still retried automatically. What was skipped is kept until [skippedUntil] at least, as a skip keeps it
+ * ([skippedTo]): null for a subscription whose aggregates no receipt parks.
  */
 @InternalWowApi
 fun ParkedAggregate.handedOver(expiresAt: Long, skippedUntil: Long? = null): ParkedAggregate? {
@@ -224,6 +226,7 @@ fun ParkedAggregate.handedOver(expiresAt: Long, skippedUntil: Long? = null): Par
         heldThrough = null,
         request = null,
         unknownRequest = null,
+        recoverable = if (recoverable == Recoverable.UNRECOVERABLE) Recoverable.UNKNOWN else recoverable,
         nextAttemptAt = if (pending != null) expiresAt else skippedUntil,
         revision = revision + 1,
     )

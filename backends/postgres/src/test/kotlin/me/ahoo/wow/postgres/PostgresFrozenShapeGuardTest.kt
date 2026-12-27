@@ -187,6 +187,15 @@ class PostgresFrozenShapeGuardTest {
                 skippedVersions = linkedSetOf(3, 1),
             ),
         ),
+        "covered" to PostgresAwaitedReceipts.textOf(
+            AwaitedReceipts(
+                version = 1,
+                retries = 0,
+                automatic = false,
+                commands = emptySet(),
+                coveredVersions = linkedSetOf(5, 2),
+            ),
+        ),
     )
 
     private fun sampleLimitedIdentifiers(): Map<String, Any?> {

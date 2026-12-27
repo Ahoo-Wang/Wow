@@ -104,20 +104,15 @@ internal class ParkedRetries(
 
     /**
      * Reads [subscriptions]' entries due in [partitions] and, in [scope], runs those due here: each one whose worker
-     * [workersOf] finds in the partition it is parked in, where its aggregate's later entries are, asked once for the
-     * entries of a page that run and once for those to tell their workers of, paused ones included; schedules the
-     * others. An entry's retry spec is its subscription's
-     * ([ParkedRetryOptions.specOf]), and its notices are of its subscription's context.
-     *
-     * What remains of an entry that parks nothing counts for the partition the entry names, whose worker [workerIn]
-     * gives, wherever the aggregate's later entries are by now.
+     * [workerOf] finds in the partition it is parked in, paused ones included; schedules the others, and takes off
+     * what entries that park nothing keep past their use ([collectRemains]). An entry's retry spec is its
+     * subscription's ([ParkedRetryOptions.specOf]), and its notices are of its subscription's context.
      */
     suspend fun scan(
         scope: CoroutineScope,
         subscriptions: Collection<SubscriptionId>,
         partitions: Set<Int>,
-        workerIn: (entry: ParkedAggregate) -> SubscriptionWorker? = { null },
-        workersOf: suspend (entries: List<ParkedAggregate>) -> List<SubscriptionWorker?>,
+        workerOf: (entry: ParkedAggregate) -> SubscriptionWorker?,
     ) {
         if (partitions.isEmpty() || subscriptions.isEmpty()) {
             return
@@ -131,38 +126,34 @@ internal class ParkedRetries(
                 val page = marks.reading { mark ->
                     val page = ledger.due(subscription, partitions, now, after)
                     val (run, rest) = page.filter { it.parked }.partition { runsNow(it, now) }
-                    if (run.isNotEmpty()) {
-                        run.zip(workersOf(run)).forEach { (entry, worker) -> runDue(scope, worker, entry, mark) }
-                    }
+                    run.forEach { entry -> runDue(scope, workerOf(entry), entry, mark) }
                     val (untold, told) = rest.partition {
                         it.nextAttemptAt == null && it.subscription to it.ref !in running
                     }
                     told.forEach { schedule(it) }
-                    if (untold.isNotEmpty()) {
-                        untold.zip(workersOf(untold)).forEach { (entry, worker) ->
-                            // Scheduled, no scan before its retry gives it again: its worker is told first (#10767).
-                            worker?.let {
-                                it.parkedExternally(entry, mark)
-                                schedule(entry)
-                            }
+                    untold.forEach { entry ->
+                        // Scheduled, no scan before its retry gives it again: its worker is told first (#10767).
+                        workerOf(entry)?.let {
+                            it.parkedExternally(entry, mark)
+                            schedule(entry)
                         }
                     }
                     page
                 }
-                collectRemains(page, workerIn, now)
+                collectRemains(page, workerOf, now)
                 after = page.lastOrNull()?.let(DueCursor::of)
             } while (page.size == FailureLedger.DEFAULT_PAGE)
         }
     }
 
-    /** Takes off what the entries of [page] that park nothing keep past its use, each by its worker ([workerIn]). */
+    /** Takes off what the entries of [page] that park nothing keep past its use, each by its worker ([workerOf]). */
     private suspend fun collectRemains(
         page: List<ParkedAggregate>,
-        workerIn: (entry: ParkedAggregate) -> SubscriptionWorker?,
+        workerOf: (entry: ParkedAggregate) -> SubscriptionWorker?,
         now: Long,
     ) {
         for (entry in page) {
-            if (!entry.parked) entries.collectRemains(entry, workerIn(entry), now)
+            if (!entry.parked) entries.collectRemains(entry, workerOf(entry), now)
         }
     }
 

@@ -66,8 +66,8 @@ import me.ahoo.wow.spi.Fatals
  *   ([ProcessorBinding.blocking]).
  * - **Sagas** execute what they derive through the context's wait coordinator ([DerivedCommands]) and report the
  *   commands' ids, so a wait chain may go on after their hop. A command to another context is sent to
- *   its command topic, asking for a receipt of its rejection when the saga has an `@OnRejected`
- *   or an `@OnCommitted` handler for it, and of its commit when it has the latter;
+ *   its command topic, asking for a receipt of its rejection, and of its commit when the saga has an `@OnCommitted`
+ *   handler for it or when a parked retry of a log saga handles the version it is parked at;
  *   [receipts] hands those receipts to them.
  * - **Rejections** of what a saga derives are business outcomes, neither retried nor, when the saga
  *   handles them, parking: each derived command is settled on its own, a rejected one stopping none of the others,
