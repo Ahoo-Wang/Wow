@@ -19,10 +19,10 @@
 
 ### Direct service operator routes (without Ops Console)
 
-Enable `wow.http.ops.enabled: true` (off by default) and configure a `CommandAuthorizer` covering `wow.ledger.*` (and `wow.query.DropUnplannedIndexes` / schedule actions); without an authorizer, public ops routes return `403`.
+Enable `wow.http.ops.enabled: true` (off by default) and configure a `CommandAuthorizer` covering `wow.ledger.*` (and `wow.query.DropUnplannedIndexes` / schedule actions); without an authorizer, public ops routes return `403`. Callers must also reach the aggregate itself (tenant-level or cross-scope for owner-scoped aggregates, plus any `AccessPolicy`): unreadable aggregates answer `404` and readable-but-not-writable aggregates answer `403` on actions.
 
 - **Read parked entries:**
-  - `POST /wow/ops/parked/list` — body `{"subscription", "after", "limit"}` (all optional).
+  - `POST /wow/ops/parked/list` — body `{"subscription", "after", "limit"}` (all optional). A page may be short or empty while `next` is non-null when hidden entries are scanned: keep passing `next` back as `after` until `next` is `null`; a `400` on `after` means restart without `after`, and a `503` (with `Retry-After`) means resend the same request.
   - `POST /wow/ops/parked/entry` — body `{"subscription", "context", "aggregate", "tenantId", "id"}`.
 - **Act on parked entries:**
   - `POST /wow/ops/parked/retry` — re-reads the aggregate's stream from the parked version (plus later commits) and hands it to the subscription again. `failedAt` is optional.

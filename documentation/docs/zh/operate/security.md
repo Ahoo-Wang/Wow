@@ -132,11 +132,11 @@ fun serviceRoutes(): ServiceRouteAuthorizer = ServiceRouteAuthorizer.ALLOW_ALL
 - **所有者与空间。** 读取要求调用方可以读这个聚合，动作要求可以修改它。所以管整个租户的运维人员要是租户级调用方：使用 CoSec 时具有 `wow.cosec.tenant-level.roles` 里的某个角色，不使用时由 `CallerResolver` 给出 `tenantLevel = true`；管所有租户的运维人员则为 `crossScope = true`。任务的实例属于租户：只比较空间，不比较所有者。
 - **访问策略。** 有 `AccessPolicy` 的聚合按策略授予的范围触及：读取看它的 `read`，动作看它的 `write`，对租户级和跨作用域的调用方也一样。
 - **没有状态。** 聚合没有状态时（创建命令停放了，或历史读不出来），没有所有者和空间可以比较。跨作用域的调用方够得着它，不在任何空间里行事的租户级调用方也够得着；聚合属于租户时，该租户里不在任何空间里行事的调用方都够得着。有访问策略时，没有调用方能在这些路由上触及它。
-- **别的上下文。** 别的上下文的聚合，只有节点的 `NodeQueryApi` 能让调用方看到该聚合时才显示它的条目（Wow 自带的只读取本节点承载的上下文），并且从不在这里处理：到 [Ops 控制台](./ops-console)重试或跳过它。
+- **别的上下文。** 别的上下文的聚合，只有节点的 `NodeQueryApi` 能让调用方看到该聚合时才显示它的条目——Wow 自带的会读取本节点承载的上下文以及 `wow.peers` 可达的对端上下文，并按对端对调用方的裁决为准（对端不可用或超时时会以 `503`/`504` 失败，而不会静默略去其条目）。这类条目从不在这里处理：到 [Ops 控制台](./ops-console)重试或跳过它。
 
 调用方读不到的，应答是 `404`，与不存在的条目或聚合一样，列表也不包含它；调用方能读但不能改的聚合上的动作，应答是 `403 wow.auth.forbidden`。只有调用方也能读该条目时（按上面的边界，也按授权器的 `wow.ledger.Read`），动作的应答才给出条目的内容。对其他调用方，`retry` 与 `skip` 不带 `entry`，`mark-recoverable` 与 `apply-retry-spec` 应答 `200`，只含请求指明的 `subscription` 与 `aggregate`，过期的动作（`409 wow.ledger.stale`）也不说条目是何时停放的。
 
-列表的一页条目可能少于 `limit`，甚至一条都没有，却仍有 `next`：把它原样作为 `after` 传回，直到它为 null。`next` 是加密的，只说明列表还没有结束，不透露读到了哪里，也不透露略去了什么。它只属于给出它的那次列表：自己编造的、改动过的、换了 `subscription` 或由别的租户的调用方传回的，应答都是 `400`。在负载均衡和重启之后，服务内任意节点都能接着读，自给出起至少 30 分钟；过期后同样是 `400`，从头列一遍即可。这里没有要配置的东西：各节点通过租约存储共享密钥（[PostgreSQL](./postgresql)、[MongoDB](./mongodb)）。滚动发布增删订阅的版本期间，若节点不提供列表余下的某个订阅，它应答 `503` 并附 `Retry-After`：把同一请求再发一次。
+列表的一页条目可能少于 `limit`，甚至一条都没有，却仍有 `next`：把它原样作为 `after` 传回，直到它为 null。`next` 是加密的，不点名读到了哪里，也不点名略去了什么（每页随机抽取扫描预算以提高探测成本），只说明列表还没有结束。它只属于给出它的那次列表：自己编造的、改动过的、换了 `subscription` 或由别的租户的调用方传回的，应答都是 `400`。在负载均衡和重启之后，服务内任意节点都能接着读，自给出起至少 30 分钟；过期后同样是 `400`，从头列一遍即可。这里没有要配置的东西：各节点通过租约存储共享密钥（[PostgreSQL](./postgresql)、[MongoDB](./mongodb)）。滚动发布增删订阅的版本期间，若节点不提供列表余下的某个订阅，它应答 `503` 并附 `Retry-After`：把同一请求再发一次。
 
 Wow 内置聚合的系统命令在公开端口上遵循同一规则：定时任务的命令（`POST /<context>/schedule/{id}/wow.schedule.enable-job`、`wow.schedule.reschedule-job` 和 `wow.schedule.disable-job`）以及聚合类型的快照重建（`POST /<context>/<aggregate>/wow.snapshot.rebuild-snapshot`）。除非服务的某个授权器决定它们，公开端口对所有调用方（包括匿名调用方）都拒绝它们（403 `wow.auth.forbidden`），宿主在启动时说明这一点。只管别的事、对不认识的命令不提异议的授权器不会放开它们：决定它们的授权器要说明这一点（`CommandAuthorizer.decidesOperational`）。CoSec 的授权器（`wow.cosec.authorizer.enabled`）决定它们，由策略把它们的动作（[见下文](#action-names)）授予运维人员。网关模式的服务没有 CoSec 授权器，用 `CommandAuthorizer.operational` 给出自己的授权器。公开端口拒绝它们，内部端口对经调用发出的调用方请求也同样拒绝：任务自己的命令、Saga 发出的命令，以及服务自己在内部端口上的调用（如 ops 的）照常发送。聚合的生命周期命令（`wow.lifecycle.*`）作用于聚合本身，与它的领域命令一样授权并检查作用域。
 

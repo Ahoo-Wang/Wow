@@ -16,13 +16,23 @@ package me.ahoo.wow.http.ops
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.read.NodeQueryApi
+import me.ahoo.wow.api.read.Queries
+import me.ahoo.wow.api.read.TrustedQueries
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.Answer
 import me.ahoo.wow.http.TENANT
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.runtime.node.ListingKeys
+import me.ahoo.wow.runtime.state.StateReads
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
@@ -36,6 +46,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.test.web.reactive.server.WebTestClient
 import java.util.Base64
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A listing of the parked entries over HTTP, page by page over the nodes of a service, which share one lease store.
@@ -199,6 +210,40 @@ class ParkedRoutesListingTest : ParkedRoutesFixtures() {
             leases.down = false
             other.page(first.next(), """"limit":1""").ids().assert().containsExactly("b")
         }
+
+    @Test
+    fun `an unavailable peer fails list and entry with 503 instead of hiding its parked entries`(): Unit = runBlocking {
+        val remoteType = AggregateType("ordering", "order")
+        val remoteRef = remoteType.ref(TENANT, "ord-1")
+        ledger.replace(null, ParkedAggregate(ID, remoteRef, 0, 1, "peer down", FAILED_AT))
+        val unavailable = WowProblemException(
+            FrameworkCodes.PEER_UNAVAILABLE,
+            503,
+            RetryAdvice.NEW_REQUEST,
+            1.seconds,
+            "Peer ordering is unavailable.",
+        )
+        val downPeer = object : NodeQueryApi {
+            override fun of(caller: Caller): Queries = throw unavailable
+            override fun of(caller: Caller, target: TargetScope): Queries = throw unavailable
+            override fun trusted(): TrustedQueries = error("unused")
+        }
+        val web = client(
+            access = OpsAggregateAccess.of(ModelRegistry(emptyList()), StateReads.NONE, WritePolicies.NONE, downPeer),
+        )
+
+        val listed = web.list()
+        listed.status.assert().isEqualTo(503)
+        listed.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+        listed.headers.getFirst("Retry-After").assert().isEqualTo("1")
+
+        val entryBody = """{"subscription":"$KEY","context":"ordering","aggregate":"order",""" +
+            """"tenantId":"$TENANT","id":"ord-1"}"""
+        val read = web.post("${OpsPaths.PARKED}/${OpsPaths.ENTRY}", entryBody)
+        read.status.assert().isEqualTo(503)
+        read.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+        read.headers.getFirst("Retry-After").assert().isEqualTo("1")
+    }
 
     /** [leases], which answers nothing while it is [down]. */
     private class FailingLeases(private val leases: LeaseStore) : LeaseStore by leases {

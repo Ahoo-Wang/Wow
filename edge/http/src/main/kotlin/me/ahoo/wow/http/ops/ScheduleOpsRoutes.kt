@@ -151,7 +151,11 @@ private class ScheduleOpsHandler(
         }
         val ref = jobRefOf(context, authTenant, job)
         if (scope == JobScope.TENANT && !access.allows(caller, ref, write = true)) {
-            throw notFound("Context '$context' has no @OnSchedule job '$job'.")
+            throw if (access.allows(caller, ref, write = false)) {
+                forbidden(context, "Caller may not run job '$job' in tenant '$authTenant'.")
+            } else {
+                notFound("Context '$context' has no @OnSchedule job '$job'.")
+            }
         }
         authorize(caller, RUN_JOB_TYPE, ref)
         val result = executeRunJob(RunJobRequest(context, job, effectiveTenant, aggregateIds, partition, now))

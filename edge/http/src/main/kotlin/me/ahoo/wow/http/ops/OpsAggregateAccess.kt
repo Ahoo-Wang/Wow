@@ -24,21 +24,26 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Snapshot
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.declares
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
+import me.ahoo.wow.query.error.QueryTimeoutException
 import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.runtime.state.StateReads
 import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.tenant.TenantPolicy
+import org.springframework.http.HttpStatus
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 
@@ -175,8 +180,9 @@ private class NodeAggregateAccess(
     }
 
     /**
-     * What [read] gives of [ref]; null when it is refused or fails, since what cannot be told is not reached. A store
-     * that is out, a cancellation and an error fatal to the JVM pass: none of them says anything of [ref].
+     * What [read] gives of [ref]; null when it is refused or fails, since what cannot be told is not reached. An
+     * outage of a store or peer, a timeout, a cancellation and an error fatal to the JVM pass: none of them says
+     * anything of [ref].
      */
     @Suppress("TooGenericExceptionCaught") // Whatever keeps a state from being read keeps the caller from it.
     private inline fun <T : Any> readOrNull(ref: AggregateRef, read: () -> T?): T? = try {
@@ -185,7 +191,7 @@ private class NodeAggregateAccess(
         throw cancelled
     } catch (failure: Throwable) {
         Fatals.fatalIn(failure)?.let { throw it }
-        if (causesOf(failure).any { it is StorageUnavailableException }) {
+        if (causesOf(failure).any(::isOutage)) {
             throw failure
         }
         logger.debug(failure.redacted()) { "The state of $ref does not read: no operator is judged on it." }
@@ -194,6 +200,21 @@ private class NodeAggregateAccess(
 
     private companion object {
         val logger = KotlinLogging.logger {}
+
+        val OUTAGE_CODES = setOf(
+            FrameworkCodes.PEER_UNAVAILABLE,
+            FrameworkCodes.QUERY_TIMEOUT,
+            FrameworkCodes.QUERY_BUSY,
+            FrameworkCodes.STORAGE_UNAVAILABLE,
+        )
+
+        fun isOutage(cause: Throwable): Boolean = when (cause) {
+            is StorageUnavailableException, is StorageTimeoutException, is QueryTimeoutException -> true
+            is WowProblemException -> cause.status >= HttpStatus.INTERNAL_SERVER_ERROR.value() ||
+                cause.status == HttpStatus.TOO_MANY_REQUESTS.value() ||
+                cause.code in OUTAGE_CODES
+            else -> false
+        }
     }
 }
 

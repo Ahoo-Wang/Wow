@@ -155,6 +155,6 @@ wow:
 
 各服务可在聚合停放或重试耗尽时主动推送实时告警：
 
-- **配置项：** 设置 `wow.ops.webhook.url`、`wow.ops.webhook.format`（`generic` 为 Wow JSON，或 `wecom` 为企业微信机器人）以及 `wow.ops.webhook.events`（`parked` 与/或 `exhausted`）。
+- **配置项：** 设置 `wow.ops.webhook.url`、`wow.ops.webhook.format`（`generic` 为 Wow JSON，或 `wecom` 为企业微信机器人）以及 `wow.ops.webhook.events`（`parked` 与/或 `exhausted`）。默认通知器直连目标 URL 并忽略 JVM 代理配置（`NO_PROXY`）；位于出口代理后的服务请自行声明携带自定义代理 `HttpClient` 的 `WebhookNotifier` Bean。
 - **JSON 结构（`generic`）：** `{"event", "service", "group", "incarnation", "at", "entry", "text"}`——`service`/`group`/`incarnation` 与 `GET /wow/ops/subscriptions` 一致（日志组省略 `incarnation`），`at` 及 `entry` 内时间均为纪元毫秒，`text` 为面向人的 Markdown 摘要。
 - **Markdown 安全转义与投递诊断：** 拒绝消息可能包含客户端输入（切勿在拒绝消息中放入敏感值）。Markdown 摘要（`text` 与企业微信正文）会将内容压缩为单行、反斜杠转义 CommonMark 行内标记符（`` \ ` * _ ~ [ ] < ``），并在每个 `<` 后插入零宽空格以阻断企业微信 `<@all>` 或 `<font>` 注入（原始未转义 ID 见 `entry`；裸 URL 仍可能被聊天客户端自动识别为链接）。Webhook 投递失败仅记录 HTTP 状态码与响应体长度（或企业微信 `errcode`），绝不回显接收方响应正文。

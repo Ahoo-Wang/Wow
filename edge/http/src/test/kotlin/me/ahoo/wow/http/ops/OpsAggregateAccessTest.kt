@@ -26,7 +26,14 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.read.NodeQueryApi
+import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.Snapshot
+import me.ahoo.wow.api.read.TrustedQueries
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.TENANT
@@ -34,15 +41,18 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
+import me.ahoo.wow.query.error.QueryTimeoutException
 import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.runtime.state.StateHistoryIncompleteException
 import me.ahoo.wow.runtime.state.StateReads
 import me.ahoo.wow.runtime.state.StateReplayLimitException
 import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.JsonNode
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * What [OpsAggregateAccess] decides beyond who owns an aggregate, which `OperatorMatrixTest` walks through every route:
@@ -154,6 +164,8 @@ class OpsAggregateAccessTest {
     fun `a store that is out, a cancellation and a fatal error are no answer about the aggregate`() {
         listOf(
             StorageUnavailableException("The log is unavailable."),
+            StorageTimeoutException(java.time.Duration.ofSeconds(1)),
+            QueryTimeoutException(java.time.Duration.ofSeconds(1)),
             IllegalStateException("Busy.", StorageBusyException("The store runs as many queries as it allows.")),
             CancellationException("The request went away."),
             OutOfMemoryError("Java heap space"),
@@ -161,6 +173,41 @@ class OpsAggregateAccessTest {
             val reached = accessOf(modelOf(Ownership.OWNER)) { throw failure }
             assertThrows<Throwable> { runBlocking { reached.allows(alice, ref, write = false) } }.javaClass
                 .assert().isEqualTo(failure.javaClass)
+        }
+    }
+
+    @Test
+    fun `a peer outage passes while a peer refusal hides the aggregate`(): Unit = runBlocking {
+        val elsewhere = AggregateType("archive", "document").ref(TENANT, "d-1")
+        fun queriesThrowing(failure: Throwable): NodeQueryApi = object : NodeQueryApi {
+            override fun of(caller: Caller): Queries = throw failure
+            override fun of(caller: Caller, target: TargetScope): Queries = throw failure
+            override fun trusted(): TrustedQueries = error("unused")
+        }
+        fun peerAccess(failure: Throwable) = OpsAggregateAccess.of(
+            ModelRegistry(emptyList()),
+            StateReads.NONE,
+            WritePolicies.NONE,
+            queriesThrowing(failure),
+        )
+
+        listOf(
+            WowProblemException(FrameworkCodes.PEER_UNAVAILABLE, 503, RetryAdvice.NEW_REQUEST, 1.seconds, "Peer down."),
+            WowProblemException(FrameworkCodes.QUERY_TIMEOUT, 504, RetryAdvice.NONE, null, "Timed out."),
+            WowProblemException(FrameworkCodes.QUERY_BUSY, 429, RetryAdvice.NEW_REQUEST, 1.seconds, "Busy."),
+            WowProblemException("wow.internal", 500, RetryAdvice.NONE, null, "Peer error."),
+        ).forEach { outage ->
+            assertThrows<WowProblemException> {
+                peerAccess(outage).allows(alice, elsewhere, write = false)
+            }.code.assert().isEqualTo(outage.code)
+        }
+
+        listOf(
+            WowProblemException(FrameworkCodes.AUTH_UNAUTHENTICATED, 401, RetryAdvice.NONE, null, "Unauthenticated."),
+            WowProblemException(FrameworkCodes.AUTH_FORBIDDEN, 403, RetryAdvice.NONE, null, "Forbidden."),
+            WowProblemException(FrameworkCodes.AGGREGATE_NOT_FOUND, 404, RetryAdvice.NONE, null, "Not found."),
+        ).forEach { refusal ->
+            peerAccess(refusal).allows(alice, elsewhere, write = false).assert().isFalse()
         }
     }
 

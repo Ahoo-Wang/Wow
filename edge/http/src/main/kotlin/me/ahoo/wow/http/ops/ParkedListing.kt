@@ -60,8 +60,8 @@ internal class ParkedListing(
     private val ops: ParkedOps,
     private val keys: ListingKeys,
     /**
-     * How many entries a page judges at most: at random, so a caller that parks entries of its own around a hidden one
-     * does not tell where it lies by where a page ends.
+     * How many entries a page judges at most: drawn at random on each page so a caller that parks entries of its own
+     * around a hidden one cannot pinpoint it from one or a few probes.
      */
     private val budget: () -> Int = { SCANNED + Random.nextInt(SCANNED) },
     private val time: TimeSource = TimeSource.Monotonic,
