@@ -202,6 +202,11 @@ class WebhookNotifierTest {
         assertThrownBy<IllegalStateException> {
             runBlocking { WebhookNotifier(uri, WebhookNotifier.Format.WECOM).notify(parked) }
         }
+        // A duplicate property in a WeCom refusal still fails the notification (lenient peer reader, not strict request reader).
+        answer.set("""{"errcode":93000,"errmsg":"a","errmsg":"b"}""")
+        assertThrownBy<IllegalStateException> {
+            runBlocking { WebhookNotifier(uri, WebhookNotifier.Format.WECOM).notify(parked) }
+        }
         // A generic hook's answer is not read; nor is a robot's that is not JSON, lacks errcode, or holds an overflowing float (#11207).
         WebhookNotifier(uri).notify(parked)
         answer.set("ok")
@@ -210,7 +215,7 @@ class WebhookNotifierTest {
         WebhookNotifier(uri, WebhookNotifier.Format.WECOM).notify(parked)
         answer.set("1e2147483648")
         WebhookNotifier(uri, WebhookNotifier.Format.WECOM).notify(parked)
-        received.size.assert().isEqualTo(6)
+        received.size.assert().isEqualTo(7)
     }
 
     @Test

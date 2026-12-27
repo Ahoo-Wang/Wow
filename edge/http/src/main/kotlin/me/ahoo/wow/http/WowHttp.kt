@@ -189,6 +189,9 @@ internal object WowPaths {
 internal object HttpJson {
     val mapper: JsonMapper = WowJson.builder().build()
 
+    /** Lenient peer-response reader wrapping parsers with `SafeNumberJsonFactory` without request-only rules (#11207). */
+    val peerMapper: JsonMapper = WowJson.peerReaderBuilder().build()
+
     /** Request-body reader and failure diagnostics keeping Jackson's default 1,000-digit limit. */
     val failures: JsonReadFailures = JsonReadFailures(mapper)
 

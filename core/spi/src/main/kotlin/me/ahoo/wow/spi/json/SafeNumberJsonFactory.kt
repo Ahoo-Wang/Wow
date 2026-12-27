@@ -26,10 +26,10 @@ import java.math.BigDecimal
 import java.math.BigInteger
 
 /**
- * A [JsonFactory] for JSON of others, a request's body or a peer's answer, that wraps every blocking parser it creates
- * in [SafeNumberParser], turning a raw [NumberFormatException] thrown on Jackson 3.2 when a numeric exponent overflows
- * `Int` (such as `1e2147483648`) into a [StreamReadException] (#11117, #11152), matching Jackson 3.1's
- * `ParserBase._reportBigDecimalFailure`.
+ * A [JsonFactory] for JSON of others—a request's body, a peer's answer, or an inter-node cluster message
+ * (`ClusterCodec`)—that wraps every blocking parser it creates in [SafeNumberParser], turning a raw
+ * [NumberFormatException] thrown on Jackson 3.2 when a numeric exponent overflows `Int` (such as `1e2147483648`) into
+ * a [StreamReadException] (#11117, #11152, #11207), matching Jackson 3.1's `ParserBase._reportBigDecimalFailure`.
  * Non-blocking feeder parsers are not used for these reads and are left unwrapped.
  */
 internal class SafeNumberJsonFactory(base: JsonFactory) : JsonFactory(base) {
@@ -103,7 +103,7 @@ internal class SafeNumberParser(delegate: JsonParser) : JsonParserDelegate(deleg
 
     override fun getValueAsDouble(defaultValue: Double): Double = readNumber { delegate.getValueAsDouble(defaultValue) }
 
-    private fun <T> readNumber(read: () -> T): T = try {
+    private inline fun <T> readNumber(read: () -> T): T = try {
         read()
     } catch (invalid: NumberFormatException) {
         throw StreamReadException(delegate, "Malformed numeric value", invalid)

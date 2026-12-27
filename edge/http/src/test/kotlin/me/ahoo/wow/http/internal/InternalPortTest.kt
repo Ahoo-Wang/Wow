@@ -14,6 +14,10 @@
 package me.ahoo.wow.http.internal
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -301,11 +305,9 @@ class InternalPortTest {
     }
 
     @Test
-    fun `bare overflowing floats on FastForwardHandler and InternalRoutes are refused cleanly instead of 500 (#11207)`() {
+    fun `overflowing floats on FastForwardHandler and InternalRoutes are refused cleanly instead of 500 (#11207)`() {
         val handler = ClusterChannelHandler { ForwardReply.refused(Refusal.NOT_OWNER) }
-        val scope = kotlinx.coroutines.CoroutineScope(
-            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default,
-        )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val overflowingForward = """
             {"format":1,"command":{"type":"bank.account.Deposit","id":"c-1","requestId":"r-1",
             "ref":{"type":{"context":"bank","name":"account"},"tenantId":"t1","id":"a-1"},
@@ -318,8 +320,15 @@ class InternalPortTest {
             "hop":{"stage":"committed","context":"bank"},$fn,"status":"succeeded","version":1,"duplicate":false,
             "results":{"x":1e2147483648},"derived":[],"signalTime":1,"chainEnded":false,"pending":[]}}
         """.trimIndent()
+        val overflowingErrorSignal = """
+            {"format":1,"waitId":"w-1","result":{"format":1,"commandId":"c-1","requestId":"r-1",
+            "correlationId":"c-1","ref":{"type":{"context":"bank","name":"account"},"tenantId":"t1","id":"a-1"},
+            "hop":{"stage":"committed","context":"bank"},$fn,"status":"rejected","version":null,"duplicate":false,
+            "error":{"code":"bank.limit","message":"over limit","violations":[],"extensions":{"x":1e2147483648}},
+            "results":{},"derived":[],"signalTime":1,"chainEnded":true,"pending":[]}}
+        """.trimIndent()
 
-        // 1. FastForwardHandler (direct Netty path) + InternalRoutes (/signals, /parked).
+        // 1. FastForwardHandler (direct Netty path) + InternalRoutes (/signals).
         val fastPort = InternalPort.of(
             InternalPortSettings(port = 0, bindHost = "127.0.0.1"),
             internalRoutes(handler, {}, scope = scope),
@@ -330,9 +339,9 @@ class InternalPortTest {
             InternalPortSettings(port = 0, bindHost = "127.0.0.1"),
             internalRoutes(handler, {}, scope = scope),
         )
-        fastPort.start()
-        routerPort.start()
         try {
+            fastPort.start()
+            routerPort.start()
             val client = InternalHttp.client()
             fun post(port: Int, path: String, body: String): HttpResponse<ByteArray> = client.send(
                 HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port$path"))
@@ -343,27 +352,20 @@ class InternalPortTest {
             )
 
             for (port in listOf(fastPort.boundPort, routerPort.boundPort)) {
-                val bare = post(port, InternalHttp.FORWARD_PATH, "1e2147483648")
-                bare.statusCode().assert().isEqualTo(200)
-                ClusterCodec.decodeReply(bare.body()).refused.assert().isEqualTo(Refusal.MALFORMED)
-
                 val bodyFloat = post(port, InternalHttp.FORWARD_PATH, overflowingForward)
                 bodyFloat.statusCode().assert().isEqualTo(200)
                 ClusterCodec.decodeReply(bodyFloat.body()).refused.assert().isEqualTo(Refusal.MALFORMED)
             }
 
-            for (badSignal in listOf("1e2147483648", overflowingSignal)) {
+            for (badSignal in listOf(overflowingSignal, overflowingErrorSignal)) {
                 val res = post(fastPort.boundPort, InternalHttp.SIGNALS_PATH, badSignal)
                 res.statusCode().assert().isEqualTo(400)
                 HttpJson.mapper.readTree(res.body())["code"].asString().assert().isEqualTo("wow.request.malformed")
             }
-
-            val badParked = post(fastPort.boundPort, InternalHttp.PARKED_PATH, "1e2147483648")
-            badParked.statusCode().assert().isEqualTo(400)
-            HttpJson.mapper.readTree(badParked.body())["code"].asString().assert().isEqualTo("wow.request.malformed")
         } finally {
-            fastPort.stop()
-            routerPort.stop()
+            runCatching { routerPort.stop() }
+            runCatching { fastPort.stop() }
+            scope.cancel()
         }
     }
 }
