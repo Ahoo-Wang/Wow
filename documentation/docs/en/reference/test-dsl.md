@@ -113,7 +113,7 @@ Tests `@OnSchedule` saga handlers against the real `<context>.schedule` job aggr
 | --- | --- |
 | `enable(job, tenantId, rule, partition)` / `reschedule(…)` / `disable(…)` | Sends `EnableJob` / `RescheduleJob` / `DisableJob` (acts on all partitions of `SHARDED` jobs unless `partition` is set). |
 | `advanceTime(duration) { … }` | Advances clock, triggers due slots (coalescing missed slots unless `CATCH_UP`), and checks derived commands with saga expectations (fails if no slot was due when a block is given). |
-| `whenTick(tick) { … }` | Dispatches a synthetic `ScheduleTick` directly without the job aggregate. |
+| `whenTick(tick) { … }` | Dispatches a synthetic `ScheduleTick` directly without the job aggregate, forwarding `origin` and `aggregateIds` without applying `run-job` command filtering (test `aggregateIdsHandled()` filtering through `POST /wow/ops/schedules/run-job`). |
 | `ticks` / `now` / `instanceOf(job, tenantId, partition)` | Inspects delivered ticks, spec time, and job instance state. |
 | `answerCalls { … }` / `givenQueries(queries)` | Same as `sagaSpec`. |
 

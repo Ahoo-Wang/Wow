@@ -458,6 +458,7 @@ class ProcessorBinding<S> private constructor(
                         skipped = ticked.skipped,
                         partition = event.state.partition,
                         origin = tickOriginOf(event, ticked),
+                        aggregateIds = aggregateIdsOf(event),
                     )
                     handle(tick, subscription as SagaContext)
                 }
@@ -470,6 +471,10 @@ class ProcessorBinding<S> private constructor(
             }
             return if (ticked.timer.endsWith("@manual")) TickOrigin.MANUAL else TickOrigin.LIVE
         }
+
+        /** The ids a manual run is scoped to; null for every other tick. */
+        private fun aggregateIdsOf(event: StateEvent<JobState>): Set<String>? =
+            event.headers[ScheduleJobs.AGGREGATE_IDS]?.let(ScheduleJobs::decodeAggregateIds)
     }
 }
 

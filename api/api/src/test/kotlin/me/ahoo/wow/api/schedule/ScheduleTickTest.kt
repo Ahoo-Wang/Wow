@@ -96,4 +96,67 @@ class ScheduleTickTest {
         tick.isSameDay(ZoneId.of("Asia/Shanghai"), now).assert().isFalse()
         tick.isSameDay(ZoneId.of("UTC")).assert().isFalse()
     }
+
+    @Test
+    fun `aggregateIds defaults to null, copies defensively, participates in value semantics, and rejects empty or blank`() {
+        val unscoped = ScheduleTick.of("acme", "daily", slot = 1, due = 1_000L)
+        unscoped.aggregateIds.assert().isNull()
+
+        val source = linkedSetOf("a-1", "a-2")
+        val scoped = ScheduleTick.of(
+            "acme",
+            "daily",
+            slot = 1,
+            due = 1_000L,
+            origin = TickOrigin.MANUAL,
+            aggregateIds = source,
+        )
+        source += "a-3"
+        scoped.aggregateIds.assert().containsExactly("a-1", "a-2")
+        scoped.assert().isNotEqualTo(
+            ScheduleTick.of("acme", "daily", slot = 1, due = 1_000L, origin = TickOrigin.MANUAL),
+        )
+        scoped.assert().isEqualTo(
+            ScheduleTick.of(
+                "acme",
+                "daily",
+                slot = 1,
+                due = 1_000L,
+                origin = TickOrigin.MANUAL,
+                aggregateIds = setOf("a-1", "a-2"),
+            ),
+        )
+        scoped.toString().assert().contains("aggregateIds=[a-1, a-2]")
+
+        assertThrownBy<IllegalArgumentException> {
+            ScheduleTick.of("acme", "daily", slot = 1, due = 1_000L, aggregateIds = emptySet())
+        }
+        assertThrownBy<IllegalArgumentException> {
+            ScheduleTick.of("acme", "daily", slot = 1, due = 1_000L, aggregateIds = setOf("a-1", "  "))
+        }
+    }
+
+    @Test
+    fun `ScheduleJobs encodes and decodes aggregateIds losslessly and rejects malformed encodings`() {
+        val tricky = linkedSetOf("a,b", "c:d", "line1\nline2", "emoji-\uD83D\uDE80", "plain")
+        val encoded = ScheduleJobs.encodeAggregateIds(tricky)
+        ScheduleJobs.decodeAggregateIds(encoded).assert().containsExactlyElementsOf(tricky)
+
+        assertThrownBy<IllegalArgumentException> { ScheduleJobs.encodeAggregateIds(emptySet()) }
+        assertThrownBy<IllegalArgumentException> { ScheduleJobs.encodeAggregateIds(setOf("a", "")) }
+        assertThrownBy<IllegalArgumentException> { ScheduleJobs.encodeAggregateIds(setOf("   ")) }
+
+        ScheduleJobs.decodeAggregateIds("").assert().isNull()
+        ScheduleJobs.decodeAggregateIds("abc").assert().isNull()
+        ScheduleJobs.decodeAggregateIds("abc:x").assert().isNull()
+        ScheduleJobs.decodeAggregateIds(":a").assert().isNull()
+        ScheduleJobs.decodeAggregateIds("0:").assert().isNull()
+        ScheduleJobs.decodeAggregateIds("-1:a").assert().isNull()
+        ScheduleJobs.decodeAggregateIds("5:abc").assert().isNull()
+        ScheduleJobs.decodeAggregateIds("${Int.MAX_VALUE}:a").assert().isNull()
+        ScheduleJobs.decodeAggregateIds("2:  ").assert().isNull()
+        // A valid first id does not rescue what is malformed after it.
+        ScheduleJobs.decodeAggregateIds("1:ab").assert().isNull()
+        ScheduleJobs.decodeAggregateIds("1:a2:b").assert().isNull()
+    }
 }

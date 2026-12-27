@@ -168,6 +168,8 @@ class ScheduleOpsRoutesTest {
         ScheduleJob("multi-tenant-sweep", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SYSTEM)
     private val shardedSweepJob = ScheduleJob("sharded-sweep", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SHARDED)
     private val tenantJob = ScheduleJob("tenant-job", ScheduleRule.Cron("0 0 6 * * *"), JobScope.TENANT)
+    private val tenantDerivedJob = ScheduleJob("tenant-derived", ScheduleRule.Cron("0 0 6 * * *"), JobScope.TENANT)
+    private val systemDerivedJob = ScheduleJob("system-derived", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SYSTEM)
 
     private val authorizer = CommandAuthorizer.operational { caller, action ->
         actions += action
@@ -250,6 +252,46 @@ class ScheduleOpsRoutesTest {
             derives = listOf(CancelOrder::class.java),
         ) { tick, _ ->
             listOf(CancelOrder("tenant").toCommandRequest(orderType.ref(tick.tenantId, "o-1")))
+        },
+    ) + derivedScheduleHandlers()
+
+    private fun derivedScheduleHandlers(): List<ProcessorBinding<*>> = listOf(
+        ProcessorBinding.schedule(
+            "OrderSaga",
+            "tenantDerived",
+            tenantDerivedJob,
+            derives = listOf(CreateOrder::class.java),
+        ) { tick, context ->
+            if (tick.aggregateIds != null) {
+                context.aggregateIdsHandled()
+            }
+            val ids = tick.aggregateIds ?: setOf("all")
+            ids.flatMap { sourceId ->
+                listOf(
+                    CreateOrder(10).toCommandRequest(orderType.unassigned(tick.tenantId)) {
+                        requestId("auto-$sourceId")
+                    },
+                    CreateOrder(20).toCommandRequest(orderType.ref(tick.tenantId, "derived-$sourceId")),
+                    CreateOrder(30).toCommandRequest(orderType.ref("t-other", "derived-$sourceId")),
+                )
+            }
+        },
+        ProcessorBinding.schedule(
+            "OrderSaga",
+            "systemDerived",
+            systemDerivedJob,
+            derives = listOf(CreateOrder::class.java),
+        ) { tick, context ->
+            if (tick.aggregateIds != null) {
+                context.aggregateIdsHandled()
+            }
+            val ids = tick.aggregateIds ?: setOf("all")
+            ids.flatMap { sourceId ->
+                listOf(
+                    CreateOrder(10).toCommandRequest(orderType.unassigned("t1")) { requestId("sys-$sourceId") },
+                    CreateOrder(20).toCommandRequest(orderType.ref("t2", "sys-victim-$sourceId")),
+                )
+            }
         },
     )
 
@@ -805,17 +847,88 @@ class ScheduleOpsRoutesTest {
         versionOf(node, "t1", "o-1").assert().isEqualTo(2)
     }
 
+    @Test
+    fun `run-job with aggregateIds should allow opted-in derived creations within tenant while keeping #11507 boundaries intact`(): Unit =
+        runBlocking {
+            val (node, _) = startNode()
+            enableJob(node, "tenant-derived", "t1")
+            val web = client(node)
+            val runPath = "${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}"
+
+            // Confined caller on SYSTEM derived job is STILL refused 403 even with aggregateIds and own tenantId.
+            val refusedSystem = web.postOps(
+                runPath,
+                """{"context":"shop","job":"system-derived","tenantId":"t1","aggregateIds":["a-1"]}""",
+                tenant = "t1",
+            )
+            refusedSystem.status.assert().isEqualTo(403)
+            refusedSystem.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            actions.assert().isEmpty()
+
+            // Confined caller on TENANT derived job in own tenant succeeds: unassigned + child creations pass,
+            // cross-tenant command is still dropped by tenantFilter.
+            val tenantAnswer = web.postRunJobOk(
+                """{"context":"shop","job":"tenant-derived","tenantId":"t1","aggregateIds":["a-1"]}""",
+                tenant = "t1",
+            )
+            tenantAnswer["status"].asString().assert().isEqualTo("executed")
+            tenantAnswer["filteredOut"].asInt().assert().isEqualTo(1)
+            val tenantCommands = tenantAnswer["commands"].toList()
+            tenantCommands.size.assert().isEqualTo(2)
+            tenantCommands.map { it["aggregate"]["tenantId"].asString() }.assert().containsExactly("t1", "t1")
+            tenantCommands.map { it["status"].asString() }.assert().containsExactly("committed", "committed")
+            tenantCommands[1]["aggregate"]["id"].asString().assert().isEqualTo("derived-a-1")
+
+            // Unconfined caller on SYSTEM derived job scoped to t1: unassigned creation in t1 passes, t2 dropped.
+            val sysAnswer = web.postRunJobOk(
+                """{"context":"shop","job":"system-derived","tenantId":"t1","aggregateIds":["a-1"]}""",
+                tenant = "t1",
+                crossScope = true,
+            )
+            sysAnswer["status"].asString().assert().isEqualTo("executed")
+            sysAnswer["filteredOut"].asInt().assert().isEqualTo(1)
+            val sysCommands = sysAnswer["commands"].toList()
+            sysCommands.size.assert().isEqualTo(1)
+            sysCommands.single()["aggregate"]["tenantId"].asString().assert().isEqualTo("t1")
+            sysCommands.single()["status"].asString().assert().isEqualTo("committed")
+
+            // OpsAggregateAccess still blocks a caller in another space from running tenant-derived with aggregateIds.
+            val jobs = ScheduleJobs.typeOf("shop")
+            val inSpace = object : StateReads by StateReads.NONE {
+                override suspend fun latest(ref: AggregateRef): Snapshot<JsonNode>? =
+                    if (ref == jobs.ref("t1", "tenant-derived")) stateOf(ref, Scope(spaceId = "s1")) else null
+            }
+            val scopedWeb = WebTestClient.bindToRouterFunction(
+                scheduleOpsRoutes(
+                    node.schedules,
+                    manifest,
+                    authorizer,
+                    headerCallers,
+                    access = OpsAggregateAccess.of(node.registry, inSpace, WritePolicies.NONE),
+                ),
+            ).build()
+            scopedWeb.postOps(
+                runPath,
+                """{"context":"shop","job":"tenant-derived","tenantId":"t1","aggregateIds":["a-1"]}""",
+                tenant = "t1",
+                space = "s2",
+            ).status.assert().isEqualTo(404)
+        }
+
     /** Enables `tenant-job` in [tenant], where it is off until then. */
-    private suspend fun enableTenantJob(node: ServiceNode, tenant: String) {
+    private suspend fun enableTenantJob(node: ServiceNode, tenant: String) = enableJob(node, "tenant-job", tenant)
+
+    /** Enables [job] in [tenant], where it is off until then. */
+    private suspend fun enableJob(node: ServiceNode, job: String, tenant: String) {
         val context = node.context("shop")
-        val instance = ScheduleJobModel.refOf("shop", "tenant-job", tenant)
+        val instance = ScheduleJobModel.refOf("shop", job, tenant)
         val enabled = context.coordinator.execute(
             context.models.first { it.type == instance.type },
             Command(
-                "c-enable-$tenant",
-                "r-enable-$tenant",
+                "c-enable-$job-$tenant",
+                "r-enable-$job-$tenant",
                 instance,
-                EnableJob.of("tenant-job"),
+                EnableJob.of(job),
                 operator = Operator("seed", tenant),
                 wait = WaitPlan.COMMITTED,
             ),

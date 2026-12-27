@@ -129,6 +129,10 @@ class ExecutionSagaContext @InternalWowApi constructor(
 
     override val queries: SubscriptionQueries get() = contextQueries.of(executionId.ref.tenantId)
 
+    /** Whether the handler called [aggregateIdsHandled], on a thread of its own when it is blocking. */
+    @Volatile
+    private var aggregateIdsScoped: Boolean = false
+
     /** The commands of [requests], in order, then those [schedule] and [cancel] recorded, in the order of the calls. */
     @InternalWowApi
     fun commandsOf(requests: List<CommandRequest<*>>): List<Command<*>> = derivation.commandsOf(requests)
@@ -159,6 +163,14 @@ class ExecutionSagaContext @InternalWowApi constructor(
     override fun cancelSchedule(key: String, target: AggregateRef) = derivation.cancel(key, target)
 
     override suspend fun call(request: CommandRequest<*>): CommandResult = derivation.call(request)
+
+    override fun aggregateIdsHandled() {
+        aggregateIdsScoped = true
+    }
+
+    /** Whether the handler said it applied the tick's aggregate ids itself ([aggregateIdsHandled]). */
+    @InternalWowApi
+    fun isAggregateIdsHandled(): Boolean = aggregateIdsScoped
 
     /** [call] from the call of a handler of each event for the [event]-th event of the stream ([eachEvent]). */
     internal suspend fun call(request: CommandRequest<*>, event: Int): CommandResult = derivation.call(request, event)

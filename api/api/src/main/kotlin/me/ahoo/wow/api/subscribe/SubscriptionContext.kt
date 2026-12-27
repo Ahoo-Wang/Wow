@@ -223,4 +223,26 @@ interface SagaContext : SubscriptionContext {
      * subscription's budget, then parks its aggregate.
      */
     suspend fun call(request: CommandRequest<*>): CommandResult
+
+    /**
+     * Tells a manual run scoped to aggregate ids (`POST /wow/ops/schedules/run-job` with `aggregateIds`) that this
+     * `@OnSchedule` handler has already applied [ScheduleTick.aggregateIds] to its source queries. The run then keeps
+     * the commands the handler (and its in-process `@OnCommitted` / `@OnRejected` hooks) derives for other aggregates
+     * (a creation without an id, a child aggregate of a deterministic id, a command to another context) instead of
+     * dropping each whose target is not one of the ids.
+     *
+     * - The filter by tenant (`tenantId`) stays enforced on every command returned or scheduled by the handler and by
+     *   its in-process `@OnCommitted` / `@OnRejected` hooks, whether the handler calls this or not. Cross-context
+     *   commands are filtered by the tenant they name: a peer aggregate configured with a fixed tenant still resolves
+     *   to that fixed tenant on the peer, and asynchronous receipts from cross-context sends run later on the receipts
+     *   subscription outside the manual run's scope.
+     * - A handler that does not call it keeps the default filter by target id on its returned, scheduled, and
+     *   in-process receipt-hook commands. Call it only when the source queries are narrowed to the ids.
+     * - Synchronous [call] invocations are not filtered by the run: narrow them by [ScheduleTick.aggregateIds] when it
+     *   is not null. [ScheduleTick.tenantId] is the run's tenant only for a `TENANT` job or a manual run that names a
+     *   `tenantId`, and otherwise the default tenant: a `SYSTEM` or `SHARDED` job that narrows by it skips the others.
+     * - On a live or a replayed tick, in a run without `aggregateIds` and in any other handler of a saga, it does
+     *   nothing.
+     */
+    fun aggregateIdsHandled() {}
 }

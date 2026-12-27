@@ -212,6 +212,7 @@ class StateEventTest {
         saga.ids.next(ref.type).assert().isEqualTo("${ref.type}-id")
         saga.schedule("remind", ScheduleRule.after(1.minutes), CommandRequest.to(ref, "Remind"))
         saga.cancelSchedule("remind", ref)
+        saga.aggregateIdsHandled()
         saga.recorded.assert().containsExactly(
             "schedule remind ${ScheduleRule.After(60_000)} Remind",
             "cancel remind $ref"
