@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.annotation.Sensitive
@@ -27,6 +28,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
 
 @Sensitive(level = SensitivityLevel.DISPLAY)
 data class GivenDisplayText
@@ -77,6 +82,42 @@ class UnprobedEventClassesTest {
                     "build can call without arguments, and Wow's JSON reads none from {}.",
             )
         }
+    }
+
+    class ThrowingBaselineEvent(
+        val id: String,
+        @field:JsonInclude(JsonInclude.Include.NON_NULL)
+        val tag: String?,
+    ) {
+        val broken: String
+            get() = error("boom")
+    }
+
+    class CustomEventWithMutableReader : ValueDeserializer<CustomEventWithMutable>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): CustomEventWithMutable {
+            val node = ctxt.readTree(p)
+            return CustomEventWithMutable(node.get("id").asString()).apply {
+                note = node.get("note").asString()
+            }
+        }
+    }
+
+    @JsonDeserialize(using = CustomEventWithMutableReader::class)
+    class CustomEventWithMutable(val id: String) {
+        var note: String = ""
+    }
+
+    @Test
+    fun `an event whose built baseline fails to round-trip warns while a custom-read event with a mutable var passes`() {
+        val throwingWarnings = mutableListOf<String>()
+        SchemaIntrospector(javaClass.classLoader, emptyMap(), WrittenModels(), throwingWarnings::add)
+            .complete(eventFragment(ThrowingBaselineEvent::class.java))
+        throwingWarnings.any { "Wow's JSON could not write the instance the build made of it" in it }.assert().isTrue()
+
+        val customWarnings = mutableListOf<String>()
+        SchemaIntrospector(javaClass.classLoader, emptyMap(), WrittenModels(), customWarnings::add)
+            .complete(eventFragment(CustomEventWithMutable::class.java))
+        customWarnings.assert().isEmpty()
     }
 
     /** What completing a fragment whose state is of [type], then one whose event is, tells the build. */
