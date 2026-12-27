@@ -132,7 +132,7 @@ test('keyLevelOf reads tuning and experimental marks and configurationPage rende
   );
   assert.match(
     en,
-    /\| `wow\.cosec\.mode` \| Experimental \| `String` \|  \| CoSec mode\. \|/,
+    /\| `wow\.cosec\.mode` \| Experimental \| `String` \| {2}\| CoSec mode\. \|/,
   );
   const zh = configurationPage('zh', metadata);
   assert.match(zh, /\| 键 \| 级别 \| 类型 \| 默认值 \| 说明 \|/);
@@ -146,7 +146,7 @@ test('keyLevelOf reads tuning and experimental marks and configurationPage rende
   );
   assert.match(
     zh,
-    /\| `wow\.cosec\.mode` \| 实验性 \| `String` \|  \| CoSec mode\. \|/,
+    /\| `wow\.cosec\.mode` \| 实验性 \| `String` \| {2}\| CoSec mode\. \|/,
   );
 });
 
