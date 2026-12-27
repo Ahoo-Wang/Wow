@@ -638,6 +638,23 @@ class TopicReadHealthTest : NodeHealthFixtures() {
         answer.failure.assert().isNull()
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class) // The virtual time of the read.
+    @Test
+    fun `failing single-partition calls do not cancel a healthy joint call that still finishes in time`() = runTest {
+        val timed = TimedSource(
+            topics,
+            { delay(3.seconds) },
+            { throw TransportUnavailableException("One call at a time.") },
+        )
+
+        val answer = topicOffsetsWithin(ORDER_TOPIC, timed, listOf(0, 1), 5.seconds)
+
+        currentTime.assert().isEqualTo(3.seconds.inWholeMilliseconds)
+        answer.offsets.keys.assert().containsExactlyInAnyOrder(0, 1)
+        answer.failures.assert().isEmpty()
+        answer.failure.assert().isNull()
+    }
+
     @Test
     fun `a caller that is cancelled ends the call for all partitions and each call for one, and gets no answer`() =
         runTest {

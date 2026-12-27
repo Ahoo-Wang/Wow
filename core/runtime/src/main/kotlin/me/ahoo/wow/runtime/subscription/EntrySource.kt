@@ -418,7 +418,11 @@ private class HedgedOffsets(
             joint.onAwait { it }
             apart.onJoin { null }
         }
-        if (late != null && !completes(late)) apart.join()
+        if (late != null) {
+            if (!completes(late)) apart.join()
+        } else if (!told.keys.containsAll(partitions)) {
+            completes(joint.await())
+        }
         joint.cancel()
         apart.cancel()
     }
