@@ -183,7 +183,57 @@ export function viewPermissionsFromCapabilities(
   };
 }
 
-/** Why the capabilities are not known: nothing says whether a store is there. */
+/**
+ * Properties on a fetcher or transport error that can carry request headers
+ * (`Authorization`, `Cookie`, `Proxy-Authorization`, `CoSec-Identity`),
+ * interceptor attributes, or request/response config.
+ */
+const REQUEST_KEYS = [
+  'exchange',
+  'request',
+  'response',
+  'headers',
+  'attributes',
+  'fetcher',
+  'config',
+  'options',
+] as const;
+
+/**
+ * Whether `error`, or any error beneath it in `cause` or `errors`, holds the
+ * request or transport context it failed for: request headers and attributes
+ * carry the caller's credentials.
+ */
+function holdsRequest(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  const stack: unknown[] = [error];
+  while (stack.length > 0) {
+    const at = stack.pop();
+    if (typeof at !== 'object' || at === null || seen.has(at)) continue;
+    seen.add(at);
+    if (
+      at instanceof Map ||
+      (typeof Headers !== 'undefined' && at instanceof Headers)
+    ) {
+      return true;
+    }
+    for (const key of REQUEST_KEYS) {
+      if (key in at) return true;
+    }
+    const record = at as { cause?: unknown; errors?: unknown };
+    if (record.cause !== undefined) stack.push(record.cause);
+    if (Array.isArray(record.errors)) {
+      for (const item of record.errors) stack.push(item);
+    }
+  }
+  return false;
+}
+
+/**
+ * Why the capabilities are not known: nothing says whether a store is there.
+ * What is thrown reaches the host's logs and error reporters, so a `cause`
+ * that holds the request is left out; `why` has the server's own words.
+ */
 function unread(
   why: string,
   isRefused = false,
@@ -192,7 +242,7 @@ function unread(
   return new ViewStoreError(
     isRefused ? 'FORBIDDEN' : 'UNAVAILABLE',
     `The view store's capabilities could not be read: ${why}.`,
-    cause === undefined ? {} : { cause },
+    cause === undefined || holdsRequest(cause) ? {} : { cause },
   );
 }
 

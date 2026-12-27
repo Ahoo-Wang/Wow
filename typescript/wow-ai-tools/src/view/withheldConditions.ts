@@ -433,7 +433,7 @@ export interface HeldCondition {
   readonly condition: object;
 }
 
-export const asHeld = (leaf: FilterLeaf): HeldCondition => ({
+const asHeld = (leaf: FilterLeaf): HeldCondition => ({
   name: leaf.field,
   condition: leaf,
 });

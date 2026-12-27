@@ -570,4 +570,101 @@ describe('localViewStore (Tier 1)', () => {
         .available,
     ).toBe(false);
   });
+
+  it('omits exchange objects and bearer credentials from thrown capabilities error causes', async () => {
+    const secret = 'Bearer top-secret-token-value';
+    const exchangeError = Object.assign(new Error('HTTP 401 Unauthorized'), {
+      exchange: {
+        request: {
+          url: '/view-store/capabilities',
+          headers: { Authorization: secret },
+        },
+        response: new Response(JSON.stringify({ detail: 'Unauthorized' }), {
+          status: 401,
+          headers: { 'content-type': 'application/problem+json' },
+        }),
+      },
+    });
+    const fetcher = {
+      fetch: vi.fn(async () => {
+        throw exchangeError;
+      }),
+    };
+    const caught = await probeRemoteViewStoreCapabilities(
+      fetcher,
+      undefined,
+    ).catch((err: unknown) => err);
+    expect(caught).toMatchObject({ name: 'ViewStoreError', code: 'FORBIDDEN' });
+    const cause = (caught as Error & { cause?: unknown }).cause;
+    expect(cause).not.toBe(exchangeError);
+    expect(
+      JSON.stringify({ message: (caught as Error).message, cause }),
+    ).not.toContain(secret);
+    expect(
+      typeof cause === 'object' && cause !== null && 'exchange' in cause,
+    ).toBe(false);
+  });
+
+  it('leaves out a cause that holds the request at any depth, and keeps one that holds none', async () => {
+    const causeOf = async (failure: unknown, onRead = false) => {
+      const fail = () => Promise.reject(failure);
+      const caught = await probeRemoteViewStoreCapabilities(
+        {
+          fetch: onRead
+            ? async () => ({ ok: true, status: 200, json: fail })
+            : fail,
+        },
+        undefined,
+      ).catch((error: unknown) => error);
+      expect(caught).toMatchObject({ code: 'UNAVAILABLE' });
+      return (caught as Error & { cause?: unknown }).cause;
+    };
+    const request = { headers: { Authorization: 'Bearer top-secret' } };
+    const sent = Object.assign(new Error('sent'), { request });
+    const wrapped = Object.assign(new Error('retried'), {
+      cause: Object.assign(new TypeError('failed'), { cause: sent }),
+    });
+    expect(await causeOf(wrapped)).toBeUndefined();
+    expect(await causeOf(Object.assign(new Error('x'), request))).toBe(
+      undefined,
+    );
+    expect(await causeOf(wrapped, true)).toBeUndefined();
+    // AggregateError.errors and transport metadata keys (config, options, attributes, response)
+    const AggregateCtor = (
+      globalThis as unknown as {
+        AggregateError: new (errors: unknown[], message: string) => Error;
+      }
+    ).AggregateError;
+    const agg = new AggregateCtor([sent], 'all endpoints failed');
+    const nestedAgg = Object.assign(new Error('outer'), { cause: agg });
+    expect(await causeOf(agg)).toBeUndefined();
+    expect(await causeOf(nestedAgg)).toBeUndefined();
+    expect(
+      await causeOf(Object.assign(new Error('axios'), { config: request })),
+    ).toBeUndefined();
+    expect(
+      await causeOf(Object.assign(new Error('ky'), { options: request })),
+    ).toBeUndefined();
+    expect(
+      await causeOf(
+        Object.assign(new Error('attr'), {
+          attributes: new Map([['authorization', 'Bearer top-secret']]),
+        }),
+      ),
+    ).toBeUndefined();
+    expect(
+      await causeOf(
+        Object.assign(new Error('resp'), { response: { config: request } }),
+      ),
+    ).toBeUndefined();
+
+    const offline = new TypeError('Failed to fetch');
+    expect(await causeOf(offline)).toBe(offline);
+    const garbled = new SyntaxError('Unexpected token');
+    expect(await causeOf(garbled, true)).toBe(garbled);
+    // One that is its own cause is read once.
+    const circular = new Error('again') as Error & { cause?: unknown };
+    circular.cause = circular;
+    expect(await causeOf(circular)).toBe(circular);
+  });
 });

@@ -64,9 +64,8 @@ const SURFACE_HINT =
 
 /**
  * The saved view a confirmation names: its title as the assistant may read
- * it, its definition's where the title repeats a value the view's own
- * conditions (`config`) hold on a withheld field, or where none is at hand
- * (`listedTitleWithheld`).
+ * it, its definition's where the view's own conditions (`config`) hold a value
+ * on a withheld field, or where none is at hand (`listedTitleWithheld`).
  */
 function shown(
   summary: Pick<

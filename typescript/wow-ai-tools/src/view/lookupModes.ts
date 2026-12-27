@@ -159,15 +159,19 @@ export function isWithheldIn(
 
 const markedWithheld = new WeakMap<DataViewDefinition, boolean>();
 
-/** Whether the tools withhold any field of `definition`. */
+/**
+ * Whether the tools withhold any field of `definition`, also one its fields do
+ * not list: a column its access policy masks, or a name its source withholds.
+ */
 export function withholdsAny(definition: DataViewDefinition): boolean {
   const known = markedWithheld.get(definition);
   if (known !== undefined) return known;
   const fields = new Map<string, FieldDefinition>();
   collectDefinitionFields(definition.fields, '', fields);
-  const found = [...fields.values()].some(field =>
-    isWithheldIn(definition, field),
-  );
+  const found =
+    (definition.access?.maskedColumns?.length ?? 0) > 0 ||
+    (definition.narrowing?.withheld?.length ?? 0) > 0 ||
+    [...fields.values()].some(field => isWithheldIn(definition, field));
   markedWithheld.set(definition, found);
   return found;
 }

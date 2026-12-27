@@ -117,16 +117,34 @@ const RESOLVE_LABELS_DESCRIPTION: Readonly<Record<'zh-CN' | 'en', string>> = {
 };
 
 /**
- * A host's own tool as its runner reads it: one that writes or carries a risk
- * says it asks the user first, also where its author left that out.
+ * `tool` as a wrapper spreads it. Its members and methods are read by name and
+ * bound to it: a tool written as a class holds methods and accessors (such as
+ * `get confirm()`) on its prototype, which an object spread drops.
  */
-function asksFirst(tool: WowTool): WowTool {
-  if (!asksForApproval(tool) || tool.confirm === 'user') return tool;
-  const { precheck, confirmation, discardConfirmation } = tool;
+function bindToolMethods(tool: WowTool): WowTool {
+  const {
+    name,
+    title,
+    description,
+    domain,
+    safety,
+    risk,
+    confirm,
+    parameters,
+    precheck,
+    confirmation,
+    discardConfirmation,
+  } = tool;
   return {
     ...tool,
-    confirm: 'user',
-    // By name: a tool written as a class holds them on its prototype.
+    name,
+    title,
+    description,
+    ...(domain !== undefined ? { domain } : {}),
+    ...(safety !== undefined ? { safety } : {}),
+    ...(risk !== undefined ? { risk } : {}),
+    ...(confirm !== undefined ? { confirm } : {}),
+    parameters,
     execute: (args, ctx) => tool.execute(args, ctx),
     ...(precheck ? { precheck: precheck.bind(tool) } : {}),
     ...(confirmation ? { confirmation: confirmation.bind(tool) } : {}),
@@ -134,6 +152,15 @@ function asksFirst(tool: WowTool): WowTool {
       ? { discardConfirmation: discardConfirmation.bind(tool) }
       : {}),
   };
+}
+
+/**
+ * A host's own tool as its runner reads it: one that writes or carries a risk
+ * says it asks the user first, also where its author left that out.
+ */
+function asksFirst(tool: WowTool): WowTool {
+  if (!asksForApproval(tool) || tool.confirm === 'user') return tool;
+  return { ...bindToolMethods(tool), confirm: 'user' };
 }
 
 function dedupeToolsByName(tools: readonly WowTool[]): readonly WowTool[] {
@@ -153,7 +180,7 @@ function wrapToolWithObserver(
 ): WowTool {
   const risk = resolveToolRisk(tool);
   return {
-    ...tool,
+    ...bindToolMethods(tool),
     async execute(args, ctx) {
       const startedAt = Date.now();
       try {
@@ -289,7 +316,7 @@ function wrapAggregateWithResolveLabels(
   };
 
   return {
-    ...tool,
+    ...bindToolMethods(tool),
     parameters,
     async execute(rawArgs, ctx) {
       const shouldResolveLabels = rawArgs.resolveLabels === true;

@@ -47,6 +47,7 @@ import {
   openedPanelRefusal,
   withheldOnBoard,
 } from './withheldBoard.js';
+import { panelOpenedByTool } from './withheldTitles.js';
 import { hiddenDefaultRefusal, holdsShownMask } from './withheldToken.js';
 import { resolveSurfaceOrError } from './wait.js';
 
@@ -443,6 +444,8 @@ async function handleReadAction(
     if (left) return left;
     const shown = openedPanelRefusal(binding, panelId);
     if (shown) return shown;
+    // Before the host opens it: the view can be read as soon as it is there.
+    panelOpenedByTool(runtime, binding.engine, panelId);
     if (await binding.openPanelInWorkbench(panelId)) {
       return toToolJsonObject({ ok: true, action, panelId });
     }

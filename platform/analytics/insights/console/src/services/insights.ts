@@ -134,7 +134,7 @@ function insightsApp(
   storage?: Storage,
 ): WowViewApp {
   const viewStoreBasePath = config.viewStore.basePath || undefined;
-  const namespace = `wow-insights:${JSON.stringify([caller.tenant, caller.user])}`;
+  const namespace = "wow-insights";
 
   const remoteStore = config.viewStore.enabled
     ? new WowViewStore({
@@ -165,6 +165,8 @@ function insightsApp(
 
   const app = createWowViewApp({
     fetcher,
+    // Without the roles: a caller given another one keeps the views kept here.
+    callerKey: JSON.stringify([caller.tenant, caller.user]),
     resources: [{ definition: insightsDashboardDefinition }],
     datasets: {
       ...(wordings ? { wordings } : {}),

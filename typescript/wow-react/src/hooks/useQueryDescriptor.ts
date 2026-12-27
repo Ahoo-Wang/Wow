@@ -26,6 +26,11 @@ import { useTaggedResource } from '../internal/useTaggedResource.js';
 export interface UseQueryDescriptorOptions {
   /** Whether to fetch on mount and when `client` changes; `true` by default. */
   readonly enabled?: boolean;
+  /**
+   * What the descriptor depends on beside the client and the options, such as
+   * the caller in force: a change of it drops what was read and reads again.
+   */
+  readonly key?: string;
   /** Additional request options forwarded to `client.describe(...)`. */
   readonly requestOptions?: Omit<RequestOptions, 'signal'>;
 }
@@ -65,8 +70,11 @@ export interface UseQueryDescriptorReturn<
  * and exposes `readyClient` with {@link QueryModelClient.withDescriptor}
  * auto-applied so subsequent queries need no extra `describe()` round-trip.
  *
+ * What was read is dropped in the render that changes `client`, `key` or
+ * `requestOptions`, or turns `enabled` off: another caller may query other fields.
+ *
  * @param client - The {@link QueryModelClient} to describe, or `null`/`undefined` to stay idle
- * @param options - Optional enable flag and request options
+ * @param options - Optional enable flag, caller key, and request options
  * @experimental
  */
 export function useQueryDescriptor<
@@ -82,7 +90,7 @@ export function useQueryDescriptor<
     active,
     owner: client,
     subKey: client?.path,
-    clearWhenInactive: client == null,
+    key: options?.key,
     requestOptions: options?.requestOptions,
     fetch: async (version, requestOptions) => {
       const result = await client!.describe(version, requestOptions);

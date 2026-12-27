@@ -94,7 +94,12 @@ export function InsightsShell() {
           </div>
 
           <div className="flex items-center gap-2">
-            <label className="hidden items-center gap-1.5 text-xs text-muted-foreground md:inline-flex">
+            {/* What the views offer in this page and in the embed code, never
+                what the caller may do: every service authorizes that itself. */}
+            <label
+              title={messages.role.hint}
+              className="hidden items-center gap-1.5 text-xs text-muted-foreground md:inline-flex"
+            >
               <span>{messages.role.label}</span>
               <select
                 aria-label={messages.role.label}

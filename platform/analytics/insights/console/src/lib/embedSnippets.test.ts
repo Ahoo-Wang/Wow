@@ -42,7 +42,7 @@ describe("generateEmbedSnippet", () => {
 
     expect(code).toContain("@ahoo-wang/wow-view-engine/ui/embed");
     expect(code).toContain("<QuickAnalysis");
-    expect(code).toContain('dataset="orders.sales_summary"');
+    expect(code).toContain('dataset={"orders.sales_summary"}');
     expect(code).toContain("height: 480");
     expect(code).toContain('interaction="interactive"');
     expect(code).toContain('locale="zh-CN"');
@@ -60,7 +60,7 @@ describe("generateEmbedSnippet", () => {
     });
 
     expect(code).toContain("<QuickTable");
-    expect(code).toContain('dataset="inventory.stock_ledger"');
+    expect(code).toContain('dataset={"inventory.stock_ledger"}');
     expect(code).toContain('interaction="static"');
     expect(code).toContain('locale="en"');
     expect(code).toContain("messages={en}");
@@ -78,7 +78,9 @@ describe("generateEmbedSnippet", () => {
 
     expect(code).toContain("@ahoo-wang/wow-view-engine/ui/workbench");
     expect(code).toContain('rolePreset="viewer"');
-    expect(code).toContain('<DataWorkbench definitionId="orders.sales_summary" />');
+    expect(code).toContain(
+      '<DataWorkbench definitionId={"orders.sales_summary"} />',
+    );
   });
 
   it("generates one-stop createWowViewApp snippet with auto store fallback", () => {
@@ -97,4 +99,39 @@ describe("generateEmbedSnippet", () => {
     expect(code).not.toContain("bindEntity");
     expect(code).toContain('rolePreset="admin"');
   });
+
+  it.each([
+    [360.9, "height: 360 "],
+    [Number.NaN, "height: 480 "],
+    [Number.POSITIVE_INFINITY, "height: 480 "],
+  ])("writes the height %s as a whole number", (height, written) => {
+    for (const mode of ["quick-analysis", "quick-table"] as const)
+      expect(
+        generateEmbedSnippet({
+          mode,
+          datasetName: "orders.sales_summary",
+          height,
+          interactive: true,
+          locale: "en",
+          rolePreset: "viewer",
+        }),
+      ).toContain(written);
+  });
+
+  it.each(["quick-analysis", "quick-table", "view-host", "view-app"] as const)(
+    "escapes untrusted datasetName via JSON.stringify in JSX expression for %s",
+    (mode) => {
+      const malicious = 'orders" onClick={alert(1)} x="\n\\';
+      const code = generateEmbedSnippet({
+        mode,
+        datasetName: malicious,
+        height: 480,
+        interactive: true,
+        locale: "en",
+        rolePreset: "viewer",
+      });
+      expect(code).toContain(`{${JSON.stringify(malicious)}}`);
+      expect(code).not.toContain(`"${malicious}"`);
+    },
+  );
 });

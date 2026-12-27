@@ -28,6 +28,7 @@ import {
   type CatalogCommands,
 } from "@/views/catalogCommands.ts";
 import {
+  browserViewStore,
   catalogSources,
   createCatalogEngine,
   createCatalogViewStore,
@@ -137,12 +138,11 @@ export function createCatalogServices(
   const settings = settingsStore(fetcher);
   const viewStoreEnabled = config.viewStore.enabled;
   const viewStoreBasePath = config.viewStore.basePath;
-  const store = viewStoreEnabled
-    ? createCatalogViewStore(fetcher, callers.get, viewStoreBasePath)
-    : undefined;
   const engine = createCatalogEngine({
     ...sources,
-    ...(store ? { store } : {}),
+    store: viewStoreEnabled
+      ? createCatalogViewStore(fetcher, callers.get, viewStoreBasePath)
+      : browserViewStore(callers.get),
   });
   followSettings(settings, engine, sources.sources);
   const directory = datasetCatalogOf(new DatasetClient({ fetcher }));

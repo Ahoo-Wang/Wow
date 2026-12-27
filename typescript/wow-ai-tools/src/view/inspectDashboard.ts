@@ -33,7 +33,7 @@ import type {
 import { resolveDashboardFilterLookupModes } from './lookupModes.js';
 import { projectDashboardView, withheldInAnswer } from './projectedView.js';
 import { withheldOrUnnamed } from './withheldConditions.js';
-import { safePanelTitle, safeViewTitle } from './withheldTitles.js';
+import { safePanelTitle } from './withheldTitles.js';
 import { answerOnPanel } from './withheldBoard.js';
 import {
   analysisMarks,
@@ -508,16 +508,11 @@ export function buildDashboardInspect({
         return toToolJsonObject({
           id: panel.id,
           kind: 'view',
-          title:
-            panel.title !== undefined
-              ? safePanelTitle(panel.title, panelState.runtime, {
-                  panel,
-                  board: binding.runtime,
-                  engine: binding.engine,
-                })
-              : panelState.runtime
-                ? safeViewTitle(panelState.runtime, binding.engine)
-                : panel.id,
+          title: safePanelTitle(panel.title, panelState.runtime, {
+            panel,
+            board: binding.runtime,
+            engine: binding.engine,
+          }),
           tabId: panelState.tab,
           layout: {
             x: panel.layout.x,

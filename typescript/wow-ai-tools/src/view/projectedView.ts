@@ -170,7 +170,7 @@ export function projectRecordView(
       ? REDACTED_VALUE
       : searched;
   const title = options.engine
-    ? safeViewTitle(runtime, options.engine)
+    ? safeViewTitle(runtime, options.engine, options.withheldScope)
     : snap.title;
   return {
     kind: 'record',
@@ -251,7 +251,7 @@ export function projectAnalysisView(
     };
   });
   const title = options.engine
-    ? safeViewTitle(runtime, options.engine)
+    ? safeViewTitle(runtime, options.engine, options.withheldScope)
     : snap.title;
   return {
     kind: 'analysis',

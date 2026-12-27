@@ -153,7 +153,7 @@ function makeOrderAggregateDescriptor(): QueryModelDescriptor {
         aliases: [],
       },
       {
-        path: 'secret_owner_id',
+        path: 'vip_owner_id',
         types: [QueryValueTypes.STRING],
         kind: QueryValueKind.SCALAR,
         nullable: false,
@@ -303,8 +303,8 @@ function makeOrdersLabelDef(
         ],
       },
       {
-        name: 'secret_owner_id',
-        label: 'Secret Owner',
+        name: 'vip_owner_id',
+        label: 'VIP Owner',
         kind: 'reference',
         remote: 'users',
         sensitivity: { level: 'pii', comparable: false },
@@ -487,8 +487,8 @@ describe('composeWowTools wow_aggregate resolveLabels (5a)', () => {
 
   it('resolves static, localized, remote, and element group labels when resolveLabels: true, leaves default/false untouched, and reports observations', async () => {
     let rowsToReturn: readonly ToolJsonObject[] = [
-      { owner: 'AZV', st: 'NEW', sec: 'SEC1', day: '2026-09-17', total: 500 },
-      { owner: '1ZD', st: 'PAID', sec: 'SEC2', day: '2026-09-18', total: 300 },
+      { owner: 'AZV', st: 'NEW', vip: '1ZD', day: '2026-09-17', total: 500 },
+      { owner: '1ZD', st: 'PAID', vip: 'AZV', day: '2026-09-18', total: 300 },
     ];
     mockAggregateFetch(() => rowsToReturn);
 
@@ -544,8 +544,8 @@ describe('composeWowTools wow_aggregate resolveLabels (5a)', () => {
         { type: AggregationGroupType.TERMS, field: 'status', alias: 'st' },
         {
           type: AggregationGroupType.TERMS,
-          field: 'secret_owner_id',
-          alias: 'sec',
+          field: 'vip_owner_id',
+          alias: 'vip',
         },
         {
           type: AggregationGroupType.DATE_HISTOGRAM,
@@ -588,13 +588,13 @@ describe('composeWowTools wow_aggregate resolveLabels (5a)', () => {
       callCtx(),
     )) as ToolJsonObject;
     expect(resolvedOut.ok).toBe(true);
+    // None for `vip`, whose field the definition withholds, though it is the
+    // same people's.
     expect(resolvedOut.resolvedLabels).toEqual({
       owner: { AZV: '张三', '1ZD': '李四' },
       st: { NEW: '新建', PAID: 'Paid' },
     });
-    expect(resolvedOut.warnings).toEqual([
-      expect.stringContaining('[REDACTED]'),
-    ]);
+    expect(resolvedOut.warnings).toBeUndefined();
     expect(resolveSpy).toHaveBeenCalledTimes(1);
 
     rowsToReturn = [{ cat: 'HW', owner: 'AZV', cnt: 2 }];

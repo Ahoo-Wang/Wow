@@ -26,7 +26,10 @@ import {
   PROBLEM_CODE_HINTS,
   VIOLATION_HINTS,
 } from './errorHintCatalog.js';
-import { isConfidentialSensitivity } from './fieldLookup.js';
+import {
+  isConfidentialSensitivity,
+  isSensitiveFieldPath,
+} from './fieldLookup.js';
 import type { WowToolErrorOutput } from './types.js';
 
 export {
@@ -134,7 +137,12 @@ function suggestProjectableFor(
 ): string {
   if (!descriptor || !path) return VIOLATION_HINTS['not-projectable'];
   const allProjectable = descriptor.fields
-    .filter(f => !isConfidentialSensitivity(f.sensitivity) && f.project)
+    .filter(
+      f =>
+        !isConfidentialSensitivity(f.sensitivity) &&
+        !isSensitiveFieldPath(f.path) &&
+        f.project,
+    )
     .map(f => f.path);
   const projectableSet = new Set(allProjectable);
   const ancestors: string[] = [];

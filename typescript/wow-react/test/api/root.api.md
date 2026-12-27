@@ -114,6 +114,7 @@ export function useDatasets(client: DatasetClient | null | undefined, options?: 
 // @public
 export interface UseDatasetsOptions {
     readonly enabled?: boolean;
+    readonly key?: string;
     readonly requestOptions?: Omit<RequestOptions, 'signal'>;
     readonly tag?: string;
 }
@@ -163,6 +164,7 @@ export function useQueryDescriptor<R = Record<string, unknown>, FIELDS extends s
 // @public
 export interface UseQueryDescriptorOptions {
     readonly enabled?: boolean;
+    readonly key?: string;
     readonly requestOptions?: Omit<RequestOptions, 'signal'>;
 }
 

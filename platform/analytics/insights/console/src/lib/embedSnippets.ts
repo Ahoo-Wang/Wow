@@ -28,13 +28,22 @@ export interface EmbedSnippetOptions {
   readonly rolePreset: EmbedRolePreset;
 }
 
+const DEFAULT_HEIGHT = 480;
+
 /**
  * Generates copy-ready React/TypeScript embed snippets targeting the public
  * `@ahoo-wang/wow-view-engine` sub-entries without duplicating a second engine.
+ *
+ * The code is pasted and run, and a dataset's name comes from whichever service
+ * listed it: it is written as a string literal in braces, which JSX reads no
+ * markup or expression out of, and the height as a whole number.
  */
 export function generateEmbedSnippet(options: EmbedSnippetOptions): string {
-  const { mode, datasetName, height, interactive, locale, rolePreset } =
-    options;
+  const { mode, interactive, locale, rolePreset } = options;
+  const dataset = `{${JSON.stringify(options.datasetName)}}`;
+  const height = Number.isFinite(options.height)
+    ? Math.trunc(options.height)
+    : DEFAULT_HEIGHT;
   const messagesImport = locale === "zh-CN" ? "zhCN" : "en";
   const interactionProp = interactive
     ? 'interaction="interactive"'
@@ -54,7 +63,7 @@ export function generateEmbedSnippet(options: EmbedSnippetOptions): string {
         `    <div style={{ height: ${height} }}>`,
         `      <QuickAnalysis`,
         `        fetcher={fetcher}`,
-        `        dataset="${datasetName}"`,
+        `        dataset=${dataset}`,
         `        size="fill"`,
         `        ${interactionProp}`,
         `        locale="${locale}"`,
@@ -78,7 +87,7 @@ export function generateEmbedSnippet(options: EmbedSnippetOptions): string {
         `    <div style={{ height: ${height} }}>`,
         `      <QuickTable`,
         `        fetcher={fetcher}`,
-        `        dataset="${datasetName}"`,
+        `        dataset=${dataset}`,
         `        size="fill"`,
         `        ${interactionProp}`,
         `        locale="${locale}"`,
@@ -116,7 +125,7 @@ export function generateEmbedSnippet(options: EmbedSnippetOptions): string {
         `      rolePreset="${rolePreset}"`,
         `      tokenSource="auto"`,
         `    >`,
-        `      <DataWorkbench definitionId="${datasetName}" />`,
+        `      <DataWorkbench definitionId=${dataset} />`,
         `    </ViewHost>`,
         `  );`,
         `}`,
@@ -147,7 +156,7 @@ export function generateEmbedSnippet(options: EmbedSnippetOptions): string {
         `  const datasets = useDatasets(app.datasets!);`,
         `  return (`,
         `    <ViewHost app={app} locale="${locale}" messages={${messagesImport}} rolePreset="${rolePreset}" tokenSource="auto">`,
-        `      <DatasetWorkbench datasets={datasets} datasetId="${datasetName}" />`,
+        `      <DatasetWorkbench datasets={datasets} datasetId=${dataset} />`,
         `    </ViewHost>`,
         `  );`,
         `}`,

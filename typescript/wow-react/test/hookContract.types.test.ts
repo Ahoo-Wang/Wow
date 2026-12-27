@@ -108,7 +108,7 @@ type CursorReturnKeys =
 /** The query the cursor hook takes: the hook owns the cursor. */
 type PageQuery = Omit<CursorQuery<Fields>, 'cursor'>;
 /** What `useDatasets` takes and returns. */
-type DatasetsOptionKeys = 'tag' | 'enabled' | 'requestOptions';
+type DatasetsOptionKeys = 'tag' | 'enabled' | 'key' | 'requestOptions';
 type DatasetsReturnKeys =
   | 'datasets'
   | 'missing'
@@ -118,7 +118,7 @@ type DatasetsReturnKeys =
   | 'problem'
   | 'reload';
 /** What `useQueryDescriptor` takes and returns. */
-type QueryDescriptorOptionKeys = 'enabled' | 'requestOptions';
+type QueryDescriptorOptionKeys = 'enabled' | 'key' | 'requestOptions';
 type QueryDescriptorReturnKeys =
   | 'descriptor'
   | 'version'

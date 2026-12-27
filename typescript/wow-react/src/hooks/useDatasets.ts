@@ -32,6 +32,11 @@ export interface UseDatasetsOptions {
   readonly tag?: string;
   /** Whether to fetch on mount and when inputs change; `true` by default. */
   readonly enabled?: boolean;
+  /**
+   * What the datasets served depend on beside the client and the options, such
+   * as the caller in force: a change of it drops what was read and reads again.
+   */
+  readonly key?: string;
   /** Additional request options forwarded to `client.listTagged(...)`. */
   readonly requestOptions?: Omit<RequestOptions, 'signal'>;
 }
@@ -66,8 +71,11 @@ export interface UseDatasetsReturn {
  * {@link DatasetClient}, supporting optional `tag` filtering and `ETag`/304
  * reloads.
  *
+ * What was read is dropped in the render that changes `client`, `tag`, `key` or
+ * `requestOptions`, or turns `enabled` off: another caller sees other datasets.
+ *
  * @param client - The {@link DatasetClient} to fetch through, or `null`/`undefined` to stay idle
- * @param options - Optional tag filter, enable flag, and request options
+ * @param options - Optional tag filter, enable flag, caller key, and request options
  * @experimental
  */
 export function useDatasets(
@@ -81,7 +89,7 @@ export function useDatasets(
     active,
     owner: client,
     subKey: tag,
-    clearWhenInactive: client == null,
+    key: options?.key,
     requestOptions: options?.requestOptions,
     fetch: async (version, requestOptions) => {
       const result = await client!.listTagged(version, {

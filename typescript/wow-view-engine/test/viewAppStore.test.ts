@@ -22,6 +22,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
+  probeRemoteViewStoreCapabilities,
   ViewStoreError,
   type CapabilityAwareViewStore,
   type ViewStore,
@@ -99,7 +100,7 @@ const view = (title: string, scope: 'personal' | 'shared') => ({
 
 /** A server's store that holds a personal and a shared view. */
 async function server(
-  capabilities?: () => Promise<ViewStoreCapabilitiesSnapshot>,
+  capabilities?: CapabilityAwareViewStore['capabilities'],
   more: Partial<ViewStore> = {},
 ) {
   const backing = new MemoryViewStore();
@@ -478,9 +479,11 @@ describe('the store `auto` chooses', () => {
     ['no capabilities', () => Promise.resolve(answer(200, { ok: 1 })), null],
     ['no answer', () => Promise.reject(new TypeError('timeout')), null],
   ] as const)('for a probe answered with %s', async (_probe, probe, tier) => {
-    const { remote } = await server();
+    const { remote } = await server(opts =>
+      probeRemoteViewStoreCapabilities({ fetch: probe }, undefined, opts),
+    );
     const { map, options } = browser();
-    const { app } = appOver({ kind: 'auto', remote, ...options }, probe);
+    const { app } = appOver({ kind: 'auto', remote, ...options });
     const { store } = app.engine;
     const write = () =>
       store.create(view('New', 'personal'), { requestId: 'r1' });
@@ -575,5 +578,143 @@ describe('forgetCaller()', () => {
         false,
       );
     }
+  });
+});
+
+describe('custom remote without capabilities and callerKey namespace isolation', () => {
+  it('uses a custom remote without capabilities() directly in auto mode without probing Wow URL', async () => {
+    const { remote } = await server();
+    const { app, fetch } = appOver({ kind: 'auto', remote });
+    const ready = await app.ready();
+    expect(ready.storeTier).toBe('remote');
+    expect(ready.capabilities).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    expect((await app.engine.store.list('orders')).items).toHaveLength(2);
+  });
+
+  it('uses one that is this browser’s as a local store', async () => {
+    const { remote } = await server(undefined, { local: true });
+    const { app } = appOver(auto(remote));
+    expect(await app.ready()).toMatchObject({ storeTier: 'local' });
+  });
+
+  it.each([
+    [
+      ' own ',
+      '["t1","ada"]',
+      `wow.views:own:${encodeURIComponent('["t1","ada"]')}`,
+    ],
+    ['own', undefined, 'wow.views:own'],
+    [undefined, 'ada', 'wow.views:wow-app:ada'],
+    ['own', 'ada ', 'wow.views:own:ada%20'],
+    [undefined, 'ada\n', 'wow.views:wow-app:ada%0A'],
+    ['a', 'b:c', 'wow.views:a:b%3Ac'],
+    ['a:b', 'c', 'wow.views:a%3Ab:c'],
+  ])(
+    'keeps the views of namespace %j and callerKey %j under %s',
+    async (namespace, callerKey, key) => {
+      const { map, options } = browser();
+      const app = createWowViewApp({
+        fetcher: { fetch: vi.fn() } as unknown as WowViewAppOptions['fetcher'],
+        ...(callerKey === undefined ? {} : { callerKey }),
+        store: {
+          kind: 'local',
+          ...(namespace === undefined ? {} : { namespace }),
+          ...options,
+        },
+      });
+      apps.push(app);
+      await app.engine.store.create(view('Mine', 'personal'), {
+        requestId: 'r1',
+      });
+      expect([...map.keys()]).toEqual([key]);
+    },
+  );
+
+  it('refuses an empty namespace or a blank callerKey', () => {
+    expect(() =>
+      createWowViewApp({
+        fetcher: { fetch: vi.fn() } as unknown as WowViewAppOptions['fetcher'],
+        callerKey: 'ada',
+        store: { kind: 'local', namespace: ' ' },
+      }),
+    ).toThrow('non-empty namespace');
+    expect(() =>
+      createWowViewApp({
+        fetcher: { fetch: vi.fn() } as unknown as WowViewAppOptions['fetcher'],
+        callerKey: '   ',
+        store: { kind: 'local', namespace: 'own' },
+      }),
+    ).toThrow('non-empty callerKey');
+  });
+
+  it('isolates local and auto-fallback stores by callerKey even when explicit namespace is provided, and omits callerKey on WowViewApp', async () => {
+    const sharedStorage = browser();
+    const makeApp = (
+      callerKey: string,
+      store: WowViewAppStoreOption,
+    ): WowViewApp => {
+      const app = createWowViewApp({
+        fetcher: {
+          fetch: vi.fn(() => Promise.resolve(answer(404))),
+        } as unknown as WowViewAppOptions['fetcher'],
+        callerKey,
+        store,
+        resources: [
+          {
+            definition: ordersDefinition(),
+            source: { aggregate: vi.fn(), list: vi.fn() } as never,
+          },
+        ],
+      });
+      apps.push(app);
+      return app;
+    };
+
+    // 1. Explicit local namespace + distinct callerKeys
+    const localAlice = makeApp('alice', {
+      kind: 'local',
+      namespace: 'shared-ns',
+      ...sharedStorage.options,
+    });
+    const localBob = makeApp('bob', {
+      kind: 'local',
+      namespace: 'shared-ns',
+      ...sharedStorage.options,
+    });
+    expect('callerKey' in localAlice).toBe(false);
+    await localAlice.engine.store.create(view('Alice Local', 'personal'), {
+      requestId: 'a-1',
+    });
+    expect(
+      (await localBob.engine.store.list('orders')).items.map(i => i.title),
+    ).toEqual([]);
+
+    // 2. Auto fallback to local with explicit namespace + distinct callerKeys
+    const autoStorage = browser();
+    const unavailableA = (await server(says({ available: false }))).remote;
+    const unavailableB = (await server(says({ available: false }))).remote;
+    const autoAlice = makeApp('alice', {
+      kind: 'auto',
+      remote: unavailableA,
+      namespace: 'auto-ns',
+      fallback: 'local',
+      ...autoStorage.options,
+    });
+    const autoBob = makeApp('bob', {
+      kind: 'auto',
+      remote: unavailableB,
+      namespace: 'auto-ns',
+      fallback: 'local',
+      ...autoStorage.options,
+    });
+    expect((await autoAlice.ready()).storeTier).toBe('local');
+    expect((await autoBob.ready()).storeTier).toBe('local');
+    await autoAlice.engine.store.create(view('Alice Auto', 'personal'), {
+      requestId: 'a-2',
+    });
+    expect(
+      (await autoBob.engine.store.list('orders')).items.map(i => i.title),
+    ).toEqual([]);
   });
 });

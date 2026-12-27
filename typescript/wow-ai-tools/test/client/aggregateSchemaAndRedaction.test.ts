@@ -338,48 +338,24 @@ describe('#9663 #3b: wow_aggregate redacts aliased sensitive/masked/derived fiel
     vi.unstubAllGlobals();
   });
 
-  it('maps group, metric, expression, orderBy, element-scoped, and derived aliases to source sensitivity in wow_aggregate', async () => {
+  it('maps group, metric, expression, orderBy, element-scoped, and derived aliases to source sensitivity, and wow_aggregate refuses each source named like a credential', async () => {
     const descriptor = makeOrderDescriptor();
+    const lookup = fieldLookupOf(descriptor);
+    const post = vi.fn();
     stubFetch(req => {
       if (req.method === 'GET' && req.url.endsWith('/query')) {
         return jsonResponse(descriptor);
       }
-      if (req.method === 'POST' && req.url.endsWith('/query')) {
-        const body = (
-          typeof req.body === 'string' ? JSON.parse(req.body) : req.body
-        ) as {
-          elements?: unknown[];
-          query?: AggregationQuery;
-        };
-        const q = body.query ?? body;
-        if (q.elements && q.elements.length > 0) {
-          return jsonResponse({
-            rows: [
-              {
-                g_root: 'ACTIVE',
-                g_el: 'tok-999',
-                m_cnt: 3,
-              },
-            ],
-          });
-        }
-        return jsonResponse({
-          rows: [
-            {
-              g0: 'sk-live-secret',
-              g_expr: 42,
-              m_any: 'sk-live-secret',
-              m_edge: 'ACTIVE',
-              m_num: 900,
-              m_safe: 120,
-              m_derived: 901,
-              m_win: 900,
-            },
-          ],
-        });
-      }
-      return new Response(null, { status: 404 });
+      post(req.body);
+      return jsonResponse({ rows: [] });
     });
+    /** The aliases of `query` whose values would be redacted. */
+    const redacted = (query: AggregationQuery) => {
+      const confidential = confidentialPathsOf(descriptor);
+      return [
+        ...buildEffectiveConfidentialPaths(query, confidential, lookup),
+      ].filter(path => !confidential.has(path));
+    };
 
     const tools = createWowClientTools({
       services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
@@ -389,116 +365,131 @@ describe('#9663 #3b: wow_aggregate redacts aliased sensitive/masked/derived fiel
     const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
 
     // 1. Sensitive-named fields aliased as benign g0 / g_expr / m_any / m_edge / m_num / m_derived / m_win
+    const byCredentials = {
+      groupBy: [
+        {
+          type: AggregationGroupType.TERMS,
+          field: 'state.apiKey',
+          alias: 'g0',
+        },
+        {
+          type: AggregationGroupType.TERMS,
+          expression: {
+            type: AggregationExpressionType.FIELD,
+            field: 'state.secretScore',
+          },
+          alias: 'g_expr',
+        },
+      ],
+      metrics: [
+        {
+          type: AggregationMetricType.ANY,
+          field: 'state.apiKey',
+          alias: 'm_any',
+        },
+        {
+          type: AggregationMetricType.FIRST,
+          field: 'state.status',
+          orderBy: 'state.apiKey',
+          alias: 'm_edge',
+        },
+        {
+          type: AggregationMetricType.NUMERIC,
+          function: AggregationFunction.SUM,
+          expression: {
+            type: AggregationExpressionType.FIELD,
+            field: 'state.secretScore',
+          },
+          alias: 'm_num',
+        },
+        {
+          type: AggregationMetricType.NUMERIC,
+          function: AggregationFunction.SUM,
+          expression: {
+            type: AggregationExpressionType.FIELD,
+            field: 'state.amount',
+          },
+          alias: 'm_safe',
+        },
+        {
+          type: AggregationMetricType.DERIVED,
+          alias: 'm_derived',
+          expression: {
+            type: DerivedExpressionType.BINARY,
+            operator: 'add',
+            left: { type: DerivedExpressionType.METRIC_REF, metric: 'm_num' },
+            right: { type: DerivedExpressionType.CONSTANT, value: 1 },
+          },
+        },
+        {
+          type: AggregationMetricType.DERIVED,
+          alias: 'm_win',
+          expression: {
+            type: DerivedExpressionType.TOTAL,
+            metric: 'm_num',
+          },
+        },
+      ],
+    } as unknown as AggregationQuery;
+    expect(redacted(byCredentials)).toEqual([
+      'g0',
+      'g_expr',
+      'm_any',
+      'm_edge',
+      'm_num',
+      'm_derived',
+      'm_win',
+    ]);
     const res = (await agg.execute(
-      {
-        target,
-        groupBy: [
-          {
-            type: AggregationGroupType.TERMS,
-            field: 'state.apiKey',
-            alias: 'g0',
-          },
-          {
-            type: AggregationGroupType.TERMS,
-            expression: {
-              type: AggregationExpressionType.FIELD,
-              field: 'state.secretScore',
-            },
-            alias: 'g_expr',
-          },
-        ],
-        metrics: [
-          {
-            type: AggregationMetricType.ANY,
-            field: 'state.apiKey',
-            alias: 'm_any',
-          },
-          {
-            type: AggregationMetricType.FIRST,
-            field: 'state.status',
-            orderBy: 'state.apiKey',
-            alias: 'm_edge',
-          },
-          {
-            type: AggregationMetricType.NUMERIC,
-            function: AggregationFunction.SUM,
-            expression: {
-              type: AggregationExpressionType.FIELD,
-              field: 'state.secretScore',
-            },
-            alias: 'm_num',
-          },
-          {
-            type: AggregationMetricType.NUMERIC,
-            function: AggregationFunction.SUM,
-            expression: {
-              type: AggregationExpressionType.FIELD,
-              field: 'state.amount',
-            },
-            alias: 'm_safe',
-          },
-          {
-            type: AggregationMetricType.DERIVED,
-            alias: 'm_derived',
-            expression: {
-              type: DerivedExpressionType.BINARY,
-              operator: 'add',
-              left: { type: DerivedExpressionType.METRIC_REF, metric: 'm_num' },
-              right: { type: DerivedExpressionType.CONSTANT, value: 1 },
-            },
-          },
-          {
-            type: AggregationMetricType.DERIVED,
-            alias: 'm_win',
-            expression: {
-              type: DerivedExpressionType.TOTAL,
-              metric: 'm_num',
-            },
-          },
-        ],
-      },
+      { target, ...(byCredentials as unknown as ToolJsonObject) },
       createCallContext(),
     )) as ToolJsonObject;
-
-    expect(res, JSON.stringify(res)).toMatchObject({ ok: true });
-    const row = (res.rows as ToolJsonObject[])[0];
-    expect(row.g0).toBe(REDACTED_VALUE);
-    expect(row.g_expr).toBe(REDACTED_VALUE);
-    expect(row.m_any).toBe(REDACTED_VALUE);
-    expect(row.m_edge).toBe(REDACTED_VALUE);
-    expect(row.m_num).toBe(REDACTED_VALUE);
-    expect(row.m_derived).toBe(REDACTED_VALUE);
-    expect(row.m_win).toBe(REDACTED_VALUE);
-    expect(row.m_safe).toBe(120);
+    expect(res).toMatchObject({
+      ok: false,
+      code: 'validation_failed',
+      details: {
+        // The group and metric on each: apiKey thrice, secretScore twice.
+        issues: [
+          'Field "state.apiKey" is sensitive and cannot be aggregated.',
+          'Field "state.secretScore" is sensitive and cannot be aggregated.',
+          'Field "state.apiKey" is sensitive and cannot be aggregated.',
+          'Field "state.apiKey" is sensitive and cannot be aggregated.',
+          'Field "state.secretScore" is sensitive and cannot be aggregated.',
+        ],
+      },
+    });
+    // The fields it suggests instead name none that it would refuse.
+    expect(String(res.hints)).toContain('state.amount');
+    expect(String(res.hints)).not.toMatch(/apiKey|secretScore|secretToken/);
 
     // 2. Element-scoped sensitive field vs root-scoped safe field
+    const byElement = {
+      elements: [{ path: 'state.items' }],
+      groupBy: [
+        {
+          type: AggregationGroupType.TERMS,
+          field: 'state.status',
+          scope: AggregationGroupScope.ROOT,
+          alias: 'g_root',
+        },
+        {
+          type: AggregationGroupType.TERMS,
+          field: 'secretToken',
+          alias: 'g_el',
+        },
+      ],
+      metrics: [{ type: AggregationMetricType.COUNT, alias: 'm_cnt' }],
+    } as unknown as AggregationQuery;
+    expect(redacted(byElement)).toEqual(['g_el']);
     const elRes = (await agg.execute(
-      {
-        target,
-        elements: [{ path: 'state.items' }],
-        groupBy: [
-          {
-            type: AggregationGroupType.TERMS,
-            field: 'state.status',
-            scope: AggregationGroupScope.ROOT,
-            alias: 'g_root',
-          },
-          {
-            type: AggregationGroupType.TERMS,
-            field: 'secretToken',
-            alias: 'g_el',
-          },
-        ],
-        metrics: [{ type: AggregationMetricType.COUNT, alias: 'm_cnt' }],
-      },
+      { target, ...(byElement as unknown as ToolJsonObject) },
       createCallContext(),
     )) as ToolJsonObject;
-
-    expect(elRes.ok).toBe(true);
-    const elRow = (elRes.rows as ToolJsonObject[])[0];
-    expect(elRow.g_root).toBe('ACTIVE');
-    expect(elRow.g_el).toBe(REDACTED_VALUE);
-    expect(elRow.m_cnt).toBe(3);
+    expect(elRes).toMatchObject({
+      ok: false,
+      message: 'Field "secretToken" is sensitive and cannot be aggregated.',
+    });
+    expect(post).not.toHaveBeenCalled();
   });
 
   it('buildEffectiveConfidentialPaths covers descriptor maskedColumns, confidential canonical paths via alias, and scoped confidential paths', () => {
@@ -675,10 +666,11 @@ describe('wow_aggregate numeric metric top-level field schema & safe normalizati
       alias: 'total',
       filter: { op: 'eq', field: 'state.status', value: 'PAID' },
     };
+    // Its field may be aggregated; its alias is named like a credential.
     const originalSecretMetric = {
       type: 'numeric',
       function: 'sum',
-      field: 'state.secretScore',
+      field: 'state.amount',
       alias: 'secretTotal',
     };
     const originalMetrics = [
@@ -727,11 +719,11 @@ describe('wow_aggregate numeric metric top-level field schema & safe normalizati
     expect(sent.metrics[2]).toEqual({
       type: 'numeric',
       function: 'sum',
-      expression: { type: 'field', field: 'state.secretScore' },
+      expression: { type: 'field', field: 'state.amount' },
       alias: 'secretTotal',
     });
 
-    // Downstream redaction still protected alias derived from sensitive field
+    // Downstream redaction still protected the alias
     const rows = res.rows as ToolJsonObject[];
     expect(rows[0].total).toBe('120');
     expect(rows[0].secretTotal).toBe(REDACTED_VALUE);
@@ -742,7 +734,7 @@ describe('wow_aggregate numeric metric top-level field schema & safe normalizati
       'Normalized metrics[0] (type "numeric"): moved top-level "field" ("state.amount") to expression: { type: "field", field: "state.amount" }. Prefer the expression form directly.',
     );
     expect(warnings).toContain(
-      'Normalized metrics[2] (type "numeric"): moved top-level "field" ("state.secretScore") to expression: { type: "field", field: "state.secretScore" }. Prefer the expression form directly.',
+      'Normalized metrics[2] (type "numeric"): moved top-level "field" ("state.amount") to expression: { type: "field", field: "state.amount" }. Prefer the expression form directly.',
     );
     expect(warnings.some(w => w.includes('Result reached limit (1)'))).toBe(
       true,
