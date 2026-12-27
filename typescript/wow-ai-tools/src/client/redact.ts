@@ -11,11 +11,8 @@
  * limitations under the License.
  */
 
-import {
-  type FieldLookup,
-  fieldLookupOf,
-  type QueryModelDescriptor,
-} from '@ahoo-wang/wow-client/dsl';
+import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
+import { type FieldLookup, fieldLookupOf } from '@ahoo-wang/wow-client/spi';
 
 import type { ToolJsonValue } from '../core/contract.js';
 import { maskConditions, type WithholdsPath } from '../core/maskConditions.js';

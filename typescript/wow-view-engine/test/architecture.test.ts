@@ -1069,6 +1069,7 @@ describe('architecture', () => {
       // named integration modules below (D623/D624):
       // - `runtime/requestId.ts`: `newRequestId` (UUIDv7 alignment).
       // - `runtime/settleAction.ts`: `mayHaveCommitted` from `/errors` (zero HTTP code).
+      // - `capabilities/match.ts`: `resolveModelField` from `/spi` (zero HTTP code).
       // - Dataset directory cache, view-store capabilities probe,
       //   `createWowViewApp`, and `QuickAnalysis` / `useQuickDataset`: use the
       //   L0 `DatasetClient` contract from `@ahoo-wang/wow-client`.
@@ -1091,6 +1092,12 @@ describe('architecture', () => {
         !entry.namespace &&
         entry.names.length === 1 &&
         entry.names[0] === 'mayHaveCommitted';
+      const fieldLookup = (file: SourceFile, entry: Import) =>
+        relative(src, file.path) === join('capabilities', 'match.ts') &&
+        entry.specifier === `${WOW}/spi` &&
+        !entry.namespace &&
+        entry.names.length === 1 &&
+        entry.names[0] === 'resolveModelField';
       const datasetIntegration = (file: SourceFile, entry: Import) =>
         allowedRootFiles.has(relative(src, file.path)) &&
         entry.specifier === WOW &&
@@ -1103,6 +1110,7 @@ describe('architecture', () => {
               entry.specifier !== `${WOW}/dsl` &&
               !requestIds(file, entry) &&
               !actionOutcome(file, entry) &&
+              !fieldLookup(file, entry) &&
               !datasetIntegration(file, entry),
           )
           .map(({ specifier }) => `${describePath(file)} -> ${specifier}`),

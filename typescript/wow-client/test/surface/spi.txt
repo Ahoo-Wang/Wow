@@ -1,0 +1,14 @@
+# @ahoo-wang/wow-client/spi — from src/spi.ts.
+# Written by test/publicSurface.test.ts; a change here is a change to
+# the public surface.
+type  FieldLookup
+type  ManifestSchemaDefs
+type  ManifestSchemaObject
+type  ModelField
+value computedNames
+value fieldLookupOf
+value isComputed
+value isNullAlternative
+value requiredInputNames
+value resolveModelField
+value schemaPartsOf

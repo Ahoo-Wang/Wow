@@ -16,6 +16,7 @@ import {
   DEFAULT_RUNTIME_LIMITS,
   SYSTEM_INSTANCE_ID_SEPARATOR,
   TEMPORAL_FIELD_KIND_IDS,
+  VIEW_DEFINITION_FEATURES,
   isFieldlessKind,
   isWithheldField,
   type AnalysisCapability,
@@ -27,7 +28,11 @@ import {
   type RuntimeLimits,
   type ViewDefinition,
 } from '../model/index.js';
-import { issue, type FieldKindRegistry } from '../filter/index.js';
+import {
+  issue,
+  validateRequires,
+  type FieldKindRegistry,
+} from '../filter/index.js';
 import { laneFields } from '../record/index.js';
 import { analysisScope } from '../analysis/index.js';
 import { offerIssues } from '../analysis/validateOffers.js';
@@ -70,6 +75,15 @@ export function validateDefinition(
   kinds: FieldKindRegistry,
   options: ValidateDefinitionOptions = {},
 ): Issue[] {
+  // A definition that requires what this release does not understand may have
+  // any shape: nothing else is said of it, and it is not usable.
+  const requires = validateRequires(
+    definition.requires,
+    'definition',
+    VIEW_DEFINITION_FEATURES,
+  );
+  if (requires.length > 0) return requires;
+
   const limits = { ...DEFAULT_RUNTIME_LIMITS, ...options.limits };
   const issues: Issue[] = [];
 

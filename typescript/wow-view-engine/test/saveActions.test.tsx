@@ -669,6 +669,26 @@ describe('WriteOutcome', () => {
     expect((await store.get('orders-1')).revision).toBe('3');
   });
 
+  it('shows the refusal under the conflict band when overwrite is refused for unknown requires', async () => {
+    const { store, runtime } = await open();
+    await store.save(
+      'orders-1',
+      { ...recordConfig({ pageSize: 30 }), requires: ['future-v2'] },
+      '1',
+      { requestId: 'remote-future' },
+    );
+    editIt(runtime);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByRole('button', { name: 'Keep mine' });
+    await clickWhenEnabled('Keep mine');
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Keep mine' }));
+
+    await screen.findByText(/future-v2/);
+    expect((await store.get('orders-1')).revision).toBe('2');
+  });
+
   it('lets the conflict be settled by making a copy instead', async () => {
     const { store } = await conflicted();
 

@@ -105,6 +105,7 @@ export const ENTRIES = [
   ['@ahoo-wang/wow-client/errors', 'WowProblemError'],
   ['@ahoo-wang/wow-client/testing', 'developmentCaller'],
   ['@ahoo-wang/wow-client/routes', 'ServiceRoutes'],
+  ['@ahoo-wang/wow-client/spi', 'fieldLookupOf'],
   ['@ahoo-wang/wow-react', 'usePagedQuery'],
   ['@ahoo-wang/wow-generator', 'CodeGenerator'],
   ['@ahoo-wang/wow-view-engine', 'ViewEngine'],
@@ -244,6 +245,7 @@ import { filter } from '@ahoo-wang/wow-client/dsl';
 import { WowProblemError, isWowProblemError, isCommandRejectedError } from '@ahoo-wang/wow-client/errors';
 import { developmentCaller } from '@ahoo-wang/wow-client/testing';
 import { ServiceRoutes } from '@ahoo-wang/wow-client/routes';
+import { fieldLookupOf } from '@ahoo-wang/wow-client/spi';
 import { createWowClientTools } from '@ahoo-wang/wow-ai-tools/client';
 import { CodeGenerator } from '@ahoo-wang/wow-generator';
 
@@ -261,6 +263,8 @@ export const commands = new CommandClient(42);
 export const caller = developmentCaller({ tenant: 't' });
 // @ts-expect-error the service routes take client options, not a number
 export const routes = new ServiceRoutes(42);
+// @ts-expect-error a field lookup reads a query model's descriptor, not a number
+export const fieldLookup = fieldLookupOf(42);
 // @ts-expect-error client tools take options, not a number
 export const clientTools = createWowClientTools(42);
 `;

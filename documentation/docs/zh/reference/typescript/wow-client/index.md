@@ -1,6 +1,6 @@
 ---
 title: 'wow-client 参考'
-description: '@ahoo-wang/wow-client 包：它的五个入口、各自导出什么，以及生成的符号索引和 API 报告在哪里。'
+description: '@ahoo-wang/wow-client 包：它的六个入口、各自导出什么，以及生成的符号索引和 API 报告在哪里。'
 ---
 
 # wow-client 参考
@@ -16,12 +16,13 @@ description: '@ahoo-wang/wow-client 包：它的五个入口、各自导出什�
 | `@ahoo-wang/wow-client/errors` | 错误类（`WowProblemError`、`CommandRejectedError`）、类型守卫（`isWowProblemError`、`isCommandRejectedError`、`isProblem`）、`FrameworkErrorCodes` 与 RFC 9457 problem 辅助函数（`readProblem`、`toWowProblemError`、`retryOf`、`requestIdOf`），不含 `CommandClient` 与 Fetcher | [`/errors`](/reference/typescript/wow-client/symbols-errors)（英文） |
 | `@ahoo-wang/wow-client/routes` | `ServiceRoutes` 与 `ServiceRouteOptions`：按服务的 Manifest 给出的名字调用服务自己的路由，即处理函数是服务自身代码的那些路由；生成的 `<Context>Routes` 建立在它之上 | [`/routes`](/reference/typescript/wow-client/symbols-routes)（英文） |
 | `@ahoo-wang/wow-client/testing` | 用于测试和开发运行的辅助函数，从不用于生产：`commandResultOf`、`snapshotOf`、`problemOf` 和 `problemResponse` 构建服务会回答的内容，供假实现使用；`developmentCaller` 用只有开发运行才读取的请求头，以某个调用方的身份发送每个请求 | [`/testing`](/reference/typescript/wow-client/symbols-testing)（英文） |
+| `@ahoo-wang/wow-client/spi` | 各 Wow 包共用、应用不需要的辅助函数：遍历 Manifest 的 JSON Schema（`schemaPartsOf`、`computedNames`、`requiredInputNames`），以及按别名、动态键与敏感级别查找查询模型的字段（`fieldLookupOf`、`resolveModelField`），没有 Fetcher。全部是 `@experimental`：次版本可能改动它（[兼容性](../../../typescript/compatibility#experimental-declarations)） | [`/spi`](/reference/typescript/wow-client/symbols-spi)（英文） |
 
 当一个 bundle 只构建查询，并通过它自己的客户端发送时，使用 `/dsl`。
 
 ## 生成的部分 {#the-generated-half}
 
-五个符号索引页由包的 `scripts/api-report.mjs` 从构建出的声明生成：每个导出的名字、它的种类以及它 TSDoc 的第一句话。同一次运行把每个入口的完整签名保存在它的 API 报告 `test/api/root.api.md`、`dsl.api.md`、`errors.api.md`、`routes.api.md` 和 `testing.api.md` 中，构建结果与提交的报告或页面不同时就会失败。因此对导出面的改动会在审查中显现，报告中的 `-` 行会给拉取请求打上 `breaking-change` 标签。
+六个符号索引页由包的 `scripts/api-report.mjs` 从构建出的声明生成：每个导出的名字、它的种类以及它 TSDoc 的第一句话。同一次运行把每个入口的完整签名保存在它的 API 报告 `test/api/root.api.md`、`dsl.api.md`、`errors.api.md`、`routes.api.md`、`testing.api.md` 和 `spi.api.md` 中，构建结果与提交的报告或页面不同时就会失败。因此对导出面的改动会在审查中显现，报告中的 `-` 行会给拉取请求打上 `breaking-change` 标签。
 
 ## 另见 {#see-also}
 

@@ -80,7 +80,10 @@ export interface FunnelStage {
   drop?: number;
 }
 
-/** What a funnel chart draws: its stages and their values. */
+/**
+ * What a funnel chart draws: its stages and their values.
+ * @experimental
+ */
 export interface FunnelData {
   type: 'funnel';
   stages: FunnelStage[];

@@ -32,7 +32,26 @@ import {
  */
 export interface ViewConfigBase {
   refresh: RefreshConfig;
+  /**
+   * The features whoever reads this config has to understand, by name. Left
+   * out or empty, it asks for none, and every release from 10.0.0 on reads it.
+   *
+   * It is how a release that gives a stored member a new meaning keeps an
+   * older one from reading it by the old: the older one finds a name it does
+   * not know (`VIEW_CONFIG_FEATURES`) and refuses the whole config with
+   * `config.requires.unsupported` before it reads anything else of it. The
+   * config stays stored as it was.
+   */
+  requires?: readonly string[];
 }
+
+/**
+ * The names this release understands in a config's `requires`: none, since
+ * the format of 10.0.0 needs no name. A release that adds a feature an older
+ * one would misread adds its name here and writes it into the configs that
+ * use it; a name is never taken away.
+ */
+export const VIEW_CONFIG_FEATURES: ReadonlySet<string> = new Set();
 
 /**
  * What a view that asks one question of its own — a record view, an

@@ -925,6 +925,7 @@ interface DashboardDefinition {
     id: string;
     // (undocumented)
     kind: 'dashboard';
+    requires?: readonly string[];
     // (undocumented)
     title: string;
     // (undocumented)
@@ -1087,6 +1088,7 @@ interface DataViewDefinition {
     // (undocumented)
     record?: RecordCapability;
     recordNoun?: string;
+    requires?: readonly string[];
     source: string;
     timeField?: string;
     // (undocumented)
@@ -2322,6 +2324,9 @@ interface ParallelSpec {
 }
 
 // @public
+export function parseCapabilities(raw: unknown): ViewStoreCapabilitiesSnapshot;
+
+// @public
 interface PieData {
     notAboveZero?: number;
     omitted?: number;
@@ -3155,6 +3160,7 @@ type ViewConfig = RecordViewConfig | AnalysisViewConfig | DashboardViewConfig;
 interface ViewConfigBase {
     // (undocumented)
     refresh: RefreshConfig;
+    requires?: readonly string[];
 }
 
 // @public
@@ -3347,6 +3353,46 @@ interface ViewRuntimeState<C> {
 
 // @public
 type ViewScope = 'system' | 'shared' | 'personal';
+
+// @public
+interface ViewStoreCapabilitiesSnapshot {
+    // (undocumented)
+    readonly audiences: {
+        readonly personal: {
+            readonly create: boolean;
+            readonly save: boolean;
+            readonly rename: boolean;
+            readonly delete: boolean;
+        };
+        readonly shared: {
+            readonly create: boolean;
+            readonly save: boolean;
+            readonly rename: boolean;
+            readonly delete: boolean;
+        };
+        readonly system: {
+            readonly edit: boolean;
+        };
+    };
+    // (undocumented)
+    readonly available: boolean;
+    // (undocumented)
+    readonly changeAudience: boolean;
+    // (undocumented)
+    readonly datasetWording: {
+        readonly edit: boolean;
+    };
+    // (undocumented)
+    readonly limits: {
+        readonly maxPageSize: number | null;
+        readonly maxViewConfigBytes: number;
+    };
+    // (undocumented)
+    readonly preferences: {
+        readonly reorder: boolean;
+        readonly setDefault: boolean;
+    };
+}
 
 // @public
 interface VisibilitySource {

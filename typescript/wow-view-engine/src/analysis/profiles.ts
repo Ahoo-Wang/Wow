@@ -38,7 +38,10 @@ export interface ChartProfile {
   values: number[];
 }
 
-/** What a radar chart draws: one profile per item across its metrics. */
+/**
+ * What a radar chart draws: one profile per item across its metrics.
+ * @experimental
+ */
 export interface RadarData {
   type: 'radar';
   /** The metric aliases, one axis each, in the order they go round. */
@@ -58,6 +61,7 @@ export interface RadarData {
 /**
  * What a parallel coordinates chart draws: one line per item across its
  * metrics.
+ * @experimental
  */
 export interface ParallelData {
   type: 'parallel';

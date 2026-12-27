@@ -91,11 +91,13 @@ function remoteConfig(
   return 'config' in remote ? remote.config : null;
 }
 
-/** The refusals of a header write that wait for the band's outcome (#8104). */
+/** The refusals of a header write or conflict overwrite shown under the band (#8104). */
 const SETTLE_FIRST: ReadonlySet<string> = new Set([
   'view.write.unknown-pending',
   'view.write.conflict-pending',
   'view.write.rejected-pending',
+  'config.requires.unsupported',
+  'config.requires.invalid',
 ]);
 
 /**

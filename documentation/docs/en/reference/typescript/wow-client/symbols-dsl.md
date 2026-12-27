@@ -88,7 +88,6 @@ Every name `@ahoo-wang/wow-client/dsl` exports, with its kind and the first sent
 | `FieldAggregationExpression` | interface | The value of a field, as an operand; `aggregation.field`. | — |
 | `FieldDescriptor` | interface | One queryable field, by the logical path a query names it with. | — |
 | `FieldFilterDescriptor` | interface | The filter operators a field admits. | — |
-| `FieldLookup` | interface | Indexed field and sensitivity lookup built once from a `QueryModelDescriptor`. | — |
 | `FieldPresenceFilter` | type | Operand-free check of a field's null, existence, empty-collection or empty-string state. | — |
 | `FieldSort` | interface | Interface for sort criteria. | — |
 | `FieldSortDescriptor` | interface | Where a field may appear in a sort. | — |
@@ -112,7 +111,6 @@ Every name `@ahoo-wang/wow-client/dsl` exports, with its kind and the first sent
 | `MetadataFilter` | type | Any root-only system identifier filter. | — |
 | `MetadataValueFilter` | type | Root-only filter on one system identifier: record ID, aggregate ID, tenant, owner or space. | — |
 | `MetadataValuesFilter` | type | Root-only filter on a non-empty set of record IDs or aggregate IDs. | — |
-| `ModelField` | interface | A resolved field of a `QueryModelDescriptor`, whether declared in `fields` or matched by one or more `dynamic` map patterns. | — |
 | `NowFilter` | type | `BEFORE_NOW` matches times strictly before the server's `now + offset`; `AFTER_NOW` matches times strictly after it. | — |
 | `NumericAggregationMetric` | interface | An `AggregationFunction` of an expression; `aggregation.sum`, `avg`, `min`, `max`, `stddev`, `variance`. | — |
 | `NumericArithmetic` | type | A numeric arithmetic name: one of `NumericArithmetics`, or one a server added. | — |
@@ -179,7 +177,6 @@ Every name `@ahoo-wang/wow-client/dsl` exports, with its kind and the first sent
 | `cursorQuery` | function | Builds the body of a cursor query, with the defaults filled in: every record, all fields, no sort, from the start. | — |
 | `desc` | function | Creates a sort object with descending direction for the specified field. | — |
 | `doubleHolds` | function | Whether an IEEE-754 double holds a JSON number's text without loss: `Number(text)` is finite and writes back as the same decimal value, whatever the spelling (`1E-7`, `1e-7`, `0.0000001`; `1.50` and `1.5`). | — |
-| `fieldLookupOf` | function | Builds a reusable `FieldLookup` index for `descriptor`. | — |
 | `filter` | const | Builders for `FilterExpression` values. | — |
 | `finiteNumberOf` | function | Converts a plain exact number text to a finite IEEE-754 `number`, or `undefined` when `text` is not an exact number text or overflows `number` to `±Infinity`. | — |
 | `isExactNumberText` | function | Whether `value` is a plain exact number text: optional leading `-`, up to 400 integer digits and up to 400 fractional digits (matching `MAX_PLAIN_DIGITS`), with no exponent, no leading zeros, and no grouping. | — |
@@ -187,7 +184,6 @@ Every name `@ahoo-wang/wow-client/dsl` exports, with its kind and the first sent
 | `pagedQuery` | function | Builds the body of a `paged` query. | — |
 | `pagination` | function | Creates a Pagination object with the provided parameters. | — |
 | `projection` | function | Creates a `Projection` whose literal `include` paths stay narrow, so query factories and query clients narrow the returned records (`Projected`). | — |
-| `resolveModelField` | function | Convenience single-shot wrapper around `fieldLookupOf` for resolving one full logical `path` in an exact `scope` (`undefined` for root). | — |
 | `sensitivityLevelOf` | function | Reads a wire sensitivity level name fail-closed: `'display'` and `'confidential'` (case-insensitive, trimmed) map to their `SensitivityLevel` values, and a sensitivity level a reader does not know is read as `SensitivityLevel.CONFIDENTIAL`. | — |
 | `singleQuery` | function | Builds the body of a `single` query. | — |
 

@@ -13,10 +13,10 @@
 
 import {
   type DeletionState,
-  fieldLookupOf,
   type FilterExpression,
   type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
+import { fieldLookupOf } from '@ahoo-wang/wow-client/spi';
 import { DEFAULT_MAX_OUTPUT_BYTES, toToolJsonValue } from '../core/budget.js';
 import type {
   ToolJsonObject,

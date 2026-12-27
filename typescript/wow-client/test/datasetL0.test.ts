@@ -25,7 +25,6 @@ import {
   type DatasetEntry,
   type DatasetListResult,
   type TextNumbers,
-  type ViewStoreCapabilities,
 } from '../src/index.js';
 import {
   aggregation,
@@ -202,27 +201,6 @@ describe('cross-layer wire contracts (D623/D624)', () => {
     };
     expect(legacySensitivity.aggregatable).toBeUndefined();
     expect(legacySensitivity.mask).toBeUndefined();
-  });
-
-  it('models ViewStoreCapabilities matching GET /view-store/capabilities', () => {
-    const caps: ViewStoreCapabilities = {
-      available: true,
-      audiences: {
-        personal: { create: true, save: true, rename: true, delete: true },
-        shared: { create: true, save: true, rename: true, delete: false },
-        system: { edit: false },
-      },
-      changeAudience: true,
-      preferences: { reorder: true, setDefault: true },
-      datasetWording: { edit: true },
-      limits: { maxPageSize: 100, maxViewConfigBytes: 65536 },
-    };
-    expect(caps.available).toBe(true);
-    expect(caps.audiences.shared.create).toBe(true);
-    expect(caps.audiences.system.edit).toBe(false);
-    expect(caps.preferences.reorder).toBe(true);
-    expect(caps.datasetWording.edit).toBe(true);
-    expect(caps.limits?.maxPageSize).toBe(100);
   });
 });
 

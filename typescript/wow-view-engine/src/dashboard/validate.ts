@@ -17,7 +17,6 @@ import {
   DEFAULT_RUNTIME_LIMITS,
   audienceOf,
   isSystemScope,
-  sameFilterType,
   type DashboardPanel,
   type DashboardViewConfig,
   type DashboardViewPanel,
@@ -31,7 +30,7 @@ import {
   type ViewScope,
 } from '../model/index.js';
 import {
-  filterFields,
+  configRequiresIssues,
   isFilterGroup,
   issue,
   mergeFilters,
@@ -55,6 +54,7 @@ import {
 } from './validateFilters.js';
 import { isViewPanel } from './panels.js';
 import { validateContentPanel } from './validateContent.js';
+import { validateBindings } from './validateBindings.js';
 import { shape } from './shape.js';
 import { validateShape } from './validateShape.js';
 import { validateOpens, validatePresentation } from './panelLook.js';
@@ -164,6 +164,10 @@ export function validateDashboardInZone(
 ): Issue[] {
   const limits = { ...DEFAULT_RUNTIME_LIMITS, ...options.limits };
   const columns = DASHBOARD_GRID_COLUMNS;
+  // A board that requires what this release does not understand may have any
+  // shape: nothing else is said of it, its skeleton included.
+  const requires = configRequiresIssues(config);
+  if (requires.length > 0) return requires;
   // A config arrives from a store. When its skeleton is not a dashboard's,
   // nothing below can be judged, and saying so is the kernel's job rather
   // than a `TypeError`'s.
@@ -314,6 +318,20 @@ function panelView(
 
   if (owned !== undefined) {
     const at: IssuePath = [...path, 'owned'];
+    // What the owned view requires is asked before what it is: one this
+    // release does not understand puts its panel out in those words, whatever
+    // its shape.
+    const requires = configRequiresIssues(
+      isPlainObject(owned) ? owned.config : undefined,
+    );
+    if (requires.length > 0)
+      return {
+        view: null,
+        issues: requires.map(found => ({
+          ...found,
+          path: [...at, 'config', ...found.path],
+        })),
+      };
     if (
       !isPlainObject(owned) ||
       typeof owned.definitionId !== 'string' ||
@@ -369,6 +387,16 @@ function panelView(
       ],
     };
   const { instance, ...definition } = reference;
+  // Said where the panel names the view: the config is not the board's.
+  const requires = configRequiresIssues(instance.config);
+  if (requires.length > 0)
+    return {
+      view: null,
+      issues: requires.map(found => ({
+        ...found,
+        path: [...path, 'instanceId'],
+      })),
+    };
   return {
     view: { ...definition, config: instance.config, scope: instance.scope },
     issues: [],
@@ -449,93 +477,6 @@ function validateViewPanel(
     })),
   );
   return issues;
-}
-
-function validateBindings(
-  panel: DashboardViewPanel,
-  path: IssuePath,
-  config: DashboardViewConfig,
-  panelFields: readonly FieldDefinition[],
-): { issues: Issue[] } {
-  const issues: Issue[] = [];
-  const globals = new Map(config.fields.map(field => [field.name, field]));
-  const targets = new Map(panelFields.map(field => [field.name, field]));
-  const bound = new Set<string>();
-
-  if (!Array.isArray(panel.bindings))
-    return { issues: [shape([...path, 'bindings'], 'array')] };
-  panel.bindings.forEach((binding, index) => {
-    const at: IssuePath = [...path, 'bindings', index];
-    if (
-      !isPlainObject(binding) ||
-      typeof binding.dashboardField !== 'string' ||
-      typeof binding.panelField !== 'string'
-    ) {
-      issues.push(shape(at, 'object'));
-      return;
-    }
-    const global = globals.get(binding.dashboardField);
-    const target = targets.get(binding.panelField);
-
-    if (!global)
-      issues.push(
-        issue(
-          'dashboard.binding.dashboard-field-unknown',
-          [...at, 'dashboardField'],
-          {
-            field: binding.dashboardField,
-          },
-        ),
-      );
-    // One leaf can only become one condition: a global field mapped twice has
-    // no defined boolean meaning.
-    else if (bound.has(binding.dashboardField))
-      issues.push(
-        issue(
-          'dashboard.binding.dashboard-field-duplicate',
-          [...at, 'dashboardField'],
-          {
-            field: binding.dashboardField,
-          },
-        ),
-      );
-    if (global) bound.add(binding.dashboardField);
-
-    // Said by the filter the reader sees on the board: the field it is wired
-    // to is not one they could find anywhere (todo C).
-    if (!target)
-      issues.push(
-        issue('dashboard.binding.panel-unknown', [...at, 'panelField'], {
-          field: binding.panelField,
-          filter: global?.label ?? binding.dashboardField,
-        }),
-      );
-
-    if (binding.auto !== undefined && binding.auto !== true)
-      issues.push(shape([...at, 'auto'], 'true'));
-    if (binding.derived !== undefined && binding.derived !== true)
-      issues.push(shape([...at, 'derived'], 'true'));
-
-    // A filter reaches any field of its type (D22 F): a date one a `date`
-    // or a `datetime`, a text one a `string` or an `enum`.
-    if (global && target && !sameFilterType(global.kind, target.kind))
-      issues.push(
-        issue('dashboard.binding.kind-mismatch', at, {
-          global: global.kind,
-          panel: target.kind,
-        }),
-      );
-  });
-
-  // Partial mapping cannot preserve the tree's boolean meaning, so a panel
-  // either carries the whole global filter or is reported as unbound.
-  for (const field of filterFields(boardCondition(config)))
-    if (!bound.has(field))
-      issues.push(
-        issue('dashboard.binding.missing', [...path, 'bindings'], { field }),
-      );
-
-  return { issues };
 }
 
 /**

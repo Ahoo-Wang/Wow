@@ -1,11 +1,11 @@
 ---
 title: 'Issue code'
-description: '视图引擎报告的每个 issue code 与它的缺省措辞，由公开面清单生成——@ahoo-wang/wow-view-engine'
+description: '视图引擎报告的每个 issue code 与它的缺省措辞，由源码生成——@ahoo-wang/wow-view-engine'
 ---
 
 # Issue code
 
-引擎的每个内核都以同一种形状报告问题：`Issue`。措辞不在模型里：`code` 是稳定的分支键，`params` 带着句子需要的值，界面层按 `code` 在措辞目录里找句子。所以宿主可以按 `code` 分支（比如对某种失败给出自己的处理），也可以按键改写措辞（[措辞](./host#api-MessagesProvider)）。
+引擎的每个内核都以同一种形状报告问题：`Issue`。措辞不在模型里：`code` 是分支用的键，`params` 带着句子需要的值，界面层按 `code` 在措辞目录里找句子。所以宿主可以按 `code` 分支（比如对某种失败给出自己的处理），也可以按键改写措辞（[措辞](./host#api-MessagesProvider)）。
 
 相关指南：[写好一份定义](../../../typescript/view-engine/definitions.md)（`admit` 报出的问题怎样读、怎样修）、[把视图引擎接进宿主](../../../typescript/view-engine/host.md#messages)（按键改写措辞）。
 
@@ -28,9 +28,9 @@ export type IssueSeverity = 'error' | 'warning' | 'note';
 export type IssuePath = (string | number)[];
 ```
 
-## code 是公开面
+## code 是实验性的
 
-下面的表就是 `test/surface/issues.txt`——引擎能报的每个 code——连同简体中文目录给它的缺省措辞。改名或删掉一个 code，和删掉一个导出一样是破坏性变更，从 10.0.0 起只出现在主版本里，并写进发布说明；新增一个 code 随时可以。
+`Issue` 已冻结，它的 `code` 是 `@experimental`：次版本可能新增、拆分、改名或移除一个 code，并写进发布说明（[兼容规则](../../../typescript/compatibility.md#experimental-declarations)）。所以按 code 分支时，给不认识的 code 留一条兜底；一条发现挡不挡，看 `severity`，不看 code。下面的表是这个版本能报的每个 code，连同简体中文目录给它的缺省措辞。
 
 这份清单包括 `issue('…')` 直接报出的 code，也包括经辅助函数报出的：`defineView` 的准入发现（`definition.field.undescribed`、`definition.field.unlabelled`、`definition.field.*-wider` 等）、仪表盘点击的警告、失败命令的基码（`view.open.failed` 等）。
 
@@ -38,7 +38,7 @@ export type IssuePath = (string | number)[];
 
 措辞里的 `{field}`、`{max}` 等是 `params` 的占位符；`-one` 等复数形式不是 code，由数量挑选。
 
-<!-- 生成区域：由 test/surface/issues.txt 与 zhCN 目录生成。
+<!-- 生成区域：由源码能报的 code 与 zhCN 目录生成。
      重新生成：pnpm --filter @ahoo-wang/wow-view-engine reference:docs -->
 
 <!-- issue-codes:begin -->
@@ -261,6 +261,8 @@ export type IssuePath = (string | number)[];
 | `config.refresh.not-an-integer` | 刷新间隔必须是整秒。 |
 | `config.refresh.too-long` | 刷新间隔不能超过 {max} 秒。 |
 | `config.refresh.too-short` | 刷新间隔至少 {min} 秒。 |
+| `config.requires.invalid` | 保存时用到的功能无法读取。 |
+| `config.requires.unsupported` | 保存时用到了当前版本的应用没有的功能：{features}。 |
 
 ### `dashboard.*` {#issues-dashboard}
 
@@ -417,6 +419,8 @@ export type IssuePath = (string | number)[];
 | `definition.record.row-key-unsortable` | 行键 {field} 必须可排序：每一页最后都按它排，同一行才不会出现在两页上。 |
 | `definition.record.row-name-not-a-path` | 行名 {field} 是搜索或元数据句柄，不是一行里的内容。 |
 | `definition.record.row-name-unknown` | 行名 {field} 不是已声明的字段。 |
+| `definition.requires.invalid` | 定义要求的功能必须是一个名称列表。 |
+| `definition.requires.unsupported` | 定义需要当前版本的引擎没有的功能：{features}。 |
 | `definition.search.reference-label` | {field} 搜索 {references}，它们存的是 id、显示为名称：服务端匹配存储的 id，不匹配显示的名称。把名称冗余进读模型（例如 customerName），搜索那个字段。 |
 | `definition.source.unregistered` | 没有为 {source} 登记数据源：注册这份定义时带上它的数据源。 |
 | `definition.text.fallback` | 当下的措辞没有给出键 {key}，改用引擎起始的措辞说出。 |
@@ -669,5 +673,5 @@ export type IssuePath = (string | number)[];
 
 ## 完整可运行版本
 
-- 清单与它的测试：[`test/surface/issues.txt`](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/surface/issues.txt)、[`test/fixtures/issueCodes.ts`](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/fixtures/issueCodes.ts)。
+- 从源码读出这些 code 的地方：[`test/fixtures/issueCodes.ts`](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/fixtures/issueCodes.ts)。
 - 措辞目录：[`src/ui/messages/zh-CN/`](https://github.com/Ahoo-Wang/Wow/tree/main/typescript/wow-view-engine/src/ui/messages/zh-CN)；`Issue` 在 [`src/model/issue.ts`](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/src/model/issue.ts)。

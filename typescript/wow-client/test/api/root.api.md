@@ -554,9 +554,6 @@ const ComparisonOperator: {
 type ComparisonOperator = (typeof ComparisonOperator)[keyof typeof ComparisonOperator];
 
 // @public
-export function computedNames(parts: readonly ManifestSchemaObject[], defs: ManifestSchemaDefs): ReadonlySet<string>;
-
-// @public
 interface ConstantAggregationExpression {
     // (undocumented)
     type: typeof AggregationExpressionType.CONSTANT;
@@ -1389,13 +1386,7 @@ export function isCommandFailedError(error: unknown): error is CommandFailedErro
 export function isCommandRejectedError(error: unknown): error is CommandRejectedError;
 
 // @public
-export function isComputed(schema: unknown, defs: ManifestSchemaDefs): boolean;
-
-// @public
 export function isNotFoundProblem(error: unknown): boolean;
-
-// @public
-export function isNullAlternative(node: unknown): boolean;
 
 // @public
 export function isProblem(value: unknown): value is Problem;
@@ -1483,12 +1474,6 @@ export const MANIFEST_FEATURES: ReadonlySet<string>;
 
 // @public
 export const MANIFEST_FORMAT = 1;
-
-// @public
-export type ManifestSchemaDefs = Readonly<Record<string, ManifestSchemaObject>> | ((key: string) => ManifestSchemaObject | undefined);
-
-// @public
-export type ManifestSchemaObject = Readonly<Record<string, unknown>>;
 
 // @public
 const MAP: unique symbol;
@@ -1978,9 +1963,6 @@ export interface RequestOptions {
 }
 
 // @public
-export function requiredInputNames(part: ManifestSchemaObject, place: readonly ManifestSchemaObject[], defs: ManifestSchemaDefs): string[];
-
-// @public
 export type RetryAdvice = 'none' | 'same-request' | 'new-request';
 
 // @public
@@ -2077,9 +2059,6 @@ export interface ScheduleSet {
     // (undocumented)
     readonly target: CommandRef;
 }
-
-// @public
-export function schemaPartsOf(schema: unknown, defs: ManifestSchemaDefs): ManifestSchemaObject[];
 
 // @public
 interface SearchDescriptor {
@@ -2533,54 +2512,6 @@ export interface TransformedFrom {
     // (undocumented)
     readonly aggregateId?: string | null;
     readonly command: string;
-}
-
-// @public
-export interface ViewStoreAudienceCapabilities {
-    readonly personal: ViewStoreAudienceWriteCapabilities;
-    readonly shared: ViewStoreAudienceWriteCapabilities;
-    readonly system: ViewStoreSystemCapabilities;
-}
-
-// @public
-export interface ViewStoreAudienceWriteCapabilities {
-    readonly create: boolean;
-    readonly delete: boolean;
-    readonly rename: boolean;
-    readonly save: boolean;
-}
-
-// @public
-export interface ViewStoreCapabilities {
-    readonly audiences: ViewStoreAudienceCapabilities;
-    readonly available: boolean;
-    readonly changeAudience: boolean;
-    readonly datasetWording: ViewStoreDatasetWordingCapabilities;
-    readonly limits?: ViewStoreLimits;
-    readonly preferences: ViewStorePreferenceCapabilities;
-}
-
-// @public
-export interface ViewStoreDatasetWordingCapabilities {
-    readonly edit: boolean;
-}
-
-// @public
-export interface ViewStoreLimits {
-    readonly [limit: string]: number | null | undefined;
-    readonly maxPageSize?: number | null;
-    readonly maxViewConfigBytes?: number | null;
-}
-
-// @public
-export interface ViewStorePreferenceCapabilities {
-    readonly reorder: boolean;
-    readonly setDefault: boolean;
-}
-
-// @public
-export interface ViewStoreSystemCapabilities {
-    readonly edit: boolean;
 }
 
 // @public

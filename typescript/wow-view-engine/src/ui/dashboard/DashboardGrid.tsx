@@ -34,6 +34,7 @@ import type {
   DashboardPanelView,
 } from '../../react/index.js';
 import { hasFixedHeight, type PanelLayout } from '../../model/index.js';
+import { blocksBoard } from '../../runtime/dashboard/panels.js';
 import type { ViewNavigation } from '../../runtime/index.js';
 import { useSurfaceAnnouncer } from '../kit/Announcer.js';
 import { PanelGridItem, PanelResizeHandle } from './DashboardArrange.js';
@@ -402,16 +403,14 @@ export function DashboardGrid({
           ? {}
           : { role: 'tabpanel', 'aria-label': shownTab })}
       >
-        {blocks && (
-          // One drawing of every cell: never pressed, never read out.
-          <GridBlocksLayer row={blocks} />
-        )}
+        {/* One drawing of every cell: never pressed, never read out. */}
+        {blocks && <GridBlocksLayer row={blocks} />}
         {!measured ? null : panels.length === 0 ? (
-          // A tab with nothing on it, on a board with panels elsewhere, says
-          // so of the tab: 「这个仪表盘还没有面板」 would be untrue one tab away.
-          <DashboardEmpty tab={dashboard.panels.length > 0}>
-            {emptyActions}
-          </DashboardEmpty>
+          blocksBoard(dashboard.issues) ? null : (
+            <DashboardEmpty tab={dashboard.panels.length > 0}>
+              {emptyActions}
+            </DashboardEmpty>
+          )
         ) : (
           column(
             <GridLayout

@@ -18,11 +18,12 @@ import {
   isMaskedColumn,
   isWithheldField,
   QueryConstraintTypes,
+  VIEW_DEFINITION_FEATURES,
   type DataViewDefinition,
   type FieldDefinition,
   type Issue,
 } from '../model/index.js';
-import type { FieldKindRegistry } from '../filter/index.js';
+import { validateRequires, type FieldKindRegistry } from '../filter/index.js';
 import { narrowAnalysis } from './analysis.js';
 import { narrowFields } from './fields.js';
 import { narrowRecord } from './record.js';
@@ -230,6 +231,13 @@ export function narrowDefinition(
   descriptor: QueryModelDescriptor,
   kinds: FieldKindRegistry,
 ): NarrowedDefinition {
+  // A definition that requires what this release does not understand may have
+  // any shape: leave it untouched for admission to refuse.
+  if (
+    validateRequires(given.requires, 'definition', VIEW_DEFINITION_FEATURES)
+      .length > 0
+  )
+    return { definition: given, findings: [] };
   // What a `defineView` definition leaves to its source is read from this
   // source's descriptor first; everything else only narrows.
   const definition = reopened(given, descriptor);

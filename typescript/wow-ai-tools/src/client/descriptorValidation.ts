@@ -14,7 +14,6 @@
 import {
   type DeletionState,
   type FieldDescriptor,
-  type FieldLookup,
   type FieldSort,
   filter as filterBuilders,
   type FilterExpression,
@@ -22,6 +21,7 @@ import {
   type QueryModelDescriptor,
   type SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
+import type { FieldLookup } from '@ahoo-wang/wow-client/spi';
 import {
   collectExpressionFields,
   isConfidentialSensitivity,
@@ -42,7 +42,7 @@ export {
   isPlainObject,
   supportsMissingKey,
 } from './fieldLookup.js';
-export type { FieldLookup } from '@ahoo-wang/wow-client/dsl';
+export type { FieldLookup } from '@ahoo-wang/wow-client/spi';
 
 const LOGICAL_OPS: ReadonlySet<string> = new Set([
   FilterOperator.AND,

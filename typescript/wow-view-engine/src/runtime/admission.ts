@@ -20,6 +20,7 @@
 import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import {
   DEFAULT_RUNTIME_LIMITS,
+  VIEW_DEFINITION_FEATURES,
   type Issue,
   type RuntimeLimits,
   type ViewDefinition,
@@ -27,6 +28,7 @@ import {
 import {
   builtinFieldKindRegistry,
   issue,
+  validateRequires,
   type FieldKindRegistry,
 } from '../filter/index.js';
 import { narrowDefinition } from '../capabilities/index.js';
@@ -111,6 +113,13 @@ export function admit(
   return entries.flatMap(({ definition, resource }) => {
     const duplicate = seen.has(definition.id);
     seen.add(definition.id);
+    const requires = validateRequires(
+      definition.requires,
+      'definition',
+      VIEW_DEFINITION_FEATURES,
+    );
+    if (requires.length > 0)
+      return requires.map(found => ({ ...found, definitionId: definition.id }));
     return [
       ...(duplicate
         ? [issue('definition.id-duplicate', ['id'], { id: definition.id })]

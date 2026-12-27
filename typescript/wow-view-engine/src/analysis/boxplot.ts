@@ -302,7 +302,10 @@ export interface BoxplotBox {
   high: number;
 }
 
-/** What a box plot draws: one box per category, from the shaped result. */
+/**
+ * What a box plot draws: one box per category, from the shaped result.
+ * @experimental
+ */
 export interface BoxplotData {
   type: 'boxplot';
   boxes: BoxplotBox[];

@@ -15,13 +15,13 @@ import {
   DeletionState,
   type FilterExpression,
   FilterOperator,
-  type ModelField,
   QueryFieldRoles,
   type QueryModelDescriptor,
   QuerySemanticTypes,
   StringComparison,
   TimeUnit,
 } from '@ahoo-wang/wow-client/dsl';
+import type { ModelField } from '@ahoo-wang/wow-client/spi';
 import { ownValue } from '../core/ownKeys.js';
 import { isZeroDuration } from '../core/zeroDuration.js';
 import type { FieldLookup } from './descriptorValidation.js';

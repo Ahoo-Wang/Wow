@@ -11,5 +11,6 @@ The client of a Wow service's routes, and the query DSL. Workspace, public surfa
 
 ## Entries
 
-- `/dsl` carries no HTTP code, `/errors` no client, `/testing` no test runner, and the entries only re-export. `layerBoundaries` in `eslint.config.js` holds the directions; a new edge changes the design, so say why in the pull request.
-- Nothing here is `@experimental`, the dataset and aggregation queries included: from 10.0.0 on every signature stays until the next major.
+- `/dsl` and `/spi` carry no HTTP code, `/errors` no client, `/testing` no test runner, and the entries only re-export. `layerBoundaries` in `eslint.config.js` holds the directions; a new edge changes the design, so say why in the pull request.
+- Nothing here is `@experimental` but `/spi`, the dataset and aggregation queries included: from 10.0.0 on every other signature stays until the next major.
+- `/spi` holds what the companion packages of this repository share and hosts do not need. Every export of it is `@experimental` (`experimentalEntries` in `.github/scripts/typescript-frozen-api.json`), and no other entry exports it or names it in a signature.

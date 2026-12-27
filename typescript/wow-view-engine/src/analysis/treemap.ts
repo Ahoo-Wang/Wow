@@ -34,7 +34,10 @@ export interface TreemapTile {
   partial?: true;
 }
 
-/** What a treemap draws: its tiles and their sizes. */
+/**
+ * What a treemap draws: its tiles and their sizes.
+ * @experimental
+ */
 export interface TreemapData {
   type: 'treemap';
   /** The outer level, largest first; each holds its tiles, largest first. */

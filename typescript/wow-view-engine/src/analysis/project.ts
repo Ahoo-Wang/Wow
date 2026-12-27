@@ -167,7 +167,10 @@ export interface AnalysisProjection {
    * D33 Q56): each category's whole, which 「其他」 is measured against.
    */
   splitWhole?: RecordData[];
-  /** Shaped for the configured chart family; absent when it cannot be drawn. */
+  /**
+   * Shaped for the configured chart family; absent when it cannot be drawn.
+   * @experimental
+   */
   chart?: ChartData;
 }
 

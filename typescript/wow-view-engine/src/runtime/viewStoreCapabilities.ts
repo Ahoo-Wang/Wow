@@ -290,17 +290,121 @@ export async function probeRemoteViewStoreCapabilities(
       response.status === 401 || response.status === 403,
     );
   }
-  let body: Partial<ViewStoreCapabilitiesSnapshot>;
+  let body: unknown;
   try {
-    body = (await response.json()) as Partial<ViewStoreCapabilitiesSnapshot>;
+    body = await response.json();
   } catch (error) {
     throw unread('the answer is not JSON', false, error);
   }
-  if (body?.available === false) return UNAVAILABLE_CAPABILITIES;
-  if (body?.available !== true || !body.audiences) {
-    throw unread('the answer is no capabilities');
+  if (saysOnlyUnavailable(body)) return UNAVAILABLE_CAPABILITIES;
+  let parsed: ViewStoreCapabilitiesSnapshot;
+  try {
+    parsed = parseCapabilities(body);
+  } catch (error) {
+    throw unread(
+      error instanceof Error ? error.message : 'the answer is no capabilities',
+      false,
+      error,
+    );
   }
-  return body as ViewStoreCapabilitiesSnapshot;
+  return parsed.available ? parsed : UNAVAILABLE_CAPABILITIES;
+}
+
+/** Whether `body` is `{ available: false }` and nothing else: no store, said short. */
+function saysOnlyUnavailable(body: unknown): boolean {
+  return (
+    typeof body === 'object' &&
+    body !== null &&
+    !Array.isArray(body) &&
+    Object.keys(body).length === 1 &&
+    (body as { available?: unknown }).available === false
+  );
+}
+
+/**
+ * Reads the answer of `GET /view-store/capabilities` strictly: every
+ * permission is a boolean and every limit a non-negative integer, an unbounded
+ * `maxPageSize` being `null` or left out. Anything else throws a
+ * `SyntaxError` that names the member, so no permission is guessed from a
+ * corrupt answer. A member it does not know is left out.
+ * @experimental
+ */
+export function parseCapabilities(raw: unknown): ViewStoreCapabilitiesSnapshot {
+  const root = expectRecord(raw, 'capabilities');
+  const audiences = expectRecord(root.audiences, 'audiences');
+  const personal = expectAudience(audiences.personal, 'audiences.personal');
+  const shared = expectAudience(audiences.shared, 'audiences.shared');
+  const system = expectRecord(audiences.system, 'audiences.system');
+  const preferences = expectRecord(root.preferences, 'preferences');
+  const datasetWording = expectRecord(root.datasetWording, 'datasetWording');
+  const limits = expectRecord(root.limits, 'limits');
+  return {
+    available: expectBool(root.available, 'available'),
+    audiences: {
+      personal,
+      shared,
+      system: { edit: expectBool(system.edit, 'audiences.system.edit') },
+    },
+    changeAudience: expectBool(root.changeAudience, 'changeAudience'),
+    preferences: {
+      reorder: expectBool(preferences.reorder, 'preferences.reorder'),
+      setDefault: expectBool(preferences.setDefault, 'preferences.setDefault'),
+    },
+    datasetWording: {
+      edit: expectBool(datasetWording.edit, 'datasetWording.edit'),
+    },
+    limits: {
+      maxPageSize: expectNullableLimit(
+        limits.maxPageSize,
+        'limits.maxPageSize',
+      ),
+      maxViewConfigBytes: expectNonNegativeInt(
+        limits.maxViewConfigBytes,
+        'limits.maxViewConfigBytes',
+      ),
+    },
+  };
+}
+
+function expectRecord(value: unknown, name: string): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new SyntaxError(`Invalid view-store ${name} payload`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function expectAudience(
+  value: unknown,
+  name: string,
+): ViewStoreCapabilitiesSnapshot['audiences']['personal'] {
+  const rec = expectRecord(value, name);
+  return {
+    create: expectBool(rec.create, `${name}.create`),
+    save: expectBool(rec.save, `${name}.save`),
+    rename: expectBool(rec.rename, `${name}.rename`),
+    delete: expectBool(rec.delete, `${name}.delete`),
+  };
+}
+
+function expectBool(value: unknown, name: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new SyntaxError(`Invalid view-store ${name}: expected boolean`);
+  }
+  return value;
+}
+
+function expectNonNegativeInt(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw new SyntaxError(
+      `Invalid view-store ${name}: expected non-negative integer`,
+    );
+  }
+  return value;
+}
+
+function expectNullableLimit(value: unknown, name: string): number | null {
+  if (value === null || value === undefined) return null;
+  return expectNonNegativeInt(value, name);
 }
 
 /**

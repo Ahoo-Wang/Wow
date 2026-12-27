@@ -21,6 +21,9 @@ import type { definitionMessages } from '../definition.js';
  */
 export const definitionZhCN = {
   // 定义准入。
+  'definition.requires.invalid': '定义要求的功能必须是一个名称列表。',
+  'definition.requires.unsupported':
+    '定义需要当前版本的引擎没有的功能：{features}。',
   'definition.field.search-fields-unknown':
     '{field} 搜索 {missing}，定义没有声明它。',
   'definition.search.reference-label':

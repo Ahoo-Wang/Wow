@@ -12,7 +12,6 @@
  */
 
 import {
-  resolveModelField,
   SensitivityLevel,
   sensitivityLevelOf,
   type EnumValueDescriptor,
@@ -24,6 +23,7 @@ import {
   type QuerySemanticType,
   type SensitivityDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
+import { resolveModelField } from '@ahoo-wang/wow-client/spi';
 
 /**
  * What a descriptor says about one path a definition names, whether a field
@@ -76,7 +76,7 @@ export interface DescribedField {
 /**
  * The descriptor's entry for a path in an exact `scope` (`undefined` for root),
  * or `null` when it lists none. Delegates all path, alias, dynamic-pattern,
- * exclusion, and sensitivity resolution to `@ahoo-wang/wow-client/dsl`.
+ * exclusion, and sensitivity resolution to `@ahoo-wang/wow-client/spi`.
  */
 export function describedField(
   descriptor: QueryModelDescriptor,

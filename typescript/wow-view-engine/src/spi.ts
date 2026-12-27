@@ -182,3 +182,4 @@ export {
   type PlainReading,
   plainFile,
 } from './runtime/viewFile.js';
+export { parseCapabilities } from './runtime/viewStoreCapabilities.js';

@@ -31,6 +31,7 @@ import type { WaterfallData } from './waterfall.js';
  * What a renderer receives. The shaping a chart needs happens here rather than
  * in a component, so the same numbers reach any UI and the rules stay testable
  * without a DOM.
+ * @experimental
  */
 export type ChartData =
   | CartesianData
@@ -90,7 +91,10 @@ export interface PieSlice {
   other?: boolean;
 }
 
-/** What a pie chart draws: its slices. */
+/**
+ * What a pie chart draws: its slices.
+ * @experimental
+ */
 export interface PieData {
   type: 'pie';
   slices: PieSlice[];
@@ -109,7 +113,10 @@ export interface PieData {
   notAboveZero?: number;
 }
 
-/** What a heatmap draws: a value per cell of two groups. */
+/**
+ * What a heatmap draws: a value per cell of two groups.
+ * @experimental
+ */
 export interface HeatmapData {
   type: 'heatmap';
   xs: unknown[];
@@ -124,7 +131,10 @@ export interface HeatmapData {
   xAlong?: true;
 }
 
-/** What a scatter chart draws: one point per value of a group. */
+/**
+ * What a scatter chart draws: one point per value of a group.
+ * @experimental
+ */
 export interface ScatterData {
   type: 'scatter';
   points: { category: unknown; x: number; y: number; size?: number }[];

@@ -60,6 +60,7 @@ import { narrowsGroups } from './top.js';
 
 /**
  * What a metric card draws: its value, its change, its target and its trend.
+ * @experimental
  */
 export interface MetricCardData {
   type: 'metric';

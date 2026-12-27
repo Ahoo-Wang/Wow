@@ -1429,6 +1429,19 @@ describe('DashboardGrid', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it('does not draw the empty-dashboard state when the board is blocked by requires', async () => {
+    const { controller } = await openDashboard({
+      ...dashboardConfig({
+        panels: [panel({ id: 'a', layout: { x: 0, y: 0, w: 6, h: 4 } })],
+      }),
+      requires: ['future-grid'],
+    });
+
+    render(<DashboardGrid dashboard={controller()} />);
+
+    expect(screen.queryByText('This dashboard has no panels yet')).toBeNull();
+  });
+
   /**
    * The panels are drawn in reading order — rows top to bottom, each left
    * to right — whatever order the config lists them in, so Tab walks the

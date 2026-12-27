@@ -16,8 +16,8 @@ A folder imports only what is named before it, and the kernels not each other. F
 
 ## What must stay true
 
-- **More is public than the exports.** Hosts reword by message key, branch on issue codes, style by the `--fve-*` variables and attributes that the theming guide lists under [What is public](../../documentation/docs/en/typescript/view-engine/theming.md#what-is-public), run `wow-view-engine theme-check` and implement `ViewStore`. Renaming or narrowing any of these is a break. What a host implements (`ViewStore`, `RuntimeEnvironment`, a field kind) may gain optional members only.
-- **Stored views are read as they are.** Nothing migrates a config when it is read, and none is guessed at: an unknown value is refused with its own issue code and stays stored as it was, and an unknown member is carried through a save. So a new member is optional, and left out it means what a view does today. [model.md](docs/design/model.md) has the whole rule.
+- **More is public than the exports.** Hosts style by the `--fve-*` variables and attributes that the theming guide lists under [What is public](../../documentation/docs/en/typescript/view-engine/theming.md#what-is-public), run `wow-view-engine theme-check` and implement `ViewStore`. Renaming or narrowing any of these is a break. They also reword by message key and branch on issue codes, which are `@experimental`: a minor may change them, and its release notes say so. What a host implements (`ViewStore`, `RuntimeEnvironment`, a field kind) may gain optional members only.
+- **Stored views are read as they are.** Nothing migrates a config when it is read, and none is guessed at: an unknown value is refused with its own issue code and stays stored as it was, and an unknown member is carried through a save. So a new member is optional, and left out it means what a view does today; one that changes what another member means is named in the config's `requires`, so that an older release refuses the view instead of misreading it. `test/fixtures/golden-10.0.0/` holds what 10.0.0 stores: never edit it to make a change pass. [model.md](docs/design/model.md) has the whole rule.
 - **A stored config is data nobody checked.** Whatever is wrong with it becomes an `Issue` at its path, never a `TypeError`. A condition without a value yet is no error: somebody is still typing.
 - **The kernels read no clock and ask no network.** The moment comes in as `ctx.now`; with a clock of its own, a kernel would answer the same question twice in two ways.
 - **A render subscribes to what changes by itself.** The bundle is built with the React Compiler, which caches what a render reads: the clock, the write ledger and the reference labels are never read while rendering, but through `useReadingDay`, `useCalendarYear`, `usePendingWrites` and `useReferenceLabels`.
@@ -37,10 +37,11 @@ A folder imports only what is named before it, and the kernels not each other. F
 
 Some lists are written by commands. After a change you mean, run with `pnpm --filter @ahoo-wang/wow-view-engine`:
 
-| Changed                                                                  | Run                                                                                                  |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| An export, a message key, an issue code, the command                     | `exec vitest run test/publicSurface.test.ts -u`, then `reference:docs` for the tables of issue codes |
-| A signature, or the first sentence of a public doc comment               | `test:api -u` after a build; then correct the signature on the reference pages, in both languages    |
-| A theme variable (`src/ui/theme/tokens.ts`, its words in `theme-check/`) | `theme:docs`, for the tables of the theming guide                                                    |
-| What a preset resolves to (`test/snapshots/resolvedTokens.json`)         | `exec vitest run test/themeSnapshot.test.ts -u`, and name the values that moved in the pull request  |
-| Only documents                                                           | `test:docs`                                                                                          |
+| Changed                                                                  | Run                                                                                                 |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| An export, the command                                                   | `exec vitest run test/publicSurface.test.ts -u`                                                     |
+| An issue code, or its words                                              | `reference:docs`, for the tables of issue codes                                                     |
+| A signature, or the first sentence of a public doc comment               | `test:api -u` after a build; then correct the signature on the reference pages, in both languages   |
+| A theme variable (`src/ui/theme/tokens.ts`, its words in `theme-check/`) | `theme:docs`, for the tables of the theming guide                                                   |
+| What a preset resolves to (`test/snapshots/resolvedTokens.json`)         | `exec vitest run test/themeSnapshot.test.ts -u`, and name the values that moved in the pull request |
+| Only documents                                                           | `test:docs`                                                                                         |

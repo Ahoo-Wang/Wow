@@ -1,0 +1,42 @@
+{
+  "id": "orders-analysis",
+  "definitionId": "orders",
+  "title": "Orders by warehouse",
+  "scope": "personal",
+  "revision": "7",
+  "config": {
+    "filter": {
+      "op": "and",
+      "children": [{ "field": "amount", "operator": "gt", "value": 0 }]
+    },
+    "filterMode": "simple",
+    "refresh": { "interval": null },
+    "kind": "analysis",
+    "groups": [{ "alias": "warehouse", "field": "warehouse", "type": "terms" }],
+    "metrics": [
+      { "alias": "orders", "type": "count", "label": "Orders" },
+      {
+        "alias": "revenue",
+        "type": "numeric",
+        "function": "sum",
+        "expression": { "type": "field", "field": "amount" },
+        "filter": {
+          "op": "and",
+          "children": [
+            { "field": "status", "operator": "in", "value": ["SHIPPED"] }
+          ]
+        }
+      }
+    ],
+    "sort": [{ "alias": "orders", "direction": "desc" }],
+    "limit": 50,
+    "layout": "chart",
+    "table": {
+      "columns": [{ "alias": "warehouse", "width": 200 }, { "alias": "orders" }]
+    },
+    "chart": {
+      "type": "bar",
+      "cartesian": { "x": "warehouse", "series": [{ "metric": "orders" }] }
+    }
+  }
+}

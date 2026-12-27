@@ -1,0 +1,94 @@
+{
+  "id": "orders-board",
+  "definitionId": "overview",
+  "title": "Order overview",
+  "scope": "shared",
+  "revision": "2",
+  "config": {
+    "refresh": { "interval": 300 },
+    "kind": "dashboard",
+    "columns": 24,
+    "width": "fixed",
+    "fixed": { "op": "and", "children": [] },
+    "tabs": [
+      { "id": "today", "title": "Today" },
+      { "id": "notes", "title": "Notes" }
+    ],
+    "fields": [
+      {
+        "name": "warehouse",
+        "label": "Warehouse",
+        "kind": "string",
+        "default": ["CN"]
+      }
+    ],
+    "panels": [
+      {
+        "id": "heading",
+        "kind": "heading",
+        "content": "Orders",
+        "tab": "today",
+        "layout": { "x": 0, "y": 0, "w": 24, "h": 1 }
+      },
+      {
+        "id": "pending",
+        "kind": "view",
+        "title": "Pending",
+        "instanceId": "orders-record",
+        "tab": "today",
+        "bindings": [
+          { "dashboardField": "warehouse", "panelField": "warehouse" }
+        ],
+        "layout": { "x": 0, "y": 1, "w": 12, "h": 6 }
+      },
+      {
+        "id": "by-status",
+        "kind": "view",
+        "title": "By status",
+        "owned": {
+          "definitionId": "orders",
+          "config": {
+            "filter": { "op": "and", "children": [] },
+            "filterMode": "simple",
+            "refresh": { "interval": null },
+            "kind": "analysis",
+            "groups": [
+              { "alias": "status", "field": "status", "type": "terms" }
+            ],
+            "metrics": [{ "alias": "orders", "type": "count" }],
+            "sort": [],
+            "limit": 20,
+            "layout": "table",
+            "table": { "columns": [] },
+            "chart": {
+              "type": "bar",
+              "cartesian": { "x": "status", "series": [{ "metric": "orders" }] }
+            }
+          }
+        },
+        "tab": "today",
+        "bindings": [
+          { "dashboardField": "warehouse", "panelField": "warehouse" }
+        ],
+        "click": { "kind": "view", "instanceId": "orders-record" },
+        "layout": { "x": 12, "y": 1, "w": 12, "h": 6 }
+      },
+      {
+        "id": "note",
+        "kind": "markdown",
+        "content": "Counts are **live**.",
+        "tab": "notes",
+        "layout": { "x": 0, "y": 0, "w": 12, "h": 3 }
+      },
+      {
+        "id": "links",
+        "kind": "links",
+        "items": [
+          { "label": "Handbook", "href": "https://example.com/handbook" }
+        ],
+        "tab": "notes",
+        "layout": { "x": 12, "y": 0, "w": 12, "h": 3 }
+      }
+    ]
+  }
+}

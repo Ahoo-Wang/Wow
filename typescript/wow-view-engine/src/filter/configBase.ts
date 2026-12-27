@@ -20,6 +20,7 @@ import {
   type ViewConfigBase,
 } from '../model/index.js';
 import { issue, type FieldKindRegistry } from './fieldKind.js';
+import { configRequiresIssues } from './requires.js';
 import { isFilterGroup, isSimpleTree } from './tree.js';
 import { validateFilter } from './validate.js';
 import { isPlainObject } from './values.js';
@@ -31,13 +32,17 @@ import { isPlainObject } from './values.js';
  *
  * A config arrives from a store, so the setting is first asked whether it is
  * there at all and of the right shape; a missing or unreadable one is an
- * Issue at its path, never a `TypeError` from the check that reads it.
+ * Issue at its path, never a `TypeError` from the check that reads it. Before
+ * that comes what the config requires of its reader: where this release does
+ * not understand it, nothing else is read (`configRequiresIssues`).
  */
 export function validateViewConfigBase(
   config: ViewConfigBase,
   limits: RuntimeLimits = DEFAULT_RUNTIME_LIMITS,
 ): Issue[] {
   if (!isPlainObject(config)) return [issue('config.invalid', [])];
+  const requires = configRequiresIssues(config);
+  if (requires.length > 0) return requires;
   return validateRefresh(config, limits);
 }
 
@@ -57,6 +62,8 @@ export function validateDataConfigBase(
   limits: RuntimeLimits = DEFAULT_RUNTIME_LIMITS,
 ): Issue[] {
   if (!isPlainObject(config)) return [issue('config.invalid', [])];
+  const requires = configRequiresIssues(config);
+  if (requires.length > 0) return requires;
 
   // The root must be a group before anything walks it; `validateFilter`
   // would report a malformed root too, but at `[]`, which is the config.

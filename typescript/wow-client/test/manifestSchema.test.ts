@@ -19,7 +19,7 @@ import {
   requiredInputNames,
   schemaPartsOf,
   type ManifestSchemaObject,
-} from '../src/index.js';
+} from '../src/spi.js';
 
 describe('manifestSchema shared walker (H5)', () => {
   const defs: Record<string, ManifestSchemaObject> = {

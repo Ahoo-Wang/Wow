@@ -33,13 +33,19 @@ import {
   type FilterValue,
   type RecordViewConfig,
 } from '../model/index.js';
-import { durationFrom, isPlainObject } from '../filter/index.js';
+import {
+  configRequiresIssues,
+  durationFrom,
+  isPlainObject,
+} from '../filter/index.js';
 
 /**
  * A config with every field it names by an alias renamed to the field's
  * canonical path (#3519): the source answers, projects and reports under
  * the canonical path, so a view has to ask by it to read what comes back.
- * Returns the config itself when it names no alias.
+ * Returns the config itself when it names no alias, and when it requires what
+ * this release does not understand: which of its members name a field is then
+ * not known.
  *
  * Every field name is resolved through `canonicalFieldPath` — its own entry
  * or its longest renamed prefix with the tail kept, as the server does — so
@@ -54,6 +60,7 @@ export function withCanonicalNames<C extends DataViewConfig>(
   renamed: Readonly<Record<string, string>>,
 ): C {
   if (Object.keys(renamed).length === 0) return config;
+  if (configRequiresIssues(config).length > 0) return config;
   const name = (field: string) => canonicalFieldPath(field, renamed);
   if (config.kind === 'record') {
     const next = renamedRecord(config, name) as C;

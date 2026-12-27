@@ -17,7 +17,7 @@
  * `SensitiveSchemas.writeOnly` and the query reader tell it.
  */
 
-import { isNullAlternative, schemaPartsOf } from '@ahoo-wang/wow-client';
+import { isNullAlternative, schemaPartsOf } from '@ahoo-wang/wow-client/spi';
 import { type JsonSchema, isObject, schemaKey } from './document';
 
 /** A property's write-only mark, resolved: `mixed` when its alternatives disagree. */

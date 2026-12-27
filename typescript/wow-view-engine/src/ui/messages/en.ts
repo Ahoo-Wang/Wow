@@ -38,6 +38,7 @@ import { reorderMessages } from './reorder.js';
 import { saveMessages } from './save.js';
 import { scopeMessages } from './scope.js';
 import { statusMessages } from './status.js';
+import type { ViewMessages } from './types.js';
 import { viewMessages } from './view.js';
 import { workbenchMessages } from './workbench.js';
 
@@ -55,7 +56,8 @@ import { workbenchMessages } from './workbench.js';
  *
  * Each area's wording is a `string`, not its sentence's literal type, so a
  * rewording changes no declaration (#7022 row 29): `enCatalogue` is the
- * catalogue its keys are read from, `en` the same map as a host reads it.
+ * catalogue its keys are read from, `en` the same map as a host reads it, a
+ * `ViewMessages` that promises no key.
  */
 export const enCatalogue = {
   ...saveMessages,
@@ -96,8 +98,11 @@ export const enCatalogue = {
  * It is what a component may ask for by name, so a key deleted from the
  * catalogue — or misspelt in JSX — is a compile error rather than a code on
  * screen. It does not constrain what a host adds: `ViewMessages` stays open.
+ * A minor release may add, rename or drop a key.
+ *
+ * @experimental
  */
 export type MessageKey = keyof typeof enCatalogue;
 
 /** English wording for everything this package can report, by key. */
-export const en: Readonly<Record<MessageKey, string>> = enCatalogue;
+export const en: ViewMessages = enCatalogue;

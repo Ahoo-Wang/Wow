@@ -29,6 +29,7 @@ import {
   type RuntimeLimits,
 } from '../model/index.js';
 import {
+  configRequiresIssues,
   isBlankLeafValue,
   isFilterLeaf,
   isPlainObject,
@@ -71,6 +72,10 @@ export function validateRecord(
       issue('record.capability.missing', [], { definition: definition.id }),
     ];
   if (!isPlainObject(config)) return [issue('config.invalid', [])];
+  // A config that requires what this release does not understand may have any
+  // shape: nothing else is said of it.
+  const requires = configRequiresIssues(config);
+  if (requires.length > 0) return requires;
 
   const issues = validateDataConfigBase(
     definition.fields,

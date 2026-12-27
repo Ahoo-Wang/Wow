@@ -25,4 +25,9 @@ export const configMessages = {
   'config.filterMode.not-simple':
     'These conditions need the advanced editor to be shown in full.',
   'config.invalid': 'This view could not be read.',
+  // Neither names a view: a board is refused in the same words.
+  'config.requires.invalid':
+    'The features this was saved with could not be read.',
+  'config.requires.unsupported':
+    'This was saved with features this version of the application does not have: {features}.',
 } satisfies Record<string, string>;

@@ -18,12 +18,12 @@ import {
   type AggregationMetric,
   type AggregationQuery,
   type DeletionState,
-  fieldLookupOf,
   type FieldSort,
   type FilterExpression,
   type HavingExpression,
   type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
+import { fieldLookupOf } from '@ahoo-wang/wow-client/spi';
 import {
   DEFAULT_MAX_OUTPUT_BYTES,
   toToolJsonValue,

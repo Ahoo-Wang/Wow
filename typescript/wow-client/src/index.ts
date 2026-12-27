@@ -76,15 +76,6 @@ export {
   type RoutingManifest,
   type RoutingServiceRoute,
 } from './manifest.js';
-export {
-  computedNames,
-  isComputed,
-  isNullAlternative,
-  type ManifestSchemaDefs,
-  type ManifestSchemaObject,
-  requiredInputNames,
-  schemaPartsOf,
-} from './manifestSchema.js';
 export type * from './manifestTypes.js';
 export * from './wire.js';
 export {

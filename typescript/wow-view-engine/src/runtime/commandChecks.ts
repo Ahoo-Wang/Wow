@@ -23,10 +23,12 @@ import {
   titleProblem,
   type Issue,
   type ViewConfig,
+  type ViewInstance,
+  type ViewPreferences,
   type ViewScope,
 } from '../model/index.js';
 import { shape } from '../dashboard/shape.js';
-import { isPlainObject, issue } from '../filter/index.js';
+import { configRequiresIssues, isPlainObject, issue } from '../filter/index.js';
 import { stopsSave } from './dashboardRuntime.js';
 import { comparePending } from './pending.js';
 import { hasError } from './runtimeStore.js';
@@ -34,7 +36,7 @@ import type {
   ManagedViewRuntime,
   ViewRuntimeState,
 } from './viewRuntimeTypes.js';
-import { ViewCommandError } from './write.js';
+import { ViewCommandError, type WritePayload } from './write.js';
 
 /**
  * A view needs a non-empty title (`view.title.empty`). Used where a view is
@@ -92,6 +94,36 @@ export function requireStorable<C extends ViewConfig>(config: C): C {
   return config;
 }
 
+/** Refuses a config whose `requires` names a feature this release does not know. */
+export function requireSupportedConfig(config: unknown): void {
+  const requires = configRequiresIssues(config);
+  if (requires.length > 0) throw new ViewCommandError(requires[0]);
+}
+
+/**
+ * The same write intent expecting the revision a conflict reported, refusing
+ * an overwrite of a remote config whose `requires` this release does not know.
+ */
+export function overwritePayload(
+  payload: WritePayload,
+  remote: ViewInstance | ViewPreferences,
+): WritePayload {
+  switch (payload.action) {
+    case 'preferences':
+      return {
+        ...payload,
+        next: { ...payload.next, revision: remote.revision },
+      };
+    case 'create':
+      return payload;
+    case 'save':
+      requireSupportedConfig((remote as ViewInstance).config);
+      return { ...payload, revision: remote.revision };
+    default:
+      return { ...payload, revision: remote.revision };
+  }
+}
+
 /**
  * A stored config a command reads with no runtime and no admission over it
  * (`publishAsSystem`, `addToDashboard`), read as the untrusted thing a
@@ -108,6 +140,7 @@ export function requireReadable<C extends ViewConfig>(
   const read: unknown = config;
   if (!isPlainObject(read))
     throw new ViewCommandError(issue('config.invalid', []));
+  requireSupportedConfig(read);
   if ((board ?? read.kind === 'dashboard') && !Array.isArray(read.panels))
     throw new ViewCommandError(shape(['panels'], 'array'));
   return config;

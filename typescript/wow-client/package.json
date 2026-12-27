@@ -57,6 +57,11 @@
       "import": "./dist/routes.es.js",
       "default": "./dist/routes.es.js"
     },
+    "./spi": {
+      "types": "./dist/spi.d.ts",
+      "import": "./dist/spi.es.js",
+      "default": "./dist/spi.es.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

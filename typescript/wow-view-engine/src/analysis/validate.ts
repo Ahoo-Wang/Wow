@@ -19,6 +19,7 @@ import {
   type RuntimeLimits,
 } from '../model/index.js';
 import {
+  configRequiresIssues,
   issue,
   validateDataConfigBase,
   type FieldKindRegistry,
@@ -72,6 +73,11 @@ export function validateAnalysis(
     return [
       issue('analysis.capability.missing', [], { definition: definition.id }),
     ];
+
+  // A config that requires what this release does not understand may have any
+  // shape: nothing else is said of it, its skeleton included.
+  const requires = configRequiresIssues(config);
+  if (requires.length > 0) return requires;
 
   // The rules below index into the config freely, so a wrong skeleton is
   // reported once, here, and nothing else runs over it.
