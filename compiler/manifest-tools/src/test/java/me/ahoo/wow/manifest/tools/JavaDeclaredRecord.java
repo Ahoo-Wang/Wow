@@ -209,8 +209,10 @@ public record JavaDeclaredRecord(String code, int count) {
     @JsonSerialize(using = JavaConstantStatusWriter.class)
     @JsonDeserialize(using = JavaConstantStatusReader.class)
     public static final class JavaConstantStatus {
+        private static final String HIDDEN = "hidden";
         public static final String TAG = "status";
-        public static final JavaConstantStatus DEFAULT = new JavaConstantStatus("ok");
+        public static final JavaConstantStatus INSTANCE = new JavaConstantStatus("ok");
+        public static final JavaConstantStatus DEFAULT = INSTANCE;
         public final String code;
 
         private JavaConstantStatus(String code) {
@@ -384,6 +386,27 @@ public record JavaDeclaredRecord(String code, int count) {
             }
             this.id = id;
             this.severity = severity;
+        }
+    }
+
+    /** Java class with ambiguous first ctor (two Strings) and matching second ctor for declared enum property. */
+    public static final class JavaFallbackCtorEnumHolder {
+        public final String id;
+        @JsonSerialize(using = LevelWriter.class)
+        @JsonDeserialize(using = BrokenLevelReader.class)
+        public final Level severity;
+
+        public JavaFallbackCtorEnumHolder(String a, String b) {
+            this.id = a + b;
+            this.severity = Level.LOW;
+        }
+
+        public JavaFallbackCtorEnumHolder(
+            @JsonProperty("id") String id,
+            @JsonProperty("severity") Level lv
+        ) {
+            this.id = id;
+            this.severity = lv;
         }
     }
 }

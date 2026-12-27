@@ -1038,4 +1038,224 @@ class DeclaredTypeProbeDomainShapesTest {
         ).complete(stateFragment(SelfMapState::class.java))
         selfMapWarnings.any { "tree" in it }.assert().isTrue()
     }
+
+    // --- 7. Converter same-type shape mismatch, unbuilt property-level sealed subtype, preset read-only enum, idempotent second-write failure, union dropping type id ---
+    class IdentityIntConverter : StdConverter<Int, Int>() {
+        override fun convert(value: Int): Int = value
+    }
+
+    class ObjectForIntWriter : ValueSerializer<Int>() {
+        override fun serialize(value: Int, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartObject()
+            gen.writeEndObject()
+        }
+    }
+
+    class ConverterIntShapeMismatchState(
+        val id: String,
+        @field:JsonSerialize(using = ObjectForIntWriter::class)
+        @param:JsonDeserialize(converter = IdentityIntConverter::class)
+        val count: Int,
+    )
+
+    class PresetReadOnlyEnumState {
+        val id: String = "i"
+
+        @field:JsonSerialize(using = JavaDeclaredRecord.LevelWriter::class)
+        @get:JsonDeserialize(using = JavaDeclaredRecord.BrokenLevelReader::class)
+        val level: JavaDeclaredRecord.Level = JavaDeclaredRecord.Level.LOW
+    }
+
+    class NonDataSecondWriteWriter : ValueSerializer<NonDataSecondWrite>() {
+        override fun serialize(value: NonDataSecondWrite, gen: JsonGenerator, ctxt: SerializationContext) {
+            if (calls++ > 0) error("second write boom")
+            gen.writeString(value.n.toString())
+        }
+
+        companion object {
+            var calls: Int = 0
+        }
+    }
+
+    class NonDataSecondWriteReader : ValueDeserializer<NonDataSecondWrite>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): NonDataSecondWrite =
+            NonDataSecondWrite(p.string.toInt())
+    }
+
+    @JsonSerialize(using = NonDataSecondWriteWriter::class)
+    @JsonDeserialize(using = NonDataSecondWriteReader::class)
+    class NonDataSecondWrite(val n: Int)
+
+    class NonDataSecondWriteState(val id: String, val item: NonDataSecondWrite)
+
+    class DropTypeIdWriter : ValueSerializer<DropTypeIdUnion.Leaf>() {
+        override fun serialize(value: DropTypeIdUnion.Leaf, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartObject()
+            gen.writeStringProperty("code", value.code)
+            gen.writeEndObject()
+        }
+
+        override fun serializeWithType(
+            value: DropTypeIdUnion.Leaf,
+            gen: JsonGenerator,
+            ctxt: SerializationContext,
+            typeSer: tools.jackson.databind.jsontype.TypeSerializer,
+        ) {
+            serialize(value, gen, ctxt)
+        }
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(DropTypeIdUnion.Leaf::class, name = "leaf"))
+    sealed interface DropTypeIdUnion {
+        @JsonSerialize(using = DropTypeIdWriter::class)
+        data class Leaf(val code: String) : DropTypeIdUnion
+    }
+
+    class DropTypeIdUnionState(val id: String, val item: DropTypeIdUnion)
+
+    class AlteredOptionalStringReader : ValueDeserializer<Optional<String>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Optional<String> =
+            Optional.of("${p.string}-changed")
+    }
+
+    class OptionalStringWriter : ValueSerializer<Optional<String>>() {
+        override fun serialize(value: Optional<String>, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.orElse(""))
+        }
+    }
+
+    class AlteredOptionalStringState(
+        val id: String,
+        @field:JsonSerialize(using = OptionalStringWriter::class)
+        @param:JsonDeserialize(using = AlteredOptionalStringReader::class)
+        val note: Optional<String>,
+    )
+
+    class AlteredListStringReader : ValueDeserializer<List<String>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): List<String> {
+            p.readValueAsTree<tools.jackson.databind.JsonNode>()
+            return listOf("other")
+        }
+    }
+
+    class ListStringWriter : ValueSerializer<List<String>>() {
+        override fun serialize(value: List<String>, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartArray()
+            value.forEach { gen.writeString(it) }
+            gen.writeEndArray()
+        }
+    }
+
+    class AlteredListStringState(
+        val id: String,
+        @field:JsonSerialize(using = ListStringWriter::class)
+        @param:JsonDeserialize(using = AlteredListStringReader::class)
+        val tags: List<String>,
+    )
+
+    class AlteredMapStringReader : ValueDeserializer<Map<String, String>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Map<String, String> {
+            val node = p.readValueAsTree<tools.jackson.databind.JsonNode>()
+            return node.propertyNames().associateWith { "other" }
+        }
+    }
+
+    class MapStringWriter : ValueSerializer<Map<String, String>>() {
+        override fun serialize(value: Map<String, String>, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartObject()
+            value.forEach { (k, v) -> gen.writeStringProperty(k, v) }
+            gen.writeEndObject()
+        }
+    }
+
+    class AlteredMapStringState(
+        val id: String,
+        @field:JsonSerialize(using = MapStringWriter::class)
+        @param:JsonDeserialize(using = AlteredMapStringReader::class)
+        val attrs: Map<String, String>,
+    )
+
+    @Test
+    fun `converter delegate shape mismatch union dropping type id second-write failure and altered containers refuse cleanly`() {
+        assertThrows<IllegalStateException>("ConverterIntShapeMismatchState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${ConverterIntShapeMismatchState::class.java.name}#count" to """{"type":"object"}"""),
+            ).complete(stateFragment(ConverterIntShapeMismatchState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        assertThrows<IllegalStateException>("DropTypeIdUnionState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(DropTypeIdUnion.Leaf::class.java.name to """{"type":"object"}"""),
+            ).complete(stateFragment(DropTypeIdUnionState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        NonDataSecondWriteWriter.calls = 0
+        assertThrows<IllegalStateException>("NonDataSecondWriteState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(NonDataSecondWrite::class.java.name to stringSchema),
+            ).complete(stateFragment(NonDataSecondWriteState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        assertThrows<IllegalStateException>("AlteredOptionalStringState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${AlteredOptionalStringState::class.java.name}#note" to stringSchema),
+            ).complete(stateFragment(AlteredOptionalStringState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        assertThrows<IllegalStateException>("AlteredListStringState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(
+                    "${AlteredListStringState::class.java.name}#tags" to
+                        """{"type":"array","items":{"type":"string"}}""",
+                ),
+            ).complete(stateFragment(AlteredListStringState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        assertThrows<IllegalStateException>("AlteredMapStringState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(
+                    "${AlteredMapStringState::class.java.name}#attrs" to
+                        """{"type":"object","additionalProperties":{"type":"string"}}""",
+                ),
+            ).complete(stateFragment(AlteredMapStringState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+    }
+
+    @Test
+    fun `property-level unbuildable sealed subtype preset read-only enum and java fallback ctor behave cleanly`() {
+        val sealedPropWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${UnbuildableSealedState::class.java.name}#item" to stringSchema,
+                UnbuildableSealed::class.java.name to stringSchema,
+            ),
+            WrittenModels(),
+            sealedPropWarnings::add,
+        ).complete(stateFragment(UnbuildableSealedState::class.java))
+        sealedPropWarnings.any { "Hidden" in it }.assert().isTrue()
+
+        val presetWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${PresetReadOnlyEnumState::class.java.name}#level" to stringSchema),
+            WrittenModels(),
+            presetWarnings::add,
+        ).complete(stateFragment(PresetReadOnlyEnumState::class.java))
+        presetWarnings.assert().isEmpty()
+
+        assertThrows<IllegalStateException>("JavaFallbackCtorEnumHolder") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${JavaDeclaredRecord.JavaFallbackCtorEnumHolder::class.java.name}#severity" to stringSchema),
+            ).complete(stateFragment(JavaDeclaredRecord.JavaFallbackCtorEnumHolder::class.java))
+        }.message.assert().contains("enum constant HIGH")
+    }
 }
