@@ -366,7 +366,7 @@ internal object DeclaredTypeVariants {
         val setter = attempt {
             StateJson.mapper._deserializationContext().introspectBeanDescription(ownerType).findAnySetterAccessor()
         } ?: return null
-        val ok = when (setter) {
+        when (setter) {
             is AnnotatedMethod -> attempt {
                 setter.annotated.isAccessible = true
                 setter.annotated.invoke(owner.value, key, entry.value)
@@ -379,7 +379,7 @@ internal object DeclaredTypeVariants {
             }
             else -> null
         } ?: return null
-        return Sample(owner.value, owner.trusted && entry.trusted).takeIf { ok }
+        return Sample(owner.value, owner.trusted && entry.trusted)
     }
 
     /** Holder distinguishing an unreadable `@JsonAnyGetter` (`null`) from a readable entry (`AnyRead(value)`). */

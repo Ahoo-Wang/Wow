@@ -165,7 +165,8 @@ class DeclaredTypeProbeRound3RegressionsTest {
             WrittenModels(),
             twoPropsWarnings::add,
         ).complete(stateFragment(TwoFormatPropsOrder::class.java))
-        twoPropsWarnings.assert().isNotEmpty()
+        twoPropsWarnings.any { "${TwoFormatPropsOrder::class.java.name}#country" in it }.assert().isTrue()
+        twoPropsWarnings.any { "${TwoFormatPropsOrder::class.java.name}#numericCode" in it }.assert().isTrue()
 
         val mapKeyWarnings = mutableListOf<String>()
         SchemaIntrospector(
@@ -937,11 +938,114 @@ class DeclaredTypeProbeRound3RegressionsTest {
             WrittenModels(),
             containerWarnings::add,
         ).complete(stateFragment(RefAndArrayElementState::class.java))
-        containerWarnings.assert().isNotEmpty()
+        containerWarnings.any { "${RefAndArrayElementState::class.java.name}#opt" in it }.assert().isTrue()
+        containerWarnings.any { "${RefAndArrayElementState::class.java.name}#ref" in it }.assert().isTrue()
+        containerWarnings.any { "${RefAndArrayElementState::class.java.name}#items" in it }.assert().isTrue()
+        containerWarnings.any { "${RefAndArrayElementState::class.java.name}#list" in it }.assert().isTrue()
+        containerWarnings.any { ClassLevelElement::class.java.name in it }.assert().isTrue()
 
         assertThrows<IllegalStateException>("ForeignReadValue") {
             SchemaIntrospector(javaClass.classLoader, mapOf(ForeignReadValue::class.java.name to stringSchema))
                 .complete(stateFragment(ForeignReadValueState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+    }
+
+    // --- F24, F25, F26 regressions ---
+    class LongValueReader : ValueDeserializer<Long>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Long = p.longValue
+    }
+
+    class TextLongCoercionOrder(
+        val id: String,
+        @field:JsonSerialize(using = ToStringSerializer::class)
+        @param:JsonDeserialize(using = LongValueReader::class)
+        val no: Long,
+    )
+
+    @JsonSerialize(using = SealedContactWriter::class)
+    @JsonDeserialize(using = SealedContactReader::class)
+    sealed interface SealedContact {
+        @JsonDeserialize(using = ValueDeserializer.None::class)
+        data class Email(val address: String) : SealedContact
+    }
+
+    class SealedContactWriter : ValueSerializer<SealedContact>() {
+        override fun serialize(value: SealedContact, gen: JsonGenerator, ctxt: SerializationContext) {
+            val email = value as SealedContact.Email
+            gen.writeString(email.address)
+        }
+    }
+
+    class SealedContactReader : ValueDeserializer<SealedContact>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): SealedContact {
+            val raw = p.string
+            if ('@' !in raw) {
+                ctxt.reportInputMismatch<SealedContact>(SealedContact::class.java, "need @ in %s", raw)
+            }
+            return SealedContact.Email(raw)
+        }
+    }
+
+    class SealedContactState(val id: String, val contact: SealedContact)
+
+    class AcceptAnyKeyReader : KeyDeserializer() {
+        override fun deserializeKey(key: String, ctxt: DeserializationContext): Any = key
+    }
+
+    class KeyReaderMissingValueMapState(
+        val id: String,
+        @field:JsonSerialize(contentUsing = ToStringSerializer::class)
+        @param:JsonDeserialize(keyUsing = AcceptAnyKeyReader::class)
+        val rates: Map<String, Long>,
+    )
+
+    @Test
+    fun `F24 refuses text-written Long read with p longValue beside String id`() {
+        assertThrows<IllegalStateException>("TextLongCoercionOrder") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${TextLongCoercionOrder::class.java.name}#no" to stringSchema),
+            ).complete(stateFragment(TextLongCoercionOrder::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+    }
+
+    @Test
+    fun `F24 retries raw-number String property cleanly without warning`() {
+        val rawTargetWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${OrderWithRawSibling::class.java.name}#amount" to """{"type":"number"}""",
+                "${OrderWithRawSibling::class.java.name}#no" to stringSchema,
+            ),
+            WrittenModels(),
+            rawTargetWarnings::add,
+        ).complete(stateFragment(OrderWithRawSibling::class.java))
+        rawTargetWarnings.any { "${OrderWithRawSibling::class.java.name}#amount" in it }.assert().isFalse()
+    }
+
+    @Test
+    fun `F25 recognizes custom reader on sealed base when leaf resets JsonDeserialize None`() {
+        val sealedWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(SealedContact::class.java.name to stringSchema),
+            WrittenModels(),
+            sealedWarnings::add,
+        ).complete(stateFragment(SealedContactState::class.java))
+        sealedWarnings.any { SealedContact::class.java.name in it }.assert().isTrue()
+    }
+
+    @Test
+    fun `F26 refuses map with custom key reader and missing content reader`() {
+        assertThrows<IllegalStateException>("KeyReaderMissingValueMapState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(
+                    "${KeyReaderMissingValueMapState::class.java.name}#rates" to
+                        """{"type":"object","additionalProperties":{"type":"string"}}""",
+                ),
+            ).complete(stateFragment(KeyReaderMissingValueMapState::class.java))
         }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
     }
 }

@@ -441,13 +441,14 @@ internal object DeclaredTypeProbe {
                 sample,
             )
         }
-        siblingFailureOutcome(failure, sample, propertyCheck, unprobedKey, unprobedLabel)?.let {
-            return ProbeResult(it, sample)
-        }
         val hardRefuse = DeclaredTypeFailures.isHardRefuse(failure)
+        if (propertyCheck != null && !hardRefuse) {
+            ownerFailureResult(failure, sample, target, propertyCheck, unprobedKey, unprobedLabel, allowRetry)
+                ?.let { return it }
+        }
         val missingReader = !writing && DeclaredTypeFailures.isMissingReaderFailure(
             failure,
-            target.instanceType,
+            target,
             reader,
             propertyCheck?.wireName,
             propertyCheck?.isAnyEntry == true,
@@ -470,34 +471,25 @@ internal object DeclaredTypeProbe {
         return ProbeResult(outcome, sample)
     }
 
-    private fun siblingFailureOutcome(
+    /** The result of a failure that a sibling or the owner may have caused, or `null` to judge the property itself. */
+    @Suppress("LongParameterList")
+    private fun ownerFailureResult(
         failure: Throwable,
         sample: Sample,
-        propertyCheck: PropertyCheck?,
+        target: Target.Type,
+        propertyCheck: PropertyCheck,
         unprobedKey: String,
         unprobedLabel: String,
-    ): Outcome? {
-        if (propertyCheck == null || DeclaredTypeFailures.isHardRefuse(failure)) return null
-        val failingProp = DeclaredTypeFailures.failingTopProperty(failure)
-        if (failingProp != null) {
-            if (failingProp == propertyCheck.wireName || failingProp == propertyCheck.internalName) return null
-            return Outcome.Unprobed(
-                unprobedKey,
-                unprobedLabel,
-                "a sibling property ($failingProp) failed during owner round trip " +
-                    "(${UnprobedClasses.summary(failure)})",
-            )
-        }
-        if (DeclaredTypeFailures.isPathlessOwnerFailure(failure) &&
-            DeclaredTypeVariants.valueContainsSyntheticText(sample.value)
+        allowRetry: Boolean,
+    ): ProbeResult? {
+        if (allowRetry && DeclaredTypeFailures.isPathlessOwnerFailure(failure) &&
+            DeclaredTypeVariants.valueContainsSyntheticText(propertyCheck.expectedValue)
         ) {
-            return Outcome.Unprobed(
-                unprobedKey,
-                unprobedLabel,
-                "owner round trip failed without a target property path (${UnprobedClasses.summary(failure)})",
-            )
+            retryWithAltStrings(target, propertyCheck, unprobedKey, unprobedLabel)?.let { return it }
         }
-        return null
+        val targetNames = setOf(propertyCheck.wireName, propertyCheck.internalName)
+        return DeclaredTypeFailures.ownerFailureReason(failure, targetNames, sample.value, retrying = !allowRetry)
+            ?.let { ProbeResult(Outcome.Unprobed(unprobedKey, unprobedLabel, it), sample) }
     }
 
     @Suppress("LongParameterList")
@@ -518,10 +510,11 @@ internal object DeclaredTypeProbe {
             propertyCheck?.wireName,
             propertyCheck?.propMember,
             writing,
+            failure,
         )
         if (!hasSynthetic) return false
         return writing || DeclaredTypeFailures.isCustomReader(
-            target.instanceType,
+            target,
             reader,
             propertyCheck?.wireName,
             propertyCheck?.propType,
