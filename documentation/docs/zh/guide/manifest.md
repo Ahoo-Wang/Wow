@@ -44,7 +44,7 @@ outline: deep
 Gradle 插件通过询问 Jackson 序列化方式来推导 schema。当某个类或属性使用了自定义序列化器（`@JsonSerialize(using = …)`、`converter`、`@JsonRawValue`、`@JsonValue` 或 `Charset`/`Path` 等不透明平台类型）时，插件绝不猜测，而是中止构建并给出需声明的精确键名：
 
 ```text
-Jackson does not write com.example.ledger.Ledger as an object (a custom serializer or @JsonValue), so its schema cannot be introspected: declare it in wow { schemaOverrides.put("com.example.ledger.Ledger", "<JSON Schema>") }.
+Jackson does not write com.example.ledger.Ledger as an object (a custom serializer or @JsonValue), so its schema cannot be introspected: declare it in wow { schemaOverrides.put("com.example.ledger.Ledger", "<JSON Schema>") } and give it a reader.
 ```
 
 在领域模块的 `build.gradle.kts` 中声明其线上 JSON Schema，类使用 JVM 二进制名（嵌套类写作 `Outer$Inner`），单个属性写作 `类名#属性名`：
@@ -70,6 +70,7 @@ wow {
 
 声明后的 schema 会自动成为查询叶节点（`<State>Properties` 到此为止），并驱动快照/事件查询、OpenAPI、生成客户端与兼容性检查。
 
+- **提供匹配的读取器**：对于状态、事件与命令，声明 schema 只说明如何写出，并不保证 Wow 的 JSON 能读回——请为每个声明了 `schemaOverrides` 的自定义序列化类型或无类型标识的接口/抽象类提供对应的反序列化器（`@JsonDeserialize(using = …)` 或 `converter`）。无论是否声明 `schemaOverrides`，构建期都会拒绝没有读取器的值，对声明类型执行样例往返探测（遇到缺少读取器/结构性失败、非合成值编解码失败或丢值/丢成员即拒绝；无法构造可信实例或自定义编解码器拒绝合成探测文本时告警），并探测带自定义读取器的类以拦截被丢弃的成员值。
 - **封闭 Schema 方言**：仅使用 Wow 封闭的 JSON Schema 2020-12 方言关键字（用 `{}` 代替 `true`；直接省略属性或列表条目而非写 `false` 或 `{"not": {}}`；封闭元组允许 `items: false`）。方言外的关键字与非法值会在构建和节点启动时被拒绝（见[声明 `schemaOverrides`](../reference/schema-and-serialization#declaring-schemaoverrides)）。
 - **标记敏感字段**：若自定义序列化器输出中包含敏感值，必须在声明的 schema 中以 `x-wow-sensitive` 显式标记。
 - **同步维护**：`checkWowManifest` 校验的是你声明的 schema，而非序列化器的运行时输出——改动两者时务必放在同一次提交中。

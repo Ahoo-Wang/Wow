@@ -83,7 +83,13 @@ class ValueMemberSensitivesTest {
             get() = "c-default"
     }
 
-    class DefaultIban : DefaultValued
+    class DefaultIban : DefaultValued {
+        companion object {
+            @JvmStatic
+            @com.fasterxml.jackson.annotation.JsonCreator
+            fun of(ignored: String): DefaultIban = DefaultIban()
+        }
+    }
 
     data class DefaultIbans(val iban: DefaultIban)
 

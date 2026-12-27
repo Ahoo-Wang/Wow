@@ -49,6 +49,11 @@ internal class WrittenUnionWalk(private val scope: WalkScope, private val walk: 
         val leaves = if (named.isNotEmpty()) named else read
         if (leaves.isEmpty()) return null
         val branches = branchesOf(type, leaves, null, property, readProperty = readProperty, kotlin = kotlin)
+        val readableByProperty = if (holder != null) {
+            hasContentReader(readProperty?.member)
+        } else {
+            hasValueReader(readProperty?.member)
+        }
         return Node.Union(
             type,
             null,
@@ -56,6 +61,7 @@ internal class WrittenUnionWalk(private val scope: WalkScope, private val walk: 
             hierarchies.listedOf(type.rawClass, property),
             named.isEmpty(),
             read.singleOrNull(),
+            unreadable = read.isEmpty() && !readableByProperty && isUnreadable(scope.lookups.readerOf(type, null)),
         )
     }
 

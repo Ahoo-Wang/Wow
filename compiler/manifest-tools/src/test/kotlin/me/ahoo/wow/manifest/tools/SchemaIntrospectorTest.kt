@@ -70,6 +70,12 @@ class SchemaIntrospectorTest {
     data class Money(val cents: Long) {
         @JsonValue
         fun text(): String = "$cents"
+
+        companion object {
+            @JvmStatic
+            @com.fasterxml.jackson.annotation.JsonCreator
+            fun of(text: String): Money = Money(text.toLong())
+        }
     }
 
     @tools.jackson.databind.annotation.JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer::class)

@@ -133,7 +133,7 @@ class UnheldEventMembersTest {
     /** Accepted: written and read back normally. */
     data class WrittenEvent(val level: Int, val tier: String = "default")
 
-    /** Accepted: read whole by a custom deserializer. */
+    /** Refused (#10389): read whole by a custom deserializer that drops its ignored constructor val. */
     @JsonDeserialize(using = WholeEventDeserializer::class)
     data class WholeEvent(val level: Int, @JsonIgnore val tier: String = "default")
 
@@ -142,6 +142,26 @@ class UnheldEventMembersTest {
             val tree = ctxt.readTree(p)
             return WholeEvent(tree.get("level").asInt(), "custom")
         }
+    }
+
+    /** Accepted: read whole by a custom deserializer that preserves its constructor vals. */
+    @JsonDeserialize(using = KeptWholeEventDeserializer::class)
+    data class KeptWholeEvent(val level: Int, val tier: String = "default")
+
+    class KeptWholeEventDeserializer : ValueDeserializer<KeptWholeEvent>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): KeptWholeEvent {
+            val tree = ctxt.readTree(p)
+            return KeptWholeEvent(tree.get("level").asInt(), tree.get("tier").asString())
+        }
+    }
+
+    /** Warned: read whole by a custom deserializer in an event the probe cannot construct. */
+    @JsonDeserialize(using = UnbuiltWholeEventDeserializer::class)
+    class UnbuiltWholeEvent(val code: UpCode, @JsonIgnore val tier: String = "default")
+
+    class UnbuiltWholeEventDeserializer : ValueDeserializer<UnbuiltWholeEvent>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UnbuiltWholeEvent =
+            UnbuiltWholeEvent(UpCode(ctxt.readTree(p).get("code").asString()))
     }
 
     /** Accepted: ignored mutable backing map held through `@JsonAnyGetter` and `@JsonAnySetter`. */
@@ -340,7 +360,18 @@ class UnheldEventMembersTest {
         complete(event = WrittenEvent::class.java).exceptionOrNull().assert().isNull()
         (roundTrip(WrittenEvent(3, "gold")) as WrittenEvent).tier.assert().isEqualTo("gold")
 
-        complete(event = WholeEvent::class.java).exceptionOrNull().assert().isNull()
+        val wholeRefusal = complete(event = WholeEvent::class.java).exceptionOrNull()
+        wholeRefusal.assert().isInstanceOf(IllegalStateException::class.java)
+        wholeRefusal!!.message.assert().contains("${WholeEvent::class.java.name}#tier (${Why.IGNORED.text})")
+
+        complete(event = KeptWholeEvent::class.java).exceptionOrNull().assert().isNull()
+        (roundTrip(KeptWholeEvent(3, "gold")) as KeptWholeEvent).tier.assert().isEqualTo("gold")
+
+        val warnings = mutableListOf<String>()
+        UnheldEventMembers.problems("e", UnbuiltWholeEvent::class.java, WrittenModels(), warnings::add)
+            .assert().isEmpty()
+        warnings.assert().hasSize(1)
+        warnings.single().assert().contains(UnbuiltWholeEvent::class.java.name, "code")
 
         complete(event = OpenAnyEvent::class.java).exceptionOrNull().assert().isNull()
         val openBack = roundTrip(OpenAnyEvent(2).apply { putExtra("k", "v") }) as OpenAnyEvent

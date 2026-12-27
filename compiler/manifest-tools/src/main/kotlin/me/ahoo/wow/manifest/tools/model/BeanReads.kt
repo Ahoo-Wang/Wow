@@ -18,21 +18,32 @@ import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.deser.AbstractDeserializer
 import tools.jackson.databind.deser.SettableBeanProperty
 import tools.jackson.databind.deser.bean.BeanDeserializerBase
 import tools.jackson.databind.deser.impl.NullsAsEmptyProvider
 import tools.jackson.databind.deser.impl.NullsConstantProvider
 import tools.jackson.databind.deser.impl.ObjectIdValueProperty
+import tools.jackson.databind.deser.std.ContainerDeserializerBase
 import tools.jackson.databind.deser.std.StdConvertingDeserializer
+import tools.jackson.databind.introspect.AnnotatedMember
+import tools.jackson.databind.util.Converter
 import tools.jackson.databind.util.IgnorePropertiesUtil
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 // What a bean's reader reads, as the walk of what is written and read asks it ([WrittenModelWalk]): its kind, what it
 // sets, how it handles a null, and the ignorals and inclusions its holder declares.
 
+/** Whether Jackson has no deserializer for a value, only [AbstractDeserializer], or an uninstantiable container reader. */
+internal fun isUnreadable(raw: ValueDeserializer<*>?): Boolean = when (raw) {
+    null, is AbstractDeserializer -> true
+    is ContainerDeserializerBase<*> -> raw.valueInstantiator?.let { !it.canInstantiate() } == true
+    else -> false
+}
+
 internal fun readerKindOf(raw: ValueDeserializer<*>?, bean: BeanDeserializerBase?): Node.ReaderKind = when {
-    raw == null || raw is AbstractDeserializer -> Node.ReaderKind.UNREADABLE
+    isUnreadable(raw) -> Node.ReaderKind.UNREADABLE
     bean == null -> Node.ReaderKind.CUSTOM
     readsProperties(bean) -> Node.ReaderKind.PROPERTIES
     else -> Node.ReaderKind.DELEGATING
@@ -42,9 +53,25 @@ internal fun readerKindOf(raw: ValueDeserializer<*>?, bean: BeanDeserializerBase
 internal fun convertedFrom(raw: ValueDeserializer<*>?): JavaType? =
     ((raw as? StdConvertingDeserializer<*>)?.delegatee as? BeanDeserializerBase)?.valueType
 
-/** Whether [settable] reads its value through Jackson's placeholder [AbstractDeserializer] with no type id. */
+/** Whether [settable] reads its value through [AbstractDeserializer] or an uninstantiable container reader with no type id. */
 internal fun hasAbstractDeserializer(settable: SettableBeanProperty?): Boolean =
-    settable != null && !settable.hasValueTypeDeserializer() && settable.valueDeserializer is AbstractDeserializer
+    settable != null && !settable.hasValueTypeDeserializer() && isUnreadable(settable.valueDeserializer)
+
+/** Whether [member] names a concrete value reader (`@JsonDeserialize(as|using|converter)`). */
+internal fun hasValueReader(member: AnnotatedMember?): Boolean {
+    val ann = member?.getAnnotation(JsonDeserialize::class.java) ?: return false
+    return ann.`as`.java != Void::class.java ||
+        ann.using.java != ValueDeserializer.None::class.java ||
+        ann.converter.java != Converter.None::class.java
+}
+
+/** Whether [member] names a concrete content reader (`@JsonDeserialize(contentAs|contentUsing|contentConverter)`). */
+internal fun hasContentReader(member: AnnotatedMember?): Boolean {
+    val ann = member?.getAnnotation(JsonDeserialize::class.java) ?: return false
+    return ann.contentAs.java != Void::class.java ||
+        ann.contentUsing.java != ValueDeserializer.None::class.java ||
+        ann.contentConverter.java != Converter.None::class.java
+}
 
 /**
  * Whether [raw] can read a JSON object: true for any non-bean deserializer (custom, converter, enum, etc.), or for a

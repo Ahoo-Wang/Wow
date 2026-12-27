@@ -16,13 +16,18 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.core.JsonGenerator
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper
@@ -86,6 +91,63 @@ class OwnSerializerGuardTest {
     @JsonSerialize(using = CompactObject::class)
     class Point(val x: Int, val y: Int)
 
+    class ReadableShapeReader : ValueDeserializer<ReadableShape>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): ReadableShape =
+            ReadableCircle(p.valueAsString.toIntOrNull() ?: 1)
+    }
+
+    @JsonSerialize(using = AsText::class)
+    @JsonDeserialize(using = ReadableShapeReader::class)
+    interface ReadableShape
+
+    data class ReadableCircle(val radius: Int) : ReadableShape
+
+    class FromOrdinal : ValueDeserializer<ReadableLevel>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): ReadableLevel =
+            ReadableLevel.entries[p.intValue]
+    }
+
+    class ReadableAsOrdinal : ValueSerializer<ReadableLevel>() {
+        override fun serialize(value: ReadableLevel, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeNumber(value.ordinal)
+        }
+    }
+
+    @JsonSerialize(using = ReadableAsOrdinal::class)
+    @JsonDeserialize(using = FromOrdinal::class)
+    enum class ReadableLevel { LOW, HIGH }
+
+    class ReadableToWire : StdConverter<ReadablePrice, Wire>() {
+        override fun convert(value: ReadablePrice): Wire = Wire(value.currency, value.amount)
+    }
+
+    class ReadableFromWire : StdConverter<Wire, ReadablePrice>() {
+        override fun convert(value: Wire): ReadablePrice = ReadablePrice(value.code, value.cents)
+    }
+
+    @JsonSerialize(converter = ReadableToWire::class)
+    @JsonDeserialize(converter = ReadableFromWire::class)
+    class ReadablePrice(val currency: String, val amount: Long)
+
+    class CompactObjectReader : ValueDeserializer<ReadablePoint>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): ReadablePoint {
+            val parts = ctxt.readTree(p).get("xy").asString().split(",")
+            return ReadablePoint(parts[0].toInt(), parts[1].toInt())
+        }
+    }
+
+    class ReadableCompactObject : ValueSerializer<ReadablePoint>() {
+        override fun serialize(value: ReadablePoint, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartObject()
+            gen.writeStringProperty("xy", "${value.x},${value.y}")
+            gen.writeEndObject()
+        }
+    }
+
+    @JsonSerialize(using = ReadableCompactObject::class)
+    @JsonDeserialize(using = CompactObjectReader::class)
+    class ReadablePoint(val x: Int, val y: Int)
+
     class ShapeState(val id: String, val shape: Shape)
 
     class CircleState(val id: String, val circle: Circle)
@@ -97,6 +159,14 @@ class OwnSerializerGuardTest {
     class PriceState(val id: String, val price: Price)
 
     class PointState(val id: String, val point: Point)
+
+    class ReadableShapeState(val id: String, val shape: ReadableShape)
+
+    class ReadableLevelState(val id: String, val level: ReadableLevel)
+
+    class ReadablePriceState(val id: String, val price: ReadablePrice)
+
+    class ReadablePointState(val id: String, val point: ReadablePoint)
 
     /** Kinds of no serializer of their own: an enum is described; an interface and an abstract class stop as held types. */
     interface Named {
@@ -122,7 +192,7 @@ class OwnSerializerGuardTest {
         failure.message.assert().isEqualTo(
             "Jackson writes ${type.name} with a serializer of its own (@JsonSerialize using or converter), so its " +
                 "schema cannot be introspected: declare it in wow { schemaOverrides.put(\"${type.name}\", " +
-                "\"<JSON Schema>\") }.",
+                "\"<JSON Schema>\") } and give it a reader.",
         )
     }
 
@@ -145,24 +215,58 @@ class OwnSerializerGuardTest {
     }
 
     @Test
-    fun `a declared schema should stand for the class, whatever its kind`() {
-        val declared = mapOf(
+    fun `a declared schema without a matching reader is refused, and with a reader stands for the class, warning when unbuildable`() {
+        val unreadDeclared = mapOf(
             Shape::class.java.name to """{"type":"string"}""",
             Level::class.java.name to """{"type":"integer","enum":[0,1]}""",
             Price::class.java.name to
                 """{"type":"object","properties":{"code":{"type":"string"},"cents":{"type":"integer","format":"int64"}}}""",
+            Point::class.java.name to """{"type":"object","properties":{"xy":{"type":"string"}}}""",
         )
-        val declaring = SchemaIntrospector(javaClass.classLoader, declared)
+        val unreadIntrospector = SchemaIntrospector(javaClass.classLoader, unreadDeclared)
+        assertThrows<IllegalStateException> { unreadIntrospector.complete(stateFragment(ShapeState::class.java)) }
+            .message.assert().contains("has no reader for", Shape::class.java.name)
         listOf(
-            ShapeState::class.java to Shape::class.java,
             LevelState::class.java to Level::class.java,
             PriceState::class.java to Price::class.java,
+            PointState::class.java to Point::class.java,
+        ).forEach { (state, type) ->
+            assertThrows<IllegalStateException>(type.simpleName) { unreadIntrospector.complete(stateFragment(state)) }
+                .message.assert().describedAs(type.simpleName)
+                .contains("Declared types whose JSON Wow's JSON cannot write and read back", type.name)
+        }
+
+        val declared = mapOf(
+            ReadableShape::class.java.name to """{"type":"string"}""",
+            ReadableLevel::class.java.name to """{"type":"integer","enum":[0,1]}""",
+            ReadablePrice::class.java.name to
+                """{"type":"object","properties":{"code":{"type":"string"},"cents":{"type":"integer","format":"int64"}}}""",
+            ReadablePoint::class.java.name to """{"type":"object","properties":{"xy":{"type":"string"}}}""",
+        )
+        val warnings = mutableListOf<String>()
+        val declaring = SchemaIntrospector(javaClass.classLoader, declared, WrittenModels(), warnings::add)
+        listOf(
+            ReadableLevelState::class.java to ReadableLevel::class.java,
+            ReadablePriceState::class.java to ReadablePrice::class.java,
+            ReadablePointState::class.java to ReadablePoint::class.java,
         ).forEach { (state, type) ->
             val schema = defOf(declaring.complete(stateFragment(state)), state)["properties"] as Map<*, *>
             val property = schema.values.last() as Map<*, *>
-            property.filterKeys { it != "x-wow-class" }.assert()
+            property.filterKeys { it != "x-wow-class" && it != "x-wow-json-reader" }.assert()
                 .isEqualTo(JsonMapper.builder().build().readValue(declared.getValue(type.name), Map::class.java))
         }
+        warnings.assert().isEmpty()
+
+        val shapeSchema = defOf(
+            declaring.complete(stateFragment(ReadableShapeState::class.java)),
+            ReadableShapeState::class.java,
+        )["properties"] as Map<*, *>
+        val expectedShapeSchema = JsonMapper.builder().build()
+            .readValue(declared.getValue(ReadableShape::class.java.name), Map::class.java)
+        (shapeSchema.values.last() as Map<*, *>).filterKeys { it != "x-wow-class" && it != "x-wow-json-reader" }
+            .assert().isEqualTo(expectedShapeSchema)
+        warnings.assert().hasSize(1)
+        warnings.single().assert().contains(ReadableShape::class.java.name, "it is an interface")
     }
 
     @Test

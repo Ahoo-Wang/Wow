@@ -57,7 +57,18 @@ class PropertySerializerGuardTest {
 
     class ConverterState(@field:JsonSerialize(converter = ToWire::class) val converted: Plain)
 
-    class ContentState(@field:JsonSerialize(contentUsing = ToStringSerializer::class) val ids: List<Long>)
+    class LongFromString : tools.jackson.databind.ValueDeserializer<Long>() {
+        override fun deserialize(
+            p: tools.jackson.core.JsonParser,
+            ctxt: tools.jackson.databind.DeserializationContext,
+        ): Long = p.valueAsString.toLong()
+    }
+
+    class ContentState(
+        @field:JsonSerialize(contentUsing = ToStringSerializer::class)
+        @param:tools.jackson.databind.annotation.JsonDeserialize(contentUsing = LongFromString::class)
+        val ids: List<Long>,
+    )
 
     class ContentConverterState(@field:JsonSerialize(contentConverter = ToWire::class) val contents: List<Plain>)
 
@@ -84,6 +95,7 @@ class PropertySerializerGuardTest {
     class RenamedState(
         @JsonProperty("order_no")
         @field:JsonSerialize(using = ToStringSerializer::class)
+        @param:tools.jackson.databind.annotation.JsonDeserialize(using = LongFromString::class)
         val number: Long,
     )
 
@@ -111,7 +123,7 @@ class PropertySerializerGuardTest {
         failure.message.assert().isEqualTo(
             "Jackson writes $key with a serializer of its own (@JsonSerialize using, converter, contentUsing or " +
                 "contentConverter, or @JsonRawValue), so its schema cannot be introspected: declare it in wow { " +
-                "schemaOverrides.put(\"$key\", \"<JSON Schema>\") }.",
+                "schemaOverrides.put(\"$key\", \"<JSON Schema>\") } and give it a reader.",
         )
     }
 
@@ -165,9 +177,11 @@ class PropertySerializerGuardTest {
                 key(PlainState::class.java, "note") to STRING,
             ),
         )
-        properties(declared, ContentState::class.java)["ids"].assert()
+        (properties(declared, ContentState::class.java)["ids"] as Map<*, *>)
+            .filterKeys { it != "x-wow-json-reader" }.assert()
             .isEqualTo(mapOf("type" to "array", "items" to mapOf("type" to "string")))
-        properties(declared, RenamedState::class.java)["order_no"].assert().isEqualTo(mapOf("type" to "string"))
+        (properties(declared, RenamedState::class.java)["order_no"] as Map<*, *>)
+            .filterKeys { it != "x-wow-json-reader" }.assert().isEqualTo(mapOf("type" to "string"))
         // A key stands for its property whether a serializer writes it or not, its query keywords kept.
         val plain = properties(declared, PlainState::class.java)
         plain["total"].assert().isEqualTo(mapOf("type" to "string", "x-wow-alias" to listOf("count")))

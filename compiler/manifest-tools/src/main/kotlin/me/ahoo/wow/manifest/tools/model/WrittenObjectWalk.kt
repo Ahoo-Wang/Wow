@@ -130,6 +130,7 @@ internal class WrittenObjectWalk(private val scope: WalkScope, private val walk:
             convertedFrom(rawDeserializer),
             anyGetterValue = anyGetter?.let { anyGetterValueOf(owner) },
             anySetterValue = anySetter?.let { anySetterValueOf(readType, deserializer) },
+            anySetterReadWhole = anySetter?.let { hasAnySetterReader(it, readType) } == true,
             appendedTypes = appended.associate { it.name to it.type },
             kotlinType = kotlin,
         )
@@ -193,6 +194,12 @@ internal class WrittenObjectWalk(private val scope: WalkScope, private val walk:
             else -> resolved.contentType
         }
     }?.let { walk.laterOf(it) }
+
+    private fun hasAnySetterReader(reader: Class<*>, readType: JavaType): Boolean = attempt {
+        val type = if (reader == readType.rawClass) readType else reading.constructType(reader)
+        val setter = reading.introspectBeanDescription(type).findAnySetterAccessor() ?: return@attempt false
+        hasValueReader(setter) || hasContentReader(setter)
+    } == true
 
     internal companion object {
         /** The name Jackson gives a creator's parameter it unwraps (`@JsonUnwrapped`), its index after it. */

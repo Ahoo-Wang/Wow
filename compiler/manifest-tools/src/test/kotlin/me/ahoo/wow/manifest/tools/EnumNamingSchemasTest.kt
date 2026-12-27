@@ -138,8 +138,16 @@ class EnIntEnumSerializer : ValueSerializer<EnCustomIntMode>() {
     }
 }
 
+class EnIntEnumDeserializer : tools.jackson.databind.ValueDeserializer<EnCustomIntMode>() {
+    override fun deserialize(
+        p: tools.jackson.core.JsonParser,
+        ctxt: tools.jackson.databind.DeserializationContext,
+    ): EnCustomIntMode = EnCustomIntMode.entries[p.intValue]
+}
+
 @EnumNaming(KebabEnumNaming::class)
 @JsonSerialize(using = EnIntEnumSerializer::class)
+@tools.jackson.databind.annotation.JsonDeserialize(using = EnIntEnumDeserializer::class)
 enum class EnCustomIntMode {
     DELIVERY_MODE,
     PICKUP_MODE,

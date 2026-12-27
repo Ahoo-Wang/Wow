@@ -202,6 +202,7 @@ class WowPluginFunctionalTest {
             """
             package sample
 
+            import com.fasterxml.jackson.annotation.JsonCreator
             import com.fasterxml.jackson.annotation.JsonProperty
             import com.fasterxml.jackson.annotation.JsonValue
             import me.ahoo.wow.api.annotation.AggregateRoot
@@ -225,6 +226,12 @@ class WowPluginFunctionalTest {
             data class Money(val cents: Long) {
                 @JsonValue
                 fun text(): String = cents.toString()
+
+                companion object {
+                    @JvmStatic
+                    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+                    fun of(text: String): Money = Money(text.toLong())
+                }
             }
 
             @CreateAggregate

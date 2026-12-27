@@ -32,6 +32,12 @@ public final class JavaHolders {
 
     /** Written as its text, whatever its type parameter: a phantom type. */
     public static class Phantom<T> {
+        public Phantom() {}
+
+        @com.fasterxml.jackson.annotation.JsonCreator(
+                mode = com.fasterxml.jackson.annotation.JsonCreator.Mode.DELEGATING)
+        public Phantom(String ignored) {}
+
         @JsonValue
         public String text() {
             return "";

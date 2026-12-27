@@ -63,7 +63,10 @@ internal object StateRoundTripProbe {
         val read: (Any) -> Any?,
         val make: (Any?) -> Any?,
         val baseline: () -> Any? = { StateSnapshotProbe.instantiate(ownerType) },
-    )
+    ) {
+        /** Whether the instance a probe of it starts from can be built and round-trips: else a probe tells nothing. */
+        fun roundTripsAsBuilt(): Boolean = baseline()?.let { StateSnapshotProbe.snapshotOf(ownerType, it) } != null
+    }
 
     private enum class ContentKind { MAP, COLLECTION, ARRAY, OPTIONAL, ATOMIC_REFERENCE }
 

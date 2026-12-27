@@ -13,12 +13,22 @@
 
 package me.ahoo.wow.manifest.tools;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 import java.util.List;
 
 /** A Java value type written as a list of a sensitive value type, by its {@code @JsonValue} method. */
 public class JavaCodeList {
-    private final List<JavaCode> codes = List.of();
+    private final List<JavaCode> codes;
+
+    public JavaCodeList() {
+        this(List.of());
+    }
+
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    public JavaCodeList(List<JavaCode> codes) {
+        this.codes = codes == null ? List.of() : codes;
+    }
 
     @JsonValue
     public List<JavaCode> codes() {

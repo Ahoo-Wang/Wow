@@ -44,7 +44,7 @@ This prevents split-brain security bugs where HTTP/query admission thinks an agg
 The Gradle plugin derives schemas by asking Jackson how it serializes each class. Whenever a class or property uses a custom serializer (`@JsonSerialize(using = …)`, `converter`, `@JsonRawValue`, `@JsonValue`, or an opaque platform type like `Charset`/`Path`), the plugin refuses to guess and fails the build with the exact key to declare:
 
 ```text
-Jackson does not write com.example.ledger.Ledger as an object (a custom serializer or @JsonValue), so its schema cannot be introspected: declare it in wow { schemaOverrides.put("com.example.ledger.Ledger", "<JSON Schema>") }.
+Jackson does not write com.example.ledger.Ledger as an object (a custom serializer or @JsonValue), so its schema cannot be introspected: declare it in wow { schemaOverrides.put("com.example.ledger.Ledger", "<JSON Schema>") } and give it a reader.
 ```
 
 Declare the wire shape in the domain module's `build.gradle.kts`, using the JVM binary name (`Outer$Inner` for nested classes) or `ClassName#propertyName` for a single property:
@@ -70,6 +70,7 @@ wow {
 
 A declared schema becomes a query leaf (`<State>Properties` stops there) and drives snapshot/event queries, OpenAPI, generated clients, and compatibility checks.
 
+- **Give it a reader:** for states, events, and commands, a declared schema describes what is written, not how Wow's JSON reads it back — give every declared custom-serialized type or untyped interface/abstract class a matching reader (`@JsonDeserialize(using = …)` or `converter`). The build refuses a value without a reader regardless of `schemaOverrides`, round-trips sample instances of each declared type (refusing structural/missing-reader failures, non-synthetic codec failures, and value or member loss; warning when no trustworthy instance can be made or a custom codec rejects synthetic probe text), and probes classes with custom readers so members whose values are dropped fail the build instead of silently resetting on load.
 - **Closed schema dialect:** use only Wow's closed JSON Schema 2020-12 dialect keywords (write `{}` instead of `true`; leave a property or list entry out instead of `false` or `{"not": {}}`; `items: false` is allowed for closed tuples). Unknown keywords and invalid values fail the build and node startup ([Declaring `schemaOverrides`](../reference/schema-and-serialization#declaring-schemaoverrides)).
 - **Mark sensitive fields:** if a custom serializer outputs any `@Sensitive` field, mark it with `x-wow-sensitive` inside your declared schema.
 - **Keep serializer and schema in step:** `checkWowManifest` checks the declared schema, not the serializer's runtime output — change both in the same commit.

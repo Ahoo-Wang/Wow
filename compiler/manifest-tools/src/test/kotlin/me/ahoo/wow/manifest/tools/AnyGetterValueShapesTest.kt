@@ -469,7 +469,7 @@ class AnyGetterValueShapesTest {
                 "${IbanEntryExtras::class.java.name}'s any-getter extras: Wow's JSON does not write " +
                 "java.util.Map\$Entry, which they hold, as an object, and it is no scalar Wow describes, so its " +
                 "schema would not be what is written: declare it in wow { schemaOverrides.put(" +
-                "\"java.util.Map\$Entry\", \"<JSON Schema>\") }, or hold it as a String.",
+                "\"java.util.Map\$Entry\", \"<JSON Schema>\") } and give it a reader, or hold it as a String.",
         )
     }
 

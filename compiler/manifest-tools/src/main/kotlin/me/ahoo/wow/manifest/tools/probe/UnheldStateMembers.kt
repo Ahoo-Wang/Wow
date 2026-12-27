@@ -57,9 +57,11 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
  *
  * Not refused, since the build cannot tell which member they set: the members of an object whose class, at any level,
  * has a property Wow's JSON writes and reads back through a setter or a creator's parameter of no field of its own,
- * or whose any-setter reads back its any-getter's entries; an ignored member among them is a known miss. Not walked: a
- * class its reader reads whole (a delegating creator, a deserializer of its own), nor what a wrapper so read, or read as
- * another value, is written as.
+ * or whose any-setter reads back its any-getter's entries; an ignored member among them is a known miss. A non-platform
+ * bean object whose reader is a custom deserializer or converter (`Node.ReaderKind.CUSTOM`) is probed across a real
+ * snapshot round trip and checked against its holder's ignorals/inclusions (#10389): any assignable member whose value
+ * is lost is refused, and an uninstantiable class is warned of via [UnprobedClasses]. Not walked: a delegating creator
+ * or what a wrapper read as another value is written as.
  */
 internal object UnheldStateMembers {
     /** Why a member is not held: what Wow's JSON does with it. */
@@ -144,9 +146,30 @@ internal object UnheldStateMembers {
         val reading = StateJson.mapper._deserializationContext()
         // The classes whose members a probe was asked of: told to [warn] where it could not round-trip one.
         val probed = LinkedHashSet<JavaType>()
-        val found = ReachedObjects.readBackIn(model).filter { it.readsProperties && !isPlatform(it.type.rawClass) }
-            .flatMap { owner -> unheld(writing, reading, owner, partly) { probed += owner.type } }
-        probed.forEach { type -> UnprobedClasses.reasonOf(type)?.let { warn(UnprobedClasses.warning(type, it)) } }
+        val unprobedCustom = LinkedHashMap<JavaType, MutableSet<Assignable>>()
+        val found = ReachedObjects.readBackIn(model)
+            .filter { (it.readsProperties || it.readerKind == Node.ReaderKind.CUSTOM) && !isPlatform(it.type.rawClass) }
+            .flatMap { owner ->
+                if (owner.readsProperties) {
+                    unheld(writing, reading, owner, partly) { probed += owner.type }
+                } else {
+                    unheldCustom(
+                        writing,
+                        reading,
+                        owner,
+                        onProbed = { probed += owner.type },
+                        onUnprobed = { member -> unprobedCustom.getOrPut(owner.type) { LinkedHashSet() } += member },
+                    )
+                }
+            }
+        probed.forEach { type ->
+            val classReason = UnprobedClasses.reasonOf(type)
+            if (classReason != null) {
+                warn(UnprobedClasses.warning(type, classReason))
+            } else {
+                unprobedCustom[type].orEmpty().forEach { member -> warn(unprobedCustomWarning(type, member)) }
+            }
+        }
         return found
             .map { (member, why) ->
                 Found(label, member.declaring, member.name, why, member.valueType.takeIf { why == Why.UNPROBED })
@@ -239,6 +262,93 @@ internal object UnheldStateMembers {
         }
     }
 
+    private fun unprobedCustomWarning(type: JavaType, member: Assignable): String =
+        "The build could not decide by a snapshot round trip whether ${type.rawClass.name}#${member.name} " +
+            "(${member.valueType.name}) is preserved. Verify that snapshots preserve ${member.name}."
+
+    /**
+     * Probes assignable members of an object whose reader is a custom deserializer or converter ([Node.ReaderKind.CUSTOM],
+     * #10389): refuses any member whose value is lost across a snapshot round trip, warns via [onUnprobed] when no
+     * distinct sample can be constructed for a member, and triggers [onProbed] so an uninstantiable class is warned of.
+     */
+    private fun unheldCustom(
+        writing: SerializationContext,
+        reading: DeserializationContext,
+        owner: Node.Object,
+        onProbed: () -> Unit,
+        onUnprobed: (Assignable) -> Unit,
+    ): List<Pair<Assignable, Why>> {
+        val type = owner.type
+        val members = AssignableMembers.of(type)
+        if (members.isEmpty()) return emptyList()
+        val writes = writing.introspectBeanDescription(type)
+        val reads = reading.introspectBeanDescription(type)
+        val written = owner.properties.filter { it.written }.mapTo(HashSet()) { it.internalName }
+        val classIgnoredNames = attempt {
+            reading.config.getDefaultPropertyIgnorals(type.rawClass, reads.classInfo).ignored
+        }.orEmpty()
+        val includedNames = attempt {
+            reading.config.getDefaultPropertyInclusions(type.rawClass, reads.classInfo).included
+        }
+        val marked = ignoreMarked(reading, reads, writes)
+        val accessMarked = accessMarked(reading, reads, writes)
+        return members.mapNotNull { member ->
+            judgeCustomMember(
+                reading,
+                owner,
+                members,
+                member,
+                writes,
+                reads,
+                written,
+                classIgnoredNames,
+                includedNames,
+                marked,
+                accessMarked,
+                onProbed,
+                onUnprobed,
+            )
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun judgeCustomMember(
+        reading: DeserializationContext,
+        owner: Node.Object,
+        members: List<Assignable>,
+        member: Assignable,
+        writes: BeanDescription,
+        reads: BeanDescription,
+        written: Set<String>,
+        classIgnoredNames: Set<String>,
+        includedNames: Set<String>?,
+        marked: Set<Member>,
+        accessMarked: Set<Member>,
+        onProbed: () -> Unit,
+        onUnprobed: (Assignable) -> Unit,
+    ): Pair<Assignable, Why>? {
+        val definitionNames = definitionNamesOf(member, writes, reads)
+        val names = internalNamesOf(member, members, definitionNames)
+        val isWritten = names.any { it in written }
+        val wireNames = (writes.findProperties() + reads.findProperties())
+            .filter { it.internalName in names }
+            .mapTo(HashSet()) { it.name }
+        holderUnheldWhy(owner, wireNames, isWritten)?.let { return member to it }
+        onProbed()
+        val roundTrip = member.snapshotSlot?.let(StateSnapshotProbe::roundTrips)
+        if (roundTrip == true) return null
+        val explicitlyIgnored = member.accessors.any { it in marked || it in accessMarked } ||
+            definitionNames.any { it in reads.ignoredPropertyNames } ||
+            names.any { it in classIgnoredNames }
+        val excluded = includedNames != null && member.name !in includedNames && names.none { it in includedNames }
+        val ignoredType = isIgnoredType(reading, member.valueType)
+        if (roundTrip == null) {
+            onUnprobed(member)
+            return null
+        }
+        return member to whyRoundTripLost(ignoredType, excluded, isWritten, explicitlyIgnored, member.transientField)
+    }
+
     private fun heldPartialWhy(
         member: Assignable,
         heldProperties: List<Node.Property>,
@@ -323,7 +433,7 @@ internal object UnheldStateMembers {
         return why?.let { member to it }
     }
 
-    private fun whyRoundTripLost(
+    internal fun whyRoundTripLost(
         ignoredType: Boolean,
         excluded: Boolean,
         isWritten: Boolean,

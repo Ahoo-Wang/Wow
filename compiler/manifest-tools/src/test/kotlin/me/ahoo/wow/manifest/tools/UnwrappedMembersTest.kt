@@ -276,6 +276,21 @@ class UnwrappedMembersTest {
     }
 
     @Test
+    fun `an unwrapped polymorphic member whose non-null value Jackson cannot write is refused when declared (#10389)`() {
+        val schemas = mapOf(NuKindHolder::class.java.name to ANY_OBJECT)
+        listOf(
+            "state" to stateFragment(NuKindHolder::class.java),
+            "event" to eventFragment(NuKindHolder::class.java),
+            "command" to commandFragment(NuKindHolder::class.java),
+        ).forEach { (payload, fragment) ->
+            refusalOf(fragment, schemas).assert().describedAs(payload).isNotNull().contains(
+                "Declared types whose JSON Wow's JSON cannot write and read back",
+                NuKindHolder::class.java.name,
+            )
+        }
+    }
+
+    @Test
     fun `what is never null or never read back builds, and requires what it did`() {
         required(schemaOf(NuOfJava::class.java)).assert().containsExactlyInAnyOrder("sku", "street", "zip")
         val held = schemaOf(NuOfNonNull::class.java)["properties"] as Map<*, *>
@@ -340,7 +355,6 @@ class UnwrappedMembersTest {
                 Arguments.of(NuElementReader("i", listOf(held)), false),
                 Arguments.of(NuHandRead("i", held), false),
                 Arguments.of(NuReadThenConverted("i", held), false),
-                Arguments.of(NuKindHolder("s", null), true),
                 Arguments.of(NuComputedHolder("i"), false),
                 Arguments.of(NuFlatConverted("s", null), false),
                 Arguments.of(NuGivenConverted("s", NuHome("a", "b")), false),

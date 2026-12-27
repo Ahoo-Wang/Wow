@@ -694,7 +694,10 @@ class AnySetterValuesTest {
     ) {
         override fun serialize(value: CustomWrittenPropConverter, gen: JsonGenerator, ctxt: SerializationContext) {
             gen.writeStartObject()
-            gen.writeStringProperty("tag", value.tag)
+            gen.writeName("tag")
+            gen.writeStartObject()
+            gen.writeStringProperty("id", value.tag)
+            gen.writeEndObject()
             gen.writeEndObject()
         }
     }
@@ -727,6 +730,10 @@ class AnySetterValuesTest {
     ) {
         override fun serialize(value: CustomWrittenDeserializeAs, gen: JsonGenerator, ctxt: SerializationContext) {
             gen.writeStartObject()
+            gen.writeName("holder")
+            gen.writeStartObject()
+            gen.writeStringProperty("id", (value.holder as? NotedByParam)?.id ?: value.holder.toString())
+            gen.writeEndObject()
             gen.writeEndObject()
         }
     }
@@ -749,7 +756,7 @@ class AnySetterValuesTest {
     @JsonSerialize(using = CustomWrittenIgnoredSer::class)
     @JsonIgnoreProperties("hidden")
     class CustomWrittenIgnoredAndComputed(val id: String) {
-        var hidden: NotedByParam? = null
+        fun setHidden(@Suppress("UNUSED_PARAMETER") hidden: NotedByParam?) = Unit
         val computed: NotedByParam
             get() = NotedByParam(id)
     }
@@ -760,15 +767,28 @@ class AnySetterValuesTest {
     class GrowingLoopSer : StdSerializer<GrowingLoop<*>>(GrowingLoop::class.java) {
         override fun serialize(value: GrowingLoop<*>, gen: JsonGenerator, ctxt: SerializationContext) {
             gen.writeStartObject()
+            value.value?.let { gen.writePOJOProperty("value", it) }
+            value.next?.let { gen.writePOJOProperty("next", it) }
             gen.writeEndObject()
         }
     }
 
     class GrowingLoopNextDeser : StdDeserializer<GrowingLoop<*>>(GrowingLoop::class.java) {
-        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): GrowingLoop<*> {
-            p.skipChildren()
-            return GrowingLoop<Any>(null, null)
+        private fun decode(node: JsonNode?): Any? = when {
+            node == null || node.isNull -> null
+            node.isArray -> (0 until node.size()).map { decode(node.get(it)) }
+            node.isString -> node.asString()
+            else -> null
         }
+
+        private fun decodeLoop(node: JsonNode?): GrowingLoop<Any>? {
+            if (node == null || node.isNull || !node.isObject) return null
+            @Suppress("UNCHECKED_CAST")
+            return GrowingLoop(decode(node.get("value")), decodeLoop(node.get("next")) as GrowingLoop<List<Any>>?)
+        }
+
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): GrowingLoop<*> =
+            decodeLoop(ctxt.readTree(p)) ?: GrowingLoop<Any>(null, null)
     }
 
     @JsonSerialize(using = GrowingLoopSer::class)

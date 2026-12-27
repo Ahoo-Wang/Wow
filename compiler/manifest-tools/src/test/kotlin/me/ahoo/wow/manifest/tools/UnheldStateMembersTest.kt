@@ -349,7 +349,7 @@ class UnheldStateMembersTest {
 
     class HoldsFigure(val figure: Figure = Circle())
 
-    /** A value its own deserializer reads whole: not looked into, though it loses its ignored var. */
+    /** A value its own deserializer reads whole, dropping its ignored var (#10389). */
     @JsonDeserialize(using = WholeTagReader::class)
     class WholeTag(val label: String = "t") {
         @JsonIgnore
@@ -362,6 +362,35 @@ class UnheldStateMembersTest {
     }
 
     class HoldsWholeTag(val tag: WholeTag = WholeTag())
+
+    /** A value its own deserializer reads whole while preserving its var. */
+    @JsonDeserialize(using = KeptWholeTagReader::class)
+    class KeptWholeTag(val label: String = "t") {
+        var seen: Int = 0
+    }
+
+    class KeptWholeTagReader : ValueDeserializer<KeptWholeTag>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): KeptWholeTag {
+            val tree = p.readValueAsTree<JsonNode>()
+            return KeptWholeTag(tree.get("label").asString()).also { it.seen = tree.get("seen").asInt() }
+        }
+    }
+
+    class HoldsKeptWholeTag(val tag: KeptWholeTag = KeptWholeTag())
+
+    /** A custom-deserialized class the probe cannot construct: warns instead of refusing on a guess. */
+    @JsonDeserialize(using = UnbuiltWholeTagReader::class)
+    class UnbuiltWholeTag(val code: UpCode) {
+        @JsonIgnore
+        var seen: Int = 0
+    }
+
+    class UnbuiltWholeTagReader : ValueDeserializer<UnbuiltWholeTag>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UnbuiltWholeTag =
+            UnbuiltWholeTag(UpCode(p.readValueAsTree<JsonNode>().get("code").asString()))
+    }
+
+    class HoldsUnbuiltWholeTag(val tag: UnbuiltWholeTag)
 
     data class Line(val sku: String = "")
 
@@ -870,10 +899,31 @@ class UnheldStateMembersTest {
     }
 
     @Test
-    fun `a value its own deserializer reads whole should not be looked into, though it loses its ignored var`() {
-        complete(HoldsWholeTag::class.java).exceptionOrNull().assert().isNull()
+    fun `a value its own deserializer reads whole is probed — refused when it loses a var, accepted when kept, warned when unbuildable`() {
         val state = HoldsWholeTag().also { it.tag.seen = 3 }
         (roundTrip(state) as HoldsWholeTag).tag.seen.assert().isEqualTo(0)
+        val refusal = complete(HoldsWholeTag::class.java).exceptionOrNull()
+        refusal.assert().isInstanceOf(IllegalStateException::class.java)
+        refusal!!.message.assert().contains("${WholeTag::class.java.name}#seen (${Why.IGNORED.text})")
+
+        val kept = HoldsKeptWholeTag().also { it.tag.seen = 3 }
+        (roundTrip(kept) as HoldsKeptWholeTag).tag.seen.assert().isEqualTo(3)
+        complete(HoldsKeptWholeTag::class.java).exceptionOrNull().assert().isNull()
+
+        val warnings = mutableListOf<String>()
+        UnheldStateMembers.problems("s", HoldsUnbuiltWholeTag::class.java, WrittenModels(), warnings::add)
+            .assert().isEmpty()
+        warnings.assert().hasSize(1)
+        warnings.single().assert().contains(UnbuiltWholeTag::class.java.name, "code")
+
+        val holderIgnored = complete(HoldsHolderIgnoredKeptTag::class.java).exceptionOrNull()
+        holderIgnored.assert().isInstanceOf(IllegalStateException::class.java)
+        holderIgnored!!.message.assert().contains("${KeptWholeTag::class.java.name}#seen (${Why.IGNORED.text})")
+    }
+
+    class HoldsHolderIgnoredKeptTag(val id: String = "i") {
+        @JsonIgnoreProperties("seen")
+        val tag: KeptWholeTag = KeptWholeTag()
     }
 
     @Test

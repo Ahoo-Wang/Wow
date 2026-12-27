@@ -166,5 +166,5 @@ internal object PolymorphicTypes {
     fun problem(problems: List<String>): String =
         "Polymorphic types no schema can describe: ${problems.joinToString("; ")}. Declare the classes a value is " +
             "written as with @JsonSubTypes, make the type a sealed class or interface, or declare its schema in " +
-            "wow { schemaOverrides.put(\"<the class's binary name>\", \"<JSON Schema>\") }."
+            "wow { schemaOverrides.put(\"<the class's binary name>\", \"<JSON Schema>\") } and give it a reader."
 }

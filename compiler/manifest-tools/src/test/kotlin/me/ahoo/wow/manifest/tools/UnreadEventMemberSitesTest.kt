@@ -29,6 +29,10 @@ import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
 
@@ -255,11 +259,167 @@ class UnreadEventMemberSitesTest {
     }
 
     @Test
-    fun `a member that may be read back, in an event the build cannot probe, is a known miss`() {
+    fun `a member that may be read back, in an event the build cannot probe, is warned of`() {
         logOf(UsUnbuiltTotal(UpCode("ABC"), 5)).total.assert().isEqualTo(0)
 
-        problemsOf(UsUnbuiltTotal::class.java).assert().isEmpty()
+        val warnings = mutableListOf<String>()
+        UnheldEventMembers.problems("e", UsUnbuiltTotal::class.java, WrittenModels(), warnings::add).assert().isEmpty()
+        warnings.assert().hasSize(1)
+        warnings.single().assert().contains(UsUnbuiltTotal::class.java.name, "code")
     }
+
+    @Test
+    fun `a value with a custom reader in an event is probed — refused when losing a var or val, accepted when kept, warned when unbuildable`() {
+        logOf(UsCustomLostVarHolder().apply { tag.seen = 3 }).tag.seen.assert().isEqualTo(0)
+        problemsOf(UsCustomLostVarHolder::class.java).assert().containsExactly("seen" to "IGNORED")
+
+        logOf(UsCustomLostValHolder(UsCustomLostVal("ok", 7))).tag.seen.assert().isEqualTo(0)
+        problemsOf(UsCustomLostValHolder::class.java).assert().containsExactly("seen" to "IGNORED")
+
+        problemsOf(UsCustomLostReasonsHolder::class.java).assert()
+            .containsExactlyInAnyOrder("writtenOnly" to "UNREAD", "excluded" to "EXCLUDED")
+
+        logOf(UsCustomKeptHolder(UsCustomKept("ok", 7).apply { extra = 9 })).tag.let {
+            it.seen.assert().isEqualTo(7)
+            it.extra.assert().isEqualTo(9)
+        }
+        problemsOf(UsCustomKeptHolder::class.java).assert().isEmpty()
+
+        val warnings = mutableListOf<String>()
+        UnheldEventMembers.problems("e", UsCustomUnbuiltHolder::class.java, WrittenModels(), warnings::add)
+            .assert().isEmpty()
+        warnings.assert().hasSize(1)
+        warnings.single().assert().contains(UsCustomUnbuilt::class.java.name, "code")
+
+        problemsOf(UsCustomHolderIgnored::class.java).assert().containsExactly("seen" to "IGNORED")
+
+        // Private-constructor custom-read value whose reader maps unknown synthetic strings to a fallback constant
+        // warns (#10389) instead of falsely refusing, while an @JsonIgnore member or a second dropped member when
+        // another member survives is still refused.
+        val fallbackWarnings = mutableListOf<String>()
+        UnheldEventMembers.problems("e", UsCustomFallbackHolder::class.java, WrittenModels(), fallbackWarnings::add)
+            .assert().isEmpty()
+        fallbackWarnings.assert().hasSize(1)
+        fallbackWarnings.single().assert().contains("${UsCustomFallback::class.java.name}#code")
+        problemsOf(UsCustomFallbackIgnoredHolder::class.java).assert().containsExactly("secret" to "IGNORED")
+        problemsOf(UsCustomPartialFallbackHolder::class.java).assert().containsExactly("note" to "UNREAD")
+    }
+
+    @JsonDeserialize(using = UsCustomLostVarReader::class)
+    class UsCustomLostVar(val name: String = "n") {
+        @JsonIgnore
+        var seen: Int = 0
+    }
+
+    class UsCustomLostVarReader : ValueDeserializer<UsCustomLostVar>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UsCustomLostVar =
+            UsCustomLostVar(ctxt.readTree(p).path("name").asString(""))
+    }
+
+    class UsCustomLostVarHolder(val id: String = "i", val tag: UsCustomLostVar = UsCustomLostVar())
+
+    @JsonDeserialize(using = UsCustomLostValReader::class)
+    class UsCustomLostVal(val name: String = "n", @JsonIgnore val seen: Int = 0)
+
+    class UsCustomLostValReader : ValueDeserializer<UsCustomLostVal>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UsCustomLostVal =
+            UsCustomLostVal(ctxt.readTree(p).path("name").asString(""))
+    }
+
+    class UsCustomLostValHolder(val tag: UsCustomLostVal = UsCustomLostVal())
+
+    @JsonDeserialize(using = UsCustomLostReasonsReader::class)
+    @JsonIncludeProperties("name", "writtenOnly")
+    class UsCustomLostReasons(val name: String = "n", val writtenOnly: Int = 0, val excluded: Int = 0)
+
+    class UsCustomLostReasonsReader : ValueDeserializer<UsCustomLostReasons>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UsCustomLostReasons =
+            UsCustomLostReasons(ctxt.readTree(p).path("name").asString(""))
+    }
+
+    class UsCustomLostReasonsHolder(val tag: UsCustomLostReasons = UsCustomLostReasons())
+
+    @JsonDeserialize(using = UsCustomKeptReader::class)
+    class UsCustomKept(val name: String = "n", val seen: Int = 0) {
+        var extra: Int = 0
+    }
+
+    class UsCustomKeptReader : ValueDeserializer<UsCustomKept>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UsCustomKept {
+            val tree: JsonNode = ctxt.readTree(p)
+            return UsCustomKept(tree.path("name").asString(""), tree.path("seen").asInt(0)).apply {
+                extra = tree.path("extra").asInt(0)
+            }
+        }
+    }
+
+    class UsCustomKeptHolder(val tag: UsCustomKept = UsCustomKept())
+
+    @JsonDeserialize(using = UsCustomUnbuiltReader::class)
+    class UsCustomUnbuilt(val code: UpCode) {
+        @JsonIgnore
+        var seen: Int = 0
+    }
+
+    class UsCustomUnbuiltReader : ValueDeserializer<UsCustomUnbuilt>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UsCustomUnbuilt =
+            UsCustomUnbuilt(UpCode("ABC"))
+    }
+
+    class UsCustomUnbuiltHolder(val tag: UsCustomUnbuilt)
+
+    class UsCustomHolderIgnored(
+        @field:JsonIgnoreProperties("seen")
+        val tag: UsCustomKept = UsCustomKept(),
+    )
+
+    @JsonDeserialize(using = UsCustomFallbackReader::class)
+    class UsCustomFallback private constructor(val code: String) {
+        companion object {
+            val OPEN = UsCustomFallback("OPEN")
+            val UNKNOWN = UsCustomFallback("UNKNOWN")
+            fun of(code: String): UsCustomFallback = if (code == "OPEN") OPEN else UNKNOWN
+        }
+    }
+
+    class UsCustomFallbackReader : ValueDeserializer<UsCustomFallback>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UsCustomFallback =
+            UsCustomFallback.of(ctxt.readTree(p).path("code").asString(""))
+    }
+
+    class UsCustomFallbackHolder(val status: UsCustomFallback = UsCustomFallback.OPEN)
+
+    @JsonDeserialize(using = UsCustomFallbackIgnoredReader::class)
+    class UsCustomFallbackIgnored private constructor(val code: String, @JsonIgnore val secret: String) {
+        companion object {
+            val UNKNOWN = UsCustomFallbackIgnored("UNKNOWN", "")
+            fun of(code: String): UsCustomFallbackIgnored =
+                if (code == "OPEN") UsCustomFallbackIgnored("OPEN", "") else UNKNOWN
+        }
+    }
+
+    class UsCustomFallbackIgnoredReader : ValueDeserializer<UsCustomFallbackIgnored>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UsCustomFallbackIgnored =
+            UsCustomFallbackIgnored.of(ctxt.readTree(p).path("code").asString(""))
+    }
+
+    class UsCustomFallbackIgnoredHolder(val status: UsCustomFallbackIgnored = UsCustomFallbackIgnored.UNKNOWN)
+
+    @JsonDeserialize(using = UsCustomPartialFallbackReader::class)
+    class UsCustomPartialFallback private constructor(val label: String, val note: String) {
+        companion object {
+            fun of(label: String): UsCustomPartialFallback = UsCustomPartialFallback(label, "DROPPED")
+        }
+    }
+
+    class UsCustomPartialFallbackReader : ValueDeserializer<UsCustomPartialFallback>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UsCustomPartialFallback =
+            UsCustomPartialFallback.of(ctxt.readTree(p).path("label").asString(""))
+    }
+
+    class UsCustomPartialFallbackHolder(
+        val tag: UsCustomPartialFallback = UsCustomPartialFallback.of("init"),
+    )
 
     @Test
     fun `a state's member its class's ignorals do not read back is refused where the build cannot probe it`() {

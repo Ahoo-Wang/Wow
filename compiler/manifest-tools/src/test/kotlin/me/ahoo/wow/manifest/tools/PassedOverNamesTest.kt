@@ -382,8 +382,12 @@ class PassedOverNamesTest {
     }
 
     class CustomListedMapReader : ValueDeserializer<CustomReadListedMap>() {
-        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): CustomReadListedMap =
-            CustomReadListedMap(ctxt.readTree(p).path("sku").stringValue(""))
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): CustomReadListedMap {
+            val tree = ctxt.readTree(p)
+            val tags = ListedMap()
+            tree.path("tags").properties().forEach { (key, value) -> tags[key] = value.stringValue("") }
+            return CustomReadListedMap(tree.path("sku").stringValue(""), tags)
+        }
     }
 
     @JsonDeserialize(using = CustomListedMapReader::class)
@@ -541,10 +545,13 @@ class PassedOverNamesTest {
             OpenRenamedIgnoredSetter::class.java,
             ComputedUnwrappedUnderList::class.java,
             ComputedListedMap::class.java,
-            CustomReadListedMap::class.java,
         ).map { type ->
             dynamicTest(type.simpleName) {
                 buildEvent(type).contexts.assert().hasSize(1)
             }
+        } + dynamicTest(CustomReadListedMap::class.java.simpleName) {
+            // ListedMap's @JsonIncludeProperties("a") drops other keys on default serialization (so an event holding it
+            // is lossy on replay); as a command, PassedOverNames still runs MapWalk and exempts its custom reader.
+            buildCommand(CustomReadListedMap::class.java).contexts.assert().hasSize(1)
         }
 }

@@ -63,9 +63,12 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
  *
  * A member assigned after construction is held to the state's check as well (#10001), by a round trip of an instance
  * where the build can make one and with that check's exemptions: one Jackson does not see, one its class's
- * `@JsonIncludeProperties` leaves out and one of an `@JsonIgnoreType` type are lost on a replay as those are. Computed
- * getters, `by lazy` properties and non-constructor body `val`s are derived and accepted; a member read and not written
- * is [UnwrittenReads]'.
+ * `@JsonIncludeProperties` leaves out and one of an `@JsonIgnoreType` type are lost on a replay as those are. A
+ * non-platform bean object whose reader is a custom deserializer or converter (`Node.ReaderKind.CUSTOM`) is probed by
+ * a real round trip and checked against its holder's ignorals/inclusions (#10389), refusing any carried member lost on
+ * replay and warning via [UnprobedClasses] when no instance can be built or probed. Computed getters, `by lazy`
+ * properties and non-constructor body `val`s are derived and accepted; a member read and not written is
+ * [UnwrittenReads]'.
  */
 internal object UnheldEventMembers {
     /**
@@ -88,10 +91,39 @@ internal object UnheldEventMembers {
         val model = models.of(event, StateJson.mapper, StateJson.mapper)
         val writing = StateJson.mapper._serializationContext()
         val reading = StateJson.mapper._deserializationContext()
-        return ReachedObjects.readBackIn(model).filter { it.readsProperties && !isPlatform(it.type.rawClass) }
-            .flatMap { owner -> Judged(writing, reading, owner).unheld() }
+        val told = HashSet<String>()
+        val warnOnce = { warning: String -> if (told.add(warning)) warn(warning) }
+        // The classes a probe could not decide on a member of: told to [warn] where it could not round-trip one.
+        val unprobed = LinkedHashSet<JavaType>()
+        val undecidedCustom = LinkedHashMap<JavaType, MutableSet<Pair<String, Class<*>>>>()
+        val own = ReachedObjects.readBackIn(model)
+            .filter { (it.readsProperties || it.readerKind == Node.ReaderKind.CUSTOM) && !isPlatform(it.type.rawClass) }
+            .flatMap { owner ->
+                Judged(
+                    writing,
+                    reading,
+                    owner,
+                    onUnprobed = { unprobed += owner.type },
+                    onFallback = { memberName -> warnOnce(fallbackWarning(owner.type, memberName)) },
+                    onUndecided = { memberName, valueType ->
+                        unprobed += owner.type
+                        undecidedCustom.getOrPut(owner.type) { LinkedHashSet() } += memberName to valueType
+                    },
+                ).unheld()
+            }
             .map { (type, name, why) -> Found(label, type, name, why) }
-            .plus(UnheldStateMembers.unheldOf(label, model, partly = true, warn))
+        unprobed.forEach { type ->
+            val classReason = UnprobedClasses.reasonOf(type)
+            if (classReason != null) {
+                warnOnce(UnprobedClasses.warning(type, classReason))
+            } else {
+                undecidedCustom[type].orEmpty().forEach { (name, valueType) ->
+                    warnOnce(undecidedWarning(type, name, valueType))
+                }
+            }
+        }
+        return own
+            .plus(UnheldStateMembers.unheldOf(label, model, partly = true, warnOnce))
             .distinctBy { it.type to it.name }
     }
 
@@ -106,11 +138,38 @@ internal object UnheldEventMembers {
             "marks it read-only), or derive it from what is written: a computed getter, a by lazy val, or a val with no " +
             "such mark its class computes from its constructor's arguments."
 
+    private fun fallbackWarning(type: JavaType, memberName: String): String =
+        "The build could not verify ${type.rawClass.name}#$memberName by a snapshot round trip: its custom reader " +
+            "mapped synthetic probe values to a fallback constant. Verify that the event log preserves $memberName."
+
+    private fun undecidedWarning(type: JavaType, memberName: String, valueType: Class<*>): String =
+        "The build could not decide by a snapshot round trip whether ${type.rawClass.name}#$memberName " +
+            "(${valueType.name}) is preserved. Verify that the event log preserves $memberName."
+
+    private sealed interface CustomOutcome {
+        data object Survived : CustomOutcome
+        data class Undecided(
+            val member: Carried,
+            val ownDefinitions: List<BeanPropertyDefinition>,
+            val names: Set<String>,
+        ) : CustomOutcome
+
+        data class Lost(val member: Carried, val why: Why) : CustomOutcome
+        data class Fallback(
+            val member: Carried,
+            val ownDefinitions: List<BeanPropertyDefinition>,
+            val names: Set<String>,
+        ) : CustomOutcome
+    }
+
     /** The members of [owner]'s class, as the model holds it at its position, that its JSON does not hold. */
     private class Judged(
         writing: SerializationContext,
         private val reading: DeserializationContext,
         val owner: Node.Object,
+        private val onUnprobed: () -> Unit,
+        private val onFallback: (String) -> Unit,
+        private val onUndecided: (String, Class<*>) -> Unit,
     ) {
         private val type = owner.type
         private val writes = writing.introspectBeanDescription(type)
@@ -134,12 +193,91 @@ internal object UnheldEventMembers {
         private val readsAny = owner.open?.anyGetter != null && owner.anySetter != null ||
             isBridging(writes, reads, written, read, members) || isReadByBuilder(reading, reads)
 
-        fun unheld(): List<Triple<Class<*>, String, Why>> = members.mapNotNull { member ->
+        fun unheld(): List<Triple<Class<*>, String, Why>> = if (owner.readerKind == Node.ReaderKind.CUSTOM) {
+            unheldCustom()
+        } else {
+            members.mapNotNull { member ->
+                val ownDefinitions = definitions.filter { definition ->
+                    membersOf(definition).any { it.member in member.accessors }
+                }
+                val names = internalNamesOf(member, members, ownDefinitions)
+                whyUnheld(member, ownDefinitions, names)?.let { Triple(member.declaring, member.name, it) }
+            }
+        }
+
+        private fun unheldCustom(): List<Triple<Class<*>, String, Why>> {
+            val outcomes = members.mapNotNull(::probeCustomMember)
+            val anySurvived = outcomes.any { it is CustomOutcome.Survived }
+            return outcomes.mapNotNull { outcome ->
+                when (outcome) {
+                    is CustomOutcome.Lost -> Triple(outcome.member.declaring, outcome.member.name, outcome.why)
+                    is CustomOutcome.Fallback -> if (anySurvived) {
+                        Triple(
+                            outcome.member.declaring,
+                            outcome.member.name,
+                            customLostWhy(outcome.member, outcome.ownDefinitions, outcome.names),
+                        )
+                    } else {
+                        onFallback(outcome.member.name)
+                        null
+                    }
+                    is CustomOutcome.Undecided -> {
+                        onUndecided(outcome.member.name, outcome.member.valueType)
+                        null
+                    }
+                    CustomOutcome.Survived -> null
+                }
+            }
+        }
+
+        private fun probeCustomMember(member: Carried): CustomOutcome? {
+            val read = member.read ?: return null
+            if (member.snapshotSlot != null) return null
             val ownDefinitions = definitions.filter { definition ->
                 membersOf(definition).any { it.member in member.accessors }
             }
             val names = internalNamesOf(member, members, ownDefinitions)
-            whyUnheld(member, ownDefinitions, names)?.let { Triple(member.declaring, member.name, it) }
+            val isWritten = names.any { it in written }
+            holderWhy(ownDefinitions, names, isWritten)?.let { return CustomOutcome.Lost(member, it) }
+            val matchByEffect = member.declaring != type.rawClass
+            val strict = StateSnapshotProbe.roundTripsGiven(type, member.name, read, matchByEffect, false)
+            if (strict == true) return CustomOutcome.Survived
+            if (strict == null) return CustomOutcome.Undecided(member, ownDefinitions, names)
+            val lenient = StateSnapshotProbe.roundTripsGiven(type, member.name, read, matchByEffect, true)
+            return if (lenient == null) {
+                CustomOutcome.Fallback(member, ownDefinitions, names)
+            } else {
+                CustomOutcome.Lost(member, customLostWhy(member, ownDefinitions, names))
+            }
+        }
+
+        private fun customLostWhy(
+            member: Carried,
+            ownDefinitions: List<BeanPropertyDefinition>,
+            names: Set<String>,
+        ): Why {
+            val ignoredType = UnheldStateMembers.isIgnoredType(reading, member.valueType)
+            val excluded = includedNames != null &&
+                member.name !in includedNames &&
+                names.none { it in includedNames } &&
+                ownDefinitions.none { it.name in includedNames }
+            val isWritten = names.any { it in written }
+            val explicitlyIgnored = isExplicitlyIgnored(
+                member = member,
+                ownDefinitions = ownDefinitions,
+                names = names,
+                marked = marked,
+                accessMarks = accessMarks,
+                memberIgnoredNames = reads.ignoredPropertyNames,
+                classIgnoredNames = classIgnoredNames,
+            )
+            return UnheldStateMembers.whyRoundTripLost(
+                ignoredType = ignoredType,
+                excluded = excluded,
+                isWritten = isWritten,
+                explicitlyIgnored = explicitlyIgnored,
+                transientField = member.transientField,
+            )
         }
 
         private fun whyUnheld(member: Carried, ownDefinitions: List<BeanPropertyDefinition>, names: Set<String>): Why? {
@@ -164,12 +302,18 @@ internal object UnheldEventMembers {
             }
         }
 
-        private fun resolveWithBridge(member: Carried, why: Why): Why? =
-            if (!readsAny || isLostGiven(type, member)) why else partialWhy(member, heldProperties, bridged = true)
+        private fun resolveWithBridge(member: Carried, why: Why): Why? {
+            if (!readsAny) return why
+            val readBack = isReadBack(type, member)
+            if (readBack == null) onUnprobed()
+            return if (readBack == false) why else partialWhy(member, heldProperties, bridged = true)
+        }
 
         private fun partialWhy(member: Carried, properties: List<Node.Property>, bridged: Boolean): Why? {
             if (properties.none(PartialHolds::isPartiallyHeld)) return null
-            return PartialHolds.whyLost(member.roundTripSlot(), properties, bridged)
+            val slot = member.roundTripSlot()
+            if (slot?.roundTripsAsBuilt() != true) onUnprobed()
+            return PartialHolds.whyLost(slot, properties, bridged)
         }
 
         private fun excludedOrIgnoredTypeWhy(
@@ -226,19 +370,17 @@ internal object UnheldEventMembers {
 
     /**
      * Whether a round trip shows that [member], given at construction (including superclass `val`s and Java fields), is
-     * not read back. A mutable Kotlin `var` is probed by the state check ([UnheldStateMembers.unheldOf]).
+     * read back; `null` where none can tell. A mutable Kotlin `var` is probed by the state check
+     * ([UnheldStateMembers.unheldOf]).
      */
-    private fun isLostGiven(type: JavaType, member: Carried): Boolean {
-        val read = member.read ?: return false
-        member.snapshotSlot?.let { slot ->
-            StateSnapshotProbe.roundTrips(slot)?.let { return !it }
-        }
-        return StateSnapshotProbe.roundTripsGiven(
+    private fun isReadBack(type: JavaType, member: Carried): Boolean? {
+        val read = member.read ?: return null
+        return member.snapshotSlot?.let(StateSnapshotProbe::roundTrips) ?: StateSnapshotProbe.roundTripsGiven(
             type,
             member.name,
             read,
             matchByEffect = member.declaring != type.rawClass,
-        ) == false
+        )
     }
 
     @Suppress("LongParameterList")
@@ -322,7 +464,7 @@ internal object UnheldEventMembers {
     /**
      * A member carrying a value given at construction or assigned after it; [read] reads an immutable or Java field.
      */
-    private class Carried(
+    internal class Carried(
         val declaring: Class<*>,
         val name: String,
         val valueType: Class<*>,
@@ -333,7 +475,7 @@ internal object UnheldEventMembers {
         val roundTripSlot: () -> StateRoundTripProbe.Slot? = { null },
     )
 
-    private fun carriedOf(ownerType: JavaType): List<Carried> {
+    internal fun carriedOf(ownerType: JavaType): List<Carried> {
         val overridden = HashSet<String>()
         return generateSequence(ownerType.rawClass) { it.superclass }.takeWhile { !isPlatform(it) }.flatMap { level ->
             if (level.isAnnotationPresent(Metadata::class.java)) {

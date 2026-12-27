@@ -159,6 +159,18 @@ object CommandBodyJson {
     /** [body] as the JSON text this writer writes. */
     fun text(body: Any): String = mapper.writeValueAsString(body)
 
+    /** [body] as the JSON text this writer writes for declared [type] (preserving generic bindings and polymorphic wrappers). */
+    fun text(body: Any, type: JavaType): String {
+        var completed = false
+        try {
+            val result = mapper.writerFor(type).writeValueAsString(body)
+            completed = true
+            return result
+        } finally {
+            if (!completed) mapper.clearCaches()
+        }
+    }
+
     /** [body] as the JSON bytes this writer writes. */
     fun bytes(body: Any): ByteArray = mapper.writeValueAsBytes(body)
 

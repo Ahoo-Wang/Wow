@@ -140,6 +140,17 @@ class UnwrappedPlacesTest {
             .assert().isNotNull().contains("(${UpWriteOnlyGetter::class.java.name}#home): written in its owner's place")
     }
 
+    @Test
+    fun `an unwrapped polymorphic member whose non-null value fails to write is refused even with a declared schema`() {
+        refusalOf(
+            stateFragment(UpHoldsKind::class.java),
+            listOf(UpHoldsKind::class.java.name),
+        ).assert().isNotNull().contains(
+            "Declared types whose JSON Wow's JSON cannot write and read back",
+            UpHoldsKind::class.java.name,
+        )
+    }
+
     private companion object {
         const val ANY_OBJECT = """{"type":"object"}"""
 
@@ -252,7 +263,6 @@ class UnwrappedPlacesTest {
             kept(UpHoldsHeard("s", UpHeard("t")), UpHoldsHeard("s", null)),
             kept(UpOwnBoth("s", home), UpOwnBoth("s", null), declared = listOf(UpOwnBoth::class.java)),
             kept(UpReadAs("s", UpNamed("n")), declared = listOf(UpName::class.java, UpReadAs::class.java)),
-            kept(UpHoldsKind("s", null), declared = listOf(UpHoldsKind::class.java)),
             kept(UpConvertedFrom("i", UpStreet("a", "b"))),
         )
 
