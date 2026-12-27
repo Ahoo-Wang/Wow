@@ -25,18 +25,24 @@ import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.source.TopicIncarnationException
 import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.runtime.subscription.testGroup
+import me.ahoo.wow.runtime.subscription.topicOffsetsWithin
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.transport.BoundedOffsets
+import me.ahoo.wow.spi.transport.BoundedOffsetsSource
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceSignal
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /** The incarnation a context's command intake reads, resolved once, and the checkpoints and reads it gives the intake. */
 class IntakeIncarnationTest {
@@ -244,6 +250,53 @@ class IntakeIncarnationTest {
             intake.checkpoints.services(GROUP.name).assert().containsExactly(INTAKE.service)
             intake.checkpoints.services("other-group").assert().containsExactly("other-svc")
         }
+
+    @Test
+    fun `an intake over a source that bounds its partitions itself does so too, and asks nothing while it is idle`():
+        Unit = runBlocking {
+        val held = PartitionOffsets.of(0, 3)
+        val asked = CopyOnWriteArrayList<Collection<Int>>()
+        val bounded = object : PartitionedSource by told, BoundedOffsetsSource {
+            override suspend fun offsetsWithin(
+                topic: String,
+                partitions: Collection<Int>,
+                timeout: Duration,
+            ): BoundedOffsets {
+                asked += partitions
+                return BoundedOffsets(partitions.associateWith { held })
+            }
+
+            override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> =
+                error("Asked for its partitions without a bound.")
+        }
+        val both = listOf(0, 1)
+        val intake = IntakeIncarnation(bounded, TOPIC, GROUP, store).also { it.reads = { false } }
+
+        val idle = topicOffsetsWithin(TOPIC, intake.guarded, both, 5.seconds)
+        idle.offsets.assert().isEqualTo(both.associateWith { PartitionOffsets.of(0, 0) })
+        idle.failure.assert().isNull()
+        asked.assert().isEmpty()
+        told.asked.get().assert().isEqualTo(0)
+
+        intake.reads = { true }
+        val read = topicOffsetsWithin(TOPIC, intake.guarded, both, 5.seconds)
+        read.offsets.assert().isEqualTo(both.associateWith { held })
+        read.failure.assert().isNull()
+        asked.assert().containsExactly(both)
+
+        // Created again: the whole topic is refused, its partitions not asked for.
+        told.incarnation = B
+        val refused = topicOffsetsWithin(TOPIC, intake.guarded, both, 5.seconds)
+        refused.offsets.assert().isEmpty()
+        refused.failure.assert().isInstanceOf(TopicIncarnationException::class.java)
+        refused.failure!!.message.assert().contains("join $B, when its node starts again.")
+        asked.size.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `an intake over a source that does not bound its partitions itself is not taken for one that does`() {
+        (IntakeIncarnation(told, TOPIC, GROUP, store).guarded is BoundedOffsetsSource).assert().isFalse()
+    }
 
     private companion object {
         const val TOPIC = "test.wow.stock.commands"

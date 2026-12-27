@@ -262,6 +262,10 @@ interface PartitionedSource {
      * read, such as one the topic lacks, rather than leave it out. A node asks it of every partition it reads, every
      * few seconds. One read after the other by default; a source whose broker answers for several partitions at once
      * overrides it, as Wow's Kafka source does.
+     *
+     * It need not fail at once: a broker client may wait up to its own timeout, a minute say, before it fails for a
+     * partition that is not available, such as one without a leader or one the topic lacks. A caller that cannot wait
+     * that long bounds the call itself, as a node does.
      */
     suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> =
         partitions.associateWith { offsets(topic, it) }
