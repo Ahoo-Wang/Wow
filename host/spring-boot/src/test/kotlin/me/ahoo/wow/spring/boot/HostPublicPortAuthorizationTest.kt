@@ -207,14 +207,20 @@ class HostPublicPortAuthorizationTest {
     }
 
     @Test
-    fun `with the query plane off, a ReadAuthorizer of the application's states nothing and ALLOW_ALL does`() {
+    fun `with the query plane off, an own ReadAuthorizer refuses the start and ALLOW_ALL states the reads`() {
         val others = listOf(CommandsOpen::class.java, RoutesOpen::class.java)
         val off = "wow.query.enabled" to false
-        val refused = refusal(others + OwnReads::class.java, off)
-        refused.assertUnstated("reads")
-        refused.reason.assert()
-            .endsWith("A ReadAuthorizer is asked only with the query plane on (wow.query.enabled).")
-        refusal(others, off).reason.assert().endsWith("every caller would be allowed.")
+        // No one would ask it, so the refusal names the query plane, not a kind left unstated; ALLOW_ALL beside it too.
+        listOf(others + OwnReads::class.java, others + OwnReads::class.java + ReadsOpen::class.java).forEach { stated ->
+            val refused = refusal(stated, off)
+            refused.key.assert().isEqualTo("wow.query.enabled")
+            refused.value.assert().isEqualTo(false)
+            refused.reason.assert().startsWith("The service has beans of ReadAuthorizer and no query plane")
+            refused.fix.assert().contains("wow.query.enabled=true", "ReadAuthorizer.ALLOW_ALL")
+        }
+        val unstated = refusal(others, off)
+        unstated.assertUnstated("reads")
+        unstated.reason.assert().endsWith("every caller would be allowed.")
         start(others + ReadsOpen::class.java, off).close()
     }
 

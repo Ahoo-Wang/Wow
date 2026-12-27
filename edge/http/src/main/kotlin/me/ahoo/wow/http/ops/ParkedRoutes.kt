@@ -41,7 +41,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublicRoutes
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
-import me.ahoo.wow.runtime.node.ParkedKey
+import me.ahoo.wow.runtime.node.ListingKeys
 import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.runtime.node.ParkedView
 import me.ahoo.wow.spi.SystemCommandGroups
@@ -57,7 +57,6 @@ import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.coRouter
 import tools.jackson.databind.JsonNode
-import java.util.Base64
 import kotlin.time.Duration
 
 /**
@@ -66,7 +65,8 @@ import kotlin.time.Duration
  * exist for is always one a gateway carries, whatever the length of the tenant and the id the rules allow.
  *
  * - `POST /wow/ops/parked/list` (`{"subscription": ..., "after": ..., "limit": ...}`, each member optional): a page of
- *   entries, by subscription and aggregate, with the cursor of the next page (`next`, passed back as `after`);
+ *   entries, by subscription and aggregate, with the cursor of the next page (`next`, passed back as `after`; null when
+ *   no further entry is the caller's to see);
  * - `POST /wow/ops/parked/entry`: one entry. Its body names it, the body of every action below too:
  *   `{"subscription": ..., "context": ..., "aggregate": ..., "tenantId": ..., "id": ...}`, the members of a ledger
  *   command ([LedgerCommand]), the subscription by its key, `<context>.<name>` ([SubscriptionId.key]), as the views
@@ -81,7 +81,8 @@ import kotlin.time.Duration
  *   `POST /wow/ops/parked/apply-retry-spec` (`"maxRetries": 5, "initialBackoff": "1m", "claimTtl": "2m"`, each duration
  *   written as the ops context's `ApplyRetrySpec` and the configuration write one, `500ms`, `1h 30m` or `PT3M`; a
  *   member left out keeps the value the entry is retried by now): 9.x's `MarkRecoverable` and `ApplyRetrySpec`,
- *   answering the entry. Their body's `failedAt`, which the console always sends, names the parking as a retry's
+ *   answering 200 with the entry as they left it, or with its `subscription` and `aggregate` alone to a caller that may
+ *   not read it (4 below). Their body's `failedAt`, which the console always sends, names the parking as a retry's
  *   does, checked in the ledger's own write (409 `wow.ledger.stale` for another); left out, they act on whichever
  *   parking is there.
  *
@@ -89,24 +90,43 @@ import kotlin.time.Duration
  * written, and `recoverable` read, by their wire names ([WireNames]), as every Wow enumeration on the wire; the
  * failure ledger stores them as it always has.
  *
- * An entry that is not parked is a 404. Every route authenticates the caller with [callerResolver] (401 otherwise),
- * and keeps it in the tenants it reaches ([TenantPolicy.reaches]): a caller that may not act across scopes lists only
- * its tenant's entries, which the ledger filters, and an entry of another tenant is a 404 to it, as one that is not
- * parked. An action on the entry of a job that runs for every tenant, its instance's in the default tenant, is refused to
- * a caller confined to that tenant ([refuseConfined]), since the job is every tenant's; [jobScopeOf] tells whom a job of
- * a context runs for, null for one it does not know, which is taken as such a job. The four actions are
- * then authorized by [authorizer] as the system commands [OpsCommands] names on the parked aggregate (a
- * [CommandAction] without creation, in the caller's scope), so a CoSec policy guards them as it guards a command, and
- * CoSec's WebFilter can guard the routes by their paths (one per action) too; without an [authorizer] that decides
- * operational commands ([CommandAuthorizer.decidesOperational]) every action is refused (403 `wow.auth.forbidden`),
- * never allowed by default. The reads are authorized the same way, as `wow.ledger.Read`
- * ([OpsPaths.READ]) on each entry's aggregate, since an entry shows its failure's message: a listing
- * leaves out the entries the caller may not read, and without such an [authorizer] both reads are refused too. Errors are
- * problems as on the other public routes, a store that is unavailable `wow.storage.unavailable` with `Retry-After`.
- * The public port's one filter ([PublicRequests]) is theirs too: an unknown `Wow-` header, matrix parameters and the
- * internal port's headers are refused as on every public route. No route of these reads a query parameter or
- * `Wow-Scope`: either is refused, 400 `wow.request.malformed`, a parameter named in a violation (#7528). A member of the
- * body the route does not take is refused too, 400 `wow.command.malformed`, and nothing changes ([OperatorRequests]).
+ * An entry that is not parked is a 404. Every route authenticates the caller with [callerResolver] (401 otherwise) and
+ * then decides, in this order:
+ *
+ * 1. Without an [authorizer] that decides operational commands ([CommandAuthorizer.decidesOperational]) every action
+ *    and read is refused (403 `wow.auth.forbidden`), never allowed by default.
+ * 2. The caller is kept in the tenants it reaches ([TenantPolicy.reaches]): one that may not act across scopes lists
+ *    only its tenant's entries, which the ledger filters, and an entry of another tenant is a 404 to it, as one that is
+ *    not parked.
+ * 3. An action on the entry of a job that runs for every tenant, its instance's in the default tenant, is refused to a
+ *    caller confined to that tenant ([refuseConfined]), since the job is every tenant's; [jobScopeOf] tells whom a job
+ *    of a context runs for, null for one it does not know, which is taken as such a job.
+ * 4. The parked aggregate is one the caller itself reaches ([access]), to read it for a read and to change it for an
+ *    action: by its owner, its space and its access policy. An aggregate the caller may not read is a 404; one it may
+ *    read but not change is a 403 `wow.auth.forbidden`. An action answers what the entry holds only to a caller that
+ *    may read it too, as a listing and `entry` decide it, by this rule and by 5: to any other, a retry and a skip leave
+ *    `entry` out, a mark and a spec answer what the request named alone, and a stale one does not tell when the entry
+ *    was parked. That is decided before the action changes anything. A host gives the node's
+ *    ([OpsAggregateAccess.of]); the default checks the tenant alone.
+ * 5. [authorizer] authorizes it: the four actions as the system commands [OpsCommands] names on the parked aggregate (a
+ *    [CommandAction] without creation, in the caller's scope), so a CoSec policy guards them as it guards a command,
+ *    and CoSec's WebFilter can guard the routes by their paths (one per action) too; the reads the same way, as
+ *    `wow.ledger.Read` ([OpsPaths.READ]) on each entry's aggregate, since an entry shows its failure's message.
+ *
+ * A listing leaves out the entries that 4 or 5 keeps from the caller, and reads on past them until its page is full and
+ * another entry is there to show, the ledger ends, or it has judged as many entries as a page may (1,000 to 1,999, at
+ * random) or for 5 seconds. Its `next` is null at the end, and else sealed with a key the nodes of the service share
+ * ([keys]): it says that the listing goes on, and nothing of where or of what was left out. Any node continues it
+ * ([ParkedListing]), for at least 30 minutes after it was given; one made up, altered, too old, or of a listing of
+ * another subscription or tenant is a 400. A node that does not serve all that is left to list, as while a release that
+ * adds or removes a subscription rolls out, answers 503 with `Retry-After`: the same request is sent again.
+ *
+ * Errors are problems as on the other public routes, a store that is unavailable `wow.storage.unavailable` with
+ * `Retry-After`. The public port's one filter ([PublicRequests]) is theirs too: an unknown `Wow-` header, matrix
+ * parameters and the internal port's headers are refused as on every public route. No route of these reads a query
+ * parameter or `Wow-Scope`: either is refused, 400 `wow.request.malformed`, a parameter named in a violation (#7528). A
+ * member of the body the route does not take is refused too, 400 `wow.command.malformed`, and nothing changes
+ * ([OperatorRequests]).
  */
 @InternalWowApi
 fun parkedRoutes(
@@ -116,14 +136,19 @@ fun parkedRoutes(
     callerResolver: CallerResolver = CallerResolver.ANONYMOUS,
     options: WowHttpOptions = WowHttpOptions(),
     mappers: List<ProblemMapper> = emptyList(),
+    access: OpsAggregateAccess = OpsAggregateAccess.TENANTS,
+    /** What seals a listing's `next`: the node's; by default, keys no other node opens, for routes without a node. */
+    keys: ListingKeys = ListingKeys.local(),
     jobScopeOf: (context: String, job: String) -> JobScope?,
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val problems = FailureProblems.of(manifest, statuses, mappers)
     val handler = ParkedHandler(
         ops,
+        ParkedListing(ops, keys),
         OperatorRequests(Authenticator.public(callerResolver, statuses, options), statuses),
         authorizer?.takeIf { it.decidesOperational } ?: UNAUTHORIZED,
+        access,
         statuses,
         jobScopeOf,
     )
@@ -217,6 +242,16 @@ internal object OpsCommands {
 internal val UNAUTHORIZED =
     CommandAuthorizer { _, action -> Authorization.Denied(refusedWithoutAuthorizer(action.type.name)) }
 
+/**
+ * Refuses [action], 403 `wow.auth.forbidden`, when no authorizer of the application's decides it ([UNAUTHORIZED]):
+ * before what it would act on is looked at, so the refusal is the same whatever is there.
+ */
+internal fun ErrorStatuses.refuseUndecided(authorizer: CommandAuthorizer, action: String, context: String? = null) {
+    if (authorizer === UNAUTHORIZED) {
+        throw ProblemException(problemOf(FrameworkCodes.AUTH_FORBIDDEN, refusedWithoutAuthorizer(action), context))
+    }
+}
+
 private fun refusedWithoutAuthorizer(action: String): String =
     "$action is refused: no CommandAuthorizer of the service decides the operator's actions, Wow's operational " +
         "commands (CommandAuthorizer.operational, or CoSec's with wow.cosec.authorizer.enabled)."
@@ -228,45 +263,44 @@ private const val TENANT = OperatorRequests.TENANT
 private const val ID = "id"
 private const val FAILED_AT = "failedAt"
 
+/** The entry an operator's request names, once it may do what it asks: [shown] when its caller may read it too. */
+private class Target(val subscription: SubscriptionId, val ref: AggregateRef, val shown: Boolean)
+
 private class ParkedHandler(
     private val ops: ParkedOps,
+    private val listing: ParkedListing,
     private val requests: OperatorRequests,
     private val authorizer: CommandAuthorizer,
+    private val access: OpsAggregateAccess,
     private val statuses: ErrorStatuses,
     private val jobScopeOf: (context: String, job: String) -> JobScope?,
 ) {
     suspend fun list(request: ServerRequest): ServerResponse {
         val (caller, body) = requests.read(request, LIST_MEMBERS)
         val subscription = textOf(body, OpsPaths.SUBSCRIPTION)?.takeIf { it.isNotBlank() }?.let(::subscriptionOf)
-        val after = textOf(body, OpsPaths.AFTER)?.takeIf { it.isNotBlank() }?.let(::cursorOf)
+        val after = textOf(body, OpsPaths.AFTER)?.takeIf { it.isNotBlank() }
         val limit = body.get(OpsPaths.LIMIT)?.takeUnless { it.isNull }?.let { value ->
             value.takeIf { it.isInt }?.asInt()?.takeIf { it in 1..ParkedOps.MAX_LIMIT }
                 ?: throw badRequest("limit is a number from 1 to ${ParkedOps.MAX_LIMIT}: '$value'.")
         } ?: ParkedOps.DEFAULT_LIMIT
-        if (authorizer === UNAUTHORIZED) {
-            throw ProblemException(
-                statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, refusedWithoutAuthorizer(OpsPaths.READ))
-            )
-        }
-        val page = ops.list(subscription, after, limit, TenantPolicy.confinedTo(caller))
-        val readable = page.entries.filter { view -> readable(caller, view.entry.ref) }
-        return ok(
-            mapOf(
-                "entries" to readable.map(::viewOf),
-                "next" to page.next?.let(::encodeCursor),
-            ),
-        )
+        statuses.refuseUndecided(authorizer, OpsPaths.READ)
+        // A cursor this listing did not write is refused as any member of the body that does not read is (#8636).
+        val page = listing.page(caller, subscription, after, limit) { readable(caller, it) }
+            ?: throw badRequest("${OpsPaths.AFTER} is not a cursor of this listing.")
+        return ok(mapOf("entries" to page.entries.map(::viewOf), "next" to page.next))
     }
 
     suspend fun get(request: ServerRequest): ServerResponse {
         val (caller, body) = requests.read(request, ENTRY_MEMBERS)
-        val (subscription, ref) = authorized(caller, body, OpsPaths.READ)
-        return ok(viewOf(ops.get(subscription, ref) ?: throw notParked(subscription, ref)))
+        val target = authorized(caller, body, OpsPaths.READ)
+        val view = ops.get(target.subscription, target.ref) ?: throw notParked(target.subscription, target.ref)
+        return ok(viewOf(view))
     }
 
-    /** Whether [caller] may read the entry of [ref]. */
+    /** Whether [caller] may read the entry of [ref]: it reaches the aggregate, and is authorized. */
     private suspend fun readable(caller: Caller, ref: AggregateRef): Boolean =
-        authorizer.authorize(caller, actionOf(caller, OpsPaths.READ, ref)) is Authorization.Allowed
+        access.allows(caller, ref, write = false) &&
+            authorizer.authorize(caller, actionOf(caller, OpsPaths.READ, ref)) is Authorization.Allowed
 
     suspend fun retry(request: ServerRequest): ServerResponse =
         act(request, OpsCommands.RETRY) { subscription, ref, failedAt -> ops.retry(subscription, ref, failedAt) }
@@ -288,49 +322,56 @@ private class ParkedHandler(
         action: suspend (SubscriptionId, AggregateRef, Long?) -> ParkedOps.Outcome,
     ): ServerResponse {
         val (caller, body) = requests.read(request, ACT_MEMBERS)
-        val (subscription, ref) = authorized(caller, body, command)
+        val target = authorized(caller, body, command)
         val failedAt = failedAtOf(body)
-        val outcome = action(subscription, ref, failedAt)
+        val outcome = action(target.subscription, target.ref, failedAt)
         if (outcome == ParkedOps.Outcome.NOT_PARKED) {
-            throw notParked(subscription, ref)
+            throw notParked(target.subscription, target.ref)
         }
         if (outcome == ParkedOps.Outcome.STALE) {
-            throw stale(subscription, ref, failedAt)
+            throw stale(target, failedAt)
         }
         val status = if (outcome == ParkedOps.Outcome.REQUESTED) HttpStatus.ACCEPTED else HttpStatus.OK
         val answer = buildMap {
             put("outcome", WireNames.of(outcome))
-            ops.get(subscription, ref)?.let { put("entry", viewOf(it)) }
+            if (target.shown) {
+                ops.get(target.subscription, target.ref)?.let { put("entry", viewOf(it)) }
+            }
         }
         return respond(status, answer)
     }
 
     suspend fun markRecoverable(request: ServerRequest): ServerResponse {
         val (caller, body) = requests.read(request, MARK_MEMBERS)
-        val (subscription, ref) = authorized(caller, body, OpsCommands.MARK_RECOVERABLE)
+        val target = authorized(caller, body, OpsCommands.MARK_RECOVERABLE)
         val failedAt = failedAtOf(body)
-        val view = ops.markRecoverable(subscription, ref, recoverableOf(body), failedAt)
-            ?: throw missed(subscription, ref, failedAt)
-        return ok(viewOf(view))
+        val view = ops.markRecoverable(target.subscription, target.ref, recoverableOf(body), failedAt)
+            ?: throw missed(target, failedAt)
+        return ok(entryOf(target, view))
     }
 
-    /** Why an operator's change of [ref] naming the parking at [failedAt] changed nothing: stale, or not parked. */
-    private suspend fun missed(subscription: SubscriptionId, ref: AggregateRef, failedAt: Long?): ProblemException =
-        if (ops.missed(subscription, ref, failedAt) == ParkedOps.Outcome.STALE) {
-            stale(subscription, ref, failedAt)
+    /** What a change of [target]'s entry answers: the entry, [view], or what the request named of it alone. */
+    private fun entryOf(target: Target, view: ParkedView): Map<String, Any?> =
+        if (target.shown) viewOf(view) else namedOf(target.subscription, target.ref)
+
+    /** Why a change of [target]'s entry naming the parking at [failedAt] changed nothing: stale, or not parked. */
+    private suspend fun missed(target: Target, failedAt: Long?): ProblemException =
+        if (ops.missed(target.subscription, target.ref, failedAt) == ParkedOps.Outcome.STALE) {
+            stale(target, failedAt)
         } else {
-            notParked(subscription, ref)
+            notParked(target.subscription, target.ref)
         }
 
-    private suspend fun stale(subscription: SubscriptionId, ref: AggregateRef, failedAt: Long?): ProblemException {
-        val held = ops.get(subscription, ref)?.entry?.failedAt
-        return ProblemException(
-            statuses.problemOf(
-                FrameworkCodes.LEDGER_STALE,
-                "The entry of $subscription on $ref was parked at $held, not at $failedAt: it was resolved and " +
-                    "parked again since; read it again before acting on it.",
-            ),
-        )
+    private suspend fun stale(target: Target, failedAt: Long?): ProblemException {
+        val entry = "The entry of ${target.subscription} on ${target.ref}"
+        val detail = if (target.shown) {
+            val held = ops.get(target.subscription, target.ref)?.entry?.failedAt
+            "$entry was parked at $held, not at $failedAt: it was resolved and parked again since; read it again " +
+                "before acting on it."
+        } else {
+            "$entry was not parked at $failedAt: it was resolved and parked again since."
+        }
+        return ProblemException(statuses.problemOf(FrameworkCodes.LEDGER_STALE, detail))
     }
 
     private fun recoverableOf(body: JsonNode): Recoverable {
@@ -342,12 +383,13 @@ private class ParkedHandler(
 
     suspend fun applyRetrySpec(request: ServerRequest): ServerResponse {
         val (caller, body) = requests.read(request, SPEC_MEMBERS)
-        val (subscription, ref) = authorized(caller, body, OpsCommands.APPLY_RETRY_SPEC)
-        val current = ops.get(subscription, ref)?.spec ?: throw notParked(subscription, ref)
+        val target = authorized(caller, body, OpsCommands.APPLY_RETRY_SPEC)
+        val current = ops.get(target.subscription, target.ref)?.spec
+            ?: throw notParked(target.subscription, target.ref)
         val failedAt = failedAtOf(body)
-        val view = ops.applyRetrySpec(subscription, ref, specOf(body, current), failedAt)
-            ?: throw missed(subscription, ref, failedAt)
-        return ok(viewOf(view))
+        val view = ops.applyRetrySpec(target.subscription, target.ref, specOf(body, current), failedAt)
+            ?: throw missed(target, failedAt)
+        return ok(entryOf(target, view))
     }
 
     /** The spec [body] gives, each member it leaves out [current]'s. */
@@ -366,19 +408,35 @@ private class ParkedHandler(
         }
     }
 
-    /** The entry [body] names, once [command] on its aggregate is authorized for [caller]. */
-    private suspend fun authorized(
-        caller: Caller,
-        body: JsonNode,
-        command: String,
-    ): Pair<SubscriptionId, AggregateRef> {
-        val target = target(body, caller)
-        val (_, ref) = target
-        if (command != OpsPaths.READ && runsForEveryTenant(ref, jobScopeOf)) {
+    /**
+     * The entry [body] names, once [caller] reaches its aggregate for [command] and is authorized ([parkedRoutes]). One
+     * it may not read is a 404, as an entry that is not parked is, and one it may read but not change is a 403 for an
+     * action, both before the authorizer hears of it.
+     *
+     * Whether an action's answer may show the entry is decided here too, before anything changes: a store that is out
+     * then fails the request with nothing done, not the answer to what was done.
+     */
+    private suspend fun authorized(caller: Caller, body: JsonNode, command: String): Target {
+        val (subscription, ref) = named(body)
+        val acts = command != OpsPaths.READ
+        statuses.refuseUndecided(authorizer, command, ref.type.context)
+        if (!TenantPolicy.reaches(caller, ref.tenantId)) {
+            throw notParked(subscription, ref)
+        }
+        if (acts && runsForEveryTenant(ref, jobScopeOf)) {
             statuses.refuseConfined(caller, "act on the parked entry of job '${ref.id}'", ref.type.context)
         }
+        if (!access.allows(caller, ref, write = acts)) {
+            throw if (acts && access.allows(caller, ref, write = false)) {
+                ProblemException(
+                    statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, "Caller may not act on $ref.", ref.type.context),
+                )
+            } else {
+                notParked(subscription, ref)
+            }
+        }
         authorize(caller, command, ref)
-        return target
+        return Target(subscription, ref, shown = !acts || readable(caller, ref))
     }
 
     /** Refuses [command] on [ref] unless [authorizer] allows it to [caller]. */
@@ -392,24 +450,17 @@ private class ParkedHandler(
     private fun actionOf(caller: Caller, command: String, ref: AggregateRef): CommandAction =
         CommandAction(OpsCommands.typeOf(command), ref, caller.scope, Creation.NONE)
 
-    /** The entry [body] names: one of [caller]'s tenant, else a 404 as for an entry that is not parked. */
-    private fun target(body: JsonNode, caller: Caller): Pair<SubscriptionId, AggregateRef> {
+    /** The entry [body] names. */
+    private fun named(body: JsonNode): Pair<SubscriptionId, AggregateRef> {
         val subscription = subscriptionOf(required(body, SUBSCRIPTION))
-        val target = try {
+        return try {
             subscription to
                 AggregateType(required(body, CONTEXT), required(body, AGGREGATE))
                     .ref(required(body, TENANT), required(body, ID))
         } catch (invalid: IllegalArgumentException) {
             throw badRequest(invalid.message ?: "Not a parked entry.")
         }
-        if (!caller.sees(target.second)) {
-            throw notParked(target.first, target.second)
-        }
-        return target
     }
-
-    /** Whether this caller sees the entry of [ref]: one of a tenant it reaches ([TenantPolicy.reaches]). */
-    private fun Caller.sees(ref: AggregateRef): Boolean = TenantPolicy.reaches(this, ref.tenantId)
 
     /** [body]'s member [name], a string; null when it has none. */
     private fun textOf(body: JsonNode, name: String): String? {
@@ -438,13 +489,6 @@ private class ParkedHandler(
         node.takeIf { it.isString }?.asString()?.trim()?.let(Duration::parseOrNull)
             ?.takeIf { it.isFinite() && !it.isNegative() }
             ?: throw badRequest("$name is a duration, such as 500ms, 3m, 1h 30m or PT3M: '$node'.")
-
-    /**
-     * The key a listing's `after` names; a cursor this listing did not write is refused as every member of an
-     * operator's body that does not read (#8636).
-     */
-    private fun cursorOf(cursor: String): ParkedKey =
-        decodeCursor(cursor) ?: throw badRequest("${OpsPaths.AFTER} is not a cursor of this listing.")
 
     /** The subscription [key] names, `<context>.<name>`. */
     private fun subscriptionOf(key: String): SubscriptionId = SubscriptionId.parse(key)
@@ -477,16 +521,22 @@ private class ParkedHandler(
     }
 }
 
+/** What a request names an entry by, as [viewOf] writes it: all an action answers a caller that may not read it. */
+private fun namedOf(subscription: SubscriptionId, ref: AggregateRef): Map<String, Any?> =
+    linkedMapOf("subscription" to subscription.key, "aggregate" to aggregateOf(ref))
+
+private fun aggregateOf(ref: AggregateRef): Map<String, String> = linkedMapOf(
+    "context" to ref.type.context,
+    "name" to ref.type.name,
+    "tenantId" to ref.tenantId,
+    "id" to ref.id,
+)
+
 /** A parked entry as the routes write it. */
 internal fun viewOf(view: ParkedView): Map<String, Any?> {
     val entry = view.entry
     return linkedMapOf<String, Any?>("subscription" to view.id.key).apply { putGroup(view.group) } + linkedMapOf(
-        "aggregate" to mapOf(
-            "context" to entry.ref.type.context,
-            "name" to entry.ref.type.name,
-            "tenantId" to entry.ref.tenantId,
-            "id" to entry.ref.id,
-        ),
+        "aggregate" to aggregateOf(entry.ref),
         "fromVersion" to entry.fromVersion,
         "fromPosition" to entry.fromPosition,
         "reason" to entry.reason,
@@ -505,34 +555,3 @@ internal fun viewOf(view: ParkedView): Map<String, Any?> {
         "nextRetryAt" to view.nextRetryAt,
     )
 }
-
-/**
- * A listing's cursor: the key of the last entry of a page, as URL-safe Base64 of its subscription and aggregate
- * separated by NUL, which no name or id holds.
- */
-internal fun encodeCursor(key: ParkedKey): String {
-    val ref = key.ref
-    val subscription = key.subscription
-    val parts = listOf(subscription.context, subscription.name, ref.type.context, ref.type.name, ref.tenantId, ref.id)
-    return Base64.getUrlEncoder().withoutPadding().encodeToString(parts.joinToString(SEPARATOR).toByteArray())
-}
-
-/** The key [cursor] names, a listing's `after`, or null when this listing did not write it. */
-private fun decodeCursor(cursor: String): ParkedKey? {
-    val parts = try {
-        String(Base64.getUrlDecoder().decode(cursor)).split(SEPARATOR)
-    } catch (_: IllegalArgumentException) {
-        emptyList()
-    }
-    val key = parts.takeIf { it.size == CURSOR_PARTS }?.let { part ->
-        try {
-            ParkedKey(SubscriptionId(part[0], part[1]), AggregateType(part[2], part[3]).ref(part[4], part[5]))
-        } catch (_: IllegalArgumentException) {
-            null
-        }
-    }
-    return key
-}
-
-private const val SEPARATOR = "\u0000"
-private const val CURSOR_PARTS = 6

@@ -43,7 +43,8 @@ import kotlin.time.toJavaDuration
  * - [Format.WECOM]: a WeCom (企业微信) group robot's Markdown message, `{"msgtype": "markdown", "markdown": {"content"}}`,
  *   as 9.x's compensation webhook sent it; a robot that answers an `errcode` other than 0 fails the notification.
  *
- * [headers] are added to each request (a token, say).
+ * [headers] are added to each request (a token, say). Without a [client] of the caller's own, the notifier dials the
+ * webhook itself and never the JVM's system proxy; one behind a proxy takes a [client] that names it.
  */
 @ExperimentalWowApi
 class WebhookNotifier(
@@ -67,7 +68,10 @@ class WebhookNotifier(
                 .apply { headers.forEach { (name, value) -> setHeader(name, value) } }
                 .build()
         }
-        httpClient = client ?: HttpClient.newBuilder().connectTimeout(timeout.toJavaDuration()).build()
+        httpClient = client ?: HttpClient.newBuilder()
+            .connectTimeout(timeout.toJavaDuration())
+            .proxy(HttpClient.Builder.NO_PROXY)
+            .build()
     }
 
     override suspend fun notify(notice: ParkedNotice) {

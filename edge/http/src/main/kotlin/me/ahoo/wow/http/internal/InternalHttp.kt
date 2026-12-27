@@ -112,11 +112,13 @@ object InternalHttp {
     /**
      * A JDK [HttpClient] for the internal port's [HttpSignalSender]: HTTP/2, which over cleartext it reaches by
      * upgrading the first request of a connection from HTTP/1.1 (h2c), then multiplexes on that connection, at most
-     * [MAX_CONCURRENT_STREAMS] requests at a time.
+     * [MAX_CONCURRENT_STREAMS] requests at a time. It dials the nodes themselves, never the JVM's system proxy, which
+     * would see what passes between them.
      */
     fun client(connectTimeout: Duration = DEFAULT_CONNECT_TIMEOUT): HttpClient = HttpClient.newBuilder()
         .version(HttpClient.Version.HTTP_2)
         .connectTimeout(connectTimeout.toJavaDuration())
+        .proxy(HttpClient.Builder.NO_PROXY)
         .build()
 
     /**

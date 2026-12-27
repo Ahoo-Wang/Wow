@@ -13,20 +13,16 @@
 
 package me.ahoo.wow.http.ops
 
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateIdLimits
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.ledger.Ledger
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.ScheduleRule
-import me.ahoo.wow.http.Answer
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.NOT_JSON
 import me.ahoo.wow.http.TENANT
@@ -36,140 +32,34 @@ import me.ahoo.wow.http.cartManifest
 import me.ahoo.wow.http.headerCallers
 import me.ahoo.wow.http.servingOnNetty
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
-import me.ahoo.wow.kernel.memory.InMemoryEventLog
-import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryTimerStore
-import me.ahoo.wow.runtime.admission.CommandAction
-import me.ahoo.wow.runtime.admission.CommandAuthorizer
-import me.ahoo.wow.runtime.node.ParkedKey
 import me.ahoo.wow.runtime.node.ParkedOps
-import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
-import me.ahoo.wow.runtime.subscription.RetryPolicy
-import me.ahoo.wow.runtime.subscription.Subscription
-import me.ahoo.wow.runtime.subscription.SubscriptionFilter
-import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
-import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.timer.TimerLoop
 import me.ahoo.wow.runtime.timer.TimerOptions
 import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.spi.StorageUnavailableException
-import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
-import me.ahoo.wow.spi.log.AppendOutcome
-import me.ahoo.wow.spi.log.EventRecord
-import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.timer.TimerStatus
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.WebTestClient
 import java.time.Clock
-import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-class ParkedRoutesTest {
-    private val type = AggregateType("shop", "cart")
-    private val log = InMemoryEventLog(partitions = 2)
-    private val ledger = InMemoryFailureLedger()
-    private val options = SubscriptionOptions(
-        retry = RetryPolicy(maxAttempts = 1, initialBackoff = 1.milliseconds, maxBackoff = 1.milliseconds),
-        parked = ParkedRetryOptions(ParkedRetrySpec(3, 1.hours, 1.minutes), scanInterval = 1.hours),
-    )
-    private val failing = Subscription(NAME, SubscriptionFilter("shop")) { error("${it.ref.id} is broken") }
-
-    /** The node that runs every partition. */
-    private val owner = SubscriptionRuntime(GROUP, log, InMemoryCheckpointStore(), ledger, listOf(failing), options)
-
-    /** A node that runs none: its actions are requests to the owner. */
-    private val other = SubscriptionRuntime(GROUP, log, InMemoryCheckpointStore(), ledger, listOf(failing), options)
-    private val actions = CopyOnWriteArrayList<Pair<String, CommandAction>>()
-    private val authorizer = CommandAuthorizer.operational { caller, action ->
-        actions += caller.subject.orEmpty() to action
-        if (caller.subject == "mallory") Authorization.Denied("Mallory may not.") else Authorization.Allowed
-    }
-
-    private fun client(runtime: SubscriptionRuntime): WebTestClient = WebTestClient
-        .bindToRouterFunction(
-            parkedRoutes(ParkedOps.of(listOf(runtime)), cartManifest(), authorizer, headerCallers) { _, _ -> null }
-        )
-        .build()
-
-    @AfterEach
-    fun stop(): Unit = runBlocking { owner.stop() }
-
-    /** The members of a route's body that name [id]'s entry, of [tenant], parked by [subscription]. */
-    private fun named(id: String, tenant: String = TENANT, subscription: String = KEY): String =
-        """"subscription":"$subscription","context":"shop","aggregate":"cart","tenantId":"$tenant","id":"$id""""
-
-    private fun WebTestClient.post(
-        path: String,
-        body: String? = null,
-        user: String? = "alice",
-        json: Boolean = true,
-        untyped: Boolean = false,
-    ) = post().uri(path).headers {
-        if (user != null) it.set("X-User", user)
-        if (!untyped) it.set("Content-Type", if (json) "application/json" else "text/plain")
-    }.let { if (body == null) it else it.bodyValue(body.toByteArray()) }.answer()
-
-    /** [action] on [id]'s entry, [members] beside the ones that name it. */
-    private fun WebTestClient.act(
-        action: String,
-        id: String,
-        members: String = "",
-        user: String? = "alice",
-        tenant: String = TENANT,
-        subscription: String = KEY,
-    ): Answer = post(
-        "${OpsPaths.PARKED}/$action",
-        "{${named(id, tenant, subscription)}${if (members.isEmpty()) "" else ",$members"}}",
-        user,
-    )
-
-    /** One entry. */
-    private fun WebTestClient.read(
-        id: String,
-        user: String? = "alice",
-        tenant: String = TENANT,
-        subscription: String = KEY,
-    ): Answer = act(OpsPaths.ENTRY, id, user = user, tenant = tenant, subscription = subscription)
-
-    /** A page of the entries, [members] its body's. */
-    private fun WebTestClient.list(members: String = "", user: String? = "alice"): Answer =
-        post("${OpsPaths.PARKED}/${OpsPaths.LIST}", "{$members}", user)
-
-    private suspend fun park(id: String, version: Int = 1) {
-        ledger.replace(
-            null,
-            ParkedAggregate(SubscriptionId("shop", NAME), type.ref(TENANT, id), 0, version, "$id failed", FAILED_AT),
-        )
-    }
-
-    private suspend fun append(id: String) {
-        val stream = EventStreamRecord(
-            type.ref(TENANT, id),
-            1,
-            "c-$id",
-            "r-$id",
-            "shop.cart.Act",
-            0L,
-            listOf(EventRecord("shop.cart.Added", 1, "{}")),
-            Scope.NONE,
-        )
-        (log.append(stream) as AppendOutcome.Committed).position.assert().isNotNull()
-    }
-
+/**
+ * The operator's routes over the parked entries. Who may use them is in [ParkedRoutesAccessTest], and how a listing goes
+ * on from page to page in [ParkedRoutesListingTest].
+ */
+class ParkedRoutesTest : ParkedRoutesFixtures() {
     @Test
     fun `the operator's actions and read are the operational commands, and nothing else is one of them`() {
         listOf(OpsCommands.RETRY, OpsCommands.SKIP, OpsCommands.MARK_RECOVERABLE, OpsCommands.APPLY_RETRY_SPEC)
@@ -183,12 +73,12 @@ class ParkedRoutesTest {
     fun `entries are listed in pages and read one at a time`(): Unit = runBlocking {
         listOf("b", "a", "c").forEach { park(it) }
         val client = client(other)
-        val first = client.list(""""limit":2""")
+        val first = client.list(""""subscription":"$KEY","limit":2""")
         first.status.assert().isEqualTo(200)
         first.body!!["entries"].toList().map { it["aggregate"]["id"].asString() }.assert().containsExactly("a", "b")
         val next = first.body!!["next"].asString()
-        next.assert().isEqualTo(encodeCursor(ParkedKey(ID, type.ref(TENANT, "b"))))
         val second = client.list(""""subscription":"$KEY","after":"$next"""")
+        second.status.assert().isEqualTo(200)
         second.body!!["entries"].toList().map { it["aggregate"]["id"].asString() }.assert().containsExactly("c")
         second.body!!["next"].isNull.assert().isTrue()
 
@@ -247,10 +137,6 @@ class ParkedRoutesTest {
                 it.assertMalformed()
                 it.body!!["detail"].asString().assert().isEqualTo("after is not a cursor of this listing.")
             }
-            // A 6-part cursor whose fields fail SubscriptionId/AggregateType validation is also malformed.
-            val invalidParts = java.util.Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(" \u0000\u0000\u0000\u0000\u0000".toByteArray())
-            client.list(""""after":"$invalidParts"""").assertMalformed()
             client.list(""""limit":0""").status.assert().isEqualTo(400)
             client.list(""""limit":"x"""").status.assert().isEqualTo(400)
             client.list(""""after":1""").status.assert().isEqualTo(400)
@@ -341,7 +227,10 @@ class ParkedRoutesTest {
         local.act(OpsPaths.SKIP, "x", x).status.assert().isEqualTo(404)
         local.act(OpsPaths.RETRY, "x").status.assert().isEqualTo(404)
 
-        actions.map { it.second.type.name }.assert().containsExactly(
+        // Each action is authorized, then the read of the entry it may answer.
+        val (reads, acts) = actions.map { it.second.type.name }.partition { it == OpsPaths.READ }
+        reads.size.assert().isEqualTo(acts.size)
+        acts.assert().containsExactly(
             OpsCommands.RETRY,
             OpsCommands.RETRY,
             OpsCommands.RETRY,
@@ -505,7 +394,8 @@ class ParkedRoutesTest {
         // D485 ⑪: a body with no Content-Type at all is no way past it.
         client.post(mark, "{${named("a")},$recoverable}", untyped = true).status.assert().isEqualTo(415)
         client.act(OpsPaths.MARK_RECOVERABLE, "absent", recoverable).status.assert().isEqualTo(404)
-        actions.map { it.second.type.name }.toSet().assert().containsExactly(OpsCommands.MARK_RECOVERABLE)
+        actions.map { it.second.type.name }.toSet().assert()
+            .containsExactlyInAnyOrder(OpsCommands.MARK_RECOVERABLE, OpsPaths.READ)
     }
 
     @Test
@@ -547,92 +437,6 @@ class ParkedRoutesTest {
         apply(""""claimTtl":true""").assertMalformed()
         client.act(OpsPaths.APPLY_RETRY_SPEC, "absent").status.assert().isEqualTo(404)
     }
-
-    @Test
-    fun `the actions are authenticated and authorized`(): Unit = runBlocking {
-        park("a")
-        val client = client(other)
-        val denied = client.act(OpsPaths.SKIP, "a", user = "mallory")
-        denied.status.assert().isEqualTo(403)
-        denied.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-        denied.body!!["detail"].asString().assert().isEqualTo("Mallory may not.")
-        ledger.parked(SubscriptionId("shop", NAME), type.ref(TENANT, "a"))!!.request.assert().isNull()
-        actions.single().first.assert().isEqualTo("mallory")
-
-        val anonymous = client.act(OpsPaths.RETRY, "a", user = null)
-        anonymous.status.assert().isEqualTo(401)
-        anonymous.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_UNAUTHENTICATED)
-        client.post().uri("${OpsPaths.PARKED}/${OpsPaths.RETRY}")
-            .header("X-User", "alice").header("Accept", "text/html").contentType(MediaType.APPLICATION_JSON)
-            .bodyValue("{${named("a")}}").answer().status.assert().isEqualTo(406)
-        // Without an authorizer every action is refused, never allowed by default (review A3-3).
-        val unauthorized = WebTestClient
-            .bindToRouterFunction(
-                parkedRoutes(ParkedOps.of(listOf(other)), cartManifest(), null, headerCallers) { _, _ -> null }
-            )
-            .build()
-        val refused = unauthorized.act(OpsPaths.RETRY, "a")
-        refused.status.assert().isEqualTo(403)
-        refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-        refused.body!!["detail"].asString().assert().contains("no CommandAuthorizer")
-        // Nor is any read (review R2.3-9).
-        unauthorized.read("a").status.assert().isEqualTo(403)
-        val list = unauthorized.list()
-        list.status.assert().isEqualTo(403)
-        list.body!!["detail"].asString().assert().contains("no CommandAuthorizer")
-        ledger.parked(SubscriptionId("shop", NAME), type.ref(TENANT, "a"))!!.request.assert().isNull()
-    }
-
-    @Test
-    fun `a caller sees and acts on its own tenant's entries alone, a cross-scope caller on every tenant's`(): Unit =
-        runBlocking {
-            park("a")
-            ledger.replace(
-                null,
-                ParkedAggregate(SubscriptionId("shop", NAME), type.ref("other", "b"), 0, 1, "b failed", FAILED_AT),
-            )
-            ledger.replace(
-                null,
-                ParkedAggregate(SubscriptionId("shop", NAME), type.ref("other", "c"), 0, 1, "c failed", FAILED_AT),
-            )
-            val client = client(other)
-            val listed = client.list(""""limit":1""")
-            listed.body!!["entries"].toList().map { it["aggregate"]["id"].asString() }.assert().containsExactly("a")
-            listed.body!!["next"].asString().assert().isEqualTo(encodeCursor(ParkedKey(ID, type.ref(TENANT, "a"))))
-            client.list(""""after":"${listed.body!!["next"].asString()}"""").body!!["entries"].toList()
-                .assert().isEmpty()
-            client.read("b", tenant = "other").status.assert().isEqualTo(404)
-            listOf(OpsPaths.RETRY, OpsPaths.SKIP).forEach { action ->
-                client.act(action, "b", tenant = "other").status.assert().isEqualTo(404)
-            }
-            client.act(OpsPaths.MARK_RECOVERABLE, "b", """"recoverable":"unrecoverable"""", tenant = "other")
-                .status.assert().isEqualTo(404)
-            client.act(OpsPaths.APPLY_RETRY_SPEC, "b", """"maxRetries":0""", tenant = "other").status.assert()
-                .isEqualTo(404)
-            ledger.parked(SubscriptionId("shop", NAME), type.ref("other", "b"))!!.let {
-                it.request.assert().isNull()
-                it.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
-                it.retrySpec.assert().isNull()
-            }
-            // Refused before it is authorized: the authorizer never hears of another tenant's entry.
-            actions.map { it.second.ref.tenantId }.toSet().assert().containsExactly(TENANT)
-
-            val admin = client.post().uri("${OpsPaths.PARKED}/${OpsPaths.LIST}")
-                .headers {
-                    it.set("X-User", "root")
-                    it.set("X-Admin", "true")
-                    it.set("Content-Type", "application/json")
-                }.bodyValue("""{"limit":10}""").answer()
-            admin.body!!["entries"].toList().map { it["aggregate"]["id"].asString() }.assert()
-                .containsExactly("a", "b", "c")
-            client.post().uri("${OpsPaths.PARKED}/${OpsPaths.SKIP}")
-                .headers {
-                    it.set("X-User", "root")
-                    it.set("X-Admin", "true")
-                    it.set("Content-Type", "application/json")
-                }.bodyValue("""{${named("b", "other")},"failedAt":$FAILED_AT}""").answer()
-                .status.assert().isEqualTo(202)
-        }
 
     @Test
     fun `a ledger that is unavailable is a problem the client retries after a while (R2_3-8)`() {
@@ -716,26 +520,5 @@ class ParkedRoutesTest {
         }
         // Authenticated empty-body POST without Content-Type is still refused with 415 to require CORS preflight.
         client.post("${OpsPaths.PARKED}/${OpsPaths.LIST}", body = null, untyped = true).status.assert().isEqualTo(415)
-    }
-
-    private fun Answer.assertMalformed() {
-        status.assert().isEqualTo(400)
-        body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-    }
-
-    private suspend fun eventually(condition: suspend () -> Boolean) {
-        withTimeout(10.seconds) {
-            while (!condition()) {
-                delay(5)
-            }
-        }
-    }
-
-    private companion object {
-        val GROUP = testGroup("group")
-        const val NAME = "CartProjector.onAdded"
-        const val KEY = "shop.$NAME"
-        val ID = SubscriptionId("shop", NAME)
-        const val FAILED_AT = 1_700_000_000_000L
     }
 }

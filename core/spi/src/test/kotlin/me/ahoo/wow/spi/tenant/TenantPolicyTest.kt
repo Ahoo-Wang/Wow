@@ -75,6 +75,8 @@ class TenantPolicyTest {
         // No policy: the default rule compares the owner of an owner's type, and none of a tenant's.
         TenantPolicy.restrictsTo("(team)", Ownership.OWNER, null).assert().isTrue()
         TenantPolicy.restrictsTo("(team)", Ownership.TENANT, null).assert().isFalse()
+        // A tenant-owned aggregate records no owner, so no policy predicate can restrict it by owner.
+        TenantPolicy.restrictsTo("(team)", Ownership.TENANT, owner).assert().isFalse()
         // A policy: its predicate requires the owner, itself, as a conjunct at any depth, or in every branch.
         val required = listOf(
             owner,

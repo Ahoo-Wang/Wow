@@ -66,6 +66,7 @@ import kotlin.time.TestTimeSource
  * #6510: the one step the routes take for a failure that is none of their own: what the framework knows, then the
  * application's mappers in order, checked, then the branch's answer to an unexpected failure.
  */
+@Suppress("LargeClass")
 class FailureProblemsTest {
     class UpstreamException(cause: Throwable? = null) : RuntimeException("The catalog did not answer.", cause)
 
@@ -688,6 +689,40 @@ class FailureProblemsTest {
                 event.throwableProxy.stackTraceElementProxyArray.isNotEmpty()
         }.assert().isTrue()
     }
+
+    @Test
+    fun `unreadable event wrapping a Jackson failure over a sensitive value logs neither the value nor its message`() {
+        val sensitive = "SENSITIVE-ACCOUNT-4111-1111"
+        val jacksonFailure = assertThrows<tools.jackson.core.JacksonException> {
+            me.ahoo.wow.spi.json.WowJson.mapper.readValue("""{"amount":"$sensitive"}""", AmountPayload::class.java)
+        }
+        val unreadable = me.ahoo.wow.kernel.UnreadableEventException(
+            cartType.ref(TENANT, "c-1"),
+            3,
+            "shop.cart.AmountUpdated",
+            1,
+            jacksonFailure,
+        )
+        val events = captureFailureLogs {
+            val problem = problems().problemOf(unreadable, CONTEXT)
+            problem.status.assert().isEqualTo(500)
+        }
+        events.isNotEmpty().assert().isTrue()
+        events.forEach { event ->
+            event.formattedMessage.assert().doesNotContain(sensitive)
+            var proxy = event.throwableProxy
+            while (proxy != null) {
+                proxy.message.orEmpty().assert().doesNotContain(sensitive)
+                proxy = proxy.cause
+            }
+        }
+        events.any { event ->
+            event.throwableProxy?.message == me.ahoo.wow.kernel.UnreadableEventException::class.java.name &&
+                event.throwableProxy.cause?.message == jacksonFailure.javaClass.name
+        }.assert().isTrue()
+    }
+
+    data class AmountPayload(val amount: Int)
 
     private fun simpleProblem(code: String, status: Int, detail: String) =
         WowProblemException(code, status, RetryAdvice.NONE, null, detail)

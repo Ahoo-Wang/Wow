@@ -240,7 +240,11 @@ class OperatorRequestsTest {
             entry.retrySpec.assert().isNull()
         }
         rows.forEach { row -> (send(row).status in 200..202).assert().describedAs("$row").isTrue() }
-        asked.assert().hasSize(rows.size)
+        // Each route asks for what it does; an action on a parked entry asks for the read of the entry it answers too.
+        val actions = setOf(OpsPaths.MARK_RECOVERABLE, OpsPaths.APPLY_RETRY_SPEC, OpsPaths.RETRY, OpsPaths.SKIP)
+            .mapTo(HashSet()) { "${OpsPaths.PARKED}/$it" }
+        rows.count { it.path in actions }.assert().isEqualTo(actions.size)
+        asked.assert().hasSize(rows.size + actions.size)
         ran.assert().contains("sweep", "shop.cart")
         ledger.parked(SubscriptionId("shop", NAME), cart)!!.request.assert().isNotNull()
     }

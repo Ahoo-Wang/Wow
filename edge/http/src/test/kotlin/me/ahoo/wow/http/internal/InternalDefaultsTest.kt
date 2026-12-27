@@ -15,6 +15,8 @@ package me.ahoo.wow.http.internal
 
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import java.net.Proxy
+import java.net.URI
 import java.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -24,7 +26,11 @@ class InternalDefaultsTest {
         InternalHttp.DEFAULT_CONNECT_TIMEOUT.assert().isEqualTo(2.seconds)
         HttpClusterChannel.DEFAULT_CONNECT_TIMEOUT.assert().isEqualTo(InternalHttp.DEFAULT_CONNECT_TIMEOUT)
         HttpClusterChannel.DEFAULT_NOTIFY_TIMEOUT.assert().isEqualTo(3.seconds)
-        InternalHttp.client().connectTimeout().orElseThrow().assert().isEqualTo(Duration.ofSeconds(2))
+        val client = InternalHttp.client()
+        client.connectTimeout().orElseThrow().assert().isEqualTo(Duration.ofSeconds(2))
+        val proxy = client.proxy().orElse(null)
+        proxy.assert().isNotNull()
+        proxy!!.select(URI.create("http://peer.internal:8080")).assert().containsExactly(Proxy.NO_PROXY)
     }
 
     @Test

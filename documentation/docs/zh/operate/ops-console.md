@@ -123,7 +123,7 @@ wow:
   - `POST /wow/ops/parked/entry`
   - `POST /wow/ops/parked/retry`、`/skip`、`/mark-recoverable`、`/apply-retry-spec`
   - 请求体以 `{"subscription": "<context>.<processor.function>", "context": "…", "aggregate": "…", "tenantId": "…", "id": "…"}` 定位条目并附带动作参数（`failedAt`、`recoverable`、重试规格）。未知字段及 `Wow-Scope` 均以 `400` 拒绝（租户写在 `tenantId` 中，列表返回调用方可达的全部租户）。
-  - 由 `CommandAuthorizer` 按 `wow.ledger.Read` 与 `wow.ledger.*` 授权（未配置授权器时全部返回 `403` 并启动告警）。涉及 `SYSTEM`/`SHARDED` 全租户任务的条目需具备跨作用域权限（[涉及所有租户的动作](./security#whole-service-actions)）。
+  - 由 `CommandAuthorizer` 按 `wow.ledger.Read` 与 `wow.ledger.*` 授权（未配置授权器时全部返回 `403` 并启动告警），并在询问授权器前先受限于该聚合自身的所有者、空间与 `AccessPolicy` 边界（[授权命令](./security#authorize-commands)）。涉及 `SYSTEM`/`SHARDED` 全租户任务的条目需具备跨作用域权限（[涉及所有租户的动作](./security#whole-service-actions)）。本节点未承载的其他上下文聚合条目无法在此处执行动作，受 `AccessPolicy` 约束但尚无可读状态的条目也不会在此处显示——此类条目请通过 Ops 服务处理。
 - **订阅状态视图（`GET /wow/ops/subscriptions`）：** 只读展示服务全部订阅——键、组信息（`service`、`group` 为 `<context>` / `topic:<topic>` / `intake:<context>` 及可选 `incarnation`）、来源（`log`/`topic`）、停放数、各分区位点/头部/积压、`paused`/`throttled`/`stalled`（`stalledFor` 为 ISO-8601 时长，不含聚合 ID）及孤儿检查点（`orphans`）。需跨租户调用方（否则 `403`），按路由 `wow:ops.subscriptions` 授权。
 
 ### 查询索引 {#query-indexes}
@@ -155,6 +155,6 @@ wow:
 
 各服务可在聚合停放或重试耗尽时主动推送实时告警：
 
-- **配置项：** 设置 `wow.ops.webhook.url`、`wow.ops.webhook.format`（`generic` 为 Wow JSON，或 `wecom` 为企业微信机器人）以及 `wow.ops.webhook.events`（`parked` 与/或 `exhausted`）。
+- **配置项：** 设置 `wow.ops.webhook.url`、`wow.ops.webhook.format`（`generic` 为 Wow JSON，或 `wecom` 为企业微信机器人）以及 `wow.ops.webhook.events`（`parked` 与/或 `exhausted`）。默认通知器直连目标 URL 并忽略 JVM 代理配置（`NO_PROXY`）；位于出口代理后的服务请自行声明 `WebhookNotifier` Bean，把 Webhook 的 URL 和配置了该代理的 `HttpClient` 交给它，并且不要设置 `wow.ops.webhook.url`：一旦设置，默认通知器会与这个 Bean 同时运行，仍然直连目标。
 - **JSON 结构（`generic`）：** `{"event", "service", "group", "incarnation", "at", "entry", "text"}`——`service`/`group`/`incarnation` 与 `GET /wow/ops/subscriptions` 一致（日志组省略 `incarnation`），`at` 及 `entry` 内时间均为纪元毫秒，`text` 为面向人的 Markdown 摘要。
 - **Markdown 安全转义与投递诊断：** 拒绝消息可能包含客户端输入（切勿在拒绝消息中放入敏感值）。Markdown 摘要（`text` 与企业微信正文）会将内容压缩为单行、反斜杠转义 CommonMark 行内标记符（`` \ ` * _ ~ [ ] < ``），并在每个 `<` 后插入零宽空格以阻断企业微信 `<@all>` 或 `<font>` 注入（原始未转义 ID 见 `entry`；裸 URL 仍可能被聊天客户端自动识别为链接）。Webhook 投递失败仅记录 HTTP 状态码与响应体长度（或企业微信 `errcode`），绝不回显接收方响应正文。

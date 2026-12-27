@@ -75,13 +75,25 @@ import java.time.format.DateTimeParseException
  *   single-call `now` (ISO-8601 instant).
  *
  * Like the parked entries' routes ([parkedRoutes]) and query index routes ([queryIndexRoutes]), every route
- * authenticates the caller with [callerResolver] (401 otherwise), enforces [TenantPolicy.reaches], refuses a caller
- * confined to one tenant what concerns every tenant ([refuseConfined]: an unscoped run of a `SYSTEM` or `SHARDED` job,
- * and the timer of such a job's instance, which is in the default tenant), and authorizes the
- * operational action ([ScheduleJobs.RUN_JOB] on `schedule/<job>`, [Schedules.FIRE_TIMER] on `<aggregate>/<id>`) through
- * [authorizer]; without an authorizer that decides operational commands ([CommandAuthorizer.decidesOperational]),
- * every request is refused with 403 `wow.auth.forbidden`. A query parameter, a `Wow-Scope` and a member of the body the
- * route does not take are refused with 400, and nothing is run ([OperatorRequests]).
+ * authenticates the caller with [callerResolver] (401 otherwise) and then decides, in this order:
+ *
+ * 1. Without an [authorizer] that decides operational commands ([CommandAuthorizer.decidesOperational]), every request
+ *    is refused with 403 `wow.auth.forbidden`.
+ * 2. A caller confined to one tenant is refused what concerns every tenant ([refuseConfined]): any run of a `SYSTEM` or
+ *    `SHARDED` job, or of one the node does not know, its own `tenantId` named or not, since the job's handlers run
+ *    whole; and the timer of such a job's instance, which is in the default tenant. A caller that may act across scopes
+ *    may name a `tenantId`, which keeps of the commands the handlers return those of that tenant.
+ * 3. The caller is kept in the tenants it reaches ([TenantPolicy.reaches]): a run in another is a 403, a timer there,
+ *    of a job's instance too, a 404.
+ * 4. The aggregate is one the caller itself may change ([access]), by its owner, its space and its access policy: the
+ *    timer's, or the instance of the `TENANT` job to run, which has a space and no owner. An aggregate the caller may
+ *    not read is a 404, as one that is not there; one it may read but not change is a 403 `wow.auth.forbidden`. A host
+ *    gives the node's ([OpsAggregateAccess.of]); the default checks the tenant alone.
+ * 5. [authorizer] authorizes the operational action, [ScheduleJobs.RUN_JOB] on `schedule/<job>` or
+ *    [Schedules.FIRE_TIMER] on `<aggregate>/<id>`.
+ *
+ * A query parameter, a `Wow-Scope` and a member of the body the route does not take are refused with 400, and nothing
+ * is run ([OperatorRequests]).
  */
 @InternalWowApi
 @OptIn(ExperimentalWowApi::class)
@@ -92,6 +104,7 @@ fun scheduleOpsRoutes(
     callerResolver: CallerResolver = CallerResolver.ANONYMOUS,
     options: WowHttpOptions = WowHttpOptions(),
     mappers: List<ProblemMapper> = emptyList(),
+    access: OpsAggregateAccess = OpsAggregateAccess.TENANTS,
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val problems = FailureProblems.of(manifest, statuses, mappers)
@@ -99,6 +112,7 @@ fun scheduleOpsRoutes(
         ops,
         OperatorRequests(Authenticator.public(callerResolver, statuses, options), statuses),
         authorizer?.takeIf { it.decidesOperational } ?: UNAUTHORIZED,
+        access,
         statuses,
     )
     return coRouter {
@@ -116,6 +130,7 @@ private class ScheduleOpsHandler(
     private val ops: ScheduleOps,
     private val requests: OperatorRequests,
     private val authorizer: CommandAuthorizer,
+    private val access: OpsAggregateAccess,
     private val statuses: ErrorStatuses,
 ) {
     suspend fun runJob(request: ServerRequest): ServerResponse {
@@ -126,6 +141,7 @@ private class ScheduleOpsHandler(
         val aggregateIds = aggregateIdsOf(body)
         val partition = partitionOf(body)
         val now = instantOf(body)
+        statuses.refuseUndecided(authorizer, RUN_JOB_TYPE.name, context)
         val scope = ops.jobScopeOf(context, job)
         val authTenant = resolveJobAuthTenant(caller, context, job, requestedTenant, scope)
         val effectiveTenant = when {
@@ -134,6 +150,13 @@ private class ScheduleOpsHandler(
             else -> null
         }
         val ref = jobRefOf(context, authTenant, job)
+        if (scope == JobScope.TENANT && !access.allows(caller, ref, write = true)) {
+            throw if (access.allows(caller, ref, write = false)) {
+                forbidden(context, "Caller may not run job '$job' in tenant '$authTenant'.")
+            } else {
+                notFound("Context '$context' has no @OnSchedule job '$job'.")
+            }
+        }
         authorize(caller, RUN_JOB_TYPE, ref)
         val result = executeRunJob(RunJobRequest(context, job, effectiveTenant, aggregateIds, partition, now))
         return ok(jobResultOf(result))
@@ -148,36 +171,44 @@ private class ScheduleOpsHandler(
         val key = required(body, KEY)
         val now = instantOf(body)
         val owner = timerOwnerOf(context, aggregate, tenantId, id)
+        statuses.refuseUndecided(authorizer, FIRE_TIMER_TYPE.name, context)
         if (!TenantPolicy.reaches(caller, owner.tenantId)) {
-            throw notFound("No schedule '$key' exists for $owner.")
+            throw noSchedule(owner, key)
         }
         if (runsForEveryTenant(owner, ops::jobScopeOf)) {
             statuses.refuseConfined(caller, "fire the timer '$key' of job '$id'", context)
+        }
+        if (!access.allows(caller, owner, write = true)) {
+            throw if (access.allows(caller, owner, write = false)) {
+                forbidden(context, "Caller may not fire timer '$key' on $owner.")
+            } else {
+                noSchedule(owner, key)
+            }
         }
         authorize(caller, FIRE_TIMER_TYPE, owner)
         val result = executeFireTimer(FireTimerRequest(owner, key, now))
         return ok(timerResultOf(result))
     }
 
+    /**
+     * The tenant a run of [job], of [scope], is authorized in: [requestedTenant] when it names one, else the [caller]'s
+     * for a `TENANT` job and the default one for any other. A job of another scope, or one this node does not know,
+     * concerns every tenant, so a confined caller is refused it first, whether it names its own tenant or none.
+     */
     private fun resolveJobAuthTenant(
         caller: Caller,
         context: String,
         job: String,
         requestedTenant: String?,
         scope: JobScope?,
-    ): String = when {
-        requestedTenant != null -> {
-            if (!TenantPolicy.reaches(caller, requestedTenant)) {
-                throw forbidden(context, "Caller may not run job '$job' in tenant '$requestedTenant'.")
-            }
-            requestedTenant
-        }
-
-        scope == JobScope.TENANT -> caller.tenantId
-        else -> {
+    ): String {
+        if (scope != JobScope.TENANT) {
             statuses.refuseConfined(caller, "run job '$job'", context)
-            Caller.DEFAULT_TENANT
         }
+        if (requestedTenant != null && !TenantPolicy.reaches(caller, requestedTenant)) {
+            throw forbidden(context, "Caller may not run job '$job' in tenant '$requestedTenant'.")
+        }
+        return requestedTenant ?: if (scope == JobScope.TENANT) caller.tenantId else Caller.DEFAULT_TENANT
     }
 
     private fun jobRefOf(context: String, authTenant: String, job: String): AggregateRef = try {
@@ -315,6 +346,8 @@ private class ScheduleOpsHandler(
     private fun forbidden(context: String, detail: String) = ProblemException(
         statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, detail, context),
     )
+
+    private fun noSchedule(owner: AggregateRef, key: String) = notFound("No schedule '$key' exists for $owner.")
 
     private fun notFound(detail: String) = ProblemException(
         Problem.ofStatus(HttpStatus.NOT_FOUND, detail),

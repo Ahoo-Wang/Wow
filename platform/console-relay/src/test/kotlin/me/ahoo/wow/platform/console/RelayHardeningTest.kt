@@ -490,6 +490,34 @@ class RelayHardeningTest {
         guard.filter(dupScope, ok).block()!!.statusCode().value().assert().isEqualTo(200)
     }
 
+    @Test
+    fun `RelayHeaders copyRequest strips Forwarded and all X-Forwarded-* headers while preserving allowed headers`() {
+        val source = HttpHeaders().apply {
+            add("Forwarded", "for=198.51.100.1;proto=https")
+            add("X-Forwarded-For", "198.51.100.1")
+            add("X-Forwarded-Host", "spoofed.example")
+            add("X-Forwarded-Proto", "https")
+            add("X-Forwarded-Port", "8443")
+            add("X-Forwarded-Prefix", "/spoof")
+            add("x-forwarded-custom", "spoofed")
+            add("X-Trace", "keep-me")
+        }
+        val target = HttpHeaders()
+        me.ahoo.wow.platform.console.relay.RelayHeaders.copyRequest(source, target) { true }
+        target.getFirst("X-Trace").assert().isEqualTo("keep-me")
+        listOf(
+            "Forwarded",
+            "X-Forwarded-For",
+            "X-Forwarded-Host",
+            "X-Forwarded-Proto",
+            "X-Forwarded-Port",
+            "X-Forwarded-Prefix",
+            "x-forwarded-custom",
+        ).forEach { name ->
+            target.getFirst(name).assert().describedAs(name).isNull()
+        }
+    }
+
     private fun stubRequest(
         method: HttpMethod,
         path: String,

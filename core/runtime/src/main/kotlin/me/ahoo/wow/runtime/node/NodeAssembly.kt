@@ -50,6 +50,7 @@ import me.ahoo.wow.runtime.health.StoreActivities
 import me.ahoo.wow.runtime.health.StoreActivity
 import me.ahoo.wow.runtime.health.StoreWritePressure
 import me.ahoo.wow.runtime.health.WritePressures
+import me.ahoo.wow.runtime.health.untracked
 import me.ahoo.wow.runtime.ledger.LedgerPublisher
 import me.ahoo.wow.runtime.ledger.LedgerPublishing
 import me.ahoo.wow.runtime.manifest.ManifestCheck
@@ -226,6 +227,15 @@ internal class NodeAssembly(
     val memberships = NodeMemberships(service, node, { this.address }, options.cluster, fatals, timeSource, wowVersion)
 
     private fun membershipOf(leases: LeaseStore): ServiceMembership = memberships.of(leases)
+
+    /** What seals the cursors of the node's listings and opens the other nodes', over each lease store it uses once. */
+    val listingKeys: ListingKeys = ListingKeys(
+        service,
+        node,
+        { this.address },
+        { opened.values.map { it.leases }.distinctBy(::untracked) },
+        timeSource,
+    )
 
     /** The other contexts' published events, decoded into their api classes by the [contracts]. */
     private val peerEvents = PeerEvents.of(contracts)

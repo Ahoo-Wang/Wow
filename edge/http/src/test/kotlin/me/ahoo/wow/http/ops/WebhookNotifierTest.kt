@@ -478,6 +478,35 @@ class WebhookNotifierTest {
         WebhookNotifier(uri, format = WebhookNotifier.Format.WECOM).use { it.notify(parked) }
     }
 
+    @Test
+    fun `default WebhookNotifier HTTP client explicitly disables JVM system proxies`(): Unit = runBlocking {
+        val previous = ProxySelector.getDefault()
+        val consulted = AtomicBoolean(false)
+        ProxySelector.setDefault(
+            object : ProxySelector() {
+                override fun select(target: URI): MutableList<java.net.Proxy> {
+                    if (target == uri) {
+                        consulted.set(true)
+                    }
+                    return previous?.select(target)?.toMutableList() ?: mutableListOf(java.net.Proxy.NO_PROXY)
+                }
+
+                override fun connectFailed(target: URI, sa: java.net.SocketAddress, ioe: java.io.IOException) {
+                    previous?.connectFailed(target, sa, ioe)
+                }
+            },
+        )
+        try {
+            WebhookNotifier(uri).use { notifier ->
+                notifier.notify(parked)
+            }
+            received.assert().hasSize(1)
+            consulted.get().assert().isFalse()
+        } finally {
+            ProxySelector.setDefault(previous)
+        }
+    }
+
     private fun assertClosesPromptly(close: () -> Unit) {
         val closed = AtomicBoolean(false)
         val closer = thread(isDaemon = true, name = "webhook-close-check") {

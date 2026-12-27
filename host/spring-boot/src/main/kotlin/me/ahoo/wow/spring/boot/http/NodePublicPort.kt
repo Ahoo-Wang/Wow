@@ -14,6 +14,7 @@
 package me.ahoo.wow.spring.boot.http
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.client.CommandClient
@@ -24,6 +25,7 @@ import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.caller.CallerArgumentResolver
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.caller.PublicCallers
+import me.ahoo.wow.http.ops.OpsAggregateAccess
 import me.ahoo.wow.http.ops.QueryIndexDrops
 import me.ahoo.wow.http.ops.parkedRoutes
 import me.ahoo.wow.http.ops.queryIndexRoutes
@@ -51,6 +53,7 @@ import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.config.DevelopmentMode
+import me.ahoo.wow.spring.boot.node.NodeAdmission.Companion.writePolicies
 import me.ahoo.wow.spring.boot.node.RoutesScope
 import me.ahoo.wow.spring.boot.node.WowModels
 import me.ahoo.wow.spring.boot.node.platformRolesOf
@@ -361,9 +364,31 @@ internal class NodePublicPort {
     }
 
     /**
+     * Which aggregates an operator's routes open to their caller, when `wow.http.ops.enabled`: those of the node's it
+     * reaches itself, by its tenant, owner and space and the service's [AccessPolicy]s, which its commands and reads
+     * are held to; another context's by what the node's [NodeQueryApi] shows it.
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "${WowProperties.PREFIX}.http.ops", name = ["enabled"], havingValue = "true")
+    @InternalWowApi
+    fun wowOpsAggregateAccess(
+        properties: WowProperties,
+        node: ServiceNode,
+        models: WowModels,
+        reads: StateReads,
+        access: ObjectProvider<AccessPolicy<*>>,
+        queryApi: ObjectProvider<NodeQueryApi>,
+    ): OpsAggregateAccess = OpsAggregateAccess.of(
+        node.registry,
+        reads,
+        writePolicies(properties, models, access),
+        queryApi.getIfAvailable(),
+    )
+
+    /**
      * The operator's routes over the parked entries, when `wow.http.ops.enabled`: authenticated by the
-     * application's [CallerResolver], each caller kept in its tenant, their actions authorized by its
-     * [CommandAuthorizer]s, and refused when none of them decides operational commands.
+     * application's [CallerResolver], each caller kept to the aggregates it reaches ([wowOpsAggregateAccess]), their
+     * actions authorized by its [CommandAuthorizer]s, and refused when none of them decides operational commands.
      */
     @Bean
     @ConditionalOnProperty(prefix = "${WowProperties.PREFIX}.http.ops", name = ["enabled"], havingValue = "true")
@@ -375,6 +400,7 @@ internal class NodePublicPort {
         options: WowHttpOptions,
         authorizers: ObjectProvider<CommandAuthorizer>,
         mappers: ObjectProvider<ProblemMapper>,
+        access: OpsAggregateAccess,
     ): RouterFunction<ServerResponse> {
         val authorizer = authorizers.orderedStream().toList().takeIf { it.isNotEmpty() }?.let(CommandAuthorizer::allOf)
         if (authorizer?.decidesOperational != true) {
@@ -385,7 +411,9 @@ internal class NodePublicPort {
             }
         }
         val own = mappers.orderedStream().toList()
-        return parkedRoutes(node.parked, manifest, authorizer, callers, options, own, node.schedules::jobScopeOf)
+        val jobs = node.schedules::jobScopeOf
+        val keys = node.listingKeys
+        return parkedRoutes(node.parked, manifest, authorizer, callers, options, own, access, keys, jobs)
     }
 
     /**
@@ -411,7 +439,8 @@ internal class NodePublicPort {
 
     /**
      * The operator's routes for immediately triggering `@OnSchedule` jobs and aggregate pending timers, when
-     * `wow.http.ops.enabled`: authenticated and authorized as the parked entries' routes are.
+     * `wow.http.ops.enabled`: authenticated, kept to the aggregates their caller reaches ([wowOpsAggregateAccess]) and
+     * authorized as the parked entries' routes are.
      */
     @Bean
     @ConditionalOnProperty(prefix = "${WowProperties.PREFIX}.http.ops", name = ["enabled"], havingValue = "true")
@@ -423,16 +452,11 @@ internal class NodePublicPort {
         options: WowHttpOptions,
         authorizers: ObjectProvider<CommandAuthorizer>,
         mappers: ObjectProvider<ProblemMapper>,
+        access: OpsAggregateAccess,
     ): RouterFunction<ServerResponse> {
         val authorizer = authorizers.orderedStream().toList().takeIf { it.isNotEmpty() }?.let(CommandAuthorizer::allOf)
-        return scheduleOpsRoutes(
-            node.schedules,
-            manifest,
-            authorizer,
-            callers,
-            options,
-            mappers.orderedStream().toList()
-        )
+        val own = mappers.orderedStream().toList()
+        return scheduleOpsRoutes(node.schedules, manifest, authorizer, callers, options, own, access)
     }
 
     internal companion object {

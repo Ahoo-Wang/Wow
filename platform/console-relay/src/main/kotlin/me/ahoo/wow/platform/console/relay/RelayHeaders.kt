@@ -17,8 +17,12 @@ import org.springframework.http.HttpHeaders
 
 /**
  * Shared RFC 9110 §7.6.1 hop-by-hop header handling for HTTP relays (console view-store relay and Insights dataset
- * BFF). Requests strip `host` and `content-length` in addition to hop-by-hop headers; responses keep `content-length`
- * and strip only hop-by-hop headers (plus `proxy-*` and `Connection`-nominated headers).
+ * BFF). Requests strip `host`, `content-length` and the forwarding headers (`Forwarded` and every `X-Forwarded-*`) in
+ * addition to hop-by-hop headers; responses keep `content-length` and strip only hop-by-hop headers (plus `proxy-*` and
+ * `Connection`-nominated headers).
+ *
+ * The forwarding headers say where a request came from. What a client of the relay wrote there is no fact the relay
+ * vouches for, and the upstream, which trusts the relay, would take it for one: it never leaves the relay.
  */
 object RelayHeaders {
     /** Prefix reserved for Wow protocol headers. */
@@ -37,12 +41,24 @@ object RelayHeaders {
     )
 
     /**
-     * Headers stripped on relayed requests in addition to [HOP_BY_HOP_HEADERS]: `host` (recomputed from target URI)
-     * and `content-length` (recomputed from relayed body).
+     * Headers stripped on relayed requests in addition to [HOP_BY_HOP_HEADERS]: `host` (recomputed from target URI),
+     * `content-length` (recomputed from relayed body), and the forwarding headers a client may have written,
+     * `Forwarded` (RFC 7239) and the common `X-Forwarded-*` ones; [copyRequest] strips any other `X-Forwarded-*` by its
+     * prefix.
      */
-    val REQUEST_STRIP_HEADERS: Set<String> = HOP_BY_HOP_HEADERS + setOf("host", "content-length")
+    val REQUEST_STRIP_HEADERS: Set<String> = HOP_BY_HOP_HEADERS + setOf(
+        "host",
+        "content-length",
+        "forwarded",
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+        "x-forwarded-port",
+        "x-forwarded-prefix",
+    )
 
     private const val PROXY_PREFIX = "proxy-"
+    private const val FORWARDED_PREFIX = "x-forwarded-"
 
     /** Header names nominated by `Connection` headers in [headers] (RFC 9110 §7.6.1), normalized to lowercase. */
     fun connectionTokens(headers: HttpHeaders): Set<String> =
@@ -66,11 +82,16 @@ object RelayHeaders {
         return lower in stripSet || lower.startsWith(PROXY_PREFIX) || lower in connectionTokens
     }
 
-    /** Copies request headers from [source] to [target] when allowed by [forwards] and not stripped. */
+    /**
+     * Copies request headers from [source] to [target] when allowed by [forwards] and not stripped
+     * ([REQUEST_STRIP_HEADERS], hop-by-hop headers and every `X-Forwarded-*`, whatever [forwards] says).
+     */
     fun copyRequest(source: HttpHeaders, target: HttpHeaders, forwards: (String) -> Boolean) {
         val connectionTokens = connectionTokens(source)
         source.forEach { name, values ->
-            if (forwards(name) && !isHopByHop(name, connectionTokens, REQUEST_STRIP_HEADERS)) {
+            val stripped = isHopByHop(name, connectionTokens, REQUEST_STRIP_HEADERS) ||
+                name.startsWith(FORWARDED_PREFIX, ignoreCase = true)
+            if (forwards(name) && !stripped) {
                 target.addAll(name, values)
             }
         }
