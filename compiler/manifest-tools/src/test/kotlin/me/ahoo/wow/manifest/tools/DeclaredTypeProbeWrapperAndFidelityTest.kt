@@ -13,9 +13,15 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.commandFragment
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
@@ -31,6 +37,7 @@ import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.util.StdConverter
 import java.math.BigDecimal
+import java.time.LocalDate
 import java.util.Optional
 import java.util.concurrent.atomic.AtomicReference
 
@@ -332,5 +339,183 @@ class DeclaredTypeProbeWrapperAndFidelityTest {
             sealedWarnings::add,
         ).complete(stateFragment(SealedContactUncheckedState::class.java))
         sealedWarnings.any { SealedContactUnchecked::class.java.name in it }.assert().isTrue()
+    }
+
+    enum class TwoFlag { ON, OFF }
+
+    class TwoFlagArrayWriter : ValueSerializer<Array<TwoFlag>>() {
+        override fun serialize(value: Array<TwoFlag>, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.joinToString(",") { it.name })
+        }
+    }
+
+    class TwoFlagArrayReader : ValueDeserializer<Array<TwoFlag>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Array<TwoFlag> =
+            p.string.split(',').map(TwoFlag::valueOf).toTypedArray()
+    }
+
+    class TwoFlagAtomicWriter : ValueSerializer<AtomicReference<TwoFlag>>() {
+        override fun serialize(value: AtomicReference<TwoFlag>, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.get().name)
+        }
+    }
+
+    class TwoFlagAtomicReader : ValueDeserializer<AtomicReference<TwoFlag>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): AtomicReference<TwoFlag> =
+            AtomicReference(TwoFlag.valueOf(p.string))
+    }
+
+    class TwoFlagMapWriter : ValueSerializer<Map<String, TwoFlag>>() {
+        override fun serialize(value: Map<String, TwoFlag>, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.entries.joinToString(",") { "${it.key}=${it.value.name}" })
+        }
+    }
+
+    class TwoFlagMapReader : ValueDeserializer<Map<String, TwoFlag>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Map<String, TwoFlag> =
+            p.string.split(',').associate { entry ->
+                val (k, v) = entry.split('=')
+                k to TwoFlag.valueOf(v)
+            }
+    }
+
+    class TwoFlagIterWriter : ValueSerializer<Iterable<TwoFlag>>() {
+        override fun serialize(value: Iterable<TwoFlag>, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.joinToString(",") { it.name })
+        }
+    }
+
+    class TwoFlagIterReader : ValueDeserializer<Iterable<TwoFlag>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Iterable<TwoFlag> =
+            p.string.split(',').map(TwoFlag::valueOf)
+    }
+
+    class DiscreteContainerState(
+        val id: String,
+        @field:JsonSerialize(using = TwoFlagArrayWriter::class)
+        @param:JsonDeserialize(using = TwoFlagArrayReader::class)
+        val arr: Array<TwoFlag>,
+        @field:JsonSerialize(using = TwoFlagAtomicWriter::class)
+        @param:JsonDeserialize(using = TwoFlagAtomicReader::class)
+        val ref: AtomicReference<TwoFlag>,
+        @field:JsonSerialize(using = TwoFlagMapWriter::class)
+        @param:JsonDeserialize(using = TwoFlagMapReader::class)
+        val map: Map<String, TwoFlag>,
+        @field:JsonSerialize(using = TwoFlagIterWriter::class)
+        @param:JsonDeserialize(using = TwoFlagIterReader::class)
+        val iter: Iterable<TwoFlag>,
+    )
+
+    class PreservedCommand(val id: String, val item: PreservedCtorVar)
+
+    class LossyCommand(val id: String, val item: DecimalFixed)
+
+    class DeclaredLocalDateState(val id: String, val day: LocalDate)
+
+    class FieldAnySetterState(val id: String) {
+        @field:JsonAnySetter
+        val extras: MutableMap<String, PreservedCtorVar> = linkedMapOf()
+
+        @JsonAnyGetter
+        fun extrasMap(): Map<String, PreservedCtorVar> = extras
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
+    @JsonSubTypes(JsonSubTypes.Type(AnyUnion.Wrapped::class, name = "w"))
+    sealed interface AnyUnion {
+        data class Wrapped(val item: PreservedCtorVar) : AnyUnion
+    }
+
+    class UnionAnySetterState(val id: String) {
+        private val extras: MutableMap<String, AnyUnion> = linkedMapOf()
+
+        @JsonAnySetter
+        fun putExtra(key: String, value: AnyUnion) {
+            extras[key] = value
+        }
+
+        @JsonAnyGetter
+        fun extrasMap(): Map<String, AnyUnion> = extras
+    }
+
+    class NoOpSetterValue(val id: String) {
+        var fixed: String = "fixed"
+            set(@Suppress("UNUSED_PARAMETER") value) = Unit
+
+        @JsonValue
+        fun wire(): String = id
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): NoOpSetterValue = NoOpSetterValue(raw)
+        }
+    }
+
+    class NoOpSetterState(val id: String, val item: NoOpSetterValue)
+
+    @JsonIgnoreProperties("hidden")
+    class IgnoredMutableState(val id: String) {
+        var hidden: String = ""
+    }
+
+    @Test
+    fun `commands discrete containers field any-setters declared platform types and no-op setters pass`() {
+        val warnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${DiscreteContainerState::class.java.name}#arr" to stringSchema,
+                "${DiscreteContainerState::class.java.name}#ref" to stringSchema,
+                "${DiscreteContainerState::class.java.name}#map" to stringSchema,
+                "${DiscreteContainerState::class.java.name}#iter" to stringSchema,
+            ),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(DiscreteContainerState::class.java))
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(PreservedCtorVar::class.java.name to stringSchema),
+            WrittenModels(),
+            warnings::add,
+        ).complete(commandFragment(PreservedCommand::class.java))
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(LocalDate::class.java.name to stringSchema),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(DeclaredLocalDateState::class.java))
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(PreservedCtorVar::class.java.name to stringSchema),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(FieldAnySetterState::class.java))
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(PreservedCtorVar::class.java.name to stringSchema),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(UnionAnySetterState::class.java))
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(NoOpSetterValue::class.java.name to stringSchema),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(NoOpSetterState::class.java))
+        warnings.assert().isEmpty()
+    }
+
+    @Test
+    fun `lossy commands and class-ignored mutable members refuse`() {
+        assertThrows<IllegalStateException>("LossyCommand") {
+            SchemaIntrospector(javaClass.classLoader, mapOf(DecimalFixed::class.java.name to stringSchema))
+                .complete(commandFragment(LossyCommand::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        assertThrows<IllegalStateException>("IgnoredMutableState") {
+            SchemaIntrospector(javaClass.classLoader)
+                .complete(stateFragment(IgnoredMutableState::class.java))
+        }.message.assert().contains("hidden")
     }
 }
