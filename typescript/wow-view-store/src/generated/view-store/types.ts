@@ -36,6 +36,12 @@ export interface CreateView {
 }
 
 
+/** - key: `view-store.DatasetWordingCapabilities` */
+export interface DatasetWordingCapabilities {
+  edit: boolean;
+}
+
+
 /**
  * A dataset's wording was cleared
  * - key: `view-store.dataset_wording.DatasetWordingCleared`
@@ -63,6 +69,13 @@ export interface DatasetWordingState {
   readonly isEmpty: boolean;
   recordNoun?: string | null;
   title?: string | null;
+}
+
+
+/** - key: `view-store.PreferenceCapabilities` */
+export interface PreferenceCapabilities {
+  reorder: boolean;
+  setDefault: boolean;
 }
 
 
@@ -115,9 +128,29 @@ export interface SetViewPreferences {
  */
 export type ShareView = Record<string, never>;
 
+/** - key: `view-store.SystemAudienceCapabilities` */
+export interface SystemAudienceCapabilities {
+  edit: boolean;
+}
+
+
+/** - key: `view-store.SystemView` */
+export interface SystemView {
+  config: Record<string, unknown>;
+  definitionId: string;
+  id: string;
+  kind: ViewKind;
+  revision: string;
+  scope: ViewAudience;
+  source?: SystemViewSource;
+  title: string;
+  version?: number | null;
+}
+
+
 /** - key: `view-store.SystemViewList` */
 export interface SystemViewList {
-  views: { config: Record<string, unknown>; definitionId: string; id: string; kind: ViewKind; revision: string; scope: ViewAudience; source?: SystemViewSource; title: string; version?: number | null; }[];
+  views: SystemView[];
 }
 
 
@@ -238,12 +271,27 @@ export interface ViewState {
 }
 
 
+/** - key: `view-store.ViewStoreAudienceCapabilities` */
+export interface ViewStoreAudienceCapabilities {
+  personal: AudienceCapabilities;
+  shared: AudienceCapabilities;
+  system: SystemAudienceCapabilities;
+}
+
+
 /** - key: `view-store.ViewStoreCapabilities` */
 export interface ViewStoreCapabilities {
-  audiences: { personal: AudienceCapabilities; shared: AudienceCapabilities; system: { edit: boolean; }; };
+  audiences: ViewStoreAudienceCapabilities;
   available?: boolean;
   changeAudience: boolean;
-  datasetWording: { edit: boolean; };
-  limits: { maxPageSize?: number | null; maxViewConfigBytes?: number; };
-  preferences: { reorder: boolean; setDefault: boolean; };
+  datasetWording: DatasetWordingCapabilities;
+  limits: ViewStoreCapabilityLimits;
+  preferences: PreferenceCapabilities;
+}
+
+
+/** - key: `view-store.ViewStoreCapabilityLimits` */
+export interface ViewStoreCapabilityLimits {
+  maxPageSize?: number | null;
+  maxViewConfigBytes?: number;
 }

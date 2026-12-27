@@ -71,6 +71,9 @@ object SchemaDialect {
     /** Per-value descriptions of an enumeration (`x-wow-enum-descriptions`), keyed by wire value. */
     const val ENUM_DESCRIPTIONS: String = "x-wow-enum-descriptions"
 
+    /** Where a polymorphic union carries its type id (`x-wow-type-id`). */
+    const val TYPE_ID: String = "x-wow-type-id"
+
     /** What a keyword of a definition does. */
     @InternalWowApi
     enum class Role {

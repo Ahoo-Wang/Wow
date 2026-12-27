@@ -226,7 +226,11 @@ class IdentityReferenceSchemasTest {
             classCompleted,
             TouchCustomer::class.java
         )["properties"] as Map<*, *>
-        ((touchProps["customer"] as Map<*, *>)["properties"] as Map<*, *>).keys.assert().containsExactly("id")
+        val customerProp = touchProps["customer"] as Map<*, *>
+        val customer = (customerProp["\$ref"] as? String)?.let {
+            classCompleted.defs.getValue(me.ahoo.wow.manifest.Manifest.schemaKey(it)) as Map<*, *>
+        } ?: customerProp
+        (customer["properties"] as Map<*, *>).keys.assert().containsExactly("id")
 
         // Overriding ReferencedCustomer alone does not describe ReferencedState#customer, which writes an id alone.
         assertThrownBy<IllegalStateException> {

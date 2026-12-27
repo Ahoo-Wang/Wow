@@ -36,6 +36,9 @@ data class ExtraCard(val holder: String, @field:Sensitive(SensitivityLevel.CONFI
 /** A class that holds the sensitive class one level down. */
 data class ExtraWallet(val name: String, val card: ExtraCard)
 
+/** A class that holds the sensitive class in a list, beside one that holds nothing sensitive. */
+data class SensitiveExtraPurse(val label: ExtraPlain, val cards: List<ExtraCard>)
+
 /** A recursive type that holds a sensitive value type and itself. */
 data class ExtraTree(val iban: ExtraIban, val children: List<ExtraTree>)
 
@@ -65,6 +68,12 @@ class CardListExtras(val sku: String) {
 class WalletExtras(val sku: String) {
     @get:JsonAnyGetter
     val extras: Map<String, ExtraWallet> = emptyMap()
+}
+
+/** A state whose any-getter's map holds, or holds null for, a class with the sensitive class in a list. */
+class SensitivePurseExtras(val sku: String) {
+    @get:JsonAnyGetter
+    val extras: Map<String, SensitiveExtraPurse?> = emptyMap()
 }
 
 /** A state whose any-getter's map holds a recursive type that holds a sensitive value type. */
@@ -163,6 +172,15 @@ class SensitiveAnyGetterValuesTest {
         refusal(WalletExtras::class.java).assert()
             .contains("${WalletExtras::class.java.name}'s any-getter extras holds the @Sensitive value ")
             .contains("${ExtraWallet::class.java.name}.card.number")
+    }
+
+    @Test
+    fun `a sensitive property of a class the values hold in a list fails, named by its path from the values`() {
+        refusal(SensitivePurseExtras::class.java).assert().isEqualTo(
+            "Sensitive values among the entries of an any-getter: ${SensitivePurseExtras::class.java.name}'s any-getter " +
+                "extras holds the @Sensitive value ${SensitiveExtraPurse::class.java.name}.cards.number. " +
+                AnyGetterValues.REMEDY,
+        )
     }
 
     @Test

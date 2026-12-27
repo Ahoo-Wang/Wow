@@ -104,9 +104,9 @@ class UnwrappedSupertypePrecedenceTest {
 
     @Suppress("UNCHECKED_CAST")
     @Test
-    fun `field and inherited interface JsonUnwrapped deduplicate allOf and match StateJson effective prefix`() {
+    fun `field and inherited interface JsonUnwrapped flatten cleanly and match StateJson effective prefix`() {
         val same = assertMatchesStateJson(UspSubFieldAndInterfaceSamePrefix("s-4", UspAddr("A")))
-        (same["allOf"] as List<*>).assert().hasSize(1)
+        same["allOf"].assert().isNull()
 
         // Differing field vs interface prefixes disagree between write (home_*_v1) and read (field_*): refused as a
         // state, and deduplicated with the written prefix on a write-only route response.
@@ -116,7 +116,7 @@ class UnwrappedSupertypePrecedenceTest {
         }.message.orEmpty().assert().contains("home_*_v1", "field_*")
 
         val diff = assertResponseMatchesStateJson(UspSubFieldAndInterfaceDifferentPrefix("s-5", UspAddr("B")))
-        (diff["allOf"] as List<*>).assert().hasSize(1)
+        diff["allOf"].assert().isNull()
     }
 
     @Test

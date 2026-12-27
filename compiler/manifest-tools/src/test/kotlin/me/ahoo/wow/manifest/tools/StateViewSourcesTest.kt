@@ -311,6 +311,25 @@ class StateViewSourcesTest {
         }
     }
 
+    @Test
+    fun `a union a property gives its one subtype to is that class, nullable where null is among its alternatives`() {
+        val item = mapOf("\$ref" to Manifest.schemaRef(Item::class.java.name))
+        val defs = mapOf(
+            Item::class.java.name to mapOf("type" to "object", CLASS_KEYWORD to Item::class.java.name),
+        )
+        val union = mapOf("anyOf" to listOf(item), "x-wow-type-id" to mapOf("property" to "kind"))
+        val nullType = mapOf("type" to "null")
+        val name = "me.ahoo.wow.manifest.tools.StateViewSourcesTest.Item"
+        fieldOf(union, defs).assert().isEqualTo("val field: $name,")
+        listOf(
+            mapOf("anyOf" to listOf(nullType, union)),
+            union + ("anyOf" to listOf(nullType, item)),
+            mapOf("anyOf" to listOf(nullType, item)),
+        ).forEach { nullable ->
+            fieldOf(nullable, defs).assert().describedAs(nullable.toString()).isEqualTo("val field: $name? = null,")
+        }
+    }
+
     class ReadingsState(val id: String) {
         var nullableItems: List<Long?> = emptyList()
         var nullableValues: Map<String, String?> = emptyMap()

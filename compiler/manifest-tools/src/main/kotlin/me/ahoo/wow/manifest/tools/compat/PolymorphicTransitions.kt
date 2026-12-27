@@ -22,14 +22,17 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.resolve
 /**
  * Carries or transitions [LostNames] when a schema does not go through two-sided union comparison (#10491):
  * lone-to-lone polymorphic shapes, union narrowing to a lone subtype (property, `WRAPPER_OBJECT`, or `WRAPPER_ARRAY`),
- * polymorphic-to-plain transitions, and plain/lone-to-union expansions.
+ * polymorphic-to-plain transitions, and plain/lone-to-union expansions. Nothing is left to do where the two sides, as
+ * [compared], are unions told by the type id one of them says ([comparesByTypeId], #10484).
  */
 internal fun Comparison.comparePolymorphicTransitions(
     path: String,
     resolvedOld: Map<String, Any?>,
     resolvedNew: Map<String, Any?>,
+    compared: Pair<Map<String, Any?>, Map<String, Any?>>,
 ) {
     val event = event ?: return
+    if (comparesByTypeId(compared.first, compared.second)) return
     val oldShape = polymorphicShape(resolvedOld, schemas.baselineDefs)
     val newShape = polymorphicShape(resolvedNew, schemas.currentDefs)
     when {
@@ -58,12 +61,12 @@ private data class PolymorphicShape(
 }
 
 private fun polymorphicShape(schema: Map<String, Any?>, defs: Map<String, Any?>): PolymorphicShape {
-    val nullableInner = unwrapNullableAlternative(schema, defs)
-    val effective = nullableInner ?: schema
-    val isUnion = nullableInner == null && SchemaCompatibility.ALTERNATIVES.any { it in schema }
+    val loneInner = unwrapLoneAlternative(schema, defs)
+    val effective = loneInner ?: schema
+    val isUnion = loneInner == null && SchemaCompatibility.ALTERNATIVES.any { it in schema }
     val isObj = isObject(effective, defs)
     val isMultiUnion = isUnion && SubtypeIds.of(schema, defs).count { it.id != null } >= 2
-    val isSoleMember = !isUnion && soleMember(effective) != null
+    val isSoleMember = !isUnion && (soleMember(effective) != null || SubtypeIds.declaresUnion(schema))
     val isLoneTyped = !isUnion && !isSoleMember && SubtypeIds.loneSubtypeOf(effective, defs) != null
     val isPolymorphic = isMultiUnion || isSoleMember || isLoneTyped || (isUnion && baseClassOf(schema, defs) != null)
     return PolymorphicShape(isUnion, isMultiUnion, isSoleMember, isLoneTyped, isPolymorphic, isObj)
@@ -75,16 +78,15 @@ private fun Comparison.carryLoneSubtypes(
     resolvedOld: Map<String, Any?>,
     resolvedNew: Map<String, Any?>,
 ) {
-    val oldEffective = unwrapNullableAlternative(resolvedOld, schemas.baselineDefs) ?: resolvedOld
-    val newEffective = unwrapNullableAlternative(resolvedNew, schemas.currentDefs) ?: resolvedNew
-    val oldLone = SubtypeIds.loneSubtypeOf(oldEffective, schemas.baselineDefs)
-    val newLone = SubtypeIds.loneSubtypeOf(newEffective, schemas.currentDefs)
+    val newEffective = unwrapLoneAlternative(resolvedNew, schemas.currentDefs) ?: resolvedNew
+    val oldLone = SubtypeIds.loneSubtypeOf(resolvedOld, schemas.baselineDefs)
+    val newLone = SubtypeIds.loneSubtypeOf(resolvedNew, schemas.currentDefs)
     val newBody = newLone?.let { resolve(it.body, schemas.currentDefs) } ?: newEffective
     val newBodyPath = if (newLone != null) "$path${newLone.bodyPath}" else path
     val nowReads = ObjectReads(newBody, schemas.currentDefs)
     val ownNew = baseClassOf(resolvedNew, schemas.currentDefs)
     val propNew = enclosingOwner.keyFor(path, baselineSide = false)
-    val isNewSealed = soleMember(newEffective) != null
+    val isNewSealed = soleMember(newEffective) != null || SubtypeIds.declaresUnion(resolvedNew)
     val isWrapperSelfClass = propNew != null && newLone?.bodyPath?.isNotEmpty() == true && ownNew == nowReads.className
     val baseOwn = ownNew.takeUnless { isWrapperSelfClass }
     priorSubtypeEntries(resolvedOld, path, event).forEach { (oldKey, byId) ->
@@ -143,8 +145,8 @@ private fun Comparison.transitionUnionToLoneTyped(
     resolvedOld: Map<String, Any?>,
     resolvedNew: Map<String, Any?>,
 ) {
-    val newEffective = unwrapNullableAlternative(resolvedNew, schemas.currentDefs) ?: resolvedNew
-    val newLone = SubtypeIds.loneSubtypeOf(newEffective, schemas.currentDefs)
+    val newEffective = unwrapLoneAlternative(resolvedNew, schemas.currentDefs) ?: resolvedNew
+    val newLone = SubtypeIds.loneSubtypeOf(resolvedNew, schemas.currentDefs)
     val newBody = newLone?.let { resolve(it.body, schemas.currentDefs) } ?: newEffective
     val newBodyPath = if (newLone != null) "$path${newLone.bodyPath}" else path
     val nowReads = ObjectReads(newBody, schemas.currentDefs)
@@ -281,8 +283,8 @@ private fun Comparison.resolvePlainSurvivorBody(
         }
         return null
     }
-    val oldEffective = unwrapNullableAlternative(resolvedOld, schemas.baselineDefs) ?: resolvedOld
-    val oldLone = SubtypeIds.loneSubtypeOf(oldEffective, schemas.baselineDefs)
+    val oldEffective = unwrapLoneAlternative(resolvedOld, schemas.baselineDefs) ?: resolvedOld
+    val oldLone = SubtypeIds.loneSubtypeOf(resolvedOld, schemas.baselineDefs)
     val oldBody = oldLone?.let { resolve(it.body, schemas.baselineDefs) } ?: oldEffective
     if (oldLone != null && oldLone.bodyPath.isNotEmpty()) {
         val settled = compareReads(path, oldBody, resolvedNew)
@@ -324,8 +326,8 @@ private fun Comparison.transitionPlainToUnion(
     val subtypes = SubtypeIds.of(resolvedNew, schemas.currentDefs).filter { it.id != null }
     if (subtypes.isEmpty()) return
     val newBase = unionKey(resolvedNew, schemas.currentDefs, path, baselineSide = false)
-    val oldEffective = unwrapNullableAlternative(resolvedOld, schemas.baselineDefs) ?: resolvedOld
-    val oldLone = SubtypeIds.loneSubtypeOf(oldEffective, schemas.baselineDefs)
+    val oldEffective = unwrapLoneAlternative(resolvedOld, schemas.baselineDefs) ?: resolvedOld
+    val oldLone = SubtypeIds.loneSubtypeOf(resolvedOld, schemas.baselineDefs)
     val afterById = subtypes.mapNotNull { sub -> sub.id?.let { it to sub } }.toMap()
     val samePlace = oldLone != null && oldLone.place == subtypes.first().place
     val matchedTarget = if (samePlace) oldLone.id?.let(afterById::get) else null

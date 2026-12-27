@@ -70,15 +70,19 @@ internal object LostNamesWalk {
         val new = SchemaShapes.resolve(newRaw, newDefs)
         val unionOld = asUnionAgainst(old, new, oldDefs)
         val unionNew = asUnionAgainst(new, old, newDefs)
+        // Beside no union, a type of one subtype is walked as that subtype, as it compares (#10484).
+        val oldValue = asSingleAgainst(old, oldDefs, other = unionNew)
+        val newValue = asSingleAgainst(new, newDefs, other = unionOld)
         val oldIsUnion = SchemaCompatibility.ALTERNATIVES.any { it in unionOld }
         val newIsUnion = SchemaCompatibility.ALTERNATIVES.any { it in unionNew }
+        recordRename(objectOwnerClass(oldValue, oldDefs), objectOwnerClass(newValue, newDefs), state.renames)
         recordPairMapping(old, new, oldIsUnion, newIsUnion, oldDefs, newDefs, enclosing, path, state)
-        val nextEnclosing = nextEnclosing(enclosing, path, old, new, oldDefs, newDefs)
+        val nextEnclosing = nextEnclosing(enclosing, path, oldValue, newValue, oldDefs, newDefs)
         if (oldIsUnion && newIsUnion) {
             walkUnionAlternatives(unionOld, unionNew, oldDefs, newDefs, nextEnclosing, path, state)
         }
-        walkObjectMembers(old, new, oldDefs, newDefs, nextEnclosing, path, state)
-        walkCollectionMembers(old, new, oldDefs, newDefs, nextEnclosing, path, state)
+        walkObjectMembers(oldValue, newValue, oldDefs, newDefs, nextEnclosing, path, state)
+        walkCollectionMembers(oldValue, newValue, oldDefs, newDefs, nextEnclosing, path, state)
     }
 
     private fun recordPairMapping(
@@ -92,14 +96,12 @@ internal object LostNamesWalk {
         path: String,
         state: WalkState,
     ) {
-        val oldCls = objectOwnerClass(old, oldDefs)
         val newCls = objectOwnerClass(new, newDefs)
-        recordRename(oldCls, newCls, state.renames)
         if (oldIsUnion && newIsUnion) {
             recordRename(baseClassOf(old, oldDefs), baseClassOf(new, newDefs), state.renames)
         }
-        val oldEffective = unwrapNullableAlternative(old, oldDefs) ?: old
-        val newEffective = unwrapNullableAlternative(new, newDefs) ?: new
+        val oldEffective = unwrapLoneAlternative(old, oldDefs) ?: old
+        val newEffective = unwrapLoneAlternative(new, newDefs) ?: new
         val oldUnion = oldIsUnion || soleMember(oldEffective) != null ||
             SubtypeIds.loneSubtypeOf(oldEffective, oldDefs) != null
         val becamePlain = oldUnion && !newIsUnion && soleMember(newEffective) == null &&
@@ -199,8 +201,8 @@ internal object LostNamesWalk {
      * are NOT free values and stay governed by uncompared-revision matching refusals (#10491).
      */
     private fun isFreeJsonValue(schema: Map<String, Any?>, defs: Map<String, Any?>): Boolean {
-        val effective = unwrapNullableAlternative(schema, defs) ?: schema
-        if (SchemaCompatibility.ALTERNATIVES.any { it in effective }) return false
+        val effective = unwrapLoneAlternative(schema, defs) ?: schema
+        if (SubtypeIds.declaresUnion(schema) || SchemaCompatibility.ALTERNATIVES.any { it in effective }) return false
         if (!SchemaShapes.admitsObject(effective, defs) || ENUM in effective || CONST in effective) return false
         if (SchemaShapes.parts(effective, defs).any { CLASS_KEYWORD in it }) return false
         if (SchemaShapes.objectProperties(effective, defs).isNotEmpty()) return false
@@ -317,7 +319,8 @@ internal object LostNamesWalk {
     }
 
     private fun isPolymorphicNode(resolved: Map<String, Any?>, defs: Map<String, Any?>): Boolean {
-        val effective = unwrapNullableAlternative(resolved, defs) ?: resolved
+        if (SubtypeIds.declaresUnion(resolved)) return true
+        val effective = unwrapLoneAlternative(resolved, defs) ?: resolved
         if (SchemaCompatibility.ALTERNATIVES.any { it in effective } || soleMember(effective) != null) return true
         return SubtypeIds.loneSubtypeOf(effective, defs) != null
     }

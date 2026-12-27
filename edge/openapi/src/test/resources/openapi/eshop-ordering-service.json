@@ -4141,6 +4141,36 @@
             },
             "uniqueItems" : true
           },
+          "x-wow-type-id" : {
+            "oneOf" : [ {
+              "type" : "object",
+              "properties" : {
+                "property" : {
+                  "type" : "string",
+                  "minLength" : 1
+                },
+                "default" : {
+                  "type" : "string",
+                  "minLength" : 1
+                }
+              },
+              "required" : [ "property" ],
+              "additionalProperties" : false
+            }, {
+              "type" : "object",
+              "properties" : {
+                "wrapper" : {
+                  "enum" : [ "object", "array" ]
+                },
+                "default" : {
+                  "type" : "string",
+                  "minLength" : 1
+                }
+              },
+              "required" : [ "wrapper" ],
+              "additionalProperties" : false
+            } ]
+          },
           "$comment" : {
             "type" : "string"
           },
@@ -6734,6 +6764,10 @@
         },
         "required" : [ "productId", "quantity", "unitPrice" ]
       },
+      "eshop-ordering.OrderStatus" : {
+        "type" : "string",
+        "enum" : [ "SUBMITTED", "AWAITING_VALIDATION", "STOCK_CONFIRMED", "PAID", "SHIPPED", "CANCELLED" ]
+      },
       "eshop-ordering.ReleaseReservation" : {
         "type" : "object",
         "properties" : {
@@ -6782,8 +6816,7 @@
             "type" : [ "string", "null" ]
           },
           "status" : {
-            "type" : "string",
-            "enum" : [ "SUBMITTED", "AWAITING_VALIDATION", "STOCK_CONFIRMED", "PAID", "SHIPPED", "CANCELLED" ]
+            "$ref" : "#/components/schemas/eshop-ordering.OrderStatus"
           },
           "totalAmount" : {
             "type" : "number",
@@ -6794,6 +6827,7 @@
       },
       "eshop-ordering.order.AwaitStockValidation" : {
         "type" : "object",
+        "properties" : { },
         "title" : "Await the stock validation"
       },
       "eshop-ordering.order.CancelOrder" : {
@@ -6818,6 +6852,7 @@
       },
       "eshop-ordering.order.OrderAwaitingValidation" : {
         "type" : "object",
+        "properties" : { },
         "title" : "The order awaits its stock validation"
       },
       "eshop-ordering.order.OrderCancelled" : {
@@ -6846,10 +6881,12 @@
       },
       "eshop-ordering.order.OrderShipped" : {
         "type" : "object",
+        "properties" : { },
         "title" : "The order was shipped"
       },
       "eshop-ordering.order.OrderStockConfirmed" : {
         "type" : "object",
+        "properties" : { },
         "title" : "The inventory reserved every product of the order; it awaits its payment"
       },
       "eshop-ordering.order.OrderStockItemConfirmed" : {
@@ -6891,6 +6928,7 @@
       },
       "eshop-ordering.order.ShipOrder" : {
         "type" : "object",
+        "properties" : { },
         "title" : "Ship the order"
       },
       "eshop-ordering.order.SubmitOrder" : {

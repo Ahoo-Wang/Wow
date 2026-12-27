@@ -169,8 +169,10 @@ class InheritedTypeIdsTest {
         val board = StateJson.mapper.readTree(
             StateJson.mapper.writeValueAsString(Board(Sticky("s"), Shape.Round.Circle(1), Shape.Round.Circle(2)))
         )
-        Polymorphs.constOf(Polymorphs.property(defs, Board::class.java, "note"), "kind").assert()
-            .isEqualTo(board["note"]["kind"].asString())
+        val note = Polymorphs.property(defs, Board::class.java, "note")
+        note["x-wow-type-id"].assert().isEqualTo(mapOf("property" to "kind"))
+        Polymorphs.alternatives(defs, note).map { Polymorphs.constOf(it, "kind") }.assert()
+            .containsExactly(board["note"]["kind"].asString())
         // The property's own schema: its type id stands beside the reference to its class's.
         val holder = Polymorphs.resolved(
             defs,
@@ -245,10 +247,8 @@ class InheritedTypeIdsTest {
             Polymorphs.constOf(it, "kind") == written(Outcome.Ok(Money(1)), Outcome::class.java)
         }
         // The value is a Money, which declares its amount, where an erased `T` would be any value.
-        val value = ok.let { alternative ->
-            (alternative["allOf"] as List<*>).map { it as Map<*, *> }
-                .firstNotNullOf { (it["properties"] as? Map<*, *>)?.get("value") as? Map<*, *> }
-        }
+        ok.containsKey("allOf").assert().isFalse()
+        val value = (ok["properties"] as Map<*, *>)["value"] as Map<*, *>
         val money = Polymorphs.resolved(defs, value)
         (money["properties"] as? Map<*, *>).orEmpty().keys.assert().containsExactly("amount")
         alternatives.map { Polymorphs.constOf(it, "kind") }.assert().containsExactlyInAnyOrder(
@@ -302,8 +302,8 @@ class InheritedTypeIdsTest {
         branchKind: String,
     ) {
         val page = alternatives.single { Polymorphs.constOf(it, "kind") == branchKind }
-        val itemsProp = (page["allOf"] as List<*>).map { it as Map<*, *> }
-            .firstNotNullOf { (it["properties"] as? Map<*, *>)?.get("items") as? Map<*, *> }
+        page.containsKey("allOf").assert().isFalse()
+        val itemsProp = (page["properties"] as Map<*, *>)["items"] as Map<*, *>
         val itemSchema = Polymorphs.resolved(defs, itemsProp["items"] as Map<*, *>)
         val account = (itemSchema["properties"] as Map<*, *>)["account"] as Map<*, *>
         account["x-wow-sensitive"].assert().isNotNull()

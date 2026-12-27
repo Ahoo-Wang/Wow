@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
@@ -173,6 +174,7 @@ class DefinitionStabilityTest {
         completed.defs.keys.assert().containsExactlyInAnyOrder(
             "shop.arguments",
             "shop.DayOfWeek",
+            "shop.Thread.State",
             "shop.DefinitionStabilityTest.Line",
             "shop.DefinitionStabilityTest.Money",
             "shop.DefinitionStabilityTest.Page(DayOfWeek)",
@@ -180,10 +182,110 @@ class DefinitionStabilityTest {
             "shop.DefinitionStabilityTest.Page(Array(shop.DefinitionStabilityTest.Line))",
             "shop.DefinitionStabilityTest.Page(List(shop.DefinitionStabilityTest.Line?))",
             "shop.DefinitionStabilityTest.Page(State)",
-            // Nothing refers to a nested map's own type, whose schema stands in place beside it.
-            "shop.Map(String,shop.DefinitionStabilityTest.Line)",
         )
         completed.defs.keys.filterNot(DefsKeys::isKey).assert().isEmpty()
+    }
+
+    enum class SingleTier { GOLD }
+
+    @com.fasterxml.jackson.annotation.JsonTypeInfo(
+        use = com.fasterxml.jackson.annotation.JsonTypeInfo.Id.NAME,
+        property = "kind",
+    )
+    sealed interface OnceUnion {
+        @com.fasterxml.jackson.annotation.JsonTypeName("only")
+        data class Only(val amount: Int) : OnceUnion
+    }
+
+    class UsedOnceState(val id: String) {
+        var line: Line = Line("", Money(0), null)
+        var tier: SingleTier = SingleTier.GOLD
+        var union: OnceUnion = OnceUnion.Only(1)
+        var page: Page<Money?> = Page(emptyList())
+    }
+
+    class UsedTwiceState(val id: String) {
+        var line: Line = Line("", Money(0), null)
+        var secondLine: Line? = null
+        var tier: SingleTier = SingleTier.GOLD
+        var secondTier: SingleTier? = null
+        var union: OnceUnion = OnceUnion.Only(1)
+        var secondUnion: OnceUnion? = null
+        var page: Page<Money?> = Page(emptyList())
+        var secondPage: Page<Money?>? = null
+    }
+
+    @Test
+    fun `a shared class, enum, union, or parameterized type has the exact same definition whether used once or twice`() {
+        val once = complete(
+            listOf(AggregateManifest("once", state = StateManifest(schemaRef(UsedOnceState::class.java.name))))
+        )
+        val twice = complete(
+            listOf(AggregateManifest("twice", state = StateManifest(schemaRef(UsedTwiceState::class.java.name))))
+        )
+        val sharedKeys = listOf(
+            "shop.DefinitionStabilityTest.Line",
+            "shop.DefinitionStabilityTest.Money",
+            "shop.DefinitionStabilityTest.SingleTier",
+            "shop.DefinitionStabilityTest.OnceUnion",
+            "shop.DefinitionStabilityTest.OnceUnion.Only",
+            "shop.DefinitionStabilityTest.Page(shop.DefinitionStabilityTest.Money?)",
+        )
+        (once.defs.keys - "shop.once").assert().containsExactlyInAnyOrderElementsOf(sharedKeys)
+        (twice.defs.keys - "shop.twice").assert().containsExactlyInAnyOrderElementsOf(sharedKeys)
+        sharedKeys.forEach { key ->
+            once.defs[key].assert().describedAs(key).isEqualTo(twice.defs[key])
+        }
+    }
+
+    /** A class of containers of itself: one its constructor takes, with words of its own, and one it computes. */
+    data class Category(
+        val name: String,
+        @Description("The categories within.") val children: List<Category>,
+        val byName: Map<String, Category?>,
+    ) {
+        val leaves: List<Category> get() = children
+    }
+
+    class DirectTreeState(val id: String) {
+        var root: Category = Category("", emptyList(), emptyMap())
+    }
+
+    class ListedTreeState(val id: String) {
+        var roots: List<Category> = emptyList()
+    }
+
+    class MappedTreeState(val id: String) {
+        var roots: Map<String, Category?> = emptyMap()
+    }
+
+    class NestedTreeState(val id: String) {
+        var levels: Map<String, List<Category>> = emptyMap()
+    }
+
+    @Test
+    fun `a recursive class has one definition whether it is first met alone, in a list, in a map or in both`() {
+        val key = "shop.DefinitionStabilityTest.Category"
+        val ref = Manifest.refSchema(key)
+        val written = listOf(
+            DirectTreeState::class.java,
+            ListedTreeState::class.java,
+            MappedTreeState::class.java,
+            NestedTreeState::class.java,
+        ).associate { state ->
+            val aggregate = AggregateManifest("tree", state = StateManifest(schemaRef(state.name)))
+            state.simpleName to complete(listOf(aggregate)).defs.getValue(key) as Map<*, *>
+        }
+        val direct = written.getValue("DirectTreeState")
+        written.forEach { (state, definition) -> definition.assert().describedAs(state).isEqualTo(direct) }
+
+        val properties = direct["properties"] as Map<*, *>
+        // What the property says stands beside its list, never on what the list holds.
+        properties["children"].assert()
+            .isEqualTo(mapOf("type" to "array", "items" to ref, "description" to "The categories within."))
+        properties["leaves"].assert().isEqualTo(mapOf("type" to "array", "items" to ref, "readOnly" to true))
+        (properties["byName"] as Map<*, *>)["additionalProperties"].assert()
+            .isEqualTo(mapOf("anyOf" to listOf(mapOf("type" to "null"), ref)))
     }
 
     @Test

@@ -30,8 +30,9 @@ internal fun Comparison.compareSubtypeLoss(
     unmatchedOld: List<Int> = emptyList(),
 ) {
     val event = event ?: return
-    if (unwrapNullableAlternative(old, schemas.baselineDefs) != null &&
-        unwrapNullableAlternative(new, schemas.currentDefs) != null
+    // Two nullable types of one subtype whose type id neither says are carried as [comparePolymorphicTransitions] does.
+    if (!comparesByTypeId(old, new) && unwrapLoneAlternative(old, schemas.baselineDefs) != null &&
+        unwrapLoneAlternative(new, schemas.currentDefs) != null
     ) {
         return
     }
@@ -182,13 +183,25 @@ internal fun Comparison.checkIncomingLostNames(
     return remaining
 }
 
-/** Unwraps `anyOf`/`oneOf` of `null` plus one non-null alternative (with only annotations beside it). */
-internal fun unwrapNullableAlternative(schema: Map<String, Any?>, defs: Map<String, Any?>): Map<String, Any?>? {
+/**
+ * Whether [old] and [new] compare as two unions of which one says where its type id is (`x-wow-type-id`, #10484).
+ * [compareSubtypeLoss] then tells the subtypes of both, of a type of one subtype too, and leaves no transition between
+ * them.
+ */
+internal fun comparesByTypeId(old: Map<String, Any?>, new: Map<String, Any?>): Boolean =
+    listOf(old, new).all { side -> SchemaCompatibility.ALTERNATIVES.any { it in side } } &&
+        (SubtypeIds.declaresUnion(old) || SubtypeIds.declaresUnion(new))
+
+/**
+ * Unwraps `anyOf`/`oneOf` of one non-null alternative (with only annotations beside it): one beside `null`, or one
+ * alone in a union that says where its type id is, as a type of one subtype is written (#10484).
+ */
+internal fun unwrapLoneAlternative(schema: Map<String, Any?>, defs: Map<String, Any?>): Map<String, Any?>? {
     val keyword = SchemaCompatibility.ALTERNATIVES.singleOrNull { it in schema } ?: return null
     if (!schema.keys.all { it == keyword || SchemaShapes.annotates(it) }) return null
     val alts = SchemaShapes.requireList(schema, keyword) ?: return null
     val nonNull = alts.filterNot { SchemaShapes.types(resolve(it, defs)) == setOf(SchemaShapes.NULL) }
-    if (nonNull.size != 1 || alts.size == 1) return null
+    if (nonNull.size != 1 || alts.size == 1 && !SubtypeIds.declaresUnion(schema)) return null
     return resolve(nonNull.single(), defs)
 }
 

@@ -752,7 +752,14 @@ class UnreadValueClassShapesTest {
         properties["a"].assert().isEqualTo(arrayOf(contacts))
         properties["o"].assert().isEqualTo(nullable(contacts))
         properties["n"].assert().isEqualTo(arrayOf(nullable(contacts)))
-        properties.inner("p").inner("properties")["head"].assert().isEqualTo(contacts)
+        val pRef = properties.inner("p")["\$ref"] as String
+        val pDef = me.ahoo.wow.manifest.tools.schema.SchemaIntrospector(
+            javaClass.classLoader,
+            emptyMap(),
+            me.ahoo.wow.manifest.tools.model.WrittenModels(),
+        ).complete(SchemaIntrospectorFixtures.stateFragment(OfContacts::class.java))
+            .defs.getValue(me.ahoo.wow.manifest.Manifest.schemaKey(pRef)) as Map<*, *>
+        (pDef["properties"] as Map<*, *>)["head"].assert().isEqualTo(contacts)
 
         val wider = propertiesOf(OfWider::class.java)
         val byName = mapOf(
@@ -769,12 +776,10 @@ class UnreadValueClassShapesTest {
 
     @Test
     fun `one whose interface is of a wider type keeps what is marked within it, and reads back`() {
-        // Held once, and so described in its place.
-        val person = propertiesOf(OfWider::class.java).inner("people").inner("items").inner("items")
         val phones = listOf(
             propertiesOf(OfContacts::class.java, Contact::class.java).inner("phone"),
             propertiesOf(OfWider::class.java, Contact::class.java).inner("phone"),
-            person.inner("properties").inner("phone"),
+            propertiesOf(OfWider::class.java, Person::class.java).inner("phone"),
         )
         phones.forEach { it.keys.assert().contains("x-wow-sensitive", "x-wow-mask") }
         val contact = Contact("a", "1")
@@ -833,7 +838,17 @@ class UnreadValueClassShapesTest {
             OfNamesOfSecret::class.java,
             OfSecretByName::class.java,
         ).flatMap { type -> propertiesOf(type).map { (name, schema) -> "${type.simpleName}.$name" to schema } } +
-            ("Page.head" to propertiesOf(OfPage::class.java).inner("v").inner("properties")["head"])
+            (
+                "Page.head" to run {
+                    val pageManifest = me.ahoo.wow.manifest.tools.schema.SchemaIntrospector(
+                        javaClass.classLoader,
+                        emptyMap(),
+                        me.ahoo.wow.manifest.tools.model.WrittenModels(),
+                    ).complete(SchemaIntrospectorFixtures.stateFragment(OfPage::class.java))
+                    val vRef = ((SchemaIntrospectorFixtures.defOf(pageManifest, OfPage::class.java)["properties"] as Map<*, *>)["v"] as Map<*, *>)["\$ref"] as String
+                    ((pageManifest.defs.getValue(me.ahoo.wow.manifest.Manifest.schemaKey(vRef)) as Map<*, *>)["properties"] as Map<*, *>)["head"]
+                }
+                )
         properties.assert().hasSize(7)
         properties.forEach { (place, schema) ->
             (schema as Map<*, *>).keys.assert().describedAs(place).contains("x-wow-sensitive", "x-wow-mask")

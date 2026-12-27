@@ -238,7 +238,7 @@ export class TextNumbers {
     for (const member of ['oneOf', 'anyOf']) {
       const alternatives = schema[member];
       if (Array.isArray(alternatives)) {
-        parts.push(this.either(alternatives, where));
+        parts.push(this.either(alternatives, where, typeIdPropertyOf(schema)));
       }
     }
     if (Array.isArray(schema.allOf)) {
@@ -287,7 +287,11 @@ export class TextNumbers {
   }
 
   /** The shape of a value any one of `alternatives` describes. */
-  private either(alternatives: unknown[], where: string): Shape | undefined {
+  private either(
+    alternatives: unknown[],
+    where: string,
+    declaredProperty?: string,
+  ): Shape | undefined {
     const shapes = alternatives.map(alternative =>
       this.shape(alternative, where),
     );
@@ -298,7 +302,7 @@ export class TextNumbers {
       );
     } catch (error) {
       if (!(error instanceof Disagreement)) throw error;
-      const name = this.discriminant(alternatives);
+      const name = declaredProperty ?? this.discriminant(alternatives);
       if (name === undefined) {
         throw new GeneratorError(
           'specification',
@@ -571,6 +575,16 @@ export class TextNumbers {
       )
     );
   }
+}
+
+/** The property name `x-wow-type-id` declares for a union, when it is property-based. */
+function typeIdPropertyOf(schema: JsonSchema): string | undefined {
+  const typeId = schema['x-wow-type-id'];
+  return isObject(typeId) &&
+    typeof typeId.property === 'string' &&
+    typeId.property.length > 0
+    ? typeId.property
+    : undefined;
 }
 
 /** The marks of each entry that marks something, or undefined when none does. */

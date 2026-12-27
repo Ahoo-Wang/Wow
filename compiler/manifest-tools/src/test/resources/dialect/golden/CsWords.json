@@ -1,4 +1,13 @@
 {
+  "shop.CsPriority" : {
+    "type" : "string",
+    "enum" : [ "LOW", "HIGH" ],
+    "x-wow-enum-descriptions" : {
+      "LOW" : "Handled after standard items.",
+      "HIGH" : "Handled ahead of standard items."
+    },
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsPriority"
+  },
   "shop.order" : {
     "type" : "object",
     "properties" : {
@@ -9,13 +18,7 @@
         "default" : "ok"
       },
       "priority" : {
-        "type" : "string",
-        "enum" : [ "LOW", "HIGH" ],
-        "x-wow-enum-descriptions" : {
-          "LOW" : "Handled after standard items.",
-          "HIGH" : "Handled ahead of standard items."
-        },
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.CsPriority"
+        "$ref" : "#/$defs/shop.CsPriority"
       }
     },
     "title" : "Described state",

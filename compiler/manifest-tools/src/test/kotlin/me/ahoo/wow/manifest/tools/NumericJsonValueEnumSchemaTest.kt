@@ -302,9 +302,12 @@ class NumericJsonValueEnumSchemaTest {
     )
 
     @Suppress("UNCHECKED_CAST")
+    private fun rawProp(manifest: Manifest, owner: Class<*>, prop: String): Map<String, Any?> =
+        (defOf(manifest, owner)["properties"] as Map<String, Map<String, Any?>>).getValue(prop)
+
+    @Suppress("UNCHECKED_CAST")
     private fun resolveProp(manifest: Manifest, owner: Class<*>, prop: String): Map<String, Any?> {
-        val props = defOf(manifest, owner)["properties"] as Map<String, Map<String, Any?>>
-        val schema = props.getValue(prop)
+        val schema = rawProp(manifest, owner, prop)
         val ref = schema["\$ref"] as? String ?: return schema
         return manifest.defs.getValue(ref.removePrefix("#/\$defs/")) as Map<String, Any?>
     }
@@ -353,7 +356,8 @@ class NumericJsonValueEnumSchemaTest {
         val singleSchema = resolveProp(completed, NumericEnumState::class.java, "singleInt")
         singleSchema["type"].assert().isEqualTo("integer")
         singleSchema["format"].assert().isEqualTo("int32")
-        singleSchema["const"].assert().isEqualTo(7)
+        singleSchema["enum"].assert().isEqualTo(listOf(7))
+        singleSchema.containsKey("const").assert().isFalse()
         assertConstantsSatisfySchema(SingleInt::class.java, singleSchema)
 
         val boolSchema = resolveProp(completed, NumericEnumState::class.java, "boolFlag")
@@ -382,8 +386,8 @@ class NumericJsonValueEnumSchemaTest {
         val allNullSchema = resolveProp(completed, NumericEnumState::class.java, "allNullCode")
         allNullSchema["type"].assert().isEqualTo("null")
         allNullSchema.containsKey("format").assert().isFalse()
-        allNullSchema.containsKey("const").assert().isTrue()
-        allNullSchema["const"].assert().isNull()
+        allNullSchema.containsKey("const").assert().isFalse()
+        allNullSchema["enum"].assert().isEqualTo(listOf<Any?>(null))
         assertConstantsSatisfySchema(AllNullCode::class.java, allNullSchema)
 
         val outerSchema = resolveProp(completed, NumericEnumState::class.java, "outerCode")
@@ -497,7 +501,7 @@ class NumericJsonValueEnumSchemaTest {
         val beanByClass = resolveProp(byClass, WriteOnlyCmd::class.java, "bean")
         beanByClass["type"].assert().isEqualTo("string")
         beanByClass["minLength"].assert().isEqualTo(1)
-        beanByClass["writeOnly"].assert().isEqualTo(true)
+        rawProp(byClass, WriteOnlyCmd::class.java, "bean")["writeOnly"].assert().isEqualTo(true)
         beanByClass.containsKey("properties").assert().isFalse()
 
         val plainByProp = resolveProp(byClass, WriteOnlyCmd::class.java, "plain")
@@ -545,7 +549,7 @@ class NumericJsonValueEnumSchemaTest {
             .complete(commandFragment(WriteOnlyCmd::class.java))
         val beanAuto = resolveProp(autoDerived, WriteOnlyCmd::class.java, "bean")
         beanAuto["type"].assert().isEqualTo("string")
-        beanAuto["writeOnly"].assert().isEqualTo(true)
+        rawProp(autoDerived, WriteOnlyCmd::class.java, "bean")["writeOnly"].assert().isEqualTo(true)
         beanAuto.containsKey("properties").assert().isFalse()
     }
 }

@@ -69,6 +69,9 @@ private fun Comparison.compareConst(
 ) {
     val had = CONST in old
     val has = CONST in new
+    // When either side uses `enum` and not both carry `const`, `compareEnums` compares the allowed value sets.
+    val hasEnum = ENUM in old || ENUM in new
+    if (hasEnum && !(had && has)) return
     val oldValue = old[CONST]
     val newValue = new[CONST]
     when {

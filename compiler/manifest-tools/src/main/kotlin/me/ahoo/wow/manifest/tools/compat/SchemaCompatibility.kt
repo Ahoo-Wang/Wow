@@ -41,7 +41,6 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.aliases
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.covers
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.isReadOnly
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectProperties
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectRequired
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ownOrObjectTypes
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refers
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.requireList
@@ -268,19 +267,23 @@ internal class SchemaCompatibility(
         fun compare(path: String, baseline: Any?, current: Any?, queryPath: String?) {
             val pair = if (refers(baseline) && refers(current)) baseline to current else null
             if (pair != null && !comparing.add(pair)) return
-            val resolvedOld = resolve(baseline, baselineDefs, source = baselineSource, path = path)
-            val resolvedNew = resolve(current, currentDefs, source = currentSource, path = path)
-            val unionOld = asUnionAgainst(resolvedOld, resolvedNew, baselineDefs, baselineSource, path)
+            val writtenOld = resolve(baseline, baselineDefs, source = baselineSource, path = path)
+            val writtenNew = resolve(current, currentDefs, source = currentSource, path = path)
+            val resolvedOld = asTypeIdAgainst(writtenOld, writtenNew, baselineDefs, baselineSource, path)
+            val resolvedNew = asTypeIdAgainst(writtenNew, writtenOld, currentDefs, currentSource, path)
+            val unionOld =
+                asUnionAgainst(resolvedOld, resolvedNew, baselineDefs, baselineSource, path, wrapPlain = true)
             val unionNew = asUnionAgainst(resolvedNew, resolvedOld, currentDefs, currentSource, path)
-            val old = asNullableAgainst(unionOld, baselineDefs, baselineSource, path, unionNew)
-            val new = asNullableAgainst(unionNew, currentDefs, currentSource, path, unionOld)
+            val singleOld = asSingleAgainst(unionOld, baselineDefs, baselineSource, path, unionNew)
+            val old = asNullableAgainst(singleOld, baselineDefs, baselineSource, path, unionNew)
+            val new = asNullableAgainst(unionNew, currentDefs, currentSource, path, singleOld)
             val around = event
             val prevOwner = enclosingOwner
             event = eventWithin(old, new)
             if (old === FALSE || new === FALSE) {
                 compareFalse(path, old, new)
             } else {
-                comparePolymorphicTransitions(path, resolvedOld, resolvedNew)
+                comparePolymorphicTransitions(path, resolvedOld, resolvedNew, compared = old to new)
                 updateEnclosingOwner(path, old, new)
                 compareResolved(path, old, new, queryPath, refusesNull(path, baseline, current))
             }
@@ -353,31 +356,44 @@ internal class SchemaCompatibility(
         }
 
         private fun compareEnums(path: String, old: Map<String, Any?>, new: Map<String, Any?>, nullRefused: Boolean) {
-            val oldValues = requireList(old, ENUM, baselineSource, path)
-            val newValues = requireList(new, ENUM, currentSource, path)
+            if (CONST in old && CONST in new) return
+            val oldEnum = requireList(old, ENUM, baselineSource, path)
+            val newEnum = requireList(new, ENUM, currentSource, path)
+            if (oldEnum == null && newEnum == null) return
+            val oldValues = constSingleton(old) ?: oldEnum
+            val newValues = constSingleton(new) ?: newEnum
             when {
-                oldValues == null && newValues == null -> Unit
                 oldValues == null -> narrowed(
                     path,
                     keepingNull("values restricted to the enum $newValues", nullRefused),
                 )
                 newValues == null -> widened(path, "enum lifted")
-                else -> {
-                    val newKeys = newValues.mapTo(HashSet(), ::enumValueKey)
-                    val oldKeys = oldValues.mapTo(HashSet(), ::enumValueKey)
-                    oldValues.filter { enumValueKey(it) !in newKeys }
-                        .forEach { narrowed(path, keepingNull("enum value $it removed", it == null && nullRefused)) }
-                    newValues.filter { enumValueKey(it) !in oldKeys }
-                        .forEach { widened(path, "enum value $it added") }
-                }
+                else -> compareEnumValues(path, oldValues, newValues, nullRefused)
             }
+        }
+
+        private fun constSingleton(schema: Map<String, Any?>): List<Any?>? =
+            if (CONST in schema) listOf(schema[CONST]) else null
+
+        private fun compareEnumValues(
+            path: String,
+            oldValues: List<Any?>,
+            newValues: List<Any?>,
+            nullRefused: Boolean,
+        ) {
+            val newKeys = newValues.mapTo(HashSet(), ::enumValueKey)
+            val oldKeys = oldValues.mapTo(HashSet(), ::enumValueKey)
+            oldValues.filter { enumValueKey(it) !in newKeys }
+                .forEach { narrowed(path, keepingNull("enum value $it removed", it == null && nullRefused)) }
+            newValues.filter { enumValueKey(it) !in oldKeys }
+                .forEach { widened(path, "enum value $it added") }
         }
 
         private fun compareProperties(path: String, old: Map<String, Any?>, new: Map<String, Any?>, queryPath: String?) {
             val oldProperties = objectProperties(old, baselineDefs, baselineSource, path)
             val newProperties = objectProperties(new, currentDefs, currentSource, path)
-            val oldRequired = requiredOf(old, oldProperties, baselineDefs, baselineSource, path)
-            val newRequired = requiredOf(new, newProperties, currentDefs, currentSource, path)
+            val oldRequired = requiredOf(old, oldProperties, newProperties, baselineDefs, baselineSource, path)
+            val newRequired = requiredOf(new, newProperties, oldProperties, currentDefs, currentSource, path)
             val settled = compareReads(path, old, new)
             val renamedTo = mutableSetOf<String>()
             (oldProperties - settled).forEach { (name, schema) ->
@@ -455,21 +471,6 @@ internal class SchemaCompatibility(
             if (now && !was) breaking(path, "field made write-only: its readers no longer get it")
             if (was && !now) additive(path, WRITE_ONLY_REMOVED)
             return was && now
-        }
-
-        /** The properties [schema] requires (excluding `readOnly` when reading). */
-        private fun requiredOf(
-            schema: Map<String, Any?>,
-            properties: Map<String, Any?>,
-            defs: Map<String, Any?>,
-            source: String,
-            path: String,
-        ): Set<String> {
-            val required = objectRequired(schema, defs, source, path)
-            if (direction == SchemaDirection.OUTPUT) return required
-            return required.filterTo(
-                mutableSetOf()
-            ) { !isReadOnly(properties[it], defs, source = source, path = "$path.$it") }
         }
 
         /**
@@ -571,7 +572,7 @@ internal class SchemaCompatibility(
 
         val HANDLED = setOf(
             REF, TYPE, ENUM, PROPERTIES, REQUIRED, ITEMS, PREFIX_ITEMS, ADDITIONAL_PROPERTIES, PROPERTY_NAMES, ALL_OF,
-            QueryKeywords.ALIAS_KEYWORD, WireTypes.UNIQUE_ITEMS,
+            QueryKeywords.ALIAS_KEYWORD, WireTypes.UNIQUE_ITEMS, SchemaDialect.TYPE_ID,
         ) + ALTERNATIVES
         val IGNORED: Set<String> = SchemaShapes.IGNORED
 

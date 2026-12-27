@@ -18,6 +18,9 @@ package me.ahoo.wow.manifest.tools
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
+import com.networknt.schema.InputFormat
+import com.networknt.schema.SchemaRegistry
+import com.networknt.schema.SpecificationVersion
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
@@ -117,22 +120,27 @@ class WriterShapesTest {
     @Test
     fun `the writer's three shapes are the Manifest the generator reads`() {
         assertSnapshot(ManifestJson.pretty(ManifestTree.write(manifest)) + "\n", "manifest.json")
-        // Its own property beside the part of its unwrapped member.
+        // Unwrapped member's properties stand directly in the owner's properties, with no allOf part.
         val move = def(MoveHome::class.java)
-        (move["properties"] as Map<*, *>).keys.assert().containsExactly("sku")
-        ((move["allOf"] as List<*>).single() as Map<*, *>)["properties"].let { (it as Map<*, *>).keys }.assert()
-            .containsExactlyInAnyOrder("home_street", "home_zip")
-        // The node, a definition of its own: a reference to its class's schema beside its discriminator.
-        val node = Polymorphs.alternatives(manifest.defs, def(ShapeTree::class.java)).single { "\$ref" in it }
-        (node["properties"] as Map<*, *>).keys.assert().containsExactly("type")
-        // Each payment, an array of its type id and its value, inlined at its one use.
-        (Polymorphs.property(manifest.defs, WriterShapes::class.java, "payment")["anyOf"] as List<*>)
-            .map { (it as Map<*, *>)["prefixItems"] as List<*> }
+        (move["properties"] as Map<*, *>).keys.assert().containsExactly("home_street", "home_zip", "sku")
+        move["allOf"].assert().isNull()
+        move[SchemaDialect.JSON_READER].assert().isEqualTo("unwrapped")
+        // The union carries x-wow-type-id and $refs its subtypes; Node holds its type id directly with no -2 copy.
+        val tree = def(ShapeTree::class.java)
+        tree[SchemaDialect.TYPE_ID].assert().isEqualTo(mapOf("property" to "type"))
+        val node = def(ShapeTree.Node::class.java)
+        (node["properties"] as Map<*, *>).keys.assert().containsExactly("children", "size", "type")
+        node["allOf"].assert().isNull()
+        // Each payment subtype is a $defs definition of a prefixItems tuple, and the union carries x-wow-type-id.
+        val payment = Polymorphs.property(manifest.defs, WriterShapes::class.java, "payment")
+        payment[SchemaDialect.TYPE_ID].assert().isEqualTo(mapOf("wrapper" to "array"))
+        Polymorphs.alternatives(manifest.defs, payment)
+            .map { it["prefixItems"] as List<*> }
             .assert().allMatch { it.size == 2 }
     }
 
     @Test
-    fun `the samples are what Wow's JSON writes, a Long past 2^53 at each depth`() {
+    fun `the samples are what Wow's JSON writes, a Long past 2^53 at each depth, and validate against the definitions`() {
         val state = WriterShapes(
             sku = "s-1",
             home = ShapedHome("Main St", "100"),
@@ -145,6 +153,27 @@ class WriterShapesTest {
         )
         samples.getValue("state").assert().contains("9007199254740993", "\"home_street\"", "[\"ShapePayment\$Card\"")
         assertSnapshot(ManifestJson.pretty(samples) + "\n", "samples.json")
+
+        val registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+        fun validate(defKey: String, json: String) = registry.getSchema(
+            ManifestJson.pretty(
+                mapOf(
+                    "\$schema" to "https://json-schema.org/draft/2020-12/schema",
+                    "\$ref" to schemaRef(defKey),
+                    "\$defs" to manifest.defs,
+                ),
+            ),
+            InputFormat.JSON,
+        ).validate(json, InputFormat.JSON)
+
+        validate("shapes.board", samples.getValue("state")).assert().isEmpty()
+        validate("shapes.board.MoveHome", samples.getValue("body")).assert().isEmpty()
+        // Negative controls: missing unwrapped field or wrong type id fails schema validation.
+        validate("shapes.board.MoveHome", """{"sku":"s-1","home_street":"Main St"}""").assert().isNotEmpty()
+        validate(
+            "shapes.board",
+            samples.getValue("state").replace("\"type\":\"node\"", "\"type\":\"unknown\""),
+        ).assert().isNotEmpty()
     }
 
     @Test

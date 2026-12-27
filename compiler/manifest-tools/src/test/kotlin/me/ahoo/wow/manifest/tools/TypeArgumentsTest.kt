@@ -89,7 +89,7 @@ class TypeArgumentsTest {
 
     private fun ref(key: String) = mapOf("\$ref" to Manifest.schemaRef(key))
 
-    /** [node] itself, or the definition it refers to: a type used once is written in place. */
+    /** [node] itself, or the definition it refers to. */
     @Suppress("UNCHECKED_CAST")
     private fun resolved(node: Any?): Map<String, Any?> {
         val map = node as Map<String, Any?>
@@ -164,12 +164,15 @@ class TypeArgumentsTest {
             mapOf(
                 "anyOf" to listOf(
                     mapOf("type" to "null"),
-                    mapOf(
-                        "type" to "string",
-                        "enum" to listOf("OPEN", "CLOSED"),
-                        "x-wow-class" to Status::class.java.name,
-                    ),
+                    ref("audit.TypeArgumentsTest.Status"),
                 ),
+            ),
+        )
+        schema("audit.TypeArgumentsTest.Status").assert().isEqualTo(
+            mapOf(
+                "type" to "string",
+                "enum" to listOf("OPEN", "CLOSED"),
+                "x-wow-class" to Status::class.java.name,
             ),
         )
         resolved(property("audit.item.Submit", "tags")).property("value").assert()

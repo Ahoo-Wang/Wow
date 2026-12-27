@@ -675,7 +675,7 @@ class EventReadsTest {
         row<Open, OpenCounted>(".note"),
         row<Open, AppendedCounted>("{}"),
         row<Boxes, BoxesLess>(".box.anyOf[0].a.a"),
-        row<BoxOne, BoxOneLess>(".box.a.a", ".maybe.anyOf[1].a.a"),
+        row<BoxOne, BoxOneLess>(".box.anyOf[0].a.a", ".maybe.anyOf[1].a.a"),
     ).tests()
 
     @TestFactory

@@ -170,13 +170,12 @@ class SameKeyClassesTest {
     }
 
     @Test
-    fun `a parameterized class described twice is no clash with itself`() {
+    fun `a parameterized recursive subtype has one definition with no -1 or -2 duplicate`() {
         val completed = SchemaIntrospector(javaClass.classLoader)
             .complete(SchemaIntrospectorFixtures.stateFragment(ExprState::class.java))
         completed.defs.keys.filterNot(DefsKeys::isKey).assert().isEmpty()
-        completed.defs.keys.filter { ".Node" in it }.assert().containsExactlyInAnyOrder(
-            "shop.SameKeyClassesTest.Expr.Node-1(String)",
-            "shop.SameKeyClassesTest.Expr.Node-2(String)",
+        completed.defs.keys.filter { ".Node" in it }.assert().containsExactly(
+            "shop.SameKeyClassesTest.Expr.Node(String)",
         )
         SchemaReferences.check(completed, "shop.json")
     }

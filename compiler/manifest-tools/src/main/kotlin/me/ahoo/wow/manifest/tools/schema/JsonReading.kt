@@ -15,6 +15,8 @@ package me.ahoo.wow.manifest.tools.schema
 
 import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.tools.compat.EventRead
+import me.ahoo.wow.manifest.tools.compat.SubtypeIds
+import me.ahoo.wow.manifest.tools.compat.unwrappedNameIn
 import me.ahoo.wow.manifest.tools.model.DescribedClass
 import me.ahoo.wow.manifest.tools.model.attempt
 import me.ahoo.wow.manifest.tools.model.isReadWhole
@@ -37,7 +39,7 @@ internal object JsonReading {
     /** The other names each property is read from (`@JsonAlias`), by the property's name. */
     const val ALIAS = SchemaDialect.JSON_ALIAS
 
-    /** That Jackson does not tell of each name the class lacks: [OWN] or [PARTIAL]. */
+    /** That Jackson does not tell of each name the class lacks, or not plainly: [OWN], [PARTIAL] or [UNWRAPPED]. */
     const val READER = SchemaDialect.JSON_READER
 
     /**
@@ -49,22 +51,31 @@ internal object JsonReading {
     /** The class passes names over: it lists those it reads (`@JsonIncludeProperties`) or writes more (`@JsonAppend`). */
     const val PARTIAL = "partial"
 
+    /** The class unwraps one or more members (`@JsonUnwrapped`), so Jackson reads it through an unwrapped handler. */
+    const val UNWRAPPED = "unwrapped"
+
     private val config get() = StateJson.mapper.deserializationConfig()
 
     /**
      * Each name the object of [schema] reads, and the property it is read into: that of the name, then those that have it
-     * as another name, which a computed property has none of. That Jackson passes over none of an event's or a command's is checked first
-     * ([PassedOverNames]).
+     * as another name, which a computed property has none of. A type id is read whoever computes it: an earlier
+     * baseline keeps its class's `readOnly` beside its `const` ([SubtypeIds.isTypeId]). That Jackson passes over none
+     * of an event's or a command's is checked first ([PassedOverNames]).
      */
     fun reads(schema: Map<String, Any?>, defs: Map<String, Any?>): List<Pair<String, String>> {
         val properties = SchemaShapes.objectProperties(schema, defs)
         // Read past a malformed one, which the comparison reports with its source.
         val computed = properties.filterValues { property ->
-            property is Map<*, *> && SchemaShapes.parts(property, defs).any { it[SchemaShapes.READ_ONLY] == true }
+            property is Map<*, *> && !SubtypeIds.isTypeId(property) &&
+                SchemaShapes.parts(property, defs).any { it[SchemaShapes.READ_ONLY] == true }
         }.keys
         val parts = if (wraps(schema, defs)) emptyList() else SchemaShapes.parts(schema, defs)
-        val aliases = parts.flatMap { (it[ALIAS] as? Map<*, *>).orEmpty().entries }
-            .flatMap { (property, listed) -> namesOf(listed).map { it to "$property" } }
+        val aliases = parts.flatMap { part ->
+            (part[ALIAS] as? Map<*, *>).orEmpty().entries.flatMap { (property, listed) ->
+                val read = unwrappedNameIn(part, "$property", properties.keys)
+                namesOf(listed).map { it to read }
+            }
+        }
         return (properties.keys - computed).map { it to it } + aliases
     }
 

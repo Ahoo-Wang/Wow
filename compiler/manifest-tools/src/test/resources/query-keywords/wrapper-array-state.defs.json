@@ -1,46 +1,55 @@
 {
   "shop.ArrayShape" : {
     "anyOf" : [ {
-      "type" : "array",
-      "prefixItems" : [ {
-        "type" : "string",
-        "const" : "ArrayShape$Note"
-      }, {
-        "type" : "object",
-        "properties" : {
-          "text" : {
-            "type" : "string"
-          }
-        },
-        "required" : [ "text" ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShape$Note"
-      } ],
-      "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShape$Note"
+      "$ref" : "#/$defs/shop.ArrayShape.Note"
     }, {
-      "type" : "array",
-      "prefixItems" : [ {
-        "type" : "string",
-        "const" : "ArrayShape$Pin"
-      }, {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "string",
-            "x-wow-sensitive" : {
-              "level" : "confidential"
-            },
-            "x-wow-mask" : {
-              "keepPrefix" : 0,
-              "keepSuffix" : 0
-            }
+      "$ref" : "#/$defs/shop.ArrayShape.Pin"
+    } ],
+    "x-wow-type-id" : {
+      "wrapper" : "array"
+    },
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShape"
+  },
+  "shop.ArrayShape.Note" : {
+    "type" : "array",
+    "prefixItems" : [ {
+      "type" : "string",
+      "const" : "ArrayShape$Note"
+    }, {
+      "type" : "object",
+      "properties" : {
+        "text" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "text" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShape$Note"
+    } ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShape$Note"
+  },
+  "shop.ArrayShape.Pin" : {
+    "type" : "array",
+    "prefixItems" : [ {
+      "type" : "string",
+      "const" : "ArrayShape$Pin"
+    }, {
+      "type" : "object",
+      "properties" : {
+        "code" : {
+          "type" : "string",
+          "x-wow-sensitive" : {
+            "level" : "confidential"
+          },
+          "x-wow-mask" : {
+            "keepPrefix" : 0,
+            "keepSuffix" : 0
           }
-        },
-        "required" : [ "code" ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShape$Pin"
-      } ],
+        }
+      },
+      "required" : [ "code" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShape$Pin"
     } ],
-    "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShape"
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShape$Pin"
   },
   "shop.plan" : {
     "type" : "object",

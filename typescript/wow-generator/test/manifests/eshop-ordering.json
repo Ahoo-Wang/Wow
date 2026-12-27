@@ -1,7 +1,7 @@
 {
   "format": 1,
   "line": 10,
-  "generatorRevision": 2,
+  "generatorRevision": 3,
   "service": {
     "name": "eshop-ordering-service"
   },
@@ -697,6 +697,18 @@
       "required": ["productId", "quantity", "unitPrice"],
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.OrderItem"
     },
+    "eshop-ordering.OrderStatus": {
+      "type": "string",
+      "enum": [
+        "SUBMITTED",
+        "AWAITING_VALIDATION",
+        "STOCK_CONFIRMED",
+        "PAID",
+        "SHIPPED",
+        "CANCELLED"
+      ],
+      "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.OrderStatus"
+    },
     "eshop-ordering.order": {
       "type": "object",
       "properties": {
@@ -720,16 +732,7 @@
           "type": ["string", "null"]
         },
         "status": {
-          "type": "string",
-          "enum": [
-            "SUBMITTED",
-            "AWAITING_VALIDATION",
-            "STOCK_CONFIRMED",
-            "PAID",
-            "SHIPPED",
-            "CANCELLED"
-          ],
-          "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.OrderStatus"
+          "$ref": "#/$defs/eshop-ordering.OrderStatus"
         },
         "totalAmount": {
           "type": "number",
@@ -741,6 +744,7 @@
     },
     "eshop-ordering.order.AwaitStockValidation": {
       "type": "object",
+      "properties": {},
       "title": "Await the stock validation",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.AwaitStockValidation"
     },
@@ -768,6 +772,7 @@
     },
     "eshop-ordering.order.OrderAwaitingValidation": {
       "type": "object",
+      "properties": {},
       "title": "The order awaits its stock validation",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.OrderAwaitingValidation"
     },
@@ -799,11 +804,13 @@
     },
     "eshop-ordering.order.OrderShipped": {
       "type": "object",
+      "properties": {},
       "title": "The order was shipped",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.OrderShipped"
     },
     "eshop-ordering.order.OrderStockConfirmed": {
       "type": "object",
+      "properties": {},
       "title": "The inventory reserved every product of the order; it awaits its payment",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.OrderStockConfirmed"
     },
@@ -849,6 +856,7 @@
     },
     "eshop-ordering.order.ShipOrder": {
       "type": "object",
+      "properties": {},
       "title": "Ship the order",
       "x-wow-class": "me.ahoo.wow.example.eshop.ordering.api.order.ShipOrder"
     },

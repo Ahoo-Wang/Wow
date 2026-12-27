@@ -105,8 +105,8 @@ internal fun KSFunctionDeclaration.overriddenChain(): List<KSFunctionDeclaration
  * Whether this class or interface lists alternatives: a `@JsonSubTypes` on the declaration itself, written by its name
  * or through a type alias, with two or more entries. That is what the Manifest's generator reads of the compiled class
  * (`PolymorphicTypes.listsSubtypes`) and writes as `anyOf` of the classes listed, one per entry, a class listed twice
- * counted twice, which holds no query path below the property (#7869). A type listing one entry is written as that
- * class alone (`allOf` of it), whose paths the state schema holds, and one listing none as itself: neither is this. A
+ * counted twice, which holds no query path below the property (#7869). A type listing one entry is an `anyOf` of that
+ * class alone, whose paths the state schema holds, and one listing none is written as itself: neither is this. A
  * supertype's `@JsonSubTypes` is not read, nor one an annotation bundles (`@JacksonAnnotationsInside`): the generator's
  * rule reads neither. Only the entries are counted, as KSP lists them, so no argument's value is taken from here.
  */

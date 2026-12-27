@@ -70,10 +70,13 @@ export interface OrderState {
   confirmedProducts: string[];
   items: OrderItem[];
   paymentId?: string | null;
-  status: 'SUBMITTED' | 'AWAITING_VALIDATION' | 'STOCK_CONFIRMED' | 'PAID' | 'SHIPPED' | 'CANCELLED';
+  status: OrderStatus;
   totalAmount: string;
 }
 
+
+/** - key: `eshop-ordering.OrderStatus` */
+export type OrderStatus = 'SUBMITTED' | 'AWAITING_VALIDATION' | 'STOCK_CONFIRMED' | 'PAID' | 'SHIPPED' | 'CANCELLED';
 
 /**
  * The inventory reserved every product of the order; it awaits its payment

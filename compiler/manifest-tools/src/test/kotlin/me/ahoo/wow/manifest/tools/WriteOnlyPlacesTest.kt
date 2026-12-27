@@ -131,7 +131,8 @@ class WriteOnlyPlacesTest {
                 .hasMessageContaining("Write-only marks Wow's JSON does not take:")
                 .hasMessageContaining("$pin, marked WRITE_ONLY on the field $pin")
         } else {
-            val described = find(complete(place).defs, place.described.name)
+            val ownerName = if (place.holder == PinUnwrapped::class.java) place.holder.name else place.described.name
+            val described = find(complete(place).defs, ownerName)
             described.assert().describedAs("$place: described").isNotNull()
             ((described!!["properties"] as Map<*, *>)["pin"] as Map<*, *>)["writeOnly"].assert().isEqualTo(true)
         }

@@ -469,7 +469,7 @@ class SchemaDialectEnforcementTest {
                 "accepted: nullable reference via anyOf",
                 """{"anyOf":[{"type":"null"},{"${'$'}ref":"#/${'$'}defs/shop.OrderState"}]}""",
             ),
-            Row("accepted: allOf and const kept until #10484", """{"allOf":[{"type":"string"},{"const":"FIXED"}]}"""),
+            Row("accepted: hand-written allOf and const", """{"allOf":[{"type":"string"},{"const":"FIXED"}]}"""),
             Row(
                 "accepted: map with additionalProperties boolean",
                 """{"type":"object","additionalProperties":false}""",

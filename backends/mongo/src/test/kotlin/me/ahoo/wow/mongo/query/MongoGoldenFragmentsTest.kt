@@ -337,6 +337,7 @@ class MongoGoldenFragmentsTest {
             "x-wow-given-up",
             "x-wow-json-alias",
             "x-wow-json-reader",
+            "x-wow-type-id",
         )
 
         private const val STR =

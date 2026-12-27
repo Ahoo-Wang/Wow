@@ -74,6 +74,26 @@ export interface MarkRecoverableRequested {
 }
 
 
+/** - key: `ops.TopologyAggregate` */
+export interface OpsTopologyAggregate {
+  commands?: TopologyCommand[];
+  description?: string | null;
+  events?: OpsTopologyEvent[];
+  name: string;
+  ownership?: string;
+  queries?: string[];
+  schedules?: string[] | null;
+}
+
+
+/** - key: `ops.TopologyEvent` */
+export interface OpsTopologyEvent {
+  description?: string | null;
+  name: string;
+  revision?: number;
+}
+
+
 /** - key: `ops.ParkedEntry` */
 export interface ParkedEntry {
   aggregate: EntryAggregate;
@@ -198,19 +218,58 @@ export interface SkipRequested {
 }
 
 
+/** - key: `ops.TopologyCommand` */
+export interface TopologyCommand {
+  creation?: string;
+  description?: string | null;
+  internal?: boolean;
+  mounted?: boolean;
+  name: string;
+  produces?: string[] | null;
+  routes?: TopologyRoute[];
+  system?: boolean;
+  transformsTo?: string[] | null;
+}
+
+
 /** - key: `ops.TopologyContext` */
 export interface TopologyContext {
-  aggregates?: { commands?: { creation?: string; description?: string | null; internal?: boolean; mounted?: boolean; name: string; produces?: string[] | null; routes?: { method: string; path: string; }[]; system?: boolean; transformsTo?: string[] | null; }[]; description?: string | null; events?: { description?: string | null; name: string; revision?: number; }[]; name: string; ownership?: string; queries?: string[]; schedules?: string[] | null; }[];
+  aggregates?: OpsTopologyAggregate[];
   description?: string | null;
   name: string;
-  published?: { aggregate: string; includeState?: boolean; topic: string; }[];
-  subscriptions?: { calls?: string[] | null; committed?: string[] | null; derives?: string[] | null; function: string; job?: { cron: string; name: string; scope?: string; timeZone?: string; } | null; kind: string; name: string; processor: string; rejected?: string[] | null; schedules?: string[] | null; source?: { aggregates?: string[]; context?: string | null; events?: string[]; }; }[];
+  published?: TopologyPublished[];
+  subscriptions?: TopologySubscription[];
+}
+
+
+/** - key: `ops.TopologyJob` */
+export interface TopologyJob {
+  cron: string;
+  name: string;
+  scope?: string;
+  timeZone?: string;
+}
+
+
+/** - key: `ops.TopologyPublished` */
+export interface TopologyPublished {
+  aggregate: string;
+  includeState?: boolean;
+  topic: string;
+}
+
+
+/** - key: `ops.TopologyRead` */
+export interface TopologyRead {
+  context: string;
+  failure?: string | null;
+  lastReadAt?: string | null;
 }
 
 
 /** - key: `ops.TopologyReads` */
 export interface TopologyReads {
-  contexts: { context: string; failure?: string | null; lastReadAt?: string | null; }[];
+  contexts: TopologyRead[];
 }
 
 
@@ -220,6 +279,21 @@ export interface TopologyReads {
  */
 export interface TopologyRemoved {
   reason?: string | null;
+}
+
+
+/** - key: `ops.TopologyRoute` */
+export interface TopologyRoute {
+  method: string;
+  path: string;
+}
+
+
+/** - key: `ops.TopologySource` */
+export interface TopologySource {
+  aggregates?: string[];
+  context?: string | null;
+  events?: string[];
 }
 
 
@@ -233,6 +307,22 @@ export interface TopologyState {
   status: string;
   syncedAt: string;
   version?: string | null;
+}
+
+
+/** - key: `ops.TopologySubscription` */
+export interface TopologySubscription {
+  calls?: string[] | null;
+  committed?: string[] | null;
+  derives?: string[] | null;
+  function: string;
+  job?: null | TopologyJob;
+  kind: string;
+  name: string;
+  processor: string;
+  rejected?: string[] | null;
+  schedules?: string[] | null;
+  source?: TopologySource;
 }
 
 

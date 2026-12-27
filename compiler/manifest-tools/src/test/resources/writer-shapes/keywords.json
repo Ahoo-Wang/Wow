@@ -61,5 +61,6 @@
   "x-wow-reference" : [ "NON_SCHEMA" ],
   "x-wow-sensitive" : [ "NON_SCHEMA" ],
   "x-wow-temporal" : [ "NON_SCHEMA" ],
-  "x-wow-text" : [ "NON_SCHEMA" ]
+  "x-wow-text" : [ "NON_SCHEMA" ],
+  "x-wow-type-id" : [ "NON_SCHEMA" ]
 }

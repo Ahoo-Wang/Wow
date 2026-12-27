@@ -54,6 +54,7 @@ const READ = [
   'title',
   'type',
   'writeOnly',
+  'x-wow-type-id',
 ];
 
 /**

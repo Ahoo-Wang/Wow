@@ -225,9 +225,9 @@ class ValueClassSensitivesTest {
         val box = propertiesOf(defs, "${Box::class.java.name}(${Code::class.java.name})")
         box["items"]!!["x-wow-sensitive"].assert().isEqualTo(level("confidential"))
         box["one"]!!["x-wow-sensitive"].assert().isEqualTo(level("confidential"))
-        val nullable = propertiesOf(defs, Boxes::class.java.name)["nullable"]!!["properties"] as Map<*, *>
-        (nullable["items"] as Map<*, *>)["x-wow-sensitive"].assert().isEqualTo(level("confidential"))
-        (nullable["one"] as Map<*, *>)["x-wow-sensitive"].assert().isEqualTo(level("confidential"))
+        val nullable = propertiesOf(defs, "${Box::class.java.name}(${Code::class.java.name}?)")
+        nullable["items"]!!["x-wow-sensitive"].assert().isEqualTo(level("confidential"))
+        nullable["one"]!!["x-wow-sensitive"].assert().isEqualTo(level("confidential"))
         val boxes = propertiesOf(defs, Boxes::class.java.name)
         boxes["sequence"]!!["x-wow-sensitive"].assert().isEqualTo(level("confidential"))
         boxes["maybe"]!!["x-wow-sensitive"].assert().isEqualTo(level("confidential"))

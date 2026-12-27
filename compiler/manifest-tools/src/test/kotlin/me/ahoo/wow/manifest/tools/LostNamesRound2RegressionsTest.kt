@@ -296,7 +296,7 @@ class LostNamesRound2RegressionsTest {
         // v3a: returning card alone WITH number: Int? is REFUSED PINNED!
         build.write(eventManifest(Ln14SingleCardIntHolder::class.java, "12.0.0"))
         assertThrows<IllegalStateException> { build.record(discardHistory = true) }.message.assert()
-            .contains("${Member.EVENT.path}.schema.payment.number", "which no version and no flag allows")
+            .contains("${Member.EVENT.path}.schema.payment.anyOf[0].number", "which no version and no flag allows")
         // v3b: returning card alone WITHOUT holder/number moves them to classes[Ln14CardClean] and leaves card out of subtypes!
         build.write(eventManifest(Ln14SingleCardCleanHolder::class.java, "12.0.0"))
         build.record(discardHistory = true)

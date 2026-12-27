@@ -1,11 +1,14 @@
 {
+  "shop.CsLetter" : {
+    "type" : "string",
+    "enum" : [ "A", "B" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsLetter"
+  },
   "shop.order" : {
     "type" : "object",
     "properties" : {
       "letter" : {
-        "type" : "string",
-        "enum" : [ "A", "B" ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.CsLetter"
+        "$ref" : "#/$defs/shop.CsLetter"
       }
     },
     "required" : [ "letter" ],

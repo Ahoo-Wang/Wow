@@ -67,6 +67,21 @@ data class WowReference(val aggregate: String, val context: String?, val tenantF
 @InternalWowApi
 data class WowIndex(val name: String, val keys: List<String>, val descending: Set<String> = emptySet())
 
+/** Where a polymorphic union carries its type id (`x-wow-type-id`). */
+@InternalWowApi
+sealed interface WowTypeId {
+    /** The default subtype's type id when the union declares a `defaultImpl`, or `null`. */
+    val defaultId: String?
+
+    /** Type id carried in a property named [name] (`{"property": "<name>"}`). */
+    @InternalWowApi
+    data class Property(val name: String, override val defaultId: String? = null) : WowTypeId
+
+    /** Type id wrapped around the value (`{"wrapper": "object" | "array"}`). */
+    @InternalWowApi
+    data class Wrapper(val kind: String, override val defaultId: String? = null) : WowTypeId
+}
+
 /**
  * Typed view of every `x-wow-*` keyword on a [Schema] (except `x-wow-enum-descriptions`, which is an annotation on
  * [SchemaWords]). Malformed raw values resolve to `null` / empty here so raw validators keep exact error messages.
@@ -86,7 +101,7 @@ class WowKeywords internal constructor(private val tree: Map<String, Any?>) {
             key.toString() to (value as? List<*>).orEmpty().filterIsInstance<String>()
         }.orEmpty()
 
-    /** Non-plain Jackson reader shape (`x-wow-json-reader`: `own` or `partial`). */
+    /** Non-plain Jackson reader shape (`x-wow-json-reader`: `own`, `partial` or `unwrapped`). */
     val jsonReader: String? get() = (tree[SchemaDialect.JSON_READER] as? String)?.takeIf(String::isNotEmpty)
 
     /** Field sensitivity classification (`x-wow-sensitive`). */
@@ -141,6 +156,9 @@ class WowKeywords internal constructor(private val tree: Map<String, Any?>) {
     val indexes: List<WowIndex>
         get() = (tree[SchemaDialect.INDEX] as? List<*>)?.mapNotNull(::parseIndex).orEmpty()
 
+    /** Polymorphic union type-id location (`x-wow-type-id`). */
+    val typeId: WowTypeId? get() = parseTypeId(tree[SchemaDialect.TYPE_ID] as? Map<*, *>)
+
     private fun parseMask(raw: Map<*, *>?): WowMask? {
         if (raw == null || raw.isEmpty()) return null
         val hasRedact = "redact" in raw
@@ -193,5 +211,22 @@ class WowKeywords internal constructor(private val tree: Map<String, Any?>) {
             else -> return null
         }
         return WowIndex(name, keys, descending)
+    }
+
+    private fun parseTypeId(raw: Map<*, *>?): WowTypeId? {
+        if (raw == null) return null
+        val property = (raw["property"] as? String)?.takeIf(String::isNotEmpty)
+        val wrapper = (raw["wrapper"] as? String)?.takeIf { it == "object" || it == "array" }
+        if ((property != null) == (wrapper != null)) return null
+        val defaultId = (raw["default"] as? String)?.takeIf(String::isNotEmpty)
+        if ("default" in raw && defaultId == null) return null
+        return if (property != null) {
+            WowTypeId.Property(
+                property,
+                defaultId
+            )
+        } else {
+            WowTypeId.Wrapper(wrapper!!, defaultId)
+        }
     }
 }

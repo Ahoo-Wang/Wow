@@ -137,10 +137,8 @@ class CyclicAnnotationBundleTest {
         val manifest = SchemaIntrospector(javaClass.classLoader)
             .complete(stateFragment(ValidBundledUnwrappedState::class.java))
         val def = defOf(manifest, ValidBundledUnwrappedState::class.java)
-        val allOf = def["allOf"] as List<Map<String, Any?>>
-        val unwrappedProps = allOf.single()["properties"] as Map<String, Any?>
-        unwrappedProps.keys.assert().containsExactly("wrapped_code")
-        val ownProps = def["properties"] as Map<String, Any?>
-        ownProps.keys.assert().containsExactly("nested")
+        def["allOf"].assert().isNull()
+        val props = def["properties"] as Map<String, Any?>
+        props.keys.assert().containsExactlyInAnyOrder("wrapped_code", "nested")
     }
 }

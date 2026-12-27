@@ -751,11 +751,12 @@ export class SchemaTypes {
     return this.type(extra, where, position);
   }
 
-  /** Whether a schema is an object with properties, so it names an interface. */
+  /** Whether a schema is an object with declared properties, so it names an interface. */
   isInterface(schema: JsonSchema): boolean {
     const types = typesOf(schema);
     return (
       isObject(schema.properties) &&
+      Object.keys(schema.properties).length > 0 &&
       (types.length === 0 || (types.length === 1 && types[0] === 'object')) &&
       schema.$ref === undefined &&
       schema.allOf === undefined &&

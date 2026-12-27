@@ -119,15 +119,15 @@ class SharedValueMergeTest {
     )
 
     @Test
-    fun `completing two fragments with shared value types where one inlines nested types and the other refs them should merge`() {
+    fun `completing two fragments with shared value types defines nested types identically and merges cleanly`() {
         val domain = domainFragment()
         val server = serverFragment()
         val nestedKeys = listOf("$KEY.Money", "$KEY.Insurance", "$KEY.Status", "$KEY.Tier")
 
-        // Confirm the #8433 trigger: both fragments define `shop.Address` with different raw shapes (inlined vs $ref).
-        domain.defs.keys.assert().contains("$KEY.Address").doesNotContain(*nestedKeys.toTypedArray())
+        // Under canonical definitions (#10484), both fragments factor nested types into $defs identically.
+        domain.defs.keys.assert().contains("$KEY.Address", *nestedKeys.toTypedArray())
         server.defs.keys.assert().contains("$KEY.Address", *nestedKeys.toTypedArray())
-        domain.defs["$KEY.Address"].assert().isNotEqualTo(server.defs["$KEY.Address"])
+        domain.defs["$KEY.Address"].assert().isEqualTo(server.defs["$KEY.Address"])
 
         val mergedAB = ManifestMerger.merge(
             listOf(
@@ -146,6 +146,61 @@ class SharedValueMergeTest {
         mergedAB.defs["$KEY.Address"].assert().isEqualTo(server.defs["$KEY.Address"])
         mergedAB.defs.keys.assert().contains("$KEY.Address", *nestedKeys.toTypedArray())
         mergedAB.danglingSchemaRefs.assert().isEmpty()
+    }
+
+    /** A class of containers of itself, one with words of its own and one it computes. */
+    data class Category(
+        val name: String,
+        @Description("The categories within") val children: List<Category>,
+    ) {
+        val leaves: List<Category> get() = children
+    }
+
+    class ShelfState {
+        var id: String = ""
+        var roots: List<Category> = emptyList()
+        var byName: Map<String, Category> = emptyMap()
+    }
+
+    @Test
+    fun `two fragments that first meet a recursive class in a list and alone define it alike and merge`() {
+        val domain = SchemaIntrospector(javaClass.classLoader).complete(
+            Manifest(
+                contexts = listOf(
+                    ContextManifest(
+                        name = "shop",
+                        aggregates = listOf(
+                            AggregateManifest(
+                                name = "shelf",
+                                state = StateManifest(Manifest.schemaRef(ShelfState::class.java.name)),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val server = SchemaIntrospector(javaClass.classLoader).complete(
+            Manifest(
+                contexts = listOf(
+                    ContextManifest(
+                        name = "shop",
+                        routes = listOf(
+                            ServiceRouteManifest(
+                                name = "root",
+                                route = RouteManifest("GET", "/shop/categories/root"),
+                                response = Manifest.refSchema(Category::class.java.name),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        domain.defs.getValue("$KEY.Category").assert().isEqualTo(server.defs["$KEY.Category"])
+        val fragments = listOf(ManifestFragment(":shop-domain", domain), ManifestFragment(":shop-server", server))
+        val merged = ManifestMerger.merge(fragments)
+        merged.assert().isEqualTo(ManifestMerger.merge(fragments.reversed()))
+        merged.defs["$KEY.Category"].assert().isEqualTo(server.defs["$KEY.Category"])
+        merged.danglingSchemaRefs.assert().isEmpty()
     }
 
     private companion object {

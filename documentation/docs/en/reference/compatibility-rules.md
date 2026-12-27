@@ -15,9 +15,16 @@ For the day-to-day guide, see [The Manifest and Compatibility](../guide/manifest
 `manifest/baseline.json` records two compatibility headers (not the service's patch/minor version):
 
 - **`line`:** the major version of the service's compatibility line (e.g. `10`).
-- **`generatorRevision`:** the schema-generator revision (currently `2`) that produced the baseline.
+- **`generatorRevision`:** the schema-generator revision (currently `3`) that produced the baseline.
 
-When a Wow upgrade bumps `generatorRevision`, `checkWowManifest` reports the mismatch first and directs you to run `updateWowManifestBaseline` instead of raising false breaking changes. Updating across revisions still compares named structures (contexts, aggregates, commands, events, revisions, aliases, schedules, subscriptions) under the normal flags while accepting `$defs` schema-format changes. Over revision `1 → 2`, schemas are also compared because revision 2 only adds Jackson-reader metadata (`x-wow-json-alias`, `x-wow-given-up`, `x-wow-json-reader`):
+When a Wow upgrade bumps `generatorRevision`, `checkWowManifest` reports the mismatch first and directs you to run `updateWowManifestBaseline` instead of raising false breaking changes. Updating across revisions still compares named structures (contexts, aggregates, commands, events, revisions, aliases, schedules, subscriptions) under the normal flags while accepting `$defs` schema-format changes. The schemas of a baseline of revision `1` or `2` are compared as well, so an update to revision `3` still refuses a real break and keeps the names the baseline guards.
+
+Revision `3` changes how schemas are spelled, not what they say, so an unchanged model updates with no breaking or unreadable change:
+- Each class, enum, and polymorphic type is one definition, however often it is used; a type of one subtype is an `anyOf` of one, and a one-value enum is an `enum` of one.
+- A union names where its type id is (`x-wow-type-id`), and a subtype that holds its type id as a property of its own (`EXISTING_PROPERTY`) has the `const` on that property instead of in an `allOf` part.
+- An unwrapped member's properties stand among its holder's, its `@JsonAlias` names listed under the names it is written by.
+
+Revision `2` added Jackson-reader metadata (`x-wow-json-alias`, `x-wow-given-up`, `x-wow-json-reader`), which a baseline of revision `1` lacks:
 - Existing `@JsonAlias` names are accepted with a one-time warning; if the current build is *adding* a new alias, raise the event's `@Revision` instead.
 - Revision 1 does not distinguish `@JsonAnySetter` (open reader) from `@JsonAppend` (write-only extra fields); raise the event's `@Revision` if converting the former into the latter.
 - Earlier baselines that wrote `type: "string"` for numeric, boolean, or nullable `@JsonValue` enums are accepted as the JSON type of their serialized constants with no format imposed.

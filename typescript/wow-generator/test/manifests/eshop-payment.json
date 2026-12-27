@@ -1,7 +1,7 @@
 {
   "format": 1,
   "line": 10,
-  "generatorRevision": 2,
+  "generatorRevision": 3,
   "service": {
     "name": "eshop-payment-service"
   },
@@ -680,6 +680,11 @@
     }
   ],
   "$defs": {
+    "eshop-payment.PaymentStatus": {
+      "type": "string",
+      "enum": ["REQUESTED", "SUCCEEDED", "FAILED", "REFUNDED"],
+      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.PaymentStatus"
+    },
     "eshop-payment.payment": {
       "type": "object",
       "properties": {
@@ -697,9 +702,7 @@
           "type": ["string", "null"]
         },
         "status": {
-          "type": "string",
-          "enum": ["REQUESTED", "SUCCEEDED", "FAILED", "REFUNDED"],
-          "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.PaymentStatus"
+          "$ref": "#/$defs/eshop-payment.PaymentStatus"
         },
         "transactionId": {
           "type": ["string", "null"]
@@ -853,11 +856,13 @@
     },
     "wow.lifecycle.DeleteAggregate": {
       "type": "object",
+      "properties": {},
       "description": "Marks the aggregate deleted; its events stay in the log.",
       "x-wow-class": "me.ahoo.wow.api.lifecycle.DeleteAggregate"
     },
     "wow.lifecycle.RestoreAggregate": {
       "type": "object",
+      "properties": {},
       "description": "Takes back the deletion of a deleted aggregate.",
       "x-wow-class": "me.ahoo.wow.api.lifecycle.RestoreAggregate"
     },

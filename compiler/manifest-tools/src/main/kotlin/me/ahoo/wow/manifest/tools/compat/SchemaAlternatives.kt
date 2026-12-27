@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools.compat
 
 import me.ahoo.wow.manifest.CLASS_KEYWORD
+import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.tools.ChangeKind
 import me.ahoo.wow.manifest.tools.SchemaDirection
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Comparison
@@ -35,8 +36,9 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.types
 
 /**
  * The one member of [schema] when it is an `allOf` of exactly one member with nothing beside it but annotations
- * ([SchemaShapes.annotates]), as the generator writes a polymorphic type that has one subtype (#8960); null for any
- * other schema. Such a schema accepts what its member accepts, and what a union of that one member accepts.
+ * ([SchemaShapes.annotates]), as the generator wrote a polymorphic type that has one subtype (#8960) before each was a
+ * union that says where its type id is (#10484); null for any other schema. Such a schema accepts what its member
+ * accepts, and what a union of that one member accepts.
  */
 internal fun soleMember(schema: Map<String, Any?>): Any? {
     val members = schema[ALL_OF] as? List<*> ?: return null
@@ -50,6 +52,8 @@ internal fun soleMember(schema: Map<String, Any?>): Any? {
  * - a union of `null` and its one non-null alternative's [soleMember] (with that alternative's annotations carried
  *   onto the union, as [SchemaShapes.resolve] does for a multi-subtype nullable union) when [schema] is a nullable
  *   one-subtype polymorphic type and [other] is a union or a one-subtype polymorphic type (#10799);
+ * - a union of [schema] alone when it is no union and [other] is one of one subtype that says where its type id is, if
+ *   [wrapPlain]: what the class was is read by that subtype (#10484);
  * - else [schema] as it is.
  */
 internal fun asUnionAgainst(
@@ -58,17 +62,60 @@ internal fun asUnionAgainst(
     defs: Map<String, Any?> = emptyMap(),
     source: String = "",
     path: String = "",
+    wrapPlain: Boolean = false,
 ): Map<String, Any?> {
     val otherKeyword = SchemaCompatibility.ALTERNATIVES.firstOrNull { it in other }
     soleMember(schema)?.let { member ->
         val keyword = otherKeyword ?: return schema
         return schema - ALL_OF + (keyword to listOf(member))
     }
+    if (wrapPlain && isSingleTypedUnion(other, otherKeyword) && isPlainSchema(schema)) {
+        return mapOf(otherKeyword!! to listOf(schema))
+    }
     val (own, resolved) = loneNonNullAlternative(schema, defs, source, path) ?: return schema
     val keyword = otherKeyword ?: own.takeIf { soleMember(other) != null } ?: return schema
     val member = soleMember(resolved) ?: return schema
     return (resolved - ALL_OF) + (schema - own) + (keyword to listOf(NULL_SCHEMA, member))
 }
+
+private fun isSingleTypedUnion(schema: Map<String, Any?>, keyword: String?): Boolean =
+    keyword != null && SchemaDialect.TYPE_ID in schema && (schema[keyword] as? List<*>)?.size == 1
+
+private fun isPlainSchema(schema: Map<String, Any?>): Boolean =
+    schema !== FALSE && SchemaCompatibility.ALTERNATIVES.none { it in schema }
+
+/**
+ * [schema] as it compares with [other] when [schema] is a union (`anyOf` or `oneOf`) of one non-null alternative
+ * (with nothing beside the union but annotations) and [other] is no union: that resolved alternative, so that a
+ * one-subtype polymorphic type compares with a plain class as its single subtype (#10484), of that subtype's class
+ * ([besideSubtype]); else [schema] as it is.
+ */
+internal fun asSingleAgainst(
+    schema: Map<String, Any?>,
+    defs: Map<String, Any?>,
+    source: String = "",
+    path: String = "",
+    other: Map<String, Any?>,
+): Map<String, Any?> {
+    if (other === FALSE || SchemaDialect.TYPE_ID !in schema || SchemaCompatibility.ALTERNATIVES.any { it in other }) {
+        return schema
+    }
+    val keyword = SchemaCompatibility.ALTERNATIVES.singleOrNull { it in schema } ?: return schema
+    if (!schema.keys.all { it == keyword || SchemaShapes.annotates(it) }) return schema
+    val alternatives = requireList(schema, keyword, source, path) ?: return schema
+    val only = alternatives.singleOrNull() ?: return schema
+    val resolved = resolve(only, defs, source = source, path = path)
+    if (resolved === FALSE || SchemaCompatibility.ALTERNATIVES.any { it in resolved }) return schema
+    return resolved + besideSubtype(schema, keyword)
+}
+
+/**
+ * What a [union] of one subtype says beside it under [keyword], for that subtype. A union that says where its type id
+ * is names the class of the type, which is not its subtype's: the names an object lost are kept by its own class
+ * ([LostNames.classes], #10491), and a wrapper is told by holding a value of its own ([JsonReading.wraps]).
+ */
+private fun besideSubtype(union: Map<String, Any?>, keyword: String): Map<String, Any?> =
+    if (SchemaDialect.TYPE_ID in union) union - keyword - CLASS_KEYWORD else union - keyword
 
 /**
  * [schema] as it compares with [other] when [schema] is a union (`anyOf` or `oneOf`) of one alternative beside `null`
@@ -100,7 +147,7 @@ internal fun asNullableAgainst(
             }
         }
     }
-    return resolved + (schema - keyword) + lifted + (TYPE to (types + NULL).sorted())
+    return resolved + besideSubtype(schema, keyword) + lifted + (TYPE to (types + NULL).sorted())
 }
 
 /**
@@ -226,7 +273,8 @@ private fun Comparison.unmatchedAlternative(
  * Where each of [oldAlternatives], [old]'s, stands in [newAlternatives], [new]'s, whatever fields its class gained and
  * lost, -1 for nowhere: at the one of its type id ([SubtypeIds.paired]), since the fields of a subtype its union alone
  * holds are written within the alternative and change its text, else at the one written as it was, which refers to its
- * class. The one subtype beside `null` stands at the one now there, as a type of one subtype compares.
+ * class. The one subtype beside `null` stands at the one now there, as a type of one subtype compares; so does a class
+ * with no type id, which the one subtype now there reads: what that loses is named, and what the class lost is kept.
  */
 private fun Comparison.sameSubtypes(
     old: Map<String, Any?>,
@@ -235,9 +283,14 @@ private fun Comparison.sameSubtypes(
     newAlternatives: List<*>,
 ): List<Int> {
     val (before, after) = SubtypeIds.paired(old, schemas.baselineDefs, new, schemas.currentDefs)
+    val loneOld = SubtypeIds.loneIndexOf(oldAlternatives, schemas.baselineDefs)
     return oldAlternatives.mapIndexed { index, alternative ->
         val sub = before.firstOrNull { it.at == index }
-        val paired = sub?.let { matched -> after.firstOrNull { it.id == matched.id } }?.at
+        val paired = when {
+            sub != null -> after.firstOrNull { it.id == sub.id }?.at
+            index == loneOld -> SubtypeIds.loneIndexOf(newAlternatives, schemas.currentDefs)
+            else -> null
+        }
         paired ?: newAlternatives.indexOf(alternative)
     }
 }

@@ -13,11 +13,11 @@
 
 package me.ahoo.wow.manifest.tools.generate
 
-import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.manifest.tools.model.isValueClass
 import me.ahoo.wow.manifest.tools.schema.MapKeys
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
 import me.ahoo.wow.manifest.tools.schema.WireTypes
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.Modifier
 import kotlin.reflect.KType
@@ -28,6 +28,27 @@ import kotlin.reflect.full.primaryConstructor
  * its Kotlin type argument does, at any depth, and a reference among them is what it refers to, or null.
  */
 internal class ContainerWriter(private val writer: SchemaWriter) {
+    /**
+     * The containers being expanded in place since the last definition was entered, so one that holds itself with no
+     * definition in between (`class Chain : ArrayList<Chain>()`) stops.
+     */
+    private var expanding = HashSet<SchemaType>()
+
+    /**
+     * Enters a `$defs` definition, which ends what is expanded in place, and answers the containers expanded around it:
+     * a class is written alike whether it is first met alone or in a container that it holds too (#10484).
+     */
+    fun enterDefinition(): HashSet<SchemaType> {
+        val saved = expanding
+        expanding = HashSet()
+        return saved
+    }
+
+    /** Restores the containers [saved] by [enterDefinition]. */
+    fun exitDefinition(saved: HashSet<SchemaType>) {
+        expanding = saved
+    }
+
     /**
      * The schema of a value of [type] when it is a container, its elements typed by the arguments of [kotlinType] where
      * the JVM's do not tell; null for any other type. A map says what its key is, which its author writes when
@@ -41,14 +62,21 @@ internal class ContainerWriter(private val writer: SchemaWriter) {
     ): ObjectNode? {
         heldBy(type)?.let { (held, heldKotlinType) -> return containerOf(held, heldKotlinType, authored, where) }
         val raw = type.raw
-        return when {
-            type.component != null ->
-                type.component.takeUnless { it.raw.isPrimitive }?.let { itemsOf(type, it, kotlinType, where) }
-            Collection::class.java.isAssignableFrom(raw) ->
-                itemsOf(type, SchemaTypes.argumentFor(type, Iterable::class.java, 0), kotlinType, where)
-            References.isIterated(raw) -> type.arguments.singleOrNull()?.let { itemsOf(type, it, kotlinType, where) }
-            type.isMap -> entriesOf(type, kotlinType, authored, where)
-            else -> null
+        if (writer.declared.declares(raw) || !expanding.add(type)) return null
+        return try {
+            when {
+                type.component != null ->
+                    type.component.takeUnless { it.raw.isPrimitive }?.let { itemsOf(type, it, kotlinType, where) }
+                Collection::class.java.isAssignableFrom(raw) ->
+                    itemsOf(type, SchemaTypes.argumentFor(type, Iterable::class.java, 0), kotlinType, where)
+                References.isIterated(
+                    raw
+                ) -> type.arguments.singleOrNull()?.let { itemsOf(type, it, kotlinType, where) }
+                type.isMap -> entriesOf(type, kotlinType, authored, where)
+                else -> null
+            }
+        } finally {
+            expanding.remove(type)
         }
     }
 
@@ -78,6 +106,11 @@ internal class ContainerWriter(private val writer: SchemaWriter) {
     fun writeItems(schema: ObjectNode, type: SchemaType, item: (SchemaType) -> ObjectNode) {
         schema.put(SchemaMerging.TYPE, SchemaWriter.ARRAY)
         schema.set(SchemaMerging.ITEMS, item(type.component ?: SchemaTypes.argumentFor(type, Iterable::class.java, 0)))
+    }
+
+    /** Writes into [schema] the object a map of [type] met on its own is, without `properties`. */
+    fun writeEntries(schema: ObjectNode, type: SchemaType) {
+        schema.setAll(entriesOf(type, null, authored = false, where = null))
     }
 
     private fun itemsOf(type: SchemaType, element: SchemaType, kotlinType: KType?, where: String?): ObjectNode {
@@ -130,7 +163,11 @@ internal class ContainerWriter(private val writer: SchemaWriter) {
         return SchemaTypes.memberType(type, field) to parameter.type
     }
 
-    /** Whether [type] is an enumeration, or a class of the platform's, which Wow's JSON writes as a scalar. */
+    /** Whether [type] is a platform scalar, `Any`, `CharSequence`, or Jackson tree (never an enum or overridden type). */
     private fun isScalar(type: Class<*>): Boolean =
-        type.isEnum || WrittenShapes.PLATFORM_PACKAGES.any { type.name.startsWith(it) }
+        !type.isEnum && !writer.declared.declares(type) &&
+            (
+                type in WireTypes.SCALARS || type == Any::class.java || type == CharSequence::class.java ||
+                    JsonNode::class.java.isAssignableFrom(type)
+                )
 }

@@ -66,10 +66,15 @@ class SchemaWordsSwaggerTest {
 
     private fun words(schema: Any?): Pair<Any?, Any?> = (schema as Map<*, *>).let { it["title"] to it["description"] }
 
-    private fun complete(state: Class<*>, loader: ClassLoader = javaClass.classLoader): Map<String, Any?> =
-        defOf(SchemaIntrospector(loader).complete(stateFragment(state)), state)
+    private fun completeManifest(state: Class<*>, loader: ClassLoader = javaClass.classLoader) =
+        SchemaIntrospector(loader).complete(stateFragment(state))
 
-    private val swagger: Map<String, Any?> by lazy { complete(Swagger::class.java) }
+    private fun complete(state: Class<*>, loader: ClassLoader = javaClass.classLoader): Map<String, Any?> =
+        defOf(completeManifest(state, loader), state)
+
+    private val swaggerManifest by lazy { completeManifest(Swagger::class.java) }
+
+    private val swagger: Map<String, Any?> by lazy { defOf(swaggerManifest, Swagger::class.java) }
 
     private fun property(name: String): Map<*, *> = properties(swagger)[name] as Map<*, *>
 
@@ -102,11 +107,12 @@ class SchemaWordsSwaggerTest {
 
     @Test
     fun `a Java field's, getter's and record component's swagger words should be read`() {
-        val java = properties(property("java"))
+        val java = properties(defOf(swaggerManifest, JavaSwaggerWords::class.java))
         words(java["onField"]).assert().isEqualTo("Field" to "On the Java field.")
         words(java["onGetter"]).assert().isEqualTo("Getter" to "On the Java getter.")
         words(java["both"]).assert().isEqualTo("Wow's" to "Only the description is swagger's.")
-        words(properties(property("component"))["value"]).assert().isEqualTo("Component" to "On the record component.")
+        val component = defOf(swaggerManifest, JavaSwaggerWords.Component::class.java)
+        words(properties(component)["value"]).assert().isEqualTo("Component" to "On the record component.")
     }
 
     @Schema(title = "Swagger", description = "Swagger's.")
@@ -128,14 +134,15 @@ class SchemaWordsSwaggerTest {
     @Test
     fun `a class's swagger words should be its type's, behind Wow's own and not inherited by a subclass`() {
         words(swagger).assert().isEqualTo("Order" to "An order, by swagger.")
-        words(property("java")).assert().isEqualTo("Java words" to "A Java class with swagger's words.")
-        val types = properties(complete(Types::class.java))
-        words(types["both"]).assert().isEqualTo("Wow" to "Wow's.")
-        words(types["blankWow"]).assert().isEqualTo("Swagger" to "Swagger's.")
-        words(types["parent"]).assert().isEqualTo("Parent" to "The parent's.")
+        words(defOf(swaggerManifest, JavaSwaggerWords::class.java)).assert()
+            .isEqualTo("Java words" to "A Java class with swagger's words.")
+        val types = completeManifest(Types::class.java)
+        words(defOf(types, Both::class.java)).assert().isEqualTo("Wow" to "Wow's.")
+        words(defOf(types, BlankWow::class.java)).assert().isEqualTo("Swagger" to "Swagger's.")
+        words(defOf(types, Parent::class.java)).assert().isEqualTo("Parent" to "The parent's.")
         // @Schema is @Inherited: a subclass carries it by reflection, and its schema is not described by it.
         Child::class.java.getAnnotation(Schema::class.java).assert().isNotNull()
-        words(types["child"]).assert().isEqualTo(null to null)
+        words(defOf(types, Child::class.java)).assert().isEqualTo(null to null)
     }
 
     class Shaped(
@@ -258,10 +265,10 @@ class SchemaWordsSwaggerTest {
                 "CLOSED" to "Closed order",
             ),
         )
-        (properties(holder)["priority"] as Map<*, *>)["x-wow-enum-descriptions"].assert().isEqualTo(
+        defOf(manifest, NumericCode::class.java)["x-wow-enum-descriptions"].assert().isEqualTo(
             mapOf("1" to "Low priority", "2" to "High priority"),
         )
-        (properties(holder)["single"] as Map<*, *>)["x-wow-enum-descriptions"].assert().isEqualTo(
+        defOf(manifest, SingleKind::class.java)["x-wow-enum-descriptions"].assert().isEqualTo(
             mapOf("ONLY" to "Only kind"),
         )
     }

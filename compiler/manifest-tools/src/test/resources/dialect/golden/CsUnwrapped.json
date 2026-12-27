@@ -4,23 +4,17 @@
     "properties" : {
       "own" : {
         "type" : "string"
+      },
+      "p_a" : {
+        "type" : "string"
+      },
+      "p_b" : {
+        "type" : "integer",
+        "format" : "int32"
       }
     },
-    "required" : [ "own" ],
+    "required" : [ "own", "p_a", "p_b" ],
     "x-wow-class" : "me.ahoo.wow.manifest.tools.CsUnwrapped",
-    "allOf" : [ {
-      "type" : "object",
-      "properties" : {
-        "p_a" : {
-          "type" : "string"
-        },
-        "p_b" : {
-          "type" : "integer",
-          "format" : "int32"
-        }
-      },
-      "required" : [ "p_a", "p_b" ],
-      "x-wow-class" : "me.ahoo.wow.manifest.tools.CsBean"
-    } ]
+    "x-wow-json-reader" : "unwrapped"
   }
 }

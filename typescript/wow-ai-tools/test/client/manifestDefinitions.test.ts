@@ -146,18 +146,18 @@ describe('a value spelled like a reference is that value (#7798)', () => {
   });
 });
 
-describe('a keyword beside a $ref holds together with the definition (#6286)', () => {
-  // `{ $ref: Node-1, type, properties: { type }, required: ['type'] }`.
-  const NODE = 'tools.ShapeTree.Node-2';
+describe('a recursive subtype carries its discriminator directly in its single definition (#10484)', () => {
+  const NODE = 'tools.ShapeTree.Node';
 
-  it('shows the fields of the definition and the ones beside it', async () => {
+  it('shows the fields of the definition and its discriminator flat without allOf', async () => {
     const command = await shown(DEFS, NODE);
-    expect(at(command, 'required')).toEqual(['type']);
+    expect(command.allOf).toBeUndefined();
+    expect(at(command, 'required')).toEqual(['children', 'size', 'type']);
     expect(at(command, 'properties', 'type')).toEqual({ const: 'node' });
-    expect(at(command, 'allOf', 0, 'required')).toEqual(['children', 'size']);
-    expect(Object.keys(at(command, 'allOf', 0, 'properties') as Json)).toEqual([
+    expect(Object.keys(at(command, 'properties') as Json)).toEqual([
       'children',
       'size',
+      'type',
     ]);
   });
 
@@ -199,7 +199,7 @@ describe('a deep definition is read whole', () => {
     const board = await shown(DEFS, 'tools.order.WriterShapes');
     const tree = { $ref: '#/$defs/tools.ShapeTree' };
     const node = at(board, 'properties', 'tree', 'anyOf', 1);
-    expect(at(node, 'allOf', 0, 'properties', 'children')).toEqual({
+    expect(at(node, 'properties', 'children')).toEqual({
       type: 'array',
       items: tree,
     });
@@ -333,13 +333,11 @@ describe('a type id a subtype computes is asked of a caller', () => {
   it('is shown as required where it is', async () => {
     const properties = at(await shown(DEFS, ORDER), 'properties');
     const required = (name: string, subtype: number) =>
-      [0, 1].map(part =>
-        at(properties, name, 'anyOf', subtype, 'allOf', part, 'required'),
-      );
-    expect(required('discount', 0)).toEqual([['amountMinor'], ['kind']]);
-    expect(required('discount', 1)).toEqual([['percent'], ['kind']]);
-    expect(required('shipping', 0)).toEqual([['carrier'], ['kind']]);
-    expect(required('shipping', 1)).toEqual([['days'], undefined]);
+      at(properties, name, 'anyOf', subtype, 'required');
+    expect(required('discount', 0)).toEqual(['amountMinor', 'kind']);
+    expect(required('discount', 1)).toEqual(['kind', 'percent']);
+    expect(required('shipping', 0)).toEqual(['carrier', 'kind']);
+    expect(required('shipping', 1)).toEqual(['days']);
   });
 });
 
@@ -508,7 +506,13 @@ describe('what is not judged is left to the service', () => {
 
   it('refuses no value for being several of the alternatives', async () => {
     const { payment } = DEFS[ORDER].properties as Json;
-    const twice = { oneOf: [...(payment as { anyOf: unknown[] }).anyOf, {}] };
+    const paymentSchema =
+      typeof (payment as Json).$ref === 'string'
+        ? DEFS[((payment as Json).$ref as string).replace(/^#\/\$defs\//, '')]
+        : (payment as Json);
+    const twice = {
+      oneOf: [...(paymentSchema as { anyOf: unknown[] }).anyOf, {}],
+    };
     const paid = { type: 'object', properties: { payment: twice } };
     expect(
       await refusal({ ...DEFS, paid }, 'paid', {

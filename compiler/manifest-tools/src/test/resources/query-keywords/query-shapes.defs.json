@@ -141,55 +141,44 @@
     },
     "shop.QueryShapesTest.Shape" : {
       "anyOf" : [ {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "radius" : {
-              "type" : "integer",
-              "format" : "int32"
-            },
-            "type" : {
-              "type" : "string"
-            }
-          },
-          "required" : [ "radius", "type" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Circle"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "type" : {
-              "const" : "CIRCLE"
-            }
-          },
-          "required" : [ "type" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Circle"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Shape.Circle"
       }, {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "side" : {
-              "type" : "integer",
-              "format" : "int32"
-            },
-            "type" : {
-              "type" : "string"
-            }
-          },
-          "required" : [ "side", "type" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Square"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "type" : {
-              "const" : "SQUARE"
-            }
-          },
-          "required" : [ "type" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Square"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Shape.Square"
       } ],
+      "x-wow-type-id" : {
+        "property" : "type"
+      },
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
+    },
+    "shop.QueryShapesTest.Shape.Circle" : {
+      "type" : "object",
+      "properties" : {
+        "radius" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "type" : {
+          "type" : "string",
+          "const" : "CIRCLE"
+        }
+      },
+      "required" : [ "radius", "type" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Circle"
+    },
+    "shop.QueryShapesTest.Shape.Square" : {
+      "type" : "object",
+      "properties" : {
+        "side" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "type" : {
+          "type" : "string",
+          "const" : "SQUARE"
+        }
+      },
+      "required" : [ "side", "type" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Square"
     },
     "shop.QueryShapesTest.Sku" : {
       "type" : "string",
@@ -197,88 +186,77 @@
     },
     "shop.QueryShapesTest.Switch" : {
       "anyOf" : [ {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "since" : {
-              "type" : "integer",
-              "format" : "int64"
-            }
-          },
-          "required" : [ "since" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$On"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "state" : {
-              "const" : "on"
-            }
-          },
-          "required" : [ "state" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$On"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Switch.On"
       }, {
-        "allOf" : [ {
-          "type" : "object",
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$Off"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "state" : {
-              "const" : "off"
-            }
-          },
-          "required" : [ "state" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$Off"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Switch.Off"
       } ],
+      "x-wow-type-id" : {
+        "property" : "state"
+      },
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch"
+    },
+    "shop.QueryShapesTest.Switch.Off" : {
+      "type" : "object",
+      "properties" : {
+        "state" : {
+          "const" : "off"
+        }
+      },
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$Off",
+      "required" : [ "state" ]
+    },
+    "shop.QueryShapesTest.Switch.On" : {
+      "type" : "object",
+      "properties" : {
+        "since" : {
+          "type" : "integer",
+          "format" : "int64"
+        },
+        "state" : {
+          "const" : "on"
+        }
+      },
+      "required" : [ "since", "state" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$On"
     },
     "shop.QueryShapesTest.Tagged" : {
       "anyOf" : [ {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "radius" : {
-              "type" : "integer",
-              "format" : "int32"
-            }
-          },
-          "required" : [ "radius" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Circle"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "kind" : {
-              "const" : "circle"
-            }
-          },
-          "required" : [ "kind" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Circle"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Tagged.Circle"
       }, {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "side" : {
-              "type" : "integer",
-              "format" : "int32"
-            }
-          },
-          "required" : [ "side" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Square"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "kind" : {
-              "const" : "square"
-            }
-          },
-          "required" : [ "kind" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Square"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Tagged.Square"
       } ],
+      "x-wow-type-id" : {
+        "property" : "kind"
+      },
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged"
+    },
+    "shop.QueryShapesTest.Tagged.Circle" : {
+      "type" : "object",
+      "properties" : {
+        "kind" : {
+          "const" : "circle"
+        },
+        "radius" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "kind", "radius" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Circle"
+    },
+    "shop.QueryShapesTest.Tagged.Square" : {
+      "type" : "object",
+      "properties" : {
+        "kind" : {
+          "const" : "square"
+        },
+        "side" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "kind", "side" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Square"
     },
     "shop.QueryShapesTest.Timed" : {
       "type" : "object",
@@ -302,17 +280,7 @@
         "holder" : {
           "type" : "array",
           "items" : {
-            "type" : "object",
-            "properties" : {
-              "name" : {
-                "type" : "string"
-              },
-              "shape" : {
-                "$ref" : "#/$defs/shop.QueryShapesTest.Shape"
-              }
-            },
-            "required" : [ "name", "shape" ],
-            "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Holder"
+            "$ref" : "#/$defs/shop.QueryShapesTest.Holder"
           }
         },
         "nullable" : {
@@ -334,24 +302,7 @@
         "secret" : {
           "type" : "array",
           "items" : {
-            "type" : "object",
-            "properties" : {
-              "label" : {
-                "type" : "string"
-              },
-              "token" : {
-                "type" : "string",
-                "x-wow-sensitive" : {
-                  "level" : "confidential"
-                },
-                "x-wow-mask" : {
-                  "keepPrefix" : 0,
-                  "keepSuffix" : 0
-                }
-              }
-            },
-            "required" : [ "label", "token" ],
-            "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Secret"
+            "$ref" : "#/$defs/shop.QueryShapesTest.Secret"
           }
         },
         "shape" : {
@@ -363,121 +314,43 @@
         "sku" : {
           "type" : "array",
           "items" : {
-            "type" : "string",
-            "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Sku"
+            "$ref" : "#/$defs/shop.QueryShapesTest.Sku"
           }
         },
         "switch" : {
           "type" : "array",
           "items" : {
-            "anyOf" : [ {
-              "allOf" : [ {
-                "type" : "object",
-                "properties" : {
-                  "since" : {
-                    "type" : "integer",
-                    "format" : "int64"
-                  }
-                },
-                "required" : [ "since" ],
-                "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$On"
-              }, {
-                "type" : "object",
-                "properties" : {
-                  "state" : {
-                    "const" : "on"
-                  }
-                },
-                "required" : [ "state" ]
-              } ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$On"
-            }, {
-              "allOf" : [ {
-                "type" : "object",
-                "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$Off"
-              }, {
-                "type" : "object",
-                "properties" : {
-                  "state" : {
-                    "const" : "off"
-                  }
-                },
-                "required" : [ "state" ]
-              } ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$Off"
-            } ],
-            "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch"
+            "$ref" : "#/$defs/shop.QueryShapesTest.Switch"
           }
         },
         "tagged" : {
           "type" : "array",
           "items" : {
-            "anyOf" : [ {
-              "allOf" : [ {
-                "type" : "object",
-                "properties" : {
-                  "radius" : {
-                    "type" : "integer",
-                    "format" : "int32"
-                  }
-                },
-                "required" : [ "radius" ],
-                "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Circle"
-              }, {
-                "type" : "object",
-                "properties" : {
-                  "kind" : {
-                    "const" : "circle"
-                  }
-                },
-                "required" : [ "kind" ]
-              } ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Circle"
-            }, {
-              "allOf" : [ {
-                "type" : "object",
-                "properties" : {
-                  "side" : {
-                    "type" : "integer",
-                    "format" : "int32"
-                  }
-                },
-                "required" : [ "side" ],
-                "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Square"
-              }, {
-                "type" : "object",
-                "properties" : {
-                  "kind" : {
-                    "const" : "square"
-                  }
-                },
-                "required" : [ "kind" ]
-              } ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Square"
-            } ],
-            "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged"
+            "$ref" : "#/$defs/shop.QueryShapesTest.Tagged"
           }
         },
         "timed" : {
           "type" : "array",
           "items" : {
-            "type" : "object",
-            "properties" : {
-              "at" : {
-                "type" : "integer",
-                "format" : "int64",
-                "x-wow-temporal" : {
-                  "unit" : "seconds"
-                }
-              }
-            },
-            "required" : [ "at" ],
-            "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Timed"
+            "$ref" : "#/$defs/shop.QueryShapesTest.Timed"
           }
         }
       },
       "required" : [ "holder", "nullable", "plain", "secret", "shape", "sku", "switch", "tagged", "timed" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$InList"
+    },
+    "shop.QueryShapesTest.Holder" : {
+      "type" : "object",
+      "properties" : {
+        "name" : {
+          "type" : "string"
+        },
+        "shape" : {
+          "$ref" : "#/$defs/shop.QueryShapesTest.Shape"
+        }
+      },
+      "required" : [ "name", "shape" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Holder"
     },
     "shop.QueryShapesTest.Plain" : {
       "type" : "object",
@@ -493,57 +366,158 @@
       "required" : [ "count", "name" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
     },
+    "shop.QueryShapesTest.Secret" : {
+      "type" : "object",
+      "properties" : {
+        "label" : {
+          "type" : "string"
+        },
+        "token" : {
+          "type" : "string",
+          "x-wow-sensitive" : {
+            "level" : "confidential"
+          },
+          "x-wow-mask" : {
+            "keepPrefix" : 0,
+            "keepSuffix" : 0
+          }
+        }
+      },
+      "required" : [ "label", "token" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Secret"
+    },
     "shop.QueryShapesTest.Shape" : {
       "anyOf" : [ {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "radius" : {
-              "type" : "integer",
-              "format" : "int32"
-            },
-            "type" : {
-              "type" : "string"
-            }
-          },
-          "required" : [ "radius", "type" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Circle"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "type" : {
-              "const" : "CIRCLE"
-            }
-          },
-          "required" : [ "type" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Circle"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Shape.Circle"
       }, {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "side" : {
-              "type" : "integer",
-              "format" : "int32"
-            },
-            "type" : {
-              "type" : "string"
-            }
-          },
-          "required" : [ "side", "type" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Square"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "type" : {
-              "const" : "SQUARE"
-            }
-          },
-          "required" : [ "type" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Square"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Shape.Square"
       } ],
+      "x-wow-type-id" : {
+        "property" : "type"
+      },
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
+    },
+    "shop.QueryShapesTest.Shape.Circle" : {
+      "type" : "object",
+      "properties" : {
+        "radius" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "type" : {
+          "type" : "string",
+          "const" : "CIRCLE"
+        }
+      },
+      "required" : [ "radius", "type" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Circle"
+    },
+    "shop.QueryShapesTest.Shape.Square" : {
+      "type" : "object",
+      "properties" : {
+        "side" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "type" : {
+          "type" : "string",
+          "const" : "SQUARE"
+        }
+      },
+      "required" : [ "side", "type" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Square"
+    },
+    "shop.QueryShapesTest.Sku" : {
+      "type" : "string",
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Sku"
+    },
+    "shop.QueryShapesTest.Switch" : {
+      "anyOf" : [ {
+        "$ref" : "#/$defs/shop.QueryShapesTest.Switch.On"
+      }, {
+        "$ref" : "#/$defs/shop.QueryShapesTest.Switch.Off"
+      } ],
+      "x-wow-type-id" : {
+        "property" : "state"
+      },
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch"
+    },
+    "shop.QueryShapesTest.Switch.Off" : {
+      "type" : "object",
+      "properties" : {
+        "state" : {
+          "const" : "off"
+        }
+      },
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$Off",
+      "required" : [ "state" ]
+    },
+    "shop.QueryShapesTest.Switch.On" : {
+      "type" : "object",
+      "properties" : {
+        "since" : {
+          "type" : "integer",
+          "format" : "int64"
+        },
+        "state" : {
+          "const" : "on"
+        }
+      },
+      "required" : [ "since", "state" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$On"
+    },
+    "shop.QueryShapesTest.Tagged" : {
+      "anyOf" : [ {
+        "$ref" : "#/$defs/shop.QueryShapesTest.Tagged.Circle"
+      }, {
+        "$ref" : "#/$defs/shop.QueryShapesTest.Tagged.Square"
+      } ],
+      "x-wow-type-id" : {
+        "property" : "kind"
+      },
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged"
+    },
+    "shop.QueryShapesTest.Tagged.Circle" : {
+      "type" : "object",
+      "properties" : {
+        "kind" : {
+          "const" : "circle"
+        },
+        "radius" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "kind", "radius" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Circle"
+    },
+    "shop.QueryShapesTest.Tagged.Square" : {
+      "type" : "object",
+      "properties" : {
+        "kind" : {
+          "const" : "square"
+        },
+        "side" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "kind", "side" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Square"
+    },
+    "shop.QueryShapesTest.Timed" : {
+      "type" : "object",
+      "properties" : {
+        "at" : {
+          "type" : "integer",
+          "format" : "int64",
+          "x-wow-temporal" : {
+            "unit" : "seconds"
+          }
+        }
+      },
+      "required" : [ "at" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Timed"
     }
   },
   "shop.InNestedMap" : {
@@ -693,64 +667,6 @@
       "required" : [ "holder", "nullable", "plain", "secret", "shape", "sku", "switch", "tagged", "timed" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$InNestedMap"
     },
-    "shop.Map(String,shop.QueryShapesTest.Holder)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "$ref" : "#/$defs/shop.QueryShapesTest.Holder"
-      }
-    },
-    "shop.Map(String,shop.QueryShapesTest.Plain)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "$ref" : "#/$defs/shop.QueryShapesTest.Plain"
-      }
-    },
-    "shop.Map(String,shop.QueryShapesTest.Plain?)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "anyOf" : [ {
-          "type" : "null"
-        }, {
-          "$ref" : "#/$defs/shop.QueryShapesTest.Plain"
-        } ]
-      }
-    },
-    "shop.Map(String,shop.QueryShapesTest.Secret)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "$ref" : "#/$defs/shop.QueryShapesTest.Secret"
-      }
-    },
-    "shop.Map(String,shop.QueryShapesTest.Shape)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "$ref" : "#/$defs/shop.QueryShapesTest.Shape"
-      }
-    },
-    "shop.Map(String,shop.QueryShapesTest.Sku)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "$ref" : "#/$defs/shop.QueryShapesTest.Sku"
-      }
-    },
-    "shop.Map(String,shop.QueryShapesTest.Switch)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "$ref" : "#/$defs/shop.QueryShapesTest.Switch"
-      }
-    },
-    "shop.Map(String,shop.QueryShapesTest.Tagged)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "$ref" : "#/$defs/shop.QueryShapesTest.Tagged"
-      }
-    },
-    "shop.Map(String,shop.QueryShapesTest.Timed)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "$ref" : "#/$defs/shop.QueryShapesTest.Timed"
-      }
-    },
     "shop.QueryShapesTest.Holder" : {
       "type" : "object",
       "properties" : {
@@ -800,55 +716,44 @@
     },
     "shop.QueryShapesTest.Shape" : {
       "anyOf" : [ {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "radius" : {
-              "type" : "integer",
-              "format" : "int32"
-            },
-            "type" : {
-              "type" : "string"
-            }
-          },
-          "required" : [ "radius", "type" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Circle"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "type" : {
-              "const" : "CIRCLE"
-            }
-          },
-          "required" : [ "type" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Circle"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Shape.Circle"
       }, {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "side" : {
-              "type" : "integer",
-              "format" : "int32"
-            },
-            "type" : {
-              "type" : "string"
-            }
-          },
-          "required" : [ "side", "type" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Square"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "type" : {
-              "const" : "SQUARE"
-            }
-          },
-          "required" : [ "type" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Square"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Shape.Square"
       } ],
+      "x-wow-type-id" : {
+        "property" : "type"
+      },
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
+    },
+    "shop.QueryShapesTest.Shape.Circle" : {
+      "type" : "object",
+      "properties" : {
+        "radius" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "type" : {
+          "type" : "string",
+          "const" : "CIRCLE"
+        }
+      },
+      "required" : [ "radius", "type" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Circle"
+    },
+    "shop.QueryShapesTest.Shape.Square" : {
+      "type" : "object",
+      "properties" : {
+        "side" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "type" : {
+          "type" : "string",
+          "const" : "SQUARE"
+        }
+      },
+      "required" : [ "side", "type" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Square"
     },
     "shop.QueryShapesTest.Sku" : {
       "type" : "string",
@@ -856,88 +761,77 @@
     },
     "shop.QueryShapesTest.Switch" : {
       "anyOf" : [ {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "since" : {
-              "type" : "integer",
-              "format" : "int64"
-            }
-          },
-          "required" : [ "since" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$On"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "state" : {
-              "const" : "on"
-            }
-          },
-          "required" : [ "state" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$On"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Switch.On"
       }, {
-        "allOf" : [ {
-          "type" : "object",
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$Off"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "state" : {
-              "const" : "off"
-            }
-          },
-          "required" : [ "state" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$Off"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Switch.Off"
       } ],
+      "x-wow-type-id" : {
+        "property" : "state"
+      },
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch"
+    },
+    "shop.QueryShapesTest.Switch.Off" : {
+      "type" : "object",
+      "properties" : {
+        "state" : {
+          "const" : "off"
+        }
+      },
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$Off",
+      "required" : [ "state" ]
+    },
+    "shop.QueryShapesTest.Switch.On" : {
+      "type" : "object",
+      "properties" : {
+        "since" : {
+          "type" : "integer",
+          "format" : "int64"
+        },
+        "state" : {
+          "const" : "on"
+        }
+      },
+      "required" : [ "since", "state" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$On"
     },
     "shop.QueryShapesTest.Tagged" : {
       "anyOf" : [ {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "radius" : {
-              "type" : "integer",
-              "format" : "int32"
-            }
-          },
-          "required" : [ "radius" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Circle"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "kind" : {
-              "const" : "circle"
-            }
-          },
-          "required" : [ "kind" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Circle"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Tagged.Circle"
       }, {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "side" : {
-              "type" : "integer",
-              "format" : "int32"
-            }
-          },
-          "required" : [ "side" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Square"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "kind" : {
-              "const" : "square"
-            }
-          },
-          "required" : [ "kind" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Square"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Tagged.Square"
       } ],
+      "x-wow-type-id" : {
+        "property" : "kind"
+      },
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged"
+    },
+    "shop.QueryShapesTest.Tagged.Circle" : {
+      "type" : "object",
+      "properties" : {
+        "kind" : {
+          "const" : "circle"
+        },
+        "radius" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "kind", "radius" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Circle"
+    },
+    "shop.QueryShapesTest.Tagged.Square" : {
+      "type" : "object",
+      "properties" : {
+        "kind" : {
+          "const" : "square"
+        },
+        "side" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "kind", "side" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Square"
     },
     "shop.QueryShapesTest.Timed" : {
       "type" : "object",
@@ -1123,55 +1017,44 @@
     },
     "shop.QueryShapesTest.Shape" : {
       "anyOf" : [ {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "radius" : {
-              "type" : "integer",
-              "format" : "int32"
-            },
-            "type" : {
-              "type" : "string"
-            }
-          },
-          "required" : [ "radius", "type" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Circle"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "type" : {
-              "const" : "CIRCLE"
-            }
-          },
-          "required" : [ "type" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Circle"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Shape.Circle"
       }, {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "side" : {
-              "type" : "integer",
-              "format" : "int32"
-            },
-            "type" : {
-              "type" : "string"
-            }
-          },
-          "required" : [ "side", "type" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Square"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "type" : {
-              "const" : "SQUARE"
-            }
-          },
-          "required" : [ "type" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Square"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Shape.Square"
       } ],
+      "x-wow-type-id" : {
+        "property" : "type"
+      },
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
+    },
+    "shop.QueryShapesTest.Shape.Circle" : {
+      "type" : "object",
+      "properties" : {
+        "radius" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "type" : {
+          "type" : "string",
+          "const" : "CIRCLE"
+        }
+      },
+      "required" : [ "radius", "type" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Circle"
+    },
+    "shop.QueryShapesTest.Shape.Square" : {
+      "type" : "object",
+      "properties" : {
+        "side" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "type" : {
+          "type" : "string",
+          "const" : "SQUARE"
+        }
+      },
+      "required" : [ "side", "type" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Square"
     },
     "shop.QueryShapesTest.Sku" : {
       "type" : "string",
@@ -1179,88 +1062,77 @@
     },
     "shop.QueryShapesTest.Switch" : {
       "anyOf" : [ {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "since" : {
-              "type" : "integer",
-              "format" : "int64"
-            }
-          },
-          "required" : [ "since" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$On"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "state" : {
-              "const" : "on"
-            }
-          },
-          "required" : [ "state" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$On"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Switch.On"
       }, {
-        "allOf" : [ {
-          "type" : "object",
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$Off"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "state" : {
-              "const" : "off"
-            }
-          },
-          "required" : [ "state" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$Off"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Switch.Off"
       } ],
+      "x-wow-type-id" : {
+        "property" : "state"
+      },
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch"
+    },
+    "shop.QueryShapesTest.Switch.Off" : {
+      "type" : "object",
+      "properties" : {
+        "state" : {
+          "const" : "off"
+        }
+      },
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$Off",
+      "required" : [ "state" ]
+    },
+    "shop.QueryShapesTest.Switch.On" : {
+      "type" : "object",
+      "properties" : {
+        "since" : {
+          "type" : "integer",
+          "format" : "int64"
+        },
+        "state" : {
+          "const" : "on"
+        }
+      },
+      "required" : [ "since", "state" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$On"
     },
     "shop.QueryShapesTest.Tagged" : {
       "anyOf" : [ {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "radius" : {
-              "type" : "integer",
-              "format" : "int32"
-            }
-          },
-          "required" : [ "radius" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Circle"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "kind" : {
-              "const" : "circle"
-            }
-          },
-          "required" : [ "kind" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Circle"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Tagged.Circle"
       }, {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "side" : {
-              "type" : "integer",
-              "format" : "int32"
-            }
-          },
-          "required" : [ "side" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Square"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "kind" : {
-              "const" : "square"
-            }
-          },
-          "required" : [ "kind" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Square"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Tagged.Square"
       } ],
+      "x-wow-type-id" : {
+        "property" : "kind"
+      },
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged"
+    },
+    "shop.QueryShapesTest.Tagged.Circle" : {
+      "type" : "object",
+      "properties" : {
+        "kind" : {
+          "const" : "circle"
+        },
+        "radius" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "kind", "radius" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Circle"
+    },
+    "shop.QueryShapesTest.Tagged.Square" : {
+      "type" : "object",
+      "properties" : {
+        "kind" : {
+          "const" : "square"
+        },
+        "side" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "kind", "side" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Square"
     },
     "shop.QueryShapesTest.Timed" : {
       "type" : "object",
@@ -1286,17 +1158,7 @@
           "items" : {
             "type" : "object",
             "additionalProperties" : {
-              "type" : "object",
-              "properties" : {
-                "name" : {
-                  "type" : "string"
-                },
-                "shape" : {
-                  "$ref" : "#/$defs/shop.QueryShapesTest.Shape"
-                }
-              },
-              "required" : [ "name", "shape" ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Holder"
+              "$ref" : "#/$defs/shop.QueryShapesTest.Holder"
             },
             "propertyNames" : {
               "type" : "string"
@@ -1336,24 +1198,7 @@
           "items" : {
             "type" : "object",
             "additionalProperties" : {
-              "type" : "object",
-              "properties" : {
-                "label" : {
-                  "type" : "string"
-                },
-                "token" : {
-                  "type" : "string",
-                  "x-wow-sensitive" : {
-                    "level" : "confidential"
-                  },
-                  "x-wow-mask" : {
-                    "keepPrefix" : 0,
-                    "keepSuffix" : 0
-                  }
-                }
-              },
-              "required" : [ "label", "token" ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Secret"
+              "$ref" : "#/$defs/shop.QueryShapesTest.Secret"
             },
             "propertyNames" : {
               "type" : "string"
@@ -1377,8 +1222,7 @@
           "items" : {
             "type" : "object",
             "additionalProperties" : {
-              "type" : "string",
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Sku"
+              "$ref" : "#/$defs/shop.QueryShapesTest.Sku"
             },
             "propertyNames" : {
               "type" : "string"
@@ -1390,43 +1234,7 @@
           "items" : {
             "type" : "object",
             "additionalProperties" : {
-              "anyOf" : [ {
-                "allOf" : [ {
-                  "type" : "object",
-                  "properties" : {
-                    "since" : {
-                      "type" : "integer",
-                      "format" : "int64"
-                    }
-                  },
-                  "required" : [ "since" ],
-                  "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$On"
-                }, {
-                  "type" : "object",
-                  "properties" : {
-                    "state" : {
-                      "const" : "on"
-                    }
-                  },
-                  "required" : [ "state" ]
-                } ],
-                "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$On"
-              }, {
-                "allOf" : [ {
-                  "type" : "object",
-                  "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$Off"
-                }, {
-                  "type" : "object",
-                  "properties" : {
-                    "state" : {
-                      "const" : "off"
-                    }
-                  },
-                  "required" : [ "state" ]
-                } ],
-                "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$Off"
-              } ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch"
+              "$ref" : "#/$defs/shop.QueryShapesTest.Switch"
             },
             "propertyNames" : {
               "type" : "string"
@@ -1438,50 +1246,7 @@
           "items" : {
             "type" : "object",
             "additionalProperties" : {
-              "anyOf" : [ {
-                "allOf" : [ {
-                  "type" : "object",
-                  "properties" : {
-                    "radius" : {
-                      "type" : "integer",
-                      "format" : "int32"
-                    }
-                  },
-                  "required" : [ "radius" ],
-                  "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Circle"
-                }, {
-                  "type" : "object",
-                  "properties" : {
-                    "kind" : {
-                      "const" : "circle"
-                    }
-                  },
-                  "required" : [ "kind" ]
-                } ],
-                "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Circle"
-              }, {
-                "allOf" : [ {
-                  "type" : "object",
-                  "properties" : {
-                    "side" : {
-                      "type" : "integer",
-                      "format" : "int32"
-                    }
-                  },
-                  "required" : [ "side" ],
-                  "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Square"
-                }, {
-                  "type" : "object",
-                  "properties" : {
-                    "kind" : {
-                      "const" : "square"
-                    }
-                  },
-                  "required" : [ "kind" ]
-                } ],
-                "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Square"
-              } ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged"
+              "$ref" : "#/$defs/shop.QueryShapesTest.Tagged"
             },
             "propertyNames" : {
               "type" : "string"
@@ -1493,18 +1258,7 @@
           "items" : {
             "type" : "object",
             "additionalProperties" : {
-              "type" : "object",
-              "properties" : {
-                "at" : {
-                  "type" : "integer",
-                  "format" : "int64",
-                  "x-wow-temporal" : {
-                    "unit" : "seconds"
-                  }
-                }
-              },
-              "required" : [ "at" ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Timed"
+              "$ref" : "#/$defs/shop.QueryShapesTest.Timed"
             },
             "propertyNames" : {
               "type" : "string"
@@ -1514,6 +1268,19 @@
       },
       "required" : [ "holder", "nullable", "plain", "secret", "shape", "sku", "switch", "tagged", "timed" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$InListOfMap"
+    },
+    "shop.QueryShapesTest.Holder" : {
+      "type" : "object",
+      "properties" : {
+        "name" : {
+          "type" : "string"
+        },
+        "shape" : {
+          "$ref" : "#/$defs/shop.QueryShapesTest.Shape"
+        }
+      },
+      "required" : [ "name", "shape" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Holder"
     },
     "shop.QueryShapesTest.Plain" : {
       "type" : "object",
@@ -1529,57 +1296,158 @@
       "required" : [ "count", "name" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
     },
+    "shop.QueryShapesTest.Secret" : {
+      "type" : "object",
+      "properties" : {
+        "label" : {
+          "type" : "string"
+        },
+        "token" : {
+          "type" : "string",
+          "x-wow-sensitive" : {
+            "level" : "confidential"
+          },
+          "x-wow-mask" : {
+            "keepPrefix" : 0,
+            "keepSuffix" : 0
+          }
+        }
+      },
+      "required" : [ "label", "token" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Secret"
+    },
     "shop.QueryShapesTest.Shape" : {
       "anyOf" : [ {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "radius" : {
-              "type" : "integer",
-              "format" : "int32"
-            },
-            "type" : {
-              "type" : "string"
-            }
-          },
-          "required" : [ "radius", "type" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Circle"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "type" : {
-              "const" : "CIRCLE"
-            }
-          },
-          "required" : [ "type" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Circle"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Shape.Circle"
       }, {
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "side" : {
-              "type" : "integer",
-              "format" : "int32"
-            },
-            "type" : {
-              "type" : "string"
-            }
-          },
-          "required" : [ "side", "type" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Square"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "type" : {
-              "const" : "SQUARE"
-            }
-          },
-          "required" : [ "type" ]
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Square"
+        "$ref" : "#/$defs/shop.QueryShapesTest.Shape.Square"
       } ],
+      "x-wow-type-id" : {
+        "property" : "type"
+      },
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
+    },
+    "shop.QueryShapesTest.Shape.Circle" : {
+      "type" : "object",
+      "properties" : {
+        "radius" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "type" : {
+          "type" : "string",
+          "const" : "CIRCLE"
+        }
+      },
+      "required" : [ "radius", "type" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Circle"
+    },
+    "shop.QueryShapesTest.Shape.Square" : {
+      "type" : "object",
+      "properties" : {
+        "side" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "type" : {
+          "type" : "string",
+          "const" : "SQUARE"
+        }
+      },
+      "required" : [ "side", "type" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape$Square"
+    },
+    "shop.QueryShapesTest.Sku" : {
+      "type" : "string",
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Sku"
+    },
+    "shop.QueryShapesTest.Switch" : {
+      "anyOf" : [ {
+        "$ref" : "#/$defs/shop.QueryShapesTest.Switch.On"
+      }, {
+        "$ref" : "#/$defs/shop.QueryShapesTest.Switch.Off"
+      } ],
+      "x-wow-type-id" : {
+        "property" : "state"
+      },
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch"
+    },
+    "shop.QueryShapesTest.Switch.Off" : {
+      "type" : "object",
+      "properties" : {
+        "state" : {
+          "const" : "off"
+        }
+      },
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$Off",
+      "required" : [ "state" ]
+    },
+    "shop.QueryShapesTest.Switch.On" : {
+      "type" : "object",
+      "properties" : {
+        "since" : {
+          "type" : "integer",
+          "format" : "int64"
+        },
+        "state" : {
+          "const" : "on"
+        }
+      },
+      "required" : [ "since", "state" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch$On"
+    },
+    "shop.QueryShapesTest.Tagged" : {
+      "anyOf" : [ {
+        "$ref" : "#/$defs/shop.QueryShapesTest.Tagged.Circle"
+      }, {
+        "$ref" : "#/$defs/shop.QueryShapesTest.Tagged.Square"
+      } ],
+      "x-wow-type-id" : {
+        "property" : "kind"
+      },
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged"
+    },
+    "shop.QueryShapesTest.Tagged.Circle" : {
+      "type" : "object",
+      "properties" : {
+        "kind" : {
+          "const" : "circle"
+        },
+        "radius" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "kind", "radius" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Circle"
+    },
+    "shop.QueryShapesTest.Tagged.Square" : {
+      "type" : "object",
+      "properties" : {
+        "kind" : {
+          "const" : "square"
+        },
+        "side" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "kind", "side" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged$Square"
+    },
+    "shop.QueryShapesTest.Timed" : {
+      "type" : "object",
+      "properties" : {
+        "at" : {
+          "type" : "integer",
+          "format" : "int64",
+          "x-wow-temporal" : {
+            "unit" : "seconds"
+          }
+        }
+      },
+      "required" : [ "at" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Timed"
     }
   }
 }

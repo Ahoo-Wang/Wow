@@ -72,13 +72,13 @@ import tools.jackson.module.kotlin.KotlinModule
  * - The body of each system command the fragment lists (`wow.lifecycle.TransferOwner`, `wow.snapshot.RebuildSnapshot`,
  *   `wow.schedule.EnableJob`) is a definition keyed by that full name, introspected from its class (`SYSTEM_BODIES`) like
  *   a command's.
- * - Every type the fragment refers to, and every type referred to more than once, is a definition, written under its
- *   JVM binary name (`a.b.Outer$Inner`; a parameterized one as `a.b.Page(a.b.Item)`, an argument nullable where it is
- *   used followed by `?`, `a.b.Box(java.lang.String?)`), as the fragment's references name it, and keyed by what it is
- *   once all are written ([NeutralSchemaKeys]); a type referred to once is inlined. A nullable reference to a
- *   definition is `anyOf` of `{"type": "null"}` and the reference, and no key names a nullable variant of a type. A
- *   property's list, set, object array or map is no named type: it is written where it is used, each element or value
- *   nullable as its Kotlin type argument is.
+ * - Every type the fragment refers to, and every class, enumeration and polymorphic type those hold, is one
+ *   definition, however often it is used, written under its JVM binary name (`a.b.Outer$Inner`; a parameterized one as
+ *   `a.b.Page(a.b.Item)`, an argument nullable where it is used followed by `?`, `a.b.Box(java.lang.String?)`), as the
+ *   fragment's references name it, and keyed by what it is once all are written ([NeutralSchemaKeys]). A nullable
+ *   reference to a definition is `anyOf` of `{"type": "null"}` and the reference, and no key names a nullable variant
+ *   of a type. A scalar and a property's list, set, array or map are no named types: each is written where it is used,
+ *   an element or a value nullable as its Kotlin type argument is.
  * - A custom serializer is opaque to introspection: [schemaOverrides] gives the schema of such a class, by binary
  *   name, or of such a property, by its declaring class's binary name, `#` and its declared name, and the generation
  *   stops for one until it has it ([DeclaredSchemas]). So it does for a value type (a Kotlin value class, a class or
@@ -399,9 +399,13 @@ internal class SchemaIntrospector(
          * ([Baseline.GENERATOR_REVISION]), so a later Wow release that changes how schemas are generated bumps this
          * number and the gate reports the generator-revision change instead of false breaking changes (#8551).
          */
-        const val REVISION: Int = 2
+        const val REVISION: Int = 3
 
-        /** The earliest one still compared with this, as each later one only says more: 2 how Jackson reads a class ([JsonReading.SINCE]). */
+        /**
+         * The earliest one still compared with this, as the comparison reads what each later one says: 2 how Jackson
+         * reads a class ([JsonReading.SINCE]); 3 each class once, as a definition of its own, and where a union has its
+         * type id (`x-wow-type-id`), what revision 2 spelled otherwise being read as the same (#10484).
+         */
         const val COMPARED_SINCE: Int = 1
 
         /** The body classes of the system commands a fragment may list, by their full names. */

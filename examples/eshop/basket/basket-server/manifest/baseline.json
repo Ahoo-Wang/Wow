@@ -1,7 +1,7 @@
 {
   "format" : 1,
   "line" : 10,
-  "generatorRevision" : 2,
+  "generatorRevision" : 3,
   "service" : {
     "name" : "eshop-basket-service"
   },
@@ -535,6 +535,7 @@
     },
     "eshop-basket.basket.BasketCleared" : {
       "type" : "object",
+      "properties" : { },
       "title" : "The basket was cleared",
       "x-wow-class" : "me.ahoo.wow.example.eshop.basket.api.basket.BasketCleared"
     },
@@ -604,11 +605,13 @@
     },
     "eshop-basket.basket.CheckoutBasket" : {
       "type" : "object",
+      "properties" : { },
       "title" : "Check the basket out",
       "x-wow-class" : "me.ahoo.wow.example.eshop.basket.api.basket.CheckoutBasket"
     },
     "eshop-basket.basket.ClearBasket" : {
       "type" : "object",
+      "properties" : { },
       "title" : "Clear the basket",
       "x-wow-class" : "me.ahoo.wow.example.eshop.basket.api.basket.ClearBasket"
     },
@@ -625,11 +628,13 @@
     },
     "wow.lifecycle.DeleteAggregate" : {
       "type" : "object",
+      "properties" : { },
       "description" : "Marks the aggregate deleted; its events stay in the log.",
       "x-wow-class" : "me.ahoo.wow.api.lifecycle.DeleteAggregate"
     },
     "wow.lifecycle.RestoreAggregate" : {
       "type" : "object",
+      "properties" : { },
       "description" : "Takes back the deletion of a deleted aggregate.",
       "x-wow-class" : "me.ahoo.wow.api.lifecycle.RestoreAggregate"
     },

@@ -1,7 +1,7 @@
 {
   "format" : 1,
   "line" : 10,
-  "generatorRevision" : 2,
+  "generatorRevision" : 3,
   "service" : {
     "name" : "eshop-inventory-service"
   },
@@ -597,11 +597,13 @@
     },
     "wow.lifecycle.DeleteAggregate" : {
       "type" : "object",
+      "properties" : { },
       "description" : "Marks the aggregate deleted; its events stay in the log.",
       "x-wow-class" : "me.ahoo.wow.api.lifecycle.DeleteAggregate"
     },
     "wow.lifecycle.RestoreAggregate" : {
       "type" : "object",
+      "properties" : { },
       "description" : "Takes back the deletion of a deleted aggregate.",
       "x-wow-class" : "me.ahoo.wow.api.lifecycle.RestoreAggregate"
     },
@@ -618,6 +620,7 @@
     },
     "wow.schedule.DisableJob" : {
       "type" : "object",
+      "properties" : { },
       "x-wow-class" : "me.ahoo.wow.api.schedule.DisableJob"
     },
     "wow.schedule.EnableJob" : {
@@ -647,9 +650,7 @@
           "anyOf" : [ {
             "type" : "null"
           }, {
-            "type" : "string",
-            "enum" : [ "coalesce", "catch-up" ],
-            "x-wow-class" : "me.ahoo.wow.api.schedule.Misfire"
+            "$ref" : "#/$defs/wow.schedule.Misfire"
           } ]
         },
         "timeZone" : {
@@ -657,6 +658,11 @@
         }
       },
       "x-wow-class" : "me.ahoo.wow.api.schedule.JobRule"
+    },
+    "wow.schedule.Misfire" : {
+      "type" : "string",
+      "enum" : [ "coalesce", "catch-up" ],
+      "x-wow-class" : "me.ahoo.wow.api.schedule.Misfire"
     },
     "wow.schedule.RescheduleJob" : {
       "type" : "object",

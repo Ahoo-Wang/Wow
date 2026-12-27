@@ -293,8 +293,16 @@ class QueryAliasShapesTest {
     @Test
     fun `the shapes walk every branch the reader reads`() {
         val defs = mapper.writeValueAsString(shapes.values.map(::defsOf))
-        listOf("\"anyOf\"", "\"allOf\"", "\"prefixItems\"", "\"additionalProperties\"", "\"writeOnly\"", "\"old.box\"")
+        listOf(
+            "\"anyOf\"",
+            "\"x-wow-type-id\"",
+            "\"prefixItems\"",
+            "\"additionalProperties\"",
+            "\"writeOnly\"",
+            "\"old.box\""
+        )
             .forEach { keyword -> defs.assert().describedAs(keyword).contains(keyword) }
+        defs.assert().doesNotContain("\"allOf\"")
     }
 
     private companion object {

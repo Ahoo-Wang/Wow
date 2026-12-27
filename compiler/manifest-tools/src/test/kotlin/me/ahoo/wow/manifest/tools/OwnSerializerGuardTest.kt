@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.manifest.tools.model.WrittenModels
@@ -196,6 +197,13 @@ class OwnSerializerGuardTest {
         )
     }
 
+    /** The definition the last property of [state] refers to, without what the build says of its class and reader. */
+    private fun lastDefinition(completed: Manifest, state: Class<*>): Map<*, *> {
+        val property = (defOf(completed, state)["properties"] as Map<*, *>).values.last() as Map<*, *>
+        val definition = completed.defs.getValue(Manifest.schemaKey(property["\$ref"] as String)) as Map<*, *>
+        return definition.filterKeys { it != "x-wow-class" && it != "x-wow-json-reader" }
+    }
+
     @Test
     fun `an interface, an abstract class or an enum with a serializer of its own should have its schema declared`() {
         refused(ShapeState::class.java, Shape::class.java)
@@ -250,21 +258,15 @@ class OwnSerializerGuardTest {
             ReadablePriceState::class.java to ReadablePrice::class.java,
             ReadablePointState::class.java to ReadablePoint::class.java,
         ).forEach { (state, type) ->
-            val schema = defOf(declaring.complete(stateFragment(state)), state)["properties"] as Map<*, *>
-            val property = schema.values.last() as Map<*, *>
-            property.filterKeys { it != "x-wow-class" && it != "x-wow-json-reader" }.assert()
+            lastDefinition(declaring.complete(stateFragment(state)), state).assert()
                 .isEqualTo(JsonMapper.builder().build().readValue(declared.getValue(type.name), Map::class.java))
         }
         warnings.assert().isEmpty()
 
-        val shapeSchema = defOf(
-            declaring.complete(stateFragment(ReadableShapeState::class.java)),
-            ReadableShapeState::class.java,
-        )["properties"] as Map<*, *>
         val expectedShapeSchema = JsonMapper.builder().build()
             .readValue(declared.getValue(ReadableShape::class.java.name), Map::class.java)
-        (shapeSchema.values.last() as Map<*, *>).filterKeys { it != "x-wow-class" && it != "x-wow-json-reader" }
-            .assert().isEqualTo(expectedShapeSchema)
+        val shapeCompleted = declaring.complete(stateFragment(ReadableShapeState::class.java))
+        lastDefinition(shapeCompleted, ReadableShapeState::class.java).assert().isEqualTo(expectedShapeSchema)
         warnings.assert().hasSize(1)
         warnings.single().assert().contains(ReadableShape::class.java.name, "it is an interface")
     }

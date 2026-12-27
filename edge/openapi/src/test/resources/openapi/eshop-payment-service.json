@@ -3626,6 +3626,36 @@
             },
             "uniqueItems" : true
           },
+          "x-wow-type-id" : {
+            "oneOf" : [ {
+              "type" : "object",
+              "properties" : {
+                "property" : {
+                  "type" : "string",
+                  "minLength" : 1
+                },
+                "default" : {
+                  "type" : "string",
+                  "minLength" : 1
+                }
+              },
+              "required" : [ "property" ],
+              "additionalProperties" : false
+            }, {
+              "type" : "object",
+              "properties" : {
+                "wrapper" : {
+                  "enum" : [ "object", "array" ]
+                },
+                "default" : {
+                  "type" : "string",
+                  "minLength" : 1
+                }
+              },
+              "required" : [ "wrapper" ],
+              "additionalProperties" : false
+            } ]
+          },
           "$comment" : {
             "type" : "string"
           },
@@ -6180,6 +6210,10 @@
         },
         "required" : [ "ids" ]
       },
+      "eshop-payment.PaymentStatus" : {
+        "type" : "string",
+        "enum" : [ "REQUESTED", "SUCCEEDED", "FAILED", "REFUNDED" ]
+      },
       "eshop-payment.payment" : {
         "type" : "object",
         "properties" : {
@@ -6197,8 +6231,7 @@
             "type" : [ "string", "null" ]
           },
           "status" : {
-            "type" : "string",
-            "enum" : [ "REQUESTED", "SUCCEEDED", "FAILED", "REFUNDED" ]
+            "$ref" : "#/components/schemas/eshop-payment.PaymentStatus"
           },
           "transactionId" : {
             "type" : [ "string", "null" ]
@@ -6306,10 +6339,12 @@
       },
       "wow.lifecycle.DeleteAggregate" : {
         "type" : "object",
+        "properties" : { },
         "description" : "Marks the aggregate deleted; its events stay in the log."
       },
       "wow.lifecycle.RestoreAggregate" : {
         "type" : "object",
+        "properties" : { },
         "description" : "Takes back the deletion of a deleted aggregate."
       },
       "wow.lifecycle.TransferOwner" : {

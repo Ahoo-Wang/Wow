@@ -4602,6 +4602,36 @@
             },
             "uniqueItems" : true
           },
+          "x-wow-type-id" : {
+            "oneOf" : [ {
+              "type" : "object",
+              "properties" : {
+                "property" : {
+                  "type" : "string",
+                  "minLength" : 1
+                },
+                "default" : {
+                  "type" : "string",
+                  "minLength" : 1
+                }
+              },
+              "required" : [ "property" ],
+              "additionalProperties" : false
+            }, {
+              "type" : "object",
+              "properties" : {
+                "wrapper" : {
+                  "enum" : [ "object", "array" ]
+                },
+                "default" : {
+                  "type" : "string",
+                  "minLength" : 1
+                }
+              },
+              "required" : [ "wrapper" ],
+              "additionalProperties" : false
+            } ]
+          },
           "$comment" : {
             "type" : "string"
           },
@@ -7182,29 +7212,32 @@
         },
         "required" : [ "productId", "quantity", "unitPrice" ]
       },
+      "eshop-basket.OrderItem" : {
+        "type" : "object",
+        "properties" : {
+          "productId" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32",
+            "exclusiveMinimum" : 0
+          },
+          "unitPrice" : {
+            "type" : "number",
+            "format" : "decimal",
+            "exclusiveMinimum" : 0
+          }
+        },
+        "required" : [ "productId", "quantity", "unitPrice" ]
+      },
       "eshop-basket.SubmitOrder" : {
         "type" : "object",
         "properties" : {
           "items" : {
             "type" : "array",
             "items" : {
-              "type" : "object",
-              "properties" : {
-                "productId" : {
-                  "type" : "string"
-                },
-                "quantity" : {
-                  "type" : "integer",
-                  "format" : "int32",
-                  "exclusiveMinimum" : 0
-                },
-                "unitPrice" : {
-                  "type" : "number",
-                  "format" : "decimal",
-                  "exclusiveMinimum" : 0
-                }
-              },
-              "required" : [ "productId", "quantity", "unitPrice" ]
+              "$ref" : "#/components/schemas/eshop-basket.OrderItem"
             },
             "minItems" : 1
           }
@@ -7263,6 +7296,7 @@
       },
       "eshop-basket.basket.BasketCleared" : {
         "type" : "object",
+        "properties" : { },
         "title" : "The basket was cleared"
       },
       "eshop-basket.basket.BasketItemAdded" : {
@@ -7327,10 +7361,12 @@
       },
       "eshop-basket.basket.CheckoutBasket" : {
         "type" : "object",
+        "properties" : { },
         "title" : "Check the basket out"
       },
       "eshop-basket.basket.ClearBasket" : {
         "type" : "object",
+        "properties" : { },
         "title" : "Clear the basket"
       },
       "eshop-basket.basket.RemoveBasketItem" : {
@@ -7345,10 +7381,12 @@
       },
       "wow.lifecycle.DeleteAggregate" : {
         "type" : "object",
+        "properties" : { },
         "description" : "Marks the aggregate deleted; its events stay in the log."
       },
       "wow.lifecycle.RestoreAggregate" : {
         "type" : "object",
+        "properties" : { },
         "description" : "Takes back the deletion of a deleted aggregate."
       },
       "wow.lifecycle.TransferSpace" : {

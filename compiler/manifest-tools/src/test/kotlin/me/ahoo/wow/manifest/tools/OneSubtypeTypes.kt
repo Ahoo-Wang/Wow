@@ -327,7 +327,7 @@ data class GrowPlainBackCard(val holder: String, val number: GrowNote?)
 
 data class GrowPlainBackHolder(val payment: GrowPlainBackCard)
 
-/** A one-value enum, which the generator writes as a `const` beside the type id. */
+/** A one-value enum, which the generator writes as an `enum` of one beside the type id's `const`. */
 enum class GrowScheme { VISA }
 
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")

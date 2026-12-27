@@ -40,7 +40,7 @@ class NullableReferencesTest {
     /** Referred to non-null once and nullable three times. */
     data class Definition(val name: String)
 
-    /** Referred to once, nullable: written in place, as before. */
+    /** Referred to once, nullable: a definition as any other. */
     data class Once(val x: Int)
 
     /** A parameterized type whose argument is nullable, its key ending in `?`, itself referred to nullable twice. */
@@ -107,7 +107,8 @@ class NullableReferencesTest {
             "$KEY.Level",
             "$KEY.Sensitivity",
             "$KEY.Definition",
-        ).doesNotContain("$KEY.Once", Once::class.java.name)
+            "$KEY.Once",
+        ).doesNotContain(Once::class.java.name)
     }
 
     @Test
@@ -149,11 +150,12 @@ class NullableReferencesTest {
     }
 
     @Test
-    fun `a nullable reference should keep what is written beside it, and a type referred to once stay in place`() {
+    fun `a nullable reference should keep what is written beside it, and a type referred to once is defined in $defs`() {
         property(Reschedule::class.java, "rule").assert()
             .isEqualTo(nullable(Rule::class.java) + ("description" to "When the job runs from now on."))
-        val once = property(Enable::class.java, "once")
-        once["type"].assert().isEqualTo(listOf("object", "null"))
+        property(Enable::class.java, "once").assert().isEqualTo(nullable(Once::class.java))
+        val once = def(Once::class.java)
+        once["type"].assert().isEqualTo("object")
         (once["properties"] as Map<*, *>).keys.assert().containsExactly("x")
     }
 

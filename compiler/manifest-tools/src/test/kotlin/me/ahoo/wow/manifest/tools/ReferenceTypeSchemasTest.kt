@@ -121,7 +121,7 @@ class ReferenceTypeSchemasTest {
         val manifest = complete(IbanReferenceState::class.java, declared)
         val iban = propertyOf(manifest, IbanReferenceState::class.java, "iban")
         iban.keys.assert().contains(QueryKeywords.SENSITIVE_KEYWORD)
-        valueOf(manifest, iban)["type"].assert().isEqualTo(listOf("string", "null"))
+        valueOf(manifest, iban)["type"].assert().isEqualTo("string")
         takesNull(iban).assert().isTrue()
     }
 
