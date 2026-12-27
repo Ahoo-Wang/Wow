@@ -208,6 +208,85 @@ class DeclaredTypeProbeEdgeCasesTest {
 
     class NullWritingAtomicInlineState(val id: String, val code: NullWritingAtomicInline)
 
+    @JsonSerialize(using = NullWritingAbsentInlineWriter::class)
+    @JsonDeserialize(using = NullReadingAbsentInlineReader::class)
+    @JvmInline
+    value class NullWritingAbsentInline(val inner: UnbuildableElement?)
+
+    class NullWritingAbsentInlineWriter : ValueSerializer<NullWritingAbsentInline>() {
+        override fun serialize(value: NullWritingAbsentInline, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeNull()
+        }
+    }
+
+    class NullReadingAbsentInlineReader : ValueDeserializer<NullWritingAbsentInline>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): NullWritingAbsentInline =
+            NullWritingAbsentInline(null)
+    }
+
+    class NullWritingAbsentInlineState(val id: String, val code: NullWritingAbsentInline)
+
+    @JsonSerialize(using = NullWritingEmptyOptWriter::class)
+    @JsonDeserialize(using = NullReadingEmptyOptReader::class)
+    @JvmInline
+    value class NullWritingEmptyOpt(val inner: Optional<UnbuildableElement>)
+
+    class NullWritingEmptyOptWriter : ValueSerializer<NullWritingEmptyOpt>() {
+        override fun serialize(value: NullWritingEmptyOpt, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeNull()
+        }
+    }
+
+    class NullReadingEmptyOptReader : ValueDeserializer<NullWritingEmptyOpt>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): NullWritingEmptyOpt =
+            NullWritingEmptyOpt(Optional.empty())
+    }
+
+    class NullWritingEmptyOptState(val id: String, val code: NullWritingEmptyOpt)
+
+    @JsonSerialize(using = NullWritingEmptyAtomicWriter::class)
+    @JsonDeserialize(using = NullReadingEmptyAtomicReader::class)
+    @JvmInline
+    value class NullWritingEmptyAtomic(val inner: AtomicReference<UnbuildableElement>)
+
+    class NullWritingEmptyAtomicWriter : ValueSerializer<NullWritingEmptyAtomic>() {
+        override fun serialize(value: NullWritingEmptyAtomic, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeNull()
+        }
+    }
+
+    class NullReadingEmptyAtomicReader : ValueDeserializer<NullWritingEmptyAtomic>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): NullWritingEmptyAtomic =
+            NullWritingEmptyAtomic(AtomicReference(null))
+    }
+
+    class NullWritingEmptyAtomicState(val id: String, val code: NullWritingEmptyAtomic)
+
+    @Test
+    fun `absent inline wrappers serialized as JSON null do not refuse and warn on member verification`() {
+        val warnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(NullWritingAbsentInline::class.java.name to stringSchema),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(NullWritingAbsentInlineState::class.java))
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(NullWritingEmptyOpt::class.java.name to stringSchema),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(NullWritingEmptyOptState::class.java))
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(NullWritingEmptyAtomic::class.java.name to stringSchema),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(NullWritingEmptyAtomicState::class.java))
+        warnings.size.assert().isEqualTo(3)
+        warnings.all { "its base sample could not be round-tripped for member verification" in it }.assert().isTrue()
+    }
+
     @Test
     fun `throwing command writer and null-writing non-empty inline wrappers refuse`() {
         assertThrows<IllegalStateException>("ThrowingCmd") {
