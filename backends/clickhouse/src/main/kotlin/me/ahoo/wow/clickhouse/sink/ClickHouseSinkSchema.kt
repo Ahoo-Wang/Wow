@@ -102,8 +102,8 @@ data class ClickHouseObject(
  *   inserted ([computed]): its replacing order, an access column per access attribute ([accessColumns]), then a flat
  *   column per top-level scalar of the state ([flatColumns]), each with its fingerprint in its comment.
  * - `<ctx>__<agg>__events`, a ReplacingMergeTree ordered by `(tenant_id, aggregate_id, version, event_index)`, one row
- *   per event: filled by `<ctx>__<agg>__events_mv`, which `ARRAY JOIN`s the
- *   base table's `events`; under the same TTL.
+ *   per event, `event_index` its stored position in the commit counted from 1: filled by `<ctx>__<agg>__events_mv`,
+ *   which `ARRAY JOIN`s the base table's `events`; under the same TTL.
  * - `<ctx>__<agg>__state_flat`, a view of `_state FINAL`: the system columns and the flat columns `_state` computes
  *   ([FlatColumns]); its definition's [flatFingerprint] and those of the writers before it are kept
  *   in its comment ([FlatLineage]), so that during a rolling upgrade an older writer leaves a newer
@@ -177,10 +177,13 @@ class ClickHouseSinkSchema(
     internal fun stateViewSelect(source: String = qualified(stateEvents)): String =
         "SELECT ${STATE_COLUMNS.joinToString(", ") { it.name }}\nFROM $source"
 
-    /** The `SELECT` query of [eventsView] reading from [source]. */
+    /**
+     * The `SELECT` query of [eventsView] reading from [source]. An event's `event_index` is its stored position in the
+     * commit counted from 1 (`event.index + 1`), never its place among the events the row holds: a commit replayed
+     * after the model retired one of its events gives the others the keys they had.
+     */
     internal fun eventsViewSelect(source: String = qualified(stateEvents)): String =
-        "SELECT ${EVENT_SELECT.joinToString(", ")}\nFROM $source\n" +
-            "ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index"
+        "SELECT ${EVENT_SELECT.joinToString(", ")}\nFROM $source\nARRAY JOIN events AS event"
 
     /**
      * The materialized view the Sink expects for [name], reading from [source] and writing to [target] (defaulting to
@@ -359,7 +362,11 @@ class ClickHouseSinkSchema(
             ClickHouseColumn("operator_id", "String"),
             ClickHouseColumn("operator_tenant_id", "String"),
             ClickHouseColumn("operator_acted_elsewhere", "Bool"),
-            ClickHouseColumn("events", "Array(Tuple(name LowCardinality(String), revision UInt32, body String))"),
+            // `index` is the event's 0-based stored position in its commit (`StateEventPayload.index`).
+            ClickHouseColumn(
+                "events",
+                "Array(Tuple(name LowCardinality(String), revision UInt32, body String, index UInt32))",
+            ),
             ClickHouseColumn("state", "String"),
             ClickHouseColumn("schema_fingerprint", "String"),
             ClickHouseColumn("state_numbers", "Map(String, String)"),
@@ -439,7 +446,7 @@ class ClickHouseSinkSchema(
 
         private val EVENT_SELECT: List<String> = EVENT_COLUMNS.map {
             when (it.name) {
-                "event_index" -> "toUInt32(event_index) AS event_index"
+                "event_index" -> "toUInt32(event.index + 1) AS event_index"
                 "event_name" -> "event.name AS event_name"
                 "event_revision" -> "event.revision AS event_revision"
                 "body" -> "event.body AS body"

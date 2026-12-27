@@ -85,8 +85,8 @@ class ClickHouseSinkMaterializedViewTest {
         execute("DROP VIEW `$database`.`shop__order__events_mv`")
         val schema = sinks().schemaOf(ORDER)
         val altered = schema.ddl[4].replace(
-            "ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)",
-            "ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index WHERE 1 = 0)",
+            "ARRAY JOIN events AS event)",
+            "ARRAY JOIN events AS event WHERE 1 = 0)",
         )
         execute(altered)
         listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->

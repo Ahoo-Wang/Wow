@@ -51,7 +51,7 @@ import java.time.format.DateTimeFormatter
  * | `correlation_id`, `causation_id` | the causation, empty when none |
  * | `headers` | the request facts, leaving out `remote_ip` and `user_agent` unless `includeClientFacts` is true; in the history only |
  * | `operator_id`, `operator_tenant_id`, `operator_acted_elsewhere` | the operator; empty and false when none |
- * | `events` | each event's `(name, revision, body)`, the body as JSON text; in the history only |
+ * | `events` | each event's `(name, revision, body, index)`: the body as JSON text, and its 0-based stored position in the commit ([StateEventPayload.index], or its place in the record when null); in the history only |
  * | `state`, `schema_fingerprint` | the state as JSON text and its schema's fingerprint; empty without the state |
  * | `state_numbers` | the exact text of each top-level number of the state, which `_state_flat` reads exact numbers from |
  * | `access_as_of` | the version the access attributes are of ([StateEventRecord.accessVersion]); 0 when the record has none |
@@ -271,11 +271,12 @@ internal object ClickHouseRows {
         generator.writeBooleanProperty("operator_acted_elsewhere", record.operator?.actedElsewhere ?: false)
         if (history) {
             generator.writeArrayPropertyStart("events")
-            record.events.forEach { event ->
+            record.events.forEachIndexed { at, event ->
                 generator.writeStartObject()
                 generator.writeStringProperty("name", event.name)
                 generator.writeNumberProperty("revision", event.revision)
                 generator.writeStringProperty("body", textOf(event))
+                generator.writeNumberProperty("index", event.index ?: at)
                 generator.writeEndObject()
             }
             generator.writeEndArray()

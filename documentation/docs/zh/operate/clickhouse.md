@@ -126,7 +126,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events`
     `operator_id` String CODEC(ZSTD(1)),
     `operator_tenant_id` String CODEC(ZSTD(1)),
     `operator_acted_elsewhere` Bool,
-    `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String)) CODEC(ZSTD(1)),
+    `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String, index UInt32)) CODEC(ZSTD(1)),
     `state` String CODEC(ZSTD(1)),
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
@@ -212,9 +212,9 @@ FROM `default`.`shop__order__state_events`)
 COMMENT 'wow-sink-format:1';
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__events_mv` TO `default`.`shop__order__events` AS
-(SELECT id, tenant_id, aggregate_id, version, toUInt32(event_index) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
+(SELECT id, tenant_id, aggregate_id, version, toUInt32(event.index + 1) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
 FROM `default`.`shop__order__state_events`
-ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
+ARRAY JOIN events AS event)
 COMMENT 'wow-sink-format:1';
 
 CREATE OR REPLACE VIEW `default`.`shop__order__state_flat` AS
@@ -250,13 +250,13 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 | `correlation_id`、`causation_id` | 根命令的 id 和直接原因；调用方直接发出的命令则为空 |
 | `headers` | 命令携带的请求事实，默认不含 `remote_ip` 与 `user_agent`（审计需要时设置 `wow.clickhouse.sink.include-client-facts: true` 保留）；仅 `_state_events` 有 |
 | `operator_id`、`operator_tenant_id`、`operator_acted_elsewhere` | 谁提交的；没有时为空和 false |
-| `events` | 这次提交的事件，每个是 `(name, revision, body)`，body 即事件的数据，为 JSON 文本；仅 `_state_events` 有 |
+| `events` | 这次提交的事件，每个是 `(name, revision, body, index)`：body 即事件的数据，为 JSON 文本；index 是事件在提交中的存储位置，从 0 开始；仅 `_state_events` 有 |
 | `state`、`schema_fingerprint` | 提交之后的状态（JSON 文本）和这段 JSON 的形状的指纹，指纹还会写明计算状态时略过的字段（[线上协议](../reference/protocols#snapshot)）；发布事件但不带状态的聚合（`publishState = false`）也有，因为数仓是服务自己的。大的状态每次提交都在 `_state_events` 占一份空间：`history.ttl` 让它只留一段时间，`history.enabled: false` 只留当前状态。它也占堆，每个等待插入的提交一份（[Sink 多久插入一次](#how-often-the-sink-inserts)） |
 | `state_numbers` | 状态每个顶层数字的原文，`_state_flat` 从中读取精确的数 |
 | `access_as_of` | 访问属性所属的聚合版本；没有访问属性的行为 0 |
 | `access_as_of_epoch` | 访问属性所属的遍历纪元；没有遍历声明写入时为 0 |
 
-**`_events`**，每个事件一行：`event_index`（事件在它所属提交中的位置，从 1 开始）、`event_name`、`event_revision` 和 `body`（事件的数据），以及这次提交的 `id`、`tenant_id`、`aggregate_id`、`version`、`command_id`、`request_id`、`command_type`、`commit_time`、`owner_id`、`space_id`、`correlation_id` 和 `causation_id`。
+**`_events`**，每个事件一行：`event_index`（事件在它所属提交中的存储位置，从 1 开始，即 `events` 中的 `index` 加 1；同一提交中靠前的事件日后退役，它也不变）、`event_name`、`event_revision` 和 `body`（事件的数据），以及这次提交的 `id`、`tenant_id`、`aggregate_id`、`version`、`command_id`、`request_id`、`command_type`、`commit_time`、`owner_id`、`space_id`、`correlation_id` 和 `causation_id`。
 
 **`_state` 的计算列。** 在存储列之后，`_state` 还有 ClickHouse 在插入一行时由它们计算的列（`MATERIALIZED`）：任何插入都不设置它们，`SELECT *` 也不包含它们，所以要按名字读。每一列的注释记着它的类型与表达式的指纹（`wow:<指纹>`）。它们是：
 
@@ -395,7 +395,7 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events_local` ON CLUSTE
     `operator_id` String CODEC(ZSTD(1)),
     `operator_tenant_id` String CODEC(ZSTD(1)),
     `operator_acted_elsewhere` Bool,
-    `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String)) CODEC(ZSTD(1)),
+    `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String, index UInt32)) CODEC(ZSTD(1)),
     `state` String CODEC(ZSTD(1)),
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
@@ -500,9 +500,9 @@ FROM `default`.`shop__order__state_events_local`)
 COMMENT 'wow-sink-format:1';
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__events_mv` ON CLUSTER '{cluster}' TO `default`.`shop__order__events_local` AS
-(SELECT id, tenant_id, aggregate_id, version, toUInt32(event_index) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
+(SELECT id, tenant_id, aggregate_id, version, toUInt32(event.index + 1) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
 FROM `default`.`shop__order__state_events_local`
-ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
+ARRAY JOIN events AS event)
 COMMENT 'wow-sink-format:1';
 
 CREATE OR REPLACE VIEW `default`.`shop__order__state_flat` ON CLUSTER '{cluster}' AS
@@ -579,7 +579,7 @@ Sink 是一个有自己检查点的订阅，所以数仓从来不是任何东西
 3. 把 `wow.clickhouse.sink.generation` 设为运行过的最高代数加一；最高代数可能比当前配置的值更高（`GET /wow/ops/subscriptions` 会在 `orphans` 里列出它）。默认是 2，所以第一次调高是调到 3。每个 `wow.subscriptions.[…wow.clickhouse-sink@<n>.<aggregate>]` 配置项也要一起改名：留在旧代数名字下的配置项会让启动被拒绝。
 4. 滚动重启节点。
 
-Sink 随后作为新的订阅 `wow.clickhouse-sink@<n>.<aggregate>` 运行，它写的每个流一个，各自从日志开头写起；在 `ddl: auto` 下，它在第一次插入之前重新建表；在 `ddl: validate` 下，滚动重启节点前须先建好空的替代建表与视图（新一代的检查点从 0 开始，启动会拒绝缺失的表）。代数只能调高：调低会续用那一代的检查点，已删除的不会再写。节点滚动期间新旧两代都在写，表会像吸收重放一样吸收它：它们的 `ReplacingMergeTree` 引擎以提交的 `ref@version` 为键，每个提交只留一份。不删表就调高代数，新一代会把每个提交再写一遍，表会把第二份合并掉。这不会刷新 `_state` 中访问遍历盖过章的行：它留在重新写入的提交行之上，状态和扁平列也不变；要重新填充 `_state`，先删掉它和 `_state_mv`。上次填充之后有事件退役时，这一合并对 `_events` 也不成立：`event_index` 只对留下的事件编号，因此在包含多条事件的提交中，退役事件之后的事件会往前移一位写入，而旧的最后一行留在表里，连带 `FINAL` 的查询也会把那条事件多算一次（只删了 `_state` 时同样如此）；如果上次填充之后有事件退役，在调高代数之前也要把 `_events` 和 `_events_mv` 一并删掉。对历史表，带 `FINAL` 的读取（扁平视图就是这样读的）立刻只数到每个提交和事件一次（除非有事件退役而未删除 `_events`），不带 `FINAL` 读表则可能在 ClickHouse 合并分片之前数到两次。旧一代的检查点留着，它停放的条目也留着：每个节点首次启动时以旧名字告警它们，`GET /wow/ops/subscriptions` 把它们列为 `orphans`（[改名与回卷](./ops-console#rename-and-rewind)）。这些停放条目属于已清空的目标：在 ops 控制台里跳过它们。调低代数，较高的那一代也会这样显示为遗留，这正是代数只能调高的原因。
+Sink 随后作为新的订阅 `wow.clickhouse-sink@<n>.<aggregate>` 运行，它写的每个流一个，各自从日志开头写起；在 `ddl: auto` 下，它在第一次插入之前重新建表；在 `ddl: validate` 下，滚动重启节点前须先建好空的替代建表与视图（新一代的检查点从 0 开始，启动会拒绝缺失的表）。代数只能调高：调低会续用那一代的检查点，已删除的不会再写。节点滚动期间新旧两代都在写，表会像吸收重放一样吸收它：它们的 `ReplacingMergeTree` 引擎以提交的 `ref@version` 为键，每个提交只留一份。不删表就调高代数，新一代会把每个提交再写一遍，表会把第二份合并掉。这不会刷新 `_state` 中访问遍历盖过章的行：它留在重新写入的提交行之上，状态和扁平列也不变；要重新填充 `_state`，先删掉它和 `_state_mv`。上次填充之后有事件退役时，这一合并对 `_events` 同样成立：提交中留下的每个事件都保持其存储位置的 `event_index`，重新写入的行替换它先前的那一行，带 `FINAL` 的查询既不会看到它移位，也不会把它多算一次。重放替换不掉的是退役事件自己先前写下的行，因为不会再有写入覆盖它：它留在 `_events` 中，直到 `history.ttl` 让它过期，或者你在调高代数之前把 `_events` 和 `_events_mv` 也一并删掉。对历史表，带 `FINAL` 的读取（扁平视图就是这样读的）立刻只数到每个提交和事件一次，不带 `FINAL` 读表则可能在 ClickHouse 合并分片之前数到两次。旧一代的检查点留着，它停放的条目也留着：每个节点首次启动时以旧名字告警它们，`GET /wow/ops/subscriptions` 把它们列为 `orphans`（[改名与回卷](./ops-console#rename-and-rewind)）。这些停放条目属于已清空的目标：在 ops 控制台里跳过它们。调低代数，较高的那一代也会这样显示为遗留，这正是代数只能调高的原因。
 
 **分析目录的数据集，如果它读取的表里有列换了类型**（例如 `Float64` 现在是 `Decimal(76, 38)`），要重新发布之后才能读取。它们的视图是按原来的类型建的，而 ClickHouse 什么也不说：视图给出的值被强制转换成建视图时的类型，0.1 变成 0.09999999999999999；两个小数相乘则超出它们的位数。分析目录读到新表之后，即新表建好后的一个 `refresh-interval`（30 秒）之内，就停止提供这些数据集，并写明换了类型的每一列（[源改变时](../data/datasets#when-a-source-changes)）。在那之前，原来的视图会在新表上给出答案：重建期间请让分析目录的服务保持运行，重新发布之前不要采信这种数据集的任何数字。设了 `wow.analytics.catalog.watch.enabled: false` 时，它完全注意不到类型的改变，重新发布的数据集仍按原来的类型编译：请先打开它。
 

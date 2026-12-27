@@ -29,8 +29,13 @@ import me.ahoo.wow.query.schema.MaskRule
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import java.lang.reflect.Modifier
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.io.path.isDirectory
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.nameWithoutExtension
 
 /**
  * What a node of one 10.x version does with a value a catalog of a later one writes. A change to any of these changes
@@ -170,6 +175,112 @@ class PublicationUnknownValuesTest {
             publication("null", at).assert().isEqualTo(publication("null", ""))
             publication("1", at).hashCode().assert().isNotEqualTo(publication("null", at).hashCode())
         }
+    }
+
+    /**
+     * A publication of one of each message it can hold, the one of class [at] with a member this node does not know,
+     * `new`, whose JSON is [value].
+     */
+    private fun publicationWith(at: Class<out UnknownAware>, value: String): DecodedPublication {
+        fun new(holder: Class<out UnknownAware>): String = if (holder == at) ""","new":$value""" else ""
+        val decimal = """{"type":"DECIMAL","scale":2${new(PublicationSemantic::class.java)}}"""
+        val sensitive = """{"level":"display"${new(PublicationSensitivity::class.java)}}"""
+        val filter = """{"field":"status","value":"PAID"${new(PublicationMetricFilter::class.java)}}"""
+        return decodeJson(
+            """{"name":"shop.orders","context":"shop","dataset":"orders"${new(Publication::class.java)},
+            "scope":{"tenantless":true${new(PublicationScope::class.java)}},
+            "schema":{"fields":{
+                "amount":{"types":["decimal"],"semantic":$decimal},
+                "phone":{"types":["string"],"sensitive":$sensitive},
+                "status":{"types":["string"]${new(PublicationField::class.java)}}
+            }${new(PublicationSchema::class.java)}},
+            "storage":{"table":"db.orders"${new(PublicationStorage::class.java)}},
+            "accessSources":[{"alias":"o","context":"shop","aggregate":"order",
+                "accessColumnPrefix":"__access_o_","rawAccessColumn":"__access_o__raw"
+                ${new(PublicationAccessSource::class.java)}}],
+            "metrics":[{"name":"paid","metric":"count","filter":$filter${new(PublicationMetric::class.java)}},
+                {"name":"rows","metric":"sum","field":"amount"}]}""",
+        )
+    }
+
+    @Test
+    fun `a member this node does not know on the scope or on a sensitivity withholds for the protection`() {
+        listOf(PublicationScope::class.java, PublicationSensitivity::class.java).forEach { holder ->
+            val refused = publicationWith(holder, "\"sealed-value\"") as DecodedPublication.Withheld
+            refused.protection.assert().describedAs(holder.simpleName).isTrue()
+            refused.reason.assert().describedAs(holder.simpleName).contains("new").doesNotContain("sealed-value")
+            // Written null, it says nothing: a node goes on through a rolling upgrade of the catalog.
+            publicationWith(holder, "null").assert().describedAs(holder.simpleName)
+                .isInstanceOf(DecodedPublication.Servable::class.java)
+        }
+    }
+
+    @Test
+    fun `a member this node does not know on the filter of a KPI leaves out that KPI alone`() {
+        val holder = PublicationMetricFilter::class.java
+        val decoded = publicationWith(holder, "\"NOT_IN\"") as DecodedPublication.Servable
+        decoded.skippedMetrics.assert().containsExactly("paid")
+        decoded.dataset.metrics.map { it.name }.assert().containsExactly("rows")
+
+        val saysNothing = publicationWith(holder, "null") as DecodedPublication.Servable
+        saysNothing.skippedMetrics.assert().isEmpty()
+        saysNothing.dataset.metrics.map { it.name }.assert().containsExactly("paid", "rows")
+    }
+
+    /**
+     * Each message that keeps the members it does not know is asked for them: one added later without a check would
+     * serve a dataset whose protection the node never read. So the classes are found, not listed: a new one fails here
+     * until it is placed in one of the two sets.
+     */
+    @Test
+    fun `every message that keeps a member it does not know is refused or left out for it`() {
+        val withholds = setOf<Class<out UnknownAware>>(
+            Publication::class.java,
+            PublicationSchema::class.java,
+            PublicationField::class.java,
+            PublicationSemantic::class.java,
+            PublicationSensitivity::class.java,
+            PublicationScope::class.java,
+            PublicationStorage::class.java,
+            PublicationAccessSource::class.java,
+        )
+        val leavesOutTheKpi =
+            setOf<Class<out UnknownAware>>(PublicationMetricFilter::class.java, PublicationMetric::class.java)
+        val holders = withholds + leavesOutTheKpi
+        unknownAwareClasses().assert().isEqualTo(holders)
+
+        withholds.forEach { holder ->
+            val decoded = publicationWith(holder, "1")
+            decoded.assert().describedAs(holder.simpleName).isInstanceOf(DecodedPublication.Withheld::class.java)
+            val refused = decoded as DecodedPublication.Withheld
+            refused.protection.assert().describedAs(holder.simpleName).isTrue()
+            refused.reason.assert().describedAs(holder.simpleName).contains("[new]")
+        }
+        leavesOutTheKpi.forEach { holder ->
+            val decoded = publicationWith(holder, "1")
+            decoded.assert().describedAs(holder.simpleName).isInstanceOf(DecodedPublication.Servable::class.java)
+            (decoded as DecodedPublication.Servable).skippedMetrics.assert().describedAs(holder.simpleName)
+                .containsExactly("paid")
+        }
+        holders.forEach { holder ->
+            val decoded = publicationWith(holder, "null")
+            decoded.assert().describedAs(holder.simpleName).isInstanceOf(DecodedPublication.Servable::class.java)
+            (decoded as DecodedPublication.Servable).skippedMetrics.assert().describedAs(holder.simpleName).isEmpty()
+        }
+    }
+
+    /**
+     * The concrete classes of [UnknownAware] this module compiles. Its constructor is internal, so there are no others.
+     */
+    private fun unknownAwareClasses(): Set<Class<out UnknownAware>> {
+        val base = UnknownAware::class.java
+        val classes = Path.of(base.protectionDomain.codeSource.location.toURI())
+            .resolve(base.packageName.replace('.', '/'))
+        check(classes.isDirectory()) { "The module's classes are read from a directory, not $classes." }
+        return classes.listDirectoryEntries("*.class")
+            .map { Class.forName("${base.packageName}.${it.nameWithoutExtension}", false, base.classLoader) }
+            .filter { base.isAssignableFrom(it) && !Modifier.isAbstract(it.modifiers) }
+            .mapTo(LinkedHashSet()) { it.asSubclass(base) }
     }
 
     @Test

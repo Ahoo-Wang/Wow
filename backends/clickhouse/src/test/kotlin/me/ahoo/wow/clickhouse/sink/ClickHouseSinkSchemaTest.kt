@@ -50,7 +50,7 @@ class ClickHouseSinkSchemaTest {
                 `operator_id` String CODEC(ZSTD(1)),
                 `operator_tenant_id` String CODEC(ZSTD(1)),
                 `operator_acted_elsewhere` Bool,
-                `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String)) CODEC(ZSTD(1)),
+                `events` Array(Tuple(name LowCardinality(String), revision UInt32, body String, index UInt32)) CODEC(ZSTD(1)),
                 `state` String CODEC(ZSTD(1)),
                 `schema_fingerprint` String CODEC(ZSTD(1)),
                 `state_numbers` Map(String, String) CODEC(ZSTD(1)),
@@ -99,11 +99,11 @@ class ClickHouseSinkSchemaTest {
         )
         ddl[4].assert().isEqualTo(
             "CREATE MATERIALIZED VIEW IF NOT EXISTS `analytics`.`shop__order__events_mv` TO `analytics`.`shop__order__events` AS\n" +
-                "(SELECT id, tenant_id, aggregate_id, version, toUInt32(event_index) AS event_index, event.name AS event_name, " +
+                "(SELECT id, tenant_id, aggregate_id, version, toUInt32(event.index + 1) AS event_index, event.name AS event_name, " +
                 "event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, " +
                 "commit_time, owner_id, space_id, correlation_id, causation_id\n" +
                 "FROM `analytics`.`shop__order__state_events`\n" +
-                "ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)\nCOMMENT 'wow-sink-format:1'",
+                "ARRAY JOIN events AS event)\nCOMMENT 'wow-sink-format:1'",
         )
         val schema = ClickHouseSinkSchema(ORDER, "analytics", AggregateSinkOptions(historyTtl = 1.days), flat, 50)
         schema.flatView(FlatLineage(listOf("0a", schema.flatFingerprint))).assert().isEqualTo(
@@ -311,12 +311,16 @@ class ClickHouseSinkSchemaTest {
         events.mismatch(preRelease).assert()
             .isEqualTo("shop__order__events has no body String: not the columns of the Sink's format 1")
         val history = schema.expected.single { it.name == "shop__order__state_events" }
-        val oldTuple = "Array(Tuple(name LowCardinality(String), revision UInt32, payload String))"
-        val oldHistory = ClickHouseSinkSchema.BASE_COLUMNS.map { column ->
-            if (column.name == "events") column.copy(type = oldTuple) else column
+        // Nor does a later pre-release's say an event's stored position, which its view counted instead.
+        listOf("payload String", "body String").forEach { data ->
+            val oldTuple = "Array(Tuple(name LowCardinality(String), revision UInt32, $data))"
+            val oldHistory = ClickHouseSinkSchema.BASE_COLUMNS.map { column ->
+                if (column.name == "events") column.copy(type = oldTuple) else column
+            }
+            history.mismatch(oldHistory).assert().contains(
+                "events $oldTuple, not Array(Tuple(name LowCardinality(String), revision UInt32, body String, index UInt32))",
+            )
         }
-        history.mismatch(oldHistory).assert()
-            .contains("events $oldTuple, not Array(Tuple(name LowCardinality(String), revision UInt32, body String))")
         // A stored column it expects, computed.
         val computed = columns.map { if (it.name == "body") it.copy(computed = "theirs") else it }
         events.mismatch(computed).assert().contains("body computed (theirs), where it is a stored column")

@@ -1,0 +1,949 @@
+{
+  "wow_catalog" : [ {
+    "format" : 1,
+    "database" : "frozen",
+    "table" : "shop__order__events",
+    "table_uuid" : "5972695b-cb4c-3b90-840d-824a896de9bb",
+    "role" : "events",
+    "service" : "shop-service",
+    "context" : "shop",
+    "aggregate" : "order",
+    "ownership" : "owner",
+    "tenant_column" : "tenant_id",
+    "owner_column" : "owner_id",
+    "space_column" : "space_id",
+    "sensitive" : [ {
+      "path" : "body.phone",
+      "level" : "confidential",
+      "mask" : "",
+      "event" : "order_placed",
+      "revision" : 1
+    }, {
+      "path" : "body.command",
+      "level" : "confidential",
+      "mask" : "",
+      "event" : "wow.schedule.ScheduleSet",
+      "revision" : 1
+    } ],
+    "references" : [ ],
+    "event_revisions" : {
+      "order_placed" : 1,
+      "order_noted" : 2
+    },
+    "fingerprint" : "49760a47b7d3f3324264efdf443f051145a8f6961d5a8ca202110b18cd3f76f3",
+    "columns_hash" : "eacc019ba46e27d0492af473ed7506532e7f0c8c62e817e6e8c39326e30a0670",
+    "columns" : [ {
+      "name" : "id",
+      "type" : "String"
+    }, {
+      "name" : "tenant_id",
+      "type" : "String"
+    }, {
+      "name" : "aggregate_id",
+      "type" : "String"
+    }, {
+      "name" : "version",
+      "type" : "UInt32"
+    }, {
+      "name" : "event_index",
+      "type" : "UInt32"
+    }, {
+      "name" : "event_name",
+      "type" : "LowCardinality(String)"
+    }, {
+      "name" : "event_revision",
+      "type" : "UInt32"
+    }, {
+      "name" : "body",
+      "type" : "String"
+    }, {
+      "name" : "command_id",
+      "type" : "String"
+    }, {
+      "name" : "request_id",
+      "type" : "String"
+    }, {
+      "name" : "command_type",
+      "type" : "LowCardinality(String)"
+    }, {
+      "name" : "commit_time",
+      "type" : "DateTime64(3, 'UTC')"
+    }, {
+      "name" : "owner_id",
+      "type" : "String"
+    }, {
+      "name" : "space_id",
+      "type" : "String"
+    }, {
+      "name" : "correlation_id",
+      "type" : "String"
+    }, {
+      "name" : "causation_id",
+      "type" : "String"
+    } ],
+    "access" : "policy",
+    "declared_paths" : [ "body.command", "body.note", "body.phone", "body.total" ],
+    "access_attributes" : [ ],
+    "access_policy_mode" : "declarative",
+    "access_policy_digest" : "7c26420824d890c005588f5da47d96afc775e36ff0bff936bc6fb322f118181a",
+    "access_policy_rule" : "{\"rules\":[{\"role\":\"auditor\",\"type\":\"has-role\"},{\"attribute\":\"region\",\"operator\":\"equal\",\"type\":\"comparison\",\"value\":{\"name\":\"region\",\"type\":\"caller-claim\"},\"valueType\":\"string\"}],\"type\":\"any-of\"}",
+    "path_types" : "",
+    "written_at" : "2026-01-01 00:00:00.000"
+  }, {
+    "format" : 1,
+    "database" : "frozen",
+    "table" : "shop__order__state",
+    "table_uuid" : "cb5a6a4e-942b-34f7-9301-a426ffaf9e05",
+    "role" : "state",
+    "service" : "shop-service",
+    "context" : "shop",
+    "aggregate" : "order",
+    "ownership" : "owner",
+    "tenant_column" : "tenant_id",
+    "owner_column" : "owner_id",
+    "space_column" : "space_id",
+    "sensitive" : [ {
+      "path" : "state.phone",
+      "level" : "display",
+      "mask" : "{\"keepPrefix\":3,\"keepSuffix\":4}",
+      "event" : "",
+      "revision" : 0
+    }, {
+      "path" : "phone",
+      "level" : "display",
+      "mask" : "{\"keepPrefix\":3,\"keepSuffix\":4}",
+      "event" : "",
+      "revision" : 0
+    }, {
+      "path" : "state_numbers",
+      "level" : "display",
+      "mask" : "",
+      "event" : "",
+      "revision" : 0
+    } ],
+    "references" : [ {
+      "path" : "state.buyerId",
+      "context" : "crm",
+      "aggregate" : "buyer"
+    }, {
+      "path" : "buyerId",
+      "context" : "crm",
+      "aggregate" : "buyer"
+    } ],
+    "event_revisions" : {
+      "order_placed" : 1,
+      "order_noted" : 2
+    },
+    "fingerprint" : "6c891c68bcaffc387de2cad852ce5199a1ee6eaaf9b092a83fe1c250cae03130",
+    "columns_hash" : "b6ea49f4af3dd42a135e8c285fbbb376a35d465d3f0f03895f18830bf4f8fc98",
+    "columns" : [ {
+      "name" : "id",
+      "type" : "String"
+    }, {
+      "name" : "tenant_id",
+      "type" : "String"
+    }, {
+      "name" : "aggregate_id",
+      "type" : "String"
+    }, {
+      "name" : "version",
+      "type" : "UInt32"
+    }, {
+      "name" : "command_id",
+      "type" : "String"
+    }, {
+      "name" : "request_id",
+      "type" : "String"
+    }, {
+      "name" : "command_type",
+      "type" : "LowCardinality(String)"
+    }, {
+      "name" : "commit_time",
+      "type" : "DateTime64(3, 'UTC')"
+    }, {
+      "name" : "owner_id",
+      "type" : "String"
+    }, {
+      "name" : "space_id",
+      "type" : "String"
+    }, {
+      "name" : "deleted",
+      "type" : "Bool"
+    }, {
+      "name" : "access",
+      "type" : "String"
+    }, {
+      "name" : "correlation_id",
+      "type" : "String"
+    }, {
+      "name" : "causation_id",
+      "type" : "String"
+    }, {
+      "name" : "operator_id",
+      "type" : "String"
+    }, {
+      "name" : "operator_tenant_id",
+      "type" : "String"
+    }, {
+      "name" : "operator_acted_elsewhere",
+      "type" : "Bool"
+    }, {
+      "name" : "state",
+      "type" : "String"
+    }, {
+      "name" : "schema_fingerprint",
+      "type" : "String"
+    }, {
+      "name" : "state_numbers",
+      "type" : "Map(String, String)"
+    }, {
+      "name" : "access_as_of",
+      "type" : "UInt32"
+    }, {
+      "name" : "access_as_of_epoch",
+      "type" : "UInt32"
+    }, {
+      "name" : "replacing_order",
+      "type" : "UInt128"
+    }, {
+      "name" : "access_owner",
+      "type" : "Nullable(String)"
+    }, {
+      "name" : "access_space",
+      "type" : "Nullable(String)"
+    }, {
+      "name" : "access_region",
+      "type" : "Nullable(String)"
+    }, {
+      "name" : "access_colors",
+      "type" : "Array(String)"
+    }, {
+      "name" : "access_rank",
+      "type" : "Nullable(Int64)"
+    }, {
+      "name" : "access_vip",
+      "type" : "Nullable(Bool)"
+    }, {
+      "name" : "status",
+      "type" : "String"
+    }, {
+      "name" : "note",
+      "type" : "Nullable(String)"
+    }, {
+      "name" : "buyerId",
+      "type" : "String"
+    }, {
+      "name" : "phone",
+      "type" : "String"
+    }, {
+      "name" : "quantity",
+      "type" : "Int64"
+    }, {
+      "name" : "units",
+      "type" : "Int256"
+    }, {
+      "name" : "total",
+      "type" : "Decimal(76, 38)"
+    }, {
+      "name" : "discount",
+      "type" : "Nullable(Decimal(76, 38))"
+    }, {
+      "name" : "rate",
+      "type" : "Float64"
+    }, {
+      "name" : "paid",
+      "type" : "Bool"
+    }, {
+      "name" : "state_version",
+      "type" : "Int64"
+    } ],
+    "access" : "policy",
+    "declared_paths" : [ "state.buyerId", "state.discount", "state.lines", "state.lines.price", "state.lines.sku", "state.note", "state.paid", "state.phone", "state.quantity", "state.rate", "state.status", "state.total", "state.units", "state.version" ],
+    "access_attributes" : [ {
+      "name" : "owner",
+      "type" : "string",
+      "multiple" : false
+    }, {
+      "name" : "space",
+      "type" : "string",
+      "multiple" : false
+    }, {
+      "name" : "region",
+      "type" : "string",
+      "multiple" : false
+    }, {
+      "name" : "colors",
+      "type" : "string",
+      "multiple" : true
+    }, {
+      "name" : "rank",
+      "type" : "integer",
+      "multiple" : false
+    }, {
+      "name" : "vip",
+      "type" : "boolean",
+      "multiple" : false
+    } ],
+    "access_policy_mode" : "declarative",
+    "access_policy_digest" : "7c26420824d890c005588f5da47d96afc775e36ff0bff936bc6fb322f118181a",
+    "access_policy_rule" : "{\"rules\":[{\"role\":\"auditor\",\"type\":\"has-role\"},{\"attribute\":\"region\",\"operator\":\"equal\",\"type\":\"comparison\",\"value\":{\"name\":\"region\",\"type\":\"caller-claim\"},\"valueType\":\"string\"}],\"type\":\"any-of\"}",
+    "path_types" : "[{\"path\":\"state.buyerId\",\"kind\":\"scalar\",\"valueType\":\"string\",\"arrayDepth\":0},{\"path\":\"state.discount\",\"kind\":\"scalar\",\"valueType\":\"number\",\"format\":\"decimal\",\"arrayDepth\":0},{\"path\":\"state.lines\",\"kind\":\"array\",\"arrayDepth\":0},{\"path\":\"state.lines.price\",\"kind\":\"scalar\",\"valueType\":\"number\",\"format\":\"decimal\",\"arrayDepth\":1},{\"path\":\"state.lines.sku\",\"kind\":\"scalar\",\"valueType\":\"string\",\"arrayDepth\":1},{\"path\":\"state.note\",\"kind\":\"scalar\",\"valueType\":\"string\",\"arrayDepth\":0},{\"path\":\"state.paid\",\"kind\":\"scalar\",\"valueType\":\"boolean\",\"arrayDepth\":0},{\"path\":\"state.phone\",\"kind\":\"scalar\",\"valueType\":\"string\",\"arrayDepth\":0},{\"path\":\"state.quantity\",\"kind\":\"scalar\",\"valueType\":\"integer\",\"format\":\"int32\",\"arrayDepth\":0},{\"path\":\"state.rate\",\"kind\":\"scalar\",\"valueType\":\"number\",\"arrayDepth\":0},{\"path\":\"state.status\",\"kind\":\"scalar\",\"valueType\":\"string\",\"arrayDepth\":0},{\"path\":\"state.total\",\"kind\":\"scalar\",\"valueType\":\"number\",\"format\":\"decimal\",\"arrayDepth\":0},{\"path\":\"state.units\",\"kind\":\"scalar\",\"valueType\":\"integer\",\"arrayDepth\":0},{\"path\":\"state.version\",\"kind\":\"scalar\",\"valueType\":\"integer\",\"format\":\"int32\",\"arrayDepth\":0}]",
+    "written_at" : "2026-01-01 00:00:00.000"
+  }, {
+    "format" : 1,
+    "database" : "frozen",
+    "table" : "shop__order__state_events",
+    "table_uuid" : "eb63e64e-c04d-3484-8d80-35c381ca7ae3",
+    "role" : "state_events",
+    "service" : "shop-service",
+    "context" : "shop",
+    "aggregate" : "order",
+    "ownership" : "owner",
+    "tenant_column" : "tenant_id",
+    "owner_column" : "owner_id",
+    "space_column" : "space_id",
+    "sensitive" : [ {
+      "path" : "state.phone",
+      "level" : "display",
+      "mask" : "{\"keepPrefix\":3,\"keepSuffix\":4}",
+      "event" : "",
+      "revision" : 0
+    }, {
+      "path" : "state_numbers",
+      "level" : "display",
+      "mask" : "",
+      "event" : "",
+      "revision" : 0
+    }, {
+      "path" : "events.body.phone",
+      "level" : "confidential",
+      "mask" : "",
+      "event" : "order_placed",
+      "revision" : 1
+    }, {
+      "path" : "events.body.command",
+      "level" : "confidential",
+      "mask" : "",
+      "event" : "wow.schedule.ScheduleSet",
+      "revision" : 1
+    } ],
+    "references" : [ {
+      "path" : "state.buyerId",
+      "context" : "crm",
+      "aggregate" : "buyer"
+    } ],
+    "event_revisions" : {
+      "order_placed" : 1,
+      "order_noted" : 2
+    },
+    "fingerprint" : "5c7dd6c1deab218bfa791224583052108c123019a3a9bbdfc4369802df50ec9c",
+    "columns_hash" : "c4fb57cb533950ddd61077d4393579b684eb287a23e1d5ab7e5727afbb356575",
+    "columns" : [ {
+      "name" : "id",
+      "type" : "String"
+    }, {
+      "name" : "tenant_id",
+      "type" : "String"
+    }, {
+      "name" : "aggregate_id",
+      "type" : "String"
+    }, {
+      "name" : "version",
+      "type" : "UInt32"
+    }, {
+      "name" : "command_id",
+      "type" : "String"
+    }, {
+      "name" : "request_id",
+      "type" : "String"
+    }, {
+      "name" : "command_type",
+      "type" : "LowCardinality(String)"
+    }, {
+      "name" : "commit_time",
+      "type" : "DateTime64(3, 'UTC')"
+    }, {
+      "name" : "owner_id",
+      "type" : "String"
+    }, {
+      "name" : "space_id",
+      "type" : "String"
+    }, {
+      "name" : "deleted",
+      "type" : "Bool"
+    }, {
+      "name" : "access",
+      "type" : "String"
+    }, {
+      "name" : "correlation_id",
+      "type" : "String"
+    }, {
+      "name" : "causation_id",
+      "type" : "String"
+    }, {
+      "name" : "headers",
+      "type" : "Map(String, String)"
+    }, {
+      "name" : "operator_id",
+      "type" : "String"
+    }, {
+      "name" : "operator_tenant_id",
+      "type" : "String"
+    }, {
+      "name" : "operator_acted_elsewhere",
+      "type" : "Bool"
+    }, {
+      "name" : "events",
+      "type" : "Array(Tuple(name LowCardinality(String), revision UInt32, body String, index UInt32))"
+    }, {
+      "name" : "state",
+      "type" : "String"
+    }, {
+      "name" : "schema_fingerprint",
+      "type" : "String"
+    }, {
+      "name" : "state_numbers",
+      "type" : "Map(String, String)"
+    }, {
+      "name" : "access_as_of",
+      "type" : "UInt32"
+    }, {
+      "name" : "access_as_of_epoch",
+      "type" : "UInt32"
+    } ],
+    "access" : "policy",
+    "declared_paths" : [ "events.body.command", "events.body.note", "events.body.phone", "events.body.total", "state.buyerId", "state.discount", "state.lines", "state.lines.price", "state.lines.sku", "state.note", "state.paid", "state.phone", "state.quantity", "state.rate", "state.status", "state.total", "state.units", "state.version" ],
+    "access_attributes" : [ ],
+    "access_policy_mode" : "declarative",
+    "access_policy_digest" : "7c26420824d890c005588f5da47d96afc775e36ff0bff936bc6fb322f118181a",
+    "access_policy_rule" : "{\"rules\":[{\"role\":\"auditor\",\"type\":\"has-role\"},{\"attribute\":\"region\",\"operator\":\"equal\",\"type\":\"comparison\",\"value\":{\"name\":\"region\",\"type\":\"caller-claim\"},\"valueType\":\"string\"}],\"type\":\"any-of\"}",
+    "path_types" : "",
+    "written_at" : "2026-01-01 00:00:00.000"
+  }, {
+    "format" : 1,
+    "database" : "frozen",
+    "table" : "shop__order__state_flat",
+    "table_uuid" : "fea001a7-8e2d-3068-86d6-74989f2a002c",
+    "role" : "state_flat",
+    "service" : "shop-service",
+    "context" : "shop",
+    "aggregate" : "order",
+    "ownership" : "owner",
+    "tenant_column" : "tenant_id",
+    "owner_column" : "owner_id",
+    "space_column" : "space_id",
+    "sensitive" : [ {
+      "path" : "phone",
+      "level" : "display",
+      "mask" : "{\"keepPrefix\":3,\"keepSuffix\":4}",
+      "event" : "",
+      "revision" : 0
+    } ],
+    "references" : [ {
+      "path" : "buyerId",
+      "context" : "crm",
+      "aggregate" : "buyer"
+    } ],
+    "event_revisions" : {
+      "order_placed" : 1,
+      "order_noted" : 2
+    },
+    "fingerprint" : "c9de41e9d5212523f5f57152fb4d689782a334af57aaed24289ac1abd4a525a7",
+    "columns_hash" : "e83fe5cb77e255df1d1ca2f171c1f803d9eadc5bb7dba0b4fdd2b344f45f276f",
+    "columns" : [ {
+      "name" : "id",
+      "type" : "String"
+    }, {
+      "name" : "tenant_id",
+      "type" : "String"
+    }, {
+      "name" : "aggregate_id",
+      "type" : "String"
+    }, {
+      "name" : "version",
+      "type" : "UInt32"
+    }, {
+      "name" : "commit_time",
+      "type" : "DateTime64(3, 'UTC')"
+    }, {
+      "name" : "owner_id",
+      "type" : "String"
+    }, {
+      "name" : "space_id",
+      "type" : "String"
+    }, {
+      "name" : "deleted",
+      "type" : "Bool"
+    }, {
+      "name" : "access",
+      "type" : "String"
+    }, {
+      "name" : "access_owner",
+      "type" : "Nullable(String)"
+    }, {
+      "name" : "access_space",
+      "type" : "Nullable(String)"
+    }, {
+      "name" : "access_region",
+      "type" : "Nullable(String)"
+    }, {
+      "name" : "access_colors",
+      "type" : "Array(String)"
+    }, {
+      "name" : "access_rank",
+      "type" : "Nullable(Int64)"
+    }, {
+      "name" : "access_vip",
+      "type" : "Nullable(Bool)"
+    }, {
+      "name" : "status",
+      "type" : "String"
+    }, {
+      "name" : "note",
+      "type" : "Nullable(String)"
+    }, {
+      "name" : "buyerId",
+      "type" : "String"
+    }, {
+      "name" : "phone",
+      "type" : "String"
+    }, {
+      "name" : "quantity",
+      "type" : "Int64"
+    }, {
+      "name" : "units",
+      "type" : "Int256"
+    }, {
+      "name" : "total",
+      "type" : "Decimal(76, 38)"
+    }, {
+      "name" : "discount",
+      "type" : "Nullable(Decimal(76, 38))"
+    }, {
+      "name" : "rate",
+      "type" : "Float64"
+    }, {
+      "name" : "paid",
+      "type" : "Bool"
+    }, {
+      "name" : "state_version",
+      "type" : "Int64"
+    } ],
+    "access" : "policy",
+    "declared_paths" : [ ],
+    "access_attributes" : [ {
+      "name" : "owner",
+      "type" : "string",
+      "multiple" : false
+    }, {
+      "name" : "space",
+      "type" : "string",
+      "multiple" : false
+    }, {
+      "name" : "region",
+      "type" : "string",
+      "multiple" : false
+    }, {
+      "name" : "colors",
+      "type" : "string",
+      "multiple" : true
+    }, {
+      "name" : "rank",
+      "type" : "integer",
+      "multiple" : false
+    }, {
+      "name" : "vip",
+      "type" : "boolean",
+      "multiple" : false
+    } ],
+    "access_policy_mode" : "declarative",
+    "access_policy_digest" : "7c26420824d890c005588f5da47d96afc775e36ff0bff936bc6fb322f118181a",
+    "access_policy_rule" : "{\"rules\":[{\"role\":\"auditor\",\"type\":\"has-role\"},{\"attribute\":\"region\",\"operator\":\"equal\",\"type\":\"comparison\",\"value\":{\"name\":\"region\",\"type\":\"caller-claim\"},\"valueType\":\"string\"}],\"type\":\"any-of\"}",
+    "path_types" : "",
+    "written_at" : "2026-01-01 00:00:00.000"
+  } ],
+  "shop__order__state_events" : [ {
+    "id" : "shop.order/tenant-1/order-1@1",
+    "tenant_id" : "tenant-1",
+    "aggregate_id" : "order-1",
+    "version" : 1,
+    "command_id" : "command-1",
+    "request_id" : "request-1",
+    "command_type" : "shop.order.PlaceOrder",
+    "commit_time" : "2026-01-01 00:00:00.123",
+    "owner_id" : "owner-1",
+    "space_id" : "space-1",
+    "deleted" : false,
+    "access" : "{\"owner\":\"owner-1\",\"space\":\"space-1\",\"region\":\"eu\",\"colors\":[\"blue\",\"red\"],\"rank\":4200000000,\"vip\":true}",
+    "correlation_id" : "correlation-1",
+    "causation_id" : "upstream@1",
+    "headers" : {
+      "app_id" : "console",
+      "X-Trace" : "trace-1"
+    },
+    "operator_id" : "alice",
+    "operator_tenant_id" : "tenant-0",
+    "operator_acted_elsewhere" : true,
+    "events" : [ {
+      "name" : "order_placed",
+      "revision" : 1,
+      "body" : "{\"total\":12.30,\"phone\":\"000-0000-0001\"}",
+      "index" : 0
+    }, {
+      "name" : "order_audited",
+      "revision" : 1,
+      "body" : "{\"ok\":true}",
+      "index" : 1
+    }, {
+      "name" : "order_noted",
+      "revision" : 2,
+      "body" : "{\"note\":\"fast\"}",
+      "index" : 2
+    } ],
+    "state" : "{\"status\":\"PLACED\",\"note\":null,\"buyerId\":\"buyer-1\",\"phone\":\"000-0000-0001\",\"quantity\":2,\"units\":9007199254740993,\"total\":12.30,\"discount\":null,\"rate\":0.5,\"paid\":false,\"version\":1,\"lines\":[{\"sku\":\"A-1\",\"price\":12.30}]}",
+    "schema_fingerprint" : "fingerprint-1",
+    "state_numbers" : {
+      "quantity" : "2",
+      "units" : "9007199254740993",
+      "total" : "12.30",
+      "rate" : "0.5",
+      "version" : "1"
+    },
+    "access_as_of" : 1,
+    "access_as_of_epoch" : 0
+  }, {
+    "id" : "shop.order/tenant-1/order-1@2",
+    "tenant_id" : "tenant-1",
+    "aggregate_id" : "order-1",
+    "version" : 2,
+    "command_id" : "command-2",
+    "request_id" : "request-2",
+    "command_type" : "shop.order.PayOrder",
+    "commit_time" : "2026-01-01 00:00:01.123",
+    "owner_id" : "owner-1",
+    "space_id" : "space-1",
+    "deleted" : false,
+    "access" : "{\"owner\":\"owner-1\",\"space\":\"space-1\",\"region\":\"eu\",\"colors\":[\"blue\",\"red\"],\"rank\":4200000000,\"vip\":true}",
+    "correlation_id" : "correlation-1",
+    "causation_id" : "shop.order/tenant-1/order-1@1",
+    "headers" : {
+      "app_id" : "console",
+      "X-Trace" : "trace-1"
+    },
+    "operator_id" : "alice",
+    "operator_tenant_id" : "tenant-0",
+    "operator_acted_elsewhere" : true,
+    "events" : [ {
+      "name" : "order_paid",
+      "revision" : 1,
+      "body" : "{\"total\":99.90}",
+      "index" : 0
+    } ],
+    "state" : "{\"status\":\"PAID\",\"note\":\"fast\",\"buyerId\":\"buyer-1\",\"phone\":\"000-0000-0001\",\"quantity\":2,\"units\":9007199254740993,\"total\":99.90,\"discount\":1.50,\"rate\":0.5,\"paid\":true,\"version\":2,\"lines\":[]}",
+    "schema_fingerprint" : "fingerprint-1",
+    "state_numbers" : {
+      "quantity" : "2",
+      "units" : "9007199254740993",
+      "total" : "99.90",
+      "discount" : "1.50",
+      "rate" : "0.5",
+      "version" : "2"
+    },
+    "access_as_of" : 2,
+    "access_as_of_epoch" : 1
+  }, {
+    "id" : "shop.order/tenant-1/order-1@3",
+    "tenant_id" : "tenant-1",
+    "aggregate_id" : "order-1",
+    "version" : 3,
+    "command_id" : "command-3",
+    "request_id" : "request-3",
+    "command_type" : "shop.order.NoteOrder",
+    "commit_time" : "2026-01-01 00:00:02.123",
+    "owner_id" : "owner-1",
+    "space_id" : "space-1",
+    "deleted" : false,
+    "access" : "{\"owner\":\"owner-1\",\"space\":\"space-1\",\"region\":\"eu\",\"colors\":[\"blue\",\"red\"],\"rank\":4200000000,\"vip\":true}",
+    "correlation_id" : "",
+    "causation_id" : "",
+    "headers" : {
+      "app_id" : "console",
+      "X-Trace" : "trace-1"
+    },
+    "operator_id" : "",
+    "operator_tenant_id" : "",
+    "operator_acted_elsewhere" : false,
+    "events" : [ {
+      "name" : "order_noted",
+      "revision" : 2,
+      "body" : "{\"note\":\"after\"}",
+      "index" : 2
+    } ],
+    "state" : "{\"status\":\"PAID\",\"note\":\"after\",\"buyerId\":\"buyer-1\",\"phone\":\"000-0000-0001\",\"quantity\":2,\"units\":9007199254740993,\"total\":99.90,\"discount\":1.50,\"rate\":0.5,\"paid\":true,\"version\":3,\"lines\":[]}",
+    "schema_fingerprint" : "fingerprint-1",
+    "state_numbers" : {
+      "quantity" : "2",
+      "units" : "9007199254740993",
+      "total" : "99.90",
+      "discount" : "1.50",
+      "rate" : "0.5",
+      "version" : "3"
+    },
+    "access_as_of" : 3,
+    "access_as_of_epoch" : 2
+  }, {
+    "id" : "shop.order/tenant-2/order-2@1",
+    "tenant_id" : "tenant-2",
+    "aggregate_id" : "order-2",
+    "version" : 1,
+    "command_id" : "command-4",
+    "request_id" : "request-4",
+    "command_type" : "shop.order.PlaceOrder",
+    "commit_time" : "2026-02-01 00:00:00.000",
+    "owner_id" : "",
+    "space_id" : "",
+    "deleted" : true,
+    "access" : "",
+    "correlation_id" : "",
+    "causation_id" : "",
+    "headers" : { },
+    "operator_id" : "",
+    "operator_tenant_id" : "",
+    "operator_acted_elsewhere" : false,
+    "events" : [ {
+      "name" : "order_placed",
+      "revision" : 1,
+      "body" : "{\"total\":0,\"phone\":\"\"}",
+      "index" : 0
+    } ],
+    "state" : "{\"status\":\"PLACED\",\"note\":null,\"buyerId\":\"buyer-2\",\"phone\":\"\",\"quantity\":0,\"units\":0,\"total\":0,\"discount\":null,\"rate\":0.0,\"paid\":false,\"version\":1,\"lines\":[]}",
+    "schema_fingerprint" : "fingerprint-1",
+    "state_numbers" : {
+      "quantity" : "0",
+      "units" : "0",
+      "total" : "0",
+      "rate" : "0.0",
+      "version" : "1"
+    },
+    "access_as_of" : 0,
+    "access_as_of_epoch" : 0
+  } ],
+  "shop__order__state" : [ {
+    "id" : "shop.order/tenant-1/order-1@3",
+    "tenant_id" : "tenant-1",
+    "aggregate_id" : "order-1",
+    "version" : 3,
+    "command_id" : "command-3",
+    "request_id" : "request-3",
+    "command_type" : "shop.order.NoteOrder",
+    "commit_time" : "2026-01-01 00:00:02.123",
+    "owner_id" : "owner-1",
+    "space_id" : "space-1",
+    "deleted" : false,
+    "access" : "{\"owner\":\"owner-1\",\"space\":\"space-1\",\"region\":\"eu\",\"colors\":[\"blue\",\"red\"],\"rank\":4200000000,\"vip\":true}",
+    "correlation_id" : "",
+    "causation_id" : "",
+    "operator_id" : "",
+    "operator_tenant_id" : "",
+    "operator_acted_elsewhere" : false,
+    "state" : "{\"status\":\"PAID\",\"note\":\"after\",\"buyerId\":\"buyer-1\",\"phone\":\"000-0000-0001\",\"quantity\":2,\"units\":9007199254740993,\"total\":99.90,\"discount\":1.50,\"rate\":0.5,\"paid\":true,\"version\":3,\"lines\":[]}",
+    "schema_fingerprint" : "fingerprint-1",
+    "state_numbers" : {
+      "quantity" : "2",
+      "units" : "9007199254740993",
+      "total" : "99.90",
+      "discount" : "1.50",
+      "rate" : "0.5",
+      "version" : "3"
+    },
+    "access_as_of" : 3,
+    "access_as_of_epoch" : 2
+  }, {
+    "id" : "shop.order/tenant-2/order-2@1",
+    "tenant_id" : "tenant-2",
+    "aggregate_id" : "order-2",
+    "version" : 1,
+    "command_id" : "command-4",
+    "request_id" : "request-4",
+    "command_type" : "shop.order.PlaceOrder",
+    "commit_time" : "2026-02-01 00:00:00.000",
+    "owner_id" : "",
+    "space_id" : "",
+    "deleted" : true,
+    "access" : "",
+    "correlation_id" : "",
+    "causation_id" : "",
+    "operator_id" : "",
+    "operator_tenant_id" : "",
+    "operator_acted_elsewhere" : false,
+    "state" : "{\"status\":\"PLACED\",\"note\":null,\"buyerId\":\"buyer-2\",\"phone\":\"\",\"quantity\":0,\"units\":0,\"total\":0,\"discount\":null,\"rate\":0.0,\"paid\":false,\"version\":1,\"lines\":[]}",
+    "schema_fingerprint" : "fingerprint-1",
+    "state_numbers" : {
+      "quantity" : "0",
+      "units" : "0",
+      "total" : "0",
+      "rate" : "0.0",
+      "version" : "1"
+    },
+    "access_as_of" : 0,
+    "access_as_of_epoch" : 0
+  } ],
+  "shop__order__events" : [ {
+    "id" : "shop.order/tenant-1/order-1@1",
+    "tenant_id" : "tenant-1",
+    "aggregate_id" : "order-1",
+    "version" : 1,
+    "event_index" : 1,
+    "event_name" : "order_placed",
+    "event_revision" : 1,
+    "body" : "{\"total\":12.30,\"phone\":\"000-0000-0001\"}",
+    "command_id" : "command-1",
+    "request_id" : "request-1",
+    "command_type" : "shop.order.PlaceOrder",
+    "commit_time" : "2026-01-01 00:00:00.123",
+    "owner_id" : "owner-1",
+    "space_id" : "space-1",
+    "correlation_id" : "correlation-1",
+    "causation_id" : "upstream@1"
+  }, {
+    "id" : "shop.order/tenant-1/order-1@1",
+    "tenant_id" : "tenant-1",
+    "aggregate_id" : "order-1",
+    "version" : 1,
+    "event_index" : 2,
+    "event_name" : "order_audited",
+    "event_revision" : 1,
+    "body" : "{\"ok\":true}",
+    "command_id" : "command-1",
+    "request_id" : "request-1",
+    "command_type" : "shop.order.PlaceOrder",
+    "commit_time" : "2026-01-01 00:00:00.123",
+    "owner_id" : "owner-1",
+    "space_id" : "space-1",
+    "correlation_id" : "correlation-1",
+    "causation_id" : "upstream@1"
+  }, {
+    "id" : "shop.order/tenant-1/order-1@1",
+    "tenant_id" : "tenant-1",
+    "aggregate_id" : "order-1",
+    "version" : 1,
+    "event_index" : 3,
+    "event_name" : "order_noted",
+    "event_revision" : 2,
+    "body" : "{\"note\":\"fast\"}",
+    "command_id" : "command-1",
+    "request_id" : "request-1",
+    "command_type" : "shop.order.PlaceOrder",
+    "commit_time" : "2026-01-01 00:00:00.123",
+    "owner_id" : "owner-1",
+    "space_id" : "space-1",
+    "correlation_id" : "correlation-1",
+    "causation_id" : "upstream@1"
+  }, {
+    "id" : "shop.order/tenant-1/order-1@2",
+    "tenant_id" : "tenant-1",
+    "aggregate_id" : "order-1",
+    "version" : 2,
+    "event_index" : 1,
+    "event_name" : "order_paid",
+    "event_revision" : 1,
+    "body" : "{\"total\":99.90}",
+    "command_id" : "command-2",
+    "request_id" : "request-2",
+    "command_type" : "shop.order.PayOrder",
+    "commit_time" : "2026-01-01 00:00:01.123",
+    "owner_id" : "owner-1",
+    "space_id" : "space-1",
+    "correlation_id" : "correlation-1",
+    "causation_id" : "shop.order/tenant-1/order-1@1"
+  }, {
+    "id" : "shop.order/tenant-1/order-1@3",
+    "tenant_id" : "tenant-1",
+    "aggregate_id" : "order-1",
+    "version" : 3,
+    "event_index" : 3,
+    "event_name" : "order_noted",
+    "event_revision" : 2,
+    "body" : "{\"note\":\"after\"}",
+    "command_id" : "command-3",
+    "request_id" : "request-3",
+    "command_type" : "shop.order.NoteOrder",
+    "commit_time" : "2026-01-01 00:00:02.123",
+    "owner_id" : "owner-1",
+    "space_id" : "space-1",
+    "correlation_id" : "",
+    "causation_id" : ""
+  }, {
+    "id" : "shop.order/tenant-2/order-2@1",
+    "tenant_id" : "tenant-2",
+    "aggregate_id" : "order-2",
+    "version" : 1,
+    "event_index" : 1,
+    "event_name" : "order_placed",
+    "event_revision" : 1,
+    "body" : "{\"total\":0,\"phone\":\"\"}",
+    "command_id" : "command-4",
+    "request_id" : "request-4",
+    "command_type" : "shop.order.PlaceOrder",
+    "commit_time" : "2026-02-01 00:00:00.000",
+    "owner_id" : "",
+    "space_id" : "",
+    "correlation_id" : "",
+    "causation_id" : ""
+  } ],
+  "shop__order__state_flat" : [ {
+    "id" : "shop.order/tenant-1/order-1@3",
+    "tenant_id" : "tenant-1",
+    "aggregate_id" : "order-1",
+    "version" : 3,
+    "commit_time" : "2026-01-01 00:00:02.123",
+    "owner_id" : "owner-1",
+    "space_id" : "space-1",
+    "deleted" : false,
+    "access" : "{\"owner\":\"owner-1\",\"space\":\"space-1\",\"region\":\"eu\",\"colors\":[\"blue\",\"red\"],\"rank\":4200000000,\"vip\":true}",
+    "access_owner" : "owner-1",
+    "access_space" : "space-1",
+    "access_region" : "eu",
+    "access_colors" : [ "blue", "red" ],
+    "access_rank" : "4200000000",
+    "access_vip" : true,
+    "status" : "PAID",
+    "note" : "after",
+    "buyerId" : "buyer-1",
+    "phone" : "000-0000-0001",
+    "quantity" : "2",
+    "units" : "9007199254740993",
+    "total" : "99.9",
+    "discount" : "1.5",
+    "rate" : 0.5,
+    "paid" : true,
+    "state_version" : "3"
+  }, {
+    "id" : "shop.order/tenant-2/order-2@1",
+    "tenant_id" : "tenant-2",
+    "aggregate_id" : "order-2",
+    "version" : 1,
+    "commit_time" : "2026-02-01 00:00:00.000",
+    "owner_id" : "",
+    "space_id" : "",
+    "deleted" : true,
+    "access" : "",
+    "access_owner" : null,
+    "access_space" : null,
+    "access_region" : null,
+    "access_colors" : [ ],
+    "access_rank" : null,
+    "access_vip" : null,
+    "status" : "PLACED",
+    "note" : null,
+    "buyerId" : "buyer-2",
+    "phone" : "",
+    "quantity" : "0",
+    "units" : "0",
+    "total" : "0",
+    "discount" : null,
+    "rate" : 0,
+    "paid" : false,
+    "state_version" : "1"
+  } ]
+}
