@@ -127,6 +127,9 @@ internal class MongoHeldLogs(
         }?.let { type.ref(it.getString(TENANT_ID), it.getString(AGGREGATE_ID)) }
     }
 
+    /** The count a log of [context] opened here without one takes: [MongoLogPartitions.persisted]. */
+    override fun partitionsOf(context: String): Int? = MongoLogPartitions.persisted(database, context)
+
     /** [read], refusing a missing [REQUEST_KEY] index directly rather than as a transient failure. */
     private inline fun <T> hinted(name: String, read: () -> T): T = try {
         read()

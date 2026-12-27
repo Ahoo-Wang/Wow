@@ -84,6 +84,10 @@ internal class PostgresHeldLogs(
         }
     }
 
+    /** The count a log of [context] opened here without one takes: [PostgresLogCatalog.persistedPartitions]. */
+    override fun partitionsOf(context: String): Int? =
+        PostgresLogCatalog.persistedPartitions(dataSource, PostgresEventLogTables(context))
+
     private fun hasRegistry(connection: Connection): Boolean {
         if (!registry && !PostgresFormat.finds(connection, PostgresEventLogTables.REGISTRY)) {
             return false

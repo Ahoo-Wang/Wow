@@ -55,6 +55,18 @@ interface HeldLogs {
      * is a [HeldLogsDeniedException]; a missing required index is a [StorageRefusedException].
      */
     suspend fun outside(type: AggregateType, tenant: String): AggregateRef?
+
+    /**
+     * The partition count this store persisted for [context]'s log, which a host that configures none opens the log
+     * with. Null when no log of the context is persisted yet, and when what is persisted is no valid count or the
+     * store's account may not read it: creating the log's schema then refuses the start, naming the cause. Null by
+     * default, for a store that persists no count.
+     *
+     * It blocks its caller, as opening a store's ports does. It creates no table or collection and writes nothing. Any
+     * other failure (a store out of reach, a timeout) is thrown: taken for a missing log, it would open an existing one
+     * with another count.
+     */
+    fun partitionsOf(context: String): Int? = null
 }
 
 /**

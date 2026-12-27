@@ -243,14 +243,15 @@ internal object StoreInstances {
 
     /**
      * The node's backends over [stores], opened in this order: each aggregate type of [types] placed as [placements]
-     * say ([StoreLayout]), its logs of [partitions] partitions. They own the stores from then on ([HostBackends.close]);
-     * a layout that fails closes them ([Closing]). A log or snapshots in memory is logged as a warning.
+     * say ([StoreLayout]), its logs of [partitions] partitions, or null for the count each was created with
+     * ([HostBackends.of]). They own the stores from then on ([HostBackends.close]); a layout that fails closes them
+     * ([Closing]). A log or snapshots in memory is logged as a warning.
      */
     fun backends(
         stores: Map<String, Store>,
         placements: StorePlacements,
         types: List<AggregateType>,
-        partitions: Int,
+        partitions: Int?,
     ): HostBackends = Closing.onFailure(stores.values) {
         val layout = StoreLayout.of(placements, stores, types)
         val memory = (layout.logStores + layout.snapshotStores).filterNot { stores.getValue(it).durable }

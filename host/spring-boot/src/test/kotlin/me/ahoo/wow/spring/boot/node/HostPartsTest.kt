@@ -259,7 +259,9 @@ class WowPropertiesTest {
         val properties = WowProperties()
         properties.backend.assert().isEqualTo("auto")
         properties.internal.port.assert().isEqualTo(9090)
-        properties.log.partitions.assert().isEqualTo(64)
+        // Unset: an existing log's own count, a new one's WowProperties.DEFAULT_PARTITIONS.
+        properties.log.partitions.assert().isNull()
+        WowProperties.DEFAULT_PARTITIONS.assert().isEqualTo(64)
         properties.cluster.options().assert().isEqualTo(ClusterOptions())
         properties.subscription.options().assert().isEqualTo(SubscriptionOptions())
         properties.tenant.default.assert().isEqualTo("(0)")
@@ -450,6 +452,7 @@ class WowPropertiesTest {
 
     @Test
     fun `a partition count that divides no slots should be refused with its key, as one the log keeps`() {
+        bind().log.partitions.assert().isNull()
         val refused = assertThrows<WowConfigurationException> { bind("wow.log.partitions" to "3").log.partitions }
         refused.key.assert().isEqualTo("wow.log.partitions")
         refused.value.assert().isEqualTo(3)

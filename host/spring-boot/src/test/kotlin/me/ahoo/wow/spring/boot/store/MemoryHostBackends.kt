@@ -22,7 +22,7 @@ import me.ahoo.wow.spi.store.StoreConfig
 
 /** Test-only in-memory [HostBackends], optionally wrapping each context's snapshot store. */
 internal fun memoryHostBackends(
-    partitions: Int,
+    partitions: Int?,
     snapshots: (context: String) -> SnapshotStore = { InMemorySnapshotStore() },
 ): HostBackends {
     val store = MemoryStore(StoreConfig(ContextBackends.DEFAULT_STORE, StoreTypes.MEMORY), snapshotsOf = snapshots)

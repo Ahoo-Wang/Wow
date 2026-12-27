@@ -291,7 +291,6 @@ class MongoHintedUpsertStoresTest {
             partitions = 1,
             ddl = Ddl.NONE,
             dispatcher = Dispatchers.Unconfined,
-            sharding = MongoSharding.NONE,
         )
         val timer = timerOf(AggregateType("ctx", "order").ref("t", "a"))
         store.put(timer).assert().isTrue()

@@ -188,8 +188,7 @@ class MongoFrozenSamplesTest {
         snapshots.rebuilds.replace(ORDER_TYPE, null, expected.snapshotTable).assert().isTrue()
         snapshots.rebuilds.replace(REMOVED_TYPE, null, expected.removedSnapshotTable).assert().isTrue()
 
-        val timers = MongoTimerStore(client, dbName, CONTEXT, PARTITIONS, sharding = MongoSharding.NONE)
-            .also { it.createSchema() }
+        val timers = MongoTimerStore(client, dbName, CONTEXT, PARTITIONS).also { it.createSchema() }
         writeTimer(timers, expected.pendingCronTimer)
         writeTimer(timers, expected.pendingAtTimer)
         writeTimer(timers, expected.firingTimer)
@@ -348,7 +347,6 @@ class MongoFrozenSamplesTest {
             CONTEXT,
             PARTITIONS,
             ddl = Ddl.AUTO,
-            sharding = MongoSharding.NONE,
         ).also { it.createSchema() }
         val reservations = MongoReservationStore(
             client,

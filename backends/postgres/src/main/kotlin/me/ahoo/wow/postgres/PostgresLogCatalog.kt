@@ -535,6 +535,28 @@ internal class PostgresLogCatalog(
     internal companion object {
         private val log = LoggerFactory.getLogger(PostgresEventLog::class.java)
 
+        /**
+         * The partition count the log of [tables]' context was created with: the one its counters have. Null when there
+         * is no log yet, and when its counters are of no valid count or the store's account may not read them: the
+         * schema's creation ([createSchema]) then refuses the start, naming the cause. Any other failure is thrown, so
+         * that a log out of reach is not taken for a new one. It writes nothing.
+         */
+        fun persistedPartitions(dataSource: DataSource, tables: PostgresEventLogTables): Int? {
+            val counted = try {
+                dataSource.autoCommitted(durable = false) { connection ->
+                    if (!PostgresFormat.finds(connection, tables.partitionsBase)) return null
+                    connection.prepareStatement("SELECT partition FROM ${tables.partitions} ORDER BY partition")
+                        .use { query -> query.executeQuery().use { rows -> rows.map { it.getInt(1) } } }
+                }
+            } catch (failure: SQLException) {
+                // Dropped since it was found, or not this account's to read.
+                if (failure.sqlState != UNDEFINED_TABLE && failure.sqlState != INSUFFICIENT_PRIVILEGE) throw failure
+                return null
+            }
+            if (counted.isEmpty() || counted.first() < 0 || counted.last() >= Partitioner.SLOTS) return null
+            return (counted.last() + 1).takeIf(Partitioner::isValidPartitions)
+        }
+
         /** SQLSTATE `42P01`: a table the statement names does not exist; the statement ran nothing. */
         const val UNDEFINED_TABLE = "42P01"
 

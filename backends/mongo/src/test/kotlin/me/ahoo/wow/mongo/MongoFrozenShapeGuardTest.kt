@@ -121,8 +121,9 @@ class MongoFrozenShapeGuardTest {
     fun `every MongoDB collection name, shard key, and index specification should match the frozen golden catalog`() {
         val logIndexes = captureLogAndClaimIndexes()
         val snapshotIndexes = captureSnapshotIndexes()
+        // No store shards a timer collection, but the `shard_key` of one that is sharded is checked against the log's.
         val timerIndexes = MongoTimerIndexes.ALL.map { parseJson(it.specification) } +
-            listOf(captureShardIndex { client, db, col -> MongoShards.shardTimers(client, db, col, partitions = 4) })
+            listOf(captureShardIndex { client, db, col -> MongoShards.shardLog(client, db, col, partitions = 4) })
         val reservationIndexes = listOf(
             captureShardIndex { client, db, col -> MongoShards.shardReservations(client, db, col) },
         )
@@ -449,7 +450,6 @@ class MongoFrozenShapeGuardTest {
             partitions = 4,
             dispatcher = Dispatchers.Unconfined,
             ddl = Ddl.NONE,
-            sharding = MongoSharding.NONE,
         )
         runBlocking { store.put(sampleTimer()) }
         return linkedMapOf(

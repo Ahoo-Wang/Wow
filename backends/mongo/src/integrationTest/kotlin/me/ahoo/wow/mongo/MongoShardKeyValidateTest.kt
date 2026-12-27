@@ -125,8 +125,7 @@ class MongoShardKeyValidateTest {
     fun `a timer collection with a mismatched shard_key index is refused under validate and auto`(): Unit = runBlocking {
         val context = MongoLogFixture.newContext()
         val type = AggregateType(context, "order")
-        val autoStore = MongoTimerStore(client, MongoLogFixture.DATABASE, context, 2, sharding = MongoSharding.NONE)
-            .also { it.createSchema() }
+        val autoStore = MongoTimerStore(client, MongoLogFixture.DATABASE, context, 2).also { it.createSchema() }
         autoStore.find(type.ref("t", "o-1"), "k")
         MongoTimerStore(client, MongoLogFixture.DATABASE, context, 2, ddl = Ddl.VALIDATE).createSchema()
 
@@ -134,8 +133,7 @@ class MongoShardKeyValidateTest {
         collection.createIndex(Indexes.descending("partition", "_id"), IndexOptions().name(MongoShards.SHARD_KEY))
         listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
             assertThrows<IllegalStateException> {
-                MongoTimerStore(client, MongoLogFixture.DATABASE, context, 2, ddl = ddl, sharding = MongoSharding.NONE)
-                    .createSchema()
+                MongoTimerStore(client, MongoLogFixture.DATABASE, context, 2, ddl = ddl).createSchema()
             }.message.assert().contains("The index shard_key of ${collection.namespace.collectionName}", "its key is")
         }
 

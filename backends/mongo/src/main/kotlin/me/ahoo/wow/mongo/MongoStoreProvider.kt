@@ -179,7 +179,7 @@ internal class MongoStoreProvider : StoreProvider {
         /** The option saying whether the store shards its collections on a sharded cluster. */
         val SHARDING = ProviderOption.enumeration(
             "sharding",
-            "whether a store on a sharded cluster shards its log, snapshot, timer and reservation collections when it " +
+            "whether a store on a sharded cluster shards its log, snapshot and reservation collections when it " +
                 "creates them: auto when connected to a mongos with ddl auto, none for a cluster its operators shard.",
             MongoSharding::class.java,
             MongoSharding.AUTO,
@@ -364,14 +364,14 @@ internal class MongoStore(
             pool = gauge,
         ).let { opened(it, it::createSchema) }
 
+    /** The timers are in their owners' partitions: of the context's log here, once it is open, whatever is asked. */
     override fun openTimers(context: String, partitions: Int): Opened<TimerStore> =
         MongoTimerStore(
             client,
             database,
             context,
-            partitions,
+            openedLog(context)?.partitions ?: partitions,
             ddl = ddl,
-            sharding = sharding,
             operationTimeout = operationTimeout,
         ).let { opened(it, it::createSchema) }
 }

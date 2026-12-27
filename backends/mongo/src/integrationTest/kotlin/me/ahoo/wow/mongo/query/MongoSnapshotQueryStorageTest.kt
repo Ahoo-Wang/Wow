@@ -539,8 +539,19 @@ class MongoSnapshotQueryStorageTest {
         found.map { it.getString("tenant_id") }.toList().assert().hasSize(10).allMatch { it == "t3" }
     }
 
-    private fun Document.winningPlan(): String =
-        get("queryPlanner", Document::class.java).get("winningPlan", Document::class.java).toJson()
+    /**
+     * The winning plan JSON: on a sharded cluster, `queryPlanner.winningPlan.shards[*]` carries each shard's
+     * `winningPlan` beside its `rejectedPlans`, so walking the outer document would match rejected `SORT` plans.
+     */
+    private fun Document.winningPlan(): String {
+        val plan = get("queryPlanner", Document::class.java).get("winningPlan", Document::class.java)
+        val shards = plan.getList("shards", Document::class.java)
+        return if (shards.isNullOrEmpty()) {
+            plan.toJson()
+        } else {
+            shards.joinToString(",") { it.get("winningPlan", Document::class.java).toJson() }
+        }
+    }
 
     private companion object {
         val STATUS = QueryField("state.status")

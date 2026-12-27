@@ -21,7 +21,9 @@ import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.store.StoreLayout
 import me.ahoo.wow.runtime.store.StoreTypes
 import me.ahoo.wow.spi.Closing
+import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.Store
+import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.node.WowLifecycles
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -52,6 +54,8 @@ class HostBackends @InternalWowApi constructor(
     val layout: StoreLayout? = null,
     /** Whether a log is on a store no other node shares, so that the node serves alone. */
     val local: Boolean = type == StoreTypes.MEMORY,
+    /** The partition count [open] opens a context's log with, when the host knows it before opening. */
+    private val partitions: ((context: String) -> Int)? = null,
     private val open: (context: String, schemas: MutableList<() -> Unit>) -> ContextBackends,
 ) : AutoCloseable {
     private val opened = ConcurrentHashMap<String, ContextBackends>()
@@ -66,6 +70,13 @@ class HostBackends @InternalWowApi constructor(
     /** The stores of each context opened so far. */
     @property:WowSpi
     val contexts: Map<String, ContextBackends> get() = opened.toMap()
+
+    /**
+     * The partition count of [context]'s log: the opened log's, else the one it will be opened with ([of]), or for an
+     * application's own factory the count of the log it opens once through [factory].
+     */
+    internal fun partitionsOf(context: String): Int =
+        opened[context]?.log?.partitions ?: partitions?.invoke(context) ?: factory.backends(context).log.partitions
 
     /** Creates the schemas of the stores opened so far, where they are missing. */
     fun createSchemas() {
@@ -87,20 +98,31 @@ class HostBackends @InternalWowApi constructor(
 
     companion object {
         /**
-         * The node's [stores] by name, each context's stores opened as [layout] says, its logs of
-         * [partitions] partitions.
+         * The node's [stores] by name, each context's stores opened as [layout] says, its logs of [partitions]
+         * partitions. Without a count, each context's logs are opened with the one its log stores persisted
+         * ([HeldLogs.partitionsOf]), the default log store asked first, else [WowProperties.DEFAULT_PARTITIONS]; the
+         * stores are asked once a context. A log of another count than it is opened with refuses the start.
          */
         @InternalWowApi
-        fun of(stores: Map<String, Store>, layout: StoreLayout, partitions: Int): HostBackends {
+        fun of(stores: Map<String, Store>, layout: StoreLayout, partitions: Int?): HostBackends {
+            // The default log store first.
             val logs = layout.logStores.map(stores::getValue)
             val local = logs.firstOrNull { !it.durable }
+            val adopted = ConcurrentHashMap<String, Int>()
+            val partitionsOf = { context: String ->
+                partitions ?: adopted.computeIfAbsent(context) {
+                    logs.firstNotNullOfOrNull { it.facet(HeldLogs::class.java)?.partitionsOf(context) }
+                        ?: WowProperties.DEFAULT_PARTITIONS
+                }
+            }
             return HostBackends(
                 local?.type ?: stores.getValue(layout.log).type,
                 stores.values.map { store -> { store.createSchemas() } },
                 stores,
                 layout,
                 local = local != null,
-            ) { context, _ -> layout.open(context, stores, partitions) }
+                partitions = partitionsOf,
+            ) { context, _ -> layout.open(context, stores, partitionsOf(context)) }
         }
 
         /** The application's own [factory]: the host neither selects nor prepares its stores. */

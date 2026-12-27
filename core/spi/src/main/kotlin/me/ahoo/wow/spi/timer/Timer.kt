@@ -55,8 +55,8 @@ import me.ahoo.wow.spi.log.Partitioner
  *   reading owner or an operator's retry still expires an overdue slot instead of losing its age to the retry's
  *   [dueAt], while an ordinary send-failure retry leaves it null and judges expiry from [dueAt].
  * - [partition] is the partition of the [owner] among its context's log partitions: the owner of that
- *   partition writes the timer from the owner's events and fires it, and a sharded store shards the timers by it, so
- *   the due read and every read or write by owner reach one shard. The command reaches a [target] owned elsewhere
+ *   partition writes the timer from the owner's events and fires it, and a sharded store may shard the timers by it, so
+ *   the due read and every read or write by owner reach only the shards of those partitions. The command reaches a [target] owned elsewhere
  *   through the cluster channel.
  * - [causation] links the command to the commit that set the schedule; [headers] and [operator] are the setting
  *   command's, which the command inherits, and [scope] the setting commit's, the owner and space

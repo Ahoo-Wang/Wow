@@ -130,7 +130,7 @@ class MongoShardsTest {
     }
 
     @Test
-    fun `a new log collection is sharded by partition, split at each and its chunks spread in turn`() {
+    fun `a new log collection is sharded by partition, split into ranges and its chunks spread in turn`() {
         MongoShards.shardLog(client, database, collection, 4)
         index.captured.toBsonDocument().assert().isEqualTo(
             BsonDocument("partition", BsonInt32(1)).append("_id", BsonInt32(1))
@@ -148,11 +148,92 @@ class MongoShardsTest {
     }
 
     @Test
-    fun `a timer collection is sharded by partition, as the log, its chunks spread in turn`() {
-        MongoShards.shardTimers(client, database, collection, 2)
-        commands.first { it.containsKey("shardCollection") }["key"].assert().isEqualTo(Document("partition", 1))
-        commands.filter { it.containsKey("moveChunk") }.map { it["find"] to it["to"] }.assert()
-            .containsExactly(Document("partition", 0) to "sh1", Document("partition", 1) to "sh2")
+    fun `a 64-partition log collection splits into roughly 2 contiguous ranges per shard instead of 64 chunks`() {
+        MongoShards.shardLog(client, database, collection, 64)
+        commands.filter { it.containsKey("split") }.map { it["middle"] }.assert().containsExactly(
+            Document("partition", 16),
+            Document("partition", 32),
+            Document("partition", 48),
+        )
+        commands.filter { it.containsKey("moveChunk") }.map { it["find"] to it["to"] }.assert().containsExactly(
+            Document("partition", 0) to "sh1",
+            Document("partition", 16) to "sh2",
+            Document("partition", 32) to "sh1",
+            Document("partition", 48) to "sh2",
+        )
+    }
+
+    @Test
+    fun `a 64-partition log collection on 3 shards splits into 6 balanced contiguous ranges`() {
+        shards = listOf("sh1", "sh2", "sh3")
+        MongoShards.shardLog(client, database, collection, 64)
+        commands.filter { it.containsKey("split") }.map { it["middle"] }.assert().containsExactly(
+            Document("partition", 11),
+            Document("partition", 22),
+            Document("partition", 33),
+            Document("partition", 44),
+            Document("partition", 54),
+        )
+        commands.filter { it.containsKey("moveChunk") }.map { it["find"] to it["to"] }.assert().containsExactly(
+            Document("partition", 0) to "sh1",
+            Document("partition", 11) to "sh2",
+            Document("partition", 22) to "sh3",
+            Document("partition", 33) to "sh1",
+            Document("partition", 44) to "sh2",
+            Document("partition", 54) to "sh3",
+        )
+    }
+
+    @Test
+    fun `a log collection of one partition is sharded, its chunks and the shards never asked about`() {
+        MongoShards.shardLog(client, database, collection, 1)
+        commands.assert()
+            .containsExactly(Document("shardCollection", NAMESPACE).append("key", Document("partition", 1)))
+        verify(exactly = 0) { client.getDatabase("config") }
+    }
+
+    @Test
+    fun `the ranges of a log's partitions should be two a shard, no more than the partitions`() {
+        MongoShards.logChunkBounds(64, 2).assert().containsExactly(0, 16, 32, 48)
+        MongoShards.logChunkBounds(64, 3).assert().containsExactly(0, 11, 22, 33, 44, 54)
+        MongoShards.logChunkBounds(8, 2).assert().containsExactly(0, 2, 4, 6)
+        MongoShards.logChunkBounds(4, 2).assert().containsExactly(0, 1, 2, 3)
+        MongoShards.logChunkBounds(4, 3).assert().containsExactly(0, 1, 2, 3)
+        MongoShards.logChunkBounds(2, 2).assert().containsExactly(0, 1)
+        // More shards than partitions, and a count of shards whose ranges pass an Int.
+        MongoShards.logChunkBounds(2, 5).assert().containsExactly(0, 1)
+        MongoShards.logChunkBounds(4, Int.MAX_VALUE).assert().containsExactly(0, 1, 2, 3)
+    }
+
+    @Test
+    fun `there should be no ranges to split into for one partition, or without a second shard`() {
+        listOf(0, 1, 2, 64).forEach { shards ->
+            MongoShards.logChunkBounds(1, shards).assert().describedAs("1 partition, $shards shards").isEmpty()
+        }
+        listOf(2, 4, 8, 16, 64, 4096).forEach { partitions ->
+            MongoShards.logChunkBounds(partitions, 0).assert().describedAs("$partitions partitions, 0 shards").isEmpty()
+            MongoShards.logChunkBounds(partitions, 1).assert().describedAs("$partitions partitions, 1 shard").isEmpty()
+        }
+    }
+
+    @Test
+    fun `the ranges should cover every partition once and leave the shards within one partition of each other`() {
+        for (partitions in listOf(2, 4, 8, 16, 64, 4096)) {
+            for (shardCount in listOf(2, 3, 4, 5, 7, 8, 16, 31, 32, 33, 64, 65, 100, 5000)) {
+                val case = "$partitions partitions, $shardCount shards"
+                val bounds = MongoShards.logChunkBounds(partitions, shardCount)
+                bounds.size.assert().describedAs(case).isEqualTo(minOf(partitions, shardCount * 2))
+                bounds.first().assert().describedAs(case).isZero()
+                // Each range runs to the next one's first partition, the last to the end: contiguous, none empty.
+                val sizes = bounds.zip(bounds.drop(1) + partitions) { from, until -> until - from }
+                sizes.min().assert().describedAs(case).isPositive()
+                (sizes.max() - sizes.min()).assert().describedAs(case).isLessThanOrEqualTo(1)
+                sizes.sum().assert().describedAs(case).isEqualTo(partitions)
+                val held = IntArray(shardCount)
+                sizes.forEachIndexed { index, size -> held[index % shardCount] += size }
+                (held.max() - held.min()).assert().describedAs(case).isLessThanOrEqualTo(1)
+            }
+        }
     }
 
     @Test
