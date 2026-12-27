@@ -33,11 +33,15 @@ import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.command.MessageEntries
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
 import me.ahoo.wow.runtime.subscription.UnrecoverableException
+import me.ahoo.wow.runtime.subscription.topicOffsetsWithin
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.transport.BoundedOffsets
+import me.ahoo.wow.spi.transport.BoundedOffsetsSource
+import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceMessage
@@ -45,7 +49,10 @@ import me.ahoo.wow.spi.transport.SourceSignal
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
 import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -65,6 +72,24 @@ class TopicIncarnationsTest {
         val asked = AtomicInteger()
 
         override suspend fun incarnation(topic: String): String = incarnation.also { asked.incrementAndGet() }
+    }
+
+    /** [told] as a source that bounds each partition itself, as Kafka's does, and is never to be asked without it. */
+    private val bounded = object : PartitionedSource by told, BoundedOffsetsSource {
+        /** What each bounded call was given. */
+        val within = CopyOnWriteArrayList<Duration>()
+
+        override suspend fun offsetsWithin(
+            topic: String,
+            partitions: Collection<Int>,
+            timeout: Duration,
+        ): BoundedOffsets {
+            within += timeout
+            return BoundedOffsets(partitions.associateWith { HELD })
+        }
+
+        override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> =
+            error("Asked for its partitions without a bound.")
     }
     private val checkpoints = InMemoryCheckpointStore()
     private val incarnations = TopicIncarnations(TOPIC, BASE, checkpoints)
@@ -169,6 +194,46 @@ class TopicIncarnationsTest {
         guarded.offsets(OTHER, listOf(0)).getValue(0).end.assert().isEqualTo(1L)
         guarded.read(OTHER, 0, ReadPosition.First.of(), 1).toList()
             .filterIsInstance<SourceMessage>().map { it.offset }.assert().containsExactly(0L)
+    }
+
+    @Test
+    fun `a guarded source that bounds its partitions itself is asked once, and not at all for a topic created again`():
+        Unit = runBlocking {
+        val guarded = incarnations.guarded(bounded, A)
+        val read = topicOffsetsWithin(TOPIC, guarded, listOf(0, 1), 5.seconds)
+        read.offsets.assert().isEqualTo(mapOf(0 to HELD, 1 to HELD))
+        read.failure.assert().isNull()
+        // The incarnation is asked first, once, and its time comes out of what the source is given.
+        told.asked.get().assert().isEqualTo(1)
+        val given = bounded.within.single()
+        (given > Duration.ZERO && given <= 4800.milliseconds).assert().isTrue()
+
+        told.incarnation = B
+        val refused = topicOffsetsWithin(TOPIC, guarded, listOf(0, 1), 5.seconds)
+        refused.offsets.assert().isEmpty()
+        refused.failure.assert().isInstanceOf(TopicIncarnationException::class.java)
+        assertThrownBy<TopicIncarnationException> {
+            runBlocking { (guarded as BoundedOffsetsSource).offsetsWithin(TOPIC, listOf(0, 1), 5.seconds) }
+        }.hasMessageContaining("join $B, at the next refresh")
+        bounded.within.size.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a guarded source whose check leaves no time answers for no partition, and asks its source for none`(): Unit =
+        runBlocking {
+            val guarded = incarnations.guarded(bounded, A) as BoundedOffsetsSource
+            val late = guarded.offsetsWithin(TOPIC, listOf(0, 1), Duration.ZERO)
+            late.offsets.assert().isEmpty()
+            late.failure.assert().isNull()
+            bounded.within.assert().isEmpty()
+        }
+
+    @Test
+    fun `a guarded source bounds its partitions itself only when its source does`() {
+        (incarnations.guarded(bounded, A) is BoundedOffsetsSource).assert().isTrue()
+        (incarnations.guarded(bounded, "later") { A } is BoundedOffsetsSource).assert().isTrue()
+        (incarnations.guarded(told, A) is BoundedOffsetsSource).assert().isFalse()
+        (incarnations.guarded(told, "later") { A } is BoundedOffsetsSource).assert().isFalse()
     }
 
     @Test
@@ -448,5 +513,8 @@ class TopicIncarnationsTest {
         const val A = "incarnation-a"
         const val B = "incarnation-b"
         const val READER = "wow.commands"
+
+        /** What each partition of the bounded source holds. */
+        val HELD = PartitionOffsets.of(0, 3)
     }
 }

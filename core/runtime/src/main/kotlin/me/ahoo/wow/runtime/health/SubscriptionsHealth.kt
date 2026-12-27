@@ -30,7 +30,8 @@ import kotlin.time.Duration.Companion.nanoseconds
  * ([SubscriptionRuntime.progressOf], under `failing`, with how long, the failure's class and, where it waits for the
  * operator, the `remedy`), and those of a log where it waits idle behind the head for a minute ([WaitingPartitions],
  * under `waiting`, with how long, #10643). Each of them degrades it. So does a log or a topic whose heads the sample
- * could not read: the subscription is marked `unread`, without a lag.
+ * could not read: the subscription is marked `unread`, without a lag. Where it read some of a topic's partitions, those
+ * it could not are listed under `unreadPartitions` instead, and the lag is that of the others.
  */
 internal class SubscriptionsHealth(
     private val options: HealthOptions,
@@ -108,27 +109,39 @@ internal class SubscriptionsHealth(
         held: Held,
     ): ComponentHealth {
         val lag = lagOf(runtime, subscription, sample)
-        val unread = runtime.shown() in sample.unreadHeads
+        val unread = unreadDetails(runtime, sample)
         val key = ParkedSubscription(runtime.shown(), subscription)
         val parked = sample.parked[key]
         val growing = parked != null && parked > (sample.previousParked[key] ?: parked)
         val status = when {
-            held.any || unread -> HealthStatus.DEGRADED
+            held.any || unread.isNotEmpty() -> HealthStatus.DEGRADED
             lag != null && lag >= options.lagDegradedAt -> HealthStatus.DEGRADED
             parked != null && (parked >= options.parkedDegradedAt || growing) -> HealthStatus.DEGRADED
             else -> HealthStatus.UP
         }
         val details = linkedMapOf<String, Any?>("partitions" to runtime.partitions.size)
         lag?.let { details["lag"] = it }
-        if (unread) {
-            details["unread"] = true
-        }
+        details.putAll(unread)
         parked?.let {
             details["parked"] = it
             details["parkedGrowing"] = growing
         }
         details.putAll(heldDetails(held))
         return ComponentHealth(subscription, status, details)
+    }
+
+    /**
+     * The details of the heads [sample] could not read of [runtime]'s log or topic: `unread` when it read none of them,
+     * `unreadPartitions` for the ones it missed of those run here, and nothing when it read them all.
+     */
+    private fun unreadDetails(runtime: SubscriptionRuntime, sample: NodeSample): Map<String, Any?> {
+        val group = runtime.shown()
+        if (group in sample.unreadHeads) {
+            return mapOf("unread" to true)
+        }
+        val here = runtime.partitions
+        val partitions = sample.unreadPartitionsOf(group).filter { it in here }
+        return if (partitions.isEmpty()) emptyMap() else mapOf("unreadPartitions" to partitions)
     }
 
     /** The details of what holds a subscription's partitions back: `paused`, `stalled`, `failing`, and `waiting`. */

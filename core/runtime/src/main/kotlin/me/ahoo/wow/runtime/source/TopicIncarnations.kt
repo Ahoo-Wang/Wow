@@ -26,10 +26,14 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.transport.BoundedOffsets
+import me.ahoo.wow.spi.transport.BoundedOffsetsSource
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceSignal
+import kotlin.time.Duration
+import kotlin.time.TimeSource
 
 /**
  * The incarnations of one topic its subscriptions read ([PartitionedSource.incarnation]): a topic deleted and created
@@ -178,9 +182,12 @@ internal class TopicIncarnations(
      * one whose first fetch after the recreation finds the new partition already at its offset, at no lower epoch (a
      * topic whose leader never changed is at epoch 0 on both sides), reads on in it until the refresh round joins the
      * new incarnation: what it reads then is handled again in the new one, and nothing is lost.
+     *
+     * What guards a [BoundedOffsetsSource] is one too, and what guards any other source is not: who reads the topic's
+     * heads tells by it whether the source bounds each partition itself.
      */
     fun guarded(source: PartitionedSource, incarnation: String?): PartitionedSource =
-        named(incarnation)?.let { Guarded(source, topic, AT_REFRESH) { it } } ?: source
+        named(incarnation)?.let { joined -> guarded(source, AT_REFRESH) { joined } } ?: source
 
     /**
      * [source] guarded as [guarded] does, for an incarnation known only once [incarnation] answers it, which it is
@@ -189,7 +196,11 @@ internal class TopicIncarnations(
      * reader joins the new incarnation [joins], when it does.
      */
     fun guarded(source: PartitionedSource, joins: String, incarnation: suspend () -> String?): PartitionedSource =
-        Guarded(source, topic, joins, incarnation)
+        if (source is BoundedOffsetsSource) {
+            BoundedGuarded(source, source, topic, joins, incarnation)
+        } else {
+            Guarded(source, topic, joins, incarnation)
+        }
 
     /**
      * What a join of [incarnation] tells of the checkpoints kept under the topic's other incarnations
@@ -210,13 +221,14 @@ internal class TopicIncarnations(
             "kept and no longer read, by incarnation: $kept. They are harmless: leave them."
     }
 
-    private class Guarded(
+    private open class Guarded(
         private val source: PartitionedSource,
         private val topic: String,
         private val joins: String,
         private val incarnation: suspend () -> String?,
     ) : PartitionedSource by source {
-        private suspend fun check(topic: String) {
+        /** Refuses [topic] when it is another incarnation now than the one its subscriptions joined. */
+        protected suspend fun check(topic: String) {
             if (topic != this.topic) return
             val joined = named(incarnation()) ?: return
             val current = named(source.incarnation(topic))
@@ -250,6 +262,33 @@ internal class TopicIncarnations(
         override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
             check(topic)
             return source.offsets(topic, partitions)
+        }
+    }
+
+    /** [Guarded] over a source that bounds the offsets of each partition itself, [bounded], as this one does. */
+    private class BoundedGuarded(
+        private val bounded: BoundedOffsetsSource,
+        source: PartitionedSource,
+        topic: String,
+        joins: String,
+        incarnation: suspend () -> String?,
+    ) : Guarded(source, topic, joins, incarnation), BoundedOffsetsSource {
+        /**
+         * The check comes first and takes its time out of [timeout]: another incarnation fails the whole topic, and a
+         * check that leaves no time leaves every partition unanswered.
+         */
+        override suspend fun offsetsWithin(
+            topic: String,
+            partitions: Collection<Int>,
+            timeout: Duration,
+        ): BoundedOffsets {
+            val deadline = TimeSource.Monotonic.markNow() + timeout
+            check(topic)
+            val remaining = deadline - TimeSource.Monotonic.markNow()
+            if (!remaining.isPositive()) {
+                return BoundedOffsets(emptyMap())
+            }
+            return bounded.offsetsWithin(topic, partitions, remaining)
         }
     }
 

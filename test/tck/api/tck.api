@@ -602,6 +602,7 @@ public abstract class me/ahoo/wow/tck/transport/TopicTransportSpec {
 	public final fun a resumed read behind the earliest retained offset should respect OffsetGapPolicy ()V
 	public final fun a resumed read with a diverged leader epoch should fail with TruncatedPartitionException ()V
 	public final fun a topic should list its partitions ()V
+	public final fun a topic's incarnation should stay the same, and fail for a topic that does not exist ()V
 	protected fun advanceEmpty (Ljava/lang/String;IJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected abstract fun getProducer ()Lme/ahoo/wow/spi/transport/TopicProducer;
 	protected fun getReadTimeout-UwyO8pc ()J
@@ -613,6 +614,7 @@ public abstract class me/ahoo/wow/tck/transport/TopicTransportSpec {
 	protected fun setLeaderEpoch (Ljava/lang/String;IILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected fun sourceWith (Lme/ahoo/wow/spi/transport/OffsetGapPolicy;)Lme/ahoo/wow/spi/transport/PartitionedSource;
 	public final fun the messages of a key should be read back from their partition in the order sent ()V
+	public final fun the offsets of several partitions should be each one's own, and fail for one the topic lacks ()V
 	public final fun the offsets should run from the first message retained to the next one written ()V
 	public final fun the transport should read only the options it declares, each declared once ()V
 	protected fun truncate (Ljava/lang/String;IJILkotlin/coroutines/Continuation;)Ljava/lang/Object;

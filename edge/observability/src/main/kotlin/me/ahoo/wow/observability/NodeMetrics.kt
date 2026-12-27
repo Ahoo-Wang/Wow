@@ -71,8 +71,8 @@ import kotlin.time.DurationUnit
  * A gauge a sample no longer takes (a partition handed off to another node, the parked count of a node that no
  * longer reports it) is removed from [meters], so it does not report its last value forever. One whose subject is
  * still there but that the sample could not read (a ledger's count or a log's or topic's heads failing or slower than the read
- * timeout, [NodeSample.unreadParked], [NodeSample.unreadHeads]) keeps its last value until a sample reads it again, so
- * an alert on it neither clears nor fires by itself; the sampler logs the read's failure as it starts and as it ends.
+ * timeout, [NodeSample.unreadParked], [NodeSample.isUnread]) keeps its last value until a sample reads it again, so an
+ * alert on it neither clears nor fires by itself; the sampler logs the read's failure as it starts and as it ends.
  *
  * The sampler's owner starts and closes it; these gauges follow each of its samples.
  */
@@ -167,7 +167,7 @@ class NodeMetrics(
                 if (remaining != null) {
                     taken += gauge(WowMetrics.BACKLOG, tags, (remaining.end - remaining.start).toDouble())
                     taken += gauge(WowMetrics.PROGRESS, tags, progress(remaining.start, remaining.end))
-                } else if (group in sample.unreadHeads) {
+                } else if (sample.isUnread(group, position.partition)) {
                     // A head the sample could not read keeps the backlog and progress at their last values, not wrong.
                     taken += WowMetrics.BACKLOG.name to tags
                     taken += WowMetrics.PROGRESS.name to tags

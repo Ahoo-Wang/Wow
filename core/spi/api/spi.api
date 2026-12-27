@@ -2225,6 +2225,7 @@ public final class me/ahoo/wow/spi/transport/PartitionOffsets$Companion {
 public abstract interface class me/ahoo/wow/spi/transport/PartitionedSource {
 	public fun incarnation (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun offsets (Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun offsets (Ljava/lang/String;Ljava/util/Collection;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun partitions (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun read (Ljava/lang/String;ILme/ahoo/wow/spi/transport/ReadPosition;Ljava/lang/Long;)Lkotlinx/coroutines/flow/Flow;
 	public static synthetic fun read$default (Lme/ahoo/wow/spi/transport/PartitionedSource;Ljava/lang/String;ILme/ahoo/wow/spi/transport/ReadPosition;Ljava/lang/Long;ILjava/lang/Object;)Lkotlinx/coroutines/flow/Flow;

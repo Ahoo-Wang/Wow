@@ -19,7 +19,8 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
-import me.ahoo.wow.spi.transport.PartitionOffsets
+import me.ahoo.wow.spi.transport.BoundedOffsets
+import kotlin.time.Duration
 
 /**
  * How far the subscriptions of a [SubscriptionRuntime]'s [group] have come: in a partition this node runs, the
@@ -125,8 +126,12 @@ internal class SubscriptionProgress(
         }.map(::positionOf)
     }
 
-    /** What each of [partitions] of the source holds now ([EntrySource.offsetsOf]): what the [positions] stand in. */
-    suspend fun offsets(partitions: Collection<Int>): Map<Int, PartitionOffsets> = source.offsetsOf(partitions)
+    /** Whether [offsetsWithin] bounds itself, leaving out what it could not read ([EntrySource.perPartitionHeads]). */
+    val perPartitionHeads: Boolean get() = source.perPartitionHeads
+
+    /** What each of [partitions] of the source holds now ([EntrySource.offsetsWithin]): what [positions] stand in. */
+    suspend fun offsetsWithin(partitions: Collection<Int>, timeout: Duration): BoundedOffsets =
+        source.offsetsWithin(partitions, timeout)
 
     /**
      * The partitions the runtime's subscriptions cannot read, each a subscription in a partition this node runs whose

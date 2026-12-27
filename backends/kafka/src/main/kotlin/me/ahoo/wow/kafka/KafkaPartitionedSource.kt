@@ -15,6 +15,8 @@ package me.ahoo.wow.kafka
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
@@ -24,11 +26,14 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.transport.AdvancedTo
+import me.ahoo.wow.spi.transport.BoundedOffsets
+import me.ahoo.wow.spi.transport.BoundedOffsetsSource
 import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
@@ -48,6 +53,7 @@ import org.apache.kafka.common.errors.WakeupException
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
+import kotlin.time.TimeSource
 import kotlin.time.toJavaDuration
 
 /**
@@ -57,7 +63,8 @@ import kotlin.time.toJavaDuration
  * - [incarnation], [partitions] and [offsets] (of one or several partitions) ask [admin], whose calls do not wait for
  *   each other and end when they are cancelled: a topic that does not answer holds up no other's. Without an [admin],
  *   [partitions] and [offsets] fall back to one consumer of their own ([consumers] makes it on the first call), one
- *   call at a time, interrupted when the caller is cancelled so the lock is freed at once.
+ *   call at a time, interrupted when the caller is cancelled so the lock is freed at once. [offsetsWithin] leaves out
+ *   the partitions that fail or do not answer in time, where [offsets] fails for them.
  * - [read] of a partition the source does not read yet joins the topic's shared consumer ([SharedTopicConsumer]): the
  *   tails of every partition of a topic this node owns go through one consumer, assigned those partitions by hand.
  *   A second read of a partition already joined, such as a subscription catching up, and a bounded
@@ -97,7 +104,7 @@ class KafkaPartitionedSource(
      * partitions added to a topic whose [offsets] it read.
      */
     private val admin: KafkaTopicAdmin? = null,
-) : PartitionedSource, AutoCloseable {
+) : PartitionedSource, BoundedOffsetsSource, AutoCloseable {
 
     private val gaps = OffsetGaps(offsetGap, observer)
 
@@ -152,6 +159,44 @@ class KafkaPartitionedSource(
     override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
         check(!closed) { CLOSED }
         return admin?.offsets(topic, partitions) ?: super.offsets(topic, partitions)
+    }
+
+    override suspend fun offsetsWithin(
+        topic: String,
+        partitions: Collection<Int>,
+        timeout: Duration,
+    ): BoundedOffsets {
+        check(!closed) { CLOSED }
+        if (partitions.isEmpty()) {
+            return BoundedOffsets(emptyMap())
+        }
+        return admin?.offsetsWithin(topic, partitions, timeout) ?: metadataOffsetsWithin(topic, partitions, timeout)
+    }
+
+    /**
+     * [offsetsWithin] of the fallback [metadata] consumer, which answers for one partition at a time: each has an even
+     * share of the time left, so one that does not answer leaves the partitions after it theirs.
+     */
+    @Suppress("TooGenericExceptionCaught") // Left out of what was read, its failure told with it.
+    private suspend fun metadataOffsetsWithin(
+        topic: String,
+        partitions: Collection<Int>,
+        timeout: Duration,
+    ): BoundedOffsets {
+        val deadline = TimeSource.Monotonic.markNow() + timeout
+        val read = LinkedHashMap<Int, PartitionOffsets>()
+        val failures = LinkedHashMap<Int, Exception>()
+        partitions.forEachIndexed { index, partition ->
+            val share = (deadline - TimeSource.Monotonic.markNow()) / (partitions.size - index)
+            try {
+                withTimeoutOrNull(share) { offsets(topic, partition) }?.let { read[partition] = it }
+            } catch (refused: Exception) {
+                // The caller's own cancellation ends the call; a failure of the read is the partition's.
+                currentCoroutineContext().ensureActive()
+                failures.putIfAbsent(partition, refused)
+            }
+        }
+        return BoundedOffsets(read, failures)
     }
 
     override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> {

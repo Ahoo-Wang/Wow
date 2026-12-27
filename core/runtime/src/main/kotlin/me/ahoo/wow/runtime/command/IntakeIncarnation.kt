@@ -27,10 +27,13 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.transport.BoundedOffsets
+import me.ahoo.wow.spi.transport.BoundedOffsetsSource
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceSignal
+import kotlin.time.Duration
 
 /**
  * The incarnation of a context's command [topic] its intake reads ([PartitionedSource.incarnation]): a topic deleted
@@ -111,9 +114,13 @@ internal class IntakeIncarnation(
      * [source] as the intake reads it: each read it places is checked against the incarnation resolved, and one of
      * another incarnation is refused, its refusal saying the intake joins it when its node starts again ([JOINS]).
      * When [reads] is false (a ledger-only node whose command topic is not ready), reads and offset queries do not
-     * touch the broker (#10655).
+     * touch the broker (#10655). It is a [BoundedOffsetsSource] when [source] is one, and only then.
      */
-    val guarded: PartitionedSource = object : PartitionedSource by base {
+    val guarded: PartitionedSource =
+        if (base is BoundedOffsetsSource) BoundedIntakeSource(base, base) else IntakeSource(base)
+
+    /** [base] while the intake [reads]; while it does not, partitions that hold nothing, and whose reads wait. */
+    private open inner class IntakeSource(private val base: PartitionedSource) : PartitionedSource by base {
         override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
             if (reads()) base.read(topic, partition, from, until) else flow { awaitCancellation() }
 
@@ -122,6 +129,23 @@ internal class IntakeIncarnation(
 
         override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> =
             if (reads()) base.offsets(topic, partitions) else partitions.associateWith { PartitionOffsets.of(0L, 0L) }
+    }
+
+    /** [IntakeSource] over a source that bounds the offsets of each partition itself, [bounded], as this one does. */
+    private inner class BoundedIntakeSource(
+        private val bounded: BoundedOffsetsSource,
+        base: PartitionedSource,
+    ) : IntakeSource(base), BoundedOffsetsSource {
+        override suspend fun offsetsWithin(
+            topic: String,
+            partitions: Collection<Int>,
+            timeout: Duration,
+        ): BoundedOffsets =
+            if (reads()) {
+                bounded.offsetsWithin(topic, partitions, timeout)
+            } else {
+                BoundedOffsets(partitions.associateWith { PartitionOffsets.of(0L, 0L) })
+            }
     }
 
     /** The intake's entries of [topic], of a log of [partitions] partitions: read [guarded], parked with [incarnation]. */

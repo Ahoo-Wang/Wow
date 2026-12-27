@@ -13,14 +13,22 @@
 
 package me.ahoo.wow.runtime.health
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Command
@@ -53,6 +61,9 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.topicOffsetsWithin
+import me.ahoo.wow.spi.transport.BoundedOffsets
+import me.ahoo.wow.spi.transport.BoundedOffsetsSource
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.TopicMessage
@@ -60,11 +71,15 @@ import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -98,6 +113,12 @@ class TopicReadHealthTest : NodeHealthFixtures() {
         /** By topic, what asking how far its partitions reach comes to. */
         val undescribed = ConcurrentHashMap<String, suspend () -> Nothing>()
 
+        /** By topic and partition, what asking how far that partition reaches comes to, alone or among others. */
+        val leaderless = ConcurrentHashMap<Pair<String, Int>, suspend () -> Nothing>()
+
+        /** By topic, how long an answer for some of its partitions takes, by how many are asked for together. */
+        val slowed = ConcurrentHashMap<String, (Int) -> Duration>()
+
         private fun refuse(topic: String) {
             if (topic in unreadable) {
                 throw TransportUnavailableException("The broker refuses alice $topic.")
@@ -120,9 +141,36 @@ class TopicReadHealthTest : NodeHealthFixtures() {
 
         override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
             undescribed[topic]?.invoke()
+            partitions.forEach { leaderless[topic to it]?.invoke() }
+            slowed[topic]?.let { takes -> delay(takes(partitions.size)) }
             return topics.offsets(topic, partitions).mapValues {
                 PartitionOffsets.of(it.value.start, it.value.end + past)
             }
+        }
+    }
+
+    /** The [topics] of a source that tells their incarnation and bounds each partition itself, as Kafka's does. */
+    private class BoundedTopics(private val topics: InMemoryTopics) :
+        PartitionedSource by topics,
+        BoundedOffsetsSource {
+        /** The topics asked for their partitions, each bounded, and those asked for several without a bound. */
+        val bounded = CopyOnWriteArrayList<String>()
+        val unbounded = CopyOnWriteArrayList<String>()
+
+        override suspend fun incarnation(topic: String): String = "incarnation-a"
+
+        override suspend fun offsetsWithin(
+            topic: String,
+            partitions: Collection<Int>,
+            timeout: Duration,
+        ): BoundedOffsets {
+            bounded += topic
+            return BoundedOffsets(topics.offsets(topic, partitions))
+        }
+
+        override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
+            if (partitions.size > 1) unbounded += topic
+            return topics.offsets(topic, partitions)
         }
     }
 
@@ -134,7 +182,7 @@ class TopicReadHealthTest : NodeHealthFixtures() {
     private val sender = CommandSender(ContractDirectory(manifest), SourceTopics(topics, producer = topics))
 
     /** A node whose board reads the orders' stream and whose intake runs the bank's commands, both waiting for `slow`. */
-    private fun readingNode(): ServiceNode = ServiceNode(
+    private fun readingNode(source: PartitionedSource): ServiceNode = ServiceNode(
         NODE_SERVICE,
         "node-1",
         "node-1.internal:9090",
@@ -162,11 +210,12 @@ class TopicReadHealthTest : NodeHealthFixtures() {
         channel.bind(it.address, it.forwardHandler)
     }
 
-    private suspend fun startedNode(): ServiceNode = readingNode().also { node ->
-        node.start()
-        node.topicSubscriptions.getValue(Reader.STREAM.topic).awaitStarted()
-        eventually { node.context(BANK).ownership.owned.size == PARTITIONS }
-    }
+    private suspend fun startedNode(source: PartitionedSource = this.source): ServiceNode =
+        readingNode(source).also { node ->
+            node.start()
+            node.topicSubscriptions.getValue(Reader.STREAM.topic).awaitStarted()
+            eventually { node.context(BANK).ownership.owned.size == PARTITIONS }
+        }
 
     private suspend fun startedHealth(): NodeHealth =
         health(startedNode(), HealthOptions(storeDownAfter = Duration.ZERO, lagDegradedAt = MESSAGES))
@@ -308,6 +357,372 @@ class TopicReadHealthTest : NodeHealthFixtures() {
             val log = node.context(BANK).logGroups.single().subscriptions.group
             sample.heads.keys.map { it.first }.toSet().assert().containsExactly(log)
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Reader::class)
+    fun `a partition whose end cannot be read is named alone, and hides no other partition's lag`(
+        reader: Reader,
+    ): Unit =
+        runBlocking {
+            val health = startedHealth()
+            eventually { (0 until PARTITIONS).all { (reader.topic to it) in source.begun } }
+            (1..MESSAGES).forEach { send(reader, "a-$it") }
+            // One that holds messages, so the lag without it is below the bound that degrades the reader by itself.
+            val missing = (0 until PARTITIONS).first { topics.offsets(reader.topic, it).end > 0L }
+            val behind = MESSAGES - topics.offsets(reader.topic, missing).end
+
+            // Refused, ended with a cancellation of its own, or never answered, as by a partition without a leader.
+            val ways = listOf<suspend () -> Nothing>(
+                { throw TransportUnavailableException("The broker refuses alice ${reader.topic}.") },
+                { throw CancellationException("The client was closed.") },
+                { awaitCancellation() },
+            )
+            for (way in ways) {
+                source.leaderless[reader.topic to missing] = way
+                val partial = health.sampled(reader)
+                partial.details["unreadPartitions"].assert().isEqualTo(listOf(missing))
+                partial.details.containsKey("unread").assert().isFalse()
+                partial.details["lag"].assert().isEqualTo(behind)
+                partial.status.assert().isEqualTo(HealthStatus.DEGRADED)
+                val other = health.sampled(reader.other)
+                other.details.containsKey("unreadPartitions").assert().isFalse()
+                other.status.assert().isEqualTo(HealthStatus.UP)
+            }
+
+            source.leaderless.clear()
+            val whole = health.sampled(reader)
+            whole.details.containsKey("unreadPartitions").assert().isFalse()
+            whole.details["lag"].assert().isEqualTo(MESSAGES)
+            slow.complete(Unit)
+            eventually { health.sampled(reader).let { it.details["lag"] == 0L && it.status == HealthStatus.UP } }
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class) // The virtual time of the sample.
+    @ParameterizedTest
+    @EnumSource(Reader::class)
+    fun `a partition that does not answer is the only one unread, and holds the sample up by one read timeout at most`(
+        reader: Reader,
+    ) {
+        val node = runBlocking { startedNode() }
+        runBlocking { eventually { Reader.entries.all { node.runtimeOf(it).positions().size == PARTITIONS } } }
+        val missing = 1
+        source.leaderless[reader.topic to missing] = { awaitCancellation() }
+        runTest {
+            val sampler = NodeSampler(node, 10.seconds, readTimeout = 5.seconds)
+            val group = node.runtimeOf(reader).shown()
+
+            val sample = sampler.sample()
+
+            currentTime.assert().isLessThanOrEqualTo(5.seconds.inWholeMilliseconds)
+            sample.unreadHeads.assert().isEmpty()
+            sample.unreadPartitions.assert().containsExactly(group to missing)
+            sample.unreadPartitionsOf(group).assert().containsExactly(missing)
+            sample.unreadPartitionsOf(node.runtimeOf(reader.other).shown()).assert().isEmpty()
+            sample.heads.keys.filter { it.first == group }.map { it.second }.assert()
+                .containsExactlyInAnyOrderElementsOf((0 until PARTITIONS) - missing)
+            (0 until PARTITIONS).filter { sample.isUnread(group, it) }.assert().containsExactly(missing)
+            sample.answered(group).assert().isFalse()
+            sample.answered(node.runtimeOf(reader.other).shown()).assert().isTrue()
+
+            // The whole topic away, then back but for that partition, then all of it.
+            source.undescribed[reader.topic] = { throw TransportUnavailableException("The broker is away.") }
+            val away = sampler.sample()
+            away.unreadHeads.assert().containsExactly(group)
+            away.unreadPartitions.assert().isEmpty()
+            (0 until PARTITIONS).all { away.isUnread(group, it) }.assert().isTrue()
+            source.undescribed.clear()
+            sampler.sample().unreadPartitions.assert().containsExactly(group to missing)
+            source.leaderless.clear()
+            sampler.sample().answered(group).assert().isTrue()
+        }
+    }
+
+    /** How a source that bounds each partition itself answers: what it is asked, and within what. */
+    private class BoundedSource(
+        topics: InMemoryTopics,
+        private val answer: suspend (Collection<Int>, Duration) -> BoundedOffsets,
+    ) : PartitionedSource by topics, BoundedOffsetsSource {
+        override suspend fun offsetsWithin(
+            topic: String,
+            partitions: Collection<Int>,
+            timeout: Duration,
+        ): BoundedOffsets = answer(partitions, timeout)
+
+        override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> =
+            error("Asked for its partitions without a bound.")
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class) // The virtual time of the reads.
+    @Test
+    fun `a source that bounds its partitions itself is asked once, for less than the time its caller has`() = runTest {
+        val asked = ArrayList<Pair<Collection<Int>, Duration>>()
+        val refused = TransportUnavailableException("Partition 1 has no leader.")
+        val held = mapOf(0 to PartitionOffsets.of(0, 3))
+        val bounded = BoundedSource(topics) { partitions, timeout ->
+            asked += partitions to timeout
+            BoundedOffsets(held, mapOf(1 to refused))
+        }
+        val answer = topicOffsetsWithin(ORDER_TOPIC, bounded, listOf(0, 1), 5.seconds)
+        answer.offsets.assert().isEqualTo(held)
+        answer.failures.assert().isEqualTo(mapOf(1 to refused))
+        answer.failure.assert().isSameAs(refused)
+        asked.assert().containsExactly(listOf(0, 1) to 4800.milliseconds)
+
+        // One that fails as a whole, or keeps to no bound, never holds its caller up past its time.
+        val failing = BoundedSource(topics) { _, _ -> error("closed") }
+        val closed = topicOffsetsWithin(ORDER_TOPIC, failing, listOf(0), 5.seconds)
+        closed.offsets.assert().isEmpty()
+        closed.failure.assert().isInstanceOf(IllegalStateException::class.java)
+        currentTime.assert().isEqualTo(0L)
+        val stuck = BoundedSource(topics) { _, _ -> awaitCancellation() }
+        topicOffsetsWithin(ORDER_TOPIC, stuck, listOf(0, 1), 5.seconds).offsets.assert().isEmpty()
+        currentTime.assert().isEqualTo(5.seconds.inWholeMilliseconds)
+    }
+
+    @Test
+    fun `a source is asked for each partition on its own only when it does not answer for all of them together`() =
+        runTest {
+            val asked = CopyOnWriteArrayList<List<Int>>()
+            var lacking = emptySet<Int>()
+            val counted = object : PartitionedSource by topics {
+                override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
+                    asked += partitions.toList()
+                    return topics.offsets(topic, partitions - lacking)
+                }
+            }
+            topicOffsetsWithin(ORDER_TOPIC, counted, emptyList(), 5.seconds).offsets.assert().isEmpty()
+            asked.assert().isEmpty()
+            topicOffsetsWithin(ORDER_TOPIC, counted, listOf(0, 1), 5.seconds).offsets.keys.assert()
+                .containsExactlyInAnyOrder(0, 1)
+            asked.assert().containsExactly(listOf(0, 1))
+
+            // An answer without one of them is no answer for it, and no failure either.
+            asked.clear()
+            lacking = setOf(1)
+            val partial = topicOffsetsWithin(ORDER_TOPIC, counted, listOf(0, 1), 5.seconds)
+            partial.offsets.keys.assert().containsExactly(0)
+            partial.failure.assert().isNull()
+            // Only for the one it lacks: the other is told.
+            asked.assert().containsExactly(listOf(0, 1), listOf(1))
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class) // The virtual time of the sample.
+    @Test
+    fun `topics read whole in more than half of the read timeout have nothing unread, and their readers are UP`() {
+        val node = runBlocking { startedNode() }
+        val placed = Reader.entries.flatMap { reader -> (0 until PARTITIONS).map { reader.topic to it } }
+        runBlocking { eventually { source.begun.containsAll(placed) } }
+        // Slow for all the partitions together, and slower still for each on its own.
+        Reader.entries.forEach { reader ->
+            source.slowed[reader.topic] = { count -> if (count > 1) 3.seconds else 1.minutes }
+        }
+        val health =
+            SubscriptionsHealth(HealthOptions(), Clock.systemUTC(), System::nanoTime, { emptyList() }, { emptyList() })
+        runTest {
+            val sample = NodeSampler(node, 10.seconds, readTimeout = 5.seconds).sample()
+
+            currentTime.assert().isEqualTo(3.seconds.inWholeMilliseconds)
+            sample.unreadHeads.assert().isEmpty()
+            sample.unreadPartitions.assert().isEmpty()
+            Reader.entries.forEach { reader ->
+                val runtime = node.runtimeOf(reader)
+                sample.heads.keys.filter { it.first == runtime.shown() }.map { it.second }.assert()
+                    .containsExactlyInAnyOrderElementsOf(0 until PARTITIONS)
+                val shown = health.of(listOf(runtime), sample).components.single().component(reader.subscription)!!
+                shown.status.assert().isEqualTo(HealthStatus.UP)
+            }
+        }
+    }
+
+    @Test
+    fun `a node asks a source that bounds its partitions itself once for each topic, through the incarnation guards`() {
+        val bounded = BoundedTopics(topics)
+        val node = runBlocking { startedNode(bounded) }
+        runBlocking { eventually { Reader.entries.all { node.runtimeOf(it).positions().size == PARTITIONS } } }
+        runTest {
+            val sample = NodeSampler(node, 10.seconds, readTimeout = 5.seconds).sample()
+
+            bounded.bounded.assert().containsExactlyInAnyOrderElementsOf(Reader.entries.map { it.topic })
+            bounded.unbounded.assert().isEmpty()
+            Reader.entries.all { sample.answered(node.runtimeOf(it).shown()) }.assert().isTrue()
+        }
+    }
+
+    /** A source whose every call first does what it is given: [together] for several partitions, or [alone] for one. */
+    private class TimedSource(
+        private val topics: InMemoryTopics,
+        private val together: suspend () -> Unit,
+        private val alone: suspend (Int) -> Unit,
+    ) : PartitionedSource by topics {
+        /** The calls made, by their partitions, and how many of them still run. */
+        val asked = CopyOnWriteArrayList<List<Int>>()
+        val running = AtomicInteger()
+
+        override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
+            asked += partitions.toList()
+            running.incrementAndGet()
+            try {
+                if (partitions.size > 1) together() else alone(partitions.single())
+                return topics.offsets(topic, partitions)
+            } finally {
+                running.decrementAndGet()
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class) // The virtual time of the read.
+    @Test
+    fun `a partition asked for on its own has all the time left once the call for all of them has failed`() = runTest {
+        val refused = TransportUnavailableException("The broker refuses them together.")
+        val timed = TimedSource(topics, { throw refused }, { if (it == 1) delay(3.seconds) })
+
+        val answer = topicOffsetsWithin(ORDER_TOPIC, timed, listOf(0, 1), 5.seconds)
+
+        currentTime.assert().isEqualTo(3.seconds.inWholeMilliseconds)
+        answer.offsets.keys.assert().containsExactlyInAnyOrder(0, 1)
+        answer.failures.assert().isEmpty()
+        timed.asked.assert().containsExactlyInAnyOrder(listOf(0, 1), listOf(0), listOf(1))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class) // The virtual time of the read.
+    @Test
+    fun `partitions that all answer on their own end the call for all of them that still hangs`() = runTest {
+        val timed = TimedSource(topics, { awaitCancellation() }, { delay(1.seconds) })
+
+        val answer = topicOffsetsWithin(ORDER_TOPIC, timed, listOf(0, 1), 5.seconds)
+
+        // Asked on their own once half of the time is gone.
+        currentTime.assert().isEqualTo(3500L)
+        answer.offsets.keys.assert().containsExactlyInAnyOrder(0, 1)
+        answer.failure.assert().isNull()
+        timed.running.get().assert().isEqualTo(0)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class) // The virtual time of the read.
+    @Test
+    fun `a call for all partitions that fails late leaves those asked on their own the rest of the time`() = runTest {
+        val refused = TransportUnavailableException("Partition 1 has no leader.")
+        val timed = TimedSource(
+            topics,
+            {
+                delay(3.seconds)
+                throw refused
+            },
+            { if (it == 1) awaitCancellation() else delay(2.seconds) },
+        )
+
+        val answer = topicOffsetsWithin(ORDER_TOPIC, timed, listOf(0, 1), 5.seconds)
+
+        currentTime.assert().isEqualTo(5.seconds.inWholeMilliseconds)
+        answer.offsets.keys.assert().containsExactly(0)
+        answer.failures.assert().isEmpty()
+        answer.failure.assert().isSameAs(refused)
+        timed.running.get().assert().isEqualTo(0)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class) // The virtual time of the read.
+    @Test
+    fun `a partition that failed on its own is no failure once the call for all of them tells it`() = runTest {
+        val timed = TimedSource(
+            topics,
+            { delay(3.seconds) },
+            { if (it == 1) throw TransportUnavailableException("One call at a time.") else awaitCancellation() },
+        )
+
+        val answer = topicOffsetsWithin(ORDER_TOPIC, timed, listOf(0, 1), 5.seconds)
+
+        currentTime.assert().isEqualTo(3.seconds.inWholeMilliseconds)
+        answer.offsets.keys.assert().containsExactlyInAnyOrder(0, 1)
+        answer.failures.assert().isEmpty()
+        answer.failure.assert().isNull()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class) // The virtual time of the read.
+    @Test
+    fun `failing single-partition calls do not cancel a healthy joint call that still finishes in time`() = runTest {
+        val timed = TimedSource(
+            topics,
+            { delay(3.seconds) },
+            { throw TransportUnavailableException("One call at a time.") },
+        )
+
+        val answer = topicOffsetsWithin(ORDER_TOPIC, timed, listOf(0, 1), 5.seconds)
+
+        currentTime.assert().isEqualTo(3.seconds.inWholeMilliseconds)
+        answer.offsets.keys.assert().containsExactlyInAnyOrder(0, 1)
+        answer.failures.assert().isEmpty()
+        answer.failure.assert().isNull()
+    }
+
+    @Test
+    fun `a caller that is cancelled ends the call for all partitions and each call for one, and gets no answer`() =
+        runTest {
+            val stuck = TimedSource(topics, { awaitCancellation() }, { awaitCancellation() })
+            val answers = CopyOnWriteArrayList<BoundedOffsets>()
+            val reading = launch { answers += topicOffsetsWithin(ORDER_TOPIC, stuck, listOf(0, 1), 5.seconds) }
+            delay(3.seconds)
+            stuck.running.get().assert().isEqualTo(3)
+
+            reading.cancelAndJoin()
+
+            stuck.running.get().assert().isEqualTo(0)
+            answers.assert().isEmpty()
+        }
+
+    @Test
+    fun `a read of a topic's offsets ends with its caller, its cancellation no failure of the read`(): Unit = runBlocking {
+        source.leaderless[ORDER_TOPIC to 1] = { awaitCancellation() }
+        val answers = CopyOnWriteArrayList<BoundedOffsets>()
+        val reading = launch { answers += topicOffsetsWithin(ORDER_TOPIC, source, listOf(0, 1), 1.minutes) }
+        yield()
+
+        reading.cancelAndJoin()
+
+        reading.isCancelled.assert().isTrue()
+        answers.assert().isEmpty()
+    }
+
+    @Test
+    fun `sampler logs each missing partition with its own cause across partial, whole, and recovered rounds`() {
+        val node = runBlocking { startedNode() }
+        runBlocking { eventually { Reader.entries.all { node.runtimeOf(it).positions().size == PARTITIONS } } }
+        val topic = Reader.STREAM.topic
+        val group = node.runtimeOf(Reader.STREAM).shown().display
+        val lines = ListAppender<ILoggingEvent>().also { it.start() }
+        val logger = LoggerFactory.getLogger(NodeSampler::class.java) as Logger
+        logger.addAppender(lines)
+        try {
+            runTest {
+                val sampler = NodeSampler(node, 10.seconds, readTimeout = 5.seconds)
+                // Partition 0 refuses, partition 1 answers, partition 2 hangs -> each missing partition logs its own cause.
+                source.leaderless[topic to 0] = { throw TransportUnavailableException("Partition 0 refused.") }
+                source.leaderless[topic to 2] = { awaitCancellation() }
+                sampler.sample()
+
+                // Whole topic away -> one WARN for the whole topic, keeping partition failure state until recovery.
+                source.undescribed[topic] = { throw TransportUnavailableException("Broker down.") }
+                sampler.sample()
+
+                // Back to partial (partition 0 still failing, partition 2 recovered), then all healthy.
+                source.undescribed.clear()
+                source.leaderless.remove(topic to 2)
+                sampler.sample()
+                source.leaderless.clear()
+                sampler.sample()
+            }
+        } finally {
+            logger.detachAppender(lines)
+        }
+        val warns = lines.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+        val infos = lines.list.filter { it.level == Level.INFO }.map { it.formattedMessage }
+        warns.any { "fails to read the head of partition 0 of $group" in it }.assert().isTrue()
+        warns.any { "takes longer than 5s to read the head of partition 2 of $group" in it }.assert().isTrue()
+        warns.none { "fails to read the head of partition 2 of $group" in it }.assert().isTrue()
+        warns.any { "fails to read the heads of $group" in it }.assert().isTrue()
+        infos.any { "can read the heads of $group again" in it }.assert().isTrue()
+        infos.any { "can read the head of partition 2 of $group again" in it }.assert().isTrue()
+        infos.any { "can read the head of partition 0 of $group again" in it }.assert().isTrue()
     }
 
     @ParameterizedTest

@@ -255,7 +255,7 @@ flowchart TD
 A single `wow.subscription.backlog == 0` sample is insufficient. After stopping ingress, verify **all three** on every node:
 
 - **Every topic is joined:** Health `topics` lists every subscribed topic with none still joining (unjoined topics emit no backlog metric).
-- **No subscription is `failing`, `unread`, or `paused`** in health `subscriptions` (unread sources freeze gauges at their last value, often zero).
+- **No subscription is `failing`, `unread`, `unreadPartitions`, or `paused`** in health `subscriptions` (unread sources or partitions freeze backlog gauges at their last value, often zero).
 - **`wow.subscription.backlog` stays `0` across several consecutive checks** (nodes sample heads every 10 s independently; new topic partitions take 30–60 s by default to join).
 
 ### Roll back the estate

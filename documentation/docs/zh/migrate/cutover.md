@@ -255,7 +255,7 @@ flowchart TD
 只看一次 `wow.subscription.backlog == 0` 并不保险。停止入口后，需在每个节点同时确认**三项全部成立**：
 
 - **全部主题已加入：** 健康检查 `topics` 列出所有订阅主题且无正在加入的项（未加入主题不会上报积压指标）。
-- **无 `failing`、`unread` 或 `paused` 订阅：** 检查健康端点 `subscriptions` 组件（源不可读时指标停留在旧值，常表现为 0）。
+- **无 `failing`、`unread`、`unreadPartitions` 或 `paused` 订阅：** 检查健康端点 `subscriptions` 组件（源或分区不可读时，对应积压指标停留在旧值，常表现为 0）。
 - **连续多次查看 `wow.subscription.backlog` 均为 `0`：** 各节点独立每 10 秒采样一次水位；新增主题分区默认需 30–60 秒才被纳入统计。
 
 ### 服务群的回退 {#roll-back-the-estate}

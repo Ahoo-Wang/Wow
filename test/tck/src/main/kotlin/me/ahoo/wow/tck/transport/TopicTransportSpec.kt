@@ -222,6 +222,32 @@ abstract class TopicTransportSpec {
     }
 
     @Test
+    fun `the offsets of several partitions should be each one's own, and fail for one the topic lacks`(): Unit =
+        runBlocking {
+            val topic = newTopic(3)
+            val partitions = listOf(0, 1, 2)
+            source.offsets(topic, emptyList()).assert().isEmpty()
+            source.offsets(topic, partitions).assert().isEqualTo(partitions.associateWith { PartitionOffsets.of(0, 0) })
+            producer.send(topic, (0 until 2).map { message("k-1", "v-$it", partition = 1) })
+            producer.send(topic, message("k-2", "v-0", partition = 2))
+            source.offsets(topic, partitions).assert().isEqualTo(
+                mapOf(0 to PartitionOffsets.of(0, 0), 1 to PartitionOffsets.of(0, 2), 2 to PartitionOffsets.of(0, 1)),
+            )
+            // Never an answer without it. Bounded: a broker's client may go on looking for the partition for a minute.
+            runCatching { withTimeout(5.seconds) { source.offsets(topic, listOf(0, 99)) } }.isFailure.assert().isTrue()
+        }
+
+    @Test
+    fun `a topic's incarnation should stay the same, and fail for a topic that does not exist`(): Unit = runBlocking {
+        val topic = newTopic(1)
+        val first = source.incarnation(topic)
+        assumeTrue(first != null, "This source does not report topic incarnations.")
+        checkNotNull(first).isNotBlank().assert().isTrue()
+        source.incarnation(topic).assert().isEqualTo(first)
+        runCatching { source.incarnation("$topic.never.created") }.isFailure.assert().isTrue()
+    }
+
+    @Test
     fun `a read should start at the offset given`(): Unit = runBlocking {
         val topic = newTopic(1)
         producer.send(topic, (0 until 4).map { message("k", "v-$it") })
