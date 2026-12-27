@@ -794,7 +794,7 @@ class DeclaredTypeProbeRound3RegressionsTest {
 
         @JsonAnyGetter
         fun all(): Map<String, SafeBadge> {
-            if (calls++ >= 2) error("getter failed on readback")
+            if ("wow_any" in extras && probeCalls++ > 0) error("getter failed on readback")
             return extras
         }
 
@@ -805,7 +805,7 @@ class DeclaredTypeProbeRound3RegressionsTest {
         }
 
         companion object {
-            var calls: Int = 0
+            var probeCalls: Int = 0
         }
     }
 
@@ -901,7 +901,7 @@ class DeclaredTypeProbeRound3RegressionsTest {
         ).complete(stateFragment(ThrowingInstallAnySetterState::class.java))
         installWarnings.any { ThrowingInstallAnySetterState::class.java.name in it }.assert().isTrue()
 
-        ThrowingReadBackAnyGetterState.calls = 0
+        ThrowingReadBackAnyGetterState.probeCalls = 0
         val readbackWarnings = mutableListOf<String>()
         SchemaIntrospector(
             javaClass.classLoader,

@@ -48,7 +48,11 @@ class DeclaredTypeProbeInternalTest {
 
     object SingletonMarker
 
-    class Unbuildable private constructor(val x: String)
+    class Unbuildable private constructor(val x: String) {
+        companion object {
+            fun sample(): Unbuildable = Unbuildable("x")
+        }
+    }
 
     sealed interface UnbuildableSealed {
         class Hidden private constructor(val x: String) : UnbuildableSealed
@@ -449,7 +453,7 @@ class DeclaredTypeProbeInternalTest {
         (canonRes is DeclaredTypeFidelity.MemberResult.Preserved).assert().isTrue()
 
         val ignType = tf.constructType(JavaDeclaredRecord.JavaIgnoredParam::class.java)
-        val ignSample = DeclaredTypeSamples.Sample(JavaDeclaredRecord.JavaIgnoredParam("abc", 1), true)
+        val ignSample = DeclaredTypeSamples.sample(ignType)!!
         val ignRes = DeclaredTypeFidelity.checkCustomMembers(ignType, ignType, false, mapper, ignSample)
         (ignRes is DeclaredTypeFidelity.MemberResult.Preserved).assert().isTrue()
 
@@ -569,5 +573,68 @@ class DeclaredTypeProbeInternalTest {
             null,
             isAnyEntry = false,
         ).assert().isTrue()
+    }
+
+    class NonEmptyListOwner(val id: String = "i", var tags: List<String> = listOf("a"))
+
+    class DropsEnumListOwner(val id: String = "i", pairs: List<PairEnum> = emptyList()) {
+        val pairs: List<PairEnum> = if (pairs.size > 10) pairs else emptyList()
+    }
+
+    class FixedCtorVal(tag: String) {
+        val tag: String = if (tag == "keep") tag else "fixed"
+
+        @JsonValue
+        fun wire(): String = tag
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): FixedCtorVal = FixedCtorVal(raw)
+        }
+    }
+
+    @Test
+    fun `extra coverage for container distinct unpopulated install unchanged ctor val and leaf fallback`() {
+        val mapper = StateJson.mapper
+        DeclaredTypeVariants.distinctCleanScalar(PairEnum::class.java, PairEnum.TWO, false)
+            .assert().isEqualTo(PairEnum.ONE)
+        DeclaredTypeVariants.distinctCleanScalar(String::class.java, "other", false)
+            .assert().isEqualTo("wowprobe1")
+        DeclaredTypeVariants.isDiscreteIdentity(arrayOf("plain")).assert().isFalse()
+        DeclaredTypeVariants.valueContainsSyntheticText(mapOf("k" to "plain")).assert().isFalse()
+        DeclaredTypeVariants.valueContainsSyntheticText("plain").assert().isFalse()
+
+        DeclaredTypeSamples.populateProperty(
+            tf.constructType(NonEmptyListOwner::class.java),
+            "tags",
+            tf.constructCollectionType(List::class.java, String::class.java),
+            null,
+        ).let { (it is DeclaredTypeSamples.PropertySample.Ready).assert().isTrue() }
+
+        val dropSamples = DeclaredTypeVariants.allPropertySamples(
+            tf.constructType(DropsEnumListOwner::class.java),
+            "pairs",
+            tf.constructCollectionType(List::class.java, PairEnum::class.java),
+            null,
+            emptyList(),
+        )
+        dropSamples.all { it.sample is DeclaredTypeSamples.PropertySample.Unbuilt }.assert().isTrue()
+
+        val fixedType = tf.constructType(FixedCtorVal::class.java)
+        val fixedSample = DeclaredTypeSamples.Sample(FixedCtorVal("x"), true)
+        val fixedRes = DeclaredTypeFidelity.checkCustomMembers(fixedType, fixedType, false, mapper, fixedSample)
+        (fixedRes is DeclaredTypeFidelity.MemberResult.Preserved).assert().isTrue()
+
+        DeclaredTypeLeafVariants.leafVariants(
+            tf.constructCollectionType(List::class.java, String::class.java),
+            "not-a-list",
+            0,
+        ).variants.assert().isNotEmpty()
+        DeclaredTypeLeafVariants.leafVariants(
+            tf.constructType(Unbuildable::class.java),
+            Unbuildable.sample(),
+            0,
+        ).hadUnvaried.assert().isTrue()
     }
 }
