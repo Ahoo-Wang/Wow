@@ -36,20 +36,33 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The [Sink] contract every sink passes: what a write returned is where
  * the sink writes, a record written again is no more than a duplicate of the same id, and an aggregate's records keep
- * their version order. A sink's test extends it, supplies a sink of [aggregateType] from [createSink], and reads back
- * what its destination holds with [written].
+ * their version order. A tenant, an aggregate type and an id together name an aggregate, so records that share an id
+ * alone stay apart. A sink's test extends it, supplies a sink of [aggregateType] from [createSink], and reads back what
+ * its destination holds with [written].
  */
 @WowSpi
 abstract class SinkSpec {
     /** The aggregate type of the records the spec writes. */
     protected open val aggregateType: AggregateType = AggregateType("tck", "sinked")
 
+    /** A second aggregate type of the same context, whose records may carry the ids of [aggregateType]'s. */
+    protected open val otherAggregateType: AggregateType
+        get() = AggregateType(aggregateType.context, "${aggregateType.name}_other")
+
     /** A sink of [aggregateType]'s records. Sinks may share their destination: each test writes aggregates of its own. */
     protected abstract fun createSink(): Sink
 
     /**
-     * The versions of [ref]'s records its destination holds now, in the order it keeps them for one aggregate (by
-     * version, as a table read orders them, or as a topic's partition holds them); a duplicate may appear twice.
+     * A sink of [type]'s records, [aggregateType] or [otherAggregateType], both to the same destination. By default
+     * [createSink]'s, for a sink that takes the records of any type; a sink bound to one aggregate type overrides this
+     * to return the one of [type].
+     */
+    protected open fun createSink(type: AggregateType): Sink = createSink()
+
+    /**
+     * The versions of the records its destination holds now of [ref], of its tenant, type and id alone, in the order it
+     * keeps them for one aggregate (by version, as a table read orders them, or as a topic's partition holds them); a
+     * duplicate may appear twice.
      */
     protected abstract suspend fun written(ref: AggregateRef): List<Int>
 
@@ -86,7 +99,8 @@ abstract class SinkSpec {
         config.settings.read.assert().describedAs("the options the sink read").isSubsetOf(declared)
     }
 
-    private val sink: Sink by lazy { createSink() }
+    private val sink: Sink by lazy { createSink(aggregateType) }
+    private val otherSink: Sink by lazy { createSink(otherAggregateType) }
 
     private fun ref(): AggregateRef = AggregateRef(aggregateType, TENANT, "sinked-" + UUID.randomUUID())
 
@@ -147,8 +161,25 @@ abstract class SinkSpec {
         visible(other, (1..3).toList()).distinct().assert().containsExactly(1, 2, 3)
     }
 
+    @Test
+    fun `two tenants and two aggregate types may use the same id`(): Unit = runBlocking {
+        val first = ref()
+        val otherTenant = AggregateRef(aggregateType, OTHER_TENANT, first.id)
+        val otherType = AggregateRef(otherAggregateType, TENANT, first.id)
+        sink.write(listOf(record(first, 1), record(otherTenant, 1), record(first, 2)))
+        otherSink.write(listOf(record(otherType, 1), record(otherType, 2), record(otherType, 3)))
+        visible(first, listOf(1, 2)).distinct().assert().containsExactly(1, 2)
+        visible(otherTenant, listOf(1)).distinct().assert().containsExactly(1)
+        visible(otherType, listOf(1, 2, 3)).distinct().assert().containsExactly(1, 2, 3)
+        // Read again now that every write is visible: none shows under another tenant or type of the same id.
+        written(first).distinct().assert().describedAs("$first").containsExactly(1, 2)
+        written(otherTenant).distinct().assert().describedAs("$otherTenant").containsExactly(1)
+        written(otherType).distinct().assert().describedAs("$otherType").containsExactly(1, 2, 3)
+    }
+
     private companion object {
         const val TENANT = "tenant-tck"
+        const val OTHER_TENANT = "tenant-tck-other"
         const val COMMIT_TIME = 1_700_000_000_000L
         val POLL = 50.milliseconds
     }

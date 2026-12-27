@@ -40,6 +40,7 @@ The sink and the datasets find their client by one rule: a ClickHouse `Client` b
 
 ```kotlin
 @Bean(destroyMethod = "close")
+@OptIn(WowSpi::class)
 @ConditionalOnProperty(prefix = ClickHouseClients.PREFIX, name = ["endpoint"])
 fun analyticsCatalogClickHouseClient(environment: Environment): Client {
     val settings = Binder.get(environment)

@@ -16,8 +16,9 @@ package me.ahoo.wow.analytics.catalog.server
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
-import me.ahoo.wow.analytics.catalog.client.PublicationFeed
+import me.ahoo.wow.analytics.catalog.client.Publication
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.RouteMethod
 import me.ahoo.wow.api.annotation.RouteQuery
 import me.ahoo.wow.api.annotation.ServiceRoute
@@ -26,6 +27,20 @@ import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.kernel.route.MalformedRouteRequestException
+
+/**
+ * One answer of the feed: the publications of [channel], the [cursor] to poll from next, and whether the answer is
+ * [incremental]. It is written as the client's [PublicationFeed][me.ahoo.wow.analytics.catalog.client.PublicationFeed],
+ * which a subscribing node reads it as. It is a class of the catalog's own because the client's is internal to Wow:
+ * the route's generated binding opts in to nothing, so it cannot call a function that answers one.
+ */
+@OptIn(InternalWowApi::class)
+data class PublicationFeed(
+    val channel: String = DatasetDistribution.STABLE_CHANNEL,
+    val cursor: Long = 0L,
+    val incremental: Boolean = false,
+    val datasets: List<Publication> = emptyList(),
+)
 
 /**
  * The incremental publication feed the query nodes poll, a service route of the context:
@@ -44,6 +59,7 @@ import me.ahoo.wow.kernel.route.MalformedRouteRequestException
  *   the last changes are answered again, and a subscriber applies a publication it has already as no change.
  * - The edge answers it as any read: `Cache-Control: private, no-cache`, with no `ETag`.
  */
+@OptIn(InternalWowApi::class)
 class DatasetPublicationsRoute(private val queries: () -> NodeQueryApi) {
     /**
      * The datasets published to query nodes on [channel] (`stable` by default; a letter, then letters, digits, `_` or

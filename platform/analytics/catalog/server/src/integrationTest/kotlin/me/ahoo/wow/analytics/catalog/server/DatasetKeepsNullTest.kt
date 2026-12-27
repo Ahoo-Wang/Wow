@@ -38,6 +38,7 @@ import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompilation
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.BetweenFilter
@@ -72,7 +73,7 @@ import java.util.concurrent.TimeUnit
  * (#10444). Each condition is the filter of a view, and is sent as a query to the view that has none, whose columns are
  * the values it compares: both answer the same rows.
  */
-@OptIn(InternalWowApi::class, WowSpi::class)
+@OptIn(ExperimentalWowApi::class, InternalWowApi::class, WowSpi::class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DatasetKeepsNullTest {
     private val container = WowContainers.clickHouse

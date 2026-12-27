@@ -22,6 +22,7 @@ import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.read.DatasetName
@@ -136,6 +137,7 @@ class BenchCallers {
      * `account_rows`'s outer semi-join.
      */
     @Bean
+    @OptIn(ExperimentalWowApi::class)
     @ConditionalOnProperty(ACCESS, havingValue = DATASET_INLINED)
     fun inlinedAccountRowsRegistrar(): BeanPostProcessor = object : BeanPostProcessor {
         override fun postProcessAfterInitialization(bean: Any, beanName: String): Any {
@@ -146,6 +148,7 @@ class BenchCallers {
         }
     }
 
+    @OptIn(ExperimentalWowApi::class)
     internal fun inlinedAccountRowsDataset(): QueryDataset = QueryDataset.of(INLINED_DATASET) {
         title("Account rows (inlined access)")
         identity("id")

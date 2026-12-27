@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-@file:OptIn(WowSpi::class)
+@file:OptIn(ExperimentalWowApi::class, WowSpi::class)
 
 package me.ahoo.wow.analytics.catalog.server
 
@@ -32,6 +32,8 @@ import me.ahoo.wow.analytics.catalog.client.Publication
 import me.ahoo.wow.analytics.catalog.client.PublicationCodec
 import me.ahoo.wow.analytics.catalog.client.PublicationStorage
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.DatasetName
@@ -67,6 +69,7 @@ import java.time.Duration
  *
  * A node-local subscription of the datasets' state stream would do this without reading the snapshots: 10.x.
  */
+@OptIn(InternalWowApi::class)
 class DatasetPublicationWatcher(
     private val queries: () -> NodeQueryApi,
     private val datasets: QueryDatasets,

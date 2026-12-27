@@ -152,6 +152,7 @@ class AnalyticsCatalogConfiguration {
      */
     // region shared-client
     @Bean(destroyMethod = "close")
+    @OptIn(WowSpi::class)
     @ConditionalOnProperty(prefix = ClickHouseClients.PREFIX, name = ["endpoint"])
     fun analyticsCatalogClickHouseClient(environment: Environment): Client {
         val settings = Binder.get(environment)
@@ -164,6 +165,7 @@ class AnalyticsCatalogConfiguration {
 
     /** The warehouse catalog: over `databases`, else `wow.clickhouse.database`, its one reader. */
     @Bean
+    @OptIn(WowSpi::class)
     fun warehouseCatalog(
         client: ObjectProvider<Client>,
         properties: AnalyticsCatalogProperties,
@@ -280,7 +282,7 @@ class AnalyticsCatalogConfiguration {
     )
 
     @Bean
-    @OptIn(WowSpi::class)
+    @OptIn(ExperimentalWowApi::class, WowSpi::class)
     @ConditionalOnProperty(prefix = DATASETS, name = ["serving.enabled"], matchIfMissing = true)
     fun datasetPublicationWatcher(
         queries: ObjectProvider<NodeQueryApi>,
@@ -360,6 +362,7 @@ class AnalyticsCatalogConfiguration {
     )
 
     /** The settings under `wow.clickhouse`, keys relative to it, as the Sink and the dataset backend read them. */
+    @OptIn(WowSpi::class)
     private fun clickHouseSettings(environment: Environment): Map<String, String> =
         Binder.get(environment).bind(ClickHouseClients.PREFIX, Bindable.mapOf(String::class.java, String::class.java))
             .orElse(emptyMap())

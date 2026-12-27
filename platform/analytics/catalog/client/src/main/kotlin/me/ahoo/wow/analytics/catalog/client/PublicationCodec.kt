@@ -18,6 +18,7 @@ package me.ahoo.wow.analytics.catalog.client
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.wire.WireNames
@@ -38,8 +39,10 @@ import tools.jackson.databind.node.ObjectNode
  *
  * No case is added within 10.x, so a `when` over it may name every case.
  */
+@InternalWowApi
 sealed interface DecodedPublication {
     /** The [dataset] to serve, and the names of the publication's KPIs this node could not read. */
+    @InternalWowApi
     class Servable(
         val dataset: QueryDataset,
         val skippedMetrics: List<String>,
@@ -49,6 +52,7 @@ sealed interface DecodedPublication {
      * A publication this node cannot decode, for [reason]: a version served before it is withheld too. [protection] is
      * true when what failed protects the rows or the values, false for anything else of the publication.
      */
+    @InternalWowApi
     class Withheld(
         val reason: String,
         val cause: Throwable,
@@ -62,6 +66,7 @@ sealed interface DecodedPublication {
  * time units, percentile quantiles or declaration it cannot read, or whose declared schema does not compile, is
  * [DecodedPublication.Withheld]. A KPI it cannot read or run is left out.
  */
+@InternalWowApi
 object PublicationCodec {
     private const val DECLARATIVE = "declarative"
 

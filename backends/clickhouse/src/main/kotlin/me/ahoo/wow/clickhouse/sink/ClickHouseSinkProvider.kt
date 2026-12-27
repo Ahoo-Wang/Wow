@@ -15,6 +15,7 @@ package me.ahoo.wow.clickhouse.sink
 
 import com.clickhouse.client.api.Client
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.policy.GovernedAggregates
@@ -41,6 +42,7 @@ import kotlin.time.Duration
  * `aggregates.<context>.<aggregate>`, which the host gives from
  * `wow.aggregates.[<context>.<aggregate>].sinks.clickhouse.history.*` ([ClickHouseSinkOptions]).
  */
+@WowSpi
 class ClickHouseSinkProvider : SinkProvider {
     override val type: String = TYPE
 

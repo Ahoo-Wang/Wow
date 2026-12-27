@@ -1930,7 +1930,7 @@
           "type" : "boolean"
         }
       },
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.client.PublicationFeed"
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.server.PublicationFeed"
     },
     "analytics-catalog.PublicationField" : {
       "type" : "object",

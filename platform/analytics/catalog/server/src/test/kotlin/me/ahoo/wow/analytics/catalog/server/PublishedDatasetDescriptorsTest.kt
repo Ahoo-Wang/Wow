@@ -49,6 +49,9 @@ import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
@@ -59,6 +62,7 @@ import me.ahoo.wow.query.policy.AccessRuleJson
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 
+@OptIn(ExperimentalWowApi::class, InternalWowApi::class, WowSpi::class)
 class PublishedDatasetDescriptorsTest {
     private fun sampleArtifact(): DatasetArtifact = DatasetArtifact(
         context = "shop",

@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.architecture
 
+import me.ahoo.wow.architecture.ArchitectureRules.ANALYTICS_CATALOG_CLIENT
 import me.ahoo.wow.architecture.ArchitectureRules.API
+import me.ahoo.wow.architecture.ArchitectureRules.CLICKHOUSE
 import me.ahoo.wow.architecture.ArchitectureRules.CLIENT
 import me.ahoo.wow.architecture.ArchitectureRules.COCACHE
 import me.ahoo.wow.architecture.ArchitectureRules.COMPILER
@@ -54,26 +56,10 @@ object SurfaceRules {
      */
     val PLAIN_CLASS_MODULES: List<WowProject> = listOf(API, SPI, MANIFEST, QUERY_API)
 
-    /** The wire types of the analytics catalog's publication feed, which the catalog writes and its nodes read. */
-    private val PUBLICATION_FEED = listOf(
-        "Publication",
-        "PublicationAccessSource",
-        "PublicationEnumValue",
-        "PublicationFeed",
-        "PublicationField",
-        "PublicationMetric",
-        "PublicationMetricFilter",
-        "PublicationSchema",
-        "PublicationScope",
-        "PublicationSemantic",
-        "PublicationSensitivity",
-        "PublicationStorage",
-    ).map { "me/ahoo/wow/analytics/catalog/client/$it" }
-
     /**
      * The data classes the ABI dumps may keep, by their JVM names, each with why: closed value types, whose fields are
-     * their identity, so a new field would make another type; and the messages of the analytics catalog's publication
-     * feed. The platform contexts' own messages need no entry: their API modules are not published and keep no dump.
+     * their identity, so a new field would make another type. The platform contexts' own messages need no entry: their
+     * API modules are not published and keep no dump, and the analytics catalog's publication feed is `@InternalWowApi`.
      */
     val DATA_CLASS_EXCEPTIONS: Map<String, String> = mapOf(
         "me/ahoo/wow/api/aggregate/AggregateType" to "an aggregate's identity: its context and name",
@@ -81,7 +67,7 @@ object SurfaceRules {
         "me/ahoo/wow/api/aggregate/Scope" to "the owner and space dimensions of authorization (D56, D189)",
         "me/ahoo/wow/api/decide/Causation" to "the causal link of a command: its correlation and causation ids",
         "me/ahoo/wow/spi/log/LogPosition" to "a position in the log: a partition and a sequence",
-    ) + PUBLICATION_FEED.associateWith { "a message of the analytics catalog's publication feed, read by name" }
+    )
 
     private val ABI_CLASS = Regex("""^public (?:final |abstract |open |sealed )*class ([\w/$]+)""")
     private val DATA_CLASS_MEMBER = Regex("""\bfun (?:copy|copy\${'$'}default|component\d+) \(""")
@@ -274,26 +260,7 @@ object SurfaceRules {
         "me.ahoo.wow.query.cache.QueryCountCacheOptions" to "the bounds a QueryCountCache is built with",
         "me.ahoo.wow.query.cache.SnapshotWriteCheckpoint" to "the checkpoint a QueryCountCache is built with",
         "me.ahoo.wow.query.read.QueryNotServedException" to "what an in-process read of a model not served throws",
-        "me.ahoo.wow.query.dataset.DatasetJoinAccessMode" to "per-join access mode declared on a dataset source",
-        "me.ahoo.wow.query.dataset.DatasetAccessSourceRole" to "role of an access source declared on a dataset",
-        "me.ahoo.wow.query.dataset.QueryDatasetAccessSource" to
-            "source aggregate binding governing a dataset's row and column access",
-        "me.ahoo.wow.query.dataset.DatasetVisibility" to "a bean the application gives to filter visible datasets",
-        "me.ahoo.wow.query.dataset.QueryDatasetAccess" to "aggregate access binding declared on a dataset's scope",
-        "me.ahoo.wow.query.dataset.QueryDatasetScope" to "row scoping columns of a dataset",
-        "me.ahoo.wow.query.dataset.QueryDataset" to "a read-only dataset served by the host",
-        "me.ahoo.wow.query.dataset.QueryDatasetBuilder" to "Kotlin DSL builder for declaring a QueryDataset",
-        "me.ahoo.wow.query.dataset.QueryDatasetFiles" to "loads JSON dataset declarations from classpath and config",
-        "me.ahoo.wow.query.dataset.QueryDatasetLineage" to "how a dataset's sensitive column protection is resolved",
-        "me.ahoo.wow.query.dataset.QueryDatasetSource" to "source table and protection lineage of a dataset",
-        "me.ahoo.wow.query.dataset.QueryDatasetChange" to "lifecycle change emitted by QueryDatasets",
-        "me.ahoo.wow.query.dataset.QueryDatasetListener" to "listener notified of QueryDatasets changes",
-        "me.ahoo.wow.query.dataset.QueryDatasets" to "live registry bean of datasets served by the host",
         "me.ahoo.wow.query.descriptor.SemanticMetricDescriptor" to "predefined KPI metric declared on a dataset",
-        "me.ahoo.wow.query.schema.DeclarationValue" to "known or unknown value wrapper in a dataset schema declaration",
-        "me.ahoo.wow.query.schema.QuerySchemaDeclaration" to "schema declaration of a dataset's columns and semantics",
-        "me.ahoo.wow.query.schema.QueryFieldDeclaration" to "field declaration inside a QuerySchemaDeclaration",
-        "me.ahoo.wow.query.schema.QueryFieldDeclarationBuilder" to "Kotlin DSL builder for a QueryFieldDeclaration",
         "me.ahoo.wow.query.schema.QueryValueType" to "logical value type of a declared dataset field",
         "me.ahoo.wow.query.schema.QuerySemanticType" to "semantic meaning of a declared dataset field",
         "me.ahoo.wow.query.schema.Temporal" to "temporal semantic types of a declared dataset field",
@@ -427,12 +394,12 @@ object SurfaceRules {
      * [APPLICATION_API]. Pure contract, model and test-kit modules (`:annotations`, `:api`, `:manifest`, `:query-api`,
      * `:models`, `:test-dsl`, `:test-query`, `:test-spring-boot`), modules whose main compilation carries no
      * `:annotations` (`:cocache-api`, `:tck-containers`, `:gradle-plugin`), and the no-dump tools (`:migrate-data`,
-     * `:manifest-tools`) stay outside by design; `:clickhouse` and `:analytics-catalog-client` join once their
-     * declarations are marked (#10498).
+     * `:manifest-tools`) stay outside by design.
      */
     private val LEVELED = listOf(
-        SPI, QUERY, KERNEL, RUNTIME, HTTP, CLIENT, SPRING_BOOT, COSEC, POSTGRES, MONGO, KAFKA, ELASTICSEARCH,
-        OBSERVABILITY, SPRING_CLOUD, TCK, QUERY_TCK, REACTOR, OPENAPI, COSID, COCACHE, COMPILER,
+        SPI, QUERY, KERNEL, RUNTIME, HTTP, CLIENT, SPRING_BOOT, COSEC, POSTGRES, MONGO, KAFKA, CLICKHOUSE,
+        ELASTICSEARCH, OBSERVABILITY, SPRING_CLOUD, TCK, QUERY_TCK, REACTOR, OPENAPI, COSID, COCACHE, COMPILER,
+        ANALYTICS_CATALOG_CLIENT,
     )
 
     private val TOP_LEVEL = Regex(

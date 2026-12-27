@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+@file:OptIn(ExperimentalWowApi::class)
+
 package me.ahoo.wow.analytics.catalog.server
 
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
@@ -32,12 +34,15 @@ import me.ahoo.wow.analytics.catalog.client.PublicationScope
 import me.ahoo.wow.analytics.catalog.client.PublicationSemantic
 import me.ahoo.wow.analytics.catalog.client.PublicationStorage
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.query.dataset.QueryDataset
 
 /**
  * The publications of the catalog's compiled datasets, as its nodes and the services that subscribe read them: each is
  * decoded by the one [PublicationCodec].
  */
+@OptIn(InternalWowApi::class)
 internal object PublishedDatasetDescriptors {
     private const val CLICKHOUSE_BACKEND = "clickhouse"
 

@@ -40,6 +40,7 @@ Sink 和数据集按同一条规则取得客户端：上下文中有 ClickHouse 
 
 ```kotlin
 @Bean(destroyMethod = "close")
+@OptIn(WowSpi::class)
 @ConditionalOnProperty(prefix = ClickHouseClients.PREFIX, name = ["endpoint"])
 fun analyticsCatalogClickHouseClient(environment: Environment): Client {
     val settings = Binder.get(environment)

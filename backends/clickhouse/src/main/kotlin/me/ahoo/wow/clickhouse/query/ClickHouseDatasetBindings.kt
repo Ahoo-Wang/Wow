@@ -16,6 +16,7 @@ package me.ahoo.wow.clickhouse.query
 import com.clickhouse.client.api.Client
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
 import me.ahoo.wow.query.backend.CachedQueryBindings
 import me.ahoo.wow.query.backend.QueryBackend
@@ -59,6 +60,7 @@ internal class ColdStartStatus(
  * or view its storage binding names ([ClickHouseDatasetStorage]), with the facts [ClickHouseQuerySchemaAdapter] reads
  * from `system.columns`. A host builds one over the client-v2 [client] the Sink writes with.
  */
+@WowSpi
 class ClickHouseDatasetBindings @InternalWowApi constructor(
     private val client: Client,
     private val options: ClickHouseDatasetOptions,

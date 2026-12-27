@@ -29,8 +29,10 @@ import tools.jackson.databind.node.ObjectNode
 class ElasticsearchEventSinkSpecTest : SinkSpec() {
     override val aggregateType: AggregateType = AggregateType(ElasticsearchFixture.newContext(), "sinked")
 
-    override fun createSink(): Sink = ElasticsearchEventSinks.of(ElasticsearchFixture.store())
-        .sinkOf(aggregateType.context, aggregateType.name)
+    override fun createSink(): Sink = createSink(aggregateType)
+
+    override fun createSink(type: AggregateType): Sink =
+        ElasticsearchEventSinks.of(ElasticsearchFixture.store()).sinkOf(type.context, type.name)
 
     override suspend fun written(ref: AggregateRef): List<Int> {
         val index = ElasticsearchFixture.names.events(ref.type.context, ref.type.name)

@@ -56,7 +56,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.concurrent.CompletableFuture
 
-@OptIn(InternalWowApi::class) // The host's settings, as the configuration reads them.
+@OptIn(ExperimentalWowApi::class, InternalWowApi::class) // The host's settings, as the configuration reads them.
 class AnalyticsCatalogConfigurationTest {
     private val configuration = AnalyticsCatalogConfiguration()
 

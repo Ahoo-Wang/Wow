@@ -15,6 +15,7 @@ package me.ahoo.wow.clickhouse
 
 import com.clickhouse.client.api.Client
 import com.clickhouse.client.api.ClientConfigProperties
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.ProviderSettings
 import me.ahoo.wow.spi.config.configCheck
@@ -41,6 +42,7 @@ import kotlin.time.Duration.Companion.seconds
  * bound with Spring's `Binder` (`Bindable.mapOf(String::class.java, String::class.java)` of `wow.clickhouse`), and
  * closes it with its context: `@Bean(destroyMethod = "close") fun clickHouse(...) = ClickHouseClients.of(settings)`.
  */
+@WowSpi
 object ClickHouseClients {
     /** The server's HTTP endpoint. */
     @JvmField
