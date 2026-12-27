@@ -1,0 +1,474 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.fasterxml.jackson.annotation.JsonValue
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import tools.jackson.core.JsonGenerator
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonSerialize
+import tools.jackson.databind.util.StdConverter
+import java.math.BigDecimal
+import java.util.Optional
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * End-to-end behavioral tests through [SchemaIntrospector.complete] covering Java classes, container/reference
+ * leaf preservation, discrete identities, converter mismatches, and polymorphic/any-setter domain shapes (#10389).
+ */
+class DeclaredTypeProbeDomainShapesTest {
+    private val stringSchema = """{"type":"string"}"""
+
+    // --- 1. Java class codecs (country retry, static constant, private changed, invariant range, canonical, ignored param, typed enum) ---
+    class JavaShapesPassState(
+        val id: String,
+        val country: JavaDeclaredRecord.JavaCountryCode,
+        val status: JavaDeclaredRecord.JavaConstantStatus,
+        val canonical: JavaDeclaredRecord.JavaCanonicalString,
+        val ignored: JavaDeclaredRecord.JavaIgnoredParam,
+    )
+
+    class JavaPrivateChangedState(val id: String, val item: JavaDeclaredRecord.JavaPrivateChanged)
+
+    class JavaInvariantRangeState(val id: String, val range: JavaDeclaredRecord.JavaInvariantRange)
+
+    @Test
+    fun `java declared classes retry country codes accept static constants and canonical codecs and warn on private or invariant changes`() {
+        val passWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                JavaDeclaredRecord.JavaCountryCode::class.java.name to stringSchema,
+                JavaDeclaredRecord.JavaConstantStatus::class.java.name to stringSchema,
+                JavaDeclaredRecord.JavaCanonicalString::class.java.name to stringSchema,
+                JavaDeclaredRecord.JavaIgnoredParam::class.java.name to stringSchema,
+            ),
+            WrittenModels(),
+            passWarnings::add,
+        ).complete(stateFragment(JavaShapesPassState::class.java))
+        passWarnings.assert().isEmpty()
+
+        val privateWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(JavaDeclaredRecord.JavaPrivateChanged::class.java.name to stringSchema),
+            WrittenModels(),
+            privateWarnings::add,
+        ).complete(stateFragment(JavaPrivateChangedState::class.java))
+        privateWarnings.any { JavaDeclaredRecord.JavaPrivateChanged::class.java.name in it }.assert().isTrue()
+
+        val rangeWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(JavaDeclaredRecord.JavaInvariantRange::class.java.name to stringSchema),
+            WrittenModels(),
+            rangeWarnings::add,
+        ).complete(stateFragment(JavaInvariantRangeState::class.java))
+        rangeWarnings.any { JavaDeclaredRecord.JavaInvariantRange::class.java.name in it }.assert().isTrue()
+
+        assertThrows<IllegalStateException>("JavaTypedEnumHolder") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${JavaDeclaredRecord.JavaTypedEnumHolder::class.java.name}#severity" to stringSchema),
+            ).complete(stateFragment(JavaDeclaredRecord.JavaTypedEnumHolder::class.java))
+        }.message.assert().contains("enum constant HIGH")
+    }
+
+    // --- 2. Container & reference variants of enum/sealed properties ---
+    class LevelContainerState(
+        val id: String,
+        @field:JsonSerialize(contentUsing = JavaDeclaredRecord.LevelWriter::class)
+        @param:JsonDeserialize(contentUsing = JavaDeclaredRecord.BrokenLevelReader::class)
+        val opt: Optional<JavaDeclaredRecord.Level>,
+    )
+
+    class LevelAtomicState(
+        val id: String,
+        @field:JsonSerialize(contentUsing = JavaDeclaredRecord.LevelWriter::class)
+        @param:JsonDeserialize(contentUsing = JavaDeclaredRecord.BrokenLevelReader::class)
+        val ref: AtomicReference<JavaDeclaredRecord.Level>,
+    )
+
+    class LevelArrayState(
+        val id: String,
+        @field:JsonSerialize(contentUsing = JavaDeclaredRecord.LevelWriter::class)
+        @param:JsonDeserialize(contentUsing = JavaDeclaredRecord.BrokenLevelReader::class)
+        val items: Array<JavaDeclaredRecord.Level>,
+    )
+
+    class LevelMapState(
+        val id: String,
+        @field:JsonSerialize(contentUsing = JavaDeclaredRecord.LevelWriter::class)
+        @param:JsonDeserialize(contentUsing = JavaDeclaredRecord.BrokenLevelReader::class)
+        val map: Map<String, JavaDeclaredRecord.Level>,
+    )
+
+    class LevelIterableState(
+        val id: String,
+        @field:JsonSerialize(contentUsing = JavaDeclaredRecord.LevelWriter::class)
+        @param:JsonDeserialize(contentUsing = JavaDeclaredRecord.BrokenLevelReader::class)
+        val iter: Iterable<JavaDeclaredRecord.Level>,
+    )
+
+    @Test
+    fun `container and reference properties probe every enum constant inside Optional AtomicReference Array Map and Iterable`() {
+        assertThrows<IllegalStateException>("Optional<Level>") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${LevelContainerState::class.java.name}#opt" to stringSchema),
+            ).complete(stateFragment(LevelContainerState::class.java))
+        }.message.assert().contains("enum constant HIGH")
+
+        assertThrows<IllegalStateException>("AtomicReference<Level>") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${LevelAtomicState::class.java.name}#ref" to stringSchema),
+            ).complete(stateFragment(LevelAtomicState::class.java))
+        }.message.assert().contains("enum constant HIGH")
+
+        assertThrows<IllegalStateException>("Array<Level>") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${LevelArrayState::class.java.name}#items" to """{"type":"array","items":{"type":"string"}}"""),
+            ).complete(stateFragment(LevelArrayState::class.java))
+        }.message.assert().contains("enum constant HIGH")
+
+        assertThrows<IllegalStateException>("Map<String, Level>") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(
+                    "${LevelMapState::class.java.name}#map" to
+                        """{"type":"object","additionalProperties":{"type":"string"}}""",
+                ),
+            ).complete(stateFragment(LevelMapState::class.java))
+        }.message.assert().contains("enum constant HIGH")
+
+        assertThrows<IllegalStateException>("Iterable<Level>") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(
+                    "${LevelIterableState::class.java.name}#iter" to
+                        """{"type":"array","items":{"type":"string"}}""",
+                ),
+            ).complete(stateFragment(LevelIterableState::class.java))
+        }.message.assert().contains("enum constant LOW")
+    }
+
+    // --- 3. Leaf-variant preservation through Optional, AtomicReference, Array, Map (keys & values), and BigDecimal ---
+    class LossyOptionalHolder(val code: String, val note: Optional<String>) {
+        @JsonValue
+        fun wire(): String = code
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): LossyOptionalHolder = LossyOptionalHolder(raw, Optional.of("fixed"))
+        }
+    }
+
+    class LossyAtomicHolder(val code: String, val ref: AtomicReference<String>) {
+        @JsonValue
+        fun wire(): String = code
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): LossyAtomicHolder = LossyAtomicHolder(raw, AtomicReference("fixed"))
+        }
+    }
+
+    class LossyArrayHolder(val code: String, val tags: Array<String>) {
+        @JsonValue
+        fun wire(): String = code
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): LossyArrayHolder = LossyArrayHolder(raw, arrayOf("fixed"))
+        }
+    }
+
+    class LossyMapKeyHolder(val entries: Map<String, Int>) {
+        @JsonValue
+        fun wire(): String = entries.values.firstOrNull()?.toString() ?: "0"
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): LossyMapKeyHolder = LossyMapKeyHolder(mapOf("fixed" to raw.toInt()))
+        }
+    }
+
+    class LossyMapValueHolder(val entries: Map<String, Int>) {
+        @JsonValue
+        fun wire(): String = entries.keys.firstOrNull() ?: ""
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): LossyMapValueHolder = LossyMapValueHolder(mapOf(raw to 0))
+        }
+    }
+
+    class DecimalCanonical(val amount: BigDecimal) {
+        @JsonValue
+        fun wire(): String = amount.stripTrailingZeros().toPlainString()
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): DecimalCanonical = DecimalCanonical(BigDecimal(raw))
+        }
+    }
+
+    class LossyOptionalState(val id: String, val item: LossyOptionalHolder)
+    class LossyAtomicState(val id: String, val item: LossyAtomicHolder)
+    class LossyArrayState(val id: String, val item: LossyArrayHolder)
+    class LossyMapKeyState(val id: String, val item: LossyMapKeyHolder)
+    class LossyMapValueState(val id: String, val item: LossyMapValueHolder)
+    class DecimalCanonicalState(val id: String, val item: DecimalCanonical)
+
+    @Test
+    fun `leaf fidelity catches dropped leaves inside Optional AtomicReference Array and Map keys or values while accepting canonical BigDecimal`() {
+        assertThrows<IllegalStateException>("LossyOptionalHolder") {
+            SchemaIntrospector(javaClass.classLoader, mapOf(LossyOptionalHolder::class.java.name to stringSchema))
+                .complete(stateFragment(LossyOptionalState::class.java))
+        }.message.assert().contains("does not preserve member note")
+
+        assertThrows<IllegalStateException>("LossyAtomicHolder") {
+            SchemaIntrospector(javaClass.classLoader, mapOf(LossyAtomicHolder::class.java.name to stringSchema))
+                .complete(stateFragment(LossyAtomicState::class.java))
+        }.message.assert().contains("does not preserve member ref")
+
+        assertThrows<IllegalStateException>("LossyArrayHolder") {
+            SchemaIntrospector(javaClass.classLoader, mapOf(LossyArrayHolder::class.java.name to stringSchema))
+                .complete(stateFragment(LossyArrayState::class.java))
+        }.message.assert().contains("does not preserve member tags")
+
+        assertThrows<IllegalStateException>("LossyMapKeyHolder") {
+            SchemaIntrospector(javaClass.classLoader, mapOf(LossyMapKeyHolder::class.java.name to stringSchema))
+                .complete(stateFragment(LossyMapKeyState::class.java))
+        }.message.assert().contains("does not preserve member entries")
+
+        assertThrows<IllegalStateException>("LossyMapValueHolder") {
+            SchemaIntrospector(javaClass.classLoader, mapOf(LossyMapValueHolder::class.java.name to stringSchema))
+                .complete(stateFragment(LossyMapValueState::class.java))
+        }.message.assert().contains("does not preserve member entries")
+
+        val decimalWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(DecimalCanonical::class.java.name to stringSchema),
+            WrittenModels(),
+            decimalWarnings::add,
+        ).complete(stateFragment(DecimalCanonicalState::class.java))
+        decimalWarnings.assert().isEmpty()
+    }
+
+    // --- 4. Unbuildable sealed subtypes, empty enum, mutable undecided var, converter shape mismatch, absent AtomicReference, discrete identity ---
+    class UnbuildableSealedWriter : ValueSerializer<UnbuildableSealed>() {
+        override fun serialize(value: UnbuildableSealed, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString("sealed")
+        }
+    }
+
+    class UnbuildableSealedReader : ValueDeserializer<UnbuildableSealed>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UnbuildableSealed =
+            error("unreadable")
+    }
+
+    @JsonSerialize(using = UnbuildableSealedWriter::class)
+    @JsonDeserialize(using = UnbuildableSealedReader::class)
+    sealed interface UnbuildableSealed {
+        class Hidden private constructor(val x: String) : UnbuildableSealed
+    }
+
+    class UnbuildableSealedState(val id: String, val item: UnbuildableSealed)
+
+    enum class EmptyEnum
+
+    class EmptyEnumState(val id: String, val kind: EmptyEnum)
+
+    class EqualPair(val a: Int, val b: Int) {
+        init {
+            require(a == b) { "a != b" }
+        }
+    }
+
+    class MutableUndecided {
+        var pair: EqualPair = EqualPair(23, 23)
+
+        @JsonValue
+        fun wire(): String = pair.a.coerceAtLeast(100).toString()
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): MutableUndecided = MutableUndecided().also {
+                val n = raw.toInt()
+                it.pair = EqualPair(n, n)
+            }
+        }
+    }
+
+    class MutableUndecidedState(val id: String, val item: MutableUndecided)
+
+    class IntToCodeConverter : StdConverter<Int, ConvertedCode>() {
+        override fun convert(value: Int): ConvertedCode = ConvertedCode(value.toString())
+    }
+
+    class CodeToStringWriter : ValueSerializer<ConvertedCode>() {
+        override fun serialize(value: ConvertedCode, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.raw)
+        }
+    }
+
+    @JsonSerialize(using = CodeToStringWriter::class)
+    @JsonDeserialize(converter = IntToCodeConverter::class)
+    data class ConvertedCode(val raw: String)
+
+    class ConvertedCodeState(val id: String, val code: ConvertedCode)
+
+    class NullAtomicWriter : ValueSerializer<AtomicReference<String>>() {
+        override fun serialize(value: AtomicReference<String>, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.get() ?: "")
+        }
+    }
+
+    class NullAtomicReader : ValueDeserializer<AtomicReference<String>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): AtomicReference<String> {
+            p.string
+            return AtomicReference(null)
+        }
+    }
+
+    class AbsentAtomicState(
+        val id: String,
+        @field:JsonSerialize(using = NullAtomicWriter::class)
+        @param:JsonDeserialize(using = NullAtomicReader::class)
+        val ref: AtomicReference<String>,
+    )
+
+    class FixedArrayLevelReader : ValueDeserializer<Array<JavaDeclaredRecord.Level>>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Array<JavaDeclaredRecord.Level> {
+            p.readValueAsTree<tools.jackson.databind.JsonNode>()
+            return arrayOf(JavaDeclaredRecord.Level.LOW)
+        }
+    }
+
+    class ArrayLevelWriter : ValueSerializer<Array<JavaDeclaredRecord.Level>>() {
+        override fun serialize(value: Array<JavaDeclaredRecord.Level>, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartArray()
+            value.forEach { gen.writeString(it.name.lowercase()) }
+            gen.writeEndArray()
+        }
+    }
+
+    class FixedArrayLevelState(
+        val id: String,
+        @field:JsonSerialize(using = ArrayLevelWriter::class)
+        @param:JsonDeserialize(using = FixedArrayLevelReader::class)
+        val levels: Array<JavaDeclaredRecord.Level>,
+    )
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(UnionAnyEntry.Leaf::class, name = "leaf"))
+    sealed interface UnionAnyEntry {
+        data class Leaf(val code: ConvertedCode) : UnionAnyEntry
+    }
+
+    class AnySetterUnionState(val id: String = "i") {
+        private val entries = LinkedHashMap<String, UnionAnyEntry>()
+
+        @JsonAnyGetter
+        fun all(): Map<String, UnionAnyEntry> = entries
+
+        @JsonAnySetter
+        fun put(name: String, value: UnionAnyEntry) {
+            entries[name] = value
+        }
+    }
+
+    @Test
+    fun `unbuildable sealed subtypes empty enums and undecided mutable vars warn while converter mismatches absent refs and dropped discrete arrays refuse`() {
+        val sealedWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(UnbuildableSealed::class.java.name to stringSchema),
+            WrittenModels(),
+            sealedWarnings::add,
+        ).complete(stateFragment(UnbuildableSealedState::class.java))
+        sealedWarnings.any { "Hidden" in it }.assert().isTrue()
+
+        val emptyEnumWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(EmptyEnum::class.java.name to stringSchema),
+            WrittenModels(),
+            emptyEnumWarnings::add,
+        ).complete(stateFragment(EmptyEnumState::class.java))
+        emptyEnumWarnings.any { EmptyEnum::class.java.name in it }.assert().isTrue()
+
+        val mutableWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(MutableUndecided::class.java.name to stringSchema),
+            WrittenModels(),
+            mutableWarnings::add,
+        ).complete(stateFragment(MutableUndecidedState::class.java))
+        mutableWarnings.any { MutableUndecided::class.java.name in it }.assert().isTrue()
+
+        assertThrows<IllegalStateException>("ConvertedCode") {
+            SchemaIntrospector(javaClass.classLoader, mapOf(ConvertedCode::class.java.name to stringSchema))
+                .complete(stateFragment(ConvertedCodeState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        assertThrows<IllegalStateException>("AbsentAtomicState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${AbsentAtomicState::class.java.name}#ref" to stringSchema),
+            ).complete(stateFragment(AbsentAtomicState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        assertThrows<IllegalStateException>("FixedArrayLevelState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(
+                    "${FixedArrayLevelState::class.java.name}#levels" to
+                        """{"type":"array","items":{"type":"string"}}""",
+                ),
+            ).complete(stateFragment(FixedArrayLevelState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        assertThrows<IllegalStateException>("AnySetterUnionState") {
+            SchemaIntrospector(javaClass.classLoader, mapOf(ConvertedCode::class.java.name to stringSchema))
+                .complete(stateFragment(AnySetterUnionState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+    }
+}

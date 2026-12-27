@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonValue;
 import tools.jackson.core.JsonGenerator;
@@ -172,6 +173,160 @@ public record JavaDeclaredRecord(String code, int count) {
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
         public static LossyJavaClass of(long cents) {
             return new LossyJavaClass("USD", cents);
+        }
+    }
+
+    /** Java 1-arg String class whose custom reader accepts only ISO country codes (retried with "US"). */
+    @JsonSerialize(using = JavaCountryCodeWriter.class)
+    @JsonDeserialize(using = JavaCountryCodeReader.class)
+    public static final class JavaCountryCode {
+        public final String iso;
+
+        public JavaCountryCode(String iso) {
+            this.iso = iso;
+        }
+    }
+
+    public static final class JavaCountryCodeWriter extends ValueSerializer<JavaCountryCode> {
+        @Override
+        public void serialize(JavaCountryCode value, JsonGenerator gen, SerializationContext ctxt) {
+            gen.writeString(value.iso);
+        }
+    }
+
+    public static final class JavaCountryCodeReader extends ValueDeserializer<JavaCountryCode> {
+        @Override
+        public JavaCountryCode deserialize(JsonParser p, DeserializationContext ctxt) {
+            String raw = p.getString();
+            if (!"US".equals(raw)) {
+                throw new IllegalArgumentException("expected US, got " + raw);
+            }
+            return new JavaCountryCode(raw);
+        }
+    }
+
+    /** Java class built via public static final constant field with a custom serializer/reader. */
+    @JsonSerialize(using = JavaConstantStatusWriter.class)
+    @JsonDeserialize(using = JavaConstantStatusReader.class)
+    public static final class JavaConstantStatus {
+        public static final String TAG = "status";
+        public static final JavaConstantStatus DEFAULT = new JavaConstantStatus("ok");
+        public final String code;
+
+        private JavaConstantStatus(String code) {
+            this.code = code;
+        }
+    }
+
+    public static final class JavaConstantStatusWriter extends ValueSerializer<JavaConstantStatus> {
+        @Override
+        public void serialize(JavaConstantStatus value, JsonGenerator gen, SerializationContext ctxt) {
+            gen.writeString(value.code);
+        }
+    }
+
+    public static final class JavaConstantStatusReader extends ValueDeserializer<JavaConstantStatus> {
+        @Override
+        public JavaConstantStatus deserialize(JsonParser p, DeserializationContext ctxt) {
+            return JavaConstantStatus.DEFAULT;
+        }
+    }
+
+    /** Java class with non-public ctor whose custom wire representation changes its field. */
+    public static final class JavaPrivateChanged {
+        public final String code;
+
+        private JavaPrivateChanged(String code) {
+            this.code = code;
+        }
+
+        @JsonValue
+        public String wire() {
+            return code.toUpperCase();
+        }
+
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static JavaPrivateChanged of(String code) {
+            return new JavaPrivateChanged(code);
+        }
+    }
+
+    /** Java class with public ctor invariant rejecting single-arg variation while changing on round trip. */
+    public static final class JavaInvariantRange {
+        public final int from;
+        public final int to;
+
+        public JavaInvariantRange(int from, int to) {
+            if (from != to) {
+                throw new IllegalArgumentException("from != to");
+            }
+            this.from = from;
+            this.to = to;
+        }
+
+        @JsonValue
+        public String wire() {
+            return Math.max(from, 100) + ":" + Math.max(to, 100);
+        }
+
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static JavaInvariantRange of(String raw) {
+            String[] parts = raw.split(":");
+            return new JavaInvariantRange(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
+        }
+    }
+
+    /** Java class whose custom codec canonicalizes strings to uppercase. */
+    public static final class JavaCanonicalString {
+        public final String code;
+
+        public JavaCanonicalString(String code) {
+            this.code = code;
+        }
+
+        @JsonValue
+        public String wire() {
+            return code.toUpperCase();
+        }
+
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static JavaCanonicalString of(String raw) {
+            return new JavaCanonicalString(raw);
+        }
+    }
+
+    /** Java class whose ctor ignores a parameter so varying it leaves fields identical. */
+    public static final class JavaIgnoredParam {
+        public final String code;
+
+        public JavaIgnoredParam(String code, int ignored) {
+            this.code = code;
+        }
+
+        @JsonValue
+        public String wire() {
+            return code;
+        }
+
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static JavaIgnoredParam of(String raw) {
+            return new JavaIgnoredParam(raw, 0);
+        }
+    }
+
+    /** Non-record Java class with type-matched constructor parameter for declared enum property. */
+    public static final class JavaTypedEnumHolder {
+        public final String id;
+        @JsonSerialize(using = LevelWriter.class)
+        @JsonDeserialize(using = BrokenLevelReader.class)
+        public final Level severity;
+
+        public JavaTypedEnumHolder(
+            @JsonProperty("id") String id,
+            @JsonProperty("severity") Level lv
+        ) {
+            this.id = id;
+            this.severity = lv;
         }
     }
 }
