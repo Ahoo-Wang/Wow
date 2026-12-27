@@ -449,3 +449,135 @@ test('nightly/dispatch Gradle runs disable test retries and every retry block ke
     'mongo-cluster.yml must disable Gradle test retries on nightly/dispatched runs',
   );
 });
+
+test('Helm chart validate caches schemas per Kubernetes version and retries only transient download errors', () => {
+  const chartScript = readFileSync(join(ROOT, '.github/helm/chart.sh'), 'utf8');
+  const validateFn =
+    /validate\(\)\s*\{[\s\S]*?\n\}/.exec(chartScript)?.[0] ?? '';
+  assert.ok(validateFn, '.github/helm/chart.sh has no validate() function');
+  const dir = mkdtempSync(join(tmpdir(), 'helm-validate-'));
+  try {
+    const bin = join(dir, 'helm-tools');
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, 'kubeconform'),
+      [
+        '#!/usr/bin/env bash',
+        'set -euo pipefail',
+        'n=$(cat "$DIR/count" 2>/dev/null || echo 0)',
+        'n=$((n + 1))',
+        'echo "$n" > "$DIR/count"',
+        'echo "$*" >> "$DIR/calls"',
+        'case "$MODE" in',
+        '  transient)',
+        '    if [ "$n" -le "$FAILURES" ]; then',
+        '      echo "stdin - Service s failed validation: failed downloading schema at https://raw.githubusercontent.com/example: giving up after 3 attempt(s)"',
+        '      echo "Summary: 12 resources found parsing stdin - Valid: 11, Invalid: 0, Errors: 1, Skipped: 0"',
+        '      exit 1',
+        '    fi',
+        '    echo "Summary: 12 resources found parsing stdin - Valid: 12, Invalid: 0, Errors: 0, Skipped: 0"',
+        '    ;;',
+        '  invalid1)',
+        '    echo "stdin - Deployment bad failed validation: failed downloading schema"',
+        '    echo "Summary: 2 resources found parsing stdin - Valid: 0, Invalid: 1, Errors: 1, Skipped: 0"',
+        '    exit 1',
+        '    ;;',
+        '  invalid10)',
+        '    echo "stdin - Deployment bad failed validation: failed downloading schema"',
+        '    echo "Summary: 11 resources found parsing stdin - Valid: 0, Invalid: 10, Errors: 1, Skipped: 0"',
+        '    exit 1',
+        '    ;;',
+        '  nondownload)',
+        '    echo "stdin - CustomThing x failed validation: could not find schema for CustomThing"',
+        '    echo "Summary: 1 resources found parsing stdin - Valid: 0, Invalid: 0, Errors: 1, Skipped: 0"',
+        '    exit 1',
+        '    ;;',
+        '  *) exit 2 ;;',
+        'esac',
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+
+    const run = (mode, failures = 0, versions = '1.27.16', invocations = 1) => {
+      rmSync(join(dir, 'count'), { force: true });
+      rmSync(join(dir, 'calls'), { force: true });
+      const invoke = Array.from(
+        { length: invocations },
+        () => 'printf "kind: Service\\n" | validate',
+      ).join('\n');
+      const result = spawnSync(
+        'bash',
+        [
+          '-c',
+          `set -euo pipefail\nbin="${bin}"\nKUBERNETES_VERSIONS="${versions}"\nCRDS_CATALOG=testsha\nlog() { echo "[chart] $*"; }\n${validateFn}\n${invoke}`,
+        ],
+        {
+          env: {
+            ...process.env,
+            DIR: dir,
+            MODE: mode,
+            FAILURES: String(failures),
+            KUBECONFORM_RETRY_SECONDS: '0',
+          },
+          encoding: 'utf8',
+        },
+      );
+      return {
+        status: result.status,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        calls: existsSync(join(dir, 'calls'))
+          ? readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n')
+          : [],
+      };
+    };
+
+    // (1) One transient download failure recovers on attempt 2.
+    const recovered = run('transient', 1);
+    assert.equal(recovered.status, 0);
+    assert.equal(recovered.calls.length, 2);
+    assert.match(recovered.stdout, /Valid: 12, Invalid: 0, Errors: 0/);
+
+    // (2) Five transient download failures fail non-zero and emit kubeconform output on stderr.
+    const exhausted = run('transient', 5);
+    assert.notEqual(exhausted.status, 0);
+    assert.equal(exhausted.calls.length, 5);
+    assert.match(exhausted.stderr, /failed downloading schema/);
+
+    // (3) Real schema rejections (Invalid: 1 and Invalid: 10) fail immediately on attempt 1 even alongside download errors.
+    for (const mode of ['invalid1', 'invalid10']) {
+      const invalid = run(mode);
+      assert.notEqual(invalid.status, 0);
+      assert.equal(
+        invalid.calls.length,
+        1,
+        `${mode} must fail immediately without retrying`,
+      );
+      assert.match(invalid.stderr, /Invalid: (?:1|10)/);
+    }
+
+    // (4) Non-download errors fail immediately on attempt 1.
+    const nonDownload = run('nondownload');
+    assert.notEqual(nonDownload.status, 0);
+    assert.equal(nonDownload.calls.length, 1);
+    assert.match(nonDownload.stderr, /could not find schema/);
+
+    // (5) Each Kubernetes version gets its own -cache directory, reused across consecutive renders.
+    const multi = run('transient', 0, '1.27.16 1.37.0', 2);
+    assert.equal(multi.status, 0);
+    assert.equal(multi.calls.length, 4);
+    const cacheOf = call => /-cache (\S+)/.exec(call)?.[1];
+    const cache127a = cacheOf(multi.calls[0]);
+    const cache137a = cacheOf(multi.calls[1]);
+    const cache127b = cacheOf(multi.calls[2]);
+    const cache137b = cacheOf(multi.calls[3]);
+    assert.equal(cache127a, join(bin, 'schemas/1.27.16'));
+    assert.equal(cache137a, join(bin, 'schemas/1.37.0'));
+    assert.notEqual(cache127a, cache137a);
+    assert.equal(cache127b, cache127a);
+    assert.equal(cache137b, cache137a);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
