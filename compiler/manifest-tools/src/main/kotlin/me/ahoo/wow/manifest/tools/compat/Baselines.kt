@@ -48,15 +48,20 @@ internal data class Baseline(
     val manifest: Manifest,
     val line: Int?,
     val generatorRevision: Int = SchemaIntrospector.REVISION,
-    val eventTombstones: Map<String, EventTombstone> = emptyMap(),
-    val storedCommands: Map<String, StoredCommand> = emptyMap(),
+    val lostNames: LostNames = LostNames.EMPTY,
+    val storedCommands: Set<String> = emptySet(),
     val eventUpgrades: Map<String, Int> = emptyMap(),
+    val legacy: LegacyRemovedFields? = null,
 ) {
     init {
         require(generatorRevision >= 1) { "A schema generator revision starts at 1, got $generatorRevision." }
     }
 
-    /** Whether its schemas are compared with this generator's: its own, or those of one that only says less. */
+    /**
+     * Whether its schemas (including `x-wow-given-up` in `$defs`) are compared with this generator's: its own, or those
+     * of one that only says less. When false, [LostNames] and [storedCommands] are carried forward without diffing
+     * schemas across generator revisions.
+     */
     val isCompared: Boolean
         get() = generatorRevision in SchemaIntrospector.COMPARED_SINCE..SchemaIntrospector.REVISION
 
@@ -67,12 +72,15 @@ internal data class Baseline(
         /** The baseline's property of the schema-generator revision that produced it, beside [LINE]. */
         const val GENERATOR_REVISION = "generatorRevision"
 
-        /** The baseline's per-event removed-field tombstones at each event's current revision (#8486). */
-        const val EVENT_TOMBSTONES = "eventTombstones"
+        /**
+         * The baseline's stored names no class in `$defs` names in `x-wow-given-up`: removed computed properties, type
+         * ids of types that became plain classes, and fields of subtypes removed whole (#10491).
+         */
+        const val LOST_NAMES = "lostNames"
 
         /**
-         * The baseline's commands whose bodies pending timers store or stored, each with the fields its body lost
-         * since (#8837): written only when one has an entry.
+         * The baseline's commands that left `schedules` whose bodies pending timers may still hold (#8943,
+         * #10491): written only when one has an entry.
          */
         const val STORED_COMMANDS = "storedCommands"
 
@@ -81,6 +89,9 @@ internal data class Baseline(
          * functions, below the event's revision ([EventUpgrades], #7644): written only when one has an entry.
          */
         const val EVENT_UPGRADES = "eventUpgrades"
+
+        /** Legacy removed-field member refused with migration instructions (#10491). */
+        internal const val LEGACY_EVENT_TOMBSTONES = "eventTombstones"
 
         private val mapper = jacksonObjectMapper()
         private val OPEN = Regex("""\d+\.0\.0-.+""")
@@ -102,9 +113,10 @@ internal data class Baseline(
                 else -> unreadable(file, "at $LINE: expected an integer, got ${SchemaShapes.jsonTypeName(raw)}")
             }
             val generatorRevision = readGeneratorRevision(file, tree[GENERATOR_REVISION])
-            val eventTombstones = EventTombstones.read(file, tree[EVENT_TOMBSTONES])
+            val lostNames = if (LOST_NAMES in tree) LostNames.read(file, tree[LOST_NAMES]) else LostNames.EMPTY
             val storedCommands = StoredCommands.read(file, tree[STORED_COMMANDS])
             val eventUpgrades = EventUpgrades.read(file, tree[EVENT_UPGRADES])
+            val legacy = LegacyRemovedFields.read(file, tree)
             val manifest = try {
                 ManifestTree.readRecorded(tree, ManifestTree.REFUSE)
             } catch (failure: IllegalArgumentException) {
@@ -112,7 +124,7 @@ internal data class Baseline(
             } catch (failure: IllegalStateException) {
                 unreadable(file, failure.message ?: "invalid Manifest structure", failure)
             }
-            return Baseline(manifest, line, generatorRevision, eventTombstones, storedCommands, eventUpgrades)
+            return Baseline(manifest, line, generatorRevision, lostNames, storedCommands, eventUpgrades, legacy)
         }
 
         private fun readGeneratorRevision(file: File, raw: Any?): Int = when (raw) {
@@ -135,13 +147,13 @@ internal data class Baseline(
             manifest: Manifest,
             line: Int?,
             generatorRevision: Int = SchemaIntrospector.REVISION,
-            eventTombstones: Map<String, EventTombstone> = emptyMap(),
-            storedCommands: Map<String, StoredCommand> = emptyMap(),
+            lostNames: LostNames = LostNames.EMPTY,
+            storedCommands: Set<String> = emptySet(),
         ): Baseline = Baseline(
             manifest.copyWith(service = manifest.service?.copyWith(version = null)),
             line,
             generatorRevision,
-            eventTombstones,
+            lostNames,
             storedCommands,
         )
 
@@ -172,8 +184,8 @@ internal data class Baseline(
                 tree[GENERATOR_REVISION] = generatorRevision
             }
         }
-        if (eventTombstones.isNotEmpty()) {
-            tree[EVENT_TOMBSTONES] = EventTombstones.write(eventTombstones)
+        if (!lostNames.isEmpty()) {
+            tree[LOST_NAMES] = LostNames.write(lostNames)
         }
         if (storedCommands.isNotEmpty()) {
             tree[STORED_COMMANDS] = StoredCommands.write(storedCommands)

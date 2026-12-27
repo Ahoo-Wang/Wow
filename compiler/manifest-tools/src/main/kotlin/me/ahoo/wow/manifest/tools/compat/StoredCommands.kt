@@ -13,68 +13,67 @@
 
 package me.ahoo.wow.manifest.tools.compat
 
-import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes
 import java.io.File
 
 /**
- * A command of the baseline whose body pending timers store or stored ([ScheduledCommands]), and the [fields] its body
- * has lost since: each removed property's path relative to the body (`note`, `line.price`) mapped to the JSON Schema it
- * last had, the `$defs` those schemas reach snapshotted in [defs], as an event's [EventTombstone] keeps them (#8486). A
- * timer reads the body it stored when it fires, with no revision and no `@Upgrade` (`ClusterCodec.storedCommand`), so a
- * field removed in one release and added back at another shape in a later one leaves every timer stored before the
- * removal holding a value of the former shape (#8837). Its class has to name each such field besides: it gives the field
- * up, or one new property takes it over ([EventRead], #10338). A command that leaves `schedules` gets an entry, with no field
- * if it lost none, since the timers stored while it was scheduled still fire (#8943). Nothing clears an entry while its
- * command exists: a field leaves [fields] only once it is back at a shape its earlier value reads as, and an entry with
- * no field left still says that timers stored the command's body, which keeps #8482's checks on it (`Changes.isStored`).
+ * Reads, writes and carries the baseline's once-scheduled commands ([Baseline.STORED_COMMANDS]), keyed
+ * `context.aggregate.Command` (#8943, #10491).
+ *
+ * A command that leaves `schedules` gets an empty `{ }` entry and keeps it while the command exists, since timers
+ * stored while it was scheduled may still fire with no revision and no `@Upgrade`. Names the command's class gave up
+ * live in `$defs` (`x-wow-given-up`); removed computed properties, type ids and removed subtypes live in [LostNames].
  */
-internal data class StoredCommand(
-    val fields: Map<String, Any?> = emptyMap(),
-    val defs: Map<String, Any?> = emptyMap(),
-)
-
-/** Reads, writes and carries the baseline's [StoredCommand]s ([Baseline.STORED_COMMANDS]), keyed `context.aggregate.Command`. */
 internal object StoredCommands {
-    /** Decodes [raw] from a baseline JSON object (`storedCommands`), or empty when absent; an entry's parts may be absent. */
-    fun read(file: File, raw: Any?): Map<String, StoredCommand> =
-        EventTombstones.entries(file, Baseline.STORED_COMMANDS, raw).mapValues { (key, entry) ->
-            val at = "${Baseline.STORED_COMMANDS}.$key"
-            StoredCommand(
-                EventTombstones.readFields(file, at, entry[EventTombstones.FIELDS], optional = true),
-                EventTombstones.readDefs(file, at, entry[EventTombstones.DEFS]),
-            )
-        }
+    private val LEGACY_KEYS = setOf("fields", "\$defs")
 
-    /** Encodes [stored] into a deterministic sorted JSON tree, each entry leaving out an empty `fields` or `$defs`. */
-    fun write(stored: Map<String, StoredCommand>): Map<String, Any?> =
-        stored.toSortedMap().mapValues { (_, command) ->
-            linkedMapOf<String, Any?>().also { entry ->
-                if (command.fields.isNotEmpty()) entry[EventTombstones.FIELDS] = command.fields.toSortedMap()
-                if (command.defs.isNotEmpty()) entry[EventTombstones.DEFS] = command.defs.toSortedMap()
+    /** Decodes [raw] from a baseline JSON object (`storedCommands`), or empty when absent. */
+    fun read(file: File, raw: Any?): Set<String> {
+        if (raw == null) return emptySet()
+        val entries = raw as? Map<*, *> ?: unreadable(
+            file,
+            "at ${Baseline.STORED_COMMANDS}: expected a JSON object, got ${SchemaShapes.jsonTypeName(raw)}",
+        )
+        return entries.entries.mapTo(sortedSetOf()) { (key, value) ->
+            val entryKey = key.toString()
+            val entry = value as? Map<*, *> ?: unreadable(
+                file,
+                "at ${Baseline.STORED_COMMANDS}.$entryKey: expected a JSON object, got " +
+                    SchemaShapes.jsonTypeName(value),
+            )
+            entry.keys.forEach { memberKey ->
+                val member = memberKey.toString()
+                if (member !in LEGACY_KEYS) {
+                    unreadable(
+                        file,
+                        "at ${Baseline.STORED_COMMANDS}.$entryKey.$member: unexpected property (expected {})",
+                    )
+                }
             }
+            entryKey
         }
+    }
+
+    /** Encodes [stored] into a deterministic sorted JSON tree, each entry an empty object `{ }`. */
+    fun write(stored: Set<String>): Map<String, Any?> =
+        stored.toSortedSet().associateWith { emptyMap<String, Any?>() }
 
     /**
-     * The entries to store alongside [current] given the [existing] baseline, for each command of [current] that one
-     * of [existing] is (by its name, or a former one its `@Alias` keeps) and that either has an entry there or is one
-     * [existing]'s aggregates or subscriptions schedule ([ScheduledCommands], [peers] resolving a reference to another
-     * context): the entry's fields less those back at a shape their earlier value reads as, plus each field the body
-     * removed, under the command's current name. A command still scheduled with no field removed gets none: its
-     * `schedules` says what an entry would. One that [current] no longer schedules gets an entry, with no field if it
-     * lost none (#8943), and keeps it, scheduled again or not, since the timers its earlier releases stored still fire.
-     * One removed loses it, which only a history given up records: its removal is refused otherwise
-     * (`removedCommand`, `Changes.isStored`).
+     * The commands to keep in [Baseline.STORED_COMMANDS] alongside [current] given the [existing] baseline: every
+     * command of [current] that matches one of [existing] (by name or `@Alias`) and either already had an entry there
+     * or left `schedules` in this release (`wasScheduled && !isScheduled`). A command still scheduled with no prior
+     * entry needs none: `schedules` already records it.
      */
     fun next(
         existing: Baseline?,
         current: Manifest,
         peers: List<Manifest>,
-    ): Map<String, StoredCommand> {
-        if (existing == null) return emptyMap()
+    ): Set<String> {
+        if (existing == null) return emptySet()
         val wasScheduled = ScheduledCommands(existing.manifest, peers)
         val isScheduled = ScheduledCommands(current, peers)
-        val result = sortedMapOf<String, StoredCommand>()
+        val result = sortedSetOf<String>()
         current.contexts.forEach { currentContext ->
             val oldContext = existing.manifest.contexts.firstOrNull { it.name == currentContext.name }
                 ?: return@forEach
@@ -82,58 +81,24 @@ internal object StoredCommands {
                 val oldAgg = oldContext.aggregates.firstOrNull { it.name == currentAgg.name } ?: return@forEach
                 val scope = "${currentContext.name}.${currentAgg.name}"
                 currentAgg.commands.forEach { currentCommand ->
-                    val oldCommand = oldAgg.commands.firstOrNull { it.name == currentCommand.name }
-                        ?: oldAgg.commands.firstOrNull { old ->
+                    val oldCommands = oldAgg.commands.filter { old ->
+                        old.name == currentCommand.name ||
                             currentCommand.aliases.any { sameStoredName(scope, old.name, it) }
-                        }
-                        ?: return@forEach
-                    nextOf(
-                        existing,
-                        current,
-                        scope,
-                        oldCommand,
-                        currentCommand,
-                        wasScheduled.isScheduled(scope, oldCommand),
-                        isScheduled.isScheduled(scope, currentCommand),
-                    )?.let { result["$scope.${currentCommand.name}"] = it }
+                    }
+                    if (oldCommands.isEmpty()) return@forEach
+                    val keep = oldCommands.any { oldCommand ->
+                        "$scope.${oldCommand.name}" in existing.storedCommands ||
+                            wasScheduled.isScheduled(scope, oldCommand) &&
+                            !isScheduled.isScheduled(scope, currentCommand)
+                    }
+                    if (keep) {
+                        result += "$scope.${currentCommand.name}"
+                    }
                 }
             }
         }
         return result
     }
 
-    /**
-     * The entry of [currentCommand], which was [oldCommand] in [existing]: none for a command with no entry there that
-     * [existing] did not schedule ([wasScheduled]), or that lost no field and is still scheduled ([isScheduled]). Where
-     * the two generators' schemas are not compared ([Baseline.isCompared]), prior tombstones and once-scheduled
-     * markers are carried forward (#8944).
-     */
-    @Suppress("LongParameterList") // The two sides of one command, and whether each is scheduled.
-    private fun nextOf(
-        existing: Baseline,
-        current: Manifest,
-        scope: String,
-        oldCommand: CommandManifest,
-        currentCommand: CommandManifest,
-        wasScheduled: Boolean,
-        isScheduled: Boolean,
-    ): StoredCommand? {
-        val prior = existing.storedCommands["$scope.${oldCommand.name}"]
-        if (prior == null && !wasScheduled) return null
-        val (fields, defs) = if (existing.isCompared) {
-            EventTombstones.nextRemoved(
-                oldCommand.schema,
-                currentCommand.schema,
-                existing.manifest.defs,
-                current.defs,
-                prior?.fields.orEmpty(),
-                prior?.defs.orEmpty(),
-            )
-        } else {
-            EventTombstones.carryPrior(prior?.fields.orEmpty(), prior?.defs.orEmpty())
-        }
-        // A command that leaves `schedules` keeps an entry for the timers stored while it was scheduled (#8943).
-        val left = wasScheduled && !isScheduled
-        return StoredCommand(fields, defs).takeIf { prior != null || fields.isNotEmpty() || left }
-    }
+    private fun unreadable(file: File, reason: String): Nothing = throw UnreadableBaselineException(file, reason)
 }

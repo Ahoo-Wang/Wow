@@ -36,7 +36,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.PlanState
 import me.ahoo.wow.manifest.tools.compat.Baseline
-import me.ahoo.wow.manifest.tools.compat.StoredCommand
+import me.ahoo.wow.manifest.tools.compat.LostNames
 import me.ahoo.wow.manifest.tools.compat.TIMERS_LEAVE_OUT
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
@@ -189,7 +189,7 @@ class ScheduledFieldAddedTest {
             emptyList(),
             "baseline",
             "current",
-            storedCommands = mapOf("shop.cart.AddItem" to StoredCommand()),
+            storedCommands = setOf("shop.cart.AddItem"),
         )
         leftSchedules.changes.map { it.toString() }.assert()
             .containsExactly("ADDITIVE $cmdPath.schema.note: optional field added")
@@ -301,31 +301,20 @@ class ScheduledFieldAddedTest {
     }
 
     @Test
-    fun `re-adding a storedCommands field warns only when its shape stays readable`() {
+    fun `re-adding a previously lost field on a scheduled command is refused without the rollout notice`() {
         val before = built(PlainBefore::class.java, scheduled = true)
         val after = built(PlainAfter::class.java, scheduled = true)
 
-        val readable = ManifestCompatibility.compare(
+        val refused = ManifestCompatibility.compare(
             before,
             after,
             emptyList(),
             "baseline",
             "current",
-            storedCommands = mapOf("shop.cart.AddItem" to StoredCommand(fields = mapOf("note" to nullableString))),
+            lostNames = LostNames(classes = mapOf(PlainBefore::class.java.name to setOf("note"))),
         )
-        readable.changes.filter { TIMERS_LEAVE_OUT in it.description }.map { it.path }.assert()
-            .containsExactly("$cmdPath.schema.note")
-
-        val incompatible = ManifestCompatibility.compare(
-            before,
-            after,
-            emptyList(),
-            "baseline",
-            "current",
-            storedCommands = mapOf("shop.cart.AddItem" to StoredCommand(fields = mapOf("note" to INTEGER))),
-        )
-        incompatible.unreadable.map { it.path }.assert().containsExactly("$cmdPath.schema.note")
-        incompatible.changes.none { TIMERS_LEAVE_OUT in it.description }.assert().isTrue()
+        refused.unreadable.map { it.path }.assert().containsExactly("$cmdPath.schema.note")
+        refused.changes.none { TIMERS_LEAVE_OUT in it.description }.assert().isTrue()
     }
 
     @Test

@@ -39,7 +39,7 @@ CI 校验的兼容、破坏与不可读变更完整清单，见[兼容性规则�
 - **放弃字段：** 在类上标注 `@JsonIgnoreProperties("note")`（若改为计算属性，加 `allowGetters = true`）。`ignoreUnknown = true` 未点名字段，不能替代。
 - **重命名字段（同类型、普通类）：** 在新属性上标注 `@JsonAlias("note")`（若保留旧名的 getter 给内部调用，须标 `@get:JsonIgnore`；但 Java record 与含 `@JsonAnySetter` 的类上被忽略的属性会遮蔽该名称，须直接删去该 getter）。
 
-一旦声明，被放弃的名称不得复用，别名在该修订版内不得撤回或挪动；后续如需再改请升 `@Revision` + `@Upgrade`。完整的 Jackson 扫描与墓碑规则见[Schema 与序列化参考](../reference/schema-and-serialization)和[兼容性规则参考](../reference/compatibility-rules)。
+一旦声明，被放弃的名称不得复用，别名在该修订版内不得撤回或挪动；后续如需再改请升 `@Revision` + `@Upgrade`。完整的 Jackson 扫描、已放弃与已失字段名规则见[Schema 与序列化参考](../reference/schema-and-serialization)和[兼容性规则参考](../reference/compatibility-rules)。
 
 聚合或 Saga 调度的命令同样只有这两种方式，因为定时器存储着它的命令体；但命令没有修订号：声明之后，只要命令还在就一直有效，其他任何改变的出路都是为新的结构使用一个新命令（[Manifest 与兼容](./manifest#the-compatibility-check)）。
 

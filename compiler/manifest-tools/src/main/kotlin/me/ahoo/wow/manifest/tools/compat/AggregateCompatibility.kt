@@ -271,7 +271,6 @@ private fun Changes.compareCommand(
     }
     if (scope != null) {
         compareDerivedCommandName("$path.aliases", scope, baseline, current)
-        compareStoredCommandFields("$path.schema", scope, baseline, current)
     }
     compareInternal("$path.internal", baseline.internal, current.internal)
     compareMounted("$path.mounted", baseline.mounted, current.mounted)
@@ -418,14 +417,36 @@ private fun Changes.compareEvent(
     same: (String, String) -> Boolean,
 ) {
     compareEventAliases("$path.aliases", baseline.aliases, current.aliases, retired, same)
-    val (old, new) = baseline.schema to current.schema
-    val lost = eventTombstones["$scope.${baseline.name}"]?.takeIf { it.revision == baseline.revision }
-        ?.let { LostFields(it.fields, it.defs) }
-    val event = reads("$path.schema", old, new, lost, HeldBy.records(baseline.revision))
-        .takeIf { current.revision == baseline.revision }
-    val schemaChanges = schemas.compare("$path.schema", old, new, direction = SchemaDirection.STORED, event = event)
+    val event = reads(HeldBy.records(baseline.revision)).takeIf { current.revision == baseline.revision }
+    val schemaChanges = schemas.compare(
+        "$path.schema",
+        baseline.schema,
+        current.schema,
+        direction = SchemaDirection.STORED,
+        event = event,
+        lostNames = nextLostNames,
+    )
+    val own = classifyEventChanges(path, baseline, current, exposure, scope, schemaChanges)
+    list += own
+    floorRaised(path, scope, baseline, current, exposure.topics)
+    // An unreadable change is the service's own; what the same change breaks for its readers is reported beside it.
+    readerBreaks("$path.schema", baseline.schema, current.schema, own, exposure.events)
+    if (current.revision == baseline.revision) {
+        sensitiveAdded(path, baseline, current, exposure.topics)
+        writeOnlyRemoved(path, baseline, current, exposure.topics)
+    }
+}
+
+private fun Changes.classifyEventChanges(
+    path: String,
+    baseline: EventManifest,
+    current: EventManifest,
+    exposure: Exposure,
+    scope: String,
+    schemaChanges: List<ManifestChange>,
+): List<ManifestChange> {
     val readers = exposure.events.joinToString(" and ")
-    val own = when {
+    return when {
         current.revision < baseline.revision -> {
             unreadable(
                 "$path.revision",
@@ -468,41 +489,6 @@ private fun Changes.compareEvent(
             }
         }
     }
-    list += own
-    floorRaised(path, scope, baseline, current, exposure.topics)
-    checkEventTombstones(path, baseline, current, scope)
-    // An unreadable change is the service's own; what the same change breaks for its readers is reported beside it.
-    readerBreaks("$path.schema", baseline.schema, current.schema, own, exposure.events)
-    if (current.revision == baseline.revision) {
-        sensitiveAdded(path, baseline, current, exposure.topics)
-        writeOnlyRemoved(path, baseline, current, exposure.topics)
-    }
-}
-
-/** Checks [current] against any removed-field tombstones recorded for [baseline] at the same revision (#8486). */
-private fun Changes.checkEventTombstones(
-    path: String,
-    baseline: EventManifest,
-    current: EventManifest,
-    scope: String,
-) {
-    val tombstoneBreaks = EventTombstones.check(
-        path,
-        baseline,
-        current,
-        eventTombstones["$scope.${baseline.name}"],
-        schemas.baselineDefs,
-        schemas.currentDefs,
-        schemas.baselineSource,
-        schemas.currentSource,
-    )
-    if (tombstoneBreaks.isEmpty()) return
-    // Re-adding a tombstoned field with an incompatible shape is unreadable, not an additive optional field.
-    list.removeAll { change ->
-        change.kind == ChangeKind.ADDITIVE &&
-            tombstoneBreaks.any { it.path == change.path || it.path.isUnder(change.path) }
-    }
-    list += tombstoneBreaks
 }
 
 private fun Changes.compareQuery(path: String, baseline: QueryManifest, current: QueryManifest) {

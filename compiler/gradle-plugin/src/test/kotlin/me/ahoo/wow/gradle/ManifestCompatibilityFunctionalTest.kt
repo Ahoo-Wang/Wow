@@ -401,24 +401,26 @@ class ManifestCompatibilityFunctionalTest {
                 "or name \"note\" in @JsonIgnoreProperties on that class",
             )
 
-        // ...and named once on that type, both pass. Removing count from OrderPlaced, which names it, records a tombstone.
+        // ...and named once on that type, both pass. Removing count from OrderPlaced keeps it in $defs (x-wow-given-up).
         val named = "@JsonIgnoreProperties(\"note\") data class Line(val sku: String)"
         val given = "val orderId: String"
         writeOrder("val reason: String", given, line = "$named\n@JsonIgnoreProperties(\"count\")")
         runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
             .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
-        baseline.readText().assert().contains("\"eventTombstones\"", "\"shop.order.OrderPlaced\"")
+        baseline.readText().assert()
+            .contains("\"x-wow-given-up\" : [ \"count\" ]")
+            .doesNotContain("\"eventTombstones\"")
 
-        // Release 3.0.0 (#8486 step 2): re-add optional count: String? at rev 1 -> UNREADABLE even on a new major!
+        // Release 3.0.0 (#8486, #10491): re-add optional count: String? at rev 1 -> UNREADABLE even on a new major!
         build.writeText(build.readText().replace("""version = "2.0.0"""", """version = "3.0.0""""))
         writeOrder("val reason: String", "val orderId: String, val count: String? = null", line = named)
         runner("check").buildAndFail().output.assert().contains(
-            "leave the service's own stored history unreadable, which no version allows",
+            "change(s) to what its stored events and scheduled commands read, which no version and no flag allows",
             "contexts[shop].aggregates[order].events[OrderPlaced].schema.count",
-            "field 'count' was previously removed from OrderPlaced at revision 1",
+            "'count' of ",
         )
 
-        // Raising @Revision(2) with @Upgrade clears the tombstone and passes.
+        // Raising @Revision(2) with @Upgrade clears the given-up name on OrderPlaced and passes.
         writeOrder(
             cancelFields = "val reason: String",
             eventFields = "val orderId: String, val count: String? = null",
@@ -428,8 +430,9 @@ class ManifestCompatibilityFunctionalTest {
         )
         runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
             .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
-        baseline.readText().substringAfter("\"eventTombstones\"").substringBefore("\"storedCommands\"").assert()
-            .contains("OrderCancelled").doesNotContain("OrderPlaced")
+        baseline.readText().assert()
+            .contains("\"x-wow-given-up\" : [ \"note\" ]")
+            .doesNotContain("\"x-wow-given-up\" : [ \"count\" ]")
 
         // Release 4.0.0 (#8482): adding a required field to scheduled CancelOrder -> UNREADABLE even on a new major!
         build.writeText(build.readText().replace("""version = "3.0.0"""", """version = "4.0.0""""))
@@ -477,15 +480,15 @@ class ManifestCompatibilityFunctionalTest {
         revised("val reason: String", "@JsonIgnoreProperties(\"note\")")
         runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
             .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
-        baseline.readText().assert().contains("\"storedCommands\"", "\"shop.order.CancelOrder\"")
+        baseline.readText().assert().contains("\"x-wow-given-up\" : [ \"note\" ]").doesNotContain("\"storedCommands\"")
 
-        // ...so it cannot come back at another type, even on a new major: the timers stored before hold a string.
+        // ...so it cannot come back at another type (or its former type), even on a new major.
         build.writeText(build.readText().replace("""version = "5.0.0"""", """version = "6.0.0""""))
         revised("val reason: String, val note: Int? = null", "")
         runner("check").buildAndFail().output.assert().contains(
-            "leave the service's own stored history unreadable, which no version allows",
+            "change(s) to what its stored events and scheduled commands read, which no version and no flag allows",
             "contexts[shop].aggregates[order].commands[CancelOrder].schema.note",
-            "field 'note' was previously removed from CancelOrder, so timers stored before its removal",
+            "'note' of ",
         )
     }
 

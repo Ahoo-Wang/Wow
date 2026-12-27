@@ -161,15 +161,17 @@ internal class SchemaCompatibility(
         rewriteRevision: Int? = null,
         event: EventRead? = null,
         scheduled: Boolean = false,
+        lostNames: LostNames.Collector? = null,
     ): List<ManifestChange> {
         val comparison = Comparison(
             direction,
             commandBody,
             rewriteRevision = rewriteRevision,
             event = event,
-            scheduled = scheduled
+            scheduled = scheduled,
         )
         comparison.compare(path, refSchema(baseline), refSchema(current), if (queryRoot) STATE else null)
+        lostNames?.merge(comparison.lostNames)
         return comparison.reported
     }
 
@@ -203,8 +205,12 @@ internal class SchemaCompatibility(
         val rewriteRevision: Int? = null,
         var event: EventRead? = null,
         val scheduled: Boolean = false,
+        internal var enclosingOwner: EnclosingOwner = EnclosingOwner(),
     ) {
         val changes = mutableListOf<ManifestChange>()
+
+        /** Unnamed lost names carried or newly recorded during this comparison (#10491). */
+        val lostNames = LostNames.Collector()
 
         /**
          * The properties added to a command's body that break a rollout ([rollout]): kept apart from [changes], so an
@@ -269,12 +275,16 @@ internal class SchemaCompatibility(
             val old = asNullableAgainst(unionOld, baselineDefs, baselineSource, path, unionNew)
             val new = asNullableAgainst(unionNew, currentDefs, currentSource, path, unionOld)
             val around = event
+            val prevOwner = enclosingOwner
             event = eventWithin(old, new)
             if (old === FALSE || new === FALSE) {
                 compareFalse(path, old, new)
             } else {
+                comparePolymorphicTransitions(path, resolvedOld, resolvedNew)
+                updateEnclosingOwner(path, old, new)
                 compareResolved(path, old, new, queryPath, refusesNull(path, baseline, current))
             }
+            enclosingOwner = prevOwner
             event = around
             if (pair != null) comparing.remove(pair)
         }
@@ -416,11 +426,14 @@ internal class SchemaCompatibility(
          * told of as of an optional one: most states are classes whose body declares their properties, and the schema
          * requires each of those that is never null (#7706, #10332).
          */
-        private fun added(path: String, property: Any?, required: Boolean) = when {
-            !required -> rollout(path, property)
-            commandBody -> narrowed(path, gained("required field added: $REQUIRED_ROLLOUT"))
-            rewriteRevision != null -> narrowed(path, "required field added: ${snapshotsStay(rewriteRevision)}")
-            else -> narrowed(path, "required field added")
+        private fun added(path: String, property: Any?, required: Boolean) {
+            if (changes.any { it.path == path && it.kind == ChangeKind.UNREADABLE }) return
+            when {
+                !required -> rollout(path, property)
+                commandBody -> narrowed(path, gained("required field added: $REQUIRED_ROLLOUT"))
+                rewriteRevision != null -> narrowed(path, "required field added: ${snapshotsStay(rewriteRevision)}")
+                else -> narrowed(path, "required field added")
+            }
         }
 
         /** Attaches the rollout notice ([TIMERS_LEAVE_OUT]) when [scheduled] holds for this command body (#10339). */

@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools.compat
 
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.tools.BaselineComparison
 import me.ahoo.wow.manifest.tools.CompatibilityReport
 import me.ahoo.wow.manifest.tools.ManifestChange
 import me.ahoo.wow.manifest.tools.ManifestCompatibility
@@ -52,14 +53,20 @@ internal object BaselineGate {
             throw unreadableBaseline(owner, baseline.name, unreadable.reason, update, unreadable)
         }
         val manifest = ManifestJson.read(current)
+        recorded.legacy?.let { legacy ->
+            val message = legacy.refusalMessage(owner, baseline.name, update, manifest)
+            report.writeText("$message\n")
+            error(message)
+        }
         val version = manifest.service?.version
         val builtManifest = Baseline.of(manifest, Baseline.majorOf(version) ?: recorded.line)
         checkGeneratorRevision(recorded, builtManifest, owner, baseline.name, update, report)
         val peers = peerContracts(classpath)
         val floors = EventUpgrades.onClasspath(classpath)
-        val result = compareForGate(recorded, builtManifest, peers, floors, baseline, current, owner, update)
+        val comparison = compareForGate(recorded, builtManifest, peers, floors, baseline, current, owner, update)
+        val result = comparison.report
         val built = builtManifest.copy(
-            eventTombstones = EventTombstones.next(recorded, builtManifest.manifest),
+            lostNames = comparison.lostNames,
             storedCommands = StoredCommands.next(recorded, builtManifest.manifest, peers),
             eventUpgrades = EventUpgrades.of(builtManifest.manifest, floors),
         )
@@ -158,11 +165,17 @@ internal object BaselineGate {
         // An unreadable baseline compares nothing, so recording over it gives up what either flag guards.
         val anew = allowBreaking && discardHistory
         val (existing, unreadableReason) = readExistingBaseline(baseline, anew, owner)
+        val droppedLegacy = existing?.legacy
+        if (droppedLegacy != null && !anew) {
+            val message = droppedLegacy.refusalMessage(owner, baseline.name, "$UPDATE_BASELINE_TASK of $owner", current)
+            report.writeText("$message\n")
+            error(message)
+        }
         val recordedBase = Baseline.of(current, Baseline.majorOf(version) ?: existing?.line)
         val peers = peerContracts(classpath)
         val floors = EventUpgrades.onClasspath(classpath)
         // Another generator's schemas are compared where it only said less, and what goes by name always (#9835).
-        val (result, malformedReason) = compareForRecord(
+        val (comparison, malformedReason) = compareForRecord(
             existing,
             recordedBase,
             peers,
@@ -171,9 +184,13 @@ internal object BaselineGate {
             manifest,
             anew,
         )
+        val result = comparison?.report
         val replacedUnreadable = unreadableReason ?: malformedReason
+        val carried = carried(existing, replacedUnreadable)
+        val uncompared = carried?.takeUnless { it.isCompared }
+            ?.let { LostNames.checkAndPruneUncompared(it, recordedBase.manifest, peers) }
         val within = result?.breaking.orEmpty().takeUnless { Baseline.allowsBreaking(existing?.line, version) }
-        val unreadable = result?.unreadable.orEmpty()
+        val unreadable = result?.unreadable.orEmpty() + uncompared?.refusals.orEmpty()
         val refusedWithin = within.orEmpty().takeUnless { allowBreaking }.orEmpty()
         val refusedUnreadable = refused(unreadable, discardHistory)
         check(refusedUnreadable.isEmpty() && refusedWithin.isEmpty()) {
@@ -183,16 +200,45 @@ internal object BaselineGate {
                     "-P$ALLOW_BREAKING.\n"
             }.orEmpty() + unreadableText("$owner refuses to record", refusedUnreadable, null)
         }
-        val carried = carried(existing, replacedUnreadable)
         val recorded = recordedBase.copy(
-            eventTombstones = EventTombstones.next(carried, recordedBase.manifest),
+            lostNames = nextLostNames(carried, comparison, uncompared),
             storedCommands = StoredCommands.next(carried, recordedBase.manifest, peers),
             eventUpgrades = EventUpgrades.of(recordedBase.manifest, floors),
         )
-        requirePassing(recorded, carried, peers, manifest.name, owner)
         recorded.write(baseline)
+        writeRecordReport(report, baseline, existing, recorded, version, result, replacedUnreadable, droppedLegacy, within, unreadable, warn)
+    }
+
+    private fun nextLostNames(
+        carried: Baseline?,
+        comparison: BaselineComparison?,
+        uncompared: LostNames.UncomparedCheck?,
+    ): LostNames = when {
+        carried == null -> LostNames.EMPTY
+        carried.isCompared -> comparison?.lostNames ?: LostNames.EMPTY
+        else -> uncompared?.lostNames ?: LostNames.EMPTY
+    }
+
+    @Suppress("LongParameterList")
+    private fun writeRecordReport(
+        report: File,
+        baseline: File,
+        existing: Baseline?,
+        recorded: Baseline,
+        version: String?,
+        result: CompatibilityReport?,
+        replacedUnreadable: String?,
+        droppedLegacy: LegacyRemovedFields?,
+        within: List<ManifestChange>?,
+        unreadable: List<ManifestChange>,
+        warn: Consumer<String>,
+    ) {
         val revisionNote = revisionChangedNote(existing, recorded, baseline.name)
         revisionNote?.let(warn::accept)
+        val droppedLegacyNotes = droppedLegacy?.listingLines().orEmpty().map {
+            "With -P$ALLOW_BREAKING -P$DISCARD_HISTORY: dropped legacy $it"
+        }
+        droppedLegacyNotes.forEach { warn.accept(it) }
         val discarded = unreadable.map { "With -P$DISCARD_HISTORY: recorded ${it.path}: ${it.description}" }
         discarded.forEach { warn.accept(it) }
         result?.changes.orEmpty().filter { it.isWarned }.forEach { warn.accept("${it.path}: ${it.description}") }
@@ -204,43 +250,12 @@ internal object BaselineGate {
                 replacedUnreadable?.let {
                     "With -P$ALLOW_BREAKING -P$DISCARD_HISTORY: replaced unreadable baseline ${baseline.name} ($it)\n"
                 }.orEmpty() +
+                droppedLegacyNotes.joinToString("") { "$it\n" } +
                 within.orEmpty().takeIf { it.isNotEmpty() }
                     ?.let { "With -P$ALLOW_BREAKING: recorded ${it.size} breaking change(s) within the line\n" }
                     .orEmpty() +
                 discarded.joinToString("") { "$it\n" },
         )
-    }
-
-    /**
-     * Refuses what the next build, unchanged, is refused for: a field held again whose value lost one of its own. Over
-     * one that does not say how a class is read ([carried]), also what it recorded below a property computed now, or
-     * below one that was removed with it, which the next build passes, as the record says that the property always was.
-     * It asks both of a stored event and of a command that timers hold (#10338).
-     */
-    private fun requirePassing(
-        recorded: Baseline,
-        carried: Baseline?,
-        peers: List<Manifest>,
-        name: String,
-        owner: String,
-    ) {
-        val built = recorded.manifest
-        fun lost(events: Map<String, EventTombstone>, commands: Map<String, StoredCommand>, untold: Boolean) =
-            ManifestCompatibility.compare(built, built, peers, name, name, events, commands, untold = untold)
-                .unreadable.filter { it.pinned }
-        val earlier = carried?.takeIf { it.generatorRevision < JsonReading.SINCE }
-        val hadOfEvents = earlier?.eventTombstones?.values?.flatMap { it.fields.keys }.orEmpty().toSet()
-        val hadOfCommands = earlier?.storedCommands?.values?.flatMap { it.fields.keys }.orEmpty().toSet()
-        fun Map<String, Any?>.under(had: Set<String>) = filterKeys { had.any(it::isUnder) }
-        val events = recorded.eventTombstones
-            .mapValues { (_, event) -> event.copy(fields = event.fields.under(hadOfEvents)) }
-            .filterValues { it.fields.isNotEmpty() }
-        val commands = recorded.storedCommands
-            .mapValues { (_, command) -> command.copy(fields = command.fields.under(hadOfCommands)) }
-            .filterValues { it.fields.isNotEmpty() }
-        val next = lost(recorded.eventTombstones, recorded.storedCommands, untold = false)
-        val lost = (next + lost(events, commands, untold = true)).distinctBy { it.path }
-        check(lost.isEmpty()) { unreadableText("$owner refuses to record", lost, null) }
     }
 
     /**
@@ -281,19 +296,17 @@ internal object BaselineGate {
         baseline: File,
         manifest: File,
         anew: Boolean,
-    ): Pair<CompatibilityReport?, String?> {
+    ): Pair<BaselineComparison?, String?> {
         if (existing == null) return null to null
         return try {
-            ManifestCompatibility.compare(
+            ManifestCompatibility.compareForBaseline(
                 existing.manifest,
                 recorded.manifest,
                 peers,
                 baseline.name,
                 manifest.name,
-                // A tombstone's removed fields are schemas alone; a stored command's entry says by name that timers
-                // store the command, its fields are schemas (#9835).
-                existing.eventTombstones.takeIf { existing.isCompared }.orEmpty(),
-                if (existing.isCompared) existing.storedCommands else existing.storedCommands.mapValues { StoredCommand() },
+                if (existing.isCompared) existing.lostNames else LostNames.EMPTY,
+                existing.storedCommands,
                 existing.isCompared,
                 EventFloors(existing.eventUpgrades, floors),
                 untold = existing.generatorRevision < JsonReading.SINCE,
@@ -371,10 +384,10 @@ internal object BaselineGate {
     }
 
     /**
-     * The baseline whose removed-field tombstones and stored-command records a record carries: [existing], unless an
-     * unreadable baseline replaced ([replacedUnreadable]) left nothing readable to carry. A schema generator revision
-     * change that skips schema comparison ([Baseline.isCompared]) still carries prior tombstones and stored-command
-     * entries (#8944).
+     * The baseline whose `lostNames` and stored-command records a record carries: [existing], unless an unreadable
+     * baseline replaced ([replacedUnreadable]) left nothing readable to carry. A schema generator revision change that
+     * skips schema comparison ([Baseline.isCompared]) still checks and carries prior `lostNames`, `x-wow-given-up`, and
+     * stored-command entries (#8944, #10491).
      */
     private fun carried(existing: Baseline?, replacedUnreadable: String?): Baseline? =
         existing.takeUnless { replacedUnreadable != null }
@@ -408,14 +421,14 @@ internal object BaselineGate {
         current: File,
         owner: String,
         update: String,
-    ): CompatibilityReport = try {
-        ManifestCompatibility.compare(
+    ): BaselineComparison = try {
+        ManifestCompatibility.compareForBaseline(
             recorded.manifest,
             built.manifest,
             peers,
             baseline.name,
             current.name,
-            recorded.eventTombstones,
+            recorded.lostNames,
             recorded.storedCommands,
             floors = EventFloors(recorded.eventUpgrades, floors),
         )

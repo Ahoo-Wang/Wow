@@ -27,7 +27,6 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.givingUp
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.subscription
 import me.ahoo.wow.manifest.tools.compat.Baseline
-import me.ahoo.wow.manifest.tools.compat.StoredCommand
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -96,7 +95,7 @@ class OnceScheduledCommandsTest {
             build.gate(owner).assert().isZero()
             return
         }
-        assertThrows<IllegalStateException> { build.gate(owner) }.message.assert().contains(UNREADABLE, refused)
+        assertThrows<IllegalStateException> { build.gate(owner) }.message.assert().contains(refused)
         // Neither -PallowBreaking records it: it is the service's own stored history, not its contract.
         assertThrows<IllegalStateException> { build.record(owner, allowBreaking = true) }
             .message.assert().contains(refused)
@@ -134,7 +133,7 @@ class OnceScheduledCommandsTest {
             ),
         )
         build.record(owner)
-        Baseline.read(build.baseline).storedCommands.assert().isEqualTo(mapOf(KEY to StoredCommand()))
+        Baseline.read(build.baseline).storedCommands.assert().isEqualTo(setOf(KEY))
         build.baseline.readText().assert().contains("\"${Baseline.STORED_COMMANDS}\" : {\n    \"$KEY\" : { }")
         // Given up with -PdiscardHistory, its removal records and drops the entry.
         build.write(release(scheduled = false, gone = true), 5)
@@ -167,7 +166,6 @@ class OnceScheduledCommandsTest {
     companion object {
         private const val KEY = "shop.cart.AddItem"
         private const val NOTE = "note"
-        private const val UNREADABLE = "leave the service's own stored history unreadable, which no version allows"
         private val NULLABLE_STRING = mapOf("type" to listOf("string", "null"))
         private val NOTE_OBJECT = mapOf(
             "type" to listOf("object", "null"),
@@ -258,8 +256,7 @@ class OnceScheduledCommandsTest {
             ),
             row(
                 "reader F1: a field removed after it left schedules, then back at another type",
-                "$CART.commands[AddItem].schema.note: type narrowed from [null, string] to [null, object]: field " +
-                    "'note' was previously removed from AddItem, so timers stored before its removal",
+                "$CART.commands[AddItem].schema.note: 'note' of shop.AddItem is not read as it was, though $FORMER $KEY",
                 release(scheduled = true, NOTE to NULLABLE_STRING),
                 release(scheduled = false, NOTE to NULLABLE_STRING),
                 release(scheduled = false, NOTE to null),

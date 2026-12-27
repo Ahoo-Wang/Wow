@@ -39,7 +39,7 @@ Deleting or renaming a stored field in place would silently drop historical data
 - **Give up a field:** `@JsonIgnoreProperties("note")` on the class (use `allowGetters = true` if the property is now computed). `ignoreUnknown = true` names no field and does not qualify.
 - **Rename a field (same type, plain class):** `@JsonAlias("note")` on the new property (if you keep a legacy getter of the former name, annotate it `@get:JsonIgnore`—except on a Java record or a class with `@JsonAnySetter`, where an ignored property shadows that name and must be dropped instead).
 
-Once declared, a given-up name stays retired and an alias stays fixed for that revision; further changes use a new `@Revision` + `@Upgrade`. For the full Jackson introspection & tombstone rules, see [Schema and Serialization](../reference/schema-and-serialization) and [Compatibility Rules](../reference/compatibility-rules).
+Once declared, a given-up name stays retired and an alias stays fixed for that revision; further changes use a new `@Revision` + `@Upgrade`. For the full Jackson introspection, given-up, and lost-name rules, see [Schema and Serialization](../reference/schema-and-serialization) and [Compatibility Rules](../reference/compatibility-rules).
 
 A command that an aggregate or a saga schedules follows the same two ways, since timers store its body, but it has no revision: what is declared stays for as long as the command exists, and the way out of every other change is a new command for the new shape ([The Manifest and Compatibility](./manifest#the-compatibility-check)).
 

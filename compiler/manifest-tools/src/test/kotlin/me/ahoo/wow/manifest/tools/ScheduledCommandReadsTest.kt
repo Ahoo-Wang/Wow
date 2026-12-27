@@ -16,10 +16,7 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.copyWith
-import me.ahoo.wow.manifest.tools.ComputedLaterTest.Computes
-import me.ahoo.wow.manifest.tools.ComputedLaterTest.PartKept
 import me.ahoo.wow.manifest.tools.EventReadsTest.Appended
 import me.ahoo.wow.manifest.tools.EventReadsTest.AppendedNote
 import me.ahoo.wow.manifest.tools.EventReadsTest.Bare
@@ -72,15 +69,12 @@ import me.ahoo.wow.manifest.tools.EventReadsTest.Unnamed
 import me.ahoo.wow.manifest.tools.EventReadsTest.Unwrapping
 import me.ahoo.wow.manifest.tools.EventReadsTest.UnwrappingNote
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.commandFragment
-import me.ahoo.wow.manifest.tools.compat.Baseline
-import me.ahoo.wow.manifest.tools.compat.StoredCommand
+import me.ahoo.wow.manifest.tools.compat.LostNames
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.assertThrows
-import org.junit.jupiter.api.io.TempDir
-import java.io.File
 
 /**
  * What a command that timers hold reads is fixed for good (#10338): it has no revision and no `@Upgrade`, so a stored
@@ -113,7 +107,7 @@ class ScheduledCommandReadsTest {
         emptyList(),
         "baseline",
         "current",
-        storedCommands = if (this == Held.ONCE_SCHEDULED) mapOf(KEY to StoredCommand()) else emptyMap(),
+        storedCommands = if (this == Held.ONCE_SCHEDULED) setOf(KEY) else emptySet(),
     ).unreadable
 
     private class Row(val before: Class<*>, val after: Class<*>, vararg val at: String) {
@@ -217,60 +211,27 @@ class ScheduledCommandReadsTest {
         row<Unwrapping, UnwrappingNote>(),
     ).tests()
 
-    /** Restoring a field recorded under `storedCommands` on a non-plain command class is not refused as unreadable (#10339). */
+    /** A field in `lostNames` is refused back on any command class, plain or non-plain (#10491). */
     @TestFactory
-    fun `a recorded lost field restored on a non-plain command class should pass`(): List<DynamicTest> {
-        val recorded = mapOf(KEY to StoredCommand(fields = mapOf("note" to mapOf("type" to "string"))))
-        return listOf(
-            row<Listed, ListedNote>(),
-            row<Unwrapping, UnwrappingNote>(),
-            row<Built, BuiltNote>(),
-            row<Appended, AppendedNote>(),
-        ).flatMap { row ->
-            listOf(Held.SCHEDULED, Held.ONCE_SCHEDULED).map { held ->
-                dynamicTest("$row, $held") {
-                    ManifestCompatibility.compare(
-                        held.built(row.before),
-                        held.built(row.after),
-                        emptyList(),
-                        "baseline",
-                        "current",
-                        storedCommands = recorded,
-                    ).unreadable.assert().isEmpty()
-                }
-            }
-        }
-    }
-
-    /**
-     * A baseline of generator revision 1 says that a property is computed, not since when ([ComputedLaterTest]), so the one
-     * record over it asks for what a timer may hold of one, in an object that the build holds again too.
-     */
-    @TestFactory
-    fun `an object computed now should be asked for by its own name over an earlier baseline`(
-        @TempDir directory: File,
-    ): List<DynamicTest> = listOf(
-        Triple(Computes::class.java, Computes::class.java, "line.qty" to "line"),
-        Triple(ComputedLaterTest.Bare::class.java, PartKept::class.java, "part.line.qty" to "part.line"),
-    ).flatMap { (before, after, asked) ->
+    fun `a lost name restored on a non-plain command class should be refused`(): List<DynamicTest> = listOf(
+        row<Listed, ListedNote>(),
+        row<Unwrapping, UnwrappingNote>(),
+        row<Built, BuiltNote>(),
+        row<Appended, AppendedNote>(),
+    ).flatMap { row ->
+        val lost = LostNames(classes = mapOf(row.before.name to setOf("note")))
         listOf(Held.SCHEDULED, Held.ONCE_SCHEDULED).map { held ->
-            val (lost, at) = asked
-            dynamicTest("$lost of ${after.simpleName}, $held") {
-                val home = File(directory, "$lost-$held")
-                val (baseline, current) = File(home, "manifest/baseline.json") to File(home, "build/manifest.json")
-                val stored = mapOf(KEY to StoredCommand(mapOf(lost to mapOf("type" to "integer", "format" to "int32"))))
-                Baseline.of(held.built(before), 10, generatorRevision = 1, storedCommands = stored).write(baseline)
-                val service = ServiceInfo("shop-service", "10.0.0-rc.1")
-                ManifestJson.write(held.built(after).copyWith(service = service), current)
-
-                assertThrows<IllegalStateException> {
-                    ManifestTools.recordBaseline(current, baseline, false, File(home, "build/report.txt"), "shop")
-                }.message.assert().contains(
-                    "shop refuses to record 1 change(s)",
-                    "commands[Note].schema.$at: ${held.timers} store 'line'",
-                    "always computed it: then nothing is lost",
-                    "allowGetters = true",
-                ).doesNotContain("@JsonAlias")
+            dynamicTest("$row, $held") {
+                ManifestCompatibility.compare(
+                    held.built(row.before),
+                    held.built(row.after),
+                    emptyList(),
+                    "baseline",
+                    "current",
+                    lostNames = lost,
+                    storedCommands = if (held == Held.ONCE_SCHEDULED) setOf(KEY) else emptySet(),
+                ).unreadable.map { it.path.substringAfter("commands[Note].schema") }
+                    .assert().containsExactly(".note")
             }
         }
     }
