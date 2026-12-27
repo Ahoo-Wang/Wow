@@ -508,7 +508,7 @@ class DeclaredTypeProbeDomainShapesTest {
     class MutableTagsState(val id: String = "i") {
         @field:JsonSerialize(contentUsing = UpperStringWriter::class)
         @set:JsonDeserialize(contentUsing = LowerStringReader::class)
-        var tags: List<String> = listOf("a")
+        var tags: List<String> = listOf("wowprobe1")
     }
 
     class RawStringReader : ValueDeserializer<String>() {
@@ -786,5 +786,256 @@ class DeclaredTypeProbeDomainShapesTest {
             nestedSealedWarnings::add,
         ).complete(stateFragment(HolderOfUnbuildableSealedState::class.java))
         nestedSealedWarnings.any { "Hidden" in it }.assert().isTrue()
+    }
+
+    // --- 6. Converter shape mismatch, class-level element readers in List/Optional, non-deterministic writer, polymorphic leaf drop ---
+    class MapToConvertedObj : StdConverter<Map<String, String>, ConvertedObj>() {
+        override fun convert(value: Map<String, String>): ConvertedObj = ConvertedObj(value["k"].orEmpty())
+    }
+
+    class ConvertedObjWriter : ValueSerializer<ConvertedObj>() {
+        override fun serialize(value: ConvertedObj, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.raw)
+        }
+    }
+
+    @JsonSerialize(using = ConvertedObjWriter::class)
+    @JsonDeserialize(converter = MapToConvertedObj::class)
+    data class ConvertedObj(val raw: String)
+
+    class ConvertedObjState(val id: String, val item: ConvertedObj)
+
+    class ClassElemWriter : ValueSerializer<ClassElem>() {
+        override fun serialize(value: ClassElem, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.code)
+        }
+    }
+
+    class ClassElemReader : ValueDeserializer<ClassElem>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): ClassElem {
+            val raw = p.string
+            require(raw.startsWith("OK-")) { "need OK-" }
+            return ClassElem(raw)
+        }
+    }
+
+    @JsonSerialize(using = ClassElemWriter::class)
+    @JsonDeserialize(using = ClassElemReader::class)
+    data class ClassElem(val code: String)
+
+    class ClassElemContainersState(
+        val id: String,
+        val list: List<ClassElem>,
+        val opt: Optional<ClassElem>,
+    )
+
+    class NonDetWriter : ValueSerializer<String>() {
+        override fun serialize(value: String, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString("$value-${seq++}")
+        }
+
+        companion object {
+            var seq: Int = 0
+        }
+    }
+
+    class NonDetPropertyState(
+        val id: String,
+        @field:JsonSerialize(using = NonDetWriter::class)
+        @param:JsonDeserialize(using = RawStringReader::class)
+        val tag: String,
+    )
+
+    class FailSecondWriteWriter : ValueSerializer<FailSecondWrite>() {
+        override fun serialize(value: FailSecondWrite, gen: JsonGenerator, ctxt: SerializationContext) {
+            if (calls++ > 0) error("second write failed")
+            gen.writeString(value.n.toString())
+        }
+
+        companion object {
+            var calls: Int = 0
+        }
+    }
+
+    class FailSecondWriteReader : ValueDeserializer<FailSecondWrite>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): FailSecondWrite =
+            FailSecondWrite(p.string.toInt())
+    }
+
+    @JsonSerialize(using = FailSecondWriteWriter::class)
+    @JsonDeserialize(using = FailSecondWriteReader::class)
+    data class FailSecondWrite(val n: Int)
+
+    class FailSecondWriteState(val id: String, val item: FailSecondWrite)
+
+    class FixedCtorVal(tag: String) {
+        val tag: String = if (tag == "keep") tag else "fixed"
+
+        @JsonValue
+        fun wire(): String = tag
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): FixedCtorVal = FixedCtorVal(raw)
+        }
+    }
+
+    class FixedCtorValState(val id: String, val item: FixedCtorVal)
+
+    class StrictAltReader : ValueDeserializer<String>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): String {
+            val raw = p.string
+            require(raw == "US") { "need US" }
+            return raw
+        }
+    }
+
+    class StrictAltUninstallableState(
+        val id: String = "i",
+        @field:JsonSerialize(using = UpperStringWriter::class)
+        @param:JsonDeserialize(using = StrictAltReader::class)
+        val code: String = "wowprobe1",
+    ) {
+        init {
+            require(code == "wowprobe1") { "locked" }
+        }
+    }
+
+    sealed interface PolyLeaf {
+        data class Concrete(val a: String, val b: String) : PolyLeaf
+    }
+
+    class LossyPolyLeafHolder(val leaf: PolyLeaf) {
+        @JsonValue
+        fun wire(): String = (leaf as PolyLeaf.Concrete).a
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): LossyPolyLeafHolder = LossyPolyLeafHolder(PolyLeaf.Concrete(raw, "fixed"))
+        }
+    }
+
+    class LossyPolyLeafState(val id: String, val holder: LossyPolyLeafHolder)
+
+    class UnbuildableArrayState(
+        val id: String,
+        val items: Array<UnbuildableSealed>,
+    )
+
+    class SelfMap : LinkedHashMap<String, SelfMap>()
+
+    class SelfMapWriter : ValueSerializer<SelfMap>() {
+        override fun serialize(value: SelfMap, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartObject()
+            gen.writeEndObject()
+        }
+    }
+
+    class SelfMapReader : ValueDeserializer<SelfMap>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): SelfMap {
+            p.readValueAsTree<tools.jackson.databind.JsonNode>()
+            return SelfMap()
+        }
+    }
+
+    class SelfMapState(
+        val id: String,
+        @field:JsonSerialize(using = SelfMapWriter::class)
+        @param:JsonDeserialize(using = SelfMapReader::class)
+        val tree: SelfMap,
+    )
+
+    @Test
+    fun `converter shape mismatches class-level element containers non-deterministic writes and polymorphic leaf drops behave cleanly`() {
+        assertThrows<IllegalStateException>("ConvertedObj") {
+            SchemaIntrospector(javaClass.classLoader, mapOf(ConvertedObj::class.java.name to stringSchema))
+                .complete(stateFragment(ConvertedObjState::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        val elemWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${ClassElemContainersState::class.java.name}#list" to """{"type":"array","items":{"type":"string"}}""",
+                "${ClassElemContainersState::class.java.name}#opt" to stringSchema,
+                ClassElem::class.java.name to stringSchema,
+            ),
+            WrittenModels(),
+            elemWarnings::add,
+        ).complete(stateFragment(ClassElemContainersState::class.java))
+        elemWarnings.any { "${ClassElemContainersState::class.java.name}#list" in it }.assert().isTrue()
+        elemWarnings.any { "${ClassElemContainersState::class.java.name}#opt" in it }.assert().isTrue()
+
+        NonDetWriter.seq = 0
+        val nonDetWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${NonDetPropertyState::class.java.name}#tag" to stringSchema),
+            WrittenModels(),
+            nonDetWarnings::add,
+        ).complete(stateFragment(NonDetPropertyState::class.java))
+        nonDetWarnings.any { "non-deterministic" in it }.assert().isTrue()
+
+        FailSecondWriteWriter.calls = 0
+        val failSecondWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(FailSecondWrite::class.java.name to stringSchema),
+            WrittenModels(),
+            failSecondWarnings::add,
+        ).complete(stateFragment(FailSecondWriteState::class.java))
+        failSecondWarnings.any { "could not be round-tripped" in it }.assert().isTrue()
+    }
+
+    @Test
+    fun `fixed ctor vals locked retry owners polymorphic leaf drops empty unbuildable arrays and self maps behave cleanly`() {
+        val fixedWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(FixedCtorVal::class.java.name to stringSchema),
+            WrittenModels(),
+            fixedWarnings::add,
+        ).complete(stateFragment(FixedCtorValState::class.java))
+        fixedWarnings.assert().isEmpty()
+
+        val lockedWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${StrictAltUninstallableState::class.java.name}#code" to stringSchema),
+            WrittenModels(),
+            lockedWarnings::add,
+        ).complete(stateFragment(StrictAltUninstallableState::class.java))
+        lockedWarnings.any { "code" in it }.assert().isTrue()
+
+        assertThrows<IllegalStateException>("LossyPolyLeafHolder") {
+            SchemaIntrospector(javaClass.classLoader, mapOf(LossyPolyLeafHolder::class.java.name to stringSchema))
+                .complete(stateFragment(LossyPolyLeafState::class.java))
+        }.message.assert().contains("does not preserve member leaf.b")
+
+        val arrayWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${UnbuildableArrayState::class.java.name}#items" to """{"type":"array","items":{"type":"string"}}""",
+                UnbuildableSealed::class.java.name to stringSchema,
+            ),
+            WrittenModels(),
+            arrayWarnings::add,
+        ).complete(stateFragment(UnbuildableArrayState::class.java))
+        arrayWarnings.any { "items" in it }.assert().isTrue()
+
+        val selfMapWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${SelfMapState::class.java.name}#tree" to """{"type":"object"}""",
+                SelfMap::class.java.name to """{"type":"object"}""",
+            ),
+            WrittenModels(),
+            selfMapWarnings::add,
+        ).complete(stateFragment(SelfMapState::class.java))
+        selfMapWarnings.any { "tree" in it }.assert().isTrue()
     }
 }

@@ -330,13 +330,22 @@ public record JavaDeclaredRecord(String code, int count) {
         }
     }
 
+    /** Unbuildable Java class (private ctor, no factory) used as an unbuildable constructor parameter. */
+    public static final class JavaUnbuildableParam {
+        public final String value;
+
+        private JavaUnbuildableParam(String value) {
+            this.value = value;
+        }
+    }
+
     /** Java class with an unbuildable first ctor and a buildable second ctor. */
     @JsonSerialize(using = JavaMultiCtorWriter.class)
     @JsonDeserialize(using = JavaMultiCtorReader.class)
     public static final class JavaMultiCtor {
         public final String name;
 
-        public JavaMultiCtor(JavaConstantStatus a, Object unbuildable, int n) {
+        public JavaMultiCtor(JavaUnbuildableParam unbuildable, int n) {
             throw new IllegalStateException("unbuildable ctor");
         }
 
