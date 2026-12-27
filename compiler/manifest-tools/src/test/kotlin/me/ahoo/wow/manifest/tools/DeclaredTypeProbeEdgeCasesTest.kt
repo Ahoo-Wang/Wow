@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.DeclaredTypeProbeWrapperAndFidelityTest.PreservedCtorVar
+import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.commandFragment
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
@@ -29,6 +30,7 @@ import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonSerialize
 import java.util.Optional
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * End-to-end behavioral tests through [SchemaIntrospector.complete] for constructor-guarded owners,
@@ -157,6 +159,75 @@ class DeclaredTypeProbeEdgeCasesTest {
         warnings.any { "#opt" in it }.assert().isTrue()
         warnings.any { "#arr" in it }.assert().isTrue()
         warnings.any { "#list" in it }.assert().isTrue()
+    }
+
+    class ThrowingCmdWriter : ValueSerializer<ThrowingCmdVal>() {
+        override fun serialize(value: ThrowingCmdVal, gen: JsonGenerator, ctxt: SerializationContext) {
+            error("write failure")
+        }
+    }
+
+    @JsonSerialize(using = ThrowingCmdWriter::class)
+    class ThrowingCmdVal(val count: Int)
+
+    class ThrowingCmd(val id: String, val item: ThrowingCmdVal)
+
+    @JsonSerialize(using = NullWritingOptInlineWriter::class)
+    @JsonDeserialize(using = NullReadingOptInlineReader::class)
+    @JvmInline
+    value class NullWritingOptInline(val inner: Optional<String>)
+
+    class NullWritingOptInlineWriter : ValueSerializer<NullWritingOptInline>() {
+        override fun serialize(value: NullWritingOptInline, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeNull()
+        }
+    }
+
+    class NullReadingOptInlineReader : ValueDeserializer<NullWritingOptInline>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): NullWritingOptInline =
+            NullWritingOptInline(Optional.empty())
+    }
+
+    class NullWritingOptInlineState(val id: String, val code: NullWritingOptInline)
+
+    @JsonSerialize(using = NullWritingAtomicInlineWriter::class)
+    @JsonDeserialize(using = NullReadingAtomicInlineReader::class)
+    @JvmInline
+    value class NullWritingAtomicInline(val inner: AtomicReference<String>)
+
+    class NullWritingAtomicInlineWriter : ValueSerializer<NullWritingAtomicInline>() {
+        override fun serialize(value: NullWritingAtomicInline, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeNull()
+        }
+    }
+
+    class NullReadingAtomicInlineReader : ValueDeserializer<NullWritingAtomicInline>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): NullWritingAtomicInline =
+            NullWritingAtomicInline(AtomicReference(""))
+    }
+
+    class NullWritingAtomicInlineState(val id: String, val code: NullWritingAtomicInline)
+
+    @Test
+    fun `throwing command writer and null-writing non-empty inline wrappers refuse`() {
+        assertThrows<IllegalStateException>("ThrowingCmd") {
+            SchemaIntrospector(javaClass.classLoader, mapOf(ThrowingCmdVal::class.java.name to stringSchema))
+                .complete(commandFragment(ThrowingCmd::class.java))
+        }.message.assert().contains("Declared types whose JSON Wow's JSON cannot write and read back")
+
+        assertThrows<IllegalStateException>("NullWritingOptInlineState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(NullWritingOptInline::class.java.name to stringSchema),
+            ).complete(stateFragment(NullWritingOptInlineState::class.java))
+        }.message.assert().contains("read back null")
+
+        assertThrows<IllegalStateException>("NullWritingAtomicInlineState") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(NullWritingAtomicInline::class.java.name to stringSchema),
+            ).complete(stateFragment(NullWritingAtomicInlineState::class.java))
+        }.message.assert().contains("read back null")
     }
 
     @Test
