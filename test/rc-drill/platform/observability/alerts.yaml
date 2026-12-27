@@ -42,6 +42,9 @@ groups:
       - alert: WowOffsetGaps
         # A subscription skipped or stopped at retained data.
         expr: sum by (service_name) (increase({__name__=~"wow_subscription_offset_gaps(_total)?"}[5m])) > 0
+      - alert: WowCommandTopicMismatches
+        # A running node's command topic no longer has its log's partitions: recover it before any node restarts.
+        expr: sum by (service_name) (increase({__name__=~"wow_command_topic_mismatches(_total)?"}[5m])) > 0
       - alert: WowReservationLosses
         # A commit lost a unique key it reserved: its aggregate is parked until an operator settles it.
         expr: sum by (service_name) (increase({__name__=~"wow_reservation_losses(_total)?"}[5m])) > 0

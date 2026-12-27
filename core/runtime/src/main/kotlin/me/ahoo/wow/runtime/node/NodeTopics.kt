@@ -84,17 +84,27 @@ internal object NodeTopics {
                 found = admin.partitions(names)
             }
         }
+        var hasGrownCommand = false
+        var hasOtherProblem = false
         val problems = requirements.mapNotNull { requirement ->
             val count = found[requirement.topic]
             when {
-                count == null -> "${requirement.topic} does not exist (${requirement.purpose})"
-                requirement.count == TopicRequirement.Count.EXACT && count != requirement.partitions ->
-                    "${requirement.topic} has $count partitions, not ${requirement.partitions} " +
-                        "(${requirement.purpose})${autoCreateHint(count)}"
+                count == null -> {
+                    hasOtherProblem = true
+                    "${requirement.topic} does not exist (${requirement.purpose})"
+                }
 
-                requirement.count == TopicRequirement.Count.AT_LEAST && count < requirement.partitions ->
+                requirement.count == TopicRequirement.Count.EXACT && count != requirement.partitions -> {
+                    if (count > requirement.partitions) hasGrownCommand = true else hasOtherProblem = true
+                    "${requirement.topic} has $count partitions, not ${requirement.partitions} " +
+                        "(${requirement.purpose})${autoCreateHint(count)}${grownHint(count, requirement.partitions)}"
+                }
+
+                requirement.count == TopicRequirement.Count.AT_LEAST && count < requirement.partitions -> {
+                    hasOtherProblem = true
                     "${requirement.topic} has $count partitions, fewer than ${requirement.partitions} " +
                         "(${requirement.purpose})${autoCreateHint(count)}"
+                }
 
                 else -> null
             }
@@ -103,14 +113,29 @@ internal object NodeTopics {
             problems.isEmpty(),
             TOPIC_DDL,
             topics.ddl.name.lowercase(),
-            if (topics.ddl.creates) {
-                "A topic that exists is never altered: give it the partitions it needs by hand."
-            } else {
-                "Create them so, or let the node create the missing ones (topic DDL auto)."
-            },
+            prepareFix(topics.ddl.creates, hasGrownCommand, hasOtherProblem),
         ) {
             "The topics of node $node are not as it needs them (topic DDL ${topics.ddl.name.lowercase()}): " +
                 "${problems.joinToString("; ")}."
+        }
+    }
+
+    private fun prepareFix(creates: Boolean, hasGrownCommand: Boolean, hasOtherProblem: Boolean): String {
+        val generic = if (creates) {
+            "A topic that exists is never altered: give it the partitions it needs by hand."
+        } else {
+            "Create them so, or let the node create the missing ones (topic DDL auto)."
+        }
+        return when {
+            !hasGrownCommand -> generic
+            !hasOtherProblem ->
+                "Do not delete and recreate a grown command topic before exporting every command the intake has not " +
+                    "taken, its extra partitions included: recover it as $RECOVERY says."
+
+            else ->
+                "For any grown command topic, do not delete and recreate it before exporting every command the " +
+                    "intake has not taken, its extra partitions included (recover it as $RECOVERY says); for the " +
+                    "others, ${generic.replaceFirstChar { it.lowercase() }}"
         }
     }
 
@@ -145,6 +170,21 @@ internal object NodeTopics {
         } else {
             ""
         }
+
+    /**
+     * Hint appended to the refusal of a command topic whose [count] is past the [partitions] of its log: it is not to
+     * be created again before every unread command, its extra partitions included, is taken out of it.
+     */
+    internal fun grownHint(count: Int, partitions: Int): String =
+        if (count > partitions) {
+            " — a command topic cannot grow: no node reads the commands sent to its partitions $partitions and up, " +
+                "so export every unread command and recover it as $RECOVERY says"
+        } else {
+            ""
+        }
+
+    /** Where Wow's documentation says how a command topic gets its log's partitions back with no command lost. */
+    internal const val RECOVERY: String = "operate/kafka#recover-a-grown-command-topic"
 
     /** The key of the topics' DDL: whether the node creates the topics it misses. */
     private const val TOPIC_DDL: String = "wow.kafka.ddl"

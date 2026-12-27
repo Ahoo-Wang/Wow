@@ -21,6 +21,7 @@ outline: deep
 | `wow.subscription.backlog` 持续攀升 | `GET /wow/ops/subscriptions`（`failing`、`throttled`）；`wow.subscription.throttled.partitions` | 检查是否存在 `remedy` 人工项、慢下游或缺失索引，必要时扩容节点 → [订阅落后](#a-subscription-falls-behind) |
 | `ownership` 健康 `DOWN` 或分区无属主 | `/actuator/health`（`ownership.leaseStore`）；节点 `WARN` 日志 | 检查节点间内部端口连通性（`wow.node.address`）或租约存储健康 → [分区没有属主](#a-partition-has-no-owner) / [租约存储失败](#the-lease-store-fails) |
 | 跨上下文 Kafka 主题断档或解码失败 | `wow.subscription.offset.gaps`；`wow.subscription.undecodable.messages` | 调高保留期、同步对端 API 版本或用前缀隔离主题 → [另一个上下文的主题](#a-topic-of-another-context) |
+| 节点运行期间命令主题增加了分区或被删除 | `wow.command.topic.mismatches`；`topics` 健康为 `DEGRADED`，且 `partitions` ≠ `expectedPartitions` | 不要重启节点，否则它们会拒绝启动。先停止发送方，再移动没有节点读取的命令 → [恢复被扩容的命令主题](./kafka#recover-a-grown-command-topic) |
 | 查询返回 `429` / `504` / `400` / `500` | HTTP problem 的 `code`；日志中 `NonContiguousHistoryException` | 检查查询隔板/索引/重放上限；遇日志缺口立即停节点并恢复备份 → [查询被拒绝或很慢](#queries-are-refused-or-slow) |
 | CoSec 网关偶发 `401 TOKEN_INVALID` | 网关日志与签发方/网关 NTP 时钟偏差 | 签发令牌时将 `iat` 提前 30 秒并校准时钟 → [CoSec 网关偶尔拒绝有效的令牌](#a-cosec-gateway-refuses-a-valid-token-now-and-then) |
 
@@ -43,7 +44,7 @@ outline: deep
 | Failed to bind properties under 'wow.…' | Spring Boot 在配置键检查前绑定宿主属性失败（如 `wow.peers.ordering.timeout: soon`，或名为 `wow-internal` 的 K8s Service 注入了 `WOW_INTERNAL_PORT=tcp://…`） | 填入合法类型值；若源自 K8s Service 变量，设置 `enableServiceLinks: false` 或重命名 Service |
 | A subscription, aggregate or context the node does not serve | `wow.subscriptions`、`wow.aggregates` 或 `wow.contexts` 中声明了本节点不存在的名称 | 修正名称或删除陈旧配置 |
 | No command transport | Saga 需要跨上下文发命令，但既未配置 Kafka 也未启用内存主题 | 配置 `wow.kafka.bootstrap-servers`，或在开发 profile 下使用进程内主题（`wow.transport`） |
-| A missing topic, or a command topic with the wrong number of partitions | 开启了 `wow.kafka.ddl: validate`，而运维未按日志要求预建主题 | 创建主题，且命令主题分区数必须严格等于 `wow.log.partitions`（[Kafka](./kafka#creating-topics)） |
+| A missing topic, or a command topic with the wrong number of partitions | 开启了 `wow.kafka.ddl: validate`，而运维未按日志要求预建主题 | 创建主题，且命令主题分区数必须严格等于 `wow.log.partitions`（[Kafka](./kafka#creating-topics)）。分区更多的主题无法缩减：请[恢复它](./kafka#recover-a-grown-command-topic) |
 | A structure of another format | 表/集合的 `wow_format` 版本不被当前 Wow 版本识别 | 改用写入它的 Wow 版本打开，或从空存储启动；严禁手工修改 `wow_format` |
 | Node … runs Wow … and does not join the service's live nodes […] | 同一服务中有存活节点运行着另一个主版本或相差超过一个次版本的 Wow | 一次只升级或回退一个次版本，或先停止该服务的全部节点再启动。若点名的节点已被强制终止，等待最多 `wow.cluster.member-ttl`（默认 10 秒）让其成员记录过期后再重新启动（[两个版本并行](./upgrades#two-versions-side-by-side)） |
 | The log of `<type>` is on the store …, but the store … holds its commits | 在类型第一次提交之后改了 `wow.log.store` 或类型自己的 `log.store`：节点会读取空日志，并开始第二份历史 | 重新指定保存这些提交的存储（[多个数据库](./postgresql#several-databases)） |

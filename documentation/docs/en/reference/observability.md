@@ -22,6 +22,7 @@ Tags are written as `name=value`; a tag without a value takes the value its name
 | `wow.command.forward.failures` | Counter | `wow.context`, `wow.outcome` | Forwards to the partition's owner without its settlement: `local` (ran here, never reached the owner), `busy` (the owner had its most forwards in flight; refused busy and run nowhere, so also counted in `wow.command.refusals`), `unknown` (may have reached it) |
 | `wow.command.route.lookups` | Counter | `wow.context`, `wow.outcome` | Commands whose route named no owner, by what reading the lease group's routes once more found: `owner` (an owner that acquired a moment ago; sent to it), `none` (none yet; ran here without the lease), `failed` (the read failed or timed out, or one did and the routes have not been read since; ran here without the lease). Whatever the outcome, a command whose wait ended by the time the read did was withdrawn instead, with the wait-timeout answer, and not executed |
 | `wow.command.route.reads` | Counter | `wow.context` | Reads of a lease group's routes made for such commands: at most one at a time and one each 100 ms, each within 200 ms |
+| `wow.command.topic.mismatches` | Counter | `messaging.destination.name` | The checks that found a running node's command topic with another partition count than its context's log: one each partition refresh until the topic is recovered |
 | `wow.wait.timeouts` | Counter | `wow.context`, `wow.aggregate.name`, `wow.stage` | Waits that ran out of time, by the last stage they reached: `accepted`, `committed`, `handled`, `unknown` |
 | `wow.wait.signal.drops` | Counter | `wow.reason` | Wait signals for another node dropped without being sent: `queue-full`, `closed`, `expired`, `refused`, `failed` |
 | `wow.executor.in_flight` | Gauge | `wow.context` | Commands in flight in the context's executor |
@@ -134,7 +135,7 @@ With Actuator's health support on the class path, the host contributes three hea
 | `stores` | `wow.health.stores.*`: `down-after`, `window` |
 | `secondaryStores` | `wow.health.stores.*`: `down-after`, `window` (never part of readiness) |
 | `ownership` | `wow.health.ownership.*`: `handover-grace` |
-| `topics` | `wow.health.topics.*`: `required` |
+| `topics` | `wow.health.topics.*`: `required`; a command topic without exactly its log's partitions: `DEGRADED` (never `DOWN`), with `partitions`, `expectedPartitions` and `since` |
 | `subscriptions` | `wow.health.subscriptions.*`: `lag-degraded-at`, `parked-degraded-at`; a stalled partition: the subscription's stalled-after ([configuration](./configuration#wow-subscription)) |
 | `schedules` | `DEGRADED` (never `DOWN`, never part of readiness) while this node keeps retrying ticks of an undeclared `SYSTEM` or `TENANT` job (`unknownJobs`: `<context>.<job>`) |
 | `loops` | `wow.health.stores.*`: `down-after`, `window`; `DEGRADED` (never `DOWN`, never part of readiness) while the rounds of a background loop keep failing (`<component>/<name>/<loop>` with `failingMillis`, `failures`, `lastError`) |

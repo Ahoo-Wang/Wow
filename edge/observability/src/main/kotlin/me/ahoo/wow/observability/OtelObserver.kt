@@ -42,6 +42,7 @@ import me.ahoo.wow.observability.WowAttributes.VERSION
 import me.ahoo.wow.observability.WowMetrics.tagValue
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.CommandHookFailed
+import me.ahoo.wow.spi.observation.CommandTopicMismatch
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedOutcome
@@ -174,6 +175,7 @@ class OtelObserver(
             is ObservedEvent.Undecodable -> undecodable(event.topic, event.parked)
             is ObservedEvent.OffsetGap -> cached.counter(WowMetrics.OFFSET_GAPS, event.topic).increment()
             is TrimmedStart -> cached.counter(WowMetrics.TRIMMED_STARTS, event.topic).increment()
+            is CommandTopicMismatch -> cached.counter(WowMetrics.COMMAND_TOPIC_MISMATCHES, event.topic).increment()
             is ObservedEvent.PeerBypassed ->
                 cached.counter(WowMetrics.PEER_BYPASS_NOTICES, event.context, WowMetrics.BYPASSED_KIND).increment()
             is ObservedEvent.PeerRestored ->

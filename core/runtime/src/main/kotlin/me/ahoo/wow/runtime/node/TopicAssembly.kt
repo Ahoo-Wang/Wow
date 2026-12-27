@@ -226,7 +226,7 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
             val optional = !takes && sources.ddl == Ddl.VALIDATE && options.ledger?.automatic == true
             if (context.intake != null && !optional) {
                 // A node that takes the ledger's commands alone creates the topic under auto, requires it under
-                // validate when ledger publishing is explicit, and leaves it to ledgerTopicReady under auto publishing
+                // validate when ledger publishing is explicit, and leaves it to CommandTopics under auto publishing
                 // (#10655); on another partition count it warns and runs without ledger commands.
                 requirements += TopicRequirement(
                     sources.commandsOf(context.context),

@@ -59,8 +59,9 @@ object TopicTransportOptions {
     @JvmField
     val PARTITION_REFRESH_INTERVAL: ProviderOption.Defaulted<kotlin.time.Duration> = ProviderOption.duration(
         "topics.partition-refresh-interval",
-        "how often the node looks for partitions added to the topics it reads; new partitions are read within about " +
-            "twice this.",
+        "how often the node looks for partitions added to the topics it reads (new partitions of state and receipts " +
+            "topics are read within about twice this) and checks that its command topics still have their log's " +
+            "partitions (added partitions on a command topic are reported, not read).",
         30.seconds,
     )
 

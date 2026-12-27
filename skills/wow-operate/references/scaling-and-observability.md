@@ -22,7 +22,7 @@
 
 ## Actuator health probes and fatal states
 
-Endpoints (with Spring Boot Actuator): `/actuator/health/readiness`, `/actuator/health/liveness`, and `/actuator/health/wow`. Details (`management.endpoint.health.show-details`) expose only counts, states, names and exception class names.
+Endpoints (with Spring Boot Actuator): `/actuator/health/readiness`, `/actuator/health/liveness`, and `/actuator/health/wow`. Details (`management.endpoint.health.show-details`) expose only counts, states, times, names and exception class names.
 
 | Component | `DOWN` (fails readiness unless noted) | `DEGRADED` (stays ready; alert) |
 |---|---|---|
@@ -30,10 +30,10 @@ Endpoints (with Spring Boot Actuator): `/actuator/health/readiness`, `/actuator/
 | `stores` | Write-path store failing for `wow.health.stores.down-after` (15 s) | Failed within `wow.health.stores.window` (1 m) |
 | `secondaryStores` | Never fails readiness (read-only/search store outage degrades reads only) | Failed within `wow.health.stores.window` (1 m) |
 | `ownership` | Lease store down, or node owns none of its share past `wow.health.ownership.handover-grace` (1 m) | Unbalanced share, recent lease failure, or `steppedOut` |
-| `topics` | Peer topic still joining (when `wow.health.topics.required: true`) | Joining with `wow.health.topics.required: false` |
+| `topics` | Peer topic still joining (when `wow.health.topics.required: true`) | Joining with `wow.health.topics.required: false`, or a command topic whose `partitions` is not `expectedPartitions` (see `backends-triage.md` before any restart) |
 | `subscriptions` | Never fails readiness | Lag >= `10,000`, parked >= `100` or rising, paused partition, failing partition read (`failing`), or stalled attempt (`stalled-after` 1 m) |
 | `schedules` | Never fails readiness | Undeclared `SYSTEM`/`TENANT` job ticks retrying on this node (`unknownJobs`: `<context>.<job>`); clears on hand-off or `disable-job` |
-| `loops` | Never fails readiness | A background loop whose rounds have kept failing for `wow.health.stores.down-after` (15 s), even while the store's probe answers: timers, subscription `checkpoints` and `parked scan`, lease and membership upkeep, snapshot maintenance, access walks, ledger publishing, job starts, sampler. Listed as `<component>/<name>/<loop>` with `failingMillis`, `failures`, `lastError`; its WARN line has the trace |
+| `loops` | Never fails readiness | A background loop whose rounds have kept failing for `wow.health.stores.down-after` (15 s), even while the store's probe answers: timers, subscription `checkpoints` and `parked scan`, lease and membership upkeep, snapshot maintenance, access walks, ledger publishing, job starts, command topic `partition check of <topic>` (broker could not be read; last known topic state stands meanwhile), sampler. Listed as `<component>/<name>/<loop>` with `failingMillis`, `failures`, `lastError`; its WARN line has the trace |
 | `sinks` | Never fails readiness | Present when the node runs sinks: failed startup preparation, unwritten `wow_catalog` rows (names tables + missing columns or exception class; absent `wow_catalog` stays `UP`), or superseded `_state_flat` view lacking expected columns (not part of readiness) |
 | `executor` | — | Running at >= 90% of `max-in-flight` |
 | `liveness` | **Fails liveness alone:** stuck for `wow.health.liveness.stall-timeout` (3 m), fatal JVM error, or an ended internal loop. Never fails for a store outage or drain | — |
@@ -57,6 +57,7 @@ Requires `wow-observability` (`wow.observability.enabled: true` by default).
 | `wow.subscription.stalled` | `> 0` | Read WARN log naming subscription, partition and aggregate; capture thread dump / trace |
 | `wow.subscription.backlog` & `wow.subscription.lag` | Growing | Check handler latency, `throttled.partitions`, store indexes, or add nodes |
 | `wow.subscription.offset.gaps` | `> 0` | Increase Kafka topic retention; verify `wow.kafka.offset-gap` |
+| `wow.command.topic.mismatches` | Increasing | A command topic gained partitions or was deleted: commands on the added ones are read by no node. Do not restart nodes; recover the topic (`backends-triage.md`) |
 | `wow.reservation.losses` | `> 0` | A commit reserved a key that is no longer its own: `wow.reservation` parked its aggregate, unrecoverable. The ERROR log and the parked reason name the namespace and both aggregates (or that nobody holds the key), never the key. Either have the parked aggregate release the key by a command, then retry the entry; or free the key, skip the parked entry, and have the parked aggregate reserve it again by a command so `wow.reservation` confirms it into `conf` |
 | `wow.command.hook.failures` | `> 0` | A decide function's `onAppendFailure` (`wow.kind=compensation`) or `afterAppend` (`wow.kind=after-append`) hook threw; each action is tried once. Inspect the WARN log (names command id, command type, aggregate and reason) or failed command error log, and reconcile any outside act whose undo failed |
 | `wow.timer.delay` | Growing | Check node load, timers store latency, and `wow.timers.*` backlog |

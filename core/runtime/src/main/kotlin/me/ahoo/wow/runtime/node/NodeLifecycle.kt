@@ -39,8 +39,6 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AttemptWatch
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.cluster.runPast
-import me.ahoo.wow.runtime.command.CommandIntake
-import me.ahoo.wow.runtime.command.IntakeIncarnation
 import me.ahoo.wow.runtime.health.NodeFatal
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.health.launchLoop
@@ -109,32 +107,12 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
     private val topicRequirements = assembly.topicRequirements
     private val ledgerPublisher = assembly.ledgerPublisher
     private val intakes = assembly.intakes
+    private val commandTopics = assembly.commandTopics
     private val applicationSubscriptions = assembly.applicationSubscriptions
     private val hasAddress: Boolean get() = assembly.hasAddress
 
-    private fun takesCommands(context: String): Boolean = assembly.takesCommands(context)
-
     /** The store instances the contexts' ports were opened on, each once. */
     private val placedStores: List<Store> by lazy { contexts.values.flatMap { it.backends.stores.all }.distinct() }
-
-    /**
-     * Whether [context]'s command topic is as its ledger's commands need it, [check] says; when it is not, the node runs
-     * without them, as it did before it took them, and warns: the operators' actions on its parked entries do not
-     * reach it until the topic has its log's partitions.
-     */
-    private suspend fun ledgerTopicReady(context: String, check: suspend () -> Unit): Boolean = try {
-        check()
-        true
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (unready: IllegalStateException) {
-        logger.warn {
-            "Node $node takes no ledger command of $context, so the operators' actions on its parked entries do not " +
-                "reach it until the topic is ready and this node restarts (actions sent before the restart must be " +
-                "repeated): ${unready.message}"
-        }
-        false
-    }
 
     private val lock = Mutex()
 
@@ -172,7 +150,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 NodeTopics.checkPlaced(topicRequirements, it)
             }
             watchDecisions()
-            val running = runningIntakes()
+            val running = commandTopics.running(intakes.keys)
             requireAdopted(running)
             contexts.values.forEach { context ->
                 applicationSubscriptions.getValue(context).forEach { subscription ->
@@ -270,29 +248,6 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
     }
 
     /**
-     * The contexts whose intake runs: each that takes commands, its command topic checked, and each whose ledger topic
-     * is ready ([ledgerTopicReady]).
-     */
-    private suspend fun runningIntakes(): Set<ContextNode> = intakes.keys.filter { context ->
-        val check = suspend {
-            CommandIntake.checkPartitions(
-                topics!!.commandsOf(context.context),
-                topics.source,
-                context.context,
-                context.backends.log.partitions,
-                // Use admin only when topic DDL checks are active so ddl: none keeps the source.partitions path.
-                topics.admin.takeIf { topics.ddl.checks },
-            )
-        }
-        if (takesCommands(context.context)) {
-            check()
-            true
-        } else {
-            ledgerTopicReady(context.context, check)
-        }
-    }.toSet()
-
-    /**
      * Refuses the start, before any handler runs, while a topic the node reads names its incarnation and its readers
      * keep checkpoints under no incarnation and none under any of its incarnations (#8064): the [running] intakes'
      * command topics and every topic its subscriptions read, all asked at once and every such group named, for the
@@ -300,18 +255,8 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
      * its readers first read it instead.
      */
     private suspend fun requireAdopted(running: Set<ContextNode>) {
-        val sources = topics ?: return
-        val intakes = running.map { context ->
-            suspend {
-                IntakeIncarnation.unadoptedAtStart(
-                    sources.source,
-                    sources.commandsOf(context.context),
-                    context.ownership.group,
-                    context.backends.checkpoints,
-                )
-            }
-        }
-        val checks = intakes + topicSubscriptions.values.map { subscriptions -> suspend { subscriptions.unadoptedAtStart() } }
+        val checks = commandTopics.unadoptedAtStart(running) +
+            topicSubscriptions.values.map { subscriptions -> suspend { subscriptions.unadoptedAtStart() } }
         // A broker away answers each after its client's timeout: asked together, the start waits one timeout.
         val refused = coroutineScope { checks.map { async(Dispatchers.IO) { it() } }.awaitAll() }.filterNotNull()
         if (refused.isNotEmpty()) {
@@ -364,10 +309,12 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
     }
 
     /**
-     * Starts the snapshot maintenance and the access walks, in the background. The jobs' instances are brought in line
-     * by the node that acquires their partitions ([me.ahoo.wow.runtime.schedule.PartitionJobs]), not at its start.
+     * Starts the snapshot maintenance, the access walks and the watch over the command topics, in the background: never
+     * on standby. The jobs' instances are brought in line by the node that acquires their partitions
+     * ([me.ahoo.wow.runtime.schedule.PartitionJobs]), not at its start.
      */
     private fun work() {
+        commandTopics.start(background)
         contexts.values.forEach {
             it.snapshotMaintenance?.start(background)
             it.accessWalking?.start(background)

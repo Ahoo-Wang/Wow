@@ -836,7 +836,7 @@
   }, {
     "name" : "wow.kafka.topics.partition-refresh-interval",
     "type" : "java.time.Duration",
-    "description" : "How often the node looks for partitions added to the topics it reads; new partitions are read within about twice this.",
+    "description" : "How often the node looks for partitions added to the topics it reads (new partitions of state and receipts topics are read within about twice this) and checks that its command topics still have their log's partitions (added partitions on a command topic are reported, not read).",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider",
     "defaultValue" : "PT30S"
   }, {
