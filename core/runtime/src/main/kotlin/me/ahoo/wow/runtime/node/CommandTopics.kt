@@ -21,10 +21,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.runtime.command.IntakeIncarnation
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.spi.observation.CommandTopicMismatch
 import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.TopicAdmin
 import java.time.Clock
@@ -43,8 +43,8 @@ import java.time.Instant
  *   count is its log's again: an ERROR for each new count, a [CommandTopicMismatch] observed at every round, and the
  *   node's `topics` health `DEGRADED` ([me.ahoo.wow.runtime.health.TopicsHealth]). The intake reads on: the partitions
  *   the log has still serve their aggregates, so the node stays ready, and a restart would only meet the start's
- *   refusal. A read that fails, the broker away say, tells nothing of the topic: what was last known stands, with one
- *   WARN an outage.
+ *   refusal. A read that fails, the broker away say, tells nothing of the topic: what was last known stands, and the
+ *   loop's report ([reportRound]) logs one WARN an outage and surfaces it in `loops` health once it lasts.
  *
  * A node on standby is checked at its start, and watched once it is activated. It logs as the [ServiceNode].
  */
@@ -135,7 +135,9 @@ internal class CommandTopics(
         states.forEach { state ->
             scope.launchLoop("partition check of ${state.topic}") {
                 delay(interval)
-                refresh(state, sources.source)
+                reportRound("read the partitions of ${state.topic}") {
+                    refresh(state, sources.source)
+                }
             }
         }
     }
@@ -147,28 +149,9 @@ internal class CommandTopics(
         } catch (cancelled: CancellationException) {
             // The node's stop ends the loop; a cancellation of the read's own is a read that failed.
             currentCoroutineContext().ensureActive()
-            unread(state, cancelled)
-            return
-        } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
-            unread(state, failure)
-            return
-        }
-        if (state.unreadable) {
-            state.unreadable = false
-            logger.info { "Node $node reads the partitions of the command topic ${state.topic} again." }
+            throw IllegalStateException("Partition read of ${state.topic} was cancelled.", cancelled)
         }
         if (partitions == state.expected) matched(state) else mismatched(state, partitions)
-    }
-
-    private fun unread(state: CommandTopic, failure: Exception) {
-        if (state.unreadable) {
-            return
-        }
-        state.unreadable = true
-        logger.warn(failure.redacted()) {
-            "Node $node cannot read how many partitions the command topic ${state.topic} of context ${state.context} " +
-                "has; it goes on with what it last knew and tries again every partition refresh, saying so once it can."
-        }
     }
 
     private fun matched(state: CommandTopic) {
@@ -238,10 +221,6 @@ internal class CommandTopic(val topic: String, val context: String, val expected
     /** What is wrong with it, as last read; null while it has its log's partitions. */
     @Volatile
     var mismatch: Mismatch? = null
-
-    /** Whether its last read failed, so what is known of it is older. */
-    @Volatile
-    var unreadable: Boolean = false
 
     /** The topic has [partitions] partitions, 0 when it does not exist, and another count than its log's [since] then. */
     class Mismatch(val partitions: Int, val since: Instant)

@@ -41,6 +41,7 @@ import me.ahoo.wow.runtime.command.stockManifest
 import me.ahoo.wow.runtime.health.ComponentHealth
 import me.ahoo.wow.runtime.health.HealthOptions
 import me.ahoo.wow.runtime.health.HealthStatus
+import me.ahoo.wow.runtime.health.LoopReport
 import me.ahoo.wow.runtime.health.NodeHealth
 import me.ahoo.wow.runtime.health.TopicsHealth
 import me.ahoo.wow.runtime.source.TopicSubscriptions
@@ -290,42 +291,42 @@ class CommandTopicsTest {
     @Test
     fun `a broker that does not answer is one warning an outage, and what was known of the topic stands`(): Unit =
         runTest {
-            LoggedEvents.of<ServiceNode>().use { logged ->
-                val topic = watched()
-                source.failure = TransportUnavailableException("The broker is away.")
-                repeat(3) { round() }
-                logged.at(Level.WARN).single().assert().contains("cannot read how many partitions")
-                topic.unreadable.assert().isTrue()
-                topic.mismatch.assert().isNull()
-                mismatches.assert().isEmpty()
+            LoggedEvents.of<LoopReport>().use { loopLogged ->
+                LoggedEvents.of<ServiceNode>().use { logged ->
+                    val topic = watched()
+                    source.failure = TransportUnavailableException("The broker is away.")
+                    repeat(3) { round() }
+                    loopLogged.at(Level.WARN).single().assert().contains("failed to read the partitions")
+                    topic.mismatch.assert().isNull()
+                    mismatches.assert().isEmpty()
 
-                source.failure = null
-                repeat(2) { round() }
-                topic.unreadable.assert().isFalse()
-                logged.at(Level.INFO).single().assert().contains("reads the partitions", "again")
+                    source.failure = null
+                    repeat(2) { round() }
+                    loopLogged.at(Level.INFO).single().assert().contains("works again", "3 failed rounds")
 
-                // Wrong before the next outage: wrong through it, and counted by no round that read nothing.
-                source.count = 8
-                round()
-                val since = topic.mismatch!!.since
-                source.failure = TransportUnavailableException("The broker is away.")
-                repeat(3) { round() }
-                logged.at(Level.WARN).assert().hasSize(2)
-                topic.mismatch!!.partitions.assert().isEqualTo(8)
-                mismatches.assert().hasSize(1)
+                    // Wrong before the next outage: wrong through it, and counted by no round that read nothing.
+                    source.count = 8
+                    round()
+                    val since = topic.mismatch!!.since
+                    source.failure = TransportUnavailableException("The broker is away.")
+                    repeat(3) { round() }
+                    loopLogged.at(Level.WARN).assert().hasSize(2)
+                    topic.mismatch!!.partitions.assert().isEqualTo(8)
+                    mismatches.assert().hasSize(1)
 
-                // Back, and as wrong as it was: no error of its own.
-                source.failure = null
-                round()
-                topic.mismatch!!.since.assert().isEqualTo(since)
-                logged.at(Level.ERROR).assert().hasSize(1)
-                mismatches.assert().hasSize(2)
+                    // Back, and as wrong as it was: no error of its own.
+                    source.failure = null
+                    round()
+                    topic.mismatch!!.since.assert().isEqualTo(since)
+                    logged.at(Level.ERROR).assert().hasSize(1)
+                    mismatches.assert().hasSize(2)
+                }
             }
         }
 
     @Test
     fun `a read cancelled by itself is a read that failed, and the watch goes on`(): Unit = runTest {
-        LoggedEvents.of<ServiceNode>().use { logged ->
+        LoggedEvents.of<LoopReport>().use { logged ->
             val topic = watched()
             source.failure = CancellationException("The client gave up.")
             round()
@@ -339,7 +340,7 @@ class CommandTopicsTest {
 
     @Test
     fun `a stop while a topic is read ends its watch and says nothing`(): Unit = runTest {
-        LoggedEvents.of<ServiceNode>().use { logged ->
+        LoggedEvents.of<LoopReport>().use { logged ->
             val topics = commandTopics()
             topics.runs(STOCK, PARTITIONS)
             val scope = CoroutineScope(backgroundScope.coroutineContext + Job())
@@ -352,7 +353,6 @@ class CommandTopicsTest {
             repeat(2) { round() }
             source.reads.get().assert().isEqualTo(reads)
             logged.at(Level.WARN).assert().isEmpty()
-            topics.states.single().unreadable.assert().isFalse()
         }
     }
 
@@ -457,6 +457,29 @@ class CommandTopicsTest {
         delay(100.milliseconds)
         mismatches.assert().hasSize(seen)
     }
+
+    @Test
+    fun `sustained partition read failures degrade loops health and clear when the broker answers again`(): Unit =
+        runBlocking {
+            val node = stockNode()
+            val sampler = NodeSampler(node).also { samplers += it }
+            val health = NodeHealth(node, sampler, HealthOptions(storeDownAfter = 50.milliseconds))
+                .also { healths += it }
+            node.start()
+            eventually { health.readiness().status == HealthStatus.UP }
+            health.health().component(NodeHealth.LOOPS)!!.status.assert().isEqualTo(HealthStatus.UP)
+
+            source.failure = TransportUnavailableException("The broker is away.")
+            eventually { health.health().component(NodeHealth.LOOPS)!!.status == HealthStatus.DEGRADED }
+            val loops = health.health().component(NodeHealth.LOOPS)!!
+            val loop = loops.component("node/background/partition check of $COMMANDS")!!
+            loop.status.assert().isEqualTo(HealthStatus.DEGRADED)
+            loop.details["lastError"].assert().isEqualTo(TransportUnavailableException::class.java.name)
+            health.readiness().status.assert().isEqualTo(HealthStatus.UP)
+
+            source.failure = null
+            eventually { health.health().component(NodeHealth.LOOPS)!!.status == HealthStatus.UP }
+        }
 
     private companion object {
         const val PARTITIONS = 4
