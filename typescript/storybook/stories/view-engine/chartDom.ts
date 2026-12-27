@@ -12,6 +12,7 @@
  */
 
 import { expect, waitFor } from 'storybook/test';
+import { findMarkPoint, roundedCenter } from './markPoint.js';
 
 /**
  * What a chart drawn by the library put on the screen, read off its SVG.
@@ -257,51 +258,12 @@ export function axisTicks(
 }
 
 /**
- * Where a pointer lands on a mark, in rounded viewport pixels: its box's
- * middle when that lies on paint, or else a point along the mark's own path.
- *
- * `MouseEventInit.clientX` and `clientY` are WebIDL `long`s, so a browser
- * truncates fractional pixels toward zero rather than rounding: on a thin
- * stroke — such as a skewed boxplot's 1.5px whisker when the whisker carries
- * the box's vertical middle — a `.93` centre truncated to `.00` misses the
- * 0.75px half-stroke in Firefox. Rounding halves the worst-case error to
- * 0.5px, and checking `isPointInFill`/`isPointInStroke` with a fallback along
- * `getPointAtLength` keeps hollow or skewed shapes landing on paint too.
- */
-function markPoint(mark: Element): { clientX: number; clientY: number } {
-  const box = mark.getBoundingClientRect();
-  const center = {
-    clientX: Math.round(box.left + box.width / 2),
-    clientY: Math.round(box.top + box.height / 2),
-  };
-  if (!(mark instanceof SVGGeometryElement)) return center;
-  const matrix = mark.getScreenCTM();
-  if (!matrix || matrix.a * matrix.d - matrix.b * matrix.c === 0) return center;
-  const inverse = matrix.inverse();
-  const hits = (clientX: number, clientY: number) => {
-    const local = new DOMPoint(clientX, clientY).matrixTransform(inverse);
-    return mark.isPointInFill(local) || mark.isPointInStroke(local);
-  };
-  if (hits(center.clientX, center.clientY)) return center;
-  const total = mark.getTotalLength();
-  if (total <= 0) return center;
-  for (const fraction of [0.5, 0.25, 0.75, 0.1, 0.9, 0]) {
-    const at = mark.getPointAtLength(total * fraction);
-    const screen = new DOMPoint(at.x, at.y).matrixTransform(matrix);
-    const candidate = {
-      clientX: Math.round(screen.x),
-      clientY: Math.round(screen.y),
-    };
-    if (hits(candidate.clientX, candidate.clientY)) return candidate;
-  }
-  return center;
-}
-
-/**
- * A press on a mark where a pointer would land: its middle, as the three
- * mouse events a press is. The library reads where a press landed off each
- * event's own coordinates; `userEvent`'s pointer sequence reached it with
- * none it could place, and a press that lands on nothing opens nothing.
+ * A press on a mark where a pointer would land: a painted pixel on the mark
+ * (its rounded middle when that sits inside paint, otherwise another interior
+ * or stroked pixel found by `findMarkPoint`), as the three mouse events a
+ * press is. The library reads where a press landed off each event's own
+ * coordinates; `userEvent`'s pointer sequence reached it with none it could
+ * place, and a press that lands on nothing opens nothing.
  */
 export function pressMark(mark: Element): void {
   // A mark the library drew again after it was found is off the page: a
@@ -312,10 +274,15 @@ export function pressMark(mark: Element): void {
     throw new Error(
       'pressMark: the mark was drawn again after it was found; find it right before the press',
     );
+  const point = findMarkPoint(mark);
+  if (!point)
+    throw new Error(
+      `pressMark: no painted point found on <${mark.tagName.toLowerCase()}>`,
+    );
   const at = {
     bubbles: true,
     cancelable: true,
-    ...markPoint(mark),
+    ...point,
   };
   for (const type of ['mousedown', 'mouseup', 'click'])
     mark.dispatchEvent(new MouseEvent(type, at));
@@ -366,14 +333,17 @@ export function markCentres(root: ParentNode): number[] {
 }
 
 /**
- * The pointer moved over a mark's middle, as the library hears a pointer:
- * what raises the mark's tooltip.
+ * The pointer moved over a painted point of a mark (its rounded middle when
+ * that is on paint, otherwise another painted pixel found by `findMarkPoint`),
+ * as the library hears a pointer: what raises the mark's tooltip. Stays
+ * tolerant of marks that have no painted point because `raiseTooltip` probes
+ * candidates in turn.
  */
 export function hoverMark(mark: Element): void {
   mark.dispatchEvent(
     new MouseEvent('mousemove', {
       bubbles: true,
-      ...markPoint(mark),
+      ...(findMarkPoint(mark) ?? roundedCenter(mark)),
     }),
   );
 }
