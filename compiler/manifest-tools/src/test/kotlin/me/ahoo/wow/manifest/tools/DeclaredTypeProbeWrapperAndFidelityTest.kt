@@ -414,7 +414,7 @@ class DeclaredTypeProbeWrapperAndFidelityTest {
 
     class FieldAnySetterState(val id: String) {
         @field:JsonAnySetter
-        val extras: MutableMap<String, PreservedCtorVar> = linkedMapOf()
+        private val extras: MutableMap<String, PreservedCtorVar> = linkedMapOf()
 
         @JsonAnyGetter
         fun extrasMap(): Map<String, PreservedCtorVar> = extras
@@ -453,6 +453,41 @@ class DeclaredTypeProbeWrapperAndFidelityTest {
     }
 
     class NoOpSetterState(val id: String, val item: NoOpSetterValue)
+
+    class ContainerMembersValue(
+        val opt: Optional<String>,
+        val ref: AtomicReference<String>,
+        val arr: Array<String>,
+    ) {
+        var extraTags: List<String> = emptyList()
+        var extraOpt: Optional<String> = Optional.empty()
+
+        @JsonValue
+        fun wire(): String = listOf(
+            opt.orElse(""),
+            ref.get().orEmpty(),
+            arr.joinToString(";"),
+            extraTags.joinToString(";"),
+            extraOpt.orElse(""),
+        ).joinToString("|")
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): ContainerMembersValue {
+                val parts = raw.split('|')
+                val optVal = parts[0].takeIf { it.isNotEmpty() }
+                val refVal = parts[1]
+                val arrVal = if (parts[2].isEmpty()) emptyArray() else parts[2].split(';').toTypedArray()
+                return ContainerMembersValue(Optional.ofNullable(optVal), AtomicReference(refVal), arrVal).apply {
+                    extraTags = if (parts[3].isEmpty()) emptyList() else parts[3].split(';')
+                    extraOpt = Optional.ofNullable(parts[4].takeIf { it.isNotEmpty() })
+                }
+            }
+        }
+    }
+
+    class ContainerMembersState(val id: String, val item: ContainerMembersValue)
 
     @JsonIgnoreProperties("hidden")
     class IgnoredMutableState(val id: String) {
@@ -503,6 +538,12 @@ class DeclaredTypeProbeWrapperAndFidelityTest {
             WrittenModels(),
             warnings::add,
         ).complete(stateFragment(NoOpSetterState::class.java))
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(ContainerMembersValue::class.java.name to stringSchema),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(ContainerMembersState::class.java))
         warnings.assert().isEmpty()
     }
 
