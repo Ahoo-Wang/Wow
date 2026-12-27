@@ -197,8 +197,9 @@ class PeerNumbersTest {
     @Test
     fun `an access question answered so, or with a time to live past an Int, should fail closed`() {
         AccessResolveClient("reader-service", endpoints, { mapOf("CoSec-Identity" to "token") }).use { access ->
+            val asker = Caller.of(tenantId = "t1", subject = "alice")
             fun ask() = caught<AccessResolveException> {
-                runBlocking { access.resolve(alice, listOf(AccessResolveRequest.of(BOX, "list"))) }
+                runBlocking { access.resolve(asker, listOf(AccessResolveRequest.of(BOX, "list"))) }
             }
             val result = """"aggregate":"mail.box","authorized":true,"predicate":{"type":"allowed"}""""
             listOf(

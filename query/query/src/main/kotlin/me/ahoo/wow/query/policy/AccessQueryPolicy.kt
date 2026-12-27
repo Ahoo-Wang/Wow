@@ -16,9 +16,12 @@ package me.ahoo.wow.query.policy
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessPredicate
+import me.ahoo.wow.api.access.evaluateAccessRule
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.IsNotNullFilter
@@ -37,11 +40,14 @@ import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.filter.QueryContext
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.StorageSupport
 import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.spi.access.AccessValues
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.query.EventStreamFields
 import me.ahoo.wow.spi.json.query.SnapshotFields
+import me.ahoo.wow.spi.tenant.TenantPolicy
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -75,6 +81,30 @@ fun interface DatasetAccessSourceResolver {
         source: QueryDatasetAccessSource,
         operation: QueryType,
     ): SourceAccessDecision
+
+    /**
+     * What admission asks, of a query that always has a caller: the caller it reads as, the target it named and the
+     * tenant it came from.
+     */
+    suspend fun resolve(
+        caller: QueryCaller,
+        source: QueryDatasetAccessSource,
+        operation: QueryType,
+    ): SourceAccessDecision =
+        resolve(caller.caller!!, source, operation, caller.targetScope, caller.originTenantId)
+
+    /**
+     * As for [caller] alone, unless the resolver overrides it to tell the target its query named, [targetScope], null for
+     * none, in which [caller] acts already, and the tenant it came from, [originTenantId]: one that asks another service
+     * does, whose credentials for the caller say that tenant and no target.
+     */
+    suspend fun resolve(
+        caller: Caller,
+        source: QueryDatasetAccessSource,
+        operation: QueryType,
+        targetScope: TargetScope?,
+        originTenantId: String?,
+    ): SourceAccessDecision = resolve(caller, source, operation)
 
     @InternalWowApi
     companion object {
@@ -119,6 +149,10 @@ fun interface DatasetAccessSourceResolver {
  *   sources ([me.ahoo.wow.query.dataset.QueryDatasetScope.accessSources]) is read under each of theirs too, one
  *   restriction a source, and by none of its rows on a storage that does not declare [StorageSupport.datasetSources].
  *   A dataset with neither is left to the default rule.
+ * - **Whose rows a dataset holds.** A query of a dataset is authorized as one, and here as a read of the snapshots of
+ *   each aggregate this node decides its rows by, too: this node's [ReadAuthorizer] is asked of the aggregate the rows
+ *   are bound to, with a policy or without, and of each governed source this node has the policy of. A source whose
+ *   policy another service has is that service's authorizer's, which the resolver asks.
  *
  * An attribute the aggregate does not have ([AccessPolicies.declares]) matches nothing, and is logged once: the policy
  * fails closed. Between a change of an aggregate's attributes and the stamp of its earlier streams, an events query
@@ -128,6 +162,8 @@ fun interface DatasetAccessSourceResolver {
 class AccessQueryPolicy @JvmOverloads constructor(
     private val access: AccessPolicies,
     private val sourceResolver: DatasetAccessSourceResolver = DatasetAccessSourceResolver.FAIL_CLOSED,
+    /** Who may read the aggregates of this node whose rows a dataset holds: the node's own authorizer. */
+    private val readAuthorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
 ) : QueryPolicy {
     private val undeclared = ConcurrentHashMap.newKeySet<Pair<AggregateType, String>>()
 
@@ -141,17 +177,29 @@ class AccessQueryPolicy @JvmOverloads constructor(
     override suspend fun evaluate(caller: QueryCaller, context: QueryContext<*>): FilterExpression {
         val acting = caller.caller
         val profile = context.schema.profile
-        if (acting == null || acting.service) {
+        if (acting == null) {
             if (profile is DatasetQueryModelProfile && context.schema.storage.datasetSources != SupportMode.NONE) {
                 return trustedDatasetSources(profile.dataset)
+            }
+            return MatchAllFilter
+        }
+        if (acting.service) {
+            if (profile is DatasetQueryModelProfile) {
+                return authorizeServiceDataset(
+                    profile.dataset,
+                    caller,
+                    acting,
+                    context.queryType,
+                    context.schema.storage,
+                )
             }
             return MatchAllFilter
         }
         if (profile is DatasetQueryModelProfile) {
             val storage = context.schema.storage
             return both(
-                datasetSources(profile.dataset, acting, context.queryType, storage),
-                boundAggregate(profile.dataset, acting, storage),
+                datasetSources(profile.dataset, caller, acting, context.queryType, storage),
+                boundAggregate(profile.dataset, caller, acting, context.queryType, storage),
             )
         }
         val type = context.ref.aggregate ?: return MatchAllFilter
@@ -159,6 +207,57 @@ class AccessQueryPolicy @JvmOverloads constructor(
         // Any model of an aggregate other than its events is its snapshots'.
         val fields = if (context.schema.model == QueryModel.EVENTS) STREAMS else SNAPSHOTS
         return compile(type, policy.read(acting, access.ownershipOf(type)), fields)
+    }
+
+    /**
+     * Authorizes a service caller against this node's [readAuthorizer] for the dataset's bound aggregate and hosted
+     * sources while bypassing row-level access policies (only caller-less trusted in-process code skips authorization).
+     */
+    private suspend fun authorizeServiceDataset(
+        dataset: QueryDataset,
+        caller: QueryCaller,
+        acting: Caller,
+        operation: QueryType,
+        storage: StorageSupport,
+    ): FilterExpression {
+        dataset.scope.access?.aggregate?.let { bound ->
+            readAuthorizer.authorizeOrThrow(caller) { readOf(bound, caller, operation) }
+        }
+        val active = dataset.scope.accessSources.filter { it.mode != DatasetJoinAccessMode.REFERENCE_ONLY }
+        if (active.isEmpty()) return MatchAllFilter
+        val supportsSources = storage.datasetSources != SupportMode.NONE
+        val restrictions = ArrayList<FilterExpression>(active.size)
+        for (source in active) {
+            val filter = authorizeServiceSource(dataset, source, caller, acting, operation)
+            if (filter === MatchNoneFilter && !supportsSources) return MatchNoneFilter
+            if (supportsSources) restrictions += DatasetAccess.sourceRestriction(source.alias, filter)
+        }
+        return when (restrictions.size) {
+            0 -> MatchAllFilter
+            1 -> restrictions.single()
+            else -> AndFilter(restrictions)
+        }
+    }
+
+    private suspend fun authorizeServiceSource(
+        dataset: QueryDataset,
+        source: QueryDatasetAccessSource,
+        caller: QueryCaller,
+        acting: Caller,
+        operation: QueryType,
+    ): FilterExpression {
+        if (!access.has(source.aggregate)) return MatchAllFilter
+        access.requireReadable(source.aggregate)
+        val authorization = readAuthorizer.authorize(acting, readOf(source.aggregate, caller, operation))
+        if (authorization !is Authorization.Denied) return MatchAllFilter
+        val undecided = authorization.code == FrameworkCodes.AUTH_UNAVAILABLE
+        val masks = source.role == DatasetAccessSourceRole.LEFT &&
+            source.mode == DatasetJoinAccessMode.MASK_COLUMNS
+        if (masks && !undecided) return MatchNoneFilter
+        throw ReadDeniedException(
+            authorization.code,
+            "Access denied to governed source [${source.aggregate}] of dataset [${dataset.name}].",
+        )
     }
 
     /** Explicitly grants every non-`REFERENCE_ONLY` source to trusted in-process and service callers. */
@@ -194,12 +293,26 @@ class AccessQueryPolicy @JvmOverloads constructor(
         else -> AndFilter(listOf(sources, bound))
     }
 
-    /** The restriction of the aggregate [dataset]'s rows are bound to; none without one, or without a policy of it. */
-    private fun boundAggregate(dataset: QueryDataset, caller: Caller, storage: StorageSupport): FilterExpression {
+    /**
+     * The restriction of the aggregate [dataset]'s rows are bound to, once [readAuthorizer] lets [caller] read it at all;
+     * none without one, or without a policy of it.
+     */
+    private suspend fun boundAggregate(
+        dataset: QueryDataset,
+        caller: QueryCaller,
+        acting: Caller,
+        operation: QueryType,
+        storage: StorageSupport,
+    ): FilterExpression {
         val bound = dataset.scope.access?.aggregate ?: return MatchAllFilter
+        readAuthorizer.authorizeOrThrow(caller) { readOf(bound, caller, operation) }
         val policy = access.of(bound) ?: return MatchAllFilter
-        return dataset(dataset, bound, policy.read(caller, access.ownershipOf(bound)), storage)
+        return dataset(dataset, bound, policy.read(acting, access.ownershipOf(bound)), storage)
     }
+
+    /** What [caller] reads of [type] by a query of a dataset that holds its rows: its snapshots, by [operation]. */
+    private fun readOf(type: AggregateType, caller: QueryCaller, operation: QueryType): ReadAction =
+        ReadAction(QueryModelRef.Snapshot(type), operation, caller.entry, caller.vouched)
 
     /**
      * [predicate] of [type] on the rows of [dataset], each read by its aggregate's current access record: the one
@@ -232,11 +345,13 @@ class AccessQueryPolicy @JvmOverloads constructor(
      * Evaluates every governed source of a wide-table [dataset]: skips `REFERENCE_ONLY`, resolves local policy ->
      * Layer 1 declarative IR -> [sourceResolver] (fail-closed), throws [ReadDeniedException] on `PRIMARY`/`INNER`/
      * `RESTRICT` denial and on any [undecided][SourceAccessDecision.undecided] source, and masks to `MatchNoneFilter` on
-     * `LEFT + MASK_COLUMNS` denial.
+     * `LEFT + MASK_COLUMNS` denial. An aggregate of its tenant records no owner, so a comparison of one, its absence
+     * included, matches nothing on such a source, as on the node that hosts it ([AccessPolicies.declares]).
      */
     private suspend fun datasetSources(
         dataset: QueryDataset,
-        caller: Caller,
+        caller: QueryCaller,
+        acting: Caller,
         operation: QueryType,
         storage: StorageSupport,
     ): FilterExpression {
@@ -252,7 +367,7 @@ class AccessQueryPolicy @JvmOverloads constructor(
             return MatchNoneFilter
         }
         val restrictions = active.map { source ->
-            val decision = resolveSource(caller, source, operation)
+            val decision = resolveSource(caller, acting, source, operation)
             if (!decision.authorized) {
                 val masks = source.role == DatasetAccessSourceRole.LEFT &&
                     source.mode == DatasetJoinAccessMode.MASK_COLUMNS
@@ -267,7 +382,11 @@ class AccessQueryPolicy @JvmOverloads constructor(
             } else {
                 val filter = AccessFilters.compile(decision.predicate) { attribute ->
                     DatasetAccess.fieldOf(attribute).takeIf {
-                        !access.has(source.aggregate) || declares(source.aggregate, attribute)
+                        when {
+                            access.has(source.aggregate) -> declares(source.aggregate, attribute)
+                            attribute == AccessAttribute.OWNER -> source.ownership == Ownership.OWNER
+                            else -> true
+                        }
                     }
                 }
                 DatasetAccess.sourceRestriction(source.alias, filter)
@@ -280,13 +399,77 @@ class AccessQueryPolicy @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Who decides [source] for [caller], reading as [acting]: this node, its [readAuthorizer] first, where it hosts
+     * the aggregate or holds its policy; else the rule the source carries, which its service exports only when no
+     * authorizer of its own decides beside it ([AccessPolicies.governedAggregates]); else [sourceResolver].
+     */
     private suspend fun resolveSource(
-        caller: Caller,
+        caller: QueryCaller,
+        acting: Caller,
         source: QueryDatasetAccessSource,
         operation: QueryType,
     ): SourceAccessDecision {
-        access.readOf(source, caller)?.let { return SourceAccessDecision(true, it) }
-        return sourceResolver.resolve(caller, source, operation)
+        val hosted = access.has(source.aggregate)
+        val policy = if (hosted) {
+            access.requireReadable(source.aggregate)
+            access.of(source.aggregate)
+        } else {
+            access.of(source.aggregate)
+        }
+        val rule = source.accessRule
+        return when {
+            policy != null || hosted -> {
+                val authorization = readAuthorizer.authorize(acting, readOf(source.aggregate, caller, operation))
+                if (authorization is Authorization.Denied) {
+                    SourceAccessDecision(
+                        authorized = false,
+                        predicate = AccessPredicate.Denied,
+                        denyCode = authorization.code,
+                        undecided = authorization.code == FrameworkCodes.AUTH_UNAVAILABLE,
+                    )
+                } else {
+                    val ownership = access.ownershipOf(source.aggregate)
+                    val predicate = policy?.read(acting, ownership)
+                        ?: access.defaultRuleOf(source.aggregate, ownership, acting)
+                    admitReservedTarget(caller, acting, ownership, predicate)
+                }
+            }
+            rule != null -> admitReservedTarget(
+                caller,
+                acting,
+                source.ownership,
+                evaluateAccessRule(rule, acting, source.ownership),
+            )
+            else -> sourceResolver.resolve(caller, source, operation)
+        }
+    }
+
+    /**
+     * Applies the same cross-tenant reserved-target owner-restriction rule as `QueryTargets` / `AccessResolveRoutes`
+     * to sources decided locally or by a carried declarative rule.
+     */
+    private fun admitReservedTarget(
+        caller: QueryCaller,
+        acting: Caller,
+        ownership: Ownership,
+        predicate: AccessPredicate,
+    ): SourceAccessDecision {
+        val target = caller.targetScope
+        if (target != null && !acting.crossScope) {
+            val opens = TenantPolicy.opens(target, caller.originTenantId) {
+                val owner = target.scope?.ownerId
+                owner != null && TenantPolicy.restrictsTo(owner, ownership, predicate)
+            }
+            if (!opens) {
+                return SourceAccessDecision(
+                    authorized = false,
+                    predicate = AccessPredicate.Denied,
+                    denyCode = FrameworkCodes.AUTH_FORBIDDEN,
+                )
+            }
+        }
+        return SourceAccessDecision(true, predicate)
     }
 
     /** Whether [type] has [attribute], logging once a comparison of one it does not have. */

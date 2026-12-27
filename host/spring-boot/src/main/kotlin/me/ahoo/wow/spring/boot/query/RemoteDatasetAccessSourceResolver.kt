@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.client.AccessResolveClient
 import me.ahoo.wow.client.AccessResolveException
@@ -49,6 +50,16 @@ class RemoteDatasetAccessSourceResolver(
         caller: Caller,
         source: QueryDatasetAccessSource,
         operation: QueryType,
+    ): SourceAccessDecision =
+        resolve(caller, source, operation, targetScope = null, originTenantId = caller.tenantId)
+
+    /** Asks in the target the query named, which the owning service admits for the caller of the tenant it came from. */
+    override suspend fun resolve(
+        caller: Caller,
+        source: QueryDatasetAccessSource,
+        operation: QueryType,
+        targetScope: TargetScope?,
+        originTenantId: String?,
     ): SourceAccessDecision {
         val request = AccessResolveRequest.of(
             aggregate = source.aggregate,
@@ -56,7 +67,7 @@ class RemoteDatasetAccessSourceResolver(
             service = source.service,
         )
         val resolved = try {
-            client.resolve(caller, listOf(request))[source.aggregate]
+            client.resolve(caller, listOf(request), targetScope, originTenantId)[source.aggregate]
         } catch (ex: AccessResolveException) {
             logger.warn {
                 "Layer 2 access resolve failed closed for ${source.aggregate} (${operation.name}): " +

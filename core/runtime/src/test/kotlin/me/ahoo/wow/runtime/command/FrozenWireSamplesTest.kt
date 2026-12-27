@@ -613,6 +613,8 @@ class FrozenWireSamplesTest {
          */
         val FIXED_OR_NULL_FIELDS = setOf(
             "command_message.value.payload.caller.scope.ownerId",
+            // Defaults to true for older writers and must be true when roles are present; false round-trip is pinned in ClusterCodecTest.
+            "command_message.value.payload.caller.rolesKnown",
             "committed_receipt_message.value.payload.result.format",
             "committed_receipt_message.value.payload.result.error",
             "committed_receipt_message.value.payload.result.hop.subscription",

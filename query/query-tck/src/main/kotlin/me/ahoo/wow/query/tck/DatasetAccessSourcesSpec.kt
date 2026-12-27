@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessRule
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
@@ -72,8 +73,9 @@ import tools.jackson.databind.node.ObjectNode
 /**
  * Cross-backend contract for wide-table datasets with inlined hidden `__access_*` columns (`accessSources`):
  * verifies `LEFT + MASK_COLUMNS` GMV preservation and anti-probing, `LEFT + RESTRICT` (`allowUnmatched` true/false
- * including unrestricted service callers), `ExistsFilter` on explicit JSON `null` vs absent attributes, operand type
- * mismatch safety, `ContainsAllFilter`/`IsEmptyFilter` parity, and fail-closed k-anonymity (`minGroupCount > 1`).
+ * including unrestricted service callers), a tenant's source, which records no owner, `ExistsFilter` on explicit JSON
+ * `null` vs absent attributes, operand type mismatch safety, `ContainsAllFilter`/`IsEmptyFilter` parity, and
+ * fail-closed k-anonymity (`minGroupCount > 1`).
  */
 @WowSpi
 abstract class DatasetAccessSourcesSpec {
@@ -176,6 +178,21 @@ abstract class DatasetAccessSourcesSpec {
             // Service callers produce no per-source restriction predicates, yet allowUnmatched = false still drops o3.
             gwDrop.list(ListQuery(MatchAllFilter, sort = byId), serviceCaller).toList()
                 .map { it["id"].asString() }.assert().containsExactly("o1", "o2", "o4")
+        }
+    }
+
+    /** The orders are their tenant's: every row's owner column is null, which says nothing of who may read it. */
+    @Test
+    fun `a tenant's source records no owner, so a rule on a missing owner grants no row of it`() {
+        runBlocking {
+            val rule = accessPolicy<OrderState> {
+                read(anyOf(AccessAttribute.OWNER.isNull(), deptAttr eq callerClaim("dept")))
+                write(denyAll())
+            }.readRule!!
+            val gw = gateway("tenant_owner_null", listOf(primaryOrderSource(withRule = true, rule = rule)))
+            gw.list(ListQuery(MatchAllFilter, sort = byId), alice).toList()
+                .map { it["id"].asString() }.assert().containsExactly("o1", "o2", "o3")
+            gw.count(CountQuery(MatchAllFilter), alice).count.assert().isEqualTo(3L)
         }
     }
 
@@ -285,7 +302,10 @@ abstract class DatasetAccessSourcesSpec {
             .datasets[dataset.name]!!
     }
 
-    private fun primaryOrderSource(withRule: Boolean): QueryDatasetAccessSource = QueryDatasetAccessSource(
+    private fun primaryOrderSource(
+        withRule: Boolean,
+        rule: AccessRule = orderRule,
+    ): QueryDatasetAccessSource = QueryDatasetAccessSource(
         alias = "o",
         aggregate = orderType,
         role = DatasetAccessSourceRole.PRIMARY,
@@ -293,7 +313,7 @@ abstract class DatasetAccessSourcesSpec {
         accessColumnPrefix = "__access_o_",
         rawAccessColumn = "__access_o__raw",
         ownership = Ownership.TENANT,
-        accessRule = if (withRule) orderRule else null,
+        accessRule = if (withRule) rule else null,
     )
 
     private fun leftCustomerSource(
@@ -349,6 +369,7 @@ abstract class DatasetAccessSourcesSpec {
         DatasetColumn.of("customer_tier", DatasetColumn.Type.STRING, nullable = true),
         DatasetColumn.of("customer_tags", DatasetColumn.Type.STRING_ARRAY),
         DatasetColumn.of("__access_o__raw", DatasetColumn.Type.STRING),
+        DatasetColumn.of("__access_o_owner", DatasetColumn.Type.STRING, nullable = true),
         DatasetColumn.of("__access_o_department", DatasetColumn.Type.STRING, nullable = true),
         DatasetColumn.of("__access_o_level", DatasetColumn.Type.INTEGER, nullable = true),
         DatasetColumn.of("__access_o_groups", DatasetColumn.Type.STRING_ARRAY),
@@ -426,6 +447,7 @@ abstract class DatasetAccessSourcesSpec {
         "customer_tier" to customerTier,
         "customer_tags" to customerTags,
         "__access_o__raw" to orderRaw,
+        "__access_o_owner" to null,
         "__access_o_department" to department,
         "__access_o_level" to level,
         "__access_o_groups" to groups,

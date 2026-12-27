@@ -16,6 +16,7 @@ package me.ahoo.wow.http
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
@@ -40,6 +41,7 @@ import me.ahoo.wow.client.HttpCommandCaller
 import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.http.internal.InternalServer
+import me.ahoo.wow.http.matrix.writePoliciesOf
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.CommandRoutes
@@ -323,6 +325,45 @@ class ServiceCallRoutesTest {
         // A service's request that is no call is not taken either.
         internalPost(path, mapOf(WowHeaders.SERVICE to SERVICE)).assertForbidden()
         node.commands.assert().isEmpty()
+    }
+
+    /**
+     * A call made for a caller's request carries none of the caller's roles, so a policy that keeps a role out refuses
+     * it, by a rule and by a closure alike, where the public port, which authenticated the caller, takes the command. A
+     * saga's call, the service's own, is decided by no policy.
+     */
+    @Test
+    fun `a policy that keeps a role out should refuse a call made for a caller's request, and no other`() {
+        val path = "/shop/cart/cart-1/add-item"
+        val alices = Scope("alice")
+        val requested = CallHeaders.format(
+            CallContext("call-r", TENANT, alices, null, Operator("alice", TENANT), request = CallRequest()),
+        )
+        mapOf(
+            "rule" to accessPolicy<Cart> { readWrite(allOf(ownerAndSpace(), not(callerHasRole("suspended")))) },
+            "closure" to accessPolicy<Cart> {
+                readWrite { caller -> allOf(ownerAndSpace(caller), allowIf(!caller.hasRole("suspended"))) }
+            },
+        ).forEach { (kind, policy) ->
+            val node = HttpNode(callers = headerCallers, writePolicies = writePoliciesOf(policy))
+            val internal = WebTestClient.bindToRouterFunction(
+                callRoutes(cartManifest(), node.gateway, services)
+            ).build()
+            fun called(root: String): Answer = internal.post().uri(path)
+                .header(WowHeaders.SERVICE, SERVICE)
+                .header(WowHeaders.CALL, root)
+                .header("Content-Type", "application/json")
+                .bodyValue("""{"sku":"mug"}""")
+                .answer()
+
+            node.post(path, """{"sku":"mug"}""", "alice").status.assert().describedAs(kind).isEqualTo(200)
+            val refused = called(requested)
+            refused.status.assert().describedAs(kind).isIn(403, 404)
+            refused.body!!["code"].asString().assert().describedAs(kind)
+                .isIn(FrameworkCodes.AGGREGATE_FORBIDDEN, FrameworkCodes.AGGREGATE_NOT_FOUND)
+            node.commands.assert().describedAs(kind).hasSize(1)
+            called(callHeader()).status.assert().describedAs(kind).isEqualTo(200)
+        }
     }
 
     @Test

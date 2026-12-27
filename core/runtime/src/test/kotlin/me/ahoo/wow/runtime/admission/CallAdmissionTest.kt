@@ -285,7 +285,9 @@ class CallAdmissionTest {
         runBlocking {
             val request = requested("call-1")
             gateway().execute(request(service, request)).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-            commands.single().caller.assert().isEqualTo(Caller(TENANT, Scope("alice"), subject = "alice"))
+            // A call carries no roles: what a policy asks of them, it cannot know.
+            commands.single().caller.assert()
+                .isEqualTo(Caller(TENANT, Scope("alice"), subject = "alice", rolesKnown = false))
             commands.single().causation.assert().isNull()
             gateway().execute(request(service, call("call-2"), requestId = "request-2")).status.assert()
                 .isEqualTo(CommandResult.Status.SUCCEEDED)
@@ -310,7 +312,8 @@ class CallAdmissionTest {
             val request = requested("call-1")
             gateway.execute(request(service, request))
             gateway.execute(request(service, call("call-2"), requestId = "request-2"))
-            asked.assert().containsExactly(Caller(TENANT, Scope("alice"), subject = "alice"), service)
+            asked.assert()
+                .containsExactly(Caller(TENANT, Scope("alice"), subject = "alice", rolesKnown = false), service)
         }
 
     /**

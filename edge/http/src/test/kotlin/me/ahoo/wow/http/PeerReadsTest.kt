@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
@@ -56,6 +57,8 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.query.policy.AccessPolicies
+import me.ahoo.wow.query.policy.AccessQueryPolicy
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.runtime.admission.CallRequest
@@ -125,7 +128,11 @@ class PeerReadsTest {
         ),
     )
 
-    private fun client(user: Boolean = false) = EndpointResolver.of(
+    private fun client(
+        user: Boolean = false,
+        internal: InternalServer = this.internal,
+        public: InternalServer = this.public,
+    ) = EndpointResolver.of(
         mapOf(CONTEXT to URI.create("http://${public.address}")),
         mapOf(CONTEXT to URI.create("http://${internal.address}")),
     ).let { endpoints ->
@@ -223,6 +230,43 @@ class PeerReadsTest {
             client(user = true).of(alice).snapshots<Cart>().list(ListQuery(all)).toList().map { it.ref.id }
         }
         ids.assert().containsExactly("c-3")
+    }
+
+    /** Service mode carries no roles, so a policy that keeps one out cannot know; user mode reads the user's own. */
+    @Test
+    fun `a policy that keeps a role out should hide the rows from a service-mode read alone`(): Unit = runBlocking {
+        mapOf(
+            "rule" to accessPolicy<Cart> { readWrite(allOf(ownerAndSpace(), not(callerHasRole("suspended")))) },
+            "closure" to accessPolicy<Cart> {
+                readWrite { caller -> allOf(ownerAndSpace(caller), allowIf(!caller.hasRole("suspended"))) }
+            },
+        ).forEach { (kind, policy) ->
+            val access = AccessPolicies.of(manifest, setOf(CONTEXT), listOf(policy), { listOf(cartType) })
+            val governed = QueryNode(policies = listOf(AccessQueryPolicy(access)))
+            governed.save("c-1")
+            val internal = InternalServer(
+                peerReadRoutes(
+                    governed.http.manifest,
+                    governed.http.gateway,
+                    services,
+                    governed.http.httpQueries,
+                    governed.http.reads,
+                ),
+            )
+            val public = InternalServer(governed.http.routes)
+            try {
+                suspend fun read(user: Boolean): List<String> =
+                    withContext(ForwardedHeaders(mapOf("X-User" to "alice"))) {
+                        client(user, internal, public).of(alice).snapshots<Cart>().list(ListQuery(all)).toList()
+                            .map { it.ref.id }
+                    }
+                read(user = false).assert().describedAs(kind).isEmpty()
+                read(user = true).assert().describedAs(kind).containsExactly("c-1")
+            } finally {
+                internal.close()
+                public.close()
+            }
+        }
     }
 
     @Test
@@ -350,14 +394,16 @@ class PeerReadsTest {
         // subject the read's admission refuses (Caller.reservedSubjectRefusal).
         rootOf(Operator.of(Caller.SERVICE_SUBJECT_PREFIX + "ordering", TENANT)).service.assert().isFalse()
         rootOf(Operator.system("timer", TENANT)).service.assert().isFalse()
-        // An end user's, anonymous or not: evaluated as that user.
-        rootOf(Operator.of("alice", TENANT)).assert().isEqualTo(Caller.of(TENANT, Scope("alice"), "alice"))
-        rootOf(null).assert().isEqualTo(Caller.of(TENANT, Scope("alice")))
+        // An end user's, anonymous or not: evaluated as that user, whose roles the root does not carry.
+        rootOf(Operator.of("alice", TENANT)).assert()
+            .isEqualTo(Caller.of(TENANT, Scope("alice"), "alice", rolesKnown = false))
+        rootOf(null).assert().isEqualTo(Caller.of(TENANT, Scope("alice"), rolesKnown = false))
         // The caller a timer-fired command records names no subject (#7642), so a peer read as that recorded caller,
         // whose root a service-mode client asserts with its operator, roots no operator and is read as the anonymous
         // caller of the command's scope.
         val fired = Command("c", "r", cartType.ref(TENANT, "c-1"), "body", operator = Operator.system("timer", TENANT))
-        rootOf(fired.recordedCaller.toOperator()).assert().isEqualTo(Caller.of(TENANT, Scope("alice")))
+        rootOf(fired.recordedCaller.toOperator()).assert()
+            .isEqualTo(Caller.of(TENANT, Scope("alice"), rolesKnown = false))
     }
 
     /**

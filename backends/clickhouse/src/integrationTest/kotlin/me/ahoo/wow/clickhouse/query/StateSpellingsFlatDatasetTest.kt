@@ -63,7 +63,8 @@ class StateSpellingsFlatDatasetTest {
             .forEach { (name, type) -> field(name) { types(type) } }
     }
 
-    private fun engine(manifest: Manifest, dataset: QueryDataset): QueryEngine = QueryEngine.Builder(Manifest())
+    private fun engine(manifest: Manifest, dataset: QueryDataset): QueryEngine = QueryEngine.Builder(manifest)
+        .contexts(setOf("shop"))
         .datasets(
             QueryDatasets(listOf(dataset)),
             ClickHouseDatasetBindings(

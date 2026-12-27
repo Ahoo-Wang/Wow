@@ -414,7 +414,9 @@ class CommandTransformerTest {
             val result = gateway.execute(called("alice", actingTenant = null, request = CallRequest()))
             result.status.assert().describedAs(result.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
             // The transformer sees the caller the request was made for, not the calling service (#7509).
-            inputs.single().caller.assert().isEqualTo(Caller(TENANT, Scope("alice"), subject = "alice"))
+            inputs.single().caller.assert().isEqualTo(
+                Caller(TENANT, Scope("alice"), subject = "alice", rolesKnown = false)
+            )
             decided.single().ref.tenantId.assert().isEqualTo("ledgers")
         }
 
@@ -439,7 +441,7 @@ class CommandTransformerTest {
             result.status.assert().describedAs(result.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
             asked.map { it.second.type.type }.assert().containsExactly(Register::class.java, OpenLedger::class.java)
             asked.forEach { (caller, action) ->
-                caller.assert().isEqualTo(Caller(TENANT, Scope("alice"), subject = "alice"))
+                caller.assert().isEqualTo(Caller(TENANT, Scope("alice"), subject = "alice", rolesKnown = false))
                 action.vouched.assert().isTrue()
             }
             asked.clear()

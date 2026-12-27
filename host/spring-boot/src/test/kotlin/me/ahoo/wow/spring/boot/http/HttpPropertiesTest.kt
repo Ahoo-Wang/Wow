@@ -101,4 +101,10 @@ class HttpPropertiesTest {
         peerTimeout.assert().isGreaterThan(httpBudgetTimeout)
         peerTimeout.assert().isEqualTo(java.time.Duration.ofSeconds(35))
     }
+
+    @Test
+    fun `default peer forwarded headers include Authorization and Wow-Space`() {
+        WowProperties().peer.forwardedHeaders.assert()
+            .containsExactly("Authorization", me.ahoo.wow.api.wire.WowHeaders.SPACE)
+    }
 }

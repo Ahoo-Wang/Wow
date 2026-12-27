@@ -86,7 +86,7 @@ Peers configured under `wow.peers.<context>` are called over HTTP in one of two 
 | Mode | Target port & URL | Caller identity | Wait reach |
 | --- | --- | --- | --- |
 | `service` (default) | Internal port (`url`) | This service (`Wow-Service`), acting on behalf of the specified caller | Up to `committed` (further hops refused) |
-| `user` | Public port (`public-url`) | End user, forwarding request headers (`wow.peer.forwarded-headers`, default `Authorization`, plus `CoSec-Identity` when [trusted in gateway mode](../operate/security#run-services-in-gateway-mode)) | Full wait plan |
+| `user` | Public port (`public-url`) | End user, forwarding request headers (`wow.peer.forwarded-headers`, default `Authorization, Wow-Space`, plus `CoSec-Identity` when [trusted in gateway mode](../operate/security#run-services-in-gateway-mode)) | Full wait plan |
 
 In `service` mode, the client identifies itself via `Wow-Service` (`wow.service`). Because the internal port is isolated to platform pods, the peer trusts this header and enforces any allow-list under its `wow.callers`. Synchronous saga calls use the same `url`. Only `service` mode can reach a peer's `@InternalCommand`s ([Keep a command internal](./aggregates#keep-a-command-internal)); `user` mode hits public routes and gets `404`. For example, the eShop basket calls ordering's internal port:
 

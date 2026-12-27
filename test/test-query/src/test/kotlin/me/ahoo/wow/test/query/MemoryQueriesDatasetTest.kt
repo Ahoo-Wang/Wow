@@ -469,6 +469,41 @@ class MemoryQueriesDatasetTest {
         }.message.assert().contains("JSON object")
     }
 
+    @Test
+    fun `binding a dataset without explicit table storage preserves all metadata fields`(): Unit = runBlocking {
+        val metric = me.ahoo.wow.query.descriptor.SemanticMetricDescriptor.of(
+            name = "total_amount",
+            metric = me.ahoo.wow.api.query.AggregationMetric.Numeric(
+                me.ahoo.wow.api.query.AggregationFunction.SUM,
+                me.ahoo.wow.api.query.AggregationExpression.Field(me.ahoo.wow.api.query.QueryField("amount")),
+                "total_amount",
+            ),
+            title = "Total Amount",
+        )
+        val original = QueryDataset.of(DatasetName.of("shop", "rich_sales")) {
+            tenant("tenantId")
+            identity("id")
+            title("Rich Sales")
+            description("Sales with full metadata")
+            tags("finance", "daily")
+            metric(metric)
+            fieldGroup("amount", "measures")
+            exactNumber("amount", true)
+            field("id") { types(QueryValueType.STRING) }
+            field("tenantId") { types(QueryValueType.STRING) }
+            field("amount") { types(QueryValueType.DECIMAL) }
+        }
+        val queries = memoryQueries { dataset(original, emptyList()) }
+        val datasetsField = MemoryQueries::class.java.getDeclaredField("datasets").apply { isAccessible = true }
+        val datasets = datasetsField.get(queries) as me.ahoo.wow.query.dataset.QueryDatasets
+        val bound = datasets[original.name]!!
+        bound.description.assert().isEqualTo("Sales with full metadata")
+        bound.tags.assert().containsExactly("finance", "daily")
+        bound.metrics.assert().containsExactly(metric)
+        bound.fieldGroups.assert().isEqualTo(original.fieldGroups)
+        bound.exactNumbers.assert().isEqualTo(original.exactNumbers)
+    }
+
     private companion object {
         val SALES: DatasetName = DatasetName.of("shop", "sales")
         val GLOBAL_CATALOG: DatasetName = DatasetName.of("shop", "global_catalog")

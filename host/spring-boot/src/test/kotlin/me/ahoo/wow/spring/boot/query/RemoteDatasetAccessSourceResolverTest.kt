@@ -18,22 +18,29 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.client.AccessResolveClient
 import me.ahoo.wow.client.AccessResolveException
 import me.ahoo.wow.client.AccessResolveResult
 import me.ahoo.wow.http.caller.CallerResolver
+import me.ahoo.wow.query.QueryCaller
+import me.ahoo.wow.query.QueryEntry
+import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.SourceAccessDecision
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spring.boot.http.NodeInternalPort
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
@@ -57,7 +64,7 @@ class RemoteDatasetAccessSourceResolverTest {
         val client = mockk<AccessResolveClient>()
         val resolver = RemoteDatasetAccessSourceResolver(client)
 
-        coEvery { client.resolve(alice, any()) } returns mapOf(
+        coEvery { client.resolve(alice, any(), any(), any()) } returns mapOf(
             customerType to AccessResolveResult.of(
                 aggregate = customerType,
                 authorized = false,
@@ -72,7 +79,7 @@ class RemoteDatasetAccessSourceResolverTest {
         denied.undecided.assert().isFalse()
 
         // Upstream omitting requested aggregate fails closed with PEER_UNAVAILABLE.
-        coEvery { client.resolve(alice, any()) } returns emptyMap()
+        coEvery { client.resolve(alice, any(), any(), any()) } returns emptyMap()
         val missing = resolver.resolve(alice, source, QueryType.COUNT)
         missing.authorized.assert().isFalse()
         missing.predicate.assert().isSameAs(AccessPredicate.Denied)
@@ -80,7 +87,7 @@ class RemoteDatasetAccessSourceResolverTest {
         missing.undecided.assert().isTrue()
 
         // Explicit upstream AUTH_UNAVAILABLE means the authorizer could not decide: undecided, not denied.
-        coEvery { client.resolve(alice, any()) } returns mapOf(
+        coEvery { client.resolve(alice, any(), any(), any()) } returns mapOf(
             customerType to AccessResolveResult.of(
                 aggregate = customerType,
                 authorized = false,
@@ -107,7 +114,8 @@ class RemoteDatasetAccessSourceResolverTest {
                 FrameworkCodes.ROUTE_NOT_FOUND to true,
                 "crm.broken" to true,
             ).forEach { (code, undecided) ->
-                coEvery { client.resolve(alice, any()) } throws AccessResolveException(null, code, "failed")
+                coEvery { client.resolve(alice, any(), any(), any()) } throws
+                    AccessResolveException(null, code, "failed")
                 resolver.resolve(alice, source, QueryType.LIST).assert().describedAs(code)
                     .isEqualTo(SourceAccessDecision(false, AccessPredicate.Denied, code, undecided))
             }
@@ -116,12 +124,41 @@ class RemoteDatasetAccessSourceResolverTest {
                 401 to FrameworkCodes.AUTH_UNAUTHENTICATED,
                 403 to FrameworkCodes.AUTH_FORBIDDEN,
             ).forEach { (status, code) ->
-                coEvery { client.resolve(alice, any()) } throws
+                coEvery { client.resolve(alice, any(), any(), any()) } throws
                     AccessResolveException(status, code, "proxy", peerDecided = false)
                 resolver.resolve(alice, source, QueryType.LIST).assert().describedAs("proxy $status")
                     .isEqualTo(SourceAccessDecision(false, AccessPredicate.Denied, code, undecided = true))
             }
         }
+
+    @Test
+    fun `asks in the target the query reads in, for the tenant its caller came from`() = runTest {
+        val allowed = mapOf(
+            customerType to AccessResolveResult.of(
+                aggregate = customerType,
+                authorized = true,
+                predicate = AccessPredicate.Allowed,
+                ttlSeconds = 10,
+            ),
+        )
+        val client = mockk<AccessResolveClient>()
+        coEvery { client.resolve(any(), any(), any(), any()) } returns allowed
+        val resolver = RemoteDatasetAccessSourceResolver(client)
+
+        // The query's caller acts in its target already: the target and the tenant it came from go along.
+        val target = TargetScope.of("t2", Scope("bob"))
+        val operator = Caller.of(subject = "root", tenantId = "t1", crossScope = true)
+        val targeted = QueryTargets.DEFAULT.of(QueryModelRef.Snapshot(customerType), operator, target)
+        resolver.resolve(targeted, source, QueryType.LIST).authorized.assert().isTrue()
+        coVerify(exactly = 1) {
+            client.resolve(operator.copyWith(tenantId = "t2", scope = Scope("bob")), any(), target, "t1")
+        }
+
+        // A plain caller, by either overload, names none and came from its own tenant.
+        resolver.resolve(QueryCaller.of(alice, QueryEntry.HTTP), source, QueryType.LIST).authorized.assert().isTrue()
+        resolver.resolve(alice, source, QueryType.LIST).authorized.assert().isTrue()
+        coVerify(exactly = 2) { client.resolve(alice, any(), null, "t1") }
+    }
 
     @Test
     fun `NodeInternalPort accessResolveCallerResolver handles empty, single, and fallback chains`() = runTest {
@@ -148,7 +185,7 @@ class RemoteDatasetAccessSourceResolverTest {
             cause = rootCause,
             peerDecided = false,
         )
-        coEvery { client.resolve(alice, any()) } throws failure
+        coEvery { client.resolve(alice, any(), any(), any()) } throws failure
 
         val logger = LoggerFactory.getLogger(RemoteDatasetAccessSourceResolver::class.java) as Logger
         val previousLevel = logger.level

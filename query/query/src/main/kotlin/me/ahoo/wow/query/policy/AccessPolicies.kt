@@ -16,6 +16,8 @@ package me.ahoo.wow.query.policy
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.AccessPredicate
+import me.ahoo.wow.api.access.AccessRule
+import me.ahoo.wow.api.access.AccessValue
 import me.ahoo.wow.api.access.ScopeAccess
 import me.ahoo.wow.api.access.evaluateAccessRule
 import me.ahoo.wow.api.access.resolveAccessPolicies
@@ -34,7 +36,9 @@ import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.schema.QueryModelRef
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.tenant.TenantPolicy
+import tools.jackson.databind.JsonNode
 
 /**
  * The access policies of a node's aggregates ([AccessPolicy], a bean of the service for each aggregate), each resolved
@@ -50,6 +54,8 @@ class AccessPolicies private constructor(
     private val refusedAtRead: Map<AggregateType, String> = emptyMap(),
     /** The aggregates of the Manifest another node hosts that a policy this node holds names. */
     private val elsewhere: Set<AggregateType> = emptySet(),
+    /** Whether the node asks a [ReadAuthorizer] who may read a model at all, which no exported rule says. */
+    private val hasReadAuthorizer: Boolean = false,
 ) {
     /** The aggregates with a policy of their own. */
     val governed: Set<AggregateType>
@@ -69,25 +75,30 @@ class AccessPolicies private constructor(
 
     /**
      * Exposes [governs] and exported read-policy metadata ([GovernedAccessPolicy]) for `wow_catalog` publication:
-     * `"declarative"` with canonical JSON IR and SHA-256 digest when `readRule` is present, or `"delegated"` when
-     * `read` uses a Kotlin closure.
+     * `"declarative"` with canonical JSON IR and SHA-256 digest when `readRule` is present and its values can be written
+     * as the records hold them ([ExportedRules]), or `"delegated"` when `read` uses a Kotlin closure or they cannot.
+     *
+     * On a node with a [ReadAuthorizer], every aggregate it has is governed and `"delegated"`, one that reads by the
+     * default rule too: who may read it at all is that authorizer's to say, which no exported rule does, so another node
+     * asks this service. What this node itself reads by ([governs], [defaultRuleOf]) does not change.
      */
     fun governedAggregates(): GovernedAggregates = object : GovernedAggregates {
-        override fun governs(type: AggregateType): Boolean = this@AccessPolicies.governs(type)
+        override fun governs(type: AggregateType): Boolean = this@AccessPolicies.governs(type) || authorizes(type)
 
         override fun policyOf(type: AggregateType): GovernedAccessPolicy? {
+            if (authorizes(type)) return GovernedAccessPolicy(mode = "delegated")
             val policy = this@AccessPolicies.of(type) ?: return null
-            val readRule = policy.readRule
-            return if (readRule != null) {
-                GovernedAccessPolicy(
-                    mode = "declarative",
-                    digest = AccessRuleJson.digest(readRule),
-                    ruleJson = AccessRuleJson.toCanonicalJson(readRule),
-                )
-            } else {
-                GovernedAccessPolicy(mode = "delegated")
-            }
+            val exported = policy.readRule?.let { ExportedRules.of(it, policy.attributes) }
+                ?: return GovernedAccessPolicy(mode = "delegated")
+            return GovernedAccessPolicy(
+                mode = "declarative",
+                digest = AccessRuleJson.digest(exported),
+                ruleJson = AccessRuleJson.toCanonicalJson(exported),
+            )
         }
+
+        /** Whether this node's [ReadAuthorizer] is asked who may read [type]. */
+        private fun authorizes(type: AggregateType): Boolean = hasReadAuthorizer && this@AccessPolicies.has(type)
     }
 
     /** Whether [dataset]'s rows are those of an aggregate that reads by a policy of its own, which its scope binds. */
@@ -279,6 +290,8 @@ class AccessPolicies private constructor(
          *
          * The attributes a policy compares are checked as it is evaluated ([declares]): its references are typed by its
          * state, so only a policy built against another version of the state names one its aggregate does not declare.
+         * [hasReadAuthorizer] says whether the node asks a [ReadAuthorizer], which its export then leaves the decision to
+         * ([governedAggregates]).
          */
         @JvmStatic
         fun of(
@@ -288,6 +301,7 @@ class AccessPolicies private constructor(
             aggregatesOf: (Class<*>) -> List<AggregateType>,
             strict: Boolean = true,
             missingAtRead: String? = null,
+            hasReadAuthorizer: Boolean = false,
         ): AccessPolicies {
             val aggregates = manifest.contexts.filter { it.name in contexts }.flatMap { context ->
                 context.aggregates.map { AggregateType(context.name, it.name) to it }
@@ -303,16 +317,57 @@ class AccessPolicies private constructor(
             }
             if (missingAtRead == null) {
                 val byType = resolveAccessPolicies(policies, aggregates.keys, aggregatesOf, declaring, strict)
-                return AccessPolicies(byType, aggregates, elsewhere = elsewhere)
+                return AccessPolicies(byType, aggregates, elsewhere = elsewhere, hasReadAuthorizer = hasReadAuthorizer)
             }
             // The policies' own refusals stay at build; a missing policy is the read's.
             val byType = resolveAccessPolicies(policies, aggregates.keys, aggregatesOf, emptyMap(), strict)
             val refused = declaring.filter { (type, names) -> names.isNotEmpty() && type !in byType }
                 .mapValues { (type, names) -> "${ungovernedAccess(type, names)}; $missingAtRead" }
-            return AccessPolicies(byType, aggregates, refused, elsewhere)
+            return AccessPolicies(byType, aggregates, refused, elsewhere, hasReadAuthorizer)
         }
 
         private fun AccessAttributeManifest.matches(attribute: AccessAttribute<*, *>): Boolean =
             multiple == attribute.multiple && type == accessAttributeTypeOf(attribute.type)
     }
+}
+
+/**
+ * A policy's read rule as another node evaluates it, which has no enum class of the service: an enum constant is compared
+ * by the name Jackson writes for it, as the records hold it ([AccessFilters]), not by its Kotlin name.
+ */
+private object ExportedRules {
+    /**
+     * [rule] with the enum constants of its [attributes] by their JSON names; null when one of them has none (a
+     * constant written as a number, say), or when a caller's value is compared with an enum (another node has no enum
+     * class to reject an unknown claim value as [AccessPredicate.Unknown]): only the service itself then decides alike.
+     */
+    fun of(rule: AccessRule, attributes: Map<String, AccessAttribute<*, *>>): AccessRule? = when (rule) {
+        AccessRule.Allow, AccessRule.Deny, AccessRule.OwnerAndSpace, is AccessRule.HasRole -> rule
+        is AccessRule.Not -> of(rule.rule, attributes)?.let { AccessRule.Not(it) }
+        is AccessRule.AllOf -> allOf(rule.rules, attributes)?.let { AccessRule.AllOf(it) }
+        is AccessRule.AnyOf -> allOf(rule.rules, attributes)?.let { AccessRule.AnyOf(it) }
+        is AccessRule.Comparison -> {
+            val constants = attributes[rule.attribute]?.type?.enumConstants
+            if (constants == null) rule else comparisonOf(rule, constants.associate { nameOf(it) to jsonNameOf(it) })
+        }
+    }
+
+    private fun allOf(rules: List<AccessRule>, attributes: Map<String, AccessAttribute<*, *>>): List<AccessRule>? =
+        rules.map { of(it, attributes) ?: return null }
+
+    /** [rule], of an enum whose [jsonNames] are by its constants' Kotlin names, null for one that cannot export safely. */
+    private fun comparisonOf(rule: AccessRule.Comparison, jsonNames: Map<String, String?>): AccessRule? {
+        val value = when (val value = rule.value) {
+            null -> null
+            is AccessValue.Literal -> AccessValue.Literal(jsonNames[value.value] ?: return null)
+            is AccessValue.Literals -> AccessValue.Literals(value.values.map { jsonNames[it] ?: return null })
+            else -> return null
+        }
+        return AccessRule.Comparison(rule.attribute, rule.valueType, rule.operator, value)
+    }
+
+    private fun nameOf(constant: Any): String = (constant as Enum<*>).name
+
+    private fun jsonNameOf(constant: Any): String? =
+        WowJson.mapper.valueToTree<JsonNode>(constant).takeIf { it.isString }?.asString()
 }

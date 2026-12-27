@@ -20,8 +20,9 @@ import java.security.MessageDigest
 
 /**
  * Evaluates a declarative [AccessRule] for [caller] and [ownership] into an [AccessPredicate] with strict fail-closed
- * semantics: missing, empty or blank claims yield [AccessPredicate.Unknown] (which denies even under negation), and
- * missing roles yield [AccessPredicate.Denied].
+ * semantics: missing, empty or blank claims yield [AccessPredicate.Unknown] (which denies even under negation), as does
+ * any role of a caller whose roles are not known ([Caller.rolesKnown]); a role a caller of known roles does not hold
+ * yields [AccessPredicate.Denied].
  *
  * When [attributes] supplies the source aggregate's typed [AccessAttribute] references (e.g. an enum attribute),
  * local evaluation preserves the typed attribute and enum constants so in-process kernel checks work identically to
@@ -37,7 +38,11 @@ fun evaluateAccessRule(
     AccessRule.Allow -> AccessPredicate.Allowed
     AccessRule.Deny -> AccessPredicate.Denied
     AccessRule.OwnerAndSpace -> ScopeAccess.of(caller, ownership)
-    is AccessRule.HasRole -> if (caller.hasRole(rule.role)) AccessPredicate.Allowed else AccessPredicate.Denied
+    is AccessRule.HasRole -> when {
+        !caller.rolesKnown -> AccessPredicate.Unknown
+        caller.hasRole(rule.role) -> AccessPredicate.Allowed
+        else -> AccessPredicate.Denied
+    }
     is AccessRule.Not -> AccessPredicate.Not(evaluateAccessRule(rule.rule, caller, ownership, attributes))
     is AccessRule.AllOf -> AccessPredicate.AllOf(
         rule.rules.map { evaluateAccessRule(it, caller, ownership, attributes) },

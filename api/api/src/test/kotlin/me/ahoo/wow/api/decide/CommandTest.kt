@@ -44,8 +44,9 @@ class CommandTest {
     fun `the recorded caller acts in the aggregate's tenant and the command's scope, as its operator`() {
         val scope = Scope(ownerId = "alice", spaceId = "s-1")
         val command = Command("c-3", "r-3", ref, "body", scope = scope, operator = Operator.of("alice", "tenant"))
-        command.recordedCaller.assert().isEqualTo(Caller.of("tenant", scope, subject = "alice"))
+        command.recordedCaller.assert().isEqualTo(Caller.of("tenant", scope, subject = "alice", rolesKnown = false))
         command.recordedCaller.attributes.assert().isEmpty()
+        command.recordedCaller.rolesKnown.assert().isFalse()
     }
 
     @Test
@@ -112,7 +113,7 @@ class CommandTest {
             scope = Scope.NONE,
             caller = alice,
             operator = Operator.of("alice", "tenant"),
-        ).recordedCaller.assert().isEqualTo(Caller.of("tenant", Scope("alice"), subject = "alice"))
+        ).recordedCaller.assert().isEqualTo(Caller.of("tenant", Scope("alice"), subject = "alice", rolesKnown = false))
         val adminAsOwnOwner = Caller.of("tenant", Scope("admin"), subject = "admin", crossScope = true)
         Command(
             "c-12",
@@ -122,7 +123,7 @@ class CommandTest {
             scope = Scope.NONE,
             caller = adminAsOwnOwner,
             operator = Operator.of("admin", "tenant"),
-        ).recordedCaller.assert().isEqualTo(Caller.of("tenant", Scope("admin"), subject = "admin"))
+        ).recordedCaller.assert().isEqualTo(Caller.of("tenant", Scope("admin"), subject = "admin", rolesKnown = false))
         val clerk = Caller.of("tenant", subject = "clerk", tenantLevel = true)
         Command(
             "c-13",
@@ -132,7 +133,8 @@ class CommandTest {
             scope = Scope("alice"),
             caller = clerk,
             operator = Operator.of("clerk", "tenant"),
-        ).recordedCaller.assert().isEqualTo(Caller.of("tenant", Scope.NONE, subject = "clerk", tenantLevel = true))
+        ).recordedCaller.assert()
+            .isEqualTo(Caller.of("tenant", Scope.NONE, subject = "clerk", tenantLevel = true, rolesKnown = false))
     }
 
     @Test

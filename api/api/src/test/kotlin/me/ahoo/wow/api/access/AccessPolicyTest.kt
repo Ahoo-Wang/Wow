@@ -24,7 +24,9 @@ import me.ahoo.wow.api.access.AccessPredicate.Not
 import me.ahoo.wow.api.access.AccessPredicate.Unknown
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.CredentialKind
 import org.junit.jupiter.api.Test
 
 /** The access policy language: its build, its claims and its deny-by-default reading. */
@@ -262,6 +264,112 @@ class AccessPolicyTest {
                 readWrite { allowAll() }
             }
         }.hasMessageContaining("two write predicates")
+    }
+
+    /** A caller a service vouches for: its roles unknown, every other fact as it is. */
+    private val vouched = Caller.of(
+        subject = "alice",
+        scope = Scope("alice"),
+        attributes = mapOf(Caller.APP to listOf("console"), "departments" to listOf("sales", "hr")),
+        credentialKind = CredentialKind.PERSON,
+        rolesKnown = false,
+    )
+
+    @Test
+    fun `a closure that asks for the roles of a caller whose roles are unknown decides neither way`() {
+        val lookups: Map<String, (Caller) -> Boolean> = mapOf(
+            "hasRole" to { caller: Caller -> !caller.hasRole("suspended") },
+            "roles" to { caller: Caller -> caller.roles.isEmpty() },
+            "attributes[]" to { caller: Caller -> caller.attributes[Caller.ROLES] == null },
+            "containsKey" to { caller: Caller -> !caller.attributes.containsKey(Caller.ROLES) },
+            "in" to { caller: Caller -> Caller.ROLES !in caller.attributes },
+            "getOrDefault" to { caller: Caller ->
+                caller.attributes.getOrDefault(Caller.ROLES, emptyList<String>()).isEmpty()
+            },
+            "getOrElse" to { caller: Caller ->
+                caller.attributes.getOrElse(Caller.ROLES) { emptyList<String>() }.isEmpty()
+            },
+            "keys" to { caller: Caller -> Caller.ROLES !in caller.attributes.keys },
+            "listed keys" to { caller: Caller -> caller.attributes.keys.none { it == Caller.ROLES } },
+            "listed entries" to { caller: Caller -> caller.attributes.none { it.key == Caller.ROLES } },
+            "size" to { caller: Caller -> caller.attributes.size == 3 },
+        )
+        lookups.forEach { (lookup, holds) ->
+            val policy = accessPolicy<DocumentState> { readWrite { caller -> allowIf(holds(caller)) } }
+            policy.read(vouched, Ownership.OWNER).assert().describedAs(lookup).isEqualTo(Unknown)
+            policy.write(vouched, Ownership.OWNER).assert().describedAs(lookup).isEqualTo(Unknown)
+            // The same caller with its roles known holds none, and the closure decides.
+            policy.read(vouched.copyWith(rolesKnown = true), Ownership.OWNER)
+                .assert().describedAs(lookup).isEqualTo(Allowed)
+        }
+        // Outside the policy the caller answers as ever.
+        vouched.hasRole("suspended").assert().isFalse()
+        vouched.attributes[Caller.ROLES].assert().isNull()
+    }
+
+    @Test
+    fun `a closure that catches exceptions around unknown role checks still decides neither way`() {
+        val caughtByRunCatching = accessPolicy<DocumentState> {
+            readWrite { caller ->
+                val blocked = runCatching { caller.hasRole("suspended") }.getOrDefault(false)
+                allowIf(!blocked)
+            }
+        }
+        val caughtByTryCatch = accessPolicy<DocumentState> {
+            readWrite { caller ->
+                val blocked = try {
+                    "suspended" in caller.roles
+                } catch (_: Exception) {
+                    false
+                }
+                allowIf(!blocked)
+            }
+        }
+        listOf(caughtByRunCatching, caughtByTryCatch).forEach { policy ->
+            policy.read(vouched, Ownership.OWNER).assert().isEqualTo(Unknown)
+            policy.write(vouched, Ownership.OWNER).assert().isEqualTo(Unknown)
+            policy.read(vouched.copyWith(rolesKnown = true), Ownership.OWNER).assert().isEqualTo(Allowed)
+            policy.write(vouched.copyWith(rolesKnown = true), Ownership.OWNER).assert().isEqualTo(Allowed)
+        }
+    }
+
+    @Test
+    fun `a closure reads every other fact of a caller whose roles are unknown`() {
+        accessPolicy<DocumentState> {
+            readWrite { caller ->
+                allOf(
+                    allowIf(caller.app == "console"),
+                    allowIf(caller.claim("departments") == "sales"),
+                    allowIf(caller.claims("departments") == listOf("sales", "hr")),
+                    allowIf(caller.claim("missing") == null && "missing" !in caller.attributes),
+                    allowIf(caller.credentialKind == CredentialKind.PERSON),
+                    allowIf(caller.subject == "alice" && caller.scope == Scope("alice") && !caller.rolesKnown),
+                    allowIf("$caller" == "$vouched"),
+                    ownerAndSpace(caller),
+                )
+            }
+        }.read(vouched, Ownership.OWNER).assert().isEqualTo(
+            AllOf(List(7) { Allowed } + Comparison(AccessAttribute.OWNER, AccessOperator.EQUAL, listOf("alice"))),
+        )
+    }
+
+    @Test
+    fun `a closure that asks another policy keeps what that one decides of unknown roles`() {
+        val roles = accessPolicy<DocumentState> { readWrite { caller -> allowIf(!caller.hasRole("suspended")) } }
+        accessPolicy<DocumentState> {
+            readWrite { caller -> anyOf(ownerAndSpace(caller), not(roles.read(caller, Ownership.OWNER))) }
+        }.read(vouched, Ownership.OWNER).assert().isEqualTo(
+            AnyOf(
+                listOf(
+                    Comparison(AccessAttribute.OWNER, AccessOperator.EQUAL, listOf("alice")),
+                    Not(Unknown),
+                ),
+            ),
+        )
+        // A closure's own failure is not taken for unknown roles.
+        assertThrownBy<IllegalStateException> {
+            accessPolicy<DocumentState> { readWrite { error("broken") } }.read(vouched, Ownership.OWNER)
+        }.hasMessageContaining("broken")
     }
 
     @Test

@@ -46,6 +46,10 @@ import me.ahoo.wow.api.annotation.Poko
  *   nor this statement reaches only the aggregates that record no owner and those that belong to their tenant
  *   ([me.ahoo.wow.api.access.ScopeAccess]). An owner rules it out, one that `Wow-Scope` names included. A [service]
  *   acting as itself, and a [crossScope] caller acting without an owner, reach the whole tenant without it.
+ * - [rolesKnown] says whether [roles] are what the principal holds, as they are of a caller an edge authenticated. A
+ *   caller rebuilt from facts that carry no roles (a service's call for a caller's request, the `Wow-Call` header) says
+ *   false and names none: an access policy that asks for a role of it decides neither way
+ *   ([me.ahoo.wow.api.access.AccessPredicate.Unknown]), so neither "has the role" nor "has it not" grants.
  *
  * A caller is the runtime's view of one request; the [Operator] is what a commit records of it ([toOperator]).
  *
@@ -60,6 +64,7 @@ class Caller @InternalWowApi constructor(
     val attributes: Map<String, List<String>> = emptyMap(),
     val service: Boolean = false,
     val tenantLevel: Boolean = false,
+    val rolesKnown: Boolean = true,
 ) {
     init {
         require(tenantId.isNotBlank()) { "A caller's tenant is not blank." }
@@ -68,6 +73,7 @@ class Caller @InternalWowApi constructor(
         require(!tenantLevel || scope.ownerId == null) {
             "A tenant-level caller has no owner; this one is owned by ${scope.ownerId}."
         }
+        require(rolesKnown || roles.isEmpty()) { "A caller whose roles are unknown carries no roles." }
     }
 
     /**
@@ -101,7 +107,7 @@ class Caller @InternalWowApi constructor(
      * The caller's roles: the values of its [ROLES] attribute, none when it has none. Wow's resolvers set it, the
      * development callers from the `Wow-Roles` header and CoSec's from the principal's roles in the request's scope,
      * and an application's own resolver puts the roles it authenticated there. A role is the identity system's name;
-     * Wow gives none a meaning.
+     * Wow gives none a meaning. None too of a caller whose roles are not known ([rolesKnown]).
      */
     val roles: List<String> get() = attributes[ROLES].orEmpty()
 
@@ -130,12 +136,13 @@ class Caller @InternalWowApi constructor(
         attributes: Map<String, List<String>> = this.attributes,
         service: Boolean = this.service,
         tenantLevel: Boolean = this.tenantLevel && scope.ownerId == null,
-    ): Caller = Caller(tenantId, scope, subject, crossScope, attributes, service, tenantLevel)
+        rolesKnown: Boolean = this.rolesKnown,
+    ): Caller = Caller(tenantId, scope, subject, crossScope, attributes, service, tenantLevel, rolesKnown)
 
     // The attributes by their names alone: their values are the principal's roles, policies and claims.
     override fun toString(): String =
         "Caller(tenantId=$tenantId, scope=$scope, subject=$subject, crossScope=$crossScope, " +
-            "attributes=${attributes.keys}, service=$service, tenantLevel=$tenantLevel)"
+            "attributes=${attributes.keys}, service=$service, tenantLevel=$tenantLevel, rolesKnown=$rolesKnown)"
 
     companion object {
         /** The tenant of a principal that has none. */
@@ -234,6 +241,7 @@ class Caller @InternalWowApi constructor(
          * [CREDENTIAL_KIND] attribute: each fails when [attributes] also names the same key, since the two would say
          * different things. [tenantLevel] states that the caller reaches its whole tenant, and fails for a [scope] that
          * names an owner. It is an argument of its own and never an attribute, so no claim a resolver copies grants it.
+         * [rolesKnown] is false for a caller rebuilt from facts that carry no roles, and fails beside any role.
          */
         @JvmStatic
         @JvmOverloads
@@ -247,6 +255,7 @@ class Caller @InternalWowApi constructor(
             roles: Collection<String> = emptyList(),
             credentialKind: CredentialKind? = null,
             tenantLevel: Boolean = false,
+            rolesKnown: Boolean = true,
         ): Caller {
             require(roles.isEmpty() || ROLES !in attributes) {
                 "A caller's roles are given once: by roles or by the attribute $ROLES, not both."
@@ -263,7 +272,7 @@ class Caller @InternalWowApi constructor(
                     if (credentialKind != null) put(CREDENTIAL_KIND, listOf(credentialKind.value))
                 }
             }
-            return Caller(tenantId, scope, subject, crossScope, all, service, tenantLevel)
+            return Caller(tenantId, scope, subject, crossScope, all, service, tenantLevel, rolesKnown)
         }
     }
 }

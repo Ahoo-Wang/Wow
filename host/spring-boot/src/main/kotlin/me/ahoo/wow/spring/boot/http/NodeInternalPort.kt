@@ -224,6 +224,7 @@ internal class NodeInternalPort {
                 callerResolver = resolveCaller,
                 readAuthorizer = queryEngine.readAuthorizer,
                 options = options,
+                targets = queryEngine.targets,
             ).and(baseRoutes)
         } ?: baseRoutes
         return InternalPort.of(

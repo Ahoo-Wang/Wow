@@ -326,6 +326,8 @@ class DatasetAccessSourcesPolicyTest {
         val bound: String? = null,
         /** What the refusal says of why the dataset is not opened; null when it is. */
         val refusal: String? = null,
+        /** Whether an unrestricted secondary/other source is still denied by [AccessQueryPolicy] under the reserved target. */
+        val sourceDenied: Boolean = false,
     )
 
     private val ownerRule = accessPolicy<CustomerState> {
@@ -362,8 +364,8 @@ class DatasetAccessSourcesPolicyTest {
             Shape("a joined source", listOf(leftMaskSource)),
             Shape("a rule that requires the owner", listOf(primaryOf(customerType, ownerRule))),
             Shape("this node's policy that requires the owner", listOf(primarySource), ownersOrders),
-            // The rows are another aggregate's, whose default rule holds the owner.
-            Shape("bound to another aggregate", listOf(grantsAll), bound = "shop.order"),
+            // The rows are another aggregate's, whose default rule holds the owner; an unrestricted RESTRICT source is still denied.
+            Shape("bound to another aggregate", listOf(grantsAll), bound = "shop.order", sourceDenied = true),
             Shape("the owner in one branch", listOf(primaryOf(customerType, ownerInOneBranch)), refusal = unheld),
             Shape("a rule that grants every row", listOf(grantsAll), refusal = unheld),
             Shape("a source that records no owner", listOf(tenants), refusal = "a crm.customer belongs to its tenant"),
@@ -422,8 +424,16 @@ class DatasetAccessSourcesPolicyTest {
             val acting = targets.of(QueryModelRef.Dataset(datasetType), caller, team)
             acting.tenantId.assert().describedAs(shape.name).isEqualTo("t-2")
             // What the query then reads is held to the target's owner, by the default rule or by the source's policy.
+            val scopeFilter = scope.evaluate(acting, context)
+            if (shape.sourceDenied) {
+                WowJson.mapper.writeValueAsString(scopeFilter).assert().describedAs(shape.name).contains("(team)")
+                assertThrows<ReadDeniedException>(shape.name) {
+                    AccessQueryPolicy(shape.policies).evaluate(acting, context)
+                }.errorCode.assert().describedAs(shape.name).isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                return
+            }
             val read = listOf(
-                scope.evaluate(acting, context),
+                scopeFilter,
                 AccessQueryPolicy(shape.policies).evaluate(acting, context),
             )
             read.joinToString(transform = WowJson.mapper::writeValueAsString).assert().describedAs(shape.name)

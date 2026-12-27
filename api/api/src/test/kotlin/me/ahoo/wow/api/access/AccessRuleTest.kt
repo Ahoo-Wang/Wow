@@ -153,6 +153,62 @@ class AccessRuleTest {
     }
 
     @Test
+    fun `a rule decides neither way by a role of a caller whose roles are unknown, and the rest of it still decides`() {
+        val vouched = Caller.of(
+            subject = "alice",
+            scope = Scope("alice"),
+            attributes = mapOf("dept" to listOf("sales")),
+            rolesKnown = false,
+        )
+        val known = vouched.copyWith(rolesKnown = true)
+        val hasRole = AccessRule.HasRole("auditor")
+        evaluateAccessRule(hasRole, vouched).assert().isEqualTo(Unknown)
+        evaluateAccessRule(AccessRule.Not(hasRole), vouched).assert().isEqualTo(Not(Unknown))
+        evaluateAccessRule(hasRole, known).assert().isEqualTo(Denied)
+        evaluateAccessRule(hasRole, Caller.of(roles = listOf("auditor"))).assert().isEqualTo(Allowed)
+
+        val own: (AccessAttribute<*, *>) -> Any? = { if (it == AccessAttribute.OWNER) "alice" else null }
+        val others: (AccessAttribute<*, *>) -> Any? = { if (it == AccessAttribute.OWNER) "bob" else null }
+        val anyOf = accessPolicy<DocumentState> { readWrite(anyOf(ownerAndSpace(), callerHasRole("auditor"))) }
+        val negated = accessPolicy<DocumentState> {
+            readWrite(anyOf(ownerAndSpace(), not(callerHasRole("suspended"))))
+        }
+        val required = accessPolicy<DocumentState> {
+            readWrite(allOf(ownerAndSpace(), not(callerHasRole("suspended"))))
+        }
+
+        /** Whether [policy] lets [caller] read, and change, an aggregate of the values [of]. */
+        fun decided(policy: AccessPolicy<DocumentState>, caller: Caller, of: (AccessAttribute<*, *>) -> Any?) = listOf(
+            policy.read(caller, Ownership.OWNER).allows(of),
+            policy.write(caller, Ownership.OWNER).allows(of),
+        )
+        decided(anyOf, vouched, own).assert().containsExactly(true, true)
+        decided(anyOf, vouched, others).assert().containsExactly(false, false)
+        decided(negated, vouched, own).assert().containsExactly(true, true)
+        decided(negated, vouched, others).assert().containsExactly(false, false)
+        decided(required, vouched, own).assert().containsExactly(false, false)
+        // The same caller with its roles known: it holds none of them.
+        decided(negated, known, others).assert().containsExactly(true, true)
+        decided(required, known, own).assert().containsExactly(true, true)
+    }
+
+    @Test
+    fun `a policy holds the attributes its rules compare, typed, and a closure's holds none`() {
+        val policy = accessPolicy<DocumentState> {
+            read(anyOf(DocumentStateAccess.LEVEL eq Level.HIGH, DocumentStateAccess.OWNER eq callerSubject()))
+            write(DocumentStateAccess.SHARED_WITH contains callerSubject())
+        }
+        policy.attributes.assert().isEqualTo(
+            mapOf(
+                "level" to DocumentStateAccess.LEVEL,
+                "owner" to DocumentStateAccess.OWNER,
+                "sharedWith" to DocumentStateAccess.SHARED_WITH,
+            ),
+        )
+        accessPolicy<DocumentState> { readWrite { allowAll() } }.attributes.assert().isEmpty()
+    }
+
+    @Test
     fun `mixed declarative and closure policy exposes readRule only when read is declarative`() {
         val mixedRead = accessPolicy<DocumentState> {
             read(DocumentStateAccess.DEPARTMENT eq callerClaim("dept"))
