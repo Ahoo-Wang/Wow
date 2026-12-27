@@ -13,64 +13,57 @@
 
 package me.ahoo.wow.spi.json
 
-import com.fasterxml.jackson.annotation.JsonFormat
-import tools.jackson.core.JsonGenerator
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.BeanProperty
-import tools.jackson.databind.JavaType
-import tools.jackson.databind.MapperFeature
 import tools.jackson.databind.SerializationConfig
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.jsontype.TypeSerializer
-import tools.jackson.databind.ser.Serializers
+import tools.jackson.databind.ser.ValueSerializerModifier
 import tools.jackson.databind.ser.jdk.ObjectArraySerializer
 import tools.jackson.databind.ser.std.StdContainerSerializer
 import tools.jackson.databind.type.ArrayType
-import tools.jackson.databind.util.ClassUtil
 
 /**
- * Replaces Jackson's [ObjectArraySerializer] for non-primitive, non-`String[]` object arrays to avoid two upstream
- * Jackson 3 defects (#11200):
+ * Wraps Jackson's stock [ObjectArraySerializer] via [ValueSerializerModifier] to avoid two upstream Jackson 3 defects
+ * (#11200) while preserving Jackson's own `_staticTyping`, `String[]`, and primitive-array decisions across versions:
  * 1. `ObjectArraySerializer._withValueTypeSerializer` calls the 4-argument constructor instead of the copy
- *    constructor, dropping `_property` (as well as `_unwrapSingle`, `_suppressableValue`, and `_suppressNulls`). When
- *    an array property carries a property-level `@JsonTypeInfo`, dynamic element lookup then contextualizes
- *    [ValueClasses.Writer] with a `null` [BeanProperty], omitting the type id.
+ *    constructor, dropping `_property`, `_unwrapSingle`, `_suppressableValue`, and `_suppressNulls`. When an array
+ *    property carries a property-level `@JsonTypeInfo`, dynamic element lookup then contextualizes
+ *    [ValueClasses.Writer] with a `null` [BeanProperty], omitting the type id; ordinary polymorphic arrays also lose
+ *    property-level `@JsonFormat`, `@JsonIgnoreProperties`, and `@JsonInclude(content = ...)`.
  * 2. `ObjectArraySerializer.serializeTypedContents` looks up dynamic element serializers by raw `Class` instead of
  *    specializing generic `_elementType` (unlike `IndexedListSerializer` and `CollectionSerializer`), erasing type
- *    arguments on elements such as `Array<Box<Bare>>`.
+ *    arguments on elements such as `Array<Box<Bare>>` and nested `Array<Array<Box<Typed>>>`.
  */
-internal object ObjectArrayWriters : Serializers.Base() {
-    override fun findArraySerializer(
+internal object ObjectArrayWriters : ValueSerializerModifier() {
+    override fun modifyArraySerializer(
         config: SerializationConfig,
-        type: ArrayType,
-        beanDescRef: BeanDescription.Supplier?,
-        formatOverrides: JsonFormat.Value?,
-        elementTypeSerializer: TypeSerializer?,
-        elementValueSerializer: ValueSerializer<Any>?,
-    ): ValueSerializer<*>? {
-        if (type.contentType.isPrimitive) return null
-        if (type.rawClass == Array<String>::class.java &&
-            (elementValueSerializer == null || ClassUtil.isJacksonStdImpl(elementValueSerializer))
-        ) {
-            return null
+        valueType: ArrayType,
+        beanDescRef: BeanDescription.Supplier,
+        serializer: ValueSerializer<*>,
+    ): ValueSerializer<*> =
+        if (serializer.javaClass == ObjectArraySerializer::class.java) {
+            Writer(serializer as ObjectArraySerializer)
+        } else {
+            serializer
         }
-        val staticTyping = elementTypeSerializer == null && (
-            config.isEnabled(MapperFeature.USE_STATIC_TYPING) ||
-                (type.useStaticType() && !type.contentType.isJavaLangObject)
-            )
-        return Writer(type.contentType, staticTyping, elementTypeSerializer, elementValueSerializer)
-    }
 
     internal class Writer : ObjectArraySerializer {
-        constructor(
-            elementType: JavaType,
-            staticTyping: Boolean,
-            vts: TypeSerializer?,
-            elementSerializer: ValueSerializer<Any>?,
-        ) : super(elementType, staticTyping, vts, elementSerializer)
+        /**
+         * `ObjectArraySerializer(src, vts)` copies `_elementType`, `_staticTyping`, and `_elementSerializer` but
+         * overwrites `_valueTypeSerializer`. Re-lookup the class-level element [TypeSerializer] on contextualization
+         * for the uncontextualized wrapper created in [modifyArraySerializer].
+         */
+        private val resolveElementTypeSerializer: Boolean
 
-        private constructor(src: ObjectArraySerializer, vts: TypeSerializer?) : super(src, vts)
+        constructor(src: ObjectArraySerializer) : super(src, null) {
+            resolveElementTypeSerializer = true
+        }
+
+        private constructor(src: ObjectArraySerializer, vts: TypeSerializer?) : super(src, vts) {
+            resolveElementTypeSerializer = false
+        }
 
         private constructor(
             src: ObjectArraySerializer,
@@ -80,7 +73,22 @@ internal object ObjectArrayWriters : Serializers.Base() {
             unwrapSingle: Boolean?,
             suppressableValue: Any?,
             suppressNulls: Boolean,
-        ) : super(src, prop, vts, valueSerializer, unwrapSingle, suppressableValue, suppressNulls)
+        ) : super(src, prop, vts, valueSerializer, unwrapSingle, suppressableValue, suppressNulls) {
+            resolveElementTypeSerializer = false
+        }
+
+        override fun createContextual(
+            ctxt: SerializationContext,
+            property: BeanProperty?,
+        ): ValueSerializer<*> {
+            if (resolveElementTypeSerializer && _valueTypeSerializer == null) {
+                val vts = ctxt.findTypeSerializer(_elementType)
+                if (vts != null) {
+                    return Writer(this, vts).createContextual(ctxt, property)
+                }
+            }
+            return super.createContextual(ctxt, property)
+        }
 
         override fun _withValueTypeSerializer(vts: TypeSerializer?): StdContainerSerializer<*> =
             Writer(this, vts)
@@ -119,39 +127,14 @@ internal object ObjectArrayWriters : Serializers.Base() {
         private fun isSameInclusion(unwrapSingle: Boolean?, suppressableValue: Any?, suppressNulls: Boolean): Boolean =
             _unwrapSingle == unwrapSingle && _suppressableValue == suppressableValue && _suppressNulls == suppressNulls
 
-        override fun serializeTypedContents(
-            value: Array<Any?>,
-            g: JsonGenerator,
+        override fun _findAndAddDynamic(
             ctxt: SerializationContext,
-        ) {
-            if (!_elementType.hasGenericTypes() || _elementType.isArrayType) {
-                super.serializeTypedContents(value, g, ctxt)
-                return
+            type: Class<*>,
+        ): ValueSerializer<Any> =
+            if (_elementType.hasGenericTypes()) {
+                _findAndAddDynamic(ctxt, ctxt.constructSpecializedType(_elementType, type))
+            } else {
+                super._findAndAddDynamic(ctxt, type)
             }
-            val typeSer = _valueTypeSerializer
-            val checkFiltering = _needToCheckFiltering(ctxt)
-            var index = 0
-            var elem: Any? = null
-            try {
-                while (index < value.size) {
-                    elem = value[index]
-                    if (elem == null) {
-                        if (!checkFiltering || !_suppressNulls) {
-                            ctxt.defaultSerializeNullValue(g)
-                        }
-                    } else {
-                        val cc = elem.javaClass
-                        val serializer = _dynamicValueSerializers.serializerFor(cc)
-                            ?: _findAndAddDynamic(ctxt, ctxt.constructSpecializedType(_elementType, cc))
-                        if (!checkFiltering || _shouldSerializeElement(ctxt, elem, serializer)) {
-                            serializer.serializeWithType(elem, g, ctxt, typeSer)
-                        }
-                    }
-                    index++
-                }
-            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-                wrapAndThrow(ctxt, e, elem, index)
-            }
-        }
     }
 }

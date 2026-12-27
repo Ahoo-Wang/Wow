@@ -98,7 +98,7 @@ internal object ValueClasses {
 
         override fun setupModule(context: SetupContext) {
             context.addSerializers(Writers)
-            context.addSerializers(ObjectArrayWriters)
+            context.addSerializerModifier(ObjectArrayWriters)
             context.addDeserializers(Readers)
         }
     }
