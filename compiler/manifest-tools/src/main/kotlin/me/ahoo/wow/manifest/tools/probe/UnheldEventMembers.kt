@@ -141,9 +141,8 @@ internal object UnheldEventMembers {
             "mapped synthetic probe values to a fallback constant. Verify that the event log preserves $memberName."
 
     private fun undecidedWarning(type: JavaType, memberName: String, valueType: Class<*>): String =
-        "The build could not verify ${type.rawClass.name}#$memberName by a snapshot round trip: no distinct sample " +
-            "value could be constructed for ${valueType.name}. Verify that the event log preserves " +
-            "$memberName."
+        "The build could not decide by a snapshot round trip whether ${type.rawClass.name}#$memberName " +
+            "(${valueType.name}) is preserved. Verify that the event log preserves $memberName."
 
     private sealed interface CustomOutcome {
         data object Survived : CustomOutcome

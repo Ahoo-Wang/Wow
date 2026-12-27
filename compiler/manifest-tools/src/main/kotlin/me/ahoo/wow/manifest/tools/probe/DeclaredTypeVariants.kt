@@ -13,14 +13,14 @@
 
 package me.ahoo.wow.manifest.tools.probe
 
-import com.fasterxml.jackson.annotation.JsonAnyGetter
-import com.fasterxml.jackson.annotation.JsonAnySetter
 import me.ahoo.wow.manifest.tools.model.attempt
 import me.ahoo.wow.manifest.tools.probe.DeclaredTypeSamples.PropertySample
 import me.ahoo.wow.manifest.tools.probe.DeclaredTypeSamples.Sample
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.introspect.AnnotatedField
 import tools.jackson.databind.introspect.AnnotatedMember
+import tools.jackson.databind.introspect.AnnotatedMethod
 import java.lang.reflect.Constructor
 import java.lang.reflect.Modifier
 import java.math.BigDecimal
@@ -253,7 +253,7 @@ internal object DeclaredTypeVariants {
         }
     }
 
-    private fun containerInnerType(containerType: JavaType): JavaType? {
+    internal fun containerInnerType(containerType: JavaType): JavaType? {
         val raw = containerType.rawClass
         return when {
             raw == Optional::class.java || raw == AtomicReference::class.java -> containerType.referencedType
@@ -303,10 +303,15 @@ internal object DeclaredTypeVariants {
         return PropertySample.Ready(ownerSample.value, installed, reader, ownerSample.trusted && propSample.trusted)
     }
 
-    /** Whether [value] holds the synthetic probe text `"wowprobe1"` / `"wowprobe2"` directly or inside a member/container. */
+    private val SYNTHETIC_TEXTS = setOf(PROBE_TEXT, PROBE_TEXT_ALT, "__wow_probe__", "-wow-probe")
+
+    fun isSyntheticString(text: String): Boolean =
+        text in SYNTHETIC_TEXTS || "-wow-probe" in text || "__wow_probe__" in text
+
+    /** Whether [value] holds synthetic probe text (`wowprobe1`, `__wow_probe__`, `-wow-probe`, etc.). */
     fun valueContainsSyntheticText(value: Any?, seen: IdentityHashMap<Any, Boolean> = IdentityHashMap()): Boolean {
         if (value == null) return false
-        if (value is String) return value == PROBE_TEXT || value == PROBE_TEXT_ALT
+        if (value is String) return isSyntheticString(value)
         if (seen.put(value, true) != null) return false
         return when (value) {
             is Optional<*> -> value.isPresent && valueContainsSyntheticText(value.get(), seen)
@@ -359,63 +364,40 @@ internal object DeclaredTypeVariants {
     @Suppress("UNCHECKED_CAST")
     fun installAnyEntry(ownerType: JavaType, key: String, entry: Sample): Sample? {
         val owner = DeclaredTypeSamples.sample(ownerType) ?: return null
-        val raw = ownerType.rawClass
-        val setterMethod = generateSequence<Class<*>>(raw) { it.superclass }
-            .takeWhile { it != Any::class.java }
-            .flatMap { it.declaredMethods.asSequence() }
-            .firstOrNull { it.isAnnotationPresent(JsonAnySetter::class.java) && it.parameterCount == 2 }
-        if (setterMethod != null) {
-            attempt {
-                setterMethod.isAccessible = true
-                setterMethod.invoke(owner.value, key, entry.value)
+        val setter = attempt {
+            StateJson.mapper._deserializationContext().introspectBeanDescription(ownerType).findAnySetterAccessor()
+        } ?: return null
+        val ok = when (setter) {
+            is AnnotatedMethod -> attempt {
+                setter.annotated.isAccessible = true
+                setter.annotated.invoke(owner.value, key, entry.value)
                 true
-            } ?: return null
-            return Sample(owner.value, owner.trusted && entry.trusted)
-        }
-        val setterField = generateSequence<Class<*>>(raw) { it.superclass }
-            .takeWhile { it != Any::class.java }
-            .flatMap { it.declaredFields.asSequence() }
-            .firstOrNull { it.isAnnotationPresent(JsonAnySetter::class.java) }
-        if (setterField != null) {
-            val map = attempt {
-                setterField.isAccessible = true
-                setterField.get(owner.value) as? MutableMap<Any?, Any?>
-            } ?: return null
-            attempt {
-                map[key] = entry.value
-                true
-            } ?: return null
-            return Sample(owner.value, owner.trusted && entry.trusted)
-        }
-        return null
+            }
+            is AnnotatedField -> {
+                val map = attempt {
+                    setter.annotated.isAccessible = true
+                    setter.annotated.get(owner.value) as? MutableMap<Any?, Any?>
+                }
+                map?.let { target ->
+                    attempt {
+                        target[key] = entry.value
+                        true
+                    }
+                }
+            }
+            else -> null
+        } ?: return null
+        return if (ok) Sample(owner.value, owner.trusted && entry.trusted) else null
     }
 
     /** Reads [key] back from [owner]'s `@JsonAnyGetter` map if present (#10389). */
     fun readAnyEntry(owner: Any, key: String): Any? {
-        val raw = owner.javaClass
-        val getterMethod = generateSequence<Class<*>>(raw) { it.superclass }
-            .takeWhile { it != Any::class.java }
-            .flatMap { it.declaredMethods.asSequence() }
-            .firstOrNull { it.isAnnotationPresent(JsonAnyGetter::class.java) && it.parameterCount == 0 }
-        if (getterMethod != null) {
-            val map = attempt {
-                getterMethod.isAccessible = true
-                getterMethod.invoke(owner) as? Map<*, *>
-            }
-            return map?.get(key)
-        }
-        val getterField = generateSequence<Class<*>>(raw) { it.superclass }
-            .takeWhile { it != Any::class.java }
-            .flatMap { it.declaredFields.asSequence() }
-            .firstOrNull { it.isAnnotationPresent(JsonAnyGetter::class.java) }
-        if (getterField != null) {
-            val map = attempt {
-                getterField.isAccessible = true
-                getterField.get(owner) as? Map<*, *>
-            }
-            return map?.get(key)
-        }
-        return null
+        val type = StateJson.mapper.constructType(owner.javaClass)
+        val getter = attempt {
+            StateJson.mapper._serializationContext().introspectBeanDescription(type).findAnyGetter()
+        } ?: return null
+        val map = attempt { getter.getValue(owner) as? Map<*, *> }
+        return map?.get(key)
     }
 
     /** Alternative domain-shaped string instances for retrying a format-checking codec (#10389). */

@@ -431,12 +431,16 @@ internal object DeclaredTypeProbe {
                 sample,
             )
         }
+        siblingFailureOutcome(failure, propertyCheck, unprobedKey, unprobedLabel)?.let {
+            return ProbeResult(it, sample)
+        }
         val hardRefuse = DeclaredTypeFailures.isHardRefuse(failure)
         val missingReader = !writing && DeclaredTypeFailures.isMissingReaderFailure(
             failure,
             target.wireType,
             reader,
             propertyCheck?.wireName,
+            propertyCheck?.isAnyEntry == true,
         )
         val syntheticRejection = !hardRefuse &&
             !missingReader &&
@@ -456,6 +460,22 @@ internal object DeclaredTypeProbe {
         return ProbeResult(outcome, sample)
     }
 
+    private fun siblingFailureOutcome(
+        failure: Throwable,
+        propertyCheck: PropertyCheck?,
+        unprobedKey: String,
+        unprobedLabel: String,
+    ): Outcome? {
+        if (propertyCheck == null || propertyCheck.isAnyEntry) return null
+        val failingProp = DeclaredTypeFailures.failingTopProperty(failure) ?: return null
+        if (failingProp == propertyCheck.wireName || failingProp == propertyCheck.internalName) return null
+        return Outcome.Unprobed(
+            unprobedKey,
+            unprobedLabel,
+            "a sibling property ($failingProp) failed during owner round trip (${UnprobedClasses.summary(failure)})",
+        )
+    }
+
     private fun isSyntheticFormatRejection(
         failure: Throwable,
         sample: Sample,
@@ -466,7 +486,14 @@ internal object DeclaredTypeProbe {
         retrying: Boolean,
     ): Boolean {
         val value = propertyCheck?.expectedValue ?: sample.value
-        if (!retrying && !DeclaredTypeVariants.valueContainsSyntheticText(value)) return false
+        val hasSynthetic = retrying || DeclaredTypeFailures.hasSyntheticTextForCodec(
+            value,
+            target.wireType,
+            reader,
+            propertyCheck?.wireName,
+            writing,
+        )
+        if (!hasSynthetic) return false
         return writing || DeclaredTypeFailures.isCustomReader(
             target.wireType,
             reader,

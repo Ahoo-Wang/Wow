@@ -23,6 +23,7 @@ import tools.jackson.databind.json.JsonMapper
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
+import java.math.BigDecimal
 import kotlin.reflect.KFunction
 import kotlin.reflect.KParameter
 import kotlin.reflect.full.memberProperties
@@ -49,7 +50,7 @@ internal object DeclaredTypeFidelity {
         val baseBack: Any,
     )
 
-    private enum class MemberOutcome { PRESERVED, LOST, UNDECIDED }
+    private enum class MemberOutcome { PRESERVED, CANONICALIZED, LOST, UNDECIDED }
 
     sealed interface MemberResult {
         data object Preserved : MemberResult
@@ -118,7 +119,7 @@ internal object DeclaredTypeFidelity {
                         "across a JSON round trip"
                     ) to anyUndecided
                 MemberOutcome.UNDECIDED -> anyUndecided = true
-                MemberOutcome.PRESERVED -> Unit
+                MemberOutcome.PRESERVED, MemberOutcome.CANONICALIZED -> Unit
             }
         }
         return null to anyUndecided
@@ -136,7 +137,7 @@ internal object DeclaredTypeFidelity {
                         "across a JSON round trip",
                 )
                 MemberOutcome.UNDECIDED -> anyUndecided = true
-                MemberOutcome.PRESERVED -> Unit
+                MemberOutcome.PRESERVED, MemberOutcome.CANONICALIZED -> Unit
             }
         }
         return if (anyUndecided) {
@@ -182,7 +183,7 @@ internal object DeclaredTypeFidelity {
             if (variants.hadUnvaried || variants.variants.isEmpty()) anyUndecided = true
             for (variant in variants.variants) {
                 val args = baseArgs.toMutableList().also { it[index] = variant.value }
-                when (val result = probeJavaCtorVariant(ctx, ctor, args, fields)) {
+                when (val result = probeJavaCtorVariant(ctx, ctor, args, fields, paramTypes[index])) {
                     is MemberResult.Refused -> return result
                     is MemberResult.Unprobed -> anyUndecided = true
                     MemberResult.Preserved -> Unit
@@ -201,6 +202,7 @@ internal object DeclaredTypeFidelity {
         ctor: Constructor<*>,
         args: List<Any>,
         fields: List<Field>,
+        paramType: JavaType,
     ): MemberResult {
         val rebuilt = attempt { ctor.newInstance(*args.toTypedArray()) } ?: return MemberResult.Unprobed("")
         val changedField = fields.firstOrNull { field ->
@@ -211,8 +213,10 @@ internal object DeclaredTypeFidelity {
             MemberOutcome.LOST -> MemberResult.Refused(
                 "its custom serializer/reader does not preserve member ${changedField.name} across a JSON round trip",
             )
-            MemberOutcome.UNDECIDED -> MemberResult.Unprobed("")
             MemberOutcome.PRESERVED -> MemberResult.Preserved
+            MemberOutcome.CANONICALIZED ->
+                if (acceptsCanonicalized(paramType.rawClass)) MemberResult.Preserved else MemberResult.Unprobed("")
+            MemberOutcome.UNDECIDED -> MemberResult.Unprobed("")
         }
     }
 
@@ -261,30 +265,31 @@ internal object DeclaredTypeFidelity {
         slot: StateSnapshotProbe.Slot,
     ): Pair<MemberOutcome, String?> {
         val v1 = attempt { slot.read(ctx.baseValue) }
-        val back1 = attempt { slot.read(ctx.baseBack) }
-        val baseDiffers = !StateSnapshotProbe.valuesEqual(v1, back1)
+        val baseDiffers = !canonicalEqual(v1, attempt { slot.read(ctx.baseBack) })
         val resolved = DeclaredTypeLeafVariants.leafVariants(slot.valueType, v1, 0, prefix = name)
-        var anyFailed = resolved.hadUnvaried || resolved.variants.isEmpty()
-        var anySurvived = false
-        for (variant in resolved.variants) {
-            val fresh = freshCopy(ctx)
-            if (fresh == null) {
-                anyFailed = true
-                continue
-            }
-            val changed = attempt {
-                slot.write(fresh, variant.value)
-                slot.read(fresh)
-            }
-            if (StateSnapshotProbe.valuesEqual(changed, v1)) continue
-            when (probeVariant(ctx, fresh, changed, slot.read)) {
-                MemberOutcome.LOST -> return MemberOutcome.LOST to (variant.memberName ?: name)
-                MemberOutcome.UNDECIDED -> anyFailed = true
-                MemberOutcome.PRESERVED -> anySurvived = true
-            }
+        return runMemberVariants(
+            resolved,
+            name,
+            baseDiffers,
+            acceptsCanonicalized(slot.valueType.rawClass)
+        ) { altValue ->
+            tryMutableVariant(ctx, slot, v1, altValue)
         }
-        val outcome = if (baseDiffers && (anyFailed || !anySurvived)) MemberOutcome.UNDECIDED else MemberOutcome.PRESERVED
-        return outcome to null
+    }
+
+    private fun tryMutableVariant(
+        ctx: Context,
+        slot: StateSnapshotProbe.Slot,
+        v1: Any?,
+        altValue: Any,
+    ): MemberOutcome? {
+        val fresh = freshCopy(ctx) ?: return MemberOutcome.UNDECIDED
+        val changed = attempt {
+            slot.write(fresh, altValue)
+            slot.read(fresh)
+        }
+        if (StateSnapshotProbe.valuesEqual(changed, v1)) return null
+        return probeVariant(ctx, fresh, changed, slot.read)
     }
 
     private fun checkCtorVal(ctx: Context, name: String, param: KParameter): Pair<MemberOutcome, String?> {
@@ -292,14 +297,27 @@ internal object DeclaredTypeFidelity {
         val paramType = StateSnapshotProbe.resolveKType(param.type, ctx.instanceType.bindings)
         if (propReader == null || paramType == null) return MemberOutcome.PRESERVED to null
         val v1 = attempt { propReader(ctx.baseValue) }
-        val baseDiffers = !StateSnapshotProbe.valuesEqual(v1, attempt { propReader(ctx.baseBack) })
+        val baseDiffers = !canonicalEqual(v1, attempt { propReader(ctx.baseBack) })
         val resolved = DeclaredTypeLeafVariants.leafVariants(paramType, v1, 0, prefix = name)
+        return runMemberVariants(resolved, name, baseDiffers, acceptsCanonicalized(paramType.rawClass)) { altValue ->
+            tryCtorVariant(ctx, name, v1, altValue, propReader)
+        }
+    }
+
+    private fun runMemberVariants(
+        resolved: DeclaredTypeLeafVariants.ParamVariants,
+        fallbackName: String,
+        baseDiffers: Boolean,
+        scalar: Boolean,
+        tryVariant: (Any) -> MemberOutcome?,
+    ): Pair<MemberOutcome, String?> {
         var anyFailed = resolved.hadUnvaried || resolved.variants.isEmpty()
         var anySurvived = false
         for (variant in resolved.variants) {
-            when (tryCtorVariant(ctx, name, v1, variant.value, propReader)) {
-                MemberOutcome.LOST -> return MemberOutcome.LOST to (variant.memberName ?: name)
+            when (tryVariant(variant.value)) {
+                MemberOutcome.LOST -> return MemberOutcome.LOST to (variant.memberName ?: fallbackName)
                 MemberOutcome.UNDECIDED -> anyFailed = true
+                MemberOutcome.CANONICALIZED -> if (scalar) anySurvived = true else anyFailed = true
                 MemberOutcome.PRESERVED -> anySurvived = true
                 null -> Unit
             }
@@ -331,13 +349,26 @@ internal object DeclaredTypeFidelity {
         val (json2, back2) = roundTrip(ctx.command, ctx.instanceType, ctx.wireType, mutated, ctx.reader)
             ?: return MemberOutcome.UNDECIDED
         val readBack2 = attempt { readMember(back2) }
-        if (StateSnapshotProbe.valuesEqual(readBack2, expectedMember)) return MemberOutcome.PRESERVED
+        if (canonicalEqual(readBack2, expectedMember)) return MemberOutcome.PRESERVED
         val back1 = attempt { readMember(ctx.baseBack) }
         if (StateSnapshotProbe.valuesEqual(readBack2, back1) || sameJson(ctx.baseJson, json2, ctx.reader)) {
             return MemberOutcome.LOST
         }
-        return MemberOutcome.PRESERVED
+        return MemberOutcome.CANONICALIZED
     }
+
+    private fun canonicalEqual(a: Any?, b: Any?): Boolean =
+        (a is BigDecimal && b is BigDecimal && a.compareTo(b) == 0) || StateSnapshotProbe.valuesEqual(a, b)
+
+    private fun acceptsCanonicalized(raw: Class<*>): Boolean =
+        isScalarType(raw) || attempt { raw.getMethod("equals", Any::class.java).declaringClass == Any::class.java } == true
+
+    private fun isScalarType(raw: Class<*>): Boolean =
+        raw.isPrimitive ||
+            raw.isEnum ||
+            raw == String::class.java ||
+            Number::class.java.isAssignableFrom(raw) ||
+            DeclaredTypeVariants.cleanScalar(raw, alt = false) != null
 
     /**
      * Verifies a declared property whose read-back value did not equal [expectedValue] by comparing its written JSON

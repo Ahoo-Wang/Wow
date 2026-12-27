@@ -263,9 +263,8 @@ internal object UnheldStateMembers {
     }
 
     private fun unprobedCustomWarning(type: JavaType, member: Assignable): String =
-        "The build could not verify ${type.rawClass.name}#${member.name} by a snapshot round trip: no distinct " +
-            "sample value could be constructed for ${member.valueType.name}. Verify that snapshots " +
-            "preserve ${member.name}."
+        "The build could not decide by a snapshot round trip whether ${type.rawClass.name}#${member.name} " +
+            "(${member.valueType.name}) is preserved. Verify that snapshots preserve ${member.name}."
 
     /**
      * Probes assignable members of an object whose reader is a custom deserializer or converter ([Node.ReaderKind.CUSTOM],

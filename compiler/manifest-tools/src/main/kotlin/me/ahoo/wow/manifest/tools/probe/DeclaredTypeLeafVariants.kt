@@ -26,8 +26,8 @@ import kotlin.reflect.full.primaryConstructor
 import java.lang.reflect.Array as JvmArray
 
 /**
- * Single-leaf variant generator for [DeclaredTypeFidelity] (#10389): recurses into containers, references, arrays,
- * and public Kotlin constructors so each variant changes exactly one leaf value at a time.
+ * Single-leaf variant generator for [DeclaredTypeFidelity] (#10389): recurses into containers, maps (varying both
+ * keys and values), references, arrays, and public Kotlin constructors so each variant changes one leaf at a time.
  */
 internal object DeclaredTypeLeafVariants {
     private const val MAX_VARIANT_DEPTH = 2
@@ -119,12 +119,16 @@ internal object DeclaredTypeLeafVariants {
         depth: Int,
         prefix: String?,
     ): ParamVariants {
-        val innerType = containerInnerType(type)
+        if (Map::class.java.isAssignableFrom(type.rawClass) && current is Map<*, *> && current.isNotEmpty()) {
+            return mapLeafVariants(type, current, depth, prefix)
+        }
+        val innerType = DeclaredTypeVariants.containerInnerType(type)
         val firstElement = firstElementOf(current)
         if (innerType != null && firstElement != null) {
             val sub = leafVariants(innerType, firstElement, depth + 1, prefix)
             val wrapped = sub.variants.mapNotNull { sv ->
-                val container = wrapVariantContainer(type, current, sv.value) ?: return@mapNotNull null
+                val container = DeclaredTypeVariants.wrapContainer(type, Sample(sv.value, trusted = true))?.value
+                    ?: return@mapNotNull null
                 Variant(sv.memberName, container, confirmed = sv.confirmed)
             }
             if (wrapped.isNotEmpty() || sub.hadUnvaried) {
@@ -137,14 +141,51 @@ internal object DeclaredTypeLeafVariants {
         return ParamVariants(listOf(Variant(prefix, fallback, confirmed = true)), hadUnvaried = false)
     }
 
-    private fun containerInnerType(type: JavaType): JavaType? {
-        val raw = type.rawClass
-        return when {
-            raw == Optional::class.java || raw == AtomicReference::class.java -> type.referencedType
-            raw.isArray || Map::class.java.isAssignableFrom(raw) -> type.contentType
-            Collection::class.java.isAssignableFrom(raw) || raw == Iterable::class.java ->
-                type.contentType ?: type.findTypeParameters(Iterable::class.java).firstOrNull()
-            else -> null
+    private fun mapLeafVariants(
+        type: JavaType,
+        current: Map<*, *>,
+        depth: Int,
+        prefix: String?,
+    ): ParamVariants {
+        val entry = current.entries.first()
+        val keyPrefix = if (prefix != null) "$prefix.key" else "key"
+        val keyPart = mapSideVariants(type.keyType, entry.key, depth, keyPrefix) { altKey ->
+            buildSingleEntryMap(type, altKey, entry.value)
+        }
+        val valPart = mapSideVariants(type.contentType, entry.value, depth, prefix) { altVal ->
+            buildSingleEntryMap(type, entry.key, altVal)
+        }
+        return ParamVariants(keyPart.variants + valPart.variants, keyPart.hadUnvaried || valPart.hadUnvaried)
+    }
+
+    private fun mapSideVariants(
+        sideType: JavaType?,
+        currentSide: Any?,
+        depth: Int,
+        prefix: String?,
+        wrap: (Any) -> Any?,
+    ): ParamVariants {
+        if (sideType == null || currentSide == null) return ParamVariants(emptyList(), hadUnvaried = true)
+        val sub = leafVariants(sideType, currentSide, depth + 1, prefix)
+        var hadUnvaried = sub.hadUnvaried || sub.variants.isEmpty()
+        val variants = mutableListOf<Variant>()
+        sub.variants.forEach { sideVariant ->
+            val map = wrap(sideVariant.value)
+            if (map == null) {
+                hadUnvaried = true
+            } else {
+                variants += Variant(sideVariant.memberName ?: prefix, map, sideVariant.confirmed)
+            }
+        }
+        return ParamVariants(variants, hadUnvaried)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun buildSingleEntryMap(type: JavaType, key: Any?, value: Any?): Any? {
+        val map = DeclaredTypeSamples.emptyContainer(type) as? MutableMap<Any?, Any?> ?: return null
+        return attempt {
+            map[key] = value
+            map
         }
     }
 
@@ -156,16 +197,6 @@ internal object DeclaredTypeLeafVariants {
         current is Map<*, *> -> current.entries.firstOrNull()?.value
         current.javaClass.isArray -> if (JvmArray.getLength(current) > 0) JvmArray.get(current, 0) else null
         else -> null
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    private fun wrapVariantContainer(containerType: JavaType, current: Any?, element: Any): Any? {
-        if (Map::class.java.isAssignableFrom(containerType.rawClass) && current is Map<*, *> && current.isNotEmpty()) {
-            val map = DeclaredTypeSamples.emptyContainer(containerType) as? MutableMap<Any?, Any?> ?: return null
-            val key = current.entries.first().key
-            return attempt { map[key] = element }?.let { map }
-        }
-        return DeclaredTypeVariants.wrapContainer(containerType, Sample(element, trusted = true))?.value
     }
 
     fun publicKotlinCtor(raw: Class<*>): KFunction<Any>? {
