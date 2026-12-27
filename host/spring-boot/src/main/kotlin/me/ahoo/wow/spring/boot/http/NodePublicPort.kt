@@ -412,7 +412,8 @@ internal class NodePublicPort {
         }
         val own = mappers.orderedStream().toList()
         val jobs = node.schedules::jobScopeOf
-        return parkedRoutes(node.parked, manifest, authorizer, callers, options, own, access, jobs)
+        val keys = node.listingKeys
+        return parkedRoutes(node.parked, manifest, authorizer, callers, options, own, access, keys, jobs)
     }
 
     /**

@@ -328,6 +328,10 @@ class ServiceNode @InternalWowApi constructor(
     @InternalWowApi
     val parked: ParkedOps get() = assembly.parked
 
+    /** What seals the cursors of a listing of the [parked] entries, so that every node of the service continues it. */
+    @InternalWowApi
+    val listingKeys: ListingKeys get() = assembly.listingKeys
+
     /**
      * Manual operational triggers for `@OnSchedule` jobs and aggregate pending timers, served on the public port when
      * `wow.http.ops.enabled` is true.

@@ -184,22 +184,10 @@ private class OperatorNode(private val case: OperatorCase) {
             else -> answer.status != NOT_FOUND && answer.status != FORBIDDEN
         }
         if (reached) {
-            val expectedStatuses = if (!case.reads && column in setOf(
-                    OperatorColumn.MARK_RECOVERABLE,
-                    OperatorColumn.APPLY_RETRY_SPEC,
-                )
-            ) {
-                setOf(NO_CONTENT)
-            } else {
-                setOf(OK, ACCEPTED)
-            }
-            check(answer.status in expectedStatuses) { "$column answered ${answer.status}: ${answer.body}" }
+            check(answer.status in setOf(OK, ACCEPTED)) { "$column answered ${answer.status}: ${answer.body}" }
             check(asked.toSet() == setOf("$REF")) { "$column was authorized on $asked." }
             if (!case.reads && column.changes) {
-                val payload = answer.body?.toString().orEmpty()
-                check("c-1 failed" !in payload && "fromVersion" !in payload && "failedAt" !in payload) {
-                    "$column leaked entry details to a write-only caller: $payload"
-                }
+                checkTellsNothing(column, answer)
             }
             return OperatorAnswer.REACHED
         }
@@ -212,6 +200,23 @@ private class OperatorNode(private val case: OperatorCase) {
             return OperatorAnswer.FORBIDDEN
         }
         return OperatorAnswer.NOT_THERE
+    }
+
+    /**
+     * Checks that [column]'s [answer] tells a caller that may change the cart, and not read it, nothing of what its
+     * entry holds: a mark and a spec, which answer the entry, answer 200 with what the request named it by alone.
+     */
+    private fun checkTellsNothing(column: OperatorColumn, answer: Answer) {
+        val payload = answer.body?.toString().orEmpty()
+        check("c-1 failed" !in payload && "fromVersion" !in payload && "failedAt" !in payload) {
+            "$column leaked entry details to a write-only caller: $payload"
+        }
+        if (column == OperatorColumn.MARK_RECOVERABLE || column == OperatorColumn.APPLY_RETRY_SPEC) {
+            check(answer.status == OK) { "$column answered ${answer.status}: $payload" }
+            check(answer.body!!.propertyNames().toSet() == setOf("subscription", "aggregate")) {
+                "$column answered a write-only caller more, or less, than the entry's name: $payload"
+            }
+        }
     }
 
     private fun listed(answer: Answer): Boolean {
@@ -261,7 +266,6 @@ private class OperatorNode(private val case: OperatorCase) {
         const val NAME = "CartProjector.onAdded"
         const val OK = 200
         const val ACCEPTED = 202
-        const val NO_CONTENT = 204
         const val FORBIDDEN = 403
         const val NOT_FOUND = 404
         val REF = cartType.ref(TENANT, CART)

@@ -46,7 +46,8 @@ import tools.jackson.databind.JsonNode
  * Whether the caller of an operator's route reaches the aggregate the route is on: a parked entry's ([parkedRoutes]) or
  * a timer's or a job's ([scheduleOpsRoutes]). It is the boundary the aggregate's own reads and commands keep, its
  * tenant, owner, space and access policy, so an operator's role opens no aggregate the caller could not read or change
- * itself. A route asks it before its authorizer, and answers a refusal as it answers an aggregate that is not there.
+ * itself. A route asks it before its authorizer, and answers an aggregate its caller may not read as one that is not
+ * there, and a change of one it may only read with 403 `wow.auth.forbidden`.
  */
 @InternalWowApi
 fun interface OpsAggregateAccess {

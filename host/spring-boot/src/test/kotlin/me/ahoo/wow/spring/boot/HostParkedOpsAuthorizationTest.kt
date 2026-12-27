@@ -13,17 +13,24 @@
 
 package me.ahoo.wow.spring.boot
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.http.ops.OpsPaths
 import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.node.BackendFactory
+import me.ahoo.wow.runtime.node.InMemoryBackends
+import me.ahoo.wow.runtime.node.ListingKeys
 import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.spi.auth.Authorization
+import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spring.boot.HostQueryFixtures.eventually
 import me.ahoo.wow.spring.boot.HostQueryFixtures.openAccount
 import me.ahoo.wow.spring.boot.http.NodePublicPort.Companion.operationalCommands
@@ -172,6 +179,63 @@ class HostParkedOpsAuthorizationTest {
             act(OpsPaths.RETRY, auditor).assert().isEqualTo(403)
             act(OpsPaths.ENTRY, staff("operator")).assert().isEqualTo(404)
             act(OpsPaths.RETRY, staff("operator")).assert().isEqualTo(404)
+        }
+    }
+
+    @Test
+    fun `two hosts over the same stores each go on with the listing the other began`() {
+        fun start() = startHost(
+            "spring.profiles.active" to "dev",
+            "wow.http.ops.enabled" to true,
+            "wow.subscription.parked.max-retries" to 0,
+            sources = listOf(
+                HostTestApp::class.java,
+                OperatorRoleConfig::class.java,
+                AlwaysParkSubscription::class.java,
+                SharedStores::class.java,
+            ),
+        )
+        val stores = SharedStores.BACKENDS.backends(BANK)
+        val operator = mapOf(DevelopmentHeaders.USER to "olivia", DevelopmentHeaders.ROLES to "operator")
+        start().use { one ->
+            start().use { two ->
+                runBlocking {
+                    listOf("a-1", "a-2", "a-3").forEach { id ->
+                        val ref = AggregateType(BANK, "account").ref(Caller.DEFAULT_TENANT, id)
+                        stores.ledger.replace(
+                            null,
+                            ParkedAggregate(SubscriptionId(BANK, "always-park"), ref, 0, 1, "$id failed", 1L),
+                        )
+                    }
+                }
+                val shown = ArrayList<String>()
+                var after = ""
+                listOf(one, two, one).forEach { host ->
+                    val listing = """{"subscription":"$BANK.always-park","limit":1$after}"""
+                    val page = host.post("${OpsPaths.PARKED}/${OpsPaths.LIST}", listing, operator)
+                    page.status.assert().describedAs("${page.body}").isEqualTo(200)
+                    shown += page.body!!["entries"].toList().map { it["aggregate"]["id"].asString() }
+                    val next = page.body["next"].takeUnless { it.isNull }?.asString()
+                    after = if (next == null) "" else ""","after":"$next""""
+                }
+                shown.assert().containsExactly("a-1", "a-2", "a-3")
+                after.assert().isEmpty()
+                // Each sealed a cursor, with a key of its own that it recorded for the other.
+                runBlocking { stores.leases.members(one.node.service, ListingKeys.MEMBERSHIP) }
+                    .map { it.node.substringBeforeLast('/') }.assert()
+                    .containsExactlyInAnyOrder(one.node.node, two.node.node)
+            }
+        }
+    }
+
+    /** Stores in memory that every host given them shares, as the nodes of a service share a database. */
+    @Configuration(proxyBeanMethods = false)
+    class SharedStores {
+        @Bean
+        fun sharedBackends(): BackendFactory = BACKENDS
+
+        companion object {
+            val BACKENDS = InMemoryBackends()
         }
     }
 

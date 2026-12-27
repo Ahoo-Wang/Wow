@@ -41,6 +41,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublicRoutes
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.node.ListingKeys
 import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.runtime.node.ParkedView
 import me.ahoo.wow.spi.SystemCommandGroups
@@ -54,7 +55,6 @@ import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
-import org.springframework.web.reactive.function.server.buildAndAwait
 import org.springframework.web.reactive.function.server.coRouter
 import tools.jackson.databind.JsonNode
 import kotlin.time.Duration
@@ -81,7 +81,8 @@ import kotlin.time.Duration
  *   `POST /wow/ops/parked/apply-retry-spec` (`"maxRetries": 5, "initialBackoff": "1m", "claimTtl": "2m"`, each duration
  *   written as the ops context's `ApplyRetrySpec` and the configuration write one, `500ms`, `1h 30m` or `PT3M`; a
  *   member left out keeps the value the entry is retried by now): 9.x's `MarkRecoverable` and `ApplyRetrySpec`,
- *   answering the entry. Their body's `failedAt`, which the console always sends, names the parking as a retry's
+ *   answering 200 with the entry as they left it, or with its `subscription` and `aggregate` alone to a caller that may
+ *   not read it (4 below). Their body's `failedAt`, which the console always sends, names the parking as a retry's
  *   does, checked in the ledger's own write (409 `wow.ledger.stale` for another); left out, they act on whichever
  *   parking is there.
  *
@@ -102,19 +103,23 @@ import kotlin.time.Duration
  *    of a context runs for, null for one it does not know, which is taken as such a job.
  * 4. The parked aggregate is one the caller itself reaches ([access]), to read it for a read and to change it for an
  *    action: by its owner, its space and its access policy. An aggregate the caller may not read is a 404; one it may
- *    read but not change is a 403 `wow.auth.forbidden`. Actions include the entry (and stale `failedAt`) in their
- *    response only when the caller may also read the entry; `mark-recoverable` and `apply-retry-spec` answer `204`
- *    otherwise. A host gives the node's ([OpsAggregateAccess.of]); the default checks the tenant alone.
+ *    read but not change is a 403 `wow.auth.forbidden`. An action answers what the entry holds only to a caller that
+ *    may read it too, as a listing and `entry` decide it, by this rule and by 5: to any other, a retry and a skip leave
+ *    `entry` out, a mark and a spec answer what the request named alone, and a stale one does not tell when the entry
+ *    was parked. That is decided before the action changes anything. A host gives the node's
+ *    ([OpsAggregateAccess.of]); the default checks the tenant alone.
  * 5. [authorizer] authorizes it: the four actions as the system commands [OpsCommands] names on the parked aggregate (a
  *    [CommandAction] without creation, in the caller's scope), so a CoSec policy guards them as it guards a command,
  *    and CoSec's WebFilter can guard the routes by their paths (one per action) too; the reads the same way, as
  *    `wow.ledger.Read` ([OpsPaths.READ]) on each entry's aggregate, since an entry shows its failure's message.
  *
- * A listing leaves out the entries that 4 or 5 keeps from the caller, and reads on past them until its page is full,
- * the ledger ends, or it has read at most `max(limit + 1, 1000)` entries. Its `next` tells nothing of what it left out:
- * it names the last entry shown when the page is full and another readable entry follows, is null at the end, and is a
- * stateless continuation cursor (`p1.<base64url>`) encoding only the last shown entry (or none) and the count of
- * skipped unreadable entries when the scan bound stops on hidden entries ([ParkedCursors]), so any node can resume it.
+ * A listing leaves out the entries that 4 or 5 keeps from the caller, and reads on past them until its page is full and
+ * another entry is there to show, the ledger ends, or it has judged as many entries as a page may (1,000 to 1,999, at
+ * random) or for 5 seconds. Its `next` is null at the end, and else sealed with a key the nodes of the service share
+ * ([keys]): it says that the listing goes on, and nothing of where or of what was left out. Any node continues it
+ * ([ParkedListing]), for at least 30 minutes after it was given; one made up, altered, too old, or of a listing of
+ * another subscription or tenant is a 400. A node that does not serve all that is left to list, as while a release that
+ * adds or removes a subscription rolls out, answers 503 with `Retry-After`: the same request is sent again.
  *
  * Errors are problems as on the other public routes, a store that is unavailable `wow.storage.unavailable` with
  * `Retry-After`. The public port's one filter ([PublicRequests]) is theirs too: an unknown `Wow-` header, matrix
@@ -132,12 +137,15 @@ fun parkedRoutes(
     options: WowHttpOptions = WowHttpOptions(),
     mappers: List<ProblemMapper> = emptyList(),
     access: OpsAggregateAccess = OpsAggregateAccess.TENANTS,
+    /** What seals a listing's `next`: the node's; by default, keys no other node opens, for routes without a node. */
+    keys: ListingKeys = ListingKeys.local(),
     jobScopeOf: (context: String, job: String) -> JobScope?,
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val problems = FailureProblems.of(manifest, statuses, mappers)
     val handler = ParkedHandler(
         ops,
+        ParkedListing(ops, keys),
         OperatorRequests(Authenticator.public(callerResolver, statuses, options), statuses),
         authorizer?.takeIf { it.decidesOperational } ?: UNAUTHORIZED,
         access,
@@ -255,8 +263,12 @@ private const val TENANT = OperatorRequests.TENANT
 private const val ID = "id"
 private const val FAILED_AT = "failedAt"
 
+/** The entry an operator's request names, once it may do what it asks: [shown] when its caller may read it too. */
+private class Target(val subscription: SubscriptionId, val ref: AggregateRef, val shown: Boolean)
+
 private class ParkedHandler(
     private val ops: ParkedOps,
+    private val listing: ParkedListing,
     private val requests: OperatorRequests,
     private val authorizer: CommandAuthorizer,
     private val access: OpsAggregateAccess,
@@ -266,20 +278,23 @@ private class ParkedHandler(
     suspend fun list(request: ServerRequest): ServerResponse {
         val (caller, body) = requests.read(request, LIST_MEMBERS)
         val subscription = textOf(body, OpsPaths.SUBSCRIPTION)?.takeIf { it.isNotBlank() }?.let(::subscriptionOf)
-        val after = textOf(body, OpsPaths.AFTER)?.takeIf { it.isNotBlank() }?.let(::cursorOf)
+        val after = textOf(body, OpsPaths.AFTER)?.takeIf { it.isNotBlank() }
         val limit = body.get(OpsPaths.LIMIT)?.takeUnless { it.isNull }?.let { value ->
             value.takeIf { it.isInt }?.asInt()?.takeIf { it in 1..ParkedOps.MAX_LIMIT }
                 ?: throw badRequest("limit is a number from 1 to ${ParkedOps.MAX_LIMIT}: '$value'.")
         } ?: ParkedOps.DEFAULT_LIMIT
         statuses.refuseUndecided(authorizer, OpsPaths.READ)
-        val (shown, next) = ParkedCursors.page(ops, caller, subscription, after, limit) { readable(caller, it) }
-        return ok(mapOf("entries" to shown.map(::viewOf), "next" to next))
+        // A cursor this listing did not write is refused as any member of the body that does not read is (#8636).
+        val page = listing.page(caller, subscription, after, limit) { readable(caller, it) }
+            ?: throw badRequest("${OpsPaths.AFTER} is not a cursor of this listing.")
+        return ok(mapOf("entries" to page.entries.map(::viewOf), "next" to page.next))
     }
 
     suspend fun get(request: ServerRequest): ServerResponse {
         val (caller, body) = requests.read(request, ENTRY_MEMBERS)
-        val (subscription, ref) = authorized(caller, body, OpsPaths.READ)
-        return ok(viewOf(ops.get(subscription, ref) ?: throw notParked(subscription, ref)))
+        val target = authorized(caller, body, OpsPaths.READ)
+        val view = ops.get(target.subscription, target.ref) ?: throw notParked(target.subscription, target.ref)
+        return ok(viewOf(view))
     }
 
     /** Whether [caller] may read the entry of [ref]: it reaches the aggregate, and is authorized. */
@@ -307,20 +322,20 @@ private class ParkedHandler(
         action: suspend (SubscriptionId, AggregateRef, Long?) -> ParkedOps.Outcome,
     ): ServerResponse {
         val (caller, body) = requests.read(request, ACT_MEMBERS)
-        val (subscription, ref) = authorized(caller, body, command)
+        val target = authorized(caller, body, command)
         val failedAt = failedAtOf(body)
-        val outcome = action(subscription, ref, failedAt)
+        val outcome = action(target.subscription, target.ref, failedAt)
         if (outcome == ParkedOps.Outcome.NOT_PARKED) {
-            throw notParked(subscription, ref)
+            throw notParked(target.subscription, target.ref)
         }
         if (outcome == ParkedOps.Outcome.STALE) {
-            throw stale(caller, subscription, ref, failedAt)
+            throw stale(target, failedAt)
         }
         val status = if (outcome == ParkedOps.Outcome.REQUESTED) HttpStatus.ACCEPTED else HttpStatus.OK
         val answer = buildMap {
             put("outcome", WireNames.of(outcome))
-            if (access.allows(caller, ref, write = false)) {
-                ops.get(subscription, ref)?.let { put("entry", viewOf(it)) }
+            if (target.shown) {
+                ops.get(target.subscription, target.ref)?.let { put("entry", viewOf(it)) }
             }
         }
         return respond(status, answer)
@@ -328,42 +343,33 @@ private class ParkedHandler(
 
     suspend fun markRecoverable(request: ServerRequest): ServerResponse {
         val (caller, body) = requests.read(request, MARK_MEMBERS)
-        val (subscription, ref) = authorized(caller, body, OpsCommands.MARK_RECOVERABLE)
+        val target = authorized(caller, body, OpsCommands.MARK_RECOVERABLE)
         val failedAt = failedAtOf(body)
-        val view = ops.markRecoverable(subscription, ref, recoverableOf(body), failedAt)
-            ?: throw missed(caller, subscription, ref, failedAt)
-        return if (access.allows(caller, ref, write = false)) {
-            ok(viewOf(view))
-        } else {
-            ServerResponse.noContent().buildAndAwait()
-        }
+        val view = ops.markRecoverable(target.subscription, target.ref, recoverableOf(body), failedAt)
+            ?: throw missed(target, failedAt)
+        return ok(entryOf(target, view))
     }
 
-    /** Why an operator's change of [ref] naming the parking at [failedAt] changed nothing: stale, or not parked. */
-    private suspend fun missed(
-        caller: Caller,
-        subscription: SubscriptionId,
-        ref: AggregateRef,
-        failedAt: Long?,
-    ): ProblemException =
-        if (ops.missed(subscription, ref, failedAt) == ParkedOps.Outcome.STALE) {
-            stale(caller, subscription, ref, failedAt)
+    /** What a change of [target]'s entry answers: the entry, [view], or what the request named of it alone. */
+    private fun entryOf(target: Target, view: ParkedView): Map<String, Any?> =
+        if (target.shown) viewOf(view) else namedOf(target.subscription, target.ref)
+
+    /** Why a change of [target]'s entry naming the parking at [failedAt] changed nothing: stale, or not parked. */
+    private suspend fun missed(target: Target, failedAt: Long?): ProblemException =
+        if (ops.missed(target.subscription, target.ref, failedAt) == ParkedOps.Outcome.STALE) {
+            stale(target, failedAt)
         } else {
-            notParked(subscription, ref)
+            notParked(target.subscription, target.ref)
         }
 
-    private suspend fun stale(
-        caller: Caller,
-        subscription: SubscriptionId,
-        ref: AggregateRef,
-        failedAt: Long?,
-    ): ProblemException {
-        val detail = if (access.allows(caller, ref, write = false)) {
-            val held = ops.get(subscription, ref)?.entry?.failedAt
-            "The entry of $subscription on $ref was parked at $held, not at $failedAt: it was resolved and " +
-                "parked again since; read it again before acting on it."
+    private suspend fun stale(target: Target, failedAt: Long?): ProblemException {
+        val entry = "The entry of ${target.subscription} on ${target.ref}"
+        val detail = if (target.shown) {
+            val held = ops.get(target.subscription, target.ref)?.entry?.failedAt
+            "$entry was parked at $held, not at $failedAt: it was resolved and parked again since; read it again " +
+                "before acting on it."
         } else {
-            "The entry of $subscription on $ref was not parked at $failedAt: it was resolved and parked again since."
+            "$entry was not parked at $failedAt: it was resolved and parked again since."
         }
         return ProblemException(statuses.problemOf(FrameworkCodes.LEDGER_STALE, detail))
     }
@@ -377,16 +383,13 @@ private class ParkedHandler(
 
     suspend fun applyRetrySpec(request: ServerRequest): ServerResponse {
         val (caller, body) = requests.read(request, SPEC_MEMBERS)
-        val (subscription, ref) = authorized(caller, body, OpsCommands.APPLY_RETRY_SPEC)
-        val current = ops.get(subscription, ref)?.spec ?: throw notParked(subscription, ref)
+        val target = authorized(caller, body, OpsCommands.APPLY_RETRY_SPEC)
+        val current = ops.get(target.subscription, target.ref)?.spec
+            ?: throw notParked(target.subscription, target.ref)
         val failedAt = failedAtOf(body)
-        val view = ops.applyRetrySpec(subscription, ref, specOf(body, current), failedAt)
-            ?: throw missed(caller, subscription, ref, failedAt)
-        return if (access.allows(caller, ref, write = false)) {
-            ok(viewOf(view))
-        } else {
-            ServerResponse.noContent().buildAndAwait()
-        }
+        val view = ops.applyRetrySpec(target.subscription, target.ref, specOf(body, current), failedAt)
+            ?: throw missed(target, failedAt)
+        return ok(entryOf(target, view))
     }
 
     /** The spec [body] gives, each member it leaves out [current]'s. */
@@ -407,15 +410,14 @@ private class ParkedHandler(
 
     /**
      * The entry [body] names, once [caller] reaches its aggregate for [command] and is authorized ([parkedRoutes]). One
-     * it does not reach is a 404, as an entry that is not parked is, before the authorizer hears of it.
+     * it may not read is a 404, as an entry that is not parked is, and one it may read but not change is a 403 for an
+     * action, both before the authorizer hears of it.
+     *
+     * Whether an action's answer may show the entry is decided here too, before anything changes: a store that is out
+     * then fails the request with nothing done, not the answer to what was done.
      */
-    private suspend fun authorized(
-        caller: Caller,
-        body: JsonNode,
-        command: String,
-    ): Pair<SubscriptionId, AggregateRef> {
-        val target = target(body)
-        val (subscription, ref) = target
+    private suspend fun authorized(caller: Caller, body: JsonNode, command: String): Target {
+        val (subscription, ref) = named(body)
         val acts = command != OpsPaths.READ
         statuses.refuseUndecided(authorizer, command, ref.type.context)
         if (!TenantPolicy.reaches(caller, ref.tenantId)) {
@@ -434,7 +436,7 @@ private class ParkedHandler(
             }
         }
         authorize(caller, command, ref)
-        return target
+        return Target(subscription, ref, shown = !acts || readable(caller, ref))
     }
 
     /** Refuses [command] on [ref] unless [authorizer] allows it to [caller]. */
@@ -449,7 +451,7 @@ private class ParkedHandler(
         CommandAction(OpsCommands.typeOf(command), ref, caller.scope, Creation.NONE)
 
     /** The entry [body] names. */
-    private fun target(body: JsonNode): Pair<SubscriptionId, AggregateRef> {
+    private fun named(body: JsonNode): Pair<SubscriptionId, AggregateRef> {
         val subscription = subscriptionOf(required(body, SUBSCRIPTION))
         return try {
             subscription to
@@ -488,13 +490,6 @@ private class ParkedHandler(
             ?.takeIf { it.isFinite() && !it.isNegative() }
             ?: throw badRequest("$name is a duration, such as 500ms, 3m, 1h 30m or PT3M: '$node'.")
 
-    /**
-     * The key a listing's `after` names; a cursor this listing did not write, or that was changed since, is refused as
-     * every member of an operator's body that does not read (#8636).
-     */
-    private fun cursorOf(cursor: String): ParkedCursor =
-        ParkedCursors.read(cursor) ?: throw badRequest("${OpsPaths.AFTER} is not a cursor of this listing.")
-
     /** The subscription [key] names, `<context>.<name>`. */
     private fun subscriptionOf(key: String): SubscriptionId = SubscriptionId.parse(key)
         ?: throw badRequest("A subscription is named <context>.<name>, as the configuration keys it: '$key'.")
@@ -526,16 +521,22 @@ private class ParkedHandler(
     }
 }
 
+/** What a request names an entry by, as [viewOf] writes it: all an action answers a caller that may not read it. */
+private fun namedOf(subscription: SubscriptionId, ref: AggregateRef): Map<String, Any?> =
+    linkedMapOf("subscription" to subscription.key, "aggregate" to aggregateOf(ref))
+
+private fun aggregateOf(ref: AggregateRef): Map<String, String> = linkedMapOf(
+    "context" to ref.type.context,
+    "name" to ref.type.name,
+    "tenantId" to ref.tenantId,
+    "id" to ref.id,
+)
+
 /** A parked entry as the routes write it. */
 internal fun viewOf(view: ParkedView): Map<String, Any?> {
     val entry = view.entry
     return linkedMapOf<String, Any?>("subscription" to view.id.key).apply { putGroup(view.group) } + linkedMapOf(
-        "aggregate" to mapOf(
-            "context" to entry.ref.type.context,
-            "name" to entry.ref.type.name,
-            "tenantId" to entry.ref.tenantId,
-            "id" to entry.ref.id,
-        ),
+        "aggregate" to aggregateOf(entry.ref),
         "fromVersion" to entry.fromVersion,
         "fromPosition" to entry.fromPosition,
         "reason" to entry.reason,
