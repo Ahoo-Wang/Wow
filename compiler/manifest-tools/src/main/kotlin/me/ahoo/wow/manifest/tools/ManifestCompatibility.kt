@@ -266,6 +266,15 @@ object ManifestCompatibility {
             untold,
         )
         changes.compareManifest(baseline, current)
+        if (schemas) {
+            changes.list += LostNames.unmatchedRefusals(
+                baseline,
+                current,
+                lostNames,
+                changes.nextLostNames.usedClasses,
+                changes.nextLostNames.usedSubtypes,
+            )
+        }
         return BaselineComparison(CompatibilityReport(changes.list), changes.nextLostNames.build())
     }
 }

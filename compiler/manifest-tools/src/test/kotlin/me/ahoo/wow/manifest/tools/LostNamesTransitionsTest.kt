@@ -366,19 +366,23 @@ class LostNamesTransitionsTest {
             direct.record()
             direct.write(memberManifest(member, NarrowBankDirectHolder::class.java, "11.0.0"))
             direct.record(discardHistory = true)
-            direct.lostNames().classes.assert().isEqualTo(
-                mapOf(NarrowPayment.Bank::class.java.name to setOf("holder", "number")),
+            direct.lostNames().subtypes.assert().isEqualTo(
+                mapOf(
+                    "${NarrowBankDirectHolder::class.java.name}#payment" to mapOf("card" to setOf("holder", "number"))
+                ),
             )
             direct.check().assert().isZero()
 
-            // (a2) Property listing [Card, Bank] narrowed to [Bank] alone keeps `kind` type id without pinned refusal.
+            // (a2) Property listing [Card, Bank] narrowed to [Bank] alone keeps `kind` type id and card's subtype entry.
             val singleProp = Build(File(directory, "${member.name}-single-prop"))
             singleProp.write(memberManifest(member, PropUnionTwoHolder::class.java, "10.1.0"))
             singleProp.record()
             singleProp.write(memberManifest(member, PropUnionSingleBankHolder::class.java, "11.0.0"))
             singleProp.record(discardHistory = true)
-            singleProp.lostNames().classes.assert().isEqualTo(
-                mapOf(PropBank::class.java.name to setOf("holder", "number")),
+            singleProp.lostNames().subtypes.assert().isEqualTo(
+                mapOf(
+                    "${PropUnionSingleBankHolder::class.java.name}#payment" to mapOf("card" to setOf("holder", "number")),
+                ),
             )
             singleProp.check().assert().isZero()
 
@@ -393,9 +397,15 @@ class LostNamesTransitionsTest {
             )
             shared.write(memberManifest(member, SharedPlainBankHolder::class.java, "12.0.0"))
             shared.record(discardHistory = true)
-            // SharedBank still inherits @JsonTypeInfo from SharedTwoBase (const kind stays live); amount stays live too.
-            shared.lostNames().classes.assert().isEqualTo(
-                mapOf(SharedBank::class.java.name to setOf("cashier", "holder")),
+            // SharedBank still inherits @JsonTypeInfo from SharedTwoBase (const kind stays live); amount stays live too,
+            // and both removed siblings stay keyed by type id under subtypes.
+            shared.lostNames().subtypes.assert().isEqualTo(
+                mapOf(
+                    "${SharedPlainBankHolder::class.java.name}#payment" to mapOf(
+                        "card" to setOf("holder"),
+                        "cash" to setOf("amount", "cashier"),
+                    ),
+                ),
             )
             shared.check().assert().isZero()
         }
@@ -482,6 +492,7 @@ class LostNamesTransitionsTest {
                             "properties" to mapOf("kind" to mapOf("const" to "card"), "holder" to STRING),
                             "required" to listOf("kind", "holder"),
                             CLASS_KEYWORD to "shop.Card",
+                            JsonReading.GIVEN_UP to listOf("number"),
                         ),
                         mapOf(
                             "type" to "object",

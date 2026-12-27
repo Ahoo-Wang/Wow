@@ -44,6 +44,7 @@ class OneSubtypeTombstonesTest {
         val discard: Boolean = false,
         val root: Boolean = false,
         val additiveAt: Boolean = false,
+        val pinned: Boolean = false,
     ) {
         override fun toString(): String = name
     }
@@ -73,6 +74,10 @@ class OneSubtypeTombstonesTest {
         message.assert().contains("${member.path}.schema.${row.at}")
         if (!row.additiveAt) {
             build.report.readText().assert().doesNotContain("ADDITIVE ${member.path}.schema.${row.at}:")
+        }
+        if (row.pinned) {
+            assertThrows<IllegalStateException> { build.record(discardHistory = true) }.message.assert()
+                .contains("${member.path}.schema.${row.at}", "no version and no flag allows")
         }
     }
 
@@ -127,7 +132,8 @@ class OneSubtypeTombstonesTest {
             holders: List<Class<*>>,
             at: String?,
             additiveAt: Boolean = false,
-        ) = Row(name, holders, at, additiveAt = additiveAt)
+            pinned: Boolean = false,
+        ) = Row(name, holders, at, additiveAt = additiveAt, pinned = pinned)
 
         /** Section 3 of the design on #8960, row by row (#10491). */
         private val ONE_LEVEL = listOf(
@@ -138,7 +144,7 @@ class OneSubtypeTombstonesTest {
             row("5 two, card less, bank back", listOf(PAIR, PAIR_LESS, BANK_BACK), null),
             row("6 two, card less, one back", listOf(PAIR, PAIR_LESS, ONE_BACK), "payment.anyOf[0].number"),
             row("7 one, one less, plain back", listOf(ONE, ONE_LESS, PLAIN_BACK), NUMBER),
-            row("8 two, card less, plain back", listOf(PAIR, PAIR_LESS, PLAIN_BACK), "payment"),
+            row("8 two, card less, plain back", listOf(PAIR, PAIR_LESS, PLAIN_BACK), NUMBER, pinned = true),
             row(
                 "9 plain, plain less, one back",
                 listOf(PLAIN, PLAIN_LESS, GrowFieldDefaultBackHolder::class.java),
@@ -147,8 +153,9 @@ class OneSubtypeTombstonesTest {
             row(
                 "10 plain, plain less, two with card back",
                 listOf(PLAIN, PLAIN_LESS, CARD_BACK),
-                BANK_AT,
-                additiveAt = true
+                CARD_AT,
+                additiveAt = true,
+                pinned = true,
             ),
             row("11 one, two with card less, card back", listOf(ONE, PAIR_LESS, CARD_BACK), CARD_AT),
             Row(
@@ -221,7 +228,7 @@ class OneSubtypeTombstonesTest {
             Row("4 nested", listOf(OUTER_PAIR, OUTER_PAIR_LESS, OUTER_I_BACK), INNER_I_AT),
             Row("5 nested", listOf(OUTER_PAIR, OUTER_PAIR_LESS, GrowOuterPairJBackHolder::class.java), null),
             Row("7 nested", listOf(OUTER_ONE, OUTER_LESS, OUTER_PLAIN), INNER_AT),
-            Row("8 nested", listOf(OUTER_PAIR, OUTER_PAIR_LESS, OUTER_PLAIN), "payment.anyOf[1]"),
+            Row("8 nested", listOf(OUTER_PAIR, OUTER_PAIR_LESS, OUTER_PLAIN), INNER_AT, pinned = true),
         )
 
         private val FORMS = listOf(

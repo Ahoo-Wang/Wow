@@ -52,12 +52,12 @@ internal object BaselineGate {
         } catch (unreadable: UnreadableBaselineException) {
             throw unreadableBaseline(owner, baseline.name, unreadable.reason, update, unreadable)
         }
+        val manifest = ManifestJson.read(current)
         recorded.legacy?.let { legacy ->
-            val message = legacy.refusalMessage(owner, baseline.name, update)
+            val message = legacy.refusalMessage(owner, baseline.name, update, manifest)
             report.writeText("$message\n")
             error(message)
         }
-        val manifest = ManifestJson.read(current)
         val version = manifest.service?.version
         val builtManifest = Baseline.of(manifest, Baseline.majorOf(version) ?: recorded.line)
         checkGeneratorRevision(recorded, builtManifest, owner, baseline.name, update, report)
@@ -167,7 +167,7 @@ internal object BaselineGate {
         val (existing, unreadableReason) = readExistingBaseline(baseline, anew, owner)
         val droppedLegacy = existing?.legacy
         if (droppedLegacy != null && !anew) {
-            val message = droppedLegacy.refusalMessage(owner, baseline.name, "$UPDATE_BASELINE_TASK of $owner")
+            val message = droppedLegacy.refusalMessage(owner, baseline.name, "$UPDATE_BASELINE_TASK of $owner", current)
             report.writeText("$message\n")
             error(message)
         }

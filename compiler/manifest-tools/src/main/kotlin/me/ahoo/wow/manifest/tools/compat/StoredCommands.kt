@@ -81,15 +81,17 @@ internal object StoredCommands {
                 val oldAgg = oldContext.aggregates.firstOrNull { it.name == currentAgg.name } ?: return@forEach
                 val scope = "${currentContext.name}.${currentAgg.name}"
                 currentAgg.commands.forEach { currentCommand ->
-                    val oldCommand = oldAgg.commands.firstOrNull { it.name == currentCommand.name }
-                        ?: oldAgg.commands.firstOrNull { old ->
+                    val oldCommands = oldAgg.commands.filter { old ->
+                        old.name == currentCommand.name ||
                             currentCommand.aliases.any { sameStoredName(scope, old.name, it) }
-                        }
-                        ?: return@forEach
-                    val hadEntry = "$scope.${oldCommand.name}" in existing.storedCommands
-                    val left = wasScheduled.isScheduled(scope, oldCommand) &&
-                        !isScheduled.isScheduled(scope, currentCommand)
-                    if (hadEntry || left) {
+                    }
+                    if (oldCommands.isEmpty()) return@forEach
+                    val keep = oldCommands.any { oldCommand ->
+                        "$scope.${oldCommand.name}" in existing.storedCommands ||
+                            wasScheduled.isScheduled(scope, oldCommand) &&
+                            !isScheduled.isScheduled(scope, currentCommand)
+                    }
+                    if (keep) {
                         result += "$scope.${currentCommand.name}"
                     }
                 }

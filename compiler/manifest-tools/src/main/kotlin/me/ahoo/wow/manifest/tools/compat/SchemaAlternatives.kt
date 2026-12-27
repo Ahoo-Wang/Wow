@@ -165,9 +165,9 @@ internal fun Comparison.compareAlternatives(
         newAlternatives.mapIndexed { at, candidate -> attempt("$path.$keyword[$at]", alternative, candidate) }
     }
     val now by lazy { sameSubtypes(old, oldAlternatives, new, newAlternatives) }
-    val matched = matchInputAlternatives(path, keyword, oldAlternatives, tried, now, nullRefused)
+    val (matched, unmatchedOld) = matchInputAlternatives(path, keyword, oldAlternatives, tried, now, nullRefused)
     if (direction == SchemaDirection.STORED && keyword in old && keyword in new) {
-        compareSubtypeLoss(path, keyword, old, new)
+        compareSubtypeLoss(path, keyword, old, new, unmatchedOld)
     }
     (newAlternatives.indices - matched.keys).forEach { additive("$path.$keyword[$it]", ALTERNATIVE_ADDED) }
     if (keyword == ONE_OF) {
@@ -183,12 +183,14 @@ private fun Comparison.matchInputAlternatives(
     tried: List<List<Comparison>>,
     now: List<Int>,
     nullRefused: Boolean,
-): Map<Int, Boolean> {
+): Pair<Map<Int, Boolean>, List<Int>> {
     val matched = mutableMapOf<Int, Boolean>()
+    val unmatchedOld = mutableListOf<Int>()
     tried.forEachIndexed { index, attempts ->
         val own = attempts.getOrNull(now[index])
         val match = matching(attempts, own)
         if (match == null) {
+            unmatchedOld += index
             unmatchedAlternative("$path.$keyword[$index]", oldAlternatives[index], attempts, own, nullRefused)
             own?.let { lostNames.merge(it.lostNames) }
         } else {
@@ -199,7 +201,7 @@ private fun Comparison.matchInputAlternatives(
             lostNames.merge(match.lostNames)
         }
     }
-    return matched
+    return matched to unmatchedOld
 }
 
 private fun Comparison.unmatchedAlternative(

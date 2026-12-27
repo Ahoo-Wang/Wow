@@ -426,11 +426,14 @@ internal class SchemaCompatibility(
          * told of as of an optional one: most states are classes whose body declares their properties, and the schema
          * requires each of those that is never null (#7706, #10332).
          */
-        private fun added(path: String, property: Any?, required: Boolean) = when {
-            !required -> rollout(path, property)
-            commandBody -> narrowed(path, gained("required field added: $REQUIRED_ROLLOUT"))
-            rewriteRevision != null -> narrowed(path, "required field added: ${snapshotsStay(rewriteRevision)}")
-            else -> narrowed(path, "required field added")
+        private fun added(path: String, property: Any?, required: Boolean) {
+            if (changes.any { it.path == path && it.kind == ChangeKind.UNREADABLE }) return
+            when {
+                !required -> rollout(path, property)
+                commandBody -> narrowed(path, gained("required field added: $REQUIRED_ROLLOUT"))
+                rewriteRevision != null -> narrowed(path, "required field added: ${snapshotsStay(rewriteRevision)}")
+                else -> narrowed(path, "required field added")
+            }
         }
 
         /** Attaches the rollout notice ([TIMERS_LEAVE_OUT]) when [scheduled] holds for this command body (#10339). */

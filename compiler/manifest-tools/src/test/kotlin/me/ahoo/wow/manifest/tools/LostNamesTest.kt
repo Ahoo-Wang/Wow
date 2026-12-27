@@ -324,6 +324,8 @@ class LostNamesTest {
             "null legacy eventTombstones" to """$head,"eventTombstones":null}""",
             "non-object legacy eventTombstones entry" to """$head,"eventTombstones":{"a":1}}""",
             "non-object legacy eventTombstones fields" to """$head,"eventTombstones":{"a":{"fields":3}}}""",
+            "malformed legacy eventTombstones field schema" to
+                """$head,"eventTombstones":{"a":{"revision":1,"fields":{"x":{"allOf":3}}}}}""",
             "non-object legacy storedCommands fields" to """$head,"storedCommands":{"a":{"fields":3}}}""",
             "non-object legacy storedCommands defs" to """$head,"storedCommands":{"a":{"${'$'}defs":3}}}""",
         ).forEach { (kind, json) ->

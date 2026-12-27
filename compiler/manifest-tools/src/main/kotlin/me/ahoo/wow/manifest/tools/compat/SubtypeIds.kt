@@ -64,6 +64,7 @@ internal object SubtypeIds {
         val body: Any?,
         val bodyPath: String,
         val typeIdProperty: String?,
+        val isTypeIdShape: Boolean = false,
     )
 
     /** The identified alternatives of [resolved], in order; empty when not a union or when the type id cannot be told. */
@@ -109,6 +110,18 @@ internal object SubtypeIds {
      */
     fun isTypeId(schema: Any?): Boolean = (schema as? Map<*, *>)
         ?.let { it.keys == setOf(CONST) || (it[ALL_OF] as? List<*>).orEmpty().any(::isTypeId) } == true
+
+    /**
+     * The single type-id property (`name` to its `const` value as a string) of a flat object [schema] (such as a
+     * folded one-subtype polymorphic shape); null when [schema] has zero or multiple type-id properties.
+     */
+    fun typeIdPropertyOf(schema: Map<String, Any?>, defs: Map<String, Any?>): Pair<String, String>? {
+        val matches = objectProperties(schema, defs).mapNotNull { (name, propSchema) ->
+            if (!isTypeId(propSchema)) return@mapNotNull null
+            constOf(propSchema, defs)?.toString()?.let { name to it }
+        }
+        return matches.singleOrNull()
+    }
 
     /** The `const` value of [schema], or of the first of its `allOf` members that has one; null when none. */
     fun constOf(schema: Any?, defs: Map<String, Any?>, seen: Set<String> = emptySet()): Any? {
@@ -187,7 +200,10 @@ internal object SubtypeIds {
             .map { list -> list.map { it.place }.toSet() }
             .reduceOrNull { left, right -> left.intersect(right) }
             .orEmpty()
-        return candidates.filter { it in generated }.singleOrNull()
+        candidates.filter { it in generated }.singleOrNull()?.let { return it }
+        return candidates.filter { place ->
+            tagged.all { list -> list.first { it.place == place }.isTypeIdShape }
+        }.singleOrNull()
     }
 
     private fun typeIdPartTags(
@@ -224,7 +240,7 @@ internal object SubtypeIds {
         val properties = objectProperties(resolved, defs)
         val byProperty = properties.mapNotNull { (name, property) ->
             constOf(property, defs)?.let { value ->
-                Tag(name, value.toString(), alternative, "", name)
+                Tag(name, value.toString(), alternative, "", name, isTypeIdShape = isTypeId(property))
             }
         }
         val prefix = requireList(resolved, PREFIX_ITEMS)
