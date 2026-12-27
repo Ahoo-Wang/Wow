@@ -186,6 +186,7 @@ public record JavaDeclaredRecord(String code, int count) {
 
     /** Java class built via public static final constant field. */
     public static final class JavaConstantHolder {
+        public static final String TAG = "ignored";
         public static final JavaConstantHolder DEFAULT = new JavaConstantHolder("def");
         public final String code;
 
@@ -246,6 +247,75 @@ public record JavaDeclaredRecord(String code, int count) {
         public static JavaInvariantRange of(String raw) {
             String[] parts = raw.split(":");
             return new JavaInvariantRange(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
+        }
+    }
+
+    /** Java class with one unbuildable ctor followed by a buildable ctor. */
+    public static final class JavaMultiCtor {
+        public final String name;
+
+        public JavaMultiCtor(JavaConstantHolder ignored, Object unbuildable, int n) {
+            throw new IllegalStateException("unreachable");
+        }
+
+        public JavaMultiCtor(String name) {
+            this.name = name;
+        }
+    }
+
+    /** Java class whose single-type ctor param matches by type when name differs. */
+    public static final class JavaSingleInt {
+        public final Integer count;
+
+        public JavaSingleInt(Integer x) {
+            this.count = x;
+        }
+    }
+
+    /** Java class whose public ctor always throws. */
+    public static final class JavaThrowingCtor {
+        public final String raw;
+
+        public JavaThrowingCtor(String raw) {
+            throw new IllegalArgumentException("always fails");
+        }
+    }
+
+    /** Java class whose custom codec canonicalizes strings to uppercase. */
+    public static final class JavaCanonicalString {
+        public final String code;
+
+        public JavaCanonicalString(String code) {
+            this.code = code;
+        }
+
+        @JsonValue
+        public String wire() {
+            return code.toUpperCase();
+        }
+
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static JavaCanonicalString of(String raw) {
+            return new JavaCanonicalString(raw);
+        }
+    }
+
+    /** Java class whose ctor ignores a parameter so changing it leaves fields identical. */
+    public static final class JavaIgnoredParam {
+        public final String code;
+
+        public JavaIgnoredParam(String code, int ignored) {
+            this.code = code;
+        }
+
+        @JsonValue
+        public String wire() {
+            return code;
+        }
+
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static JavaIgnoredParam of(String raw) {
+            return new JavaIgnoredParam(raw, 0);
         }
     }
 }

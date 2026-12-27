@@ -147,7 +147,7 @@ internal object DeclaredTypeVariants {
     ): List<NamedSample> {
         val raw = type.rawClass
         if (raw.isEnum) {
-            val constants = raw.enumConstants?.filterIsInstance<Enum<*>>().orEmpty()
+            val constants = raw.enumConstants.orEmpty().filterIsInstance<Enum<*>>()
             if (constants.isEmpty()) {
                 return listOf(NamedSample(null, type, null, UnprobedClasses.unbuiltReason(type)))
             }
@@ -159,8 +159,7 @@ internal object DeclaredTypeVariants {
             val leaves = DeclaredTypeSamples.subtypeLeaves(raw, propertyMember, extraSubTypes)
             if (leaves.isNotEmpty()) {
                 return leaves.map { leaf ->
-                    val specialized = attempt { StateJson.mapper.typeFactory.constructSpecializedType(type, leaf) }
-                        ?: StateJson.mapper.constructType(leaf)
+                    val specialized = DeclaredTypeSamples.specialize(type, leaf)
                     val built = DeclaredTypeSamples.sample(specialized, depth = 1)
                     NamedSample(
                         label = "subtype ${leaf.name}",
@@ -462,7 +461,7 @@ internal object DeclaredTypeVariants {
     }
 
     private fun rebuildJavaRecord(ownerType: JavaType, raw: Class<*>, internalName: String, value: Any): Sample? {
-        val components = raw.recordComponents ?: return null
+        val components = raw.recordComponents
         val idx = components.indexOfFirst { it.name == internalName }
         if (idx < 0) return null
         val ctor = attempt { raw.getDeclaredConstructor(*components.map { it.type }.toTypedArray()) } ?: return null

@@ -794,7 +794,7 @@ class DeclaredTypeProbeRound3RegressionsTest {
 
         @JsonAnyGetter
         fun all(): Map<String, SafeBadge> {
-            if (calls++ > 0) error("getter failed on readback")
+            if (calls++ >= 2) error("getter failed on readback")
             return extras
         }
 

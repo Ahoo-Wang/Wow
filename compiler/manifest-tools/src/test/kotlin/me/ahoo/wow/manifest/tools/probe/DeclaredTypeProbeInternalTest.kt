@@ -30,6 +30,8 @@ import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonSerialize
+import tools.jackson.databind.exc.InvalidDefinitionException
+import tools.jackson.databind.exc.InvalidFormatException
 import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.util.StdConverter
 import java.math.BigDecimal
@@ -332,5 +334,240 @@ class DeclaredTypeProbeInternalTest {
             failure = foreignMismatch,
         ).assert().isFalse()
         DeclaredTypeFailures.isPathlessOwnerFailure(convMismatch).assert().isTrue()
+        DeclaredTypeFailures.isPathlessOwnerFailure(IllegalArgumentException("plain")).assert().isFalse()
+    }
+
+    enum class EmptyEnum
+
+    @JvmInline
+    value class InlineCode(val raw: String)
+
+    class SelfMap : LinkedHashMap<String, SelfMap>()
+
+    class ListOwner(val id: String = "i", val tags: List<String> = emptyList())
+
+    class RestrictedEnumOwner(val id: String = "i", val pair: PairEnum = PairEnum.ONE) {
+        init {
+            require(pair == PairEnum.ONE) { "only ONE" }
+        }
+    }
+
+    class RestrictedStringOwner(val id: String = "i", val code: String = "only") {
+        init {
+            require(code == "only") { "fixed code" }
+        }
+    }
+
+    class EqualPair(val a: Int, val b: Int) {
+        init {
+            require(a == b) { "a != b" }
+        }
+    }
+
+    class MutableUndecided {
+        var pair: EqualPair = EqualPair(23, 23)
+
+        @JsonValue
+        fun wire(): String = pair.a.coerceAtLeast(100).toString()
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): MutableUndecided = MutableUndecided().also {
+                val n = raw.toInt()
+                it.pair = EqualPair(n, n)
+            }
+        }
+    }
+
+    class ThrowingWire {
+        @JsonValue
+        fun wire(): String = error("boom")
+    }
+
+    class MapPropertyOwner(val items: Map<Int, String>)
+
+    @Test
+    fun `samples and variants cover empty enum self map java ctors and failing installs`() {
+        DeclaredTypeSamples.sample(tf.constructType(EmptyEnum::class.java)).assert().isNull()
+        DeclaredTypeSamples.sample(tf.constructType(SelfMap::class.java)).assert().isNotNull()
+        DeclaredTypeSamples.sample(tf.constructType(JavaDeclaredRecord.JavaMultiCtor::class.java)).assert().isNotNull()
+        DeclaredTypeSamples.populateProperty(
+            tf.constructType(ListOwner::class.java),
+            "tags",
+            tf.constructCollectionType(List::class.java, String::class.java),
+            null,
+        ).let { (it is DeclaredTypeSamples.PropertySample.Ready).assert().isTrue() }
+        DeclaredTypeSamples.rebuildKotlinFrom(
+            tf.constructType(PlainOwner::class.java),
+            PlainOwner("keep-id", "t1"),
+            "tag",
+            "t2",
+        ).let { (it as? PlainOwner)?.id.assert().isEqualTo("keep-id") }
+
+        val restrictedType = tf.constructType(RestrictedEnumOwner::class.java)
+        val enumSamples = DeclaredTypeVariants.allPropertySamples(
+            restrictedType,
+            "pair",
+            tf.constructType(PairEnum::class.java),
+            null,
+            emptyList(),
+        )
+        enumSamples.any { it.sample is DeclaredTypeSamples.PropertySample.Unbuilt }.assert().isTrue()
+
+        val strRestricted = tf.constructType(RestrictedStringOwner::class.java)
+        DeclaredTypeVariants.altStringPropertySamples(
+            strRestricted,
+            "code",
+            tf.constructType(String::class.java),
+        ) { (it as RestrictedStringOwner).code }.assert().isEmpty()
+
+        DeclaredTypeVariants.installAnyEntry(
+            tf.constructType(Unbuildable::class.java),
+            "k",
+            DeclaredTypeSamples.Sample("v", true),
+        ).assert().isNull()
+        val singleInt = DeclaredTypeVariants.rebuildJavaWith(
+            tf.constructType(JavaDeclaredRecord.JavaSingleInt::class.java),
+            "other",
+            99,
+        )
+        (singleInt?.value as? JavaDeclaredRecord.JavaSingleInt)?.count.assert().isEqualTo(99)
+        DeclaredTypeVariants.rebuildJavaWith(
+            tf.constructType(JavaDeclaredRecord.JavaThrowingCtor::class.java),
+            "raw",
+            "x",
+        ).assert().isNull()
+    }
+
+    @Test
+    fun `fidelity leaf variants and failures cover canonical java undecided mutable and map keys`() {
+        val mapper = StateJson.mapper
+        val canonType = tf.constructType(JavaDeclaredRecord.JavaCanonicalString::class.java)
+        val canonSample = DeclaredTypeSamples.Sample(JavaDeclaredRecord.JavaCanonicalString("abc"), true)
+        val canonRes = DeclaredTypeFidelity.checkCustomMembers(canonType, canonType, false, mapper, canonSample)
+        (canonRes is DeclaredTypeFidelity.MemberResult.Preserved).assert().isTrue()
+
+        val ignType = tf.constructType(JavaDeclaredRecord.JavaIgnoredParam::class.java)
+        val ignSample = DeclaredTypeSamples.Sample(JavaDeclaredRecord.JavaIgnoredParam("abc", 1), true)
+        val ignRes = DeclaredTypeFidelity.checkCustomMembers(ignType, ignType, false, mapper, ignSample)
+        (ignRes is DeclaredTypeFidelity.MemberResult.Preserved).assert().isTrue()
+
+        val mutType = tf.constructType(MutableUndecided::class.java)
+        val mutSample = DeclaredTypeSamples.Sample(MutableUndecided(), true)
+        val mutRes = DeclaredTypeFidelity.checkCustomMembers(mutType, mutType, false, mapper, mutSample)
+        (mutRes is DeclaredTypeFidelity.MemberResult.Unprobed).assert().isTrue()
+
+        val throwType = tf.constructType(ThrowingWire::class.java)
+        val throwSample = DeclaredTypeSamples.Sample(ThrowingWire(), true)
+        val throwRes = DeclaredTypeFidelity.checkCustomMembers(throwType, throwType, false, mapper, throwSample)
+        (throwRes is DeclaredTypeFidelity.MemberResult.Unprobed).assert().isTrue()
+
+        val strRestricted = tf.constructType(RestrictedStringOwner::class.java)
+        val strVal = RestrictedStringOwner()
+        val unbuiltAlt = DeclaredTypeFidelity.verifyPropertySubtree(
+            command = false,
+            ownerType = strRestricted,
+            ownerInstance = strVal,
+            internalName = "code",
+            wireName = "code",
+            propType = tf.constructType(String::class.java),
+            expectedValue = "only",
+            writtenJson = mapper.writeValueAsString(strVal),
+            actualOwner = strVal,
+            reader = mapper,
+            trusted = true,
+            unprobedKey = "k",
+            unprobedLabel = "l",
+        )
+        (unbuiltAlt is DeclaredTypeProbe.Outcome.Unprobed).assert().isTrue()
+    }
+
+    @Test
+    fun `leaf variants and failure classifiers cover unbuildable raw maps and value classes`() {
+        val mapper = StateJson.mapper
+        DeclaredTypeLeafVariants.leafVariants(tf.constructType(Unbuildable::class.java), null, 0)
+            .hadUnvaried.assert().isTrue()
+        DeclaredTypeLeafVariants.leafVariants(tf.constructArrayType(String::class.java), emptyArray<String>(), 0)
+            .variants.assert().isNotEmpty()
+        DeclaredTypeLeafVariants.leafVariants(tf.constructType(Map::class.java), mapOf("k" to "v"), 0)
+            .variants.assert().isNotEmpty()
+        DeclaredTypeLeafVariants.publicKotlinCtor(JavaDeclaredRecord::class.java).assert().isNull()
+
+        val inlineType = tf.constructType(InlineCode::class.java)
+        DeclaredTypeFailures.isCustomReader(
+            inlineType,
+            mapper,
+            null,
+            inlineType,
+            null,
+            isAnyEntry = false,
+            failure = IllegalStateException("bad inline"),
+        ).assert().isTrue()
+        DeclaredTypeFailures.isCustomReader(
+            inlineType,
+            mapper,
+            null,
+            tf.constructType(String::class.java),
+            null,
+            isAnyEntry = true,
+            failure = MismatchedInputException.from(null, String::class.java, "m"),
+        ).assert().isTrue()
+    }
+
+    @Test
+    fun `failure classifiers handle map keys synthetic text and missing reader exceptions`() {
+        val mapper = StateJson.mapper
+        val mapOwner = tf.constructType(MapPropertyOwner::class.java)
+        val mapType = tf.constructMapType(Map::class.java, Int::class.javaObjectType, String::class.java)
+        DeclaredTypeFailures.isCustomReader(
+            mapOwner,
+            mapper,
+            "items",
+            mapType,
+            null,
+            isAnyEntry = false,
+            failure = MismatchedInputException.from(null, Int::class.javaObjectType, "key"),
+        ).assert().isFalse()
+        DeclaredTypeFailures.hasSyntheticTextForCodec(
+            mapOf("__wow_probe__" to "plain"),
+            mapOwner,
+            mapper,
+            "items",
+            null,
+            writing = false,
+        ).assert().isFalse()
+
+        val plainType = tf.constructType(PlainOwner::class.java)
+        DeclaredTypeFailures.isMissingReaderFailure(NotImplementedError(), plainType, mapper, null, false)
+            .assert().isTrue()
+        DeclaredTypeFailures.isMissingReaderFailure(
+            InvalidDefinitionException.from(null as JsonParser?, "def", plainType),
+            plainType,
+            mapper,
+            null,
+            false,
+        ).assert().isTrue()
+        DeclaredTypeFailures.isMissingReaderFailure(
+            InvalidFormatException.from(null, "fmt", "x", Int::class.java),
+            plainType,
+            mapper,
+            null,
+            false,
+        ).assert().isFalse()
+        DeclaredTypeFailures.isMissingReaderFailure(
+            MismatchedInputException.from(null, PlainOwner::class.java, "m"),
+            plainType,
+            mapper,
+            null,
+            isAnyEntry = true,
+        ).assert().isFalse()
+        DeclaredTypeFailures.isMissingReaderFailure(
+            MismatchedInputException.from(null, PlainOwner::class.java, "m"),
+            plainType,
+            mapper,
+            null,
+            isAnyEntry = false,
+        ).assert().isTrue()
     }
 }

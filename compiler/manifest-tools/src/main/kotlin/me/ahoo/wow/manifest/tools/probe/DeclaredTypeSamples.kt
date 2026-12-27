@@ -338,13 +338,13 @@ internal object DeclaredTypeSamples {
         extraSubTypes: List<Class<*>>,
     ): Sample? {
         val leaves = subtypeLeaves(raw, propertyMember, extraSubTypes)
-        val fromLeaf = leaves.firstNotNullOfOrNull { leaf ->
-            val specialized = attempt { StateJson.mapper.typeFactory.constructSpecializedType(type, leaf) }
-                ?: StateJson.mapper.constructType(leaf)
-            sample(specialized, depth + 1)
-        }
+        val fromLeaf = leaves.firstNotNullOfOrNull { leaf -> sample(specialize(type, leaf), depth + 1) }
         return fromLeaf ?: sampleStaticConstant(raw)
     }
+
+    internal fun specialize(type: JavaType, leaf: Class<*>): JavaType =
+        attempt { StateJson.mapper.typeFactory.constructSpecializedType(type, leaf) }
+            ?: StateJson.mapper.constructType(leaf)
 
     @Suppress("ReturnCount")
     private fun sampleObject(type: JavaType, raw: Class<*>, depth: Int): Sample? {
@@ -565,7 +565,15 @@ internal object DeclaredTypeSamples {
     fun rebuildKotlinWith(ownerType: JavaType, internalName: String, value: Any): Any? =
         rebuildKotlinSample(ownerType, internalName, value)?.value
 
-    fun rebuildKotlinFrom(ownerType: JavaType, base: Any?, internalName: String, value: Any): Any? {
+    fun rebuildKotlinFrom(ownerType: JavaType, base: Any?, internalName: String, value: Any): Any? =
+        rebuildKotlinSample(ownerType, internalName, value, base)?.value
+
+    private fun rebuildKotlinSample(
+        ownerType: JavaType,
+        internalName: String,
+        value: Any,
+        base: Any? = null,
+    ): Sample? {
         val raw = ownerType.rawClass
         if (!raw.isAnnotationPresent(Metadata::class.java)) return null
         val ctor = attempt { raw.kotlin.primaryConstructor } ?: return null
@@ -583,16 +591,6 @@ internal object DeclaredTypeSamples {
         overrides[internalName] = value
         val isPublic = ctor.visibility == KVisibility.PUBLIC
         return buildKotlinSample(ownerType, ctor, 0, isPublic, overrides)
-            ?.let { finishObject(it, ownerType, 0).value }
-    }
-
-    private fun rebuildKotlinSample(ownerType: JavaType, internalName: String, value: Any): Sample? {
-        val raw = ownerType.rawClass
-        if (!raw.isAnnotationPresent(Metadata::class.java)) return null
-        val ctor = attempt { raw.kotlin.primaryConstructor } ?: return null
-        if (ctor.parameters.none { it.name == internalName }) return null
-        val isPublic = ctor.visibility == KVisibility.PUBLIC
-        return buildKotlinSample(ownerType, ctor, 0, isPublic, mapOf(internalName to value))
             ?.let { finishObject(it, ownerType, 0) }
     }
 }
