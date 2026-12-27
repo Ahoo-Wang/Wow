@@ -19,6 +19,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Collections
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.toKotlinDuration
@@ -257,6 +258,11 @@ enum class TickOrigin {
  * replayed, or manually triggered). A slot counts from 1. The slot's fields are in [ScheduleContext]'s order: slot,
  * due, skipped.
  *
+ * [aggregateIds] are the ids a manual `run-job` is scoped to, never empty: non-null only for such a run, null for a
+ * live or a replayed tick and for a manual run without that filter. A handler that applies them to its source queries
+ * says so with [me.ahoo.wow.api.subscribe.SagaContext.aggregateIdsHandled]; otherwise the run keeps only the commands
+ * that target one of them.
+ *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @Poko
@@ -268,11 +274,16 @@ class ScheduleTick @InternalWowApi constructor(
     val skipped: Long = 0,
     val partition: Int? = null,
     val origin: TickOrigin = TickOrigin.LIVE,
+    val aggregateIds: Set<String>? = null,
 ) {
     init {
         require(slot >= 1) { "A tick's slot counts from 1, not $slot." }
         require(due >= 0) { "A tick is due at an epoch millisecond, not $due." }
         require(skipped >= 0) { "A tick skips no slot or some, not $skipped." }
+        if (aggregateIds != null) {
+            require(aggregateIds.isNotEmpty()) { "A tick scoped to aggregate ids names at least one." }
+            require(aggregateIds.all { it.isNotBlank() }) { "A tick's aggregate ids are not blank." }
+        }
     }
 
     /** Whether this tick was triggered on demand by an operator ([TickOrigin.MANUAL]). */
@@ -340,7 +351,17 @@ class ScheduleTick @InternalWowApi constructor(
             skipped: Long = 0,
             partition: Int? = null,
             origin: TickOrigin = TickOrigin.LIVE,
-        ): ScheduleTick = ScheduleTick(tenantId, job, slot, due, skipped, partition, origin)
+            aggregateIds: Set<String>? = null,
+        ): ScheduleTick = ScheduleTick(
+            tenantId,
+            job,
+            slot,
+            due,
+            skipped,
+            partition,
+            origin,
+            aggregateIds?.let { Collections.unmodifiableSet(LinkedHashSet(it)) },
+        )
     }
 }
 
@@ -375,6 +396,13 @@ object ScheduleJobs {
     /** Internal header carrying the derived [TickOrigin] during schedule tick dispatch. */
     @InternalWowApi
     const val TICK_ORIGIN: String = "wow.schedule.tick-origin"
+
+    /**
+     * Internal header carrying the [ScheduleTick.aggregateIds] of a scoped manual run during schedule tick dispatch,
+     * written by [encodeAggregateIds].
+     */
+    @InternalWowApi
+    const val AGGREGATE_IDS: String = "wow.schedule.aggregate-ids"
 
     /** The job system commands, by their names. */
     @InternalWowApi
@@ -411,6 +439,39 @@ object ScheduleJobs {
     @InternalWowApi
     @JvmStatic
     fun isJobName(name: String): Boolean = JOB_NAME.matches(name)
+
+    /**
+     * The [AGGREGATE_IDS] header of [ids], in their order: each id behind its length, `<length>:<id>`, such as
+     * `3:a,b3:c:d`, so an id of any characters reads back as it was ([decodeAggregateIds]).
+     */
+    @InternalWowApi
+    @JvmStatic
+    fun encodeAggregateIds(ids: Set<String>): String {
+        require(ids.isNotEmpty()) { "A run scoped to aggregate ids names at least one." }
+        require(ids.all { it.isNotBlank() }) { "A run's aggregate ids are not blank." }
+        return ids.joinToString("") { "${it.length}:$it" }
+    }
+
+    /** The ids [encodeAggregateIds] wrote as [raw], in their order, or null when [raw] is empty or malformed. */
+    @InternalWowApi
+    @JvmStatic
+    fun decodeAggregateIds(raw: String): Set<String>? {
+        val ids = LinkedHashSet<String>()
+        var pos = 0
+        while (pos < raw.length) {
+            val colon = raw.indexOf(':', pos)
+            if (colon <= pos) return null
+            val length = raw.substring(pos, colon).toIntOrNull()
+            val start = colon + 1
+            // Compared with what is left, not added to start: a length near Int.MAX_VALUE does not overflow.
+            if (length == null || length <= 0 || length > raw.length - start) return null
+            val id = raw.substring(start, start + length)
+            if (id.isBlank()) return null
+            ids += id
+            pos = start + length
+        }
+        return if (ids.isEmpty()) null else Collections.unmodifiableSet(ids)
+    }
 
     private val JOB_NAME = Regex("[A-Za-z0-9_-]+")
 }

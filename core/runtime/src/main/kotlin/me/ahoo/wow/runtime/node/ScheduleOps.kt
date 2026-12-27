@@ -33,6 +33,7 @@ import me.ahoo.wow.api.schedule.TickOrigin
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CachedState
+import me.ahoo.wow.kernel.ExecutionSagaContext
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.contextOf
@@ -57,6 +58,8 @@ import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
 import java.time.Clock
 import java.time.Instant
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Operational entry point for running an `@OnSchedule` job once on demand ([runJob]) or firing an aggregate's pending
@@ -100,7 +103,8 @@ class ScheduleOps internal constructor(
      * single-call decision time [RunJobRequest.now].
      *
      * @throws UnknownScheduleTargetException when the context or job is not hosted by this node.
-     * @throws IllegalArgumentException when [RunJobRequest.partition] is invalid for the job's scope.
+     * @throws IllegalArgumentException when [RunJobRequest.partition] is invalid for the job's scope, or
+     * [RunJobRequest.aggregateIds] is empty or holds a blank id.
      * @throws me.ahoo.wow.spi.StorageUnavailableException when a store is out before any instance has run; after one has,
      * and for an instance's own failure, the answer says so ([TriggerStatus.FAILED]).
      */
@@ -116,12 +120,16 @@ class ScheduleOps internal constructor(
         val job = checkNotNull(bindings.first().job)
         val partitions = context.backends.log.partitions
         validatePartition(job, request.partition, partitions)
+        val aggregateIds = request.aggregateIds?.let { Collections.unmodifiableSet(LinkedHashSet(it)) }
+        require(aggregateIds == null || aggregateIds.isNotEmpty() && aggregateIds.all { it.isNotBlank() }) {
+            "A run scoped to aggregateIds names at least one, none of them blank."
+        }
         val effectiveTenant = request.tenantId ?: Caller.DEFAULT_TENANT
         val tenantFilter = if (job.scope == JobScope.TENANT) effectiveTenant else request.tenantId
         val realNow = clock.millis()
         val effectiveNow = request.now?.toEpochMilli() ?: realNow
         val effectiveInstant = Instant.ofEpochMilli(effectiveNow)
-        val scope = RunScope(effectiveTenant, tenantFilter, request.aggregateIds, request.now, effectiveNow)
+        val scope = RunScope(effectiveTenant, tenantFilter, aggregateIds, request.now, effectiveNow)
         val targets = jobInstancesOf(context.context, job, effectiveTenant, request.partition, partitions)
         val runs = runInstances(job, targets, classification) { instanceRef, shardPartition ->
             runInstance(context, bindings, job, instanceRef, shardPartition, scope, realNow)
@@ -408,8 +416,8 @@ class ScheduleOps internal constructor(
         stateEvent: StateEvent<JobState>,
         scope: RunScope,
     ): InstanceOutcome {
-        val effectiveTenant = scope.effectiveTenant
-        val calls = SagaCalls(context.caller, context.served, context.commandTypes, null, effectiveTenant)
+        val tenant = scope.effectiveTenant
+        val calls = SagaCalls(context.caller, context.served, context.commandTypes, null, tenant)
         val execution = contextOf(
             kind = binding.kind,
             context = context.context,
@@ -429,32 +437,35 @@ class ScheduleOps internal constructor(
             context.admission,
             decidedAt = scope.requestedNow?.toEpochMilli(),
         )
-        val receipts = receiptsOf(context, binding, derived)
+        val filtered = AtomicInteger()
+        val filter: (List<Command<*>>) -> List<Command<*>> = { commands ->
+            val skip = (execution as? ExecutionSagaContext)?.isAggregateIdsHandled() == true
+            val addressed = commands.map(derived::addressed)
+            val (kept, dropped) = filterCommands(addressed, context, tenant, scope, skip)
+            filtered.addAndGet(dropped)
+            kept
+        }
+        val receipts = receiptsOf(context, binding, derived, filter)
         val rawCommands = try {
             SubscriptionBindings.call(binding, stateEvent, execution)
         } catch (rejected: CommandRejectedException) {
             rethrowFatal(rejected)
-            calls.receiptOf(rejected, execution.executionId)?.let { receipts.rejected(it.first, it.second) }
+            val receipt = calls.receiptOf(rejected, execution.executionId)
+            val hookFailure = receipt?.let { receipts.rejectedFailure(it.first, it.second, classification) }
             val reason = rejected.result.error?.message ?: rejected.message ?: "Synchronous call was rejected."
-            return InstanceOutcome(status = TriggerStatus.FAILED, reason = reason)
+            val reasons = listOfNotNull(reason, hookFailure).joinToString(" ")
+            return InstanceOutcome(TriggerStatus.FAILED, filteredOut = filtered.get(), reason = reasons)
         }
-        val (kept, filtered) = filterCommands(rawCommands.map(derived::addressed), context, effectiveTenant, scope)
-        if (kept.isEmpty()) return InstanceOutcome(TriggerStatus.NO_WORK, filteredOut = filtered)
-        return dispatchDerivedCommands(
-            binding,
-            execution.executionId,
-            effectiveTenant,
-            derived,
-            receipts,
-            kept,
-            filtered,
-        )
+        val kept = filter(rawCommands)
+        if (kept.isEmpty()) return InstanceOutcome(TriggerStatus.NO_WORK, filteredOut = filtered.get())
+        return dispatchDerivedCommands(binding, execution.executionId, tenant, derived, receipts, kept, filtered)
     }
 
     private fun receiptsOf(
         context: ContextNode,
         binding: ProcessorBinding<*>,
         derived: DerivedCommands,
+        filter: (List<Command<*>>) -> List<Command<*>>,
     ): SagaReceipts = SagaReceipts(
         listOf(binding),
         derived,
@@ -468,7 +479,7 @@ class ScheduleOps internal constructor(
         caller = context.caller,
         served = context.served,
         codec = context.codec,
-        reads = false,
+        filter = filter,
     )
 
     @Suppress("LongParameterList")
@@ -504,7 +515,10 @@ class ScheduleOps internal constructor(
             events = listOf(JobTicked("$instanceRef#${ScheduleJobs.TICK_KEY}@manual", slot, effectiveNow, 0)),
             state = syntheticState,
             scope = Scope.NONE,
-            headers = mapOf(ScheduleJobs.TICK_ORIGIN to TickOrigin.MANUAL.name),
+            headers = buildMap {
+                put(ScheduleJobs.TICK_ORIGIN, TickOrigin.MANUAL.name)
+                scope.aggregateIds?.let { put(ScheduleJobs.AGGREGATE_IDS, ScheduleJobs.encodeAggregateIds(it)) }
+            },
             operator = operator,
         )
     }
@@ -517,7 +531,7 @@ class ScheduleOps internal constructor(
         derived: DerivedCommands,
         receipts: SagaReceipts,
         kept: List<Command<*>>,
-        filtered: Int,
+        filtered: AtomicInteger,
     ): InstanceOutcome {
         val executed = derived.executeDetailed(
             kept,
@@ -531,7 +545,7 @@ class ScheduleOps internal constructor(
         return InstanceOutcome(
             status = if (failed) TriggerStatus.FAILED else TriggerStatus.EXECUTED,
             commands = executed.commands,
-            filteredOut = filtered,
+            filteredOut = filtered.get(),
             reason = reason,
         )
     }
@@ -551,14 +565,16 @@ class ScheduleOps internal constructor(
         return claim.loaded.slotDueAt <= realNow
     }
 
+    /** What [scope] keeps of [commands]: [skipAggregateIdFilter] lifts the filter by target id, never the tenant's. */
     private fun filterCommands(
         commands: List<Command<*>>,
         context: ContextNode,
         effectiveTenant: String,
         scope: RunScope,
+        skipAggregateIdFilter: Boolean,
     ): Pair<List<Command<*>>, Int> {
         val tenantFilter = scope.tenantFilter
-        val aggregateIds = scope.aggregateIds
+        val aggregateIds = if (skipAggregateIdFilter) null else scope.aggregateIds
         if (tenantFilter == null && aggregateIds == null) {
             return commands to 0
         }

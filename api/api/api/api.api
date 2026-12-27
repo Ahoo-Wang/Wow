@@ -2067,6 +2067,7 @@ public final class me/ahoo/wow/api/schedule/ScheduleTick {
 	public final fun age-5sfh64U (J)J
 	public static synthetic fun age-5sfh64U$default (Lme/ahoo/wow/api/schedule/ScheduleTick;JILjava/lang/Object;)J
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAggregateIds ()Ljava/util/Set;
 	public final fun getDue ()J
 	public final fun getJob ()Ljava/lang/String;
 	public final fun getOrigin ()Lme/ahoo/wow/api/schedule/TickOrigin;
@@ -2090,6 +2091,7 @@ public final class me/ahoo/wow/api/schedule/ScheduleTick {
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;JJJ)Lme/ahoo/wow/api/schedule/ScheduleTick;
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;JJJLjava/lang/Integer;)Lme/ahoo/wow/api/schedule/ScheduleTick;
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;JJJLjava/lang/Integer;Lme/ahoo/wow/api/schedule/TickOrigin;)Lme/ahoo/wow/api/schedule/ScheduleTick;
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;JJJLjava/lang/Integer;Lme/ahoo/wow/api/schedule/TickOrigin;Ljava/util/Set;)Lme/ahoo/wow/api/schedule/ScheduleTick;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -2098,7 +2100,8 @@ public final class me/ahoo/wow/api/schedule/ScheduleTick$Companion {
 	public final fun of (Ljava/lang/String;Ljava/lang/String;JJJ)Lme/ahoo/wow/api/schedule/ScheduleTick;
 	public final fun of (Ljava/lang/String;Ljava/lang/String;JJJLjava/lang/Integer;)Lme/ahoo/wow/api/schedule/ScheduleTick;
 	public final fun of (Ljava/lang/String;Ljava/lang/String;JJJLjava/lang/Integer;Lme/ahoo/wow/api/schedule/TickOrigin;)Lme/ahoo/wow/api/schedule/ScheduleTick;
-	public static synthetic fun of$default (Lme/ahoo/wow/api/schedule/ScheduleTick$Companion;Ljava/lang/String;Ljava/lang/String;JJJLjava/lang/Integer;Lme/ahoo/wow/api/schedule/TickOrigin;ILjava/lang/Object;)Lme/ahoo/wow/api/schedule/ScheduleTick;
+	public final fun of (Ljava/lang/String;Ljava/lang/String;JJJLjava/lang/Integer;Lme/ahoo/wow/api/schedule/TickOrigin;Ljava/util/Set;)Lme/ahoo/wow/api/schedule/ScheduleTick;
+	public static synthetic fun of$default (Lme/ahoo/wow/api/schedule/ScheduleTick$Companion;Ljava/lang/String;Ljava/lang/String;JJJLjava/lang/Integer;Lme/ahoo/wow/api/schedule/TickOrigin;Ljava/util/Set;ILjava/lang/Object;)Lme/ahoo/wow/api/schedule/ScheduleTick;
 }
 
 public final class me/ahoo/wow/api/schedule/Schedules {
@@ -2220,6 +2223,7 @@ public final class me/ahoo/wow/api/subscribe/PublishedEvent$Companion {
 }
 
 public abstract interface class me/ahoo/wow/api/subscribe/SagaContext : me/ahoo/wow/api/subscribe/SubscriptionContext {
+	public fun aggregateIdsHandled ()V
 	public abstract fun call (Lme/ahoo/wow/api/client/CommandRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun cancelSchedule (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;)V
 	public abstract fun getIds ()Lme/ahoo/wow/api/id/Ids;

@@ -251,8 +251,9 @@ class ScheduleSpec internal constructor(
     }
 
     /**
-     * Hands [tick] to the handlers of its job directly, as the runtime would after its instance committed it, and
-     * checks what they did in [expect].
+     * Hands [tick] to the handlers of its job directly, as the runtime would after its instance committed it, its
+     * [ScheduleTick.origin] and [ScheduleTick.aggregateIds] included, and checks what they did in [expect]. Unlike a
+     * scoped manual run, it drops none of the commands they derive.
      */
     fun whenTick(tick: ScheduleTick, expect: ProcessorExpectations.() -> Unit = {}) =
         step(tree, "whenTick(${tick.job}, slot ${tick.slot})") { tick(tick, expect) }
@@ -267,6 +268,10 @@ class ScheduleSpec internal constructor(
             JobTicked("$ref#${ScheduleJobs.TICK_KEY}@1", tick.slot, tick.due, tick.skipped),
             commandType = ScheduleJobs.TICK_JOB,
             commitTime = tick.due,
+            headers = buildMap {
+                put(ScheduleJobs.TICK_ORIGIN, tick.origin.name)
+                tick.aggregateIds?.let { put(ScheduleJobs.AGGREGATE_IDS, ScheduleJobs.encodeAggregateIds(it)) }
+            },
         )
         handed += tick
         processor.whenEvents(listOf(event), expect)

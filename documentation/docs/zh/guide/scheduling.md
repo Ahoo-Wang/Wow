@@ -96,7 +96,7 @@ fun onSchedule(tick: ScheduleTick): List<CommandRequest<ReceiveStock>> {
 }
 ```
 
-`ScheduleTick` 提供 `tenantId`、`job`、`slot`（从 1 计数的槽位号）、`due`（应触发毫秒时间戳）、`skipped`（错过的槽位数）与 `partition`（仅 `SHARDED` 任务）。错过槽位的计数在 `ScheduleTick.MAX_SKIPPED`（与 `ScheduleContext.MAX_SKIPPED`、`JobTicked.MAX_SKIPPED` 相同，均为 `100,000`）处停止：低于该上限为精确计数，等于该上限表示**至少**跳过了这么多槽位（调度仍会精确落到最新到期的槽位，不做估算）。每个任务由内置的 `<context>.schedule` 聚合驱动，经标准订阅交付给处理函数，天然具备确定性派生命令 ID、重试与停放。滚动升级或回滚期间，节点未声明的 `SHARDED` 任务会在下次触发时自动停用（待声明该任务的节点接手分区后再启用），而未声明的 `SYSTEM` 或 `TENANT` 任务会保持启用、按退避重试其触发定时器而不停放，并在 `schedules` 健康组件中报告为 `DEGRADED`，直到声明该任务的节点接手或运维发送 `disable-job`（永久移除上下文的最后一个任务前，请先趁其 HTTP 路由仍在时停用它）。
+`ScheduleTick` 提供 `tenantId`、`job`、`slot`（从 1 计数的槽位号）、`due`（应触发毫秒时间戳）、`skipped`（错过的槽位数）、`partition`（仅 `SHARDED` 任务）、`origin`（`LIVE`、`REPLAYED` 或 `MANUAL`）与 `aggregateIds`（[手动 `run-job`](#run-on-demand) 限定的 ID；常规触发、重放与未限定的运行均为 `null`）。错过槽位的计数在 `ScheduleTick.MAX_SKIPPED`（与 `ScheduleContext.MAX_SKIPPED`、`JobTicked.MAX_SKIPPED` 相同，均为 `100,000`）处停止：低于该上限为精确计数，等于该上限表示**至少**跳过了这么多槽位（调度仍会精确落到最新到期的槽位，不做估算）。每个任务由内置的 `<context>.schedule` 聚合驱动，经标准订阅交付给处理函数，天然具备确定性派生命令 ID、重试与停放。滚动升级或回滚期间，节点未声明的 `SHARDED` 任务会在下次触发时自动停用（待声明该任务的节点接手分区后再启用），而未声明的 `SYSTEM` 或 `TENANT` 任务会保持启用、按退避重试其触发定时器而不停放，并在 `schedules` 健康组件中报告为 `DEGRADED`，直到声明该任务的节点接手或运维发送 `disable-job`（永久移除上下文的最后一个任务前，请先趁其 HTTP 路由仍在时停用它）。
 
 | `@OnSchedule` 配置 | 含义 |
 | --- | --- |
@@ -134,6 +134,8 @@ wow:
   "now": "2026-10-20T06:00:00Z"
 }
 ```
+
+默认情况下，指定 `aggregateIds` 的运行会丢弃处理函数及其进程内 `@OnCommitted`/`@OnRejected` 回调所返回或预约的所有目标 ID 不在其中的派生命令（包括未指定 ID 的创建命令）。需要向其他聚合派生命令的处理函数，应先用 `tick.aggregateIds` 收窄源查询，再调用（`SagaContext` 的）`context.aggregateIdsHandled()` 保留这些命令；`tenantId` 过滤对这些命令依然生效。跨上下文命令按其声明的租户过滤（对端配置为固定租户的聚合仍会在对端落到其固定租户，跨上下文发送的异步回执也在本次手动运行范围之外执行），同步 `context.call` 则完全不受过滤：`tick.aggregateIds` 不为 `null` 时，请自行据此收窄。`tick.tenantId` 仅对 `TENANT` 任务或指明了 `tenantId` 的手动运行才是本次运行的租户，其余情况均为默认租户，`SYSTEM` 或 `SHARDED` 任务若据此收窄会漏掉所有其他租户。
 
 - **`POST /wow/ops/schedules/fire-timer`**——原子认领、触发并结清指定聚合的待触发定时器（例如立即触发 `payment-grace-period` 取消未支付订单）：
 

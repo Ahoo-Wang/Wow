@@ -113,7 +113,7 @@ outline: deep
 | --- | --- |
 | `enable(job, tenantId, rule, partition)` / `reschedule(…)` / `disable(…)` | 发送 `EnableJob` / `RescheduleJob` / `DisableJob`（`SHARDED` 作业默认作用于全部分区，传入 `partition` 则针对单分区）。 |
 | `advanceTime(duration) { … }` | 推进时钟并触发到期槽位（除非 `CATCH_UP`，否则合并跳过槽位），用 Saga 断言块检验全部派生命令（带断言块时若无槽位到期则失败）。 |
-| `whenTick(tick) { … }` | 绕过作业聚合直接投递自定义 `ScheduleTick`。 |
+| `whenTick(tick) { … }` | 绕过作业聚合直接投递自定义 `ScheduleTick`（透传 `origin` 与 `aggregateIds`，但不执行 `run-job` 的命令过滤；如需验证 `aggregateIdsHandled()` 过滤行为请通过 `POST /wow/ops/schedules/run-job` 测试）。 |
 | `ticks` / `now` / `instanceOf(job, tenantId, partition)` | 检查已投递的 tick、测试时钟与作业实例状态。 |
 | `answerCalls { … }` / `givenQueries(queries)` | 与 `sagaSpec` 相同。 |
 

@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.runtime.binding
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.id.Ids
@@ -26,6 +29,7 @@ import me.ahoo.wow.kernel.CallRejectedHandlingException
 import me.ahoo.wow.kernel.CommandTypes
 import me.ahoo.wow.kernel.ContextQueries
 import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.RejectionLog
@@ -35,9 +39,11 @@ import me.ahoo.wow.runtime.call.SagaCalls
 import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.command.ReceiptHandler
 import me.ahoo.wow.runtime.wait.subscriptionFunction
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
 
@@ -100,6 +106,8 @@ internal class SagaReceipts(
      * only then does it have its receipts subscription and topic.
      */
     val reads: Boolean = true,
+    /** Filters commands derived by receipt handlers before execution; by default every command is kept. */
+    private val filter: (List<Command<*>>) -> List<Command<*>> = { it },
 ) : ReceiptHandler {
     private val sagas: Map<String, ProcessorBinding<*>> =
         sagas.filter { it.kind == FunctionKind.SAGA }.flatMap { saga ->
@@ -179,7 +187,8 @@ internal class SagaReceipts(
         val handler = saga.rejectionHandlerOf(command) ?: return null
         val calls = SagaCalls(caller, served, commandTypes, wait = null, rejected.executionId.ref.tenantId)
         val context = rejectionContextOf(handler, rejected, ids, commandTypes, queries, calls, codec)
-        val commands = handle(handler.blocking) { handler.invoke(rejected, context) }
+        val derivedCommands = handle(handler.blocking) { handler.invoke(rejected, context) }
+        val commands = filter(derivedCommands)
         checkReads(handler.name, commands)
         val executed = derived.execute(
             commands,
@@ -188,8 +197,8 @@ internal class SagaReceipts(
             replyTo(executionOf(handler.name, rejected.executionId)),
         )
         executed.rejected.parking()?.let { throw it }
-        val sent = calls.called + executed.executed
-        if (sent.isEmpty()) {
+        // A handler whose every command the filter dropped derived something: it did not accept the rejection.
+        if (calls.called.isEmpty() && derivedCommands.isEmpty()) {
             RejectionLog.accepted(
                 this.context,
                 handler.name,
@@ -199,7 +208,29 @@ internal class SagaReceipts(
                 rejected.error.code,
             )
         }
-        return sent
+        return calls.called + executed.executed
+    }
+
+    /**
+     * Hands [receipt] to its `@OnRejected` handler ([rejected]) for a caller that reports a failure of the handling
+     * rather than retry or park for it, a manual run ([me.ahoo.wow.runtime.node.ScheduleOps]): why it failed, in the
+     * words of [classification], or null when it did not. A fatal JVM error ([Fatals.fatalIn]) and the caller's own
+     * cancellation are thrown.
+     */
+    @Suppress("TooGenericExceptionCaught") // Whatever else fails the handling is reported.
+    suspend fun rejectedFailure(
+        receipt: CommandReceipt.Rejected<*>,
+        command: Class<*>,
+        classification: FailureClassification,
+    ): String? = try {
+        rejected(receipt, command)
+        null
+    } catch (failure: Throwable) {
+        Fatals.fatalIn(failure)?.let { throw it }
+        currentCoroutineContext().ensureActive()
+        val hook = "@OnRejected hook for command ${receipt.commandId} on ${receipt.ref}"
+        logger.warn(failure.redacted()) { "Manual run $hook of '${receipt.executionId.subscription}' failed." }
+        "$hook failed: ${classification.reasonOf(failure)}"
     }
 
     /**
@@ -217,12 +248,14 @@ internal class SagaReceipts(
         val next = DerivedCommands.waitOf(wait, context, handler.name)
         val calls = SagaCalls(caller, served, commandTypes, next, committed.executionId.ref.tenantId)
         val sagaContext = committedContextOf(handler, committed, ids, commandTypes, queries, calls, codec)
-        val commands = try {
-            handle(handler.blocking) { handler.invoke(committed, sagaContext) }
-        } catch (rejected: CallRejectedHandlingException) {
-            signalHop(wait, handler.name, committed, calls.called, rejected.error)
-            throw rejected
-        }
+        val commands = filter(
+            try {
+                handle(handler.blocking) { handler.invoke(committed, sagaContext) }
+            } catch (rejected: CallRejectedHandlingException) {
+                signalHop(wait, handler.name, committed, calls.called, rejected.error)
+                throw rejected
+            },
+        )
         checkReads(handler.name, commands)
         val executed = derived.execute(
             commands,
@@ -279,6 +312,10 @@ internal class SagaReceipts(
         } catch (rejected: CommandRejectedException) {
             throw CallRejectedHandlingException(rejected)
         }
+
+    private companion object {
+        val logger = KotlinLogging.logger {}
+    }
 }
 
 /**
