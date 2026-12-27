@@ -29,7 +29,6 @@ internal object JsonValueSchemas {
     private const val TYPE = "type"
     private const val NULL = "null"
     private const val ENUM = "enum"
-    private const val CONST = "const"
 
     /**
      * Derives the JSON Schema for an enumeration whose `@JsonValue` [member] returns a non-string scalar (such as
@@ -88,11 +87,7 @@ internal object JsonValueSchemas {
                 scalar.format?.let { schema.put(WireTypes.FORMAT, it) }
             }
         }
-        when (written.size) {
-            0 -> Unit
-            1 -> schema.set(CONST, written.single())
-            else -> schema.putArray(ENUM).apply { written.forEach(::add) }
-        }
+        if (written.isNotEmpty()) schema.putArray(ENUM).apply { written.forEach(::add) }
         return schema
     }
 

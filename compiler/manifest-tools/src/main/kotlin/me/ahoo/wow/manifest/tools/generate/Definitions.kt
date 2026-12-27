@@ -22,16 +22,14 @@ import tools.jackson.databind.node.ObjectNode
 internal data class DefinitionKey(val type: SchemaType, val after: Stage?)
 
 /**
- * The definitions a run writes, and the places that refer to each. A definition referred to once is written in its
- * place; any other is one of `$defs`, under its type's name, and each place refers to it.
+ * The definitions a run writes, and the places that refer to each. Every class, enum, and union is always a definition
+ * in `$defs` under its type's name, and every place that uses it refers to it by `$ref` (#10484).
  */
 internal class Definitions {
     /** A type's [schema], and the places that hold a value of the type ([direct]) or a value or null ([nullable]). */
     private class Definition(var schema: ObjectNode) {
         val direct = mutableListOf<ObjectNode>()
         val nullable = mutableListOf<ObjectNode>()
-
-        val isShared: Boolean get() = direct.size + nullable.size > 1
     }
 
     /**
@@ -58,29 +56,20 @@ internal class Definitions {
         (if (nullable) definition.nullable else definition.direct).add(place)
     }
 
-    /** Writes each reference, and answers the definitions that are referred to more than once. */
+    /** Writes each reference, and answers every definition in `$defs`. */
     fun resolve(): Resolved {
         val names = names()
         val schemas = LinkedHashMap<String, ObjectNode>()
         val nullableOnly = LinkedHashSet<String>()
         definitions.forEach { (key, definition) ->
-            val name = names[key]
-            if (name == null) {
-                writeInPlace(definition)
-            } else {
-                schemas[name] = definition.schema
-                if (definition.direct.isEmpty() && SchemaMerging.takesNullByType(definition.schema)) {
-                    nullableOnly += name
-                }
-                writeReferences(definition, SchemaMerging.DEFINITIONS + name)
+            val name = names.getValue(key)
+            schemas[name] = definition.schema
+            if (definition.direct.isEmpty() && SchemaMerging.takesNullByType(definition.schema)) {
+                nullableOnly += name
             }
+            writeReferences(definition, SchemaMerging.DEFINITIONS + name)
         }
         return Resolved(schemas, nullableOnly)
-    }
-
-    private fun writeInPlace(definition: Definition) {
-        definition.direct.forEach { SchemaMerging.mergeMissing(it, definition.schema) }
-        definition.nullable.forEach { SchemaMerging.mergeMissing(it, SchemaMerging.nullable(definition.schema)) }
     }
 
     private fun writeReferences(definition: Definition, reference: String) {
@@ -90,9 +79,9 @@ internal class Definitions {
         }
     }
 
-    /** The name of each shared definition: its type's, numbered where two of them describe one type. */
+    /** The name of each definition: its type's, numbered where two of them describe one type. */
     private fun names(): Map<DefinitionKey, String> =
-        definitions.filterValues { it.isShared }.keys.groupBy { it.type.name.replace(NO_KEY, "") }
+        definitions.keys.groupBy { it.type.name.replace(NO_KEY, "") }
             .flatMap { (name, keys) ->
                 keys.mapIndexed { index, key -> key to if (keys.size == 1) name else "$name-${index + 1}" }
             }.toMap()

@@ -673,114 +673,129 @@
       "required" : [ "aggregate", "context", "failedAt", "fromVersion", "reason", "recordedAt", "retrySpec", "service", "status", "subscription" ],
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.ParkedEntry"
     },
+    "ops.ParkedResolution" : {
+      "type" : "object",
+      "properties" : {
+        "aggregate" : {
+          "$ref" : "#/$defs/ops.EntryAggregate"
+        },
+        "context" : {
+          "type" : "string"
+        },
+        "failedAt" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int64"
+        },
+        "outcome" : {
+          "type" : "string"
+        },
+        "parkingId" : {
+          "type" : [ "string", "null" ]
+        },
+        "resolvedAt" : {
+          "type" : "integer",
+          "format" : "int64"
+        },
+        "service" : {
+          "type" : "string"
+        },
+        "subscription" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "aggregate", "context", "outcome", "resolvedAt", "service", "subscription" ],
+      "x-wow-class" : "me.ahoo.wow.ops.api.parked.ParkedResolution"
+    },
+    "ops.TopologyAggregate" : {
+      "type" : "object",
+      "properties" : {
+        "commands" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/ops.TopologyCommand"
+          }
+        },
+        "description" : {
+          "type" : [ "string", "null" ]
+        },
+        "events" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/ops.TopologyEvent"
+          }
+        },
+        "name" : {
+          "type" : "string"
+        },
+        "ownership" : {
+          "type" : "string"
+        },
+        "queries" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "schedules" : {
+          "type" : [ "array", "null" ],
+          "items" : {
+            "type" : "string"
+          }
+        }
+      },
+      "required" : [ "name" ],
+      "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyAggregate"
+    },
+    "ops.TopologyCommand" : {
+      "type" : "object",
+      "properties" : {
+        "creation" : {
+          "type" : "string"
+        },
+        "description" : {
+          "type" : [ "string", "null" ]
+        },
+        "internal" : {
+          "type" : "boolean"
+        },
+        "mounted" : {
+          "type" : "boolean"
+        },
+        "name" : {
+          "type" : "string"
+        },
+        "produces" : {
+          "type" : [ "array", "null" ],
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "routes" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/ops.TopologyRoute"
+          }
+        },
+        "system" : {
+          "type" : "boolean"
+        },
+        "transformsTo" : {
+          "type" : [ "array", "null" ],
+          "items" : {
+            "type" : "string"
+          }
+        }
+      },
+      "required" : [ "name" ],
+      "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyCommand"
+    },
     "ops.TopologyContext" : {
       "type" : "object",
       "properties" : {
         "aggregates" : {
           "type" : "array",
           "items" : {
-            "type" : "object",
-            "properties" : {
-              "commands" : {
-                "type" : "array",
-                "items" : {
-                  "type" : "object",
-                  "properties" : {
-                    "creation" : {
-                      "type" : "string"
-                    },
-                    "description" : {
-                      "type" : [ "string", "null" ]
-                    },
-                    "internal" : {
-                      "type" : "boolean"
-                    },
-                    "mounted" : {
-                      "type" : "boolean"
-                    },
-                    "name" : {
-                      "type" : "string"
-                    },
-                    "produces" : {
-                      "type" : [ "array", "null" ],
-                      "items" : {
-                        "type" : "string"
-                      }
-                    },
-                    "routes" : {
-                      "type" : "array",
-                      "items" : {
-                        "type" : "object",
-                        "properties" : {
-                          "method" : {
-                            "type" : "string"
-                          },
-                          "path" : {
-                            "type" : "string"
-                          }
-                        },
-                        "required" : [ "method", "path" ],
-                        "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyRoute"
-                      }
-                    },
-                    "system" : {
-                      "type" : "boolean"
-                    },
-                    "transformsTo" : {
-                      "type" : [ "array", "null" ],
-                      "items" : {
-                        "type" : "string"
-                      }
-                    }
-                  },
-                  "required" : [ "name" ],
-                  "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyCommand"
-                }
-              },
-              "description" : {
-                "type" : [ "string", "null" ]
-              },
-              "events" : {
-                "type" : "array",
-                "items" : {
-                  "type" : "object",
-                  "properties" : {
-                    "description" : {
-                      "type" : [ "string", "null" ]
-                    },
-                    "name" : {
-                      "type" : "string"
-                    },
-                    "revision" : {
-                      "type" : "integer",
-                      "format" : "int32"
-                    }
-                  },
-                  "required" : [ "name" ],
-                  "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyEvent"
-                }
-              },
-              "name" : {
-                "type" : "string"
-              },
-              "ownership" : {
-                "type" : "string"
-              },
-              "queries" : {
-                "type" : "array",
-                "items" : {
-                  "type" : "string"
-                }
-              },
-              "schedules" : {
-                "type" : [ "array", "null" ],
-                "items" : {
-                  "type" : "string"
-                }
-              }
-            },
-            "required" : [ "name" ],
-            "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyAggregate"
+            "$ref" : "#/$defs/ops.TopologyAggregate"
           }
         },
         "description" : {
@@ -792,117 +807,87 @@
         "published" : {
           "type" : "array",
           "items" : {
-            "type" : "object",
-            "properties" : {
-              "aggregate" : {
-                "type" : "string"
-              },
-              "includeState" : {
-                "type" : "boolean"
-              },
-              "topic" : {
-                "type" : "string"
-              }
-            },
-            "required" : [ "aggregate", "topic" ],
-            "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyPublished"
+            "$ref" : "#/$defs/ops.TopologyPublished"
           }
         },
         "subscriptions" : {
           "type" : "array",
           "items" : {
-            "type" : "object",
-            "properties" : {
-              "calls" : {
-                "type" : [ "array", "null" ],
-                "items" : {
-                  "type" : "string"
-                }
-              },
-              "committed" : {
-                "type" : [ "array", "null" ],
-                "items" : {
-                  "type" : "string"
-                }
-              },
-              "derives" : {
-                "type" : [ "array", "null" ],
-                "items" : {
-                  "type" : "string"
-                }
-              },
-              "function" : {
-                "type" : "string"
-              },
-              "job" : {
-                "type" : [ "object", "null" ],
-                "properties" : {
-                  "cron" : {
-                    "type" : "string"
-                  },
-                  "name" : {
-                    "type" : "string"
-                  },
-                  "scope" : {
-                    "type" : "string"
-                  },
-                  "timeZone" : {
-                    "type" : "string"
-                  }
-                },
-                "required" : [ "cron", "name" ],
-                "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyJob"
-              },
-              "kind" : {
-                "type" : "string"
-              },
-              "name" : {
-                "type" : "string"
-              },
-              "processor" : {
-                "type" : "string"
-              },
-              "rejected" : {
-                "type" : [ "array", "null" ],
-                "items" : {
-                  "type" : "string"
-                }
-              },
-              "schedules" : {
-                "type" : [ "array", "null" ],
-                "items" : {
-                  "type" : "string"
-                }
-              },
-              "source" : {
-                "type" : "object",
-                "properties" : {
-                  "aggregates" : {
-                    "type" : "array",
-                    "items" : {
-                      "type" : "string"
-                    }
-                  },
-                  "context" : {
-                    "type" : [ "string", "null" ]
-                  },
-                  "events" : {
-                    "type" : "array",
-                    "items" : {
-                      "type" : "string"
-                    }
-                  }
-                },
-                "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologySource"
-              }
-            },
-            "required" : [ "function", "kind", "name", "processor" ],
-            "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologySubscription"
+            "$ref" : "#/$defs/ops.TopologySubscription"
           }
         }
       },
       "required" : [ "name" ],
       "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyContext"
+    },
+    "ops.TopologyEvent" : {
+      "type" : "object",
+      "properties" : {
+        "description" : {
+          "type" : [ "string", "null" ]
+        },
+        "name" : {
+          "type" : "string"
+        },
+        "revision" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "name" ],
+      "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyEvent"
+    },
+    "ops.TopologyJob" : {
+      "type" : "object",
+      "properties" : {
+        "cron" : {
+          "type" : "string"
+        },
+        "name" : {
+          "type" : "string"
+        },
+        "scope" : {
+          "type" : "string"
+        },
+        "timeZone" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "cron", "name" ],
+      "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyJob"
+    },
+    "ops.TopologyPublished" : {
+      "type" : "object",
+      "properties" : {
+        "aggregate" : {
+          "type" : "string"
+        },
+        "includeState" : {
+          "type" : "boolean"
+        },
+        "topic" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "aggregate", "topic" ],
+      "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyPublished"
+    },
+    "ops.TopologyRead" : {
+      "type" : "object",
+      "properties" : {
+        "context" : {
+          "type" : "string"
+        },
+        "failure" : {
+          "type" : [ "string", "null" ]
+        },
+        "lastReadAt" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int64"
+        }
+      },
+      "required" : [ "context" ],
+      "x-wow-class" : "me.ahoo.wow.ops.server.topology.TopologyRead"
     },
     "ops.TopologyReads" : {
       "type" : "object",
@@ -910,26 +895,105 @@
         "contexts" : {
           "type" : "array",
           "items" : {
-            "type" : "object",
-            "properties" : {
-              "context" : {
-                "type" : "string"
-              },
-              "failure" : {
-                "type" : [ "string", "null" ]
-              },
-              "lastReadAt" : {
-                "type" : [ "integer", "null" ],
-                "format" : "int64"
-              }
-            },
-            "required" : [ "context" ],
-            "x-wow-class" : "me.ahoo.wow.ops.server.topology.TopologyRead"
+            "$ref" : "#/$defs/ops.TopologyRead"
           }
         }
       },
       "required" : [ "contexts" ],
       "x-wow-class" : "me.ahoo.wow.ops.server.topology.TopologyReads"
+    },
+    "ops.TopologyRoute" : {
+      "type" : "object",
+      "properties" : {
+        "method" : {
+          "type" : "string"
+        },
+        "path" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "method", "path" ],
+      "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyRoute"
+    },
+    "ops.TopologySource" : {
+      "type" : "object",
+      "properties" : {
+        "aggregates" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "context" : {
+          "type" : [ "string", "null" ]
+        },
+        "events" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        }
+      },
+      "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologySource"
+    },
+    "ops.TopologySubscription" : {
+      "type" : "object",
+      "properties" : {
+        "calls" : {
+          "type" : [ "array", "null" ],
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "committed" : {
+          "type" : [ "array", "null" ],
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "derives" : {
+          "type" : [ "array", "null" ],
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "function" : {
+          "type" : "string"
+        },
+        "job" : {
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/ops.TopologyJob"
+          } ]
+        },
+        "kind" : {
+          "type" : "string"
+        },
+        "name" : {
+          "type" : "string"
+        },
+        "processor" : {
+          "type" : "string"
+        },
+        "rejected" : {
+          "type" : [ "array", "null" ],
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "schedules" : {
+          "type" : [ "array", "null" ],
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "source" : {
+          "$ref" : "#/$defs/ops.TopologySource"
+        }
+      },
+      "required" : [ "function", "kind", "name", "processor" ],
+      "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologySubscription"
     },
     "ops.parked" : {
       "type" : "object",
@@ -1196,37 +1260,7 @@
       "type" : "object",
       "properties" : {
         "resolution" : {
-          "type" : "object",
-          "properties" : {
-            "aggregate" : {
-              "$ref" : "#/$defs/ops.EntryAggregate"
-            },
-            "context" : {
-              "type" : "string"
-            },
-            "failedAt" : {
-              "type" : [ "integer", "null" ],
-              "format" : "int64"
-            },
-            "outcome" : {
-              "type" : "string"
-            },
-            "parkingId" : {
-              "type" : [ "string", "null" ]
-            },
-            "resolvedAt" : {
-              "type" : "integer",
-              "format" : "int64"
-            },
-            "service" : {
-              "type" : "string"
-            },
-            "subscription" : {
-              "type" : "string"
-            }
-          },
-          "required" : [ "aggregate", "context", "outcome", "resolvedAt", "service", "subscription" ],
-          "x-wow-class" : "me.ahoo.wow.ops.api.parked.ParkedResolution"
+          "$ref" : "#/$defs/ops.ParkedResolution"
         }
       },
       "required" : [ "resolution" ],

@@ -6,6 +6,17 @@
     "access" : [ ],
     "aggregatePerRoot" : false,
     "defs" : {
+      "shop.AliasedAddress" : {
+        "type" : "object",
+        "properties" : {
+          "city" : {
+            "type" : "string",
+            "x-wow-alias" : [ "state.shipping.town" ]
+          }
+        },
+        "required" : [ "city" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
+      },
       "shop.OneAddressState" : {
         "type" : "object",
         "properties" : {
@@ -13,15 +24,7 @@
             "type" : "string"
           },
           "shipping" : {
-            "type" : "object",
-            "properties" : {
-              "city" : {
-                "type" : "string",
-                "x-wow-alias" : [ "state.shipping.town" ]
-              }
-            },
-            "required" : [ "city" ],
-            "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
+            "$ref" : "#/$defs/shop.AliasedAddress"
           }
         },
         "required" : [ "note", "shipping" ],
@@ -69,21 +72,24 @@
     "access" : [ ],
     "aggregatePerRoot" : false,
     "defs" : {
+      "shop.AliasedAddress" : {
+        "type" : "object",
+        "properties" : {
+          "city" : {
+            "type" : "string",
+            "x-wow-alias" : [ "state.shipping.town" ]
+          }
+        },
+        "required" : [ "city" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
+      },
       "shop.AliasedList" : {
         "type" : "object",
         "properties" : {
           "shipping" : {
             "type" : "array",
             "items" : {
-              "type" : "object",
-              "properties" : {
-                "city" : {
-                  "type" : "string",
-                  "x-wow-alias" : [ "state.shipping.town" ]
-                }
-              },
-              "required" : [ "city" ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
+              "$ref" : "#/$defs/shop.AliasedAddress"
             }
           }
         },
@@ -138,19 +144,26 @@
     "access" : [ ],
     "aggregatePerRoot" : false,
     "defs" : {
+      "shop.AliasedAddress" : {
+        "type" : "object",
+        "properties" : {
+          "city" : {
+            "type" : "string",
+            "x-wow-alias" : [ "state.shipping.town" ]
+          }
+        },
+        "required" : [ "city" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
+      },
       "shop.AliasedNullable" : {
         "type" : "object",
         "properties" : {
           "shipping" : {
-            "type" : [ "object", "null" ],
-            "properties" : {
-              "city" : {
-                "type" : "string",
-                "x-wow-alias" : [ "state.shipping.town" ]
-              }
-            },
-            "required" : [ "city" ],
-            "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
+            "anyOf" : [ {
+              "type" : "null"
+            }, {
+              "$ref" : "#/$defs/shop.AliasedAddress"
+            } ]
           }
         },
         "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedNullable"
@@ -219,52 +232,48 @@
         "type" : "object",
         "properties" : {
           "delivery" : {
-            "anyOf" : [ {
-              "allOf" : [ {
-                "type" : "object",
-                "properties" : {
-                  "address" : {
-                    "$ref" : "#/$defs/shop.AliasedAddress"
-                  }
-                },
-                "required" : [ "address" ],
-                "x-wow-class" : "me.ahoo.wow.manifest.tools.OneNameDelivery$Home"
-              }, {
-                "type" : "object",
-                "properties" : {
-                  "kind" : {
-                    "const" : "home"
-                  }
-                },
-                "required" : [ "kind" ]
-              } ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.OneNameDelivery$Home"
-            }, {
-              "allOf" : [ {
-                "type" : "object",
-                "properties" : {
-                  "address" : {
-                    "$ref" : "#/$defs/shop.AliasedAddress"
-                  }
-                },
-                "required" : [ "address" ],
-                "x-wow-class" : "me.ahoo.wow.manifest.tools.OneNameDelivery$Office"
-              }, {
-                "type" : "object",
-                "properties" : {
-                  "kind" : {
-                    "const" : "office"
-                  }
-                },
-                "required" : [ "kind" ]
-              } ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.OneNameDelivery$Office"
-            } ],
-            "x-wow-class" : "me.ahoo.wow.manifest.tools.OneNameDelivery"
+            "$ref" : "#/$defs/shop.OneNameDelivery"
           }
         },
         "required" : [ "delivery" ],
         "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedSealedOneName"
+      },
+      "shop.OneNameDelivery" : {
+        "anyOf" : [ {
+          "$ref" : "#/$defs/shop.OneNameDelivery.Home"
+        }, {
+          "$ref" : "#/$defs/shop.OneNameDelivery.Office"
+        } ],
+        "x-wow-type-id" : {
+          "property" : "kind"
+        },
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.OneNameDelivery"
+      },
+      "shop.OneNameDelivery.Home" : {
+        "type" : "object",
+        "properties" : {
+          "address" : {
+            "$ref" : "#/$defs/shop.AliasedAddress"
+          },
+          "kind" : {
+            "const" : "home"
+          }
+        },
+        "required" : [ "address", "kind" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.OneNameDelivery$Home"
+      },
+      "shop.OneNameDelivery.Office" : {
+        "type" : "object",
+        "properties" : {
+          "address" : {
+            "$ref" : "#/$defs/shop.AliasedAddress"
+          },
+          "kind" : {
+            "const" : "office"
+          }
+        },
+        "required" : [ "address", "kind" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.OneNameDelivery$Office"
       }
     }
   },
@@ -290,52 +299,48 @@
         "type" : "object",
         "properties" : {
           "delivery" : {
-            "anyOf" : [ {
-              "allOf" : [ {
-                "type" : "object",
-                "properties" : {
-                  "home" : {
-                    "$ref" : "#/$defs/shop.AliasedAddress"
-                  }
-                },
-                "required" : [ "home" ],
-                "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameDelivery$Home"
-              }, {
-                "type" : "object",
-                "properties" : {
-                  "kind" : {
-                    "const" : "home"
-                  }
-                },
-                "required" : [ "kind" ]
-              } ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameDelivery$Home"
-            }, {
-              "allOf" : [ {
-                "type" : "object",
-                "properties" : {
-                  "office" : {
-                    "$ref" : "#/$defs/shop.AliasedAddress"
-                  }
-                },
-                "required" : [ "office" ],
-                "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameDelivery$Office"
-              }, {
-                "type" : "object",
-                "properties" : {
-                  "kind" : {
-                    "const" : "office"
-                  }
-                },
-                "required" : [ "kind" ]
-              } ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameDelivery$Office"
-            } ],
-            "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameDelivery"
+            "$ref" : "#/$defs/shop.TwoNameDelivery"
           }
         },
         "required" : [ "delivery" ],
         "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedSealedTwoNames"
+      },
+      "shop.TwoNameDelivery" : {
+        "anyOf" : [ {
+          "$ref" : "#/$defs/shop.TwoNameDelivery.Home"
+        }, {
+          "$ref" : "#/$defs/shop.TwoNameDelivery.Office"
+        } ],
+        "x-wow-type-id" : {
+          "property" : "kind"
+        },
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameDelivery"
+      },
+      "shop.TwoNameDelivery.Home" : {
+        "type" : "object",
+        "properties" : {
+          "home" : {
+            "$ref" : "#/$defs/shop.AliasedAddress"
+          },
+          "kind" : {
+            "const" : "home"
+          }
+        },
+        "required" : [ "home", "kind" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameDelivery$Home"
+      },
+      "shop.TwoNameDelivery.Office" : {
+        "type" : "object",
+        "properties" : {
+          "kind" : {
+            "const" : "office"
+          },
+          "office" : {
+            "$ref" : "#/$defs/shop.AliasedAddress"
+          }
+        },
+        "required" : [ "kind", "office" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameDelivery$Office"
       }
     }
   },
@@ -381,18 +386,15 @@
     "defs" : {
       "shop.AliasedUnwrapped" : {
         "type" : "object",
+        "properties" : {
+          "city" : {
+            "type" : "string",
+            "x-wow-alias" : [ "state.shipping.town" ]
+          }
+        },
         "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedUnwrapped",
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "city" : {
-              "type" : "string",
-              "x-wow-alias" : [ "state.shipping.town" ]
-            }
-          },
-          "required" : [ "city" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
-        } ]
+        "required" : [ "city" ],
+        "x-wow-json-reader" : "unwrapped"
       }
     }
   },
@@ -405,28 +407,19 @@
     "defs" : {
       "shop.AliasedUnwrappedTwice" : {
         "type" : "object",
+        "properties" : {
+          "home_city" : {
+            "type" : "string",
+            "x-wow-alias" : [ "state.shipping.town" ]
+          },
+          "work_city" : {
+            "type" : "string",
+            "x-wow-alias" : [ "state.shipping.town" ]
+          }
+        },
         "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedUnwrappedTwice",
-        "allOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "home_city" : {
-              "type" : "string",
-              "x-wow-alias" : [ "state.shipping.town" ]
-            }
-          },
-          "required" : [ "home_city" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
-        }, {
-          "type" : "object",
-          "properties" : {
-            "work_city" : {
-              "type" : "string",
-              "x-wow-alias" : [ "state.shipping.town" ]
-            }
-          },
-          "required" : [ "work_city" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
-        } ]
+        "required" : [ "home_city", "work_city" ],
+        "x-wow-json-reader" : "unwrapped"
       }
     }
   },
@@ -437,40 +430,52 @@
     "access" : [ ],
     "aggregatePerRoot" : false,
     "defs" : {
+      "shop.AliasedAddress" : {
+        "type" : "object",
+        "properties" : {
+          "city" : {
+            "type" : "string",
+            "x-wow-alias" : [ "state.shipping.town" ]
+          }
+        },
+        "required" : [ "city" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
+      },
       "shop.AliasedWrapperArray" : {
         "type" : "object",
         "properties" : {
           "delivery" : {
-            "allOf" : [ {
-              "type" : "array",
-              "prefixItems" : [ {
-                "type" : "string",
-                "const" : "home"
-              }, {
-                "type" : "object",
-                "properties" : {
-                  "address" : {
-                    "type" : "object",
-                    "properties" : {
-                      "city" : {
-                        "type" : "string",
-                        "x-wow-alias" : [ "state.shipping.town" ]
-                      }
-                    },
-                    "required" : [ "city" ],
-                    "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
-                  }
-                },
-                "required" : [ "address" ],
-                "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayDelivery$Home"
-              } ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayDelivery$Home"
-            } ],
-            "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayDelivery"
+            "$ref" : "#/$defs/shop.ArrayDelivery"
           }
         },
         "required" : [ "delivery" ],
         "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedWrapperArray"
+      },
+      "shop.ArrayDelivery" : {
+        "anyOf" : [ {
+          "$ref" : "#/$defs/shop.ArrayDelivery.Home"
+        } ],
+        "x-wow-type-id" : {
+          "wrapper" : "array"
+        },
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayDelivery"
+      },
+      "shop.ArrayDelivery.Home" : {
+        "type" : "array",
+        "prefixItems" : [ {
+          "type" : "string",
+          "const" : "home"
+        }, {
+          "type" : "object",
+          "properties" : {
+            "address" : {
+              "$ref" : "#/$defs/shop.AliasedAddress"
+            }
+          },
+          "required" : [ "address" ],
+          "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayDelivery$Home"
+        } ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayDelivery$Home"
       }
     }
   },
@@ -496,44 +501,56 @@
         "type" : "object",
         "properties" : {
           "delivery" : {
-            "anyOf" : [ {
-              "type" : "array",
-              "prefixItems" : [ {
-                "type" : "string",
-                "const" : "home"
-              }, {
-                "type" : "object",
-                "properties" : {
-                  "home" : {
-                    "$ref" : "#/$defs/shop.AliasedAddress"
-                  }
-                },
-                "required" : [ "home" ],
-                "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameArrayDelivery$Home"
-              } ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameArrayDelivery$Home"
-            }, {
-              "type" : "array",
-              "prefixItems" : [ {
-                "type" : "string",
-                "const" : "office"
-              }, {
-                "type" : "object",
-                "properties" : {
-                  "office" : {
-                    "$ref" : "#/$defs/shop.AliasedAddress"
-                  }
-                },
-                "required" : [ "office" ],
-                "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameArrayDelivery$Office"
-              } ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameArrayDelivery$Office"
-            } ],
-            "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameArrayDelivery"
+            "$ref" : "#/$defs/shop.TwoNameArrayDelivery"
           }
         },
         "required" : [ "delivery" ],
         "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedWrapperArrayTwoNames"
+      },
+      "shop.TwoNameArrayDelivery" : {
+        "anyOf" : [ {
+          "$ref" : "#/$defs/shop.TwoNameArrayDelivery.Home"
+        }, {
+          "$ref" : "#/$defs/shop.TwoNameArrayDelivery.Office"
+        } ],
+        "x-wow-type-id" : {
+          "wrapper" : "array"
+        },
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameArrayDelivery"
+      },
+      "shop.TwoNameArrayDelivery.Home" : {
+        "type" : "array",
+        "prefixItems" : [ {
+          "type" : "string",
+          "const" : "home"
+        }, {
+          "type" : "object",
+          "properties" : {
+            "home" : {
+              "$ref" : "#/$defs/shop.AliasedAddress"
+            }
+          },
+          "required" : [ "home" ],
+          "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameArrayDelivery$Home"
+        } ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameArrayDelivery$Home"
+      },
+      "shop.TwoNameArrayDelivery.Office" : {
+        "type" : "array",
+        "prefixItems" : [ {
+          "type" : "string",
+          "const" : "office"
+        }, {
+          "type" : "object",
+          "properties" : {
+            "office" : {
+              "$ref" : "#/$defs/shop.AliasedAddress"
+            }
+          },
+          "required" : [ "office" ],
+          "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameArrayDelivery$Office"
+        } ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.TwoNameArrayDelivery$Office"
       }
     }
   },
@@ -544,40 +561,52 @@
     "access" : [ ],
     "aggregatePerRoot" : false,
     "defs" : {
+      "shop.AliasedAddress" : {
+        "type" : "object",
+        "properties" : {
+          "city" : {
+            "type" : "string",
+            "x-wow-alias" : [ "state.shipping.town" ]
+          }
+        },
+        "required" : [ "city" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
+      },
       "shop.AliasedWrapperObject" : {
         "type" : "object",
         "properties" : {
           "delivery" : {
-            "allOf" : [ {
-              "type" : "object",
-              "properties" : {
-                "home" : {
-                  "type" : "object",
-                  "properties" : {
-                    "address" : {
-                      "type" : "object",
-                      "properties" : {
-                        "city" : {
-                          "type" : "string",
-                          "x-wow-alias" : [ "state.shipping.town" ]
-                        }
-                      },
-                      "required" : [ "city" ],
-                      "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedAddress"
-                    }
-                  },
-                  "required" : [ "address" ],
-                  "x-wow-class" : "me.ahoo.wow.manifest.tools.ObjectDelivery$Home"
-                }
-              },
-              "required" : [ "home" ],
-              "x-wow-class" : "me.ahoo.wow.manifest.tools.ObjectDelivery$Home"
-            } ],
-            "x-wow-class" : "me.ahoo.wow.manifest.tools.ObjectDelivery"
+            "$ref" : "#/$defs/shop.ObjectDelivery"
           }
         },
         "required" : [ "delivery" ],
         "x-wow-class" : "me.ahoo.wow.manifest.tools.AliasedWrapperObject"
+      },
+      "shop.ObjectDelivery" : {
+        "anyOf" : [ {
+          "$ref" : "#/$defs/shop.ObjectDelivery.Home"
+        } ],
+        "x-wow-type-id" : {
+          "wrapper" : "object"
+        },
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.ObjectDelivery"
+      },
+      "shop.ObjectDelivery.Home" : {
+        "type" : "object",
+        "properties" : {
+          "home" : {
+            "type" : "object",
+            "properties" : {
+              "address" : {
+                "$ref" : "#/$defs/shop.AliasedAddress"
+              }
+            },
+            "required" : [ "address" ],
+            "x-wow-class" : "me.ahoo.wow.manifest.tools.ObjectDelivery$Home"
+          }
+        },
+        "required" : [ "home" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.ObjectDelivery$Home"
       }
     }
   },
@@ -1192,19 +1221,22 @@
     "access" : [ ],
     "aggregatePerRoot" : false,
     "defs" : {
+      "shop.BothAliasedAddress" : {
+        "type" : "object",
+        "properties" : {
+          "city" : {
+            "type" : "string",
+            "x-wow-alias" : [ "state.shipping.town", "events.body.shipping.town" ]
+          }
+        },
+        "required" : [ "city" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.BothAliasedAddress"
+      },
       "shop.BothAliasedState" : {
         "type" : "object",
         "properties" : {
           "shipping" : {
-            "type" : "object",
-            "properties" : {
-              "city" : {
-                "type" : "string",
-                "x-wow-alias" : [ "state.shipping.town", "events.body.shipping.town" ]
-              }
-            },
-            "required" : [ "city" ],
-            "x-wow-class" : "me.ahoo.wow.manifest.tools.BothAliasedAddress"
+            "$ref" : "#/$defs/shop.BothAliasedAddress"
           }
         },
         "required" : [ "shipping" ],

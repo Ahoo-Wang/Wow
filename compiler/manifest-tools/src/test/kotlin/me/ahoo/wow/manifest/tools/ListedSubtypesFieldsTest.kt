@@ -133,9 +133,9 @@ class ListedSubtypesFieldsTest {
 
     @Test
     fun `the fragment of a state holding a type that lists one subtype completes, its constants below the property`() {
-        // One class listed is that class alone, whose properties the schema holds below the property.
-        one.listed("BoardState", "marks").assert().isEqualTo(Triple("allOf", "sample.Mark", listOf("sample.Dot")))
-        one.listed("BoardState", "fees").assert().isEqualTo(Triple("allOf", "sample.Fee", listOf("sample.Tip")))
+        // One class listed is still a union (`anyOf`), whose properties the schema holds below the property.
+        one.listed("BoardState", "marks").assert().isEqualTo(Triple("anyOf", "sample.Mark", listOf("sample.Dot")))
+        one.listed("BoardState", "fees").assert().isEqualTo(Triple("anyOf", "sample.Fee", listOf("sample.Tip")))
         // The constants of the type as declared, as before #7869: each names a path of the one class listed.
         val constants = one.constants("BoardState")
         constants.assert().containsExactly(

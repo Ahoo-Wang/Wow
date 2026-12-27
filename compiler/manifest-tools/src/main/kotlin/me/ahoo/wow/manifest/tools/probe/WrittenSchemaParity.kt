@@ -464,8 +464,7 @@ internal object WrittenSchemaParity {
         private fun isNullSchema(schema: Map<String, Any?>): Boolean =
             schema["type"] == "null" && schema.size == 1
 
-        private fun isDiscriminatorSchema(schema: Map<String, Any?>): Boolean =
-            "const" in schema || (schema["enum"] as? List<*>)?.size == 1
+        private fun isDiscriminatorSchema(schema: Map<String, Any?>): Boolean = "const" in schema
 
         private fun typesOf(schema: Map<String, Any?>): Set<String> = when (val type = schema["type"]) {
             is String -> setOf(type)

@@ -209,7 +209,7 @@ class UnwrappedMembersTest {
     }
 
     @Test
-    fun `lists unwrapped fields' parts as declared and getters' by property name, whatever the JVM's order (#9841)`() {
+    fun `flattens unwrapped members into sorted properties without allOf, whatever the JVM's order (#9841)`() {
         // UoZuluFirst is loaded first: its constant pool fixes the order of the getters' names for both, zulu first.
         val orders = listOf(
             UoZuluFirst::class.java,
@@ -217,17 +217,16 @@ class UnwrappedMembersTest {
             UoFieldsZuluFirst::class.java,
             UoMixed::class.java,
         ).associate { type ->
-            type.simpleName to (schemaOf(type)["allOf"] as List<*>).map { declared(it as Map<*, *>) }
-                .filter { it.isNotEmpty() }
+            val schema = schemaOf(type)
+            schema.containsKey("allOf").assert().describedAs(type.simpleName).isFalse()
+            type.simpleName to (schema["properties"] as Map<*, *>).keys.toList()
         }
-        val alpha = setOf("alphaField")
-        val zulu = setOf("zuluField")
         orders.assert().isEqualTo(
             mapOf(
-                "UoZuluFirst" to listOf(alpha, zulu),
-                "UoAlphaFirst" to listOf(alpha, zulu),
-                "UoFieldsZuluFirst" to listOf(zulu, alpha),
-                "UoMixed" to listOf(zulu, alpha, setOf("mikeField")),
+                "UoZuluFirst" to listOf("alphaField", "zuluField"),
+                "UoAlphaFirst" to listOf("alphaField", "zuluField"),
+                "UoFieldsZuluFirst" to listOf("alphaField", "zuluField"),
+                "UoMixed" to listOf("alphaField", "mikeField", "zuluField"),
             ),
         )
     }
@@ -293,8 +292,10 @@ class UnwrappedMembersTest {
     @Test
     fun `what is never null or never read back builds, and requires what it did`() {
         required(schemaOf(NuOfJava::class.java)).assert().containsExactlyInAnyOrder("sku", "street", "zip")
-        val held = schemaOf(NuOfNonNull::class.java)["properties"] as Map<*, *>
-        required(held["held"] as Map<*, *>).assert().containsExactlyInAnyOrder("sku", "street", "zip")
+        val nonNull = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(NuOfNonNull::class.java))
+        val held = (defOf(nonNull, NuOfNonNull::class.java)["properties"] as Map<*, *>)["held"] as Map<*, *>
+        val heldTarget = nonNull.defs.getValue(Manifest.schemaKey(held["\$ref"] as String)) as Map<*, *>
+        required(heldTarget).assert().containsExactlyInAnyOrder("sku", "street", "zip")
         required(schemaOf(NuDisabled::class.java)).assert().containsExactly("sku")
         required(schemaOf(NuComputed::class.java)).assert().containsExactlyInAnyOrder("sku", "street", "zip")
     }

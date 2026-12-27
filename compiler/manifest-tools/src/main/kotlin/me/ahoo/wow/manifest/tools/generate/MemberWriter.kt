@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools.generate
 
 import com.fasterxml.jackson.annotation.JsonSubTypes
+import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.tools.model.DescribedMember
 import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import me.ahoo.wow.manifest.tools.schema.MapKeys
@@ -67,12 +68,22 @@ internal class MemberWriter(private val writer: SchemaWriter) {
             val target = option.value
             MemberValue(member, target, annotations, argumentOf(bare, target), internalName = held.internalName)
         }
-        values.singleOrNull()?.let { return write(it, nullable) }
+        val listed = annotations.jackson(JsonSubTypes::class.java)
+        val isPropertyUnion = !declared && !writer.unions.isUnion(bare.raw) &&
+            !listed?.value.isNullOrEmpty()
+        if (!isPropertyUnion) {
+            values.singleOrNull()?.let { return write(it, nullable) }
+        }
         val schema = Json.node()
         val alternatives = schema.putArray(SchemaMerging.ANY_OF)
-        if (nullable) alternatives.addObject().put(SchemaMerging.TYPE, SchemaMerging.NULL)
-        values.forEach { alternatives.add(write(it, nullable = false)) }
-        return schema
+        values.forEach { alternatives.add(write(it, nullable = false, includeWords = false)) }
+        writer.unions.propertyTypeIdOf(annotations, options)?.let { schema.set(SchemaDialect.TYPE_ID, it) }
+        val result = if (nullable) SchemaMerging.nullable(schema) else schema
+        SchemaMerging.mergeMissing(
+            result,
+            metadata.of(MemberValue(member, bare, annotations, internalName = held.internalName)),
+        )
+        return result
     }
 
     /** The types a value of the property is described as: a reference's referent, else its own, else its subtypes. */
@@ -101,9 +112,9 @@ internal class MemberWriter(private val writer: SchemaWriter) {
     private fun argumentOf(declared: SchemaType, value: SchemaType): Int? =
         0.takeIf { declared.raw == Optional::class.java && declared.arguments.firstOrNull()?.value?.raw == value.raw }
 
-    private fun write(value: MemberValue, nullable: Boolean): ObjectNode {
-        val words = metadata.of(value)
-        val written = writtenOf(value)
+    private fun write(value: MemberValue, nullable: Boolean, includeWords: Boolean = true): ObjectNode {
+        val words = if (includeWords) metadata.of(value) else Json.node()
+        val written = writtenOf(value, includeWords)
         val schema = Json.node()
         if (written != null) {
             // A schema that says nothing is one part of the property's, which its words stand beside.
@@ -130,11 +141,13 @@ internal class MemberWriter(private val writer: SchemaWriter) {
     }
 
     /** The property's value where not its type alone tells what is written; null where it does. */
-    private fun writtenOf(value: MemberValue): Written? {
+    private fun writtenOf(value: MemberValue, includeWords: Boolean): Written? {
         val type = value.type
         val member = value.member
         writer.declared.of(member, type.raw)?.let { return Written(it) }
-        writer.unions.identifiedOf(type, value.annotations) { metadata.of(value) }?.let { return it }
+        writer.unions.identifiedOf(type, value.annotations) {
+            if (includeWords) metadata.of(value) else Json.node()
+        }?.let { return it }
         if (!value.isItem) {
             val authored = MapKeys.hasKeySerializer(annotationsOf(member))
             writer.containers.containerOf(type, valueTypeOf(member), authored, whereOf(value))

@@ -44,9 +44,10 @@ import java.io.File
 
 /**
  * A polymorphic type reads the same to the gate whether it has one subtype or several (#8960): the generator writes
- * one subtype as an `allOf` of it and several as their `anyOf`, and Wow's JSON writes a value of a subtype with the
- * same type id either way, so a second subtype added is not a change that leaves stored history unreadable. The fields
- * such a type lost are `OneSubtypeTombstonesTest`'s; the types are in `OneSubtypeTypes.kt`.
+ * either as an `anyOf` that says where its type id is (#10484; a baseline of before has one subtype as an `allOf` of
+ * it), and Wow's JSON writes a value of a subtype with the same type id either way, so a second subtype added is not a
+ * change that leaves stored history unreadable. The fields such a type lost are `OneSubtypeTombstonesTest`'s and
+ * `OneSubtypeLostNamesTest`'s; the types are in `OneSubtypeTypes.kt`.
  */
 class OneSubtypeUnionsTest {
     /** One form of type id: the holder of a value of its type with one subtype, and with two. */

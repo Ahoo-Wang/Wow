@@ -304,16 +304,16 @@ class PolymorphicEdgeSchemasTest {
             .containsExactlyInAnyOrder(plainWritten["kind"].asString(), cardWritten["kind"].asString())
 
         val selfAlt = alternatives.single { Polymorphs.constOf(it, "kind") == "plain" }
-        val selfObj = (selfAlt["allOf"] as List<*>).map { Polymorphs.resolved(defs, it as Map<*, *>) }
-            .single { (it["properties"] as? Map<*, *>)?.containsKey("amount") == true }
-        (selfObj["properties"] as Map<*, *>).keys.assert().containsExactly("amount")
+        selfAlt.containsKey("allOf").assert().isFalse()
+        (selfAlt["properties"] as Map<*, *>).keys.assert().containsExactlyInAnyOrder("amount", "kind")
     }
 
     @Test
-    fun `an open class listing only itself uses allOf with its discriminator`() {
+    fun `an open class listing only itself uses anyOf with x-wow-type-id and its discriminator`() {
         val defs = complete(OnlySelfPayState::class.java).defs
         val schema = Polymorphs.property(defs, OnlySelfPayState::class.java, "payment")
-        (schema["allOf"] as List<*>).size.assert().isEqualTo(1)
+        (schema["anyOf"] as List<*>).size.assert().isEqualTo(1)
+        schema["x-wow-type-id"].assert().isEqualTo(mapOf("property" to "kind"))
         val written = StateJson.mapper.readTree(
             StateJson.mapper.writerFor(OnlySelfPay::class.java).writeValueAsString(OnlySelfPay(5)),
         )
@@ -406,10 +406,8 @@ class PolymorphicEdgeSchemasTest {
             defaultDefs,
             Polymorphs.property(defaultDefs, DefaultImplSelfState::class.java, "payment"),
         ).single { Polymorphs.constOf(it, "kind") == "plain" }
-        val discriminatorPart = (defaultSelf["allOf"] as List<*>)
-            .map { it as Map<*, *> }
-            .single { Polymorphs.constOf(it, "kind") == "plain" }
-        discriminatorPart.containsKey("required").assert().isFalse()
+        defaultSelf.containsKey("allOf").assert().isFalse()
+        (defaultSelf["required"] as? List<*>).orEmpty().assert().doesNotContain("kind").contains("amount")
     }
 
     @Test
@@ -426,10 +424,7 @@ class PolymorphicEdgeSchemasTest {
 
         // Untyped (Id.NONE) self-listed open class produces its object schema with no discriminator wrapper
         val untypedDefs = complete(UntypedSelfState::class.java).defs
-        val untyped = Polymorphs.alternatives(
-            untypedDefs,
-            Polymorphs.property(untypedDefs, UntypedSelfState::class.java, "payment"),
-        ).single()
+        val untyped = Polymorphs.property(untypedDefs, UntypedSelfState::class.java, "payment")
         (untyped["properties"] as Map<*, *>).keys.assert().containsExactly("amount")
 
         // Generic self-listed open class preserves its bound type argument on both self and subclass alternatives
@@ -440,9 +435,8 @@ class PolymorphicEdgeSchemasTest {
         )
         genericAlts.map { Polymorphs.constOf(it, "kind") }.assert().containsExactlyInAnyOrder("plain", "tagged")
         genericAlts.forEach { alt ->
-            val obj = (alt["allOf"] as List<*>).map { Polymorphs.resolved(genericDefs, it as Map<*, *>) }
-                .single { (it["properties"] as? Map<*, *>)?.containsKey("value") == true }
-            ((obj["properties"] as Map<*, *>)["value"] as Map<*, *>)["type"].assert().isEqualTo("integer")
+            alt.containsKey("allOf").assert().isFalse()
+            ((alt["properties"] as Map<*, *>)["value"] as Map<*, *>)["type"].assert().isEqualTo("integer")
         }
 
         // Sensitive property on the self-listed open class keeps x-wow-sensitive on both alternatives
@@ -453,9 +447,8 @@ class PolymorphicEdgeSchemasTest {
         )
         sensAlts.size.assert().isEqualTo(2)
         sensAlts.forEach { alt ->
-            val obj = (alt["allOf"] as List<*>).map { Polymorphs.resolved(sensitiveDefs, it as Map<*, *>) }
-                .single { (it["properties"] as? Map<*, *>)?.containsKey("secret") == true }
-            val secret = (obj["properties"] as Map<*, *>)["secret"] as Map<*, *>
+            alt.containsKey("allOf").assert().isFalse()
+            val secret = (alt["properties"] as Map<*, *>)["secret"] as Map<*, *>
             secret["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "confidential"))
         }
 

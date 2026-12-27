@@ -1,46 +1,55 @@
 {
   "shop.NamedObjectShape" : {
     "anyOf" : [ {
-      "type" : "object",
-      "properties" : {
-        "note" : {
-          "type" : "object",
-          "properties" : {
-            "text" : {
-              "type" : "string"
-            }
-          },
-          "required" : [ "text" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShape$Note"
-        }
-      },
-      "required" : [ "note" ],
-      "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShape$Note"
+      "$ref" : "#/$defs/shop.NamedObjectShape.Note"
     }, {
-      "type" : "object",
-      "properties" : {
-        "pin" : {
-          "type" : "object",
-          "properties" : {
-            "code" : {
-              "type" : "string",
-              "x-wow-sensitive" : {
-                "level" : "confidential"
-              },
-              "x-wow-mask" : {
-                "keepPrefix" : 0,
-                "keepSuffix" : 0
-              }
-            }
-          },
-          "required" : [ "code" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShape$Pin"
-        }
-      },
-      "required" : [ "pin" ],
-      "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShape$Pin"
+      "$ref" : "#/$defs/shop.NamedObjectShape.Pin"
     } ],
+    "x-wow-type-id" : {
+      "wrapper" : "object"
+    },
     "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShape"
+  },
+  "shop.NamedObjectShape.Note" : {
+    "type" : "object",
+    "properties" : {
+      "note" : {
+        "type" : "object",
+        "properties" : {
+          "text" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "text" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShape$Note"
+      }
+    },
+    "required" : [ "note" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShape$Note"
+  },
+  "shop.NamedObjectShape.Pin" : {
+    "type" : "object",
+    "properties" : {
+      "pin" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "string",
+            "x-wow-sensitive" : {
+              "level" : "confidential"
+            },
+            "x-wow-mask" : {
+              "keepPrefix" : 0,
+              "keepSuffix" : 0
+            }
+          }
+        },
+        "required" : [ "code" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShape$Pin"
+      }
+    },
+    "required" : [ "pin" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.NamedObjectShape$Pin"
   },
   "shop.plan" : {
     "type" : "object",

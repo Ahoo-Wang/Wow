@@ -204,7 +204,10 @@ class StateFingerprintParityTest {
     fun `a sealed type that lists some of its subclasses has the ids of all, and the build refuses it`() {
         Shape.of(StateJson.shape(Partial::class.java)).ids.assert().containsExactly("left-out", "listed")
         assertThrows<IllegalStateException> { discriminators(HoldsPartial::class.java, "partial", "kind") }
-            .message.assert().contains("${Partial::class.java.name}): polymorphic union has 2 subtypes")
+            .message.assert().contains(
+                Partial.LeftOut::class.java.name,
+                "union subtype is written by Jackson but missing from schema alternatives",
+            )
     }
 
     /** A snapshot may hold it, since it is written and read back as any other. */

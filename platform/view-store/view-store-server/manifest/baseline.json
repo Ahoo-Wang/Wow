@@ -679,48 +679,84 @@
       "required" : [ "create", "delete", "rename", "save" ],
       "x-wow-class" : "me.ahoo.wow.viewstore.server.AudienceCapabilities"
     },
+    "view-store.DatasetWordingCapabilities" : {
+      "type" : "object",
+      "properties" : {
+        "edit" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [ "edit" ],
+      "x-wow-class" : "me.ahoo.wow.viewstore.server.DatasetWordingCapabilities"
+    },
+    "view-store.PreferenceCapabilities" : {
+      "type" : "object",
+      "properties" : {
+        "reorder" : {
+          "type" : "boolean"
+        },
+        "setDefault" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [ "reorder", "setDefault" ],
+      "x-wow-class" : "me.ahoo.wow.viewstore.server.PreferenceCapabilities"
+    },
+    "view-store.SystemAudienceCapabilities" : {
+      "type" : "object",
+      "properties" : {
+        "edit" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [ "edit" ],
+      "x-wow-class" : "me.ahoo.wow.viewstore.server.SystemAudienceCapabilities"
+    },
+    "view-store.SystemView" : {
+      "type" : "object",
+      "properties" : {
+        "config" : {
+          "type" : "object",
+          "propertyNames" : {
+            "type" : "string"
+          }
+        },
+        "definitionId" : {
+          "type" : "string"
+        },
+        "id" : {
+          "type" : "string"
+        },
+        "kind" : {
+          "$ref" : "#/$defs/view-store.ViewKind"
+        },
+        "revision" : {
+          "type" : "string"
+        },
+        "scope" : {
+          "$ref" : "#/$defs/view-store.ViewAudience"
+        },
+        "source" : {
+          "$ref" : "#/$defs/view-store.SystemViewSource"
+        },
+        "title" : {
+          "type" : "string"
+        },
+        "version" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int32"
+        }
+      },
+      "required" : [ "config", "definitionId", "id", "kind", "revision", "scope", "title" ],
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.SystemView"
+    },
     "view-store.SystemViewList" : {
       "type" : "object",
       "properties" : {
         "views" : {
           "type" : "array",
           "items" : {
-            "type" : "object",
-            "properties" : {
-              "config" : {
-                "type" : "object",
-                "propertyNames" : {
-                  "type" : "string"
-                }
-              },
-              "definitionId" : {
-                "type" : "string"
-              },
-              "id" : {
-                "type" : "string"
-              },
-              "kind" : {
-                "$ref" : "#/$defs/view-store.ViewKind"
-              },
-              "revision" : {
-                "type" : "string"
-              },
-              "scope" : {
-                "$ref" : "#/$defs/view-store.ViewAudience"
-              },
-              "source" : {
-                "$ref" : "#/$defs/view-store.SystemViewSource"
-              },
-              "title" : {
-                "type" : "string"
-              },
-              "version" : {
-                "type" : [ "integer", "null" ],
-                "format" : "int32"
-              }
-            },
-            "required" : [ "config", "definitionId", "id", "kind", "revision", "scope", "title" ],
-            "x-wow-class" : "me.ahoo.wow.viewstore.api.SystemView"
+            "$ref" : "#/$defs/view-store.SystemView"
           }
         }
       },
@@ -784,31 +820,27 @@
       "enum" : [ "record", "analysis", "dashboard", "unknown" ],
       "x-wow-class" : "me.ahoo.wow.viewstore.api.ViewKind"
     },
+    "view-store.ViewStoreAudienceCapabilities" : {
+      "type" : "object",
+      "properties" : {
+        "personal" : {
+          "$ref" : "#/$defs/view-store.AudienceCapabilities"
+        },
+        "shared" : {
+          "$ref" : "#/$defs/view-store.AudienceCapabilities"
+        },
+        "system" : {
+          "$ref" : "#/$defs/view-store.SystemAudienceCapabilities"
+        }
+      },
+      "required" : [ "personal", "shared", "system" ],
+      "x-wow-class" : "me.ahoo.wow.viewstore.server.ViewStoreAudienceCapabilities"
+    },
     "view-store.ViewStoreCapabilities" : {
       "type" : "object",
       "properties" : {
         "audiences" : {
-          "type" : "object",
-          "properties" : {
-            "personal" : {
-              "$ref" : "#/$defs/view-store.AudienceCapabilities"
-            },
-            "shared" : {
-              "$ref" : "#/$defs/view-store.AudienceCapabilities"
-            },
-            "system" : {
-              "type" : "object",
-              "properties" : {
-                "edit" : {
-                  "type" : "boolean"
-                }
-              },
-              "required" : [ "edit" ],
-              "x-wow-class" : "me.ahoo.wow.viewstore.server.SystemAudienceCapabilities"
-            }
-          },
-          "required" : [ "personal", "shared", "system" ],
-          "x-wow-class" : "me.ahoo.wow.viewstore.server.ViewStoreAudienceCapabilities"
+          "$ref" : "#/$defs/view-store.ViewStoreAudienceCapabilities"
         },
         "available" : {
           "type" : "boolean"
@@ -817,45 +849,31 @@
           "type" : "boolean"
         },
         "datasetWording" : {
-          "type" : "object",
-          "properties" : {
-            "edit" : {
-              "type" : "boolean"
-            }
-          },
-          "required" : [ "edit" ],
-          "x-wow-class" : "me.ahoo.wow.viewstore.server.DatasetWordingCapabilities"
+          "$ref" : "#/$defs/view-store.DatasetWordingCapabilities"
         },
         "limits" : {
-          "type" : "object",
-          "properties" : {
-            "maxPageSize" : {
-              "type" : [ "integer", "null" ],
-              "format" : "int32"
-            },
-            "maxViewConfigBytes" : {
-              "type" : "integer",
-              "format" : "int32"
-            }
-          },
-          "x-wow-class" : "me.ahoo.wow.viewstore.server.ViewStoreCapabilityLimits"
+          "$ref" : "#/$defs/view-store.ViewStoreCapabilityLimits"
         },
         "preferences" : {
-          "type" : "object",
-          "properties" : {
-            "reorder" : {
-              "type" : "boolean"
-            },
-            "setDefault" : {
-              "type" : "boolean"
-            }
-          },
-          "required" : [ "reorder", "setDefault" ],
-          "x-wow-class" : "me.ahoo.wow.viewstore.server.PreferenceCapabilities"
+          "$ref" : "#/$defs/view-store.PreferenceCapabilities"
         }
       },
       "required" : [ "audiences", "changeAudience", "datasetWording", "limits", "preferences" ],
       "x-wow-class" : "me.ahoo.wow.viewstore.server.ViewStoreCapabilities"
+    },
+    "view-store.ViewStoreCapabilityLimits" : {
+      "type" : "object",
+      "properties" : {
+        "maxPageSize" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int32"
+        },
+        "maxViewConfigBytes" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "x-wow-class" : "me.ahoo.wow.viewstore.server.ViewStoreCapabilityLimits"
     },
     "view-store.dataset_wording" : {
       "type" : "object",
@@ -899,6 +917,7 @@
     },
     "view-store.dataset_wording.DatasetWordingCleared" : {
       "type" : "object",
+      "properties" : { },
       "title" : "A dataset's wording was cleared",
       "x-wow-class" : "me.ahoo.wow.viewstore.api.wording.DatasetWordingCleared"
     },
@@ -981,6 +1000,7 @@
     },
     "view-store.view.ClaimView" : {
       "type" : "object",
+      "properties" : { },
       "title" : "Make a shared view personal",
       "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ClaimView"
     },
@@ -1031,6 +1051,7 @@
     },
     "view-store.view.ShareView" : {
       "type" : "object",
+      "properties" : { },
       "title" : "Make a view shared",
       "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ShareView"
     },
@@ -1118,6 +1139,7 @@
     },
     "view-store.view.ViewShared" : {
       "type" : "object",
+      "properties" : { },
       "title" : "A view was made shared; its owner becomes (shared)",
       "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ViewShared"
     },
@@ -1224,6 +1246,7 @@
     },
     "wow.lifecycle.DeleteAggregate" : {
       "type" : "object",
+      "properties" : { },
       "description" : "Marks the aggregate deleted; its events stay in the log.",
       "x-wow-class" : "me.ahoo.wow.api.lifecycle.DeleteAggregate"
     },

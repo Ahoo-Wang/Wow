@@ -422,6 +422,7 @@ class GoldenFragmentsTest {
             "x-wow-given-up",
             "x-wow-json-alias",
             "x-wow-json-reader",
+            "x-wow-type-id",
         )
 
         val EXPECTED_STATE_FIELDS: Map<String, Map<String, String>> = mapOf(

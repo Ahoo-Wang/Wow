@@ -479,11 +479,13 @@
     },
     "wow.lifecycle.DeleteAggregate" : {
       "type" : "object",
+      "properties" : { },
       "description" : "Marks the aggregate deleted; its events stay in the log.",
       "x-wow-class" : "me.ahoo.wow.api.lifecycle.DeleteAggregate"
     },
     "wow.lifecycle.RestoreAggregate" : {
       "type" : "object",
+      "properties" : { },
       "description" : "Takes back the deletion of a deleted aggregate.",
       "x-wow-class" : "me.ahoo.wow.api.lifecycle.RestoreAggregate"
     },

@@ -1,59 +1,52 @@
 {
   "shop.SealedTypeSchemasTest.Figure" : {
     "anyOf" : [ {
-      "allOf" : [ {
-        "type" : "object",
-        "properties" : {
-          "radius" : {
-            "type" : "integer",
-            "format" : "int32"
-          }
-        },
-        "required" : [ "radius" ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure$Circle"
-      }, {
-        "type" : "object",
-        "properties" : {
-          "kind" : {
-            "const" : "SealedTypeSchemasTest$Figure$Circle"
-          }
-        },
-        "required" : [ "kind" ]
-      } ],
-      "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure$Circle"
+      "$ref" : "#/$defs/shop.SealedTypeSchemasTest.Figure.Circle"
     }, {
-      "allOf" : [ {
-        "type" : "object",
-        "properties" : {
-          "label" : {
-            "type" : "string",
-            "x-wow-sensitive" : {
-              "level" : "confidential"
-            },
-            "x-wow-mask" : {
-              "keepPrefix" : 0,
-              "keepSuffix" : 0
-            }
-          },
-          "side" : {
-            "type" : "integer",
-            "format" : "int32"
-          }
-        },
-        "required" : [ "label", "side" ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure$Square"
-      }, {
-        "type" : "object",
-        "properties" : {
-          "kind" : {
-            "const" : "SealedTypeSchemasTest$Figure$Square"
-          }
-        },
-        "required" : [ "kind" ]
-      } ],
-      "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure$Square"
+      "$ref" : "#/$defs/shop.SealedTypeSchemasTest.Figure.Square"
     } ],
+    "x-wow-type-id" : {
+      "property" : "kind"
+    },
     "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure"
+  },
+  "shop.SealedTypeSchemasTest.Figure.Circle" : {
+    "type" : "object",
+    "properties" : {
+      "kind" : {
+        "const" : "SealedTypeSchemasTest$Figure$Circle"
+      },
+      "radius" : {
+        "type" : "integer",
+        "format" : "int32"
+      }
+    },
+    "required" : [ "kind", "radius" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure$Circle"
+  },
+  "shop.SealedTypeSchemasTest.Figure.Square" : {
+    "type" : "object",
+    "properties" : {
+      "kind" : {
+        "const" : "SealedTypeSchemasTest$Figure$Square"
+      },
+      "label" : {
+        "type" : "string",
+        "x-wow-sensitive" : {
+          "level" : "confidential"
+        },
+        "x-wow-mask" : {
+          "keepPrefix" : 0,
+          "keepSuffix" : 0
+        }
+      },
+      "side" : {
+        "type" : "integer",
+        "format" : "int32"
+      }
+    },
+    "required" : [ "kind", "label", "side" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure$Square"
   },
   "shop.plan" : {
     "type" : "object",

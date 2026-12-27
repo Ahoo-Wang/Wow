@@ -281,8 +281,7 @@ internal object WrittenTypeIdParity {
         return allOf.firstNotNullOfOrNull { describedPropertyTypeId(walk, it, prop, nextSeen) }
     }
 
-    private fun literalString(schema: Map<String, Any?>): String? =
-        (schema["const"] as? String) ?: (schema["enum"] as? List<*>)?.singleOrNull() as? String
+    private fun literalString(schema: Map<String, Any?>): String? = schema["const"] as? String
 
     private class TypeIdWalk(
         private val walk: WrittenSchemaParity.Walk,

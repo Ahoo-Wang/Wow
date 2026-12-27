@@ -119,15 +119,15 @@ class SharedValueMergeTest {
     )
 
     @Test
-    fun `completing two fragments with shared value types where one inlines nested types and the other refs them should merge`() {
+    fun `completing two fragments with shared value types defines nested types identically and merges cleanly`() {
         val domain = domainFragment()
         val server = serverFragment()
         val nestedKeys = listOf("$KEY.Money", "$KEY.Insurance", "$KEY.Status", "$KEY.Tier")
 
-        // Confirm the #8433 trigger: both fragments define `shop.Address` with different raw shapes (inlined vs $ref).
-        domain.defs.keys.assert().contains("$KEY.Address").doesNotContain(*nestedKeys.toTypedArray())
+        // Under canonical definitions (#10484), both fragments factor nested types into $defs identically.
+        domain.defs.keys.assert().contains("$KEY.Address", *nestedKeys.toTypedArray())
         server.defs.keys.assert().contains("$KEY.Address", *nestedKeys.toTypedArray())
-        domain.defs["$KEY.Address"].assert().isNotEqualTo(server.defs["$KEY.Address"])
+        domain.defs["$KEY.Address"].assert().isEqualTo(server.defs["$KEY.Address"])
 
         val mergedAB = ManifestMerger.merge(
             listOf(

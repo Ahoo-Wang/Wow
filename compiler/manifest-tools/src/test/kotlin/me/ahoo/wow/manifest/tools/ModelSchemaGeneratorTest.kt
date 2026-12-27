@@ -284,8 +284,8 @@ class ModelSchemaGeneratorTest {
     @Test
     fun `Jakarta validation bounds and inherited constraints are written through SchemaIntrospector complete`() {
         val allProps = stateProps(SgAllValidationBounds::class.java)
-        (allProps["agreed"] as Map<*, *>)["const"].assert().isEqualTo(true)
-        (allProps["disabled"] as Map<*, *>)["const"].assert().isEqualTo(false)
+        (allProps["agreed"] as Map<*, *>)["enum"].assert().isEqualTo(listOf(true))
+        (allProps["disabled"] as Map<*, *>)["enum"].assert().isEqualTo(listOf(false))
         (allProps["title"] as Map<*, *>)["minLength"].assert().isEqualTo(1)
         (allProps["summary"] as Map<*, *>)["minLength"].assert().isEqualTo(1)
         (allProps["corpEmail"] as Map<*, *>)["format"].assert().isEqualTo("email")
@@ -320,9 +320,9 @@ class ModelSchemaGeneratorTest {
             val props = stateProps(type)
             (props["phone"] as Map<*, *>)["pattern"].assert().describedAs(type.simpleName).isNull()
             (props["name"] as Map<*, *>)["minLength"].assert().describedAs(type.simpleName).isEqualTo(1)
-            (props["accepted"] as Map<*, *>)["const"].assert().describedAs(type.simpleName).isEqualTo(true)
+            (props["accepted"] as Map<*, *>)["enum"].assert().describedAs(type.simpleName).isEqualTo(listOf(true))
             if (type == SgUserFromInterface::class.java) {
-                (props["revoked"] as Map<*, *>)["const"].assert().isEqualTo(false)
+                (props["revoked"] as Map<*, *>)["enum"].assert().isEqualTo(listOf(false))
             }
         }
     }

@@ -61,7 +61,8 @@ internal object SchemaDialectCheck {
         "days",
     )
     private val SENSITIVE_LEVELS = listOf("display", "confidential")
-    private val JSON_READERS = listOf("own", "partial")
+    private val JSON_READERS = listOf("own", "partial", "unwrapped")
+    private val TYPE_ID_WRAPPERS = listOf("object", "array")
 
     /** One keyword of the dialect: its [role], how its value is checked and published ([value]). */
     class Keyword(val role: Role, val value: Value)
@@ -81,6 +82,22 @@ internal object SchemaDialectCheck {
         "anyOf" to Keyword(Role.ALTERNATIVE, SchemaList),
         "oneOf" to Keyword(Role.ALTERNATIVE, SchemaList),
         "required" to Keyword(Role.STRUCTURE, StringArray(unique = true)),
+        SchemaDialect.TYPE_ID to Keyword(
+            Role.STRUCTURE,
+            OneOfObjects(
+                listOf(
+                    ClosedObject(
+                        mapOf("property" to NonEmptyString, "default" to NonEmptyString),
+                        required = listOf("property"),
+                    ),
+                    ClosedObject(
+                        mapOf("wrapper" to StringEnum(TYPE_ID_WRAPPERS), "default" to NonEmptyString),
+                        required = listOf("wrapper"),
+                    ),
+                ),
+                shapesDescription = "{property, default?} or {wrapper, default?}",
+            ),
+        ),
         "\$comment" to Keyword(Role.ANNOTATION, AnyString),
         "title" to Keyword(Role.ANNOTATION, AnyString),
         "description" to Keyword(Role.ANNOTATION, AnyString),

@@ -778,32 +778,18 @@
       "required" : [ "description", "id", "name", "price" ],
       "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.ProductListing"
     },
+    "eshop-catalog.ProductStatus" : {
+      "type" : "string",
+      "enum" : [ "DRAFT", "PUBLISHED", "DELISTED" ],
+      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.ProductStatus"
+    },
     "eshop-catalog.Quote" : {
       "type" : "object",
       "properties" : {
         "lines" : {
           "type" : "array",
           "items" : {
-            "type" : "object",
-            "properties" : {
-              "amount" : {
-                "type" : "number",
-                "format" : "decimal"
-              },
-              "productId" : {
-                "type" : "string"
-              },
-              "quantity" : {
-                "type" : "integer",
-                "format" : "int32"
-              },
-              "unitPrice" : {
-                "type" : "number",
-                "format" : "decimal"
-              }
-            },
-            "required" : [ "amount", "productId", "quantity", "unitPrice" ],
-            "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.QuotedLine"
+            "$ref" : "#/$defs/eshop-catalog.QuotedLine"
           }
         },
         "total" : {
@@ -814,29 +800,54 @@
       "required" : [ "lines", "total" ],
       "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.Quote"
     },
+    "eshop-catalog.QuoteLine" : {
+      "type" : "object",
+      "properties" : {
+        "productId" : {
+          "type" : "string"
+        },
+        "quantity" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "productId", "quantity" ],
+      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.QuoteLine"
+    },
     "eshop-catalog.QuoteRequest" : {
       "type" : "object",
       "properties" : {
         "lines" : {
           "type" : "array",
           "items" : {
-            "type" : "object",
-            "properties" : {
-              "productId" : {
-                "type" : "string"
-              },
-              "quantity" : {
-                "type" : "integer",
-                "format" : "int32"
-              }
-            },
-            "required" : [ "productId", "quantity" ],
-            "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.QuoteLine"
+            "$ref" : "#/$defs/eshop-catalog.QuoteLine"
           }
         }
       },
       "required" : [ "lines" ],
       "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.QuoteRequest"
+    },
+    "eshop-catalog.QuotedLine" : {
+      "type" : "object",
+      "properties" : {
+        "amount" : {
+          "type" : "number",
+          "format" : "decimal"
+        },
+        "productId" : {
+          "type" : "string"
+        },
+        "quantity" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "unitPrice" : {
+          "type" : "number",
+          "format" : "decimal"
+        }
+      },
+      "required" : [ "amount", "productId", "quantity", "unitPrice" ],
+      "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.QuotedLine"
     },
     "eshop-catalog.brand" : {
       "type" : "object",
@@ -884,6 +895,7 @@
     },
     "eshop-catalog.brand.RemoveBrand" : {
       "type" : "object",
+      "properties" : { },
       "title" : "Remove a brand",
       "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.brand.RemoveBrand"
     },
@@ -901,6 +913,7 @@
     },
     "eshop-catalog.brand.RestoreBrand" : {
       "type" : "object",
+      "properties" : { },
       "title" : "Restore a removed brand",
       "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.brand.RestoreBrand"
     },
@@ -950,6 +963,7 @@
     },
     "eshop-catalog.category.RemoveCategory" : {
       "type" : "object",
+      "properties" : { },
       "title" : "Remove a category",
       "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.category.RemoveCategory"
     },
@@ -967,6 +981,7 @@
     },
     "eshop-catalog.category.RestoreCategory" : {
       "type" : "object",
+      "properties" : { },
       "title" : "Restore a removed category",
       "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.category.RestoreCategory"
     },
@@ -992,9 +1007,7 @@
           "format" : "decimal"
         },
         "status" : {
-          "type" : "string",
-          "enum" : [ "DRAFT", "PUBLISHED", "DELISTED" ],
-          "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.ProductStatus"
+          "$ref" : "#/$defs/eshop-catalog.ProductStatus"
         }
       },
       "required" : [ "description", "name", "price", "status" ],
@@ -1141,6 +1154,7 @@
     },
     "eshop-catalog.product.ProductPublished" : {
       "type" : "object",
+      "properties" : { },
       "title" : "A product was published on the storefront",
       "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.ProductPublished"
     },
@@ -1168,6 +1182,7 @@
     },
     "eshop-catalog.product.PublishProduct" : {
       "type" : "object",
+      "properties" : { },
       "title" : "Publish a product",
       "x-wow-class" : "me.ahoo.wow.example.eshop.catalog.api.product.PublishProduct"
     },
@@ -1194,11 +1209,13 @@
     },
     "wow.lifecycle.DeleteAggregate" : {
       "type" : "object",
+      "properties" : { },
       "description" : "Marks the aggregate deleted; its events stay in the log.",
       "x-wow-class" : "me.ahoo.wow.api.lifecycle.DeleteAggregate"
     },
     "wow.lifecycle.RestoreAggregate" : {
       "type" : "object",
+      "properties" : { },
       "description" : "Takes back the deletion of a deleted aggregate.",
       "x-wow-class" : "me.ahoo.wow.api.lifecycle.RestoreAggregate"
     },

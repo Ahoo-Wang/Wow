@@ -130,10 +130,10 @@ class SchemaDialectTest {
     /** The fixtures whose reader-side restriction (`@JsonIncludeProperties`) belongs on an event (#9181). */
     private val events = setOf(CsReading::class.java)
 
-    /** Declared overrides carrying dialect keywords no Java annotation emits today (`oneOf`, `examples`, `deprecated`, `multipleOf`). */
+    /** Declared overrides carrying dialect keywords the generator does not emit today (`oneOf`, `allOf`, `examples`, `deprecated`, `multipleOf`). */
     private val overrides = mapOf(
         CsCustomSlot::class.java.name to
-            """{"oneOf":[{"type":"integer","format":"int32","multipleOf":5,"examples":[5,10],"deprecated":true},{"type":"string"}]}""",
+            """{"oneOf":[{"allOf":[{"type":"integer","format":"int32","multipleOf":5,"examples":[5,10],"deprecated":true},{"type":"integer","format":"int32","multipleOf":10}]},{"type":"string"}]}""",
     )
 
     /** The definitions the writer writes for [type]'s fragment, keyed as in `$defs`: a state's, command's, or event's. */
@@ -170,8 +170,73 @@ class SchemaDialectTest {
                 val golden: Map<String, Any?> = mapper.readValue(goldenFile.readText())
                 written.assert().describedAs(ManifestJson.pretty(written)).isEqualTo(golden)
                 golden.flatMap { (key, definition) -> failures(definition).map { "$key: $it" } }.assert().isEmpty()
+                if (type != CsDeclared::class.java) {
+                    canonicalProblems(golden).assert().describedAs(type.simpleName).isEmpty()
+                }
             }
         }
+
+    @Test
+    fun `the canonical spelling check refuses every legacy spelling`() {
+        // 1. Inlined class object inside a property.
+        canonicalProblems(
+            mapOf(
+                "shop.State" to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf(
+                        "item" to mapOf(
+                            "type" to "object",
+                            "properties" to mapOf("sku" to mapOf("type" to "string")),
+                            "x-wow-class" to "shop.Item",
+                        ),
+                    ),
+                    "x-wow-class" to "shop.State",
+                ),
+            ),
+        ).assert().isNotEmpty()
+        // 2. Empty class without properties.
+        canonicalProblems(
+            mapOf("shop.Empty" to mapOf("type" to "object", "x-wow-class" to "shop.Empty")),
+        ).assert().isNotEmpty()
+        // 3. One-value enum written as const.
+        canonicalProblems(
+            mapOf("shop.Only" to mapOf("type" to "string", "const" to "ONLY", "x-wow-class" to "shop.Only")),
+        ).assert().isNotEmpty()
+        // 4. One-subtype union or unwrapped member written with allOf.
+        canonicalProblems(
+            mapOf(
+                "shop.Union" to mapOf(
+                    "allOf" to listOf(mapOf("\$ref" to "#/\$defs/shop.Sub")),
+                    "x-wow-class" to "shop.Union",
+                ),
+            ),
+        ).assert().isNotEmpty()
+        // 5. Union without x-wow-type-id.
+        canonicalProblems(
+            mapOf(
+                "shop.Union" to mapOf(
+                    "anyOf" to listOf(mapOf("\$ref" to "#/\$defs/shop.A"), mapOf("\$ref" to "#/\$defs/shop.B")),
+                    "x-wow-class" to "shop.Union",
+                ),
+            ),
+        ).assert().isNotEmpty()
+        // 6. Inlined enum inside a property.
+        canonicalProblems(
+            mapOf(
+                "shop.State" to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf(
+                        "status" to mapOf(
+                            "type" to "string",
+                            "enum" to listOf("OPEN"),
+                            "x-wow-class" to "shop.Status",
+                        ),
+                    ),
+                    "x-wow-class" to "shop.State",
+                ),
+            ),
+        ).assert().isNotEmpty()
+    }
 
     @Test
     fun `every Manifest of the repository satisfies the closed dialect in its definitions, but the known failures`() {
@@ -191,10 +256,96 @@ class SchemaDialectTest {
         definitions.flatMap { (path, defs) ->
             defs.flatMap { (key, definition) -> failures(definition).map { "$path: $key: $it" } }
         }.assert().containsExactlyInAnyOrderElementsOf(KNOWN_FAILURES)
+        found.filterKeys { it.endsWith("manifest/baseline.json") }.forEach { (path, _) ->
+            @Suppress("UNCHECKED_CAST")
+            val defs = definitions.getValue(path) as Map<String, Any?>
+            canonicalProblems(defs).assert().describedAs(path).isEmpty()
+        }
     }
 
     private companion object {
         const val GOLDEN = "/dialect/golden"
+
+        /** Verifies canonical #10484 spellings across generated `$defs` (refusing inlined classes/enums/unions, empty objects without `properties`, non-type-id `const`, `allOf`, and unions lacking `x-wow-type-id`). */
+        fun canonicalProblems(defs: Map<String, Any?>): List<String> {
+            val out = mutableListOf<String>()
+            defs.forEach { (key, raw) ->
+                val def = raw as? Map<*, *> ?: return@forEach
+                checkCanonical(def, key, isRoot = true, parentClass = def[SchemaDialect.CLASS] as? String, out = out)
+            }
+            return out
+        }
+
+        private fun checkCanonical(
+            node: Map<*, *>,
+            path: String,
+            isRoot: Boolean,
+            parentClass: String?,
+            out: MutableList<String>,
+        ) {
+            val nodeClass = node[SchemaDialect.CLASS] as? String
+            val anyOf = node["anyOf"] as? List<*>
+            checkCanonicalNode(node, path, isRoot, parentClass, nodeClass, anyOf, out)
+            checkCanonicalChildren(node, path, nodeClass, anyOf, out)
+        }
+
+        private fun checkCanonicalNode(
+            node: Map<*, *>,
+            path: String,
+            isRoot: Boolean,
+            parentClass: String?,
+            nodeClass: String?,
+            anyOf: List<*>?,
+            out: MutableList<String>,
+        ) {
+            if ("allOf" in node) out += "$path uses allOf"
+            if ("const" in node && (node["const"] !is String || SchemaDialect.CLASS in node)) {
+                out += "$path uses const outside a string type id"
+            }
+            if (node["type"] == "object" && nodeClass != null && "properties" !in node) {
+                out += "$path is a class object without properties"
+            }
+            if (anyOf != null && !isNullablePair(anyOf) && SchemaDialect.TYPE_ID !in node) {
+                out += "$path is a union without ${SchemaDialect.TYPE_ID}"
+            }
+            if (!isRoot && nodeClass != null && isForbiddenInline(node, parentClass, nodeClass, anyOf)) {
+                out += "$path inlines class/enum/union $nodeClass instead of referencing \$defs"
+            }
+        }
+
+        private fun isNullablePair(anyOf: List<*>): Boolean =
+            anyOf.size == 2 && anyOf.any { (it as? Map<*, *>)?.get("type") == "null" }
+
+        private fun isForbiddenInline(
+            node: Map<*, *>,
+            parentClass: String?,
+            nodeClass: String,
+            anyOf: List<*>?,
+        ): Boolean {
+            val isWrapperBody = parentClass != null && nodeClass == parentClass
+            val isPlatformScalar = node["type"] != "object" && "enum" !in node && anyOf == null && "properties" !in node
+            return !isWrapperBody && !isPlatformScalar
+        }
+
+        private fun checkCanonicalChildren(
+            node: Map<*, *>,
+            path: String,
+            nodeClass: String?,
+            anyOf: List<*>?,
+            out: MutableList<String>,
+        ) {
+            (node["properties"] as? Map<*, *>)?.forEach { (prop, child) ->
+                (child as? Map<*, *>)?.let { checkCanonical(it, "$path.$prop", false, nodeClass, out) }
+            }
+            (node["items"] as? Map<*, *>)?.let { checkCanonical(it, "$path[]", false, null, out) }
+            (node["additionalProperties"] as? Map<*, *>)?.let { checkCanonical(it, "$path{}", false, null, out) }
+            (node["prefixItems"] as? List<*>)?.forEachIndexed { idx, child ->
+                (child as? Map<*, *>)?.let { checkCanonical(it, "$path[$idx]", false, nodeClass, out) }
+            }
+            anyOf?.forEachIndexed { idx, child ->
+                (child as? Map<*, *>)?.let { checkCanonical(it, "$path.anyOf[$idx]", false, nodeClass, out) }
+            }
+        }
 
         /** Each known failure: the Manifest, the definition, and where and by which keyword it fails. */
         val KNOWN_FAILURES = listOf<String>()

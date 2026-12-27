@@ -97,10 +97,11 @@ class PolymorphicTypesTest {
     }
 
     @Test
-    fun `a sealed type of one subclass should be that alternative alone`() {
+    fun `a sealed type of one subclass should be a one-element anyOf with x-wow-type-id`() {
         val defs = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(Holder::class.java)).defs
         val single = Polymorphs.property(defs, Holder::class.java, "single")
-        (single["allOf"] as List<*>).size.assert().isEqualTo(1)
+        (single["anyOf"] as List<*>).size.assert().isEqualTo(1)
+        single["x-wow-type-id"].assert().isEqualTo(mapOf("property" to "kind"))
         Polymorphs.alternatives(defs, single).map { Polymorphs.constOf(it, "kind") }.assert()
             .containsExactly("PolymorphicTypesTest\$Single\$Only")
     }

@@ -56,10 +56,13 @@ export interface PaymentState {
   disputeId?: string | null;
   orderId: string;
   reason?: string | null;
-  status: 'REQUESTED' | 'SUCCEEDED' | 'FAILED' | 'REFUNDED';
+  status: PaymentStatus;
   transactionId?: string | null;
 }
 
+
+/** - key: `eshop-payment.PaymentStatus` */
+export type PaymentStatus = 'REQUESTED' | 'SUCCEEDED' | 'FAILED' | 'REFUNDED';
 
 /**
  * The gateway approved a payment

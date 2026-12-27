@@ -173,6 +173,7 @@ class DefinitionStabilityTest {
         completed.defs.keys.assert().containsExactlyInAnyOrder(
             "shop.arguments",
             "shop.DayOfWeek",
+            "shop.Thread.State",
             "shop.DefinitionStabilityTest.Line",
             "shop.DefinitionStabilityTest.Money",
             "shop.DefinitionStabilityTest.Page(DayOfWeek)",
@@ -180,10 +181,60 @@ class DefinitionStabilityTest {
             "shop.DefinitionStabilityTest.Page(Array(shop.DefinitionStabilityTest.Line))",
             "shop.DefinitionStabilityTest.Page(List(shop.DefinitionStabilityTest.Line?))",
             "shop.DefinitionStabilityTest.Page(State)",
-            // Nothing refers to a nested map's own type, whose schema stands in place beside it.
-            "shop.Map(String,shop.DefinitionStabilityTest.Line)",
         )
         completed.defs.keys.filterNot(DefsKeys::isKey).assert().isEmpty()
+    }
+
+    enum class SingleTier { GOLD }
+
+    @com.fasterxml.jackson.annotation.JsonTypeInfo(
+        use = com.fasterxml.jackson.annotation.JsonTypeInfo.Id.NAME,
+        property = "kind",
+    )
+    sealed interface OnceUnion {
+        @com.fasterxml.jackson.annotation.JsonTypeName("only")
+        data class Only(val amount: Int) : OnceUnion
+    }
+
+    class UsedOnceState(val id: String) {
+        var line: Line = Line("", Money(0), null)
+        var tier: SingleTier = SingleTier.GOLD
+        var union: OnceUnion = OnceUnion.Only(1)
+        var page: Page<Money?> = Page(emptyList())
+    }
+
+    class UsedTwiceState(val id: String) {
+        var line: Line = Line("", Money(0), null)
+        var secondLine: Line? = null
+        var tier: SingleTier = SingleTier.GOLD
+        var secondTier: SingleTier? = null
+        var union: OnceUnion = OnceUnion.Only(1)
+        var secondUnion: OnceUnion? = null
+        var page: Page<Money?> = Page(emptyList())
+        var secondPage: Page<Money?>? = null
+    }
+
+    @Test
+    fun `a shared class, enum, union, or parameterized type has the exact same definition whether used once or twice`() {
+        val once = complete(
+            listOf(AggregateManifest("once", state = StateManifest(schemaRef(UsedOnceState::class.java.name))))
+        )
+        val twice = complete(
+            listOf(AggregateManifest("twice", state = StateManifest(schemaRef(UsedTwiceState::class.java.name))))
+        )
+        val sharedKeys = listOf(
+            "shop.DefinitionStabilityTest.Line",
+            "shop.DefinitionStabilityTest.Money",
+            "shop.DefinitionStabilityTest.SingleTier",
+            "shop.DefinitionStabilityTest.OnceUnion",
+            "shop.DefinitionStabilityTest.OnceUnion.Only",
+            "shop.DefinitionStabilityTest.Page(shop.DefinitionStabilityTest.Money?)",
+        )
+        (once.defs.keys - "shop.once").assert().containsExactlyInAnyOrderElementsOf(sharedKeys)
+        (twice.defs.keys - "shop.twice").assert().containsExactlyInAnyOrderElementsOf(sharedKeys)
+        sharedKeys.forEach { key ->
+            once.defs[key].assert().describedAs(key).isEqualTo(twice.defs[key])
+        }
     }
 
     @Test

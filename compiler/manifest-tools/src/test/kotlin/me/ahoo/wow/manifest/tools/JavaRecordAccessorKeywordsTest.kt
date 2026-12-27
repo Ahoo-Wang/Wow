@@ -127,6 +127,19 @@ class JavaRecordAccessorKeywordsTest {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun propertiesOf(type: Class<*>): Map<String, Map<String, Any?>> =
-        schemaOf(type).getValue("properties") as Map<String, Map<String, Any?>>
+    private fun propertiesOf(type: Class<*>): Map<String, Map<String, Any?>> {
+        val completed = SchemaIntrospector(type.classLoader).complete(QueryKeywordsTest.fragment(type))
+        val raw = SchemaIntrospectorFixtures.defOf(
+            completed,
+            type
+        ).getValue("properties") as Map<String, Map<String, Any?>>
+        return raw.mapValues { (_, schema) ->
+            val ref = (schema["\$ref"] as? String)
+                ?: (schema["anyOf"] as? List<*>)?.filterIsInstance<Map<*, *>>()
+                    ?.singleOrNull { it["type"] != "null" }?.get("\$ref") as? String
+                ?: return@mapValues schema
+            val target = completed.defs.getValue(me.ahoo.wow.manifest.Manifest.schemaKey(ref)) as Map<String, Any?>
+            target + (schema - "\$ref" - "anyOf")
+        }
+    }
 }

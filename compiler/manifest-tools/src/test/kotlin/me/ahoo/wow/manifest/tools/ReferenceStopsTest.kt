@@ -76,7 +76,10 @@ class ReferenceStopsTest {
         val declared = mapOf(
             CardRef::class.java.name to """{"type":"object","properties":{"holder":{"type":"string"}}}"""
         )
-        val card = propertyOf(complete(RsCardRef::class.java, declared), RsCardRef::class.java, "card")
+        val manifest = complete(RsCardRef::class.java, declared)
+        val prop = propertyOf(manifest, RsCardRef::class.java, "card")
+        val nonNull = (prop["anyOf"] as? List<*>)?.map { it as Map<*, *> }?.single { it["type"] != "null" } ?: prop
+        val card = (nonNull["\$ref"] as? String)?.let { manifest.defs.getValue(Manifest.schemaKey(it)) } ?: nonNull
         card.toString().assert().contains("holder={type=string}").doesNotContain("number")
     }
 

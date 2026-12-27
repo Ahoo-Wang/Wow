@@ -131,10 +131,12 @@ class SchemaIntrospectorTest {
         // Required: non-null constructor parameters without a default.
         (addItem["required"] as List<*>).assert().containsExactlyInAnyOrder("sku", "color", "price")
         properties["note"].assert().isEqualTo(mapOf("type" to listOf("string", "null")))
-        properties["color"].assert().isEqualTo(
+        properties["color"].assert().isEqualTo(mapOf("\$ref" to schemaRef("shop.SchemaIntrospectorTest.Color")))
+        defOf(completed, Color::class.java).assert().isEqualTo(
             mapOf("type" to "string", "enum" to listOf("RED", "GREEN"), "x-wow-class" to Color::class.java.name),
         )
-        // A type referred to more than once is a definition.
+        properties["price"].assert().isEqualTo(mapOf("\$ref" to schemaRef("shop.SchemaIntrospectorTest.Money")))
+        // Every non-scalar type is a definition in $defs.
         properties["tags"].assert().isEqualTo(
             mapOf("type" to "array", "items" to mapOf("\$ref" to schemaRef("shop.SchemaIntrospectorTest.Tag"))),
         )
@@ -155,6 +157,8 @@ class SchemaIntrospectorTest {
             ),
         )
         completed.defs.keys.assert().containsExactly(
+            "shop.SchemaIntrospectorTest.Color",
+            "shop.SchemaIntrospectorTest.Money",
             "shop.SchemaIntrospectorTest.Tag",
             "shop.cart",
             "shop.cart.AddItem",
@@ -216,8 +220,10 @@ class SchemaIntrospectorTest {
 
     @Test
     fun `an override should replace the schema of a type Jackson writes with a custom serializer`() {
-        val properties = defOf(introspector.complete(fragment()), AddItem::class.java)["properties"] as Map<*, *>
-        properties["price"].assert().isEqualTo(
+        val completed = introspector.complete(fragment())
+        val properties = defOf(completed, AddItem::class.java)["properties"] as Map<*, *>
+        properties["price"].assert().isEqualTo(mapOf("\$ref" to schemaRef("shop.SchemaIntrospectorTest.Money")))
+        defOf(completed, Money::class.java).assert().isEqualTo(
             mapOf("type" to "string", "pattern" to "^[0-9]+$", "x-wow-class" to Money::class.java.name),
         )
     }
@@ -287,7 +293,8 @@ class SchemaIntrospectorTest {
                 )
             )
         }
-        val shipment = defOf(introspector.complete(java), JavaShipment::class.java)
+        val completed = introspector.complete(java)
+        val shipment = defOf(completed, JavaShipment::class.java)
         shipment.containsKey("required").assert().isFalse()
         val properties = shipment["properties"] as Map<*, *>
         // A Java reference takes null whatever marks it (#7706); a Java list's items are described as never null.
@@ -295,7 +302,10 @@ class SchemaIntrospectorTest {
         properties["parcels"].assert().isEqualTo(
             mapOf("type" to listOf("array", "null"), "items" to mapOf("type" to "integer", "format" to "int32")),
         )
-        (properties["address"] as Map<*, *>)["type"].assert().isEqualTo(listOf("object", "null"))
+        properties["address"].assert().isEqualTo(
+            mapOf("anyOf" to listOf(mapOf("type" to "null"), mapOf("\$ref" to schemaRef("shop.JavaShipment.Address")))),
+        )
+        defOf(completed, JavaShipment.Address::class.java)["type"].assert().isEqualTo("object")
     }
 
     @Test
@@ -402,6 +412,7 @@ class SchemaIntrospectorTest {
                 SystemCommands.REBUILD_SNAPSHOT,
                 *SystemCommands.JOBS.toTypedArray(),
                 "wow.schedule.JobRule",
+                "wow.schedule.Misfire",
             )
         (defs[SystemCommands.REBUILD_SNAPSHOT] as Map<*, *>)["required"].assert().isEqualTo(listOf("ids"))
     }
@@ -440,7 +451,8 @@ class SchemaIntrospectorTest {
                 ),
             ),
         )
-        val state = defOf(introspector.complete(fragment), WireState::class.java)
+        val completed = introspector.complete(fragment)
+        val state = defOf(completed, WireState::class.java)
         state["x-wow-class"].assert().isEqualTo(WireState::class.java.name)
         val properties = state["properties"] as Map<*, *>
 
@@ -470,12 +482,21 @@ class SchemaIntrospectorTest {
             "localAt" to "java.time.LocalDateTime",
             "clock" to "java.time.LocalTime",
             "initial" to "java.lang.Character",
-            "tag" to Tag::class.java.name,
         ).forEach { (name, type) -> property(name)["x-wow-class"].assert().describedAs(name).isEqualTo(type) }
+        property("tag").assert().isEqualTo(
+            mapOf(
+                "anyOf" to listOf(
+                    mapOf("type" to "null"),
+                    mapOf("\$ref" to schemaRef("wire.SchemaIntrospectorTest.Tag")),
+                ),
+            ),
+        )
+        defOf(completed, Tag::class.java)["x-wow-class"].assert().isEqualTo(Tag::class.java.name)
         property("codes").assert().isEqualTo(
             mapOf("type" to "array", "items" to mapOf("type" to "string"), "uniqueItems" to true),
         )
-        property("color").assert().isEqualTo(
+        property("color").assert().isEqualTo(mapOf("\$ref" to schemaRef("wire.SchemaIntrospectorTest.Color")))
+        defOf(completed, Color::class.java).assert().isEqualTo(
             mapOf("type" to "string", "enum" to listOf("RED", "GREEN"), "x-wow-class" to Color::class.java.name),
         )
     }
@@ -543,13 +564,16 @@ class SchemaIntrospectorTest {
         val completed = introspector.complete(stateFragment(PlanState::class.java))
         val shape = defOf(completed, Shape::class.java)
         shape["x-wow-class"].assert().isEqualTo(Shape::class.java.name)
-        // Each subtype, with the discriminator Jackson writes it under.
-        (shape["anyOf"] as List<*>).map { (it as Map<*, *>)["x-wow-class"] }.assert()
+        shape["x-wow-type-id"].assert().isEqualTo(mapOf("property" to "kind"))
+        val shapeBranches = (shape["anyOf"] as List<*>).map {
+            completed.defs.getValue(Manifest.schemaKey((it as Map<*, *>)["\$ref"] as String)) as Map<*, *>
+        }
+        // Each subtype in $defs carries its discriminator directly, without allOf.
+        shapeBranches.map { it["x-wow-class"] }.assert()
             .containsExactly(Shape.Circle::class.java.name, Shape.Square::class.java.name)
-        (shape["anyOf"] as List<*>).map { alternative ->
-            ((alternative as Map<*, *>)["allOf"] as List<*>).firstNotNullOf { part ->
-                (((part as Map<*, *>)["properties"] as Map<*, *>)["kind"] as Map<*, *>?)?.get("const")
-            }
+        shapeBranches.map { alternative ->
+            alternative.containsKey("allOf").assert().isFalse()
+            ((alternative["properties"] as Map<*, *>)["kind"] as Map<*, *>)["const"]
         }.assert().containsExactly("circle", "square")
         // A property of it refers to its definition, nullable or in a list as any other.
         val properties = defOf(completed, PlanState::class.java)["properties"] as Map<*, *>
@@ -557,11 +581,18 @@ class SchemaIntrospectorTest {
         properties["main"].assert().isEqualTo(ref)
         properties["spare"].assert().isEqualTo(mapOf("anyOf" to listOf(mapOf("type" to "null"), ref)))
         properties["shapes"].assert().isEqualTo(mapOf("type" to "array", "items" to ref))
-        // An interface's subtypes alike; referred to once, its definition is written where it is used.
-        val payment = ((properties["payment"] as Map<*, *>)["anyOf"] as List<*>).map { it as Map<*, *> }
-        payment.first().assert().isEqualTo(mapOf("type" to "null"))
-        payment.last()["x-wow-class"].assert().isEqualTo(Payment::class.java.name)
-        (payment.last()["anyOf"] as List<*>).map { (it as Map<*, *>)["x-wow-class"] }.assert()
-            .containsExactly(Card::class.java.name, Transfer::class.java.name)
+        // An interface's subtypes alike, defined in $defs even when referred to once.
+        val paymentRef = mapOf("\$ref" to schemaRef("shop.SchemaIntrospectorTest.Payment"))
+        properties["payment"].assert().isEqualTo(mapOf("anyOf" to listOf(mapOf("type" to "null"), paymentRef)))
+        val payment = defOf(completed, Payment::class.java)
+        payment["x-wow-class"].assert().isEqualTo(Payment::class.java.name)
+        payment["x-wow-type-id"].assert().isEqualTo(mapOf("property" to "type"))
+        (payment["anyOf"] as List<*>).map {
+            (
+                completed.defs.getValue(
+                    Manifest.schemaKey((it as Map<*, *>)["\$ref"] as String)
+                ) as Map<*, *>
+                )["x-wow-class"]
+        }.assert().containsExactly(Card::class.java.name, Transfer::class.java.name)
     }
 }

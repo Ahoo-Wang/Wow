@@ -158,7 +158,8 @@ internal data class LegacyRemovedFields(
         val lastDot = fieldPath.lastIndexOf('.')
         val prefix = if (lastDot < 0) "" else fieldPath.substring(0, lastDot)
         val leaf = if (lastDot < 0) fieldPath else fieldPath.substring(lastDot + 1)
-        val parent = resolvePathOwner(rootSchema, prefix, defs)?.schema ?: return null
+        val owner = resolvePathOwner(rootSchema, prefix, defs)?.schema ?: return null
+        val parent = unwrapLoneAlternative(owner, defs) ?: owner
         if (!isObject(parent, defs)) return null
         val reads = ObjectReads(parent, defs)
         return reads.of(leaf).by.singleOrNull()?.takeIf { it != leaf }
@@ -174,6 +175,11 @@ internal data class LegacyRemovedFields(
             val isList = segment.endsWith("[]")
             val isMap = segment.endsWith("{}")
             val propName = segment.removeSuffix("[]").removeSuffix("{}")
+            // A recorded path goes into a type of one subtype as into its subtype, as it was written then (#10484).
+            unwrapLoneAlternative(current, defs)?.let { lone ->
+                current = lone
+                objectOwnerClass(lone, defs)?.let { enclosing = enclosing.update(walked, it, it) }
+            }
             val nextRaw = SchemaShapes.objectProperties(current, defs)[propName] ?: return null
             walked = "$walked.$propName"
             current = SchemaShapes.resolve(nextRaw, defs)

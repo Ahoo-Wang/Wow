@@ -1,52 +1,48 @@
 {
+  "shop.CsCircle" : {
+    "type" : "object",
+    "properties" : {
+      "kind" : {
+        "const" : "CsCircle"
+      },
+      "radius" : {
+        "type" : "integer",
+        "format" : "int32"
+      }
+    },
+    "required" : [ "kind", "radius" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsCircle"
+  },
+  "shop.CsShape" : {
+    "anyOf" : [ {
+      "$ref" : "#/$defs/shop.CsCircle"
+    }, {
+      "$ref" : "#/$defs/shop.CsSquare"
+    } ],
+    "x-wow-type-id" : {
+      "property" : "kind"
+    },
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsShape"
+  },
+  "shop.CsSquare" : {
+    "type" : "object",
+    "properties" : {
+      "kind" : {
+        "const" : "CsSquare"
+      },
+      "side" : {
+        "type" : "integer",
+        "format" : "int32"
+      }
+    },
+    "required" : [ "kind", "side" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsSquare"
+  },
   "shop.order" : {
     "type" : "object",
     "properties" : {
       "shape" : {
-        "anyOf" : [ {
-          "allOf" : [ {
-            "type" : "object",
-            "properties" : {
-              "radius" : {
-                "type" : "integer",
-                "format" : "int32"
-              }
-            },
-            "required" : [ "radius" ],
-            "x-wow-class" : "me.ahoo.wow.manifest.tools.CsCircle"
-          }, {
-            "type" : "object",
-            "properties" : {
-              "kind" : {
-                "const" : "CsCircle"
-              }
-            },
-            "required" : [ "kind" ]
-          } ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.CsCircle"
-        }, {
-          "allOf" : [ {
-            "type" : "object",
-            "properties" : {
-              "side" : {
-                "type" : "integer",
-                "format" : "int32"
-              }
-            },
-            "required" : [ "side" ],
-            "x-wow-class" : "me.ahoo.wow.manifest.tools.CsSquare"
-          }, {
-            "type" : "object",
-            "properties" : {
-              "kind" : {
-                "const" : "CsSquare"
-              }
-            },
-            "required" : [ "kind" ]
-          } ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.CsSquare"
-        } ],
-        "x-wow-class" : "me.ahoo.wow.manifest.tools.CsShape"
+        "$ref" : "#/$defs/shop.CsShape"
       }
     },
     "required" : [ "shape" ],

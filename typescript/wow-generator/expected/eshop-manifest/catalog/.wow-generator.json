@@ -18,7 +18,7 @@
     "eshop-catalog/product/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "eshop-catalog/product/queryClient.ts": "14b2a43ef910149950872559f32de82d5e5220e132009e04623b406430d42cc3",
     "eshop-catalog/routes.ts": "913ee18bc782f11da33562d14be2d53775122276452c0a65905e485ccfee1ee0",
-    "eshop-catalog/types.ts": "eeb65f7d090af09d8ae18b12a06ccc4a7d3905bf93308530e9f3cfbc4ccfaac4",
+    "eshop-catalog/types.ts": "4c67dbc2cb237bd9ccc71e7f726f83872b3d01c051f3cf9cd8dfbab2864729ec",
     "index.ts": "53358c402aac5a307b6b750416698301221b17837af9410680e7cc0fae083b90"
   }
 }

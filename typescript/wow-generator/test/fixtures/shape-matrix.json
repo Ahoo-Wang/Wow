@@ -5060,6 +5060,16 @@
       }
     ],
     "$defs": {
+      "shape.CnTag": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string"
+          }
+        },
+        "required": ["a"],
+        "x-wow-class": "me.ahoo.wow.http.matrix.shapes.CnTag"
+      },
       "shape.wallet": {
         "type": "object",
         "properties": {
@@ -5070,14 +5080,7 @@
             "type": "string"
           },
           "名牌": {
-            "type": "object",
-            "properties": {
-              "a": {
-                "type": "string"
-              }
-            },
-            "required": ["a"],
-            "x-wow-class": "me.ahoo.wow.http.matrix.shapes.CnTag"
+            "$ref": "#/$defs/shape.CnTag"
           }
         },
         "required": ["note", "名字", "名牌"],
@@ -5093,14 +5096,7 @@
             "type": "string"
           },
           "名牌": {
-            "type": "object",
-            "properties": {
-              "a": {
-                "type": "string"
-              }
-            },
-            "required": ["a"],
-            "x-wow-class": "me.ahoo.wow.http.matrix.shapes.CnTag"
+            "$ref": "#/$defs/shape.CnTag"
           }
         },
         "required": ["note", "名字", "名牌"],

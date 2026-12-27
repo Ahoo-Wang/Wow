@@ -7293,6 +7293,36 @@
             },
             "uniqueItems" : true
           },
+          "x-wow-type-id" : {
+            "oneOf" : [ {
+              "type" : "object",
+              "properties" : {
+                "property" : {
+                  "type" : "string",
+                  "minLength" : 1
+                },
+                "default" : {
+                  "type" : "string",
+                  "minLength" : 1
+                }
+              },
+              "required" : [ "property" ],
+              "additionalProperties" : false
+            }, {
+              "type" : "object",
+              "properties" : {
+                "wrapper" : {
+                  "enum" : [ "object", "array" ]
+                },
+                "default" : {
+                  "type" : "string",
+                  "minLength" : 1
+                }
+              },
+              "required" : [ "wrapper" ],
+              "additionalProperties" : false
+            } ]
+          },
           "$comment" : {
             "type" : "string"
           },
@@ -9881,31 +9911,17 @@
         },
         "required" : [ "description", "id", "name", "price" ]
       },
+      "eshop-catalog.ProductStatus" : {
+        "type" : "string",
+        "enum" : [ "DRAFT", "PUBLISHED", "DELISTED" ]
+      },
       "eshop-catalog.Quote" : {
         "type" : "object",
         "properties" : {
           "lines" : {
             "type" : "array",
             "items" : {
-              "type" : "object",
-              "properties" : {
-                "amount" : {
-                  "type" : "number",
-                  "format" : "decimal"
-                },
-                "productId" : {
-                  "type" : "string"
-                },
-                "quantity" : {
-                  "type" : "integer",
-                  "format" : "int32"
-                },
-                "unitPrice" : {
-                  "type" : "number",
-                  "format" : "decimal"
-                }
-              },
-              "required" : [ "amount", "productId", "quantity", "unitPrice" ]
+              "$ref" : "#/components/schemas/eshop-catalog.QuotedLine"
             }
           },
           "total" : {
@@ -9915,27 +9931,51 @@
         },
         "required" : [ "lines", "total" ]
       },
+      "eshop-catalog.QuoteLine" : {
+        "type" : "object",
+        "properties" : {
+          "productId" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "productId", "quantity" ]
+      },
       "eshop-catalog.QuoteRequest" : {
         "type" : "object",
         "properties" : {
           "lines" : {
             "type" : "array",
             "items" : {
-              "type" : "object",
-              "properties" : {
-                "productId" : {
-                  "type" : "string"
-                },
-                "quantity" : {
-                  "type" : "integer",
-                  "format" : "int32"
-                }
-              },
-              "required" : [ "productId", "quantity" ]
+              "$ref" : "#/components/schemas/eshop-catalog.QuoteLine"
             }
           }
         },
         "required" : [ "lines" ]
+      },
+      "eshop-catalog.QuotedLine" : {
+        "type" : "object",
+        "properties" : {
+          "amount" : {
+            "type" : "number",
+            "format" : "decimal"
+          },
+          "productId" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "unitPrice" : {
+            "type" : "number",
+            "format" : "decimal"
+          }
+        },
+        "required" : [ "amount", "productId", "quantity", "unitPrice" ]
       },
       "eshop-catalog.brand" : {
         "type" : "object",
@@ -9979,6 +10019,7 @@
       },
       "eshop-catalog.brand.RemoveBrand" : {
         "type" : "object",
+        "properties" : { },
         "title" : "Remove a brand"
       },
       "eshop-catalog.brand.RenameBrand" : {
@@ -9994,6 +10035,7 @@
       },
       "eshop-catalog.brand.RestoreBrand" : {
         "type" : "object",
+        "properties" : { },
         "title" : "Restore a removed brand"
       },
       "eshop-catalog.category" : {
@@ -10038,6 +10080,7 @@
       },
       "eshop-catalog.category.RemoveCategory" : {
         "type" : "object",
+        "properties" : { },
         "title" : "Remove a category"
       },
       "eshop-catalog.category.RenameCategory" : {
@@ -10053,6 +10096,7 @@
       },
       "eshop-catalog.category.RestoreCategory" : {
         "type" : "object",
+        "properties" : { },
         "title" : "Restore a removed category"
       },
       "eshop-catalog.product" : {
@@ -10077,8 +10121,7 @@
             "format" : "decimal"
           },
           "status" : {
-            "type" : "string",
-            "enum" : [ "DRAFT", "PUBLISHED", "DELISTED" ]
+            "$ref" : "#/components/schemas/eshop-catalog.ProductStatus"
           }
         },
         "required" : [ "description", "name", "price", "status" ],
@@ -10216,6 +10259,7 @@
       },
       "eshop-catalog.product.ProductPublished" : {
         "type" : "object",
+        "properties" : { },
         "title" : "A product was published on the storefront"
       },
       "eshop-catalog.product.ProductUpdated" : {
@@ -10241,6 +10285,7 @@
       },
       "eshop-catalog.product.PublishProduct" : {
         "type" : "object",
+        "properties" : { },
         "title" : "Publish a product"
       },
       "eshop-catalog.product.UpdateProduct" : {
@@ -10265,10 +10310,12 @@
       },
       "wow.lifecycle.DeleteAggregate" : {
         "type" : "object",
+        "properties" : { },
         "description" : "Marks the aggregate deleted; its events stay in the log."
       },
       "wow.lifecycle.RestoreAggregate" : {
         "type" : "object",
+        "properties" : { },
         "description" : "Takes back the deletion of a deleted aggregate."
       },
       "wow.lifecycle.TransferSpace" : {

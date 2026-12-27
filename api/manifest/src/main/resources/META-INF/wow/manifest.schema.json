@@ -835,6 +835,36 @@
           },
           "uniqueItems" : true
         },
+        "x-wow-type-id" : {
+          "oneOf" : [ {
+            "type" : "object",
+            "properties" : {
+              "property" : {
+                "type" : "string",
+                "minLength" : 1
+              },
+              "default" : {
+                "type" : "string",
+                "minLength" : 1
+              }
+            },
+            "required" : [ "property" ],
+            "additionalProperties" : false
+          }, {
+            "type" : "object",
+            "properties" : {
+              "wrapper" : {
+                "enum" : [ "object", "array" ]
+              },
+              "default" : {
+                "type" : "string",
+                "minLength" : 1
+              }
+            },
+            "required" : [ "wrapper" ],
+            "additionalProperties" : false
+          } ]
+        },
         "$comment" : {
           "type" : "string"
         },
@@ -939,7 +969,7 @@
           "minProperties" : 1
         },
         "x-wow-json-reader" : {
-          "enum" : [ "own", "partial" ]
+          "enum" : [ "own", "partial", "unwrapped" ]
         },
         "x-wow-sensitive" : {
           "type" : "object",

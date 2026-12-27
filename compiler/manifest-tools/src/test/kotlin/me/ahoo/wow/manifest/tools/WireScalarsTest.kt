@@ -142,13 +142,20 @@ class WireScalarsTest {
 
     private val introspector = SchemaIntrospector(javaClass.classLoader)
 
+    private val completed: Manifest = introspector.complete(QueryKeywordsTest.fragment(Values::class.java))
+
     private val properties: Map<*, *> = SchemaIntrospectorFixtures.defOf(
-        introspector.complete(QueryKeywordsTest.fragment(Values::class.java)),
+        completed,
         Values::class.java,
     )["properties"] as Map<*, *>
 
     @Suppress("UNCHECKED_CAST")
-    private fun schema(name: String): Map<String, Any?> = properties[name] as Map<String, Any?>
+    private fun resolve(manifest: Manifest, schema: Map<String, Any?>): Map<String, Any?> =
+        (schema["\$ref"] as? String)?.let { manifest.defs.getValue(Manifest.schemaKey(it)) as Map<String, Any?> }
+            ?: schema
+
+    @Suppress("UNCHECKED_CAST")
+    private fun schema(name: String): Map<String, Any?> = resolve(completed, properties[name] as Map<String, Any?>)
 
     /** The JSON types of [schema], `null` aside: a nullable property's schema also admits it. */
     private fun types(schema: Map<String, Any?>): List<Any?> = when (val type = schema["type"]) {
@@ -299,12 +306,16 @@ class WireScalarsTest {
         val key = "${HoldsCharset::class.java.name}#value"
         val declared = """{"type":"string"}"""
         listOf(key, Charset::class.java.name).forEach { name ->
-            val schema = SchemaIntrospectorFixtures.defOf(
-                SchemaIntrospector(javaClass.classLoader, mapOf(name to declared))
-                    .complete(QueryKeywordsTest.fragment(HoldsCharset::class.java)),
-                HoldsCharset::class.java,
-            )["properties"] as Map<*, *>
-            (schema["value"] as Map<*, *>)["type"].assert().describedAs(name).isEqualTo("string")
+            val manifest = SchemaIntrospector(javaClass.classLoader, mapOf(name to declared))
+                .complete(QueryKeywordsTest.fragment(HoldsCharset::class.java))
+            val props = SchemaIntrospectorFixtures.defOf(manifest, HoldsCharset::class.java)["properties"] as Map<*, *>
+
+            @Suppress("UNCHECKED_CAST")
+            val raw = props["value"] as Map<String, Any?>
+            if (name == Charset::class.java.name) {
+                raw.containsKey("\$ref").assert().isTrue()
+            }
+            resolve(manifest, raw)["type"].assert().describedAs(name).isEqualTo("string")
         }
     }
 

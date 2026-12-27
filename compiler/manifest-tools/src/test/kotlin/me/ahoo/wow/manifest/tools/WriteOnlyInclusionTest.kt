@@ -140,7 +140,16 @@ class WriteOnlyInclusionTest {
 
     @Test
     fun `a value a command holds should require none of its write-only properties a body may leave out`() {
-        val card = (schemaOf(WiHolder::class.java)["properties"] as Map<*, *>)["card"] as Map<*, *>
+        val completed = SchemaIntrospector(javaClass.classLoader, emptyMap(), WrittenModels())
+            .complete(commandFragment(WiHolder::class.java))
+        val cardRef = (
+            SchemaIntrospectorFixtures.defOf(
+                completed,
+                WiHolder::class.java
+            )["properties"] as Map<*, *>
+            )["card"] as Map<*, *>
+        cardRef.containsKey("\$ref").assert().isTrue()
+        val card = SchemaIntrospectorFixtures.defOf(completed, WiOwnMarks::class.java)
         requiredOf(card).assert().isEqualTo(setOf("id", "note"))
     }
 

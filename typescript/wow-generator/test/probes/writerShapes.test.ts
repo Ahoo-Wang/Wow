@@ -13,13 +13,13 @@
 
 /**
  * The shapes the Manifest's writer gives a schema, which the generator types
- * whole (#7512), from a Manifest the writer completed and the texts Wow's JSON
- * writes of a value of each (`compiler/manifest-tools`'s `WriterShapesTest`):
- * a class's own properties beside the `allOf` part of its `@JsonUnwrapped`
- * member, a recursive subtype's discriminator beside the reference to its
- * class, and a `WRAPPER_ARRAY` type's arrays of `prefixItems`. Each type
- * compiles against a value of its shape, and the exact numbers in one are
- * read as their text.
+ * whole (#7512, #10484), from a Manifest the writer completed and the texts
+ * Wow's JSON writes of a value of each (`compiler/manifest-tools`'s
+ * `WriterShapesTest`): a class's own properties flattened with its
+ * `@JsonUnwrapped` member, a recursive subtype with its discriminator in its
+ * own canonical definition, and a `WRAPPER_ARRAY` type's arrays of
+ * `prefixItems`. Each type compiles against a value of its shape, and the
+ * exact numbers in one are read as their text.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -63,10 +63,11 @@ const LONG = '9007199254740993';
 const generation = sharedGeneration(async () => {
   const generated = await generateCompiling(
     MANIFEST,
-    `import { ShapesClient, type BoardState, type MoveHome, type ShapeTree } from './out/index.js';
+    `import { ShapesClient, type BoardState, type MoveHome, type ShapePayment, type ShapeTree } from './out/index.js';
 declare const shapes: ShapesClient;
-// A type used once is written in place: the payment is the state's.
-type ShapePayment = BoardState['payment'];
+// Every named type has one canonical definition, even when referenced once.
+const statePayment: BoardState['payment'] = ['ShapePayment$Cash', { note: 'ok' }];
+void statePayment;
 // The command's own property beside its unwrapped home's: it takes, and needs, both.
 const body: MoveHome = { sku: 's-1', home_street: 'Main St', home_zip: '100' };
 await shapes.board.commands.moveHome('b1', body);
@@ -87,15 +88,18 @@ void [homeOnly, tree, sizeOf, untyped, payment, amountOf];`,
 });
 
 describe("the shapes the Manifest's writer writes", () => {
-  it('are typed whole: own properties beside an allOf, a discriminator beside a $ref, prefixItems', async () => {
+  it('are typed whole: flattened unwrapped properties, inline subtype discriminator, prefixItems', async () => {
     const types = (await generation()).read('shapes/types.ts');
     expect(types).toContain(
-      'export type MoveHome = { sku: string; } & { home_street: string; home_zip: string; };',
+      `export interface MoveHome {\n  home_street: string;\n  home_zip: string;\n  sku: string;\n}`,
     );
-    expect(types).toContain("export type Node2 = Node1 & { type: 'node'; };");
     expect(types).toContain(
-      "payment: ['ShapePayment$Card', { amountMinor: string; }, ...unknown[]] | ['ShapePayment$Cash', { note: string; }, ...unknown[]];",
+      `export interface Node {\n  children: ShapeTree[];\n  size: number;\n  type: 'node';\n}`,
     );
+    expect(types).toContain(
+      `export type Card = ['ShapePayment$Card', { amountMinor: string; }, ...unknown[]];`,
+    );
+    expect(types).toContain('export type ShapePayment = Card | Cash;');
   }, 60000);
 
   it("read and send what Wow's JSON writes, its exact numbers whole, as values of their types", async () => {

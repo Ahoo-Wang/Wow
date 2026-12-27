@@ -138,7 +138,8 @@ internal class AnyGetterValues(private val declared: DeclaredSchemas) {
         } catch (stopped: IllegalStateException) {
             return unread(stopped)
         }
-        return UnmaskableSensitives.sensitiveIn(schemas, key)?.let { Found.Sensitive("the @Sensitive value $it") }
+        return UnmaskableSensitives.sensitiveIn(schemas, key, preservePath = true)
+            ?.let { Found.Sensitive("the @Sensitive value $it") }
     }
 
     /** Unwraps [type] through containers, collecting map key classes along the way. */

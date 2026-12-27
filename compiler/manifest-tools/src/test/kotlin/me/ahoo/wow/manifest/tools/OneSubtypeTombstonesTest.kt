@@ -99,6 +99,9 @@ class OneSubtypeTombstonesTest {
     companion object {
         private const val NUMBER = "payment.number"
 
+        // A type of one subtype is a union of it (#10484), whose fields are at its one alternative.
+        private const val ONE_AT = "payment.anyOf[0].number"
+
         // The generator orders a sealed type's subtypes by name, `bank` before `card`, after a nullable value's `null`.
         private const val BANK_AT = "payment.anyOf[0]"
         private const val CARD_AT = "payment.anyOf[1].number"
@@ -137,18 +140,20 @@ class OneSubtypeTombstonesTest {
 
         /** Section 3 of the design on #8960, row by row (#10491). */
         private val ONE_LEVEL = listOf(
-            row("1 one, one less, one back", listOf(ONE, ONE_LESS, ONE_BACK), NUMBER),
+            row("1 one, one less, one back", listOf(ONE, ONE_LESS, ONE_BACK), ONE_AT, pinned = true),
             row("2 one, one less, two with card back", listOf(ONE, ONE_LESS, CARD_BACK), CARD_AT),
             row("3 one, one less, two with bank back", listOf(ONE, ONE_LESS, BANK_BACK), null),
             row("4 two, card less, card back", listOf(PAIR, PAIR_LESS, CARD_BACK), CARD_AT),
             row("5 two, card less, bank back", listOf(PAIR, PAIR_LESS, BANK_BACK), null),
-            row("6 two, card less, one back", listOf(PAIR, PAIR_LESS, ONE_BACK), "payment.anyOf[0].number"),
-            row("7 one, one less, plain back", listOf(ONE, ONE_LESS, PLAIN_BACK), NUMBER),
+            row("6 two, card less, one back", listOf(PAIR, PAIR_LESS, ONE_BACK), ONE_AT),
+            row("7 one, one less, plain back", listOf(ONE, ONE_LESS, PLAIN_BACK), NUMBER, pinned = true),
             row("8 two, card less, plain back", listOf(PAIR, PAIR_LESS, PLAIN_BACK), NUMBER, pinned = true),
+            // The class stands at the one subtype that reads it now, so what it gave up is refused by name, for good.
             row(
                 "9 plain, plain less, one back",
                 listOf(PLAIN, PLAIN_LESS, GrowFieldDefaultBackHolder::class.java),
-                NUMBER,
+                ONE_AT,
+                pinned = true,
             ),
             row(
                 "10 plain, plain less, two with card back",
@@ -161,14 +166,14 @@ class OneSubtypeTombstonesTest {
             Row(
                 "12 two, one less, one back",
                 listOf(PAIR, ONE_LESS, ONE_BACK),
-                NUMBER,
+                ONE_AT,
                 discard = true,
             ),
         )
 
         private val ENUM = listOf(
             row(
-                "2 enum, type id read from generator allOf part (#8981)",
+                "2 enum in each subtype, type id read where the union says (#8981, #10484)",
                 listOf(ENUM_ONE, ENUM_LESS, GrowSchemeBothTwoHolder::class.java),
                 CARD_AT,
             ),
@@ -222,7 +227,7 @@ class OneSubtypeTombstonesTest {
         )
 
         private val NESTED = listOf(
-            Row("1 nested", listOf(OUTER_ONE, OUTER_LESS, GrowOuterBackHolder::class.java), INNER_AT),
+            Row("1 nested", listOf(OUTER_ONE, OUTER_LESS, GrowOuterBackHolder::class.java), INNER_I_AT),
             Row("2 nested", listOf(OUTER_ONE, OUTER_LESS, OUTER_I_BACK), INNER_I_AT),
             Row("3 nested", listOf(OUTER_ONE, OUTER_LESS, GrowOuterPairJBackHolder::class.java), null),
             Row("4 nested", listOf(OUTER_PAIR, OUTER_PAIR_LESS, OUTER_I_BACK), INNER_I_AT),
@@ -239,7 +244,7 @@ class OneSubtypeTombstonesTest {
                     GrowArrayFieldLessHolder::class.java,
                     GrowArrayFieldBackHolder::class.java,
                 ),
-                "payment.allOf[0][1].number",
+                "payment.anyOf[0][1].number",
             ),
             row(
                 "2 wrapper array",

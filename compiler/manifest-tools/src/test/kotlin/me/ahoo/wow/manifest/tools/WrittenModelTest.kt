@@ -721,8 +721,10 @@ class WrittenModelTest {
         owner: WrittenNode.Object,
         definition: Map<String, Any?>
     ): List<String> {
+        if (definition["type"] != "object") return emptyList()
         val parts = listOf(definition) + (definition["allOf"] as? List<Map<String, Any?>>).orEmpty()
         val described = parts.flatMap { (it["properties"] as? Map<String, Map<String, Any?>>).orEmpty().entries }
+            .filterNot { it.value.keys == setOf("const") }
             .associate { it.key to (it.value["writeOnly"] == true) }
         val modelled = owner.properties.filter { !it.written }.associate { it.name to it.writeOnly } +
             model.writtenOf(owner).filter { it.kind != WrittenNode.Placed.Kind.ANY_GETTER }

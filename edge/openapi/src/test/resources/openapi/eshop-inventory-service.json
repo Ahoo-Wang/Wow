@@ -3716,6 +3716,36 @@
             },
             "uniqueItems" : true
           },
+          "x-wow-type-id" : {
+            "oneOf" : [ {
+              "type" : "object",
+              "properties" : {
+                "property" : {
+                  "type" : "string",
+                  "minLength" : 1
+                },
+                "default" : {
+                  "type" : "string",
+                  "minLength" : 1
+                }
+              },
+              "required" : [ "property" ],
+              "additionalProperties" : false
+            }, {
+              "type" : "object",
+              "properties" : {
+                "wrapper" : {
+                  "enum" : [ "object", "array" ]
+                },
+                "default" : {
+                  "type" : "string",
+                  "minLength" : 1
+                }
+              },
+              "required" : [ "wrapper" ],
+              "additionalProperties" : false
+            } ]
+          },
           "$comment" : {
             "type" : "string"
           },
@@ -6405,10 +6435,12 @@
       },
       "wow.lifecycle.DeleteAggregate" : {
         "type" : "object",
+        "properties" : { },
         "description" : "Marks the aggregate deleted; its events stay in the log."
       },
       "wow.lifecycle.RestoreAggregate" : {
         "type" : "object",
+        "properties" : { },
         "description" : "Takes back the deletion of a deleted aggregate."
       },
       "wow.lifecycle.TransferSpace" : {
@@ -6431,14 +6463,17 @@
             "anyOf" : [ {
               "type" : "null"
             }, {
-              "type" : "string",
-              "enum" : [ "coalesce", "catch-up" ]
+              "$ref" : "#/components/schemas/wow.schedule.Misfire"
             } ]
           },
           "timeZone" : {
             "type" : [ "string", "null" ]
           }
         }
+      },
+      "wow.schedule.Misfire" : {
+        "type" : "string",
+        "enum" : [ "coalesce", "catch-up" ]
       }
     },
     "responses" : {

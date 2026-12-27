@@ -13,6 +13,7 @@
     "anyOf": "list",
     "oneOf": "list",
     "required": "value",
+    "x-wow-type-id": "value",
     "$comment": "value",
     "title": "value",
     "description": "value",
@@ -52,43 +53,90 @@
     "x-wow-index": "value"
   },
   "$defs": {
+    "tools.ShapePayment": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/tools.ShapePayment.Card"
+        },
+        {
+          "$ref": "#/$defs/tools.ShapePayment.Cash"
+        }
+      ],
+      "x-wow-type-id": {
+        "wrapper": "array"
+      },
+      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment"
+    },
+    "tools.ShapePayment.Card": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "string",
+          "const": "ShapePayment$Card"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "amountMinor": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "required": ["amountMinor"],
+          "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment$Card"
+        }
+      ],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment$Card"
+    },
+    "tools.ShapePayment.Cash": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "string",
+          "const": "ShapePayment$Cash"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": ["note"],
+          "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment$Cash"
+        }
+      ],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment$Cash"
+    },
     "tools.ShapeTree": {
       "anyOf": [
         {
           "$ref": "#/$defs/tools.ShapeTree.Leaf"
         },
         {
-          "$ref": "#/$defs/tools.ShapeTree.Node-2"
+          "$ref": "#/$defs/tools.ShapeTree.Node"
         }
       ],
+      "x-wow-type-id": {
+        "property": "type"
+      },
       "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree"
     },
     "tools.ShapeTree.Leaf": {
-      "allOf": [
-        {
-          "type": "object",
-          "properties": {
-            "size": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          "required": ["size"],
-          "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Leaf"
+      "type": "object",
+      "properties": {
+        "size": {
+          "type": "integer",
+          "format": "int64"
         },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "const": "leaf"
-            }
-          },
-          "required": ["type"]
+        "type": {
+          "const": "leaf"
         }
-      ],
+      },
+      "required": ["size", "type"],
       "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Leaf"
     },
-    "tools.ShapeTree.Node-1": {
+    "tools.ShapeTree.Node": {
       "type": "object",
       "properties": {
         "children": {
@@ -100,21 +148,157 @@
         "size": {
           "type": "integer",
           "format": "int32"
-        }
-      },
-      "required": ["children", "size"],
-      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Node"
-    },
-    "tools.ShapeTree.Node-2": {
-      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Node",
-      "$ref": "#/$defs/tools.ShapeTree.Node-1",
-      "type": "object",
-      "properties": {
+        },
         "type": {
           "const": "node"
         }
       },
-      "required": ["type"]
+      "required": ["children", "size", "type"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.ShapeTree$Node"
+    },
+    "tools.TypeScriptManifestDefinitionsTest.Aggregate": {
+      "type": "object",
+      "properties": {
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Command"
+          }
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": ["commands", "name"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Aggregate"
+    },
+    "tools.TypeScriptManifestDefinitionsTest.Command": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "routes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Route"
+          }
+        }
+      },
+      "required": ["name", "routes"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Command"
+    },
+    "tools.TypeScriptManifestDefinitionsTest.Context": {
+      "type": "object",
+      "properties": {
+        "aggregates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Aggregate"
+          }
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": ["aggregates", "name"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Context"
+    },
+    "tools.TypeScriptManifestDefinitionsTest.Discount": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Discount.Amount"
+        },
+        {
+          "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Discount.Percent"
+        }
+      ],
+      "x-wow-type-id": {
+        "property": "kind"
+      },
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Discount"
+    },
+    "tools.TypeScriptManifestDefinitionsTest.Discount.Amount": {
+      "type": "object",
+      "properties": {
+        "amountMinor": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "kind": {
+          "const": "amount",
+          "type": "string"
+        }
+      },
+      "required": ["amountMinor", "kind"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Discount$Amount"
+    },
+    "tools.TypeScriptManifestDefinitionsTest.Discount.Percent": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "percent",
+          "type": "string"
+        },
+        "percent": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "required": ["kind", "percent"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Discount$Percent"
+    },
+    "tools.TypeScriptManifestDefinitionsTest.Misfire": {
+      "type": "string",
+      "enum": ["coalesce", "catch-up"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Misfire"
+    },
+    "tools.TypeScriptManifestDefinitionsTest.Payment": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Payment.Bank"
+        },
+        {
+          "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Payment.Card"
+        }
+      ],
+      "x-wow-type-id": {
+        "property": "kind"
+      },
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Payment"
+    },
+    "tools.TypeScriptManifestDefinitionsTest.Payment.Bank": {
+      "type": "object",
+      "properties": {
+        "holder": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "bank"
+        }
+      },
+      "required": ["holder", "kind"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Payment$Bank"
+    },
+    "tools.TypeScriptManifestDefinitionsTest.Payment.Card": {
+      "type": "object",
+      "properties": {
+        "holder": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "card"
+        },
+        "masked": {
+          "type": "string",
+          "readOnly": true
+        },
+        "number": {
+          "type": "string"
+        }
+      },
+      "required": ["holder", "kind", "masked", "number"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Payment$Card"
     },
     "tools.TypeScriptManifestDefinitionsTest.Product": {
       "type": "object",
@@ -136,6 +320,19 @@
       "required": ["brandName", "code", "id", "searchCode"],
       "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Product"
     },
+    "tools.TypeScriptManifestDefinitionsTest.Route": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": ["method", "path"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Route"
+    },
     "tools.TypeScriptManifestDefinitionsTest.Rule": {
       "type": "object",
       "properties": {
@@ -143,13 +340,55 @@
           "type": "string"
         },
         "misfire": {
-          "type": "string",
-          "enum": ["coalesce", "catch-up"],
-          "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Misfire"
+          "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Misfire"
         }
       },
       "required": ["cron", "misfire"],
       "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Rule"
+    },
+    "tools.TypeScriptManifestDefinitionsTest.Shipping": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Shipping.Express"
+        },
+        {
+          "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Shipping.Standard"
+        }
+      ],
+      "x-wow-type-id": {
+        "property": "kind",
+        "default": "standard"
+      },
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Shipping"
+    },
+    "tools.TypeScriptManifestDefinitionsTest.Shipping.Express": {
+      "type": "object",
+      "properties": {
+        "carrier": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "express",
+          "type": "string"
+        }
+      },
+      "required": ["carrier", "kind"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Shipping$Express"
+    },
+    "tools.TypeScriptManifestDefinitionsTest.Shipping.Standard": {
+      "type": "object",
+      "properties": {
+        "days": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "kind": {
+          "const": "standard",
+          "type": "string"
+        }
+      },
+      "required": ["days"],
+      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Shipping$Standard"
     },
     "tools.order": {
       "type": "object",
@@ -204,67 +443,7 @@
           }
         },
         "discount": {
-          "anyOf": [
-            {
-              "allOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "amountMinor": {
-                      "type": "integer",
-                      "format": "int64"
-                    },
-                    "kind": {
-                      "type": "string",
-                      "readOnly": true
-                    }
-                  },
-                  "required": ["amountMinor", "kind"],
-                  "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Discount$Amount"
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "kind": {
-                      "const": "amount"
-                    }
-                  },
-                  "required": ["kind"]
-                }
-              ],
-              "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Discount$Amount"
-            },
-            {
-              "allOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "kind": {
-                      "type": "string",
-                      "readOnly": true
-                    },
-                    "percent": {
-                      "type": "integer",
-                      "format": "int32"
-                    }
-                  },
-                  "required": ["kind", "percent"],
-                  "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Discount$Percent"
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "kind": {
-                      "const": "percent"
-                    }
-                  },
-                  "required": ["kind"]
-                }
-              ],
-              "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Discount$Percent"
-            }
-          ],
-          "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Discount"
+          "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Discount"
         },
         "label": {
           "type": "string",
@@ -277,128 +456,13 @@
           }
         },
         "payment": {
-          "anyOf": [
-            {
-              "allOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "holder": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["holder"],
-                  "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Payment$Bank"
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "kind": {
-                      "const": "bank"
-                    }
-                  },
-                  "required": ["kind"]
-                }
-              ],
-              "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Payment$Bank"
-            },
-            {
-              "allOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "holder": {
-                      "type": "string"
-                    },
-                    "masked": {
-                      "type": "string",
-                      "readOnly": true
-                    },
-                    "number": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["holder", "masked", "number"],
-                  "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Payment$Card"
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "kind": {
-                      "const": "card"
-                    }
-                  },
-                  "required": ["kind"]
-                }
-              ],
-              "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Payment$Card"
-            }
-          ],
-          "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Payment"
+          "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Payment"
         },
         "product": {
           "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Product"
         },
         "shipping": {
-          "anyOf": [
-            {
-              "allOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "carrier": {
-                      "type": "string"
-                    },
-                    "kind": {
-                      "type": "string",
-                      "readOnly": true
-                    }
-                  },
-                  "required": ["carrier", "kind"],
-                  "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Shipping$Express"
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "kind": {
-                      "const": "express"
-                    }
-                  },
-                  "required": ["kind"]
-                }
-              ],
-              "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Shipping$Express"
-            },
-            {
-              "allOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "days": {
-                      "type": "integer",
-                      "format": "int32"
-                    },
-                    "kind": {
-                      "type": "string",
-                      "readOnly": true
-                    }
-                  },
-                  "required": ["days", "kind"],
-                  "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Shipping$Standard"
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "kind": {
-                      "const": "standard"
-                    }
-                  }
-                }
-              ],
-              "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Shipping$Standard"
-            }
-          ],
-          "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Shipping"
+          "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Shipping"
         }
       },
       "required": [
@@ -435,27 +499,19 @@
     "tools.order.MoveHome": {
       "type": "object",
       "properties": {
+        "home_street": {
+          "type": "string"
+        },
+        "home_zip": {
+          "type": "string"
+        },
         "sku": {
           "type": "string"
         }
       },
-      "required": ["sku"],
+      "required": ["home_street", "home_zip", "sku"],
       "x-wow-class": "me.ahoo.wow.manifest.tools.MoveHome",
-      "allOf": [
-        {
-          "type": "object",
-          "properties": {
-            "home_street": {
-              "type": "string"
-            },
-            "home_zip": {
-              "type": "string"
-            }
-          },
-          "required": ["home_street", "home_zip"],
-          "x-wow-class": "me.ahoo.wow.manifest.tools.ShapedHome"
-        }
-      ]
+      "x-wow-json-reader": "unwrapped"
     },
     "tools.order.ReplaceRule": {
       "type": "object",
@@ -471,56 +527,7 @@
       "type": "object",
       "properties": {
         "context": {
-          "type": "object",
-          "properties": {
-            "aggregates": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "commands": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "name": {
-                          "type": "string"
-                        },
-                        "routes": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "method": {
-                                "type": "string"
-                              },
-                              "path": {
-                                "type": "string"
-                              }
-                            },
-                            "required": ["method", "path"],
-                            "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Route"
-                          }
-                        }
-                      },
-                      "required": ["name", "routes"],
-                      "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Command"
-                    }
-                  },
-                  "name": {
-                    "type": "string"
-                  }
-                },
-                "required": ["commands", "name"],
-                "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Aggregate"
-              }
-            },
-            "name": {
-              "type": "string"
-            }
-          },
-          "required": ["aggregates", "name"],
-          "x-wow-class": "me.ahoo.wow.manifest.tools.TypeScriptManifestDefinitionsTest$Context"
+          "$ref": "#/$defs/tools.TypeScriptManifestDefinitionsTest.Context"
         },
         "digest": {
           "type": "string"
@@ -532,51 +539,14 @@
     "tools.order.WriterShapes": {
       "type": "object",
       "properties": {
+        "home_street": {
+          "type": "string"
+        },
+        "home_zip": {
+          "type": "string"
+        },
         "payment": {
-          "anyOf": [
-            {
-              "type": "array",
-              "prefixItems": [
-                {
-                  "type": "string",
-                  "const": "ShapePayment$Card"
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "amountMinor": {
-                      "type": "integer",
-                      "format": "int64"
-                    }
-                  },
-                  "required": ["amountMinor"],
-                  "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment$Card"
-                }
-              ],
-              "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment$Card"
-            },
-            {
-              "type": "array",
-              "prefixItems": [
-                {
-                  "type": "string",
-                  "const": "ShapePayment$Cash"
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "note": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["note"],
-                  "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment$Cash"
-                }
-              ],
-              "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment$Cash"
-            }
-          ],
-          "x-wow-class": "me.ahoo.wow.manifest.tools.ShapePayment"
+          "$ref": "#/$defs/tools.ShapePayment"
         },
         "sku": {
           "type": "string"
@@ -585,23 +555,9 @@
           "$ref": "#/$defs/tools.ShapeTree"
         }
       },
-      "required": ["payment", "sku", "tree"],
+      "required": ["home_street", "home_zip", "payment", "sku", "tree"],
       "x-wow-class": "me.ahoo.wow.manifest.tools.WriterShapes",
-      "allOf": [
-        {
-          "type": "object",
-          "properties": {
-            "home_street": {
-              "type": "string"
-            },
-            "home_zip": {
-              "type": "string"
-            }
-          },
-          "required": ["home_street", "home_zip"],
-          "x-wow-class": "me.ahoo.wow.manifest.tools.ShapedHome"
-        }
-      ]
+      "x-wow-json-reader": "unwrapped"
     }
   }
 }

@@ -139,11 +139,7 @@ internal class ValueWriter(private val writer: SchemaWriter) {
     private fun textOf(names: List<Any?>): ObjectNode {
         val schema = Json.node().put(SchemaMerging.TYPE, SchemaWriter.STRING)
         val values = names.map<Any?, JsonNode> { Json.mapper.valueToTree(it) }
-        when (values.size) {
-            0 -> Unit
-            1 -> schema.set(SchemaMerging.CONST, values.single())
-            else -> schema.putArray(SchemaMerging.ENUM).apply { values.forEach(::add) }
-        }
+        if (values.isNotEmpty()) schema.putArray(SchemaMerging.ENUM).apply { values.forEach(::add) }
         return schema
     }
 

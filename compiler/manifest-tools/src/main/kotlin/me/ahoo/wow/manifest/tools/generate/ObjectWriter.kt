@@ -15,6 +15,8 @@ package me.ahoo.wow.manifest.tools.generate
 
 import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import me.ahoo.wow.manifest.tools.model.ValueMember
+import me.ahoo.wow.manifest.tools.schema.JsonReading
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import kotlin.reflect.KClass
@@ -23,13 +25,13 @@ import kotlin.reflect.KClass
 internal class ObjectWriter(private val writer: SchemaWriter, private val members: MemberWriter) {
     private val held = ObjectMembers(writer.inputs.models)
 
-    /** Writes into [schema] the object a value of [type] is: its properties by name, and those a body must hold. */
+    /** Writes into [schema] the object a value of [type] is: its properties by name (always `{}` when empty) and required names. */
     fun write(schema: ObjectNode, type: SchemaType) {
         schema.put(SchemaMerging.TYPE, SchemaWriter.OBJECT)
         val all = held.of(type).sortedBy { it.member.schemaName }
+        val properties = schema.putObject(SchemaMerging.PROPERTIES)
         if (all.isEmpty()) return
         val described = all.distinctBy { it.member.schemaName }
-        val properties = schema.putObject(SchemaMerging.PROPERTIES)
         described.forEach { properties.set(it.member.schemaName, members.write(it)) }
         val required = all.filter { members.presence.isRequired(it.member) }.mapTo(HashSet()) { it.member.schemaName }
         if (required.isEmpty()) return
@@ -38,39 +40,103 @@ internal class ObjectWriter(private val writer: SchemaWriter, private val member
     }
 
     /**
-     * The object of [type] and what each of its unwrapped members holds, as the parts of one; null for a class of no
-     * such member. A member a reader may find left out requires nothing.
-     *
-     * Where the property that holds the type writes its type id ([idHeld]), a part's required names stay as its type
-     * has them, without the prefix and the suffix, and none is left out.
+     * The object of [type] with each unwrapped member's properties and required names merged directly into its own
+     * `properties` and `required` (no `allOf` part, #10484); null for a class of no unwrapped member. A member a reader
+     * may find left out requires none of its properties, and a colliding wire property name is refused.
      */
-    fun unwrappedOf(type: SchemaType, idHeld: Boolean): Written? {
+    fun unwrappedOf(type: SchemaType): Written? {
         if (!DeclaredSchemas.isOwn(type.raw) || type.raw.isEnum) return null
         val unwrapped = held.unwrappedOf(type)
         if (unwrapped.isEmpty()) return null
-        val schema = writer.inlined(type, after = Stage.HELD_UNWRAPPED)
-        val parts = schema.get(SchemaMerging.ALL_OF) as? ArrayNode ?: schema.putArray(SchemaMerging.ALL_OF)
-        unwrapped.forEach { member ->
-            val heldType = member.type.value
-            check(!References.isReference(heldType)) {
-                References.unwrappedStopOf(heldType, "${type.raw.name}#${member.property}")
-            }
-            valueTypeOf(member, heldType)?.let { value ->
-                error(
-                    "Jackson does not unwrap ${type.raw.name}#${member.property}, a $value: it writes a value " +
-                        "type, a value class or a class with a @JsonValue member, as its member's value under the " +
-                        "property's own name, which the build would describe unwrapped: drop @JsonUnwrapped, or unwrap " +
-                        "the class its member writes.",
-                )
-            }
-            val part = writer.inlined(heldType)
-            if (!idHeld && writer.inputs.leftOut.contains(type, member.property)) {
-                requireNothing(part)
-            }
-            rename(part, member.prefix, member.suffix, required = !idHeld)
-            parts.add(part)
+        val schema = writer.inlined(type, after = Stage.UNWRAPPED)
+        val merged = MergedUnwrapped(schema, type.raw.name)
+        unwrapped.forEach { mergeUnwrapped(type, it, merged) }
+        merged.writeTo(schema)
+        if (!schema.has(JsonReading.READER)) {
+            schema.put(JsonReading.READER, JsonReading.UNWRAPPED)
         }
-        return Written(schema)
+        return Written(schema, described = false)
+    }
+
+    private fun mergeUnwrapped(type: SchemaType, member: UnwrappedMember, merged: MergedUnwrapped) {
+        val heldType = member.type.value
+        val source = "${type.raw.name}#${member.property}"
+        check(!References.isReference(heldType)) { References.unwrappedStopOf(heldType, source) }
+        valueTypeOf(member, heldType)?.let { value ->
+            error(
+                "Jackson does not unwrap $source, a $value: it writes a value " +
+                    "type, a value class or a class with a @JsonValue member, as its member's value under the " +
+                    "property's own name, which the build would describe unwrapped: drop @JsonUnwrapped, or unwrap " +
+                    "the class its member writes.",
+            )
+        }
+        val part = writer.inlined(heldType)
+        val leftOut = writer.inputs.leftOut.contains(type, member.property)
+        merged.merge(part, member, source, leftOut)
+    }
+
+    private class MergedUnwrapped(private val schema: ObjectNode, ownerName: String) {
+        private val properties = linkedMapOf<String, JsonNode>()
+        private val owners = linkedMapOf<String, String>()
+        private val required = linkedSetOf<String>()
+        private val aliases = linkedMapOf<String, MutableSet<String>>()
+
+        init {
+            (schema.get(SchemaMerging.PROPERTIES) as? ObjectNode)?.properties()?.forEach { (name, value) ->
+                properties[name] = value
+                owners[name] = ownerName
+            }
+            (schema.get(SchemaMerging.REQUIRED) as? ArrayNode)?.values()?.forEach { required += it.asString() }
+            (schema.get(JsonReading.ALIAS) as? ObjectNode)?.properties()?.forEach { (prop, names) ->
+                val target = aliases.getOrPut(prop) { linkedSetOf() }
+                (names as? ArrayNode)?.values()?.forEach { target += it.asString() }
+            }
+        }
+
+        fun merge(part: ObjectNode, member: UnwrappedMember, source: String, leftOut: Boolean) {
+            (part.get(SchemaMerging.PROPERTIES) as? ObjectNode)?.properties()?.forEach { (name, value) ->
+                val wireName = member.prefix + name + member.suffix
+                owners[wireName]?.let { existing ->
+                    error(
+                        "Unwrapped member $source writes property '$wireName', which collides with a property " +
+                            "already declared by $existing: rename one of them, or give @JsonUnwrapped a prefix or suffix.",
+                    )
+                }
+                properties[wireName] = value
+                owners[wireName] = source
+            }
+            if (!leftOut) {
+                (part.get(SchemaMerging.REQUIRED) as? ArrayNode)?.values()?.forEach {
+                    required += member.prefix + it.asString() + member.suffix
+                }
+            }
+            (part.get(JsonReading.ALIAS) as? ObjectNode)?.properties()?.forEach { (prop, names) ->
+                val target = aliases.getOrPut(member.prefix + prop + member.suffix) { linkedSetOf() }
+                (names as? ArrayNode)?.values()?.forEach { target += it.asString() }
+            }
+            part.get(SchemaMerging.ADDITIONAL_PROPERTIES)?.let { extra ->
+                if (!schema.has(SchemaMerging.ADDITIONAL_PROPERTIES)) {
+                    schema.set(SchemaMerging.ADDITIONAL_PROPERTIES, extra)
+                }
+            }
+        }
+
+        fun writeTo(target: ObjectNode) {
+            val propertiesNode = target.putObject(SchemaMerging.PROPERTIES)
+            properties.keys.sorted().forEach { name -> propertiesNode.set(name, properties.getValue(name)) }
+            if (required.isEmpty()) {
+                target.remove(SchemaMerging.REQUIRED)
+            } else {
+                val requiredNode = target.putArray(SchemaMerging.REQUIRED)
+                required.sorted().forEach(requiredNode::add)
+            }
+            if (aliases.isNotEmpty()) {
+                val aliasNode = target.putObject(JsonReading.ALIAS)
+                aliases.keys.sorted().forEach { prop ->
+                    aliasNode.putArray(prop).let { arr -> aliases.getValue(prop).sorted().forEach(arr::add) }
+                }
+            }
+        }
     }
 
     private fun valueTypeOf(member: UnwrappedMember, heldType: SchemaType): String? {
@@ -79,28 +145,4 @@ internal class ObjectWriter(private val writer: SchemaWriter, private val member
         ValueMember.of(declared) ?: return null
         return kotlinType?.toString() ?: declared.name
     }
-
-    private fun requireNothing(schema: ObjectNode) {
-        schema.remove(SchemaMerging.REQUIRED)
-        partsOf(schema).forEach(::requireNothing)
-    }
-
-    /** Names the properties of [schema] and of its parts, and the [required] ones, as Jackson writes them unwrapped. */
-    private fun rename(schema: ObjectNode, prefix: String, suffix: String, required: Boolean) {
-        if (prefix.isEmpty() && suffix.isEmpty()) return
-        (schema.get(SchemaMerging.PROPERTIES) as? ObjectNode)?.let { properties ->
-            val entries = properties.properties().map { (name, value) -> name to value }
-            properties.removeAll()
-            entries.forEach { (name, value) -> properties.set(prefix + name + suffix, value) }
-        }
-        (schema.get(SchemaMerging.REQUIRED) as? ArrayNode)?.takeIf { required }?.let { names ->
-            val renamed = names.values().map { prefix + it.asString() + suffix }
-            names.removeAll()
-            renamed.forEach { names.add(it) }
-        }
-        partsOf(schema).forEach { rename(it, prefix, suffix, required) }
-    }
-
-    private fun partsOf(schema: ObjectNode): List<ObjectNode> =
-        (schema.get(SchemaMerging.ALL_OF) as? ArrayNode)?.filterIsInstance<ObjectNode>().orEmpty()
 }

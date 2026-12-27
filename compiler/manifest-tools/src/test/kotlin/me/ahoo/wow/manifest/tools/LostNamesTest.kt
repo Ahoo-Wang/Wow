@@ -274,13 +274,13 @@ class LostNamesTest {
         val build = Build(directory)
         build.write(Member.EVENT.manifest(GrowPairOneHolder::class.java, "10.1.0"))
         build.record()
-        // Remove `bank` whole leaving only 1-subtype `card` (`allOf[Card]`).
+        // Remove `bank` whole leaving only 1-subtype `card` (`anyOf[Card]` with `x-wow-type-id`).
         build.write(Member.EVENT.manifest(GrowFieldLessHolder::class.java, "11.0.0"))
         build.record(discardHistory = true)
         build.lostNames().subtypes.assert().isEqualTo(
             mapOf(GrowFieldLess::class.java.name to mapOf("bank" to setOf("iban")))
         )
-        // Unchanged build over 1-subtype `allOf[Card]` must carry `lostNames.subtypes` with zero drift!
+        // Unchanged build over 1-subtype `anyOf[Card]` must carry `lostNames.subtypes` with zero drift!
         build.check().assert().isZero()
 
         // Bringing `bank` back with `iban` fails as UNREADABLE (pinned: discardHistory cannot override, single way-out)!

@@ -175,8 +175,9 @@ class JsonValueSchemaDerivationTest {
             return completed.defs.getValue(ref.removePrefix("#/\$defs/")) as Map<String, Any?>
         }
 
-        // Java @JsonValue class (no Kotlin metadata) derives scalar schema and preserves @Sensitive.
-        properties.getValue("javaCode").assert().isEqualTo(
+        // Java @JsonValue class (no Kotlin metadata) derives scalar schema in $defs and preserves @Sensitive.
+        properties.getValue("javaCode").assert().isEqualTo(mapOf("\$ref" to "#/\$defs/shop.JavaCode"))
+        resolved("javaCode").assert().isEqualTo(
             mapOf(
                 "type" to "string",
                 "x-wow-class" to JavaCode::class.java.name,
@@ -379,7 +380,7 @@ class JsonValueSchemaDerivationTest {
         properties.getValue("direct")[QueryKeywords.SENSITIVE_KEYWORD].assert().isEqualTo(displaySensitive)
         properties.getValue("nullable")[QueryKeywords.SENSITIVE_KEYWORD].assert().isEqualTo(displaySensitive)
 
-        val nestedProps = (properties.getValue("nested")["properties"] as Map<String, Map<String, Any?>>)
+        val nestedProps = (resolve(properties.getValue("nested"))["properties"] as Map<String, Map<String, Any?>>)
         resolve(nestedProps.getValue("params")["additionalProperties"] as Map<String, Any?>).assert()
             .isEqualTo(maskedDef)
         resolve(nestedProps.getValue("items")["items"] as Map<String, Any?>).assert().isEqualTo(maskedDef)

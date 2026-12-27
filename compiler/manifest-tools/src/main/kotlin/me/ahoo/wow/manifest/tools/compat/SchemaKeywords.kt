@@ -43,7 +43,8 @@ internal fun Comparison.compareKeywords(
 ) {
     (old.keys + new.keys).filter { it !in HANDLED && it !in IGNORED }.sorted().forEach { keyword ->
         if (keyword == CONST) {
-            compareConst(path, old, new, nullRefused)
+            // When either side uses `enum`, `compareEnums` compares `const: V` and `enum: [V]` as value sets.
+            if (ENUM !in old && ENUM !in new) compareConst(path, old, new, nullRefused)
             return@forEach
         }
         val oldValue = old[keyword]

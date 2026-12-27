@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonClassDescription
 import me.ahoo.wow.api.query.annotation.QueryIndex
 import me.ahoo.wow.manifest.tools.model.DeclaredProperties
 import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.ValueMember
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.AnyGetterValues
 import me.ahoo.wow.manifest.tools.schema.JsonReading
@@ -28,6 +29,7 @@ import me.ahoo.wow.manifest.tools.schema.UnwrappedMembers
 import me.ahoo.wow.manifest.tools.schema.WireTypes
 import me.ahoo.wow.manifest.tools.schema.WowMixInSchemas
 import me.ahoo.wow.manifest.tools.schema.WriteOnlyMarks
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -112,17 +114,14 @@ internal enum class Stage {
     /** An enumeration written by a `@JsonValue` that is no text, or as the module declares. */
     ENUM_VALUES,
 
-    /** A class of unwrapped members, as all of them must hold beside its own properties. */
-    UNWRAPPED,
-
     /** An enumeration written by the text `@EnumNaming`, a `@JsonValue` or a `@JsonProperty` gives its constants. */
     ENUM_NAMES,
 
-    /** A class of a type id, as its object with the id around it. */
+    /** A class of a type id, as its object with the id around or merged into it. */
     TYPE_ID,
 
-    /** A class of unwrapped members whose type id is written by the property that holds it. */
-    HELD_UNWRAPPED,
+    /** A class of unwrapped members, whose properties stand directly in its own object. */
+    UNWRAPPED,
 
     /** A class whose schema the module, a mix-in of Wow's or its `@JsonValue` gives. */
     DECLARED,
@@ -175,13 +174,43 @@ internal class SchemaWriter(val inputs: GenerationInputs) {
         UnwrappedMembers.checkNoCyclicBundles(type.raw, checkedBundles)
         val key = DefinitionKey(type, after)
         if (!inline && key in definitions) return definitions.refer(key, place, nullable)
+        val inPlace = inline || isInline(type)
+        if (!inPlace) {
+            val schema = definitions.define(key)
+            definitions.refer(key, place, nullable)
+            val saved = unions.enterDefinition()
+            try {
+                val written = writtenOf(type, after)
+                val described = fill(schema, type, written, item)
+                if (described) SchemaMerging.mergeMissing(schema, wordsOf(type, schema))
+                describe(schema, type)
+            } finally {
+                unions.exitDefinition(saved)
+            }
+            return
+        }
         val written = writtenOf(type, after)
-        val inPlace = inline || (written?.inline ?: type.isCollection)
-        val schema = if (inPlace) place else definitions.define(key).also { definitions.refer(key, place, nullable) }
-        val described = fill(schema, type, written, item)
-        if (nullable && inPlace) SchemaMerging.nullable(schema)
-        if (described) SchemaMerging.mergeMissing(schema, wordsOf(type, schema))
-        describe(schema, type)
+        val described = fill(place, type, written, item)
+        if (nullable) SchemaMerging.nullable(place)
+        if (described) SchemaMerging.mergeMissing(place, wordsOf(type, place))
+        describe(place, type)
+    }
+
+    /**
+     * Whether [type] stays in place rather than becoming a `$defs` definition: nullable wrappers, platform scalars,
+     * `Any`, `CharSequence`, Jackson trees, lists, sets, arrays, and maps (unless overridden or a union/value type).
+     */
+    private fun isInline(type: SchemaType): Boolean {
+        if (type.nullableValue != null) return true
+        val raw = type.raw
+        if (declared.declares(raw) || raw.isEnum || unions.isUnion(raw)) return false
+        val isTextOrTree = raw == CharSequence::class.java || JsonNode::class.java.isAssignableFrom(raw)
+        val isPlatformScalar = WireTypes.SCALARS[raw] != null && type.arguments.isEmpty()
+        if (type.isAny || isTextOrTree || isPlatformScalar) {
+            return true
+        }
+        if (ValueMember.of(raw) != null) return false
+        return type.isCollection || type.isMap
     }
 
     /**
@@ -197,6 +226,7 @@ internal class SchemaWriter(val inputs: GenerationInputs) {
         when {
             written != null -> schema.setAll(written.schema)
             type.isCollection -> containers.writeItems(schema, type, item)
+            type.isMap -> containers.writeEntries(schema, type)
             unions.writeSubtypes(schema, type) -> return false
             else -> objects.write(schema, type)
         }
@@ -239,10 +269,9 @@ internal class SchemaWriter(val inputs: GenerationInputs) {
     private fun writtenAt(stage: Stage, type: SchemaType): Written? = when (stage) {
         Stage.ALTERNATIVES -> unions.alternativesOf(type)
         Stage.ENUM_VALUES -> values.enumValuesOf(type.raw)
-        Stage.UNWRAPPED -> objects.unwrappedOf(type, idHeld = false)
         Stage.ENUM_NAMES -> values.enumNamesOf(type.raw)
         Stage.TYPE_ID -> unions.identifiedOf(type)
-        Stage.HELD_UNWRAPPED -> objects.unwrappedOf(type, idHeld = true)
+        Stage.UNWRAPPED -> objects.unwrappedOf(type)
         Stage.DECLARED -> values.declaredOf(type.raw) ?: unions.mixedInOf(type) ?: values.givenOf(type.raw)
         Stage.SCALAR -> values.scalarOf(type)
     }

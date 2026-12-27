@@ -35,8 +35,9 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 /**
- * The generated schemas of polymorphic classes (`@JsonTypeInfo`): each subtype an `allOf` of its own schema and its
- * discriminator, whose members, and the definitions they refer to, are compared like any other schema.
+ * The generated schemas of polymorphic classes (`@JsonTypeInfo`): each union an `anyOf` of `$ref`s with
+ * `x-wow-type-id`, and each subtype a flat object carrying its discriminator directly, whose members and referenced
+ * definitions are compared like any other schema.
  */
 class PolymorphicSchemaCompatibilityTest {
     data class Payload(val secret: String)
@@ -102,8 +103,11 @@ class PolymorphicSchemaCompatibilityTest {
     }
 
     @Test
-    fun `a generated polymorphic schema should be its subtypes, each an allOf`() {
-        manifest.defs.toString().assert().contains("allOf")
+    fun `a generated polymorphic schema should be an anyOf of flat subtype definitions with x-wow-type-id`() {
+        manifest.defs.toString().assert().doesNotContain("allOf")
+        val choice = SchemaIntrospectorFixtures.defOf(manifest, Choice::class.java)
+        choice["x-wow-type-id"].assert().isEqualTo(mapOf("property" to "kind"))
+        (choice["anyOf"] as List<*>).size.assert().isEqualTo(2)
     }
 
     @Test
@@ -144,13 +148,17 @@ class PolymorphicSchemaCompatibilityTest {
 
     @Test
     fun `a change to a recursive subtype's definition should break`() {
-        val key = manifest.defs.keys.single { it.endsWith(".Node-1") }
+        val key = manifest.defs.keys.single { it.endsWith(".Node") }
 
         @Suppress("UNCHECKED_CAST")
         val node = manifest.defs.getValue(key) as Map<String, Any?>
-        (node["properties"] as Map<*, *>).keys.assert().containsExactly("children")
-        val changed = node + mapOf("properties" to emptyMap<String, Any?>(), "required" to emptyList<String>())
-        // The node is written as a reference to its class's schema beside its discriminator: both hold.
+        val properties = node["properties"] as Map<*, *>
+        properties.keys.assert().containsExactlyInAnyOrder("children", "type")
+        val changed = node + mapOf(
+            "properties" to mapOf("type" to properties["type"]),
+            "required" to listOf("type"),
+        )
+        // The node's single definition carries both its fields and its discriminator: removing children breaks.
         ManifestCompatibility.compare(manifest, manifest.copyWith(defs = manifest.defs + (key to changed)))
             .breaking.map { it.path }.assert()
             .containsExactly("contexts[poly].aggregates[choice].state.choice.anyOf[1]")

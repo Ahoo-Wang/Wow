@@ -225,10 +225,18 @@ class QueryKeywordsTest {
 
     @Test
     fun `a schedule rule's instant and delay should carry their keywords`() {
-        val properties = state(ScheduleRulesState::class.java)["properties"] as Map<*, *>
+        val completed = complete(ScheduleRulesState::class.java)
+        val properties = SchemaIntrospectorFixtures.defOf(
+            completed,
+            ScheduleRulesState::class.java,
+        )["properties"] as Map<*, *>
 
-        fun part(rule: String, name: String) =
-            ((properties[rule] as Map<*, *>)["properties"] as Map<*, *>)[name] as Map<*, *>
+        fun part(rule: String, name: String): Map<*, *> {
+            val raw = properties[rule] as Map<*, *>
+            val target = (raw["\$ref"] as? String)?.let { completed.defs.getValue(Manifest.schemaKey(it)) as Map<*, *> }
+                ?: raw
+            return (target["properties"] as Map<*, *>)[name] as Map<*, *>
+        }
         part("at", "epochMillis")["x-wow-temporal"].assert().isEqualTo(mapOf("unit" to "milliseconds"))
         part("after", "millis")["x-wow-duration"].assert().isEqualTo(mapOf("unit" to "milliseconds"))
     }

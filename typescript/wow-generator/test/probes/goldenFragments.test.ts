@@ -91,13 +91,19 @@ export interface OrderState {
   names: string[];
   tags: string[];
 }`,
-  CsDeclared: `${HEADER}/** - key: \`shop.order\` */
+  CsDeclared: `${HEADER}/** - key: \`shop.CsCustomSlot\` */
+export type CsCustomSlot = number | string;
+
+/** - key: \`shop.order\` */
 export interface OrderState {
-  slot: number | string;
+  slot: CsCustomSlot;
 }`,
-  CsEnum: `${HEADER}/** - key: \`shop.order\` */
+  CsEnum: `${HEADER}/** - key: \`shop.CsLetter\` */
+export type CsLetter = 'A' | 'B';
+
+/** - key: \`shop.order\` */
 export interface OrderState {
-  letter: 'A' | 'B';
+  letter: CsLetter;
 }`,
   CsIgnoral: `${HEADER}/** - key: \`shop.order\` */
 export interface OrderState {
@@ -142,9 +148,26 @@ export interface OrderState {
   foo_bar: string;
   x: string;
 }`,
-  CsSealedUnion: `${HEADER}/** - key: \`shop.order\` */
+  CsSealedUnion: `${HEADER}/** - key: \`shop.CsCircle\` */
+export interface CsCircle {
+  kind: 'CsCircle';
+  radius: number;
+}
+
+
+/** - key: \`shop.CsShape\` */
+export type CsShape = CsCircle | CsSquare;
+
+/** - key: \`shop.CsSquare\` */
+export interface CsSquare {
+  kind: 'CsSquare';
+  side: number;
+}
+
+
+/** - key: \`shop.order\` */
 export interface OrderState {
-  shape: ({ radius: number; } & { kind: 'CsCircle'; }) | ({ side: number; } & { kind: 'CsSquare'; });
+  shape: CsShape;
 }`,
   CsSearched: `${HEADER}/** - key: \`shop.order\` */
 export interface OrderState {
@@ -155,13 +178,29 @@ export interface OrderState {
 export interface OrderState {
   node: unknown;
 }`,
-  CsTupleUnion: `${HEADER}/** - key: \`shop.order\` */
+  CsTupleUnion: `${HEADER}/** - key: \`shop.CsPawn\` */
+export type CsPawn = ['CsPawn', { file: number; }, ...unknown[]];
+
+/** - key: \`shop.CsPiece\` */
+export type CsPiece = CsPawn | CsRook;
+
+/** - key: \`shop.CsRook\` */
+export type CsRook = ['CsRook', { rank: number; }, ...unknown[]];
+
+/** - key: \`shop.order\` */
 export interface OrderState {
-  piece: ['CsPawn', { file: number; }, ...unknown[]] | ['CsRook', { rank: number; }, ...unknown[]];
+  piece: CsPiece;
 }`,
   CsUnwrapped: `${HEADER}/** - key: \`shop.order\` */
-export type OrderState = { own: string; } & { p_a: string; p_b: number; };`,
-  CsWords: `${HEADER}/**
+export interface OrderState {
+  own: string;
+  p_a: string;
+  p_b: number;
+}`,
+  CsWords: `${HEADER}/** - key: \`shop.CsPriority\` */
+export type CsPriority = 'LOW' | 'HIGH';
+
+/**
  * Described state
  * Carries title, description, enum descriptions and a default value.
  * - key: \`shop.order\`
@@ -172,12 +211,19 @@ export interface OrderState {
    * Short label for display.
    */
   label?: string;
-  priority?: 'LOW' | 'HIGH';
+  priority?: CsPriority;
 }`,
   OrderState: `${HEADER}/** - key: \`shop.QueryKeywordsTest.Address\` */
 export interface Address {
   city: string;
   street: string;
+}
+
+
+/** - key: \`shop.QueryKeywordsTest.Line\` */
+export interface Line {
+  quantity: string;
+  sku: string;
 }
 
 
@@ -190,7 +236,7 @@ export interface OrderState {
   createdAt: string;
   currency: string;
   email?: string | null;
-  lines: { quantity: string; sku: string; }[];
+  lines: Line[];
   note: string;
   paid: string;
   password: string;

@@ -163,7 +163,10 @@ export interface ProductPriceChanged {
  * A product was published on the storefront
  * - key: `eshop-catalog.product.ProductPublished`
  */
-export type ProductPublished = Record<string, unknown>;
+export interface ProductPublished {
+
+}
+
 
 /** - key: `eshop-catalog.product` */
 export interface ProductState {
@@ -172,9 +175,12 @@ export interface ProductState {
   description: string;
   name: string;
   price: string;
-  status: 'DRAFT' | 'PUBLISHED' | 'DELISTED';
+  status: ProductStatus;
 }
 
+
+/** - key: `eshop-catalog.ProductStatus` */
+export type ProductStatus = 'DRAFT' | 'PUBLISHED' | 'DELISTED';
 
 /**
  * A product's name, description, brand or category changed
@@ -196,14 +202,30 @@ export type PublishProduct = Record<string, never>;
 
 /** - key: `eshop-catalog.Quote` */
 export interface Quote {
-  lines: { amount: string; productId: string; quantity: number; unitPrice: string; }[];
+  lines: QuotedLine[];
   total: string;
+}
+
+
+/** - key: `eshop-catalog.QuotedLine` */
+export interface QuotedLine {
+  amount: string;
+  productId: string;
+  quantity: number;
+  unitPrice: string;
+}
+
+
+/** - key: `eshop-catalog.QuoteLine` */
+export interface QuoteLine {
+  productId: string;
+  quantity: number;
 }
 
 
 /** - key: `eshop-catalog.QuoteRequest` */
 export interface QuoteRequest {
-  lines: { productId: string; quantity: number; }[];
+  lines: QuoteLine[];
 }
 
 

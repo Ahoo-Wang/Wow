@@ -17,9 +17,12 @@ import me.ahoo.wow.manifest.Manifest
 
 /** Reading a polymorphic type's schema, wherever the generator puts it: a definition, or inlined at its one use. */
 object Polymorphs {
-    /** [schema], or the definition it refers to. */
-    fun resolved(defs: Map<String, Any?>, schema: Map<*, *>): Map<*, *> =
-        (schema["\$ref"] as? String)?.let { defs.getValue(Manifest.schemaKey(it)) as Map<*, *> } ?: schema
+    /** [schema], or the definition it refers to (following chained `$ref`s). */
+    fun resolved(defs: Map<String, Any?>, schema: Map<*, *>, seen: Set<String> = emptySet()): Map<*, *> {
+        val ref = schema["\$ref"] as? String ?: return schema
+        if (ref in seen) return schema
+        return resolved(defs, defs.getValue(Manifest.schemaKey(ref)) as Map<*, *>, seen + ref)
+    }
 
     /** The schema of [holder]'s property [name], resolved; an array's or a map's is its items' or its values'. */
     fun property(defs: Map<String, Any?>, holder: Class<*>, name: String): Map<*, *> {

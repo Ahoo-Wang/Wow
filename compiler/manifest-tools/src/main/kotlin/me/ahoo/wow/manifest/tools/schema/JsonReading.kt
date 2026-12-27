@@ -49,6 +49,9 @@ internal object JsonReading {
     /** The class passes names over: it lists those it reads (`@JsonIncludeProperties`) or writes more (`@JsonAppend`). */
     const val PARTIAL = "partial"
 
+    /** The class unwraps one or more members (`@JsonUnwrapped`), so Jackson reads it through an unwrapped handler. */
+    const val UNWRAPPED = "unwrapped"
+
     private val config get() = StateJson.mapper.deserializationConfig()
 
     /**

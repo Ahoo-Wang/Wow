@@ -156,7 +156,7 @@ internal class StateViewSources(
                 val nullable = type.nullable || (field !in required && defaultExpr == null)
                 val default = defaultExpr ?: StateViewDefaults.fallback(property, type, nullable)
                 buildString {
-                    append(kdoc(words(property), "$indent    "))
+                    append(kdoc(words(property, schemas), "$indent    "))
                     // Jackson names a dash-named property's getter by its name cut at the dash (#9077).
                     if ('-' in field) append("$indent    @get:$JSON_PROPERTY(${literal(field)})\n")
                     append("$indent    val ${identifier(field, "$binary.$field")}: ${type.name}")
@@ -402,13 +402,23 @@ internal class StateViewSources(
         fun alternatives(schema: Schema): List<Schema>? =
             schema.anyOf.ifEmpty { schema.oneOf }.takeIf { it.isNotEmpty() }
 
-        /** The words of [schema]: its `title`, then its `description`, each when it says something. */
-        fun words(schema: Schema): List<String> = listOfNotNull(
-            schema.words.title?.takeIf(String::isNotBlank),
-            schema.words.description?.takeIf(String::isNotBlank),
+        /** The words of [schema]: its `title` and `description`, falling back through `$ref` and nullable alternatives. */
+        fun words(schema: Schema, seen: Set<String> = emptySet()): List<String> = listOfNotNull(
+            wordOf(schema, seen) { it.words.title },
+            wordOf(schema, seen) { it.words.description },
         )
 
-        fun words(schema: Any?): List<String> = (schema as? Map<*, *>)?.let { words(Schemas.EMPTY.of(it)) }.orEmpty()
+        fun words(schema: Any?, schemas: Schemas): List<String> =
+            (schema as? Map<*, *>)?.let { words(schemas.of(it)) }.orEmpty()
+
+        private fun wordOf(schema: Schema, seen: Set<String>, pick: (Schema) -> String?): String? {
+            pick(schema)?.takeIf(String::isNotBlank)?.let { return it }
+            val refKey = schema.refKey
+            if (refKey != null && refKey !in seen) return schema.target?.let { wordOf(it, seen + refKey, pick) }
+            val nonNull = alternatives(schema)?.takeIf { it.any(Schema::isNullAlternative) }
+                ?.filterNot(Schema::isNullAlternative)?.singleOrNull()
+            return nonNull?.let { wordOf(it, seen, pick) }
+        }
 
         /** The KDoc of a property that says [words] at [indent]: one line for one, the title as the summary of two. */
         fun kdoc(words: List<String>, indent: String): String = when (words.size) {

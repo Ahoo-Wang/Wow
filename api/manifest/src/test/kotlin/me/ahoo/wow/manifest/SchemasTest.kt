@@ -93,6 +93,7 @@ class SchemasTest {
         SchemaDialect.INDEX to listOf(
             mapOf("name" to "by_name", "keys" to listOf("state.name", "state.id"), "descending" to listOf("state.id")),
         ),
+        SchemaDialect.TYPE_ID to mapOf("property" to "kind", "default" to "card"),
     )
 
     private fun typedExpectations(s: Schema): Map<String, Pair<Any?, Any?>> = linkedMapOf(
@@ -148,7 +149,49 @@ class SchemasTest {
         SchemaDialect.INDEX to (
             s.wow.indexes to listOf(WowIndex("by_name", listOf("state.name", "state.id"), setOf("state.id")))
             ),
+        SchemaDialect.TYPE_ID to (s.wow.typeId to WowTypeId.Property("kind", "card")),
     )
+
+    @Test
+    fun `parses x-wow-type-id property and wrapper variants and ignores malformed shapes`() {
+        val defs = mapOf<String, Any?>(
+            "Prop" to mapOf(SchemaDialect.TYPE_ID to mapOf("property" to "kind")),
+            "PropDefault" to mapOf(SchemaDialect.TYPE_ID to mapOf("property" to "kind", "default" to "card")),
+            "WrapObj" to mapOf(SchemaDialect.TYPE_ID to mapOf("wrapper" to "object")),
+            "WrapArr" to mapOf(SchemaDialect.TYPE_ID to mapOf("wrapper" to "array", "default" to "only")),
+            "Absent" to mapOf("type" to "object"),
+            "NotMap" to mapOf(SchemaDialect.TYPE_ID to "kind"),
+            "Both" to mapOf(SchemaDialect.TYPE_ID to mapOf("property" to "kind", "wrapper" to "object")),
+            "Neither" to mapOf(SchemaDialect.TYPE_ID to mapOf("default" to "card")),
+            "BadWrap" to mapOf(SchemaDialect.TYPE_ID to mapOf("wrapper" to "xml")),
+            "EmptyProp" to mapOf(SchemaDialect.TYPE_ID to mapOf("property" to "")),
+            "BadDefault" to mapOf(SchemaDialect.TYPE_ID to mapOf("property" to "kind", "default" to "")),
+            "NonStringDefault" to mapOf(SchemaDialect.TYPE_ID to mapOf("property" to "kind", "default" to 1)),
+        )
+        val schemas = Schemas(defs)
+        schemas["Prop"]!!.wow.typeId.assert().isEqualTo(WowTypeId.Property("kind", null))
+        val propDefault = schemas["PropDefault"]!!.wow.typeId as WowTypeId.Property
+        propDefault.name.assert().isEqualTo("kind")
+        propDefault.defaultId.assert().isEqualTo("card")
+        val wrapObj = schemas["WrapObj"]!!.wow.typeId as WowTypeId.Wrapper
+        wrapObj.kind.assert().isEqualTo("object")
+        wrapObj.defaultId.assert().isNull()
+        val wrapArr = schemas["WrapArr"]!!.wow.typeId as WowTypeId.Wrapper
+        wrapArr.kind.assert().isEqualTo("array")
+        wrapArr.defaultId.assert().isEqualTo("only")
+        listOf(
+            "Absent",
+            "NotMap",
+            "Both",
+            "Neither",
+            "BadWrap",
+            "EmptyProp",
+            "BadDefault",
+            "NonStringDefault"
+        ).forEach {
+            schemas[it]!!.wow.typeId.assert().describedAs(it).isNull()
+        }
+    }
 
     @Test
     fun `resolves mask variants, temporal variants, additionalProperties modes, cycles, and lazy Manifest view`() {

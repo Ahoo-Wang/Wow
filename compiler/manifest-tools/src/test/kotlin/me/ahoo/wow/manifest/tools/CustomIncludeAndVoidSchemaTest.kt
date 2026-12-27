@@ -199,7 +199,7 @@ class CustomIncludeAndVoidSchemaTest {
         stateProps["fallbackRole"].assert().isEqualTo(mapOf("\$ref" to roleRef))
         stateProps["computedRole"].assert().isEqualTo(mapOf("\$ref" to roleRef, "readOnly" to true))
 
-        val partnerSchema = stateProps["partner"] as Map<*, *>
+        val partnerSchema = SchemaIntrospectorFixtures.defOf(completed, CiPartnerId::class.java)
         (partnerSchema["required"] as List<*>).assert().containsExactly("id")
         val partnerProps = partnerSchema["properties"] as Map<*, *>
         partnerProps["role"].assert().isEqualTo(mapOf("\$ref" to roleRef))
@@ -276,7 +276,10 @@ class CustomIncludeAndVoidSchemaTest {
         val stateProps = SchemaIntrospectorFixtures.defOf(completed, CiOverrideOrderState::class.java)["properties"]
             as Map<*, *>
         stateProps["primaryRole"].assert().isEqualTo(mapOf("\$ref" to roleRef))
-        val partnerProps = (stateProps["partner"] as Map<*, *>)["properties"] as Map<*, *>
+        val partnerProps = SchemaIntrospectorFixtures.defOf(
+            completed,
+            CiViewedPartner::class.java
+        )["properties"] as Map<*, *>
         partnerProps["role"].assert().isEqualTo(mapOf("\$ref" to roleRef))
 
         // Case 2: role has 0 natural references and is only referenced via the property-level override $ref.
@@ -304,9 +307,10 @@ class CustomIncludeAndVoidSchemaTest {
         )
         SchemaReferences.check(withExisting, "trade.json")
         withExisting.defs["CustomPartnerRole"].assert().isEqualTo(existingRoleDef)
-        val existingStateSchema = SchemaIntrospectorFixtures.defOf(withExisting, CiSingleOverrideState::class.java)
-        val existingStateProps = existingStateSchema["properties"] as Map<*, *>
-        val existingPartnerProps = (existingStateProps["partner"] as Map<*, *>)["properties"] as Map<*, *>
+        val existingPartnerProps = SchemaIntrospectorFixtures.defOf(
+            withExisting,
+            CiViewedPartner::class.java
+        )["properties"] as Map<*, *>
         existingPartnerProps["role"].assert().isEqualTo(mapOf("\$ref" to "#/\$defs/CustomPartnerRole"))
     }
 
@@ -341,9 +345,10 @@ class CustomIncludeAndVoidSchemaTest {
             classLoader = unlinkableLoader,
         )
         completed.defs.containsKey(unlinkableKey).assert().isFalse()
-        val stateProps = SchemaIntrospectorFixtures.defOf(completed, CiSingleOverrideState::class.java)["properties"]
-            as Map<*, *>
-        val partnerProps = (stateProps["partner"] as Map<*, *>)["properties"] as Map<*, *>
+        val partnerProps = SchemaIntrospectorFixtures.defOf(
+            completed,
+            CiViewedPartner::class.java
+        )["properties"] as Map<*, *>
         partnerProps["role"].assert().isEqualTo(mapOf("\$ref" to unlinkableRef))
     }
 

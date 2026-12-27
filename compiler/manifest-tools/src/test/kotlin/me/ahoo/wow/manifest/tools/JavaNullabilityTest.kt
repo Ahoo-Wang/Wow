@@ -140,7 +140,10 @@ class JavaNullabilityTest {
         record.nullables().assert().containsExactly("loose", "marked", "nested", "plain")
         // The classes nested in the scope, the one that leaves it too: each reference takes null.
         listOf("nested", "loose").forEach { name ->
-            record.property(name).nullables().assert().describedAs(name).containsExactly("code")
+            val branches = record.property(name)["anyOf"] as List<*>
+            val ref = branches.map { it as Map<*, *> }.single { it["type"] != "null" }["\$ref"] as String
+            (defs.getValue(Manifest.schemaKey(ref)) as Map<*, *>).nullables().assert()
+                .describedAs(name).containsExactly("code")
         }
         record.required().assert().containsExactly("count")
     }

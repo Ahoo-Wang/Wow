@@ -19,6 +19,23 @@
     "required" : [ "city", "street" ],
     "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$Address"
   },
+  "shop.QueryKeywordsTest.Line" : {
+    "type" : "object",
+    "properties" : {
+      "quantity" : {
+        "type" : "number",
+        "format" : "decimal",
+        "x-wow-decimal" : {
+          "scale" : 3
+        }
+      },
+      "sku" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "quantity", "sku" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$Line"
+  },
   "shop.order" : {
     "type" : "object",
     "properties" : {
@@ -67,21 +84,7 @@
       "lines" : {
         "type" : "array",
         "items" : {
-          "type" : "object",
-          "properties" : {
-            "quantity" : {
-              "type" : "number",
-              "format" : "decimal",
-              "x-wow-decimal" : {
-                "scale" : 3
-              }
-            },
-            "sku" : {
-              "type" : "string"
-            }
-          },
-          "required" : [ "quantity", "sku" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$Line"
+          "$ref" : "#/$defs/shop.QueryKeywordsTest.Line"
         }
       },
       "note" : {

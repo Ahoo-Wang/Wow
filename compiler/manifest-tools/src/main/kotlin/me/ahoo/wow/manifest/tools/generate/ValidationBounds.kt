@@ -48,8 +48,8 @@ internal object ValidationBounds {
     /** Writes into [words] the constraints of [value], but the count of a map's entries. */
     fun write(words: ObjectNode, value: MemberValue) {
         when {
-            value.has(AssertTrue::class.java) -> words.put(SchemaMerging.CONST, true)
-            value.has(AssertFalse::class.java) -> words.put(SchemaMerging.CONST, false)
+            value.has(AssertTrue::class.java) -> words.putArray(SchemaMerging.ENUM).add(true)
+            value.has(AssertFalse::class.java) -> words.putArray(SchemaMerging.ENUM).add(false)
         }
         if (CharSequence::class.java.isAssignableFrom(value.type.raw)) writeText(words, value)
         writeMinimum(words, value)

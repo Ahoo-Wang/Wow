@@ -129,6 +129,30 @@ describe('the exact numbers of a schema', () => {
     });
   });
 
+  it('uses x-wow-type-id.property directly ahead of earlier single-value enum properties (#10484)', () => {
+    const derived = numbers({
+      Order: {
+        'x-wow-type-id': { property: 'kind' },
+        anyOf: [
+          object({
+            aTag: { enum: ['alpha'] },
+            kind: { const: 'fixed' },
+            amount: decimal,
+          }),
+          object({
+            aTag: { enum: ['beta'] },
+            kind: { const: 'rate' },
+            amount: double,
+          }),
+        ],
+      },
+    });
+    expect(derived.marks(ref('Order'), 'Order')).toEqual({
+      by: 'kind',
+      cases: { fixed: { members: { amount: true } } },
+    });
+  });
+
   it('refuses alternatives that disagree at their root, or whose discriminants repeat', () => {
     expect(() =>
       numbers({ Either: { anyOf: [long, { type: 'integer' }] } }).marks(

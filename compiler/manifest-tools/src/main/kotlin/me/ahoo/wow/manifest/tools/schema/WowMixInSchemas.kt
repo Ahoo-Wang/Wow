@@ -23,10 +23,18 @@ import tools.jackson.databind.json.JsonMapper
  * mix-in rather than on the class itself (`ScheduleRule` via `WowJson.ScheduleRuleJson`, #8065).
  */
 internal class WowMixInSchemas(private val mapper: JsonMapper) {
-    /** The type id a mix-in declares, a property named [property], and the [subtypes] it lists. */
+    /** The type id a mix-in declares, a property named [property], the [subtypes] it lists, and optional [defaultId]. */
     class MixInSpec(
         val property: String,
         val subtypes: List<JsonSubTypes.Type>,
+        val defaultId: String?,
+    )
+
+    /** The discriminator [property], [name], and [isDefault] flag for a subtype listed on a mix-in. */
+    class MixInSubtype(
+        val property: String,
+        val name: String,
+        val isDefault: Boolean,
     )
 
     /** The mix-in's `@JsonTypeInfo(NAME, PROPERTY)` + `@JsonSubTypes` for [rawClass], or null. */
@@ -37,15 +45,19 @@ internal class WowMixInSchemas(private val mapper: JsonMapper) {
         val subtypes = mixIn.getAnnotation(JsonSubTypes::class.java)?.value?.toList()?.takeIf { it.isNotEmpty() }
             ?: return null
         val property = typeId.property.ifEmpty { typeId.use.defaultPropertyName }
-        return MixInSpec(property, subtypes)
+        val defaultClass = typeId.defaultImpl.java
+        val defaultId = subtypes.firstOrNull { it.value.java == defaultClass }
+            ?.let { it.name.ifEmpty { defaultClass.simpleName } }
+        return MixInSpec(property, subtypes, defaultId)
     }
 
-    /** The `(discriminatorProperty, discriminatorValue)` for [rawClass] from a supertype's mix-in, or null. */
-    fun subtypeOf(rawClass: Class<*>): Pair<String, String>? =
+    /** The discriminator metadata for [rawClass] from a supertype's mix-in, or null. */
+    fun subtypeOf(rawClass: Class<*>): MixInSubtype? =
         supertypesOf(rawClass).firstNotNullOfOrNull { supertype ->
             val spec = mixInSpecOf(supertype) ?: return@firstNotNullOfOrNull null
             val listed = spec.subtypes.firstOrNull { it.value.java == rawClass } ?: return@firstNotNullOfOrNull null
-            spec.property to listed.name.ifEmpty { rawClass.simpleName }
+            val name = listed.name.ifEmpty { rawClass.simpleName }
+            MixInSubtype(spec.property, name, isDefault = spec.defaultId == name)
         }
 
     private fun supertypesOf(type: Class<*>): Sequence<Class<*>> = sequence {

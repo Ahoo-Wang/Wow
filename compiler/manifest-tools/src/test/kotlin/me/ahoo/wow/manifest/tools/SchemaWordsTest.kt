@@ -82,7 +82,7 @@ class SchemaWordsTest {
 
     private val order: Manifest by lazy { complete(Order::class.java) }
 
-    private val line: Map<*, *> by lazy { properties(defOf(order, Order::class.java))["line"] as Map<*, *> }
+    private val line: Map<*, *> by lazy { defOf(order, Line::class.java) }
 
     private fun property(name: String): Map<*, *> = properties(line)[name] as Map<*, *>
 
@@ -118,9 +118,11 @@ class SchemaWordsTest {
 
     @Test
     fun `a Java record component's and a Java field's words should be their schemas'`() {
-        words(properties(property("parcel"))["weight"] as Map<*, *>).assert().isEqualTo("Weight" to "In grams.")
-        words(properties(property("parcel"))["label"] as Map<*, *>).assert().isEqualTo(null to null)
-        words(properties(property("box"))["width"] as Map<*, *>).assert().isEqualTo("Width" to "In millimetres.")
+        val parcel = defOf(order, JavaParcel::class.java)
+        val box = defOf(order, JavaParcel.Box::class.java)
+        words(properties(parcel)["weight"] as Map<*, *>).assert().isEqualTo("Weight" to "In grams.")
+        words(properties(parcel)["label"] as Map<*, *>).assert().isEqualTo(null to null)
+        words(properties(box)["width"] as Map<*, *>).assert().isEqualTo("Width" to "In millimetres.")
     }
 
     @Test
@@ -143,14 +145,16 @@ class SchemaWordsTest {
     }
 
     @Test
-    fun `a property's words should replace those of a type written in place, keyword by keyword`() {
+    fun `a property's words should stand beside its type's reference even when the type is used once`() {
         val parcel = property("parcel")
         parcel.containsKey("allOf").assert().isFalse()
-        parcel["type"].assert().isEqualTo("object")
-        // The description is the property's; it declares no summary, so the title is still its type's.
-        words(parcel).assert().isEqualTo("Parcel" to "What it ships in.")
-        // A property without words is its type's schema, as it was.
-        words(property("box")).assert().isEqualTo(null to null)
+        parcel["\$ref"].assert().isEqualTo(schemaRef("shop.JavaParcel"))
+        words(parcel).assert().isEqualTo(null to "What it ships in.")
+        // The type's own title and description stay in its definition in $defs.
+        words(defOf(order, JavaParcel::class.java)).assert().isEqualTo("Parcel" to "What a line is shipped in.")
+        // A property without words is a bare reference to its type's definition.
+        property("box").assert().isEqualTo(mapOf("\$ref" to schemaRef("shop.JavaParcel.Box")))
+        words(defOf(order, JavaParcel.Box::class.java)).assert().isEqualTo(null to null)
     }
 
     @Test
@@ -181,7 +185,7 @@ class SchemaWordsTest {
     @Test
     fun `a property of a declared schema should carry its words, and a declared property keep its own`() {
         words(property("paid")).assert().isEqualTo("Paid" to "What was paid.")
-        property("paid")["pattern"].assert().isEqualTo("^[0-9]+$")
+        defOf(order, SchemaIntrospectorTest.Money::class.java)["pattern"].assert().isEqualTo("^[0-9]+$")
         words(property("deposit")).assert().isEqualTo("Deposit" to "As the override says.")
     }
 
@@ -200,12 +204,12 @@ class SchemaWordsTest {
 
     @Test
     fun `Wow's words should come ahead of Jackson's, which describe what Wow's annotations do not`() {
-        val described = properties(defOf(complete(Described::class.java), Described::class.java))
-        val jackson = described["jackson"] as Map<*, *>
+        val manifest = complete(Described::class.java)
+        val jackson = defOf(manifest, JacksonWords::class.java)
         words(jackson).assert().isEqualTo(null to "Jackson's words of the class.")
         words(properties(jackson)["described"] as Map<*, *>).assert().isEqualTo(null to "Jackson's words.")
         words(properties(jackson)["both"] as Map<*, *>).assert().isEqualTo(null to "Wow's words.")
-        words(described["both"] as Map<*, *>).assert().isEqualTo(null to "Wow's words of the class.")
+        words(defOf(manifest, BothWords::class.java)).assert().isEqualTo(null to "Wow's words of the class.")
         // Kotlin's @Deprecated is no keyword of the schema.
         properties(jackson)["old"].assert().isEqualTo(mapOf("type" to "string"))
     }

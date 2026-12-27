@@ -212,6 +212,7 @@ class SchemaDialectValuesTest {
             SchemaDialect.TEXT,
             SchemaDialect.INDEX,
             SchemaDialect.ENUM_DESCRIPTIONS,
+            SchemaDialect.TYPE_ID,
         )
     }
 }

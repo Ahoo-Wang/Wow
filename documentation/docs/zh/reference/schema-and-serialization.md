@@ -171,8 +171,9 @@ Value classes that Wow's JSON writes and does not read back as the same value, o
 
 ### `@JsonUnwrapped` 规则 {#jsonunwrapped-rules}
 
-展开成员的属性会连同 `prefix`/`suffix` 展平进外层对象的 schema：
+展开成员的属性会连同 `prefix`/`suffix` 直接展平进外层对象的 `properties`（不再套 `allOf`）：
 
+- **线上属性名冲突**：展开成员写出的线上属性名若与外层对象或其他展开成员已声明的属性名重名，则构建失败——请重命名其中之一或添加 `prefix`/`suffix`。
 - **嵌套前缀/后缀**：带 `prefix`/`suffix` 的展开成员若其类型内部又展开了成员，则构建失败（服务路由请求除外），因为 Jackson 写出内层属性时不带外层前后缀、读取时却要求携带。
 - **可空展开成员**（`Home?`、任意 Java 成员，或类型参数 `T` 由 Kotlin 子类/持有者传入可空实参（`Base<Home?>`）或由 Java 子类传入任意类型实参（`class Sub extends Base<Home>`，Kotlin 视为平台类型，一律按可空处理））：在由 Jackson 默认反序列化器读取的状态、事件和命令中一律拒绝（即使声明 `schemaOverrides`），因为 `null` 写出时无任何键，读回时无法区分缺失与空对象。请改为不可空、提供自定义 `@JsonDeserialize(using = …)`（不得仅委托 `readTreeAsValue`，也不能是转换器），或改为普通嵌套属性（已存数据需升级事件 `@Revision` + `@Upgrade` 或状态修订号）。计算属性及 Jackson 不展开的类型（如 Map）可为空。
 - **读写不对称的展开成员**：在状态、事件和命令中一律拒绝（仅标 `@param:JsonUnwrapped`、参数前后缀不一致、无支持属性的构造参数、属性级序列化器或非展开反序列化器、构造参数上展开标量/集合/Map、状态/事件中只写展开、`Optional`，以及命令中属性级反序列化器/转换器）。
@@ -181,7 +182,7 @@ Value classes that Wow's JSON writes and does not read back as the same value, o
 ### 多态、抽象类型与受限 Jackson 特性 {#polymorphism-abstract-types-and-jackson-features}
 
 - **多态类型（`@JsonTypeInfo`）**：按 `@JsonSubTypes` 或 Kotlin/Java `sealed` 类/接口的全部子类（保留类型实参）描述。以下情况会中止构建：带 `@JsonTypeInfo` 却未列子类型的开放/抽象类或接口；含非 `final`/非 `sealed` 子类的 `sealed` 类型；`use` 不是 `NAME` 或 `CLASS`；`include = EXTERNAL_PROPERTY`；或属性单独声明 `@JsonTypeInfo` 却未列子类型。若 Wow 的 JSON 以多个类型标识读取同一子类型（`@JsonSubTypes.Type(names = …)`、同一类以两个名称列出，或 Jackson 同时读取两者时的 `@JsonSubTypes` `name` 与 `@JsonTypeName` 冲突，如 Kotlin 密封类型），或其写出的类型标识与 schema 描述不一致，同样中止构建——请在 `@JsonSubTypes.Type` 中只给一个 `name`（或在类上使用 `@JsonTypeName`），存储的事件或状态中的历史类型标识改用 `@Revision` + `@Upgrade`（或状态修订号）处理，而非 `names`。在状态、事件或命令中，两个不同子类型共用同一 `NAME` 或 `SIMPLE_NAME` 类型标识（或叶子类型与中间密封类型共用同一类型标识）时，即便声明 `schemaOverrides` 也会被拒绝（除非由外层自定义反序列化器、重写了 `deserializeWithType` 的反序列化器，或子类型继承的基类自定义反序列化器读取），因为 Jackson 读取时一个类型标识只能映射到一个类——请为每个子类型指定各自的名称。
-- **类型标识风格**：支持 `PROPERTY`/`EXISTING_PROPERTY`、`WRAPPER_OBJECT`、`WRAPPER_ARRAY`（`prefixItems` 元组）。若载荷在不符合查询路径语法的键名下持有 `@Sensitive`（例如嵌套类 `WRAPPER_OBJECT` 含 `$`、`use = CLASS` 含 `.` 或特殊字符 `@JsonProperty`），构建会中止——请改用 `@JsonTypeName` 或 `include = PROPERTY`。
+- **类型标识风格与联合规范写法**：每个多态联合一律写作 `$ref` 组成的 `anyOf`（即便只有 1 个子类型），并携带 `x-wow-type-id`（`{"property": "<属性名>"}` 或 `{"wrapper": "object"|"array"}`，若 `defaultImpl` 属于子类型则附带 `"default"`）。`PROPERTY`/`EXISTING_PROPERTY` 将区分字段 `const` 直接合并到子类型的 `$defs` 对象定义中（不套 `allOf`）；`WRAPPER_OBJECT` 写作单键对象；`WRAPPER_ARRAY` 写作 `prefixItems` 元组。类若仅通过属性级 `@JsonTypeInfo`（或 `Id.NONE`）内联位置自递归引用自身，则构建失败——请将 `@JsonTypeInfo` 移至类上或用普通类型属性打破环。若载荷在不符合查询路径语法的键名下持有 `@Sensitive`（例如嵌套类 `WRAPPER_OBJECT` 含 `$`、`use = CLASS` 含 `.` 或特殊字符 `@JsonProperty`），构建会中止——请改用 `@JsonTypeName` 或 `include = PROPERTY`。
 - **无类型标识的抽象/接口/密封应用类型**：应用自身的接口、抽象类或无 `@JsonTypeInfo` 的 `sealed` 类型（以及 `@JsonSerialize(as = …)` / `@JsonDeserialize(as = …)`）会中止构建，除非提供 `schemaOverrides` 并配备读取器、补充类型标识与子类型，或改用具体类。平台类型（`CharSequence`、`Number`、`Any`、集合、Map、引用）、Jackson 树及命令中的 `me.ahoo.wow.api.query` 除外；开放具体类按自身属性描述。
 - **禁止的 Jackson 注解**：`@JsonView`、`@JsonFilter`、`@JsonIdentityInfo`、`@JsonIdentityReference`、`@JsonManagedReference`、`@JsonBackReference` 会中止构建（请调整模型或声明 `schemaOverrides`）。无法往返的类（对象上的委托创建器、写为对象的枚举、无 `@JsonAnySetter` 的 `@JsonAnyGetter`、无键反序列化器的 Map 键，或写出 JSON 对象（bean 或 Map）但创建器无法读回对象的 `@JsonValue` 类）即便声明 `schemaOverrides` 也会被拒绝，无论是直接持有、在值类中、按该值读回的 `@JsonValue` 之后，还是按该类型读回的 `@JsonAnyGetter` 条目。
 - **`@JsonFormat`**：当 `shape` 改变 JSON 类型（如 `Instant` 写为数字、`BigDecimal`/`Long` 写为字符串、枚举写为序号、对象写为数组）或 `pattern` 改变默认字符串格式时构建中止——请移除 `@JsonFormat` 或声明 `schemaOverrides`。
@@ -236,8 +237,9 @@ Value classes that Wow's JSON writes and does not read back as the same value, o
 | 值对象、枚举、多态类型/子类型、路由载荷 | `<context>.<name>`（优先 `@Name`，否则外围类名 + 简单类名） | `shop.CartItem`、`shop.Payment.Card` |
 | 泛型参数化类型 | `<键>(<实参1>,<实参2>?)`（平台类型用简单类名） | `shop.Page(shop.CartItem?)`、`shop.Box(String)` |
 
+- 所有非标量类型（类、枚举、多态联合与子类型、泛型参数化实例及类级 `schemaOverrides`）无论被引用一次还是多次，均在 `$defs` 中拥有唯一规范定义并通过 `$ref` 引用；平台标量、`Any`、`CharSequence`、Jackson 树、集合与 Map 保持内联。每个类对象一律写出 `"properties"`（空类为 `{}`），`const` 专用于多态类型标识（单值枚举与 `@AssertTrue`/`@AssertFalse` 使用 `enum`）。
 - 同上下文内两个类碰撞同一键名会中止构建（用 `@Name` 改名或用自有类型包装）。
-- JVM 二进制类名仅保留在 `x-wow-class` 中（内部端口与契约保留，公开端口剔除），兼容检查所需的 Jackson 读取元数据关键字同样如此：`x-wow-given-up`（`@JsonIgnoreProperties`）、`x-wow-json-alias`（`@JsonAlias`）与 `x-wow-json-reader`（`own` / `partial`）。
+- JVM 二进制类名仅保留在 `x-wow-class` 中（内部端口与契约保留，公开端口剔除），兼容检查所需的 Jackson 读取元数据关键字同样如此：`x-wow-given-up`（`@JsonIgnoreProperties`）、`x-wow-json-alias`（`@JsonAlias`）与 `x-wow-json-reader`（`own` / `partial` / `unwrapped`）。
 - 可空引用写为 `"anyOf": [{"type": "null"}, {"$ref": "#/$defs/<key>"}]`（可空标量写为 `"type": ["string", "null"]`）。手写 `schemaOverrides` 也可使用 `oneOf` 或调换顺序。
 - 订阅引用的命令（`derives`、`calls`、`rejected`、`committed`、`schedules`）在类路径可解析时写作线上全名（`<context>.<aggregate>.<Command>` 或 `wow.*`），否则保留 `#/$defs/<key>`（`source.eventSchemas` 同理）。
 

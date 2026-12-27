@@ -140,7 +140,11 @@ internal class ObjectReads(
     /** The one other name [property] is read from; null for none or several. */
     fun aliasOf(property: String?): String? = live.singleOrNull { it.second == property && it.first != property }?.first
 
-    fun isTypeId(name: String): Boolean = SubtypeIds.isTypeId(properties[name]) || name == wrapperTypeId
+    /** The property that the union this is the one subtype of names as its type id (`x-wow-type-id`, #10484). */
+    private val declaredTypeId: String? = SubtypeIds.declaredPropertyOf(schema)
+
+    fun isTypeId(name: String): Boolean =
+        name == declaredTypeId || name == wrapperTypeId || SubtypeIds.isTypeId(properties[name])
 }
 
 /** An object as it was read, [was], and as it is [now], by [event]'s rule. */

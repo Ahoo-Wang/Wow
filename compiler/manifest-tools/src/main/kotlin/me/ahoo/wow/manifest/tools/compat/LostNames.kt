@@ -295,9 +295,14 @@ internal fun SchemaCompatibility.Comparison.updateEnclosingOwner(
     }
 }
 
-/** The polymorphic base class `x-wow-class` of [schema] (unwrapping a nullable one-subtype union if needed). */
+/**
+ * The polymorphic base class `x-wow-class` of [schema] (unwrapping a nullable one-subtype union if needed). A union
+ * that says where its type id is names its own class or, given by a property, has none: its one subtype's is another
+ * (#10484).
+ */
 internal fun baseClassOf(schema: Map<String, Any?>, defs: Map<String, Any?>): String? {
     (schema[CLASS_KEYWORD] as? String)?.let { return it }
+    if (SubtypeIds.declaresUnion(schema)) return null
     val keyword = SchemaCompatibility.ALTERNATIVES.singleOrNull { it in schema } ?: return null
     val alternatives = SchemaShapes.requireList(schema, keyword) ?: return null
     val nonNull = alternatives.filterNot { SchemaShapes.types(SchemaShapes.resolve(it, defs)) == setOf(SchemaShapes.NULL) }
