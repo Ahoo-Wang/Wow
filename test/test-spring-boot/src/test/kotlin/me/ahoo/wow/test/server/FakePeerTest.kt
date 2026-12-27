@@ -551,6 +551,41 @@ class FakePeerTest {
     }
 
     @Test
+    fun `a body exceeding request numeric limits should be refused by FakePeer as the real port refuses it (#11207)`() {
+        val headers = mapOf(WowHeaders.SERVICE to "shop-service", WowHeaders.CALL to callOf("acme"))
+        fakePeer("returns").use { peer ->
+            WowHttp(peer.url).use { http ->
+                // Fails red without JsonReadFailures.requestReader on Jackson 3.1 as well (WowJson allows 147,471 digits).
+                val tooManyDigits = http.post(
+                    "/returns/parcel/parcel-9/return-parcel",
+                    """{"amount":${"9".repeat(1001)}}""",
+                    headers,
+                )
+                tooManyDigits.status.assert().describedAs(tooManyDigits.text).isEqualTo(400)
+                tooManyDigits.problem!!.code.assert().isEqualTo("wow.command.malformed")
+
+                val overflowingExponent = http.post(
+                    "/returns/parcel/parcel-9/return-parcel",
+                    "1e2147483648",
+                    headers,
+                )
+                overflowingExponent.status.assert().describedAs(overflowingExponent.text).isEqualTo(400)
+                overflowingExponent.problem!!.code.assert().isEqualTo("wow.command.malformed")
+
+                peer.calls.assert().isEmpty()
+
+                val atLimit = http.post(
+                    "/returns/parcel/parcel-9/return-parcel",
+                    """{"amount":${"9".repeat(1000)}}""",
+                    headers,
+                )
+                atLimit.status.assert().describedAs(atLimit.text).isEqualTo(200)
+                peer.calls.assert().hasSize(1)
+            }
+        }
+    }
+
+    @Test
     fun `no call within the timeout should fail saying what was not called`() {
         val failure = assertThrows<AssertionError> { shipping.called<ScheduleParcel>(timeout = 50.milliseconds) }
         failure.message.assert().contains("ScheduleParcel", "shipping")

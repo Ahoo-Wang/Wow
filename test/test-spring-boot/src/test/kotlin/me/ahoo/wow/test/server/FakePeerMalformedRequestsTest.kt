@@ -66,6 +66,11 @@ class FakePeerMalformedRequestsTest {
                     assertCasesMatch(realBank, fakeBank, baseHeaders)
                     assertUntypedRequestsMatch(realBank, fakeBank, baseHeaders)
                     fakeBank.calls.assert().isEmpty()
+                    // A valid command still decodes cleanly through the SafeNumberJsonFactory reader (#11207).
+                    WowHttp(fakeBank.url).use { fakeHttp ->
+                        fakeHttp.post(DEPOSIT, """{"amount":10}""", baseHeaders).status.assert().isEqualTo(200)
+                    }
+                    fakeBank.calls.assert().hasSize(1)
                 }
             }
         }
@@ -199,6 +204,8 @@ class FakePeerMalformedRequestsTest {
         RequestCase("a body sent as text/foo+json", headers = mapOf("Content-Type" to "text/foo+json")),
         RequestCase("a malformed Content-Type", headers = mapOf("Content-Type" to "not-a-media-type")),
         RequestCase("a blank Wow-Request-Id", headers = mapOf(WowHeaders.REQUEST_ID to "  ")),
+        RequestCase("a bare overflowing float (#11207)", body = "1e2147483648"),
+        RequestCase("an overflowing float field (#11207)", body = """{"amount":1e2147483648}"""),
     )
 
     private fun rawSend(

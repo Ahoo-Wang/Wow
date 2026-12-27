@@ -40,6 +40,7 @@ import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.json.JsonMapper
@@ -444,5 +445,70 @@ class ClusterCodecTest {
         val malformed = ClusterCodec.command(model, badWire) as WireCommand.Malformed
         malformed.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         malformed.error.message.assert().doesNotContain("secret-value")
+    }
+
+    @Test
+    fun `overflowing floats in forward bodies, results and error extensions fail as JacksonException (#11207)`() {
+        val overflowingBodyForward = """
+            {"format":1,"command":{"type":"bank.account.Deposit","id":"c-1","requestId":"r-1",
+            "ref":{"type":{"context":"bank","name":"account"},"tenantId":"t1","id":"a-1"},
+            "body":1e2147483648,"scope":{},"headers":{}},"deadline":1000}
+        """.trimIndent().toByteArray()
+        assertThrows<JacksonException> {
+            ClusterCodec.decodeCommand(overflowingBodyForward)
+        }
+
+        val fn = """"function":{"kind":"aggregate","context":"bank","processor":"account","name":"Deposit"}"""
+        val overflowingSignal = """
+            {"format":1,"waitId":"w-1","result":{"format":1,"commandId":"c-1","requestId":"r-1",
+            "correlationId":"c-1","ref":{"type":{"context":"bank","name":"account"},"tenantId":"t1","id":"a-1"},
+            "hop":{"stage":"committed","context":"bank"},$fn,"status":"succeeded","version":1,"duplicate":false,
+            "results":{"x":1e2147483648},"derived":[],"signalTime":1,"chainEnded":false,"pending":[]}}
+        """.trimIndent().toByteArray()
+        assertThrows<JacksonException> {
+            ClusterCodec.decodeSignals(overflowingSignal)
+        }
+
+        val overflowingErrorSignal = """
+            {"format":1,"waitId":"w-1","result":{"format":1,"commandId":"c-1","requestId":"r-1",
+            "correlationId":"c-1","ref":{"type":{"context":"bank","name":"account"},"tenantId":"t1","id":"a-1"},
+            "hop":{"stage":"committed","context":"bank"},$fn,"status":"rejected","version":null,"duplicate":false,
+            "error":{"code":"bank.limit","message":"over limit","violations":[],"extensions":{"x":1e2147483648}},
+            "results":{},"derived":[],"signalTime":1,"chainEnded":true,"pending":[]}}
+        """.trimIndent().toByteArray()
+        assertThrows<JacksonException> {
+            ClusterCodec.decodeSignals(overflowingErrorSignal)
+        }
+
+        val overflowingReply = """
+            {"format":1,"result":{"format":1,"commandId":"c-1","requestId":"r-1",
+            "correlationId":"c-1","ref":{"type":{"context":"bank","name":"account"},"tenantId":"t1","id":"a-1"},
+            "hop":{"stage":"committed","context":"bank"},$fn,"status":"succeeded","version":1,"duplicate":false,
+            "results":{"x":1e2147483648},"derived":[],"signalTime":1,"chainEnded":false,"pending":[]},"reached":[]}
+        """.trimIndent().toByteArray()
+        assertThrows<JacksonException> {
+            ClusterCodec.decodeReply(overflowingReply)
+        }
+
+        val overflowingErrorReply = """
+            {"format":1,"result":{"format":1,"commandId":"c-1","requestId":"r-1",
+            "correlationId":"c-1","ref":{"type":{"context":"bank","name":"account"},"tenantId":"t1","id":"a-1"},
+            "hop":{"stage":"committed","context":"bank"},$fn,"status":"rejected","version":null,"duplicate":false,
+            "error":{"code":"bank.limit","message":"over limit","violations":[],"extensions":{"x":1e2147483648}},
+            "results":{},"derived":[],"signalTime":1,"chainEnded":true,"pending":[]},"reached":[]}
+        """.trimIndent().toByteArray()
+        assertThrows<JacksonException> {
+            ClusterCodec.decodeReply(overflowingErrorReply)
+        }
+
+        // Normal floats remain exact BigDecimals.
+        val validSignal = """
+            {"format":1,"waitId":"w-1","result":{"format":1,"commandId":"c-1","requestId":"r-1",
+            "correlationId":"c-1","ref":{"type":{"context":"bank","name":"account"},"tenantId":"t1","id":"a-1"},
+            "hop":{"stage":"committed","context":"bank"},$fn,"status":"succeeded","version":1,"duplicate":false,
+            "results":{"amount":12.50},"derived":[],"signalTime":1,"chainEnded":false,"pending":[]}}
+        """.trimIndent().toByteArray()
+        ClusterCodec.decodeSignals(validSignal).single().result.results["amount"]
+            .assert().isEqualTo(BigDecimal("12.50"))
     }
 }
