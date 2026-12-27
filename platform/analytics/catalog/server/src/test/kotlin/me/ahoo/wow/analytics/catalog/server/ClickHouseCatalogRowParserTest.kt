@@ -64,7 +64,7 @@ class ClickHouseCatalogRowParserTest {
         accessAttributes: String = "[]",
         pathTypes: String = "\"\"",
     ): String = """{
-        "database":"db","table":"shop__order__state","table_uuid":"00000000-0000-0000-0000-000000000001",
+        "format":1,"database":"db","table":"shop__order__state","table_uuid":"00000000-0000-0000-0000-000000000001",
         "role":"state","service":"shop","context":"shop","aggregate":"order","ownership":"TENANT",
         "tenant_column":"tenant_id","owner_column":"","space_column":"","sensitive":$sensitive,
         "references":$references,"event_revisions":$eventRevisions,"fingerprint":"$fingerprint",
@@ -363,6 +363,38 @@ class ClickHouseCatalogRowParserTest {
         val multiRow = ClickHouseWarehouseCatalog.catalogRowOf(mapper.readTree(multiBad))
         multiRow.parseProblems.assert().hasSize(4)
         multiRow.parseProblems.joinToString().assert().contains("sensitive", "columns", "declared_paths", "path_types")
+    }
+
+    @Test
+    fun `a row of a format this version does not read is refused and protects its table, whatever it says`() {
+        fun row(format: ObjectNode.() -> Unit) =
+            ClickHouseWarehouseCatalog.catalogRowOf((mapper.readTree(rowJson()) as ObjectNode).apply(format))
+        val known = row { }
+        known.format.assert().isEqualTo(CatalogTrust.SUPPORTED_FORMAT)
+        known.parseProblems.assert().isEmpty()
+        val newer = row { put("format", 2) }
+        newer.format.assert().isEqualTo(2)
+        newer.parseProblems.single().assert().contains("[format]", "unsupported format 2", "wow_sink")
+        val missing = row { remove("format") }
+        missing.parseProblems.single().assert().contains("[format]", "is missing", "wow_sink")
+        val unreadable = listOf(
+            missing,
+            row { putNull("format") },
+            row { put("format", "secret-format") },
+            row { put("format", 1.5) },
+            row { put("format", -7) },
+        )
+        unreadable.forEach {
+            it.format.assert().isEqualTo(CatalogTrust.UNREADABLE_FORMAT)
+            it.parseProblems.single().assert().contains("[format]").doesNotContain("secret-format")
+        }
+        (unreadable + newer).forEach {
+            it.access.assert().isEqualTo("default")
+            CatalogTrust.evaluate(table, listOf(it), writers).assert()
+                .isInstanceOf(CatalogTrust.Verdict.Refused::class.java)
+            CatalogTrust.governedBy(table.database, table.name, table.uuid, listOf(it)).single().assert()
+                .contains("format", "access policy")
+        }
     }
 
     @Test

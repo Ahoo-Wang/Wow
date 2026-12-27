@@ -95,7 +95,7 @@ class DatasetAdvancedBinderValidationTest {
             SourceColumn("order_id", "String"),
             SourceColumn("paid_amount", "Decimal(18, 2)"),
             SourceColumn("card", "String"),
-        )
+        ) + DatasetFixtures.ACCESS_COLUMNS
         val sens = listOf(FieldSensitivity("card", SensitivityLevel.DISPLAY, keepSuffix = 4))
         onSourcing(
             WowEnrichmentAdopted(
@@ -575,6 +575,7 @@ class DatasetAdvancedBinderValidationTest {
                 DatasetJoin(
                     alias = "p",
                     kind = DatasetJoinKind.LEFT,
+                    accessMode = JoinAccessMode.RESTRICT,
                     on = listOf(
                         DatasetJoinKey("o.tenant_id", "p.tenant_id"),
                         DatasetJoinKey("o.aggregate_id", "p.order_id"),

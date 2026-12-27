@@ -22,8 +22,10 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * `FINAL` merges rows within each shard by the local table's sorting key. Over a `Distributed` table, `FINAL` is valid
  * only when the local table can be inspected on the server, its engine is a merging `MergeTree` engine, and the
  * `Distributed` sharding key is a pure deterministic expression from the accepted function set referencing columns of
- * the local sorting key only. Forwarding table engines (`Merge`, `Buffer`, `Alias`) are refused as
- * [Verdict.Unsupported] because their underlying storage cannot be verified.
+ * the local sorting key only. Beside those, only the plain storage engines and a `View` are read, directly. Any other
+ * engine is refused as [Verdict.Unsupported], one this version does not know included, because it may read what other
+ * tables or sources hold: `Merge`, `Buffer`, `Alias`, `Dictionary`, `Join`, `URL`, or the `StorageProxy` ClickHouse
+ * reports for a table made of a table function.
  */
 @InternalWowApi
 object DistributedFinal {
@@ -43,9 +45,11 @@ object DistributedFinal {
         "SummingMergeTree",
         "AggregatingMergeTree",
         "CoalescingMergeTree",
+        "GraphiteMergeTree",
     )
     private val DIRECT_LOCAL_ENGINES = setOf("MergeTree", "Memory", "Log", "TinyLog", "StripeLog")
-    private val FORWARDING_ENGINES = setOf("Merge", "Buffer", "Alias")
+    private val FORWARDING_ENGINES = setOf("Merge", "Buffer", "Alias", "StorageProxy", "LiveView", "WindowView")
+    private const val VIEW = "View"
 
     private val MACRO_CHARS = setOf('{', '}', '(', ')')
     private val BINARY_OPERATORS = setOf('+', '-', '*', '%')
@@ -116,7 +120,7 @@ object DistributedFinal {
     /** Whether [engine] is a merging `MergeTree` engine (including `Replicated*` and `Shared*` variants). */
     fun isMergingEngine(engine: String): Boolean = baseEngine(engine) in MERGING_ENGINES
 
-    /** Whether [engine] is a plain non-merging storage engine allowed behind a `Distributed` table. */
+    /** Whether [engine] is a plain non-merging storage engine, read directly, behind a `Distributed` table too. */
     fun isDirectLocalEngine(engine: String): Boolean = baseEngine(engine) in DIRECT_LOCAL_ENGINES
 
     /**
@@ -130,12 +134,15 @@ object DistributedFinal {
         localSortingKey: String? = null,
     ): Verdict {
         if (isMergingEngine(engine)) return Verdict.Final
-        if (engine in FORWARDING_ENGINES) {
-            return Verdict.Unsupported(
-                "is a [$engine] table, whose underlying storage cannot be verified; read the table behind it instead",
-            )
+        if (isDirectLocalEngine(engine) || engine == VIEW) return Verdict.Direct
+        if (engine != DISTRIBUTED) {
+            val advice = if (engine in FORWARDING_ENGINES) {
+                "read the table behind it instead"
+            } else {
+                "copy its rows into a MergeTree table and read that instead"
+            }
+            return Verdict.Unsupported("is a [$engine] table, whose underlying storage cannot be verified; $advice")
         }
-        if (engine != DISTRIBUTED) return Verdict.Direct
         if (localEngine == null || localSortingKey == null) {
             return Verdict.Unsupported(
                 "is a Distributed table whose local table cannot be inspected to verify FINAL sharding alignment",

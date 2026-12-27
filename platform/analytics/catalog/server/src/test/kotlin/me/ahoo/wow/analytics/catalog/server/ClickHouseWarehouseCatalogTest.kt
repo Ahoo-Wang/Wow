@@ -54,9 +54,9 @@ class ClickHouseWarehouseCatalogTest {
             queries += sql
             when {
                 "LEFT JOIN" in sql -> responseOf(
-                    """{"database":"wow_finance","name":"orders","uuid":"u-orders","engine":"MergeTree",""" +
-                        """"engine_full":"","comment":"","sorting_key":"",""" +
-                        """"modified":"2026-01-01 00:00:00","columns":"123"}""" + "\n",
+                    listOf(".inner.orders_mv", ".tmp.inner_id.1", "orders").joinToString("\n") {
+                        watchRow("wow_finance", it, "MergeTree")
+                    },
                 )
                 "EXISTS TABLE" in sql -> responseOf("""{"result":0}""" + "\n")
                 "FROM system.tables" in sql -> {
@@ -75,9 +75,8 @@ class ClickHouseWarehouseCatalogTest {
 
         val listed = catalog.okSnapshot("wow_finance").tables
         listed.map { it.name }.assert().containsExactly("orders")
-        val watchSql = queries.first { "LEFT JOIN" in it }
-        watchSql.assert().contains("NOT startsWith(name, '.')")
-        watchSql.assert().doesNotContain("'.inner'")
+        // The scan lists them, since a view may read one; no source is made of it.
+        queries.first { "LEFT JOIN" in it }.assert().contains("WHERE database IN {databases:Array(String)} ORDER BY")
 
         val hidden = catalog.table("wow_finance", ".tmp.inner_id.365a65c4-1a79-4224-bf9c-000000000000")
         hidden.assert().isNull()
@@ -111,7 +110,7 @@ class ClickHouseWarehouseCatalogTest {
                 "LEFT JOIN" in sql -> responseOf("$watchRows\n")
                 "EXISTS TABLE" in sql -> responseOf("""{"result":0}""" + "\n")
                 "SELECT engine, sorting_key FROM system.tables" in sql -> responseOf("")
-                "engine = 'Distributed'" in sql -> responseOf(
+                SPREAD_SCAN in sql -> responseOf(
                     listOf(
                         spread("a", "whole", "Distributed('c', 'a', 'part')"),
                         spread("a", "empty_db", "Distributed('c', '', 'part')"),
@@ -255,10 +254,10 @@ class ClickHouseWarehouseCatalogTest {
             val watchRows = listOf(
                 """{"database":"db","name":"shop__good__state_local","uuid":"u0","engine":"ReplicatedReplacingMergeTree","engine_full":"","comment":"wow-sink-format:1","sorting_key":"tenant_id, aggregate_id","modified":"2026-01-01 00:00:00","columns":"0"}""",
                 """{"database":"db","name":"shop__good__state","uuid":"u1","engine":"Distributed","engine_full":"Distributed('c', 'db', 'shop__good__state_local', sipHash64(tenant_id, aggregate_id))","comment":"wow-sink-format:1","sorting_key":"","modified":"2026-01-01 00:00:00","columns":"1"}""",
-                """{"database":"db","name":"shop__good__state_flat","uuid":"u2","engine":"View","engine_full":"","comment":"wow-sink-format:1","sorting_key":"","modified":"2026-01-01 00:00:00","columns":"2"}""",
+                """{"database":"db","name":"shop__good__state_flat","uuid":"u2","engine":"View","engine_full":"","comment":"wow-sink-format:1","sorting_key":"","modified":"2026-01-01 00:00:00","columns":"2","as_select":"SELECT * FROM db.shop__good__state FINAL"}""",
                 """{"database":"db","name":"shop__bad__state_local","uuid":"u3","engine":"ReplicatedReplacingMergeTree","engine_full":"","comment":"wow-sink-format:1","sorting_key":"tenant_id, aggregate_id","modified":"2026-01-01 00:00:00","columns":"3"}""",
                 """{"database":"db","name":"shop__bad__state","uuid":"u4","engine":"Distributed","engine_full":"Distributed('c', 'db', 'shop__bad__state_local', rand())","comment":"wow-sink-format:1","sorting_key":"","modified":"2026-01-01 00:00:00","columns":"4"}""",
-                """{"database":"db","name":"shop__bad__state_flat","uuid":"u5","engine":"View","engine_full":"","comment":"wow-sink-format:1","sorting_key":"","modified":"2026-01-01 00:00:00","columns":"5"}""",
+                """{"database":"db","name":"shop__bad__state_flat","uuid":"u5","engine":"View","engine_full":"","comment":"wow-sink-format:1","sorting_key":"","modified":"2026-01-01 00:00:00","columns":"5","as_select":"SELECT * FROM db.shop__bad__state FINAL"}""",
             ).joinToString("\n")
             var queryCount = 0
             val client = mockk<Client>()
@@ -282,16 +281,23 @@ class ClickHouseWarehouseCatalogTest {
             byName.getValue("shop__bad__state_flat").readState.assert().contains("UNSUPPORTED", "shop__bad__state")
         }
 
+    /** The row of the flat view the Sink made over [state], as every listing of `system.tables` answers it. */
+    private fun sinkFlat(state: String) =
+        """{"database":"db","name":"${state}_flat","uuid":"u-${state}_flat","engine":"View","engine_full":"",""" +
+            """"comment":"wow-sink-format:1","as_select":"SELECT * FROM db.$state FINAL",""" +
+            """"modified":"2026-01-01 00:00:00","columns":"2"}"""
+
     private fun stateFlatEdgeClient(): Client {
         val backingRows = mapOf(
             "shop__plain__state" to """{"engine":"MergeTree","engine_full":"MergeTree"}""" + "\n",
             "user__plain__state" to """{"engine":"MergeTree","engine_full":"MergeTree"}""" + "\n",
         )
         val viewRows = mapOf(
-            "shop__gone__state_flat" to """{"uuid":"u1","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n",
-            "shop__plain__state_flat" to """{"uuid":"u2","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n",
-            "user__gone__state_flat" to """{"uuid":"u3","engine":"View","engine_full":"","comment":""}""" + "\n",
-            "user__plain__state_flat" to """{"uuid":"u4","engine":"View","engine_full":"","comment":""}""" + "\n",
+            "shop__gone__state_flat" to sinkFlat("shop__gone__state"),
+            "shop__plain__state_flat" to sinkFlat("shop__plain__state"),
+            "user__gone__state_flat" to """{"uuid":"u3","engine":"View","engine_full":"","comment":"","as_select":"SELECT 1"}""" + "\n",
+            "user__plain__state_flat" to
+                """{"uuid":"u4","engine":"View","engine_full":"","comment":"","as_select":"SELECT * FROM db.user__plain__state"}""" + "\n",
         )
         val client = mockk<Client>()
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
@@ -302,6 +308,8 @@ class ClickHouseWarehouseCatalogTest {
                 "EXISTS TABLE" in sql -> responseOf("""{"result":0}""" + "\n")
                 "SELECT engine, engine_full, sorting_key FROM system.tables" in sql ->
                     responseOf(backingRows[table].orEmpty())
+                SPREAD_SCAN in sql ->
+                    responseOf(backingRows.keys.joinToString("\n") { watchRow("db", it, "MergeTree") })
                 "FROM system.tables" in sql -> responseOf(viewRows[table].orEmpty())
                 else -> error("Unexpected SQL: $sql")
             }
@@ -321,21 +329,23 @@ class ClickHouseWarehouseCatalogTest {
                 """{"engine":"Distributed","engine_full":"Distributed('c', 'db', 'good_local', sipHash64(tenant_id, aggregate_id))"}""" + "\n",
         )
         val viewRows = mapOf(
-            "shop__bad__state_flat" to """{"uuid":"u2","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n",
-            "shop__good__state_flat" to """{"uuid":"u4","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n",
+            "shop__bad__state_flat" to sinkFlat("shop__bad__state"),
+            "shop__good__state_flat" to sinkFlat("shop__good__state"),
         )
         val listBody = listOf(
+            watchRow("db", "bad_local", "ReplicatedReplacingMergeTree", sortingKey = "tenant_id, aggregate_id"),
             """{"database":"db","name":"shop__bad__state","uuid":"u1","engine":"Distributed","engine_full":"Distributed('c', 'db', 'bad_local', rand())","comment":"wow-sink-format:1","modified":"2026-01-01 00:00:00","columns":"1"}""",
-            """{"database":"db","name":"shop__bad__state_flat","uuid":"u2","engine":"View","engine_full":"","comment":"wow-sink-format:1","modified":"2026-01-01 00:00:00","columns":"2"}""",
+            sinkFlat("shop__bad__state"),
+            watchRow("db", "good_local", "ReplicatedReplacingMergeTree", sortingKey = "tenant_id, aggregate_id"),
             """{"database":"db","name":"shop__good__state","uuid":"u3","engine":"Distributed","engine_full":"Distributed('c', 'db', 'good_local', sipHash64(tenant_id, aggregate_id))","comment":"wow-sink-format:1","modified":"2026-01-01 00:00:00","columns":"3"}""",
-            """{"database":"db","name":"shop__good__state_flat","uuid":"u4","engine":"View","engine_full":"","comment":"wow-sink-format:1","modified":"2026-01-01 00:00:00","columns":"4"}""",
+            sinkFlat("shop__good__state"),
         ).joinToString("\n")
         val client = mockk<Client>()
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
             val sql = firstArg<String>()
             val table = secondArg<Map<String, Any>>()["table"]?.toString()
             when {
-                "LEFT JOIN" in sql -> responseOf(listBody)
+                "LEFT JOIN" in sql || SPREAD_SCAN in sql -> responseOf(listBody)
                 "EXISTS TABLE" in sql -> responseOf("""{"result":0}""" + "\n")
                 "FROM system.columns" in sql -> responseOf("""{"name":"tenant_id","type":"String"}""" + "\n")
                 "SELECT engine, sorting_key FROM system.tables" in sql -> responseOf(localRows[table].orEmpty())
@@ -353,7 +363,7 @@ class ClickHouseWarehouseCatalogTest {
         val mapper = JsonMapper.builder().build()
         fun rowJson(pathTypes: String, declaredPaths: String = "[]", cols: String = "[]") = mapper.readTree(
             """{
-                "database":"db","table":"billing__invoice__state","table_uuid":"u1","role":"state",
+                "format":1,"database":"db","table":"billing__invoice__state","table_uuid":"u1","role":"state",
                 "service":"billing","context":"billing","aggregate":"invoice","ownership":"TENANT",
                 "tenant_column":"tenant_id","owner_column":"","space_column":"","sensitive":[],
                 "references":[],"event_revisions":{},"fingerprint":"fp1","columns_hash":"h1",
@@ -423,48 +433,6 @@ class ClickHouseWarehouseCatalogTest {
                 .doesNotContain(secret)
         }
     }
-
-    @Test
-    fun `Merge, Buffer, and Alias tables and state_flat views over them are classified as UNSUPPORTED`(): Unit =
-        runBlocking {
-            val backingRows = mapOf(
-                "shop__merged__state" to """{"engine":"Merge","engine_full":"Merge('db', 'shop__order__state_.*')"}""" + "\n",
-                "shop__buffered__state" to """{"engine":"Buffer","engine_full":"Buffer('db', 'shop__order__state', 16, 10, 100, 10000, 1000000, 10000000, 100000000)"}""" + "\n",
-                "shop__aliased__state" to """{"engine":"Alias","engine_full":"Alias('db', 'shop__order__state')"}""" + "\n",
-            )
-            val tableRows = mapOf(
-                "shop__merged__state" to """{"uuid":"u1","engine":"Merge","engine_full":"Merge('db', 'shop__order__state_.*')","comment":""}""" + "\n",
-                "shop__buffered__state" to """{"uuid":"u2","engine":"Buffer","engine_full":"Buffer('db', 'shop__order__state', 16, 10, 100, 10000, 1000000, 10000000, 100000000)","comment":""}""" + "\n",
-                "shop__aliased__state" to """{"uuid":"u5","engine":"Alias","engine_full":"Alias('db', 'shop__order__state')","comment":""}""" + "\n",
-                "shop__merged__state_flat" to """{"uuid":"u3","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n",
-                "shop__buffered__state_flat" to """{"uuid":"u4","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n",
-                "shop__aliased__state_flat" to """{"uuid":"u6","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n",
-            )
-            val client = mockk<Client>()
-            every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
-                val sql = firstArg<String>()
-                val table = secondArg<Map<String, Any>>()["table"]?.toString()
-                when {
-                    "FROM system.columns" in sql -> responseOf("""{"name":"tenant_id","type":"String"}""" + "\n")
-                    "SELECT engine, engine_full FROM system.tables" in sql -> responseOf(backingRows[table].orEmpty())
-                    "FROM system.tables" in sql -> responseOf(tableRows[table].orEmpty())
-                    else -> error("Unexpected SQL: $sql")
-                }
-            }
-            val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"))
-            listOf("merged" to "Merge", "buffered" to "Buffer", "aliased" to "Alias").forEach { (kind, engine) ->
-                val direct = checkNotNull(catalog.table("db", "shop__${kind}__state"))
-                direct.readMode.assert().describedAs(engine).isEqualTo(TableReadMode.UNSUPPORTED)
-                direct.readProblem.assert().describedAs(
-                    engine
-                ).contains("[$engine]", "read the table behind it instead")
-
-                val flat = checkNotNull(catalog.table("db", "shop__${kind}__state_flat"))
-                flat.readMode.assert().describedAs("$engine flat").isEqualTo(TableReadMode.UNSUPPORTED)
-                flat.readProblem.assert().describedAs("$engine flat")
-                    .contains("shop__${kind}__state", "[$engine]", "read the table behind it instead")
-            }
-        }
 
     @Test
     fun `watchSnapshot isolates per-database Distributed local lookup failures and preserves cross-db Distributed links on batch fallback`(): Unit =
@@ -589,5 +557,10 @@ class ClickHouseWarehouseCatalogTest {
         }
 
     private fun spread(database: String, name: String, definition: String) =
-        """{"database":"$database","name":"$name","engine_full":"$definition"}"""
+        """{"database":"$database","name":"$name","engine":"Distributed","engine_full":"$definition"}"""
+
+    private companion object {
+        /** What only the scan for the tables views read selects. */
+        const val SPREAD_SCAN = "SELECT database, name, engine, engine_full"
+    }
 }

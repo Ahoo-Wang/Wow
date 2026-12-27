@@ -22,10 +22,11 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties
  * catalog writes and a subscribing node reads. [PublicationCodec] is the one place that makes a dataset of it.
  *
  * A reader takes a member that is missing for its default, and passes over one it does not know that is `null`. One it
- * does not know that holds a value is refused where it could protect something (a field, its sensitivity, the scope, an
- * access source), leaves the KPI out on a KPI or its filter, and is ignored elsewhere ([UnknownAware]). So a member
- * added within a major version is written `null` where it says nothing, and a new protection goes on one of the refused
- * places, or is a new `policyMode` value: a node older than the catalog then refuses it, not serves without it.
+ * does not know that holds a value withholds the dataset wherever it could protect something or change what a value
+ * means (the publication itself, its schema, storage and scope, a field, its semantic and its sensitivity, an access
+ * source), leaves the KPI out on a KPI, its semantic or its filter, and is ignored elsewhere: on the feed and on a value
+ * of an enumeration ([UnknownAware]). So a member added within a major version is written `null` where it says nothing,
+ * and one that holds a value is written only where a node older than the catalog may refuse the dataset for it.
  */
 
 /**
@@ -42,8 +43,10 @@ data class PublicationFeed(
 
 /**
  * The storage-neutral publication of one dataset version: its name `<context>.<dataset>`, what queries see of it, what
- * protects its rows and values, and where a backend reads it.
+ * protects its rows and values, and where a backend reads it. The `etag` and `aggregateType` that a copy saved by an
+ * earlier node holds say nothing a node reads, and are passed over.
  */
+@JsonIgnoreProperties("etag", "aggregateType")
 data class Publication(
     val name: String,
     val context: String,
@@ -70,7 +73,16 @@ data class Publication(
     val tags: Set<String> = emptySet(),
     /** The time of the change that made this publication, in epoch milliseconds. */
     val updatedAt: Long = 0L,
-)
+) : UnknownAware() {
+    private fun state(): List<Any?> = listOf(
+        name, context, dataset, title, description, schema, scope, identity, eventTime, storage, accessSources, metrics,
+        catalogVersion, channel, status, unavailable, tags, updatedAt, unknownEntries(),
+    )
+
+    override fun equals(other: Any?): Boolean = this === other || (other is Publication && state() == other.state())
+
+    override fun hashCode(): Int = state().hashCode()
+}
 
 /**
  * The members of a message this node does not know, kept so that what they might protect is refused, not dropped; a
@@ -89,7 +101,14 @@ abstract class UnknownAware internal constructor() {
 }
 
 /** The fields of a published dataset, by name. */
-data class PublicationSchema(val fields: Map<String, PublicationField> = emptyMap())
+data class PublicationSchema(val fields: Map<String, PublicationField> = emptyMap()) : UnknownAware() {
+    private fun state(): List<Any?> = listOf(fields, unknownEntries())
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is PublicationSchema && state() == other.state())
+
+    override fun hashCode(): Int = state().hashCode()
+}
 
 /** One field of a published dataset, as a Wow query schema declares a field. */
 data class PublicationField(
@@ -130,7 +149,17 @@ data class PublicationSemantic(
     val scale: Int? = null,
     val timeUnit: String? = null,
     val pattern: String? = null,
-)
+) : UnknownAware() {
+    private fun state(): List<Any?> = listOf(
+        type, contextName, aggregateName, tenantField, currency, currencyField, scale, timeUnit, pattern,
+        unknownEntries(),
+    )
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is PublicationSemantic && state() == other.state())
+
+    override fun hashCode(): Int = state().hashCode()
+}
 
 /** One value of an enumeration field. */
 data class PublicationEnumValue(
@@ -176,7 +205,14 @@ data class PublicationStorage(
     val backend: String = "",
     val table: String = "",
     val deduplicate: String = "NONE",
-)
+) : UnknownAware() {
+    private fun state(): List<Any?> = listOf(backend, table, deduplicate, unknownEntries())
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is PublicationStorage && state() == other.state())
+
+    override fun hashCode(): Int = state().hashCode()
+}
 
 /**
  * One governed aggregate of a dataset: how it joins, which of the dataset's columns hold what its access policy reads,

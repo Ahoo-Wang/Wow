@@ -55,7 +55,7 @@ class ClickHouseWarehouseCatalogCacheTest {
         table: String,
         writtenAt: String = "2026-01-01 00:00:00.000",
         access: String = "default",
-    ): String = """{"database":"$database","table":"$table","table_uuid":"u-$table","role":"state",""" +
+    ): String = """{"format":1,"database":"$database","table":"$table","table_uuid":"u-$table","role":"state",""" +
         """"service":"svc","context":"shop","aggregate":"order","ownership":"tenant",""" +
         """"tenant_column":"tenant_id","owner_column":"","space_column":"","sensitive":[],""" +
         """"references":[],"event_revisions":{},"fingerprint":"fp-1","columns_hash":"h-1",""" +
@@ -420,7 +420,7 @@ class ClickHouseWarehouseCatalogCacheTest {
             snapshots.getValue("db5").tables.assert().isEmpty()
 
             queries.count { (sql, _) -> "system.tables" in sql }.assert().isEqualTo(1)
-            queries.count { (sql, _) -> "WHERE engine = 'Distributed'" in sql }.assert().isEqualTo(0)
+            queries.count { (sql, _) -> "SELECT database, name, engine, engine_full" in sql }.assert().isEqualTo(0)
             queries.count { (sql, _) -> "EXISTS TABLE" in sql }.assert().isEqualTo(3)
             queries.count { (sql, _) -> "max(written_at)" in sql }.assert().isEqualTo(2)
             queries.assert().hasSize(6)

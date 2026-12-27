@@ -117,7 +117,9 @@ class DatasetPinnedViewsDropSpec {
         return (compiled as DatasetCompilation.Compiled).artifact
     }
 
-    private fun view(version: Int) = "bi.ds_shop_orders_7458f44cdb_v$version"
+    /** The view of [version]: the first is of the whole definition and each later one of [fewer], unless said. */
+    private fun view(version: Int, of: DatasetDefinition = if (version == 1) DEFINITION else fewer()) =
+        DatasetFixtures.ordersView(version, of)
 
     private val outage = StorageUnavailableException("ClickHouse is unavailable; retry later.")
 
@@ -279,7 +281,7 @@ class DatasetPinnedViewsDropSpec {
                 }
             }
             warehouse.dropped.assert().containsExactly(view(1), view(2))
-            warehouse.created.keys.assert().containsExactlyInAnyOrder(view(1), view(2), view(3))
+            warehouse.created.keys.assert().containsExactlyInAnyOrder(view(1), view(2), view(3, DEFINITION))
         }
     }
 
@@ -317,7 +319,7 @@ class DatasetPinnedViewsDropSpec {
                 expectEventTypes(DatasetPublished::class)
                 expectScheduleCancelled(DROP_VIEWS)
             }
-            warehouse.created.keys.assert().containsExactlyInAnyOrder(view(2), view(3))
+            warehouse.created.keys.assert().containsExactlyInAnyOrder(view(2), view(3, DEFINITION))
             advanceTime(5.minutes) {
                 expectUnchanged()
                 expectState {
@@ -326,7 +328,7 @@ class DatasetPinnedViewsDropSpec {
                     serving()!!.version.assert().isEqualTo(1)
                 }
             }
-            warehouse.created.keys.assert().containsExactlyInAnyOrder(view(1), view(2), view(3))
+            warehouse.created.keys.assert().containsExactlyInAnyOrder(view(1), view(2), view(3, DEFINITION))
             expectNothingDue(5.minutes)
         }
 

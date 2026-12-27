@@ -13,10 +13,6 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
-import ch.qos.logback.classic.Level
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import com.clickhouse.client.api.Client
 import com.clickhouse.client.api.ServerException
 import com.clickhouse.client.api.query.QueryResponse
@@ -28,7 +24,6 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import org.slf4j.LoggerFactory
 import java.io.ByteArrayInputStream
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -263,20 +258,21 @@ class ClickHouseCatalogVisibilityTest {
                     } else {
                         responseOf("")
                     }
-                "FROM system.tables" in sql ->
-                    responseOf("""{"uuid":"u1","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n")
+                "FROM system.tables" in sql -> responseOf(sinkFlat(table))
                 else -> responseOf("")
             }
         }
         val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"), Duration.ZERO)
-        checkNotNull(catalog.table("db", "shop__race__state_flat")).readMode.assert()
-            .isEqualTo(TableReadMode.UNSUPPORTED)
-        checkNotNull(catalog.table("db", "shop__ghost__state_flat")).readMode.assert()
-            .isEqualTo(TableReadMode.DIRECT)
+        val created = checkNotNull(catalog.table("db", "shop__race__state_flat"))
+        created.readMode.assert().isEqualTo(TableReadMode.UNSUPPORTED)
+        created.readProblem.assert().contains("[MergeTree]", "does not support FINAL")
+        val ghost = checkNotNull(catalog.table("db", "shop__ghost__state_flat"))
+        ghost.readMode.assert().isEqualTo(TableReadMode.DIRECT)
+        ghost.hiddenBackingState.assert().isEqualTo("db.shop__ghost__state")
     }
 
     @Test
-    fun `sink _state_flat with hidden backing _state answers DIRECT with one WARN and caches Hidden for metadataTtl`(): Unit =
+    fun `sink _state_flat with hidden backing _state stays DIRECT with hiddenBackingState and caches Hidden for metadataTtl`(): Unit =
         runBlocking {
             var nowNanos = 0L
             var existsCalls = 0
@@ -290,12 +286,15 @@ class ClickHouseCatalogVisibilityTest {
                         existsCalls++
                         denied("db.shop__order__state")
                     }
-                    "EXISTS TABLE `db`.`user__custom__state`" in sql -> denied("db.user__custom__state")
+                    "EXISTS TABLE `db`.`user__" in sql -> denied("a table of db")
                     "SELECT engine, engine_full, sorting_key FROM system.tables" in sql -> responseOf("")
-                    "FROM system.tables" in sql && table == "shop__order__state_flat" ->
-                        responseOf("""{"uuid":"u1","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n")
+                    "FROM system.tables" in sql && table == "shop__order__state_flat" -> responseOf(sinkFlat(table))
+                    "FROM system.tables" in sql && table == "user__order__state_flat" ->
+                        responseOf(sinkFlat(table, comment = ""))
                     "FROM system.tables" in sql && table == "user__custom__state_flat" ->
-                        responseOf("""{"uuid":"u2","engine":"View","engine_full":"","comment":""}""" + "\n")
+                        responseOf(
+                            """{"uuid":"u2","engine":"View","engine_full":"","comment":"","as_select":"SELECT 1"}""" + "\n",
+                        )
                     else -> responseOf("")
                 }
             }
@@ -307,30 +306,36 @@ class ClickHouseCatalogVisibilityTest {
                 clock = { nowNanos },
             )
 
-            val warnings = captureWarnings {
-                val first = checkNotNull(catalog.table("db", "shop__order__state_flat"))
-                first.readMode.assert().isEqualTo(TableReadMode.DIRECT)
-                first.readProblem.assert().isNull()
-
-                // Repeated lookup within TTL reuses cached Hidden (no extra EXISTS TABLE, no second WARN).
-                val second = checkNotNull(catalog.table("db", "shop__order__state_flat"))
-                second.readMode.assert().isEqualTo(TableReadMode.DIRECT)
-                existsCalls.assert().isEqualTo(1)
-
-                // After TTL expires, EXISTS TABLE is probed again; WARN still logs only once.
-                nowNanos += Duration.ofSeconds(60).toNanos()
-                checkNotNull(catalog.table("db", "shop__order__state_flat")).readMode.assert()
-                    .isEqualTo(TableReadMode.DIRECT)
-                existsCalls.assert().isEqualTo(2)
-
-                // Non-sink view with hidden backing returns DIRECT without warning.
-                val plain = checkNotNull(catalog.table("db", "user__custom__state_flat"))
-                plain.readMode.assert().isEqualTo(TableReadMode.DIRECT)
-                plain.readProblem.assert().isNull()
+            suspend fun hiddenDirect() = checkNotNull(catalog.table("db", "shop__order__state_flat")).let {
+                it.readMode.assert().isEqualTo(TableReadMode.DIRECT)
+                it.readProblem.assert().isNull()
+                it.hiddenBackingState.assert().isEqualTo("db.shop__order__state")
             }
-            warnings.size.assert().isEqualTo(1)
-            warnings.single().assert().contains("db.shop__order__state")
+            hiddenDirect()
+            // Repeated lookup within TTL reuses cached Hidden (no extra EXISTS TABLE).
+            hiddenDirect()
+            existsCalls.assert().isEqualTo(1)
+            // After TTL expires, EXISTS TABLE is probed again.
+            nowNanos += Duration.ofSeconds(60).toNanos()
+            hiddenDirect()
+            existsCalls.assert().isEqualTo(2)
+
+            // A view of another's making is held to what it reads, whatever table its name says.
+            val plain = checkNotNull(catalog.table("db", "user__custom__state_flat"))
+            plain.readMode.assert().isEqualTo(TableReadMode.DIRECT)
+            plain.readProblem.assert().isNull()
+            plain.hiddenBackingState.assert().isNull()
+            val over = checkNotNull(catalog.table("db", "user__order__state_flat"))
+            over.readMode.assert().isEqualTo(TableReadMode.UNSUPPORTED)
+            over.readProblem.assert().contains("[db.user__order__state]", "cannot see", "grant SHOW TABLES")
         }
+
+    /** The row of a flat view [table] over the `_state` its name says, made by the Sink unless [comment] is another's. */
+    private fun sinkFlat(table: String?, comment: String = "wow-sink-format:1"): String {
+        val backing = table.orEmpty().removeSuffix("_flat")
+        return """{"uuid":"u1","engine":"View","engine_full":"","comment":"$comment",""" +
+            """"as_select":"SELECT * FROM db.$backing FINAL"}""" + "\n"
+    }
 
     @Test
     fun `EXISTS=1 with empty re-read does not cache Hidden for backing _state`(): Unit = runBlocking {
@@ -338,19 +343,21 @@ class ClickHouseCatalogVisibilityTest {
         val client = mockk<Client>()
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
             val sql = firstArg<String>()
+            val table = secondArg<Map<String, Any>>()["table"]?.toString()
             when {
                 "FROM system.columns" in sql -> responseOf("""{"name":"tenant_id","type":"String"}""" + "\n")
                 "EXISTS TABLE `db`.`shop__race__state`" in sql -> responseOf("""{"result":$existsResult}""" + "\n")
                 "SELECT engine, engine_full, sorting_key FROM system.tables" in sql -> responseOf("")
-                "FROM system.tables" in sql ->
-                    responseOf("""{"uuid":"u1","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n")
+                "FROM system.tables" in sql -> responseOf(sinkFlat(table))
                 else -> responseOf("")
             }
         }
         val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"), Duration.ofSeconds(60), { 0L })
-        // First call: EXISTS=1 + empty re-read (transient drop race) -> DIRECT, NOT cached.
-        checkNotNull(catalog.table("db", "shop__race__state_flat")).readMode.assert().isEqualTo(TableReadMode.DIRECT)
-        // Second call within TTL: EXISTS=0 -> immediately observes Absent -> UNSUPPORTED.
+        // First call: EXISTS=1 + empty re-read (transient drop race) -> DIRECT with hiddenBackingState, NOT cached.
+        val racing = checkNotNull(catalog.table("db", "shop__race__state_flat"))
+        racing.readMode.assert().isEqualTo(TableReadMode.DIRECT)
+        racing.hiddenBackingState.assert().isEqualTo("db.shop__race__state")
+        // Second call within TTL: EXISTS=0 -> immediately observes Absent.
         existsResult = 0
         val dropped = checkNotNull(catalog.table("db", "shop__race__state_flat"))
         dropped.readMode.assert().isEqualTo(TableReadMode.UNSUPPORTED)
@@ -378,8 +385,7 @@ class ClickHouseCatalogVisibilityTest {
                     )
                     else -> responseOf("")
                 }
-                "FROM system.tables" in sql ->
-                    responseOf("""{"uuid":"u1","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n")
+                "FROM system.tables" in sql -> responseOf(sinkFlat(table))
                 else -> responseOf("")
             }
         }
@@ -470,16 +476,4 @@ class ClickHouseCatalogVisibilityTest {
             // Repeat look dedupes both warnings.
             watcher.look().assert().isEmpty()
         }
-
-    private suspend fun captureWarnings(block: suspend () -> Unit): List<String> {
-        val logger = LoggerFactory.getLogger(ClickHouseWarehouseCatalog::class.java) as Logger
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
-        logger.addAppender(appender)
-        try {
-            block()
-        } finally {
-            logger.detachAppender(appender)
-        }
-        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
-    }
 }

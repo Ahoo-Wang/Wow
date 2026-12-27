@@ -138,11 +138,13 @@ class ClickHouseCatalogVisibilityIntegrationTest {
             clientOf("flat_reader", "pw").use { reader ->
                 val catalog = ClickHouseWarehouseCatalog(reader, "ch", listOf("vis_flat"), metadataTtl = Duration.ZERO)
 
-                // 1. Backing _state hidden -> Sink-made _state_flat returns DIRECT (relying on Sink DDL check).
-                checkNotNull(catalog.table("vis_flat", "shop__good__state_flat")).readMode.assert()
-                    .isEqualTo(TableReadMode.DIRECT)
-                checkNotNull(catalog.table("vis_flat", "shop__bad__state_flat")).readMode.assert()
-                    .isEqualTo(TableReadMode.DIRECT)
+                // 1. Backing _state hidden -> Sink-made _state_flat returns DIRECT with hiddenBackingState set
+                //    (relying on Sink DDL check for trusted Wow sources while analyst sources still refuse it).
+                listOf("shop__good__state", "shop__bad__state").forEach { backing ->
+                    val hidden = checkNotNull(catalog.table("vis_flat", "${backing}_flat"))
+                    hidden.readMode.assert().isEqualTo(TableReadMode.DIRECT)
+                    hidden.hiddenBackingState.assert().isEqualTo("vis_flat.$backing")
+                }
 
                 // 2. GRANT SHOW TABLES (no SELECT!) lets catalog inspect backing _state without data access.
                 execute(

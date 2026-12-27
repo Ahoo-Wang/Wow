@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse.sink
 
 import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.ServerException
 import com.clickhouse.client.api.query.QueryResponse
 import com.clickhouse.client.api.query.QuerySettings
 import com.sun.net.httpserver.HttpServer
@@ -28,7 +29,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.ORDER
+import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.InputStream
@@ -178,6 +181,52 @@ class ClickHouseStateRowsTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun `code 369 should surface dropped table from zero-row probe and keep genuine stale replica errors`(): Unit =
+        runBlocking {
+            val stale = ServerException(369, "Code: 369. ALL_REPLICAS_ARE_STALE", 500, "q-stale")
+            val missing = ServerException(
+                60,
+                "Code: 60. Table default.shop__order__state_local does not exist",
+                404,
+                "q-missing",
+            )
+            val network = ServerException(210, "Code: 210. NETWORK_ERROR", 500, "q-net")
+
+            val droppedClient = mockk<Client> {
+                every { query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returnsMany listOf(
+                    CompletableFuture.failedFuture(stale),
+                    CompletableFuture.failedFuture(missing),
+                )
+            }
+            val missingErr = assertThrows<ServerException> {
+                ClientStatements(droppedClient).stateRows("default", "shop__order__state", refs) { true }
+            }
+            ClickHouseFailures.codeOf(missingErr).assert().isEqualTo(ClickHouseFailures.UNKNOWN_TABLE_CODE)
+
+            val staleClient = mockk<Client> {
+                every { query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returnsMany listOf(
+                    CompletableFuture.failedFuture(stale),
+                    CompletableFuture.completedFuture(responseOf("".byteInputStream())),
+                )
+            }
+            val staleErr = assertThrows<StorageUnavailableException> {
+                ClientStatements(staleClient).newestStateRow("default", "shop__order__state", null)
+            }
+            ClickHouseFailures.codeOf(staleErr).assert().isEqualTo(ClickHouseFailures.ALL_REPLICAS_ARE_STALE_CODE)
+
+            val transientClient = mockk<Client> {
+                every { query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returnsMany listOf(
+                    CompletableFuture.failedFuture(stale),
+                    CompletableFuture.failedFuture(network),
+                )
+            }
+            val transientErr = assertThrows<StorageUnavailableException> {
+                ClientStatements(transientClient).stateRows("default", "shop__order__state", refs) { true }
+            }
+            ClickHouseFailures.codeOf(transientErr).assert().isEqualTo(ClickHouseFailures.ALL_REPLICAS_ARE_STALE_CODE)
+        }
 
     private companion object {
         /** Rows of 4 KiB, more than the sockets buffer: the server still sends when a read stops at the first. */

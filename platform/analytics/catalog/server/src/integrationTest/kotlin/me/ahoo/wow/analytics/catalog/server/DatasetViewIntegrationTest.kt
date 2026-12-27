@@ -28,6 +28,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
+import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
@@ -68,7 +69,7 @@ class DatasetViewIntegrationTest {
         }
         execute(
             "CREATE TABLE $DATABASE.shop__member__state (id String, tenant_id String, owner_id String, version UInt32, " +
-                "state String) ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, id)",
+                "state String, $ACCESS_DDL) ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, id)",
         )
         execute(
             "CREATE TABLE $DATABASE.orders (tenant String, id String, member_id String, region String, " +
@@ -108,7 +109,7 @@ class DatasetViewIntegrationTest {
         execute(artifact.ddl)
         client.queryAll("SELECT name FROM system.tables WHERE database = '${artifact.database}' ORDER BY name")
             .map { it.getString("name") }
-            .assert().containsExactly("ds_shop_orders_7458f44cdb_v1", "ds_shop_orders_7458f44cdb_v2")
+            .assert().containsExactly(artifact.view, second.artifact.view)
 
         val rows = client.queryAll("SELECT * FROM ${artifact.database}.${artifact.view} ORDER BY order_id")
         rows.map { it.getString("order_id") }.assert().containsExactly("o1", "o2")
@@ -355,15 +356,15 @@ class DatasetViewIntegrationTest {
 
     private fun prepareNestedJoinKeySources(): Map<String, SourceState> {
         execute(
-            "CREATE TABLE $DATABASE.erp__po__state (aggregate_id String, tenant_id String, version UInt32, state String) " +
+            "CREATE TABLE $DATABASE.erp__po__state (aggregate_id String, tenant_id String, version UInt32, state String, $ACCESS_DDL) " +
                 "ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, aggregate_id)",
         )
         execute(
-            "CREATE TABLE $DATABASE.erp__supplier__state (aggregate_id String, tenant_id String, version UInt32, state String) " +
+            "CREATE TABLE $DATABASE.erp__supplier__state (aggregate_id String, tenant_id String, version UInt32, state String, $ACCESS_DDL) " +
                 "ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, aggregate_id)",
         )
         execute(
-            "CREATE TABLE $DATABASE.erp__invoice__state (aggregate_id String, tenant_id String, version UInt32, state String) " +
+            "CREATE TABLE $DATABASE.erp__invoice__state (aggregate_id String, tenant_id String, version UInt32, state String, $ACCESS_DDL) " +
                 "ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, aggregate_id)",
         )
         execute(
@@ -419,22 +420,12 @@ class DatasetViewIntegrationTest {
                     table = table,
                     tableUuid = "u-$aggregate",
                     tableEngine = "ReplacingMergeTree",
-                    columns = listOf(
-                        SourceColumn("aggregate_id", "String"),
-                        SourceColumn("tenant_id", "String"),
-                        SourceColumn("version", "UInt32"),
-                        SourceColumn("state", "String"),
-                    ),
+                    columns = NESTED_COLS,
                     enrichment = WowEnrichment("erp-service", "erp", aggregate, "state", "TENANT", "f", "w", "t", access = "default"),
                     tenantColumn = "tenant_id",
                     sensitivity = emptyList(),
                     declaredPaths = declaredPaths,
-                    describedColumns = listOf(
-                        SourceColumn("aggregate_id", "String"),
-                        SourceColumn("tenant_id", "String"),
-                        SourceColumn("version", "UInt32"),
-                        SourceColumn("state", "String"),
-                    ),
+                    describedColumns = NESTED_COLS,
                     tableReadMode = TableReadMode.FINAL,
                 ),
             )
@@ -517,6 +508,19 @@ class DatasetViewIntegrationTest {
         val ORDERS_ID = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "orders")
         val REGIONS_ID = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "regions")
 
+        /** The access columns of a Sink's table, of rows no owner or space holds; an `INSERT` by position skips them. */
+        const val ACCESS_DDL = "access String MATERIALIZED '{}', " +
+            "access_owner Nullable(String) MATERIALIZED NULL, access_space Nullable(String) MATERIALIZED NULL"
+        val STATE_COLS = listOf(
+            SourceColumn("version", "UInt32"),
+            SourceColumn("state", "String"),
+            SourceColumn("access", "String"),
+            SourceColumn("access_owner", "Nullable(String)"),
+            SourceColumn("access_space", "Nullable(String)"),
+        )
+        val MEMBER_COLS = listOf("id", "tenant_id", "owner_id").map { SourceColumn(it, "String") } + STATE_COLS
+        val NESTED_COLS = listOf("aggregate_id", "tenant_id").map { SourceColumn(it, "String") } + STATE_COLS
+
         val MEMBERS = SourceState().apply {
             onSourcing(
                 WowEnrichmentAdopted(
@@ -526,13 +530,7 @@ class DatasetViewIntegrationTest {
                     table = "shop__member__state",
                     tableUuid = "u",
                     tableEngine = "ReplacingMergeTree",
-                    columns = listOf(
-                        SourceColumn("id", "String"),
-                        SourceColumn("tenant_id", "String"),
-                        SourceColumn("owner_id", "String"),
-                        SourceColumn("version", "UInt32"),
-                        SourceColumn("state", "String"),
-                    ),
+                    columns = MEMBER_COLS,
                     enrichment = WowEnrichment(
                         "shop-service",
                         "shop",
@@ -555,13 +553,7 @@ class DatasetViewIntegrationTest {
                         "state.customer.name",
                         "state.customer.phone",
                     ),
-                    describedColumns = listOf(
-                        SourceColumn("id", "String"),
-                        SourceColumn("tenant_id", "String"),
-                        SourceColumn("owner_id", "String"),
-                        SourceColumn("version", "UInt32"),
-                        SourceColumn("state", "String"),
-                    ),
+                    describedColumns = MEMBER_COLS,
                     tableReadMode = TableReadMode.FINAL,
                 ),
             )
@@ -587,6 +579,7 @@ class DatasetViewIntegrationTest {
                     "m",
                     listOf(DatasetJoinKey("o.tenant", "m.tenant_id"), DatasetJoinKey("o.member_id", "m.id")),
                     DatasetJoinKind.LEFT,
+                    accessMode = JoinAccessMode.RESTRICT,
                 ),
                 DatasetJoin("r", listOf(DatasetJoinKey("o.region", "r.code"))),
             ),

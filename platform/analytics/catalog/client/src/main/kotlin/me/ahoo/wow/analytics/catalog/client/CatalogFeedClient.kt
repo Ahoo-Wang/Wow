@@ -17,6 +17,7 @@ import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.ProxySelector
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -50,7 +51,11 @@ internal class HttpCatalogFeedClient private constructor(
 ) : CatalogFeedClient, AutoCloseable {
     constructor(options: DatasetCatalogOptions) : this(
         options = options,
-        httpClient = HttpClient.newBuilder().connectTimeout(options.requestTimeout).build(),
+        // The JVM's proxy settings are for what is outside: the feed and its headers go to the endpoint named, or fail.
+        httpClient = HttpClient.newBuilder()
+            .proxy(ProxySelector.of(null))
+            .connectTimeout(options.requestTimeout)
+            .build(),
         ownsClient = true,
         maxBytes = MAX_FEED_BYTES,
     )

@@ -27,6 +27,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RetireDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset
+import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.MEMBERS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.ORDERS_ID
@@ -101,7 +102,7 @@ class DatasetViewNameSpec {
         // The next version takes the new name; the former one keeps its own.
         val fewer = DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null)
         givenCommands(ReviseDataset(fewer, title = "Orders"), PublishDataset)
-        warehouse.created.keys.assert().containsExactly("bi.$former", "bi.ds_shop_orders_7458f44cdb_v2")
+        warehouse.created.keys.assert().containsExactly("bi.$former", DatasetFixtures.ordersView(2, fewer))
         warehouse.created.remove("bi.$former")
         whenCommand(RollbackDataset(1)) {
             expectEvents(DatasetRolledBack(1, from = 2))
@@ -110,7 +111,65 @@ class DatasetViewNameSpec {
         warehouse.created.keys.assert().contains("bi.$former")
         givenCommands(RetireDataset)
         whenCommand(DropDatasetViews) {
-            expectEvents(DatasetViewsDropped(listOf("bi.$former", "bi.ds_shop_orders_7458f44cdb_v2")))
+            expectEvents(DatasetViewsDropped(listOf("bi.$former", DatasetFixtures.ordersView(2, fewer))))
         }
+    }
+
+    @Test
+    fun `two definitions compiled as the same version get distinct view names while identical definitions share one`() {
+        val first = (
+            DatasetCompiler.compile(
+                DEFINITION,
+                SOURCES,
+                "shop",
+                "orders",
+                5,
+                "bi"
+            ) as DatasetCompilation.Compiled
+            ).artifact
+        val sameAgain = (
+            DatasetCompiler.compile(
+                DEFINITION,
+                SOURCES,
+                "shop",
+                "orders",
+                5,
+                "bi"
+            ) as DatasetCompilation.Compiled
+            ).artifact
+        val revised = DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null)
+        val second = (
+            DatasetCompiler.compile(
+                revised,
+                SOURCES,
+                "shop",
+                "orders",
+                5,
+                "bi"
+            ) as DatasetCompilation.Compiled
+            ).artifact
+
+        first.view.assert().isEqualTo(sameAgain.view)
+        first.view.assert().isNotEqualTo(second.view)
+        listOf(first, second).forEach { it.view.assert().matches("ds_shop_orders_[0-9a-f]{32}_v5") }
+    }
+
+    @Test
+    fun `a view's name should fit an identifier however long the dataset's is, and still tell two datasets apart`() {
+        val long = "n".repeat(300)
+        val views = listOf("$long-a", "$long-b", long).map { name ->
+            DatasetCompiler.viewOf("C".repeat(300), name, Int.MAX_VALUE, "SELECT 1")
+        }
+        views.forEach {
+            it.assert().matches("ds_c{64}_n{64}_[0-9a-f]{32}_v${Int.MAX_VALUE}")
+            it.toByteArray(Charsets.UTF_8).size.assert().isLessThanOrEqualTo(255)
+        }
+        views.distinct().assert().hasSize(views.size)
+        // What is cut is made safe first, so a character of several bytes counts as the one it is written as.
+        DatasetCompiler.viewOf("shop", "订单".repeat(40), 1, "SELECT 1").assert()
+            .matches("ds_shop__{64}_[0-9a-f]{32}_v1")
+        // One no longer than that is whole.
+        val whole = "o".repeat(64)
+        DatasetCompiler.viewOf("shop", whole, 1, "SELECT 1").assert().matches("ds_shop_${whole}_[0-9a-f]{32}_v1")
     }
 }

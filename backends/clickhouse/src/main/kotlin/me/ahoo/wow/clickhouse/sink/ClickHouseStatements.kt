@@ -18,6 +18,7 @@ import com.clickhouse.client.api.DataStreamWriter
 import com.clickhouse.client.api.insert.InsertSettings
 import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.clickhouse.ClickHouseColumn
@@ -31,6 +32,7 @@ import me.ahoo.wow.clickhouse.FinalReads
 import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.clickhouse
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
 import tools.jackson.databind.node.ObjectNode
@@ -253,16 +255,18 @@ internal class ClientStatements(
         name: String,
         refs: Collection<AggregateRef>,
         take: (ObjectNode) -> Boolean,
-    ): Boolean = refs.chunked(STATE_READ_BATCH).all { chunk ->
-        val (sql, params) = stateRowsQuery(database, name, chunk)
-        ClickHouseJsonRows.each(client, sql, params, STATE_QUERY_SETTINGS, dispatcher, take)
+    ): Boolean = withFreshRead(database, name) {
+        refs.chunked(STATE_READ_BATCH).all { chunk ->
+            val (sql, params) = stateRowsQuery(database, name, chunk)
+            ClickHouseJsonRows.each(client, sql, params, STATE_QUERY_SETTINGS, dispatcher, take)
+        }
     }
 
     override suspend fun newestStateRow(
         database: String,
         name: String,
         maxExecutionTimeSeconds: Int?,
-    ): SampledStateRow? {
+    ): SampledStateRow? = withFreshRead(database, name) {
         val settings = ClickHouseSinkRestoreCheck.settingsOf(maxExecutionTimeSeconds)
         val table = "$database.$name"
         val maxRows = ClickHouseJsonRows.list(
@@ -272,7 +276,7 @@ internal class ClientStatements(
             dispatcher = dispatcher,
         )
         val maxMs = maxRows.firstOrNull()?.let { ClickHouseSinkRestoreCheck.parseMaxCommitTime(it, table) }
-            ?: return null
+            ?: return@withFreshRead null
         val rows = ClickHouseJsonRows.list(
             client = client,
             sql = ClickHouseSinkRestoreCheck.newestRowAtSql(database, name),
@@ -283,7 +287,44 @@ internal class ClientStatements(
         val row = rows.firstOrNull() ?: throw StorageUnavailableException(
             "Restore probe read inconsistent state for $table: max commit_time found without a matching row.",
         )
-        return ClickHouseSinkRestoreCheck.parseNewestStateRow(row, table)
+        ClickHouseSinkRestoreCheck.parseNewestStateRow(row, table)
+    }
+
+    /**
+     * Runs [block] on [database].[name] with [FinalReads.FRESH_REPLICA_SETTINGS]. ClickHouse reports
+     * `ALL_REPLICAS_ARE_STALE` (369) even when a remote shard's local table was dropped; a zero-row probe without
+     * replica-delay settings surfaces the real missing-table error when the table is gone, and leaves genuine stale
+     * replica errors untouched.
+     */
+    private suspend fun <T> withFreshRead(database: String, name: String, block: suspend () -> T): T = try {
+        block()
+    } catch (unavailable: StorageUnavailableException) {
+        if (ClickHouseFailures.codeOf(unavailable) == ClickHouseFailures.ALL_REPLICAS_ARE_STALE_CODE) {
+            probeMissingTable(database, name)?.let { throw it }
+        }
+        throw unavailable
+    }
+
+    private suspend fun probeMissingTable(database: String, name: String): Exception? = try {
+        val qualified = ClickHouseSql.qualified(database, name)
+        ClickHouseJsonRows.list(
+            client = client,
+            sql = "SELECT 1 FROM $qualified WHERE 0",
+            settings = PRESENCE_PROBE_SETTINGS,
+            dispatcher = dispatcher,
+        )
+        null
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // Rethrow fatal errors; surface only missing-table causes.
+        probeFailure: Exception,
+    ) {
+        Fatals.fatalIn(probeFailure)?.let { throw it }
+        probeFailure.takeIf {
+            ClickHouseMissingObjects.isAllRemoteMissingTable(it) ||
+                (!ClickHouseFailures.isUnavailable(it) && ClickHouseFailures.isMissingObject(it))
+        }
     }
 
     override suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot {
@@ -481,9 +522,20 @@ internal class ClientStatements(
         private val STATE_COLUMNS_SQL: String =
             ClickHouseSinkSchema.STATE_COLUMNS.joinToString(", ") { ClickHouseSql.identifier(it.name) }
 
-        internal val STATE_QUERY_SETTINGS: Map<String, String> = FinalReads.SETTINGS + ClickHouseJsonRows.SETTINGS + mapOf(
-            "output_format_json_quote_64bit_integers" to "0",
-            "date_time_output_format" to "simple",
+        /**
+         * Settings of the read of the current `_state` rows the sink decides by, from no stale replica
+         * ([FinalReads.FRESH_REPLICA_SETTINGS]): what it answers is written back as if it were current.
+         */
+        internal val STATE_QUERY_SETTINGS: Map<String, String> =
+            FinalReads.SETTINGS + FinalReads.FRESH_REPLICA_SETTINGS + ClickHouseJsonRows.SETTINGS + mapOf(
+                "output_format_json_quote_64bit_integers" to "0",
+                "date_time_output_format" to "simple",
+                "cancel_http_readonly_queries_on_client_close" to "1",
+            )
+
+        private val PRESENCE_PROBE_SETTINGS: Map<String, String> = FinalReads.BASE + mapOf(
+            "final" to "0",
+            "skip_unavailable_shards" to "0",
             "cancel_http_readonly_queries_on_client_close" to "1",
         )
 

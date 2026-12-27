@@ -57,7 +57,7 @@ class DatasetKeysTest {
         name = "orders",
         version = 1,
         database = "bi",
-        view = DatasetCompiler.viewOf("shop", "orders", 1),
+        view = DatasetCompiler.viewOf("shop", "orders", 1, "SELECT 1"),
         ddl = "CREATE VIEW `bi`.`ds_shop_orders_v1` AS SELECT 1",
         scope = scope,
         fields = emptyList(),
@@ -188,7 +188,7 @@ class DatasetKeysTest {
                 }
             }
             fallbackWarehouse.created.assert().isEmpty()
-            fallbackWarehouse.dropped.assert().containsExactly("bi.${DatasetCompiler.viewOf("shop", "orders", 1)}")
+            fallbackWarehouse.dropped.assert().containsExactly(DatasetFixtures.ordersView(1))
         }
     }
 
@@ -196,7 +196,7 @@ class DatasetKeysTest {
     fun `rollback to an unchanged version rejects bad keys before touching its existing view`() {
         val fewer = DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null)
         val warehouse = MemoryDatasetWarehouse()
-        val v1View = "bi.${DatasetCompiler.viewOf("shop", "orders", 1)}"
+        val v1View = DatasetFixtures.ordersView(1)
         spec(SOURCES, warehouse) {
             givenCommands(
                 DraftDataset("shop", "orders", DEFINITION, title = "Orders"),
@@ -283,7 +283,7 @@ class DatasetKeysTest {
                 }
             }
         }
-        warehouse.dropped.assert().containsExactly("bi.${DatasetCompiler.viewOf("shop", "orders", 2)}")
+        warehouse.dropped.assert().containsExactly(DatasetFixtures.ordersView(2))
     }
 
     @Test

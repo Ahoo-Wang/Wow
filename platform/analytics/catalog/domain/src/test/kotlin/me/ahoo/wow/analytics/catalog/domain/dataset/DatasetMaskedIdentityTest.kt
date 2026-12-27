@@ -124,7 +124,17 @@ class DatasetMaskedIdentityTest {
     private fun catalog(): Map<String, SourceState> = mapOf(
         ordersId to wowSource("shop__order__state", "shop", "order", governed = false),
         paymentsId to wowSource("pay__payment__state", "pay", "payment", governed = true),
-        plainPaymentsId to wowSource("pay__plain_payment__state", "pay", "plain_payment", governed = false),
+        // An analyst's table of no owner or space: joined, it is held to no access of its own.
+        plainPaymentsId to DatasetFixtures.analyst(
+            "pay__plain_payment__state",
+            listOf(
+                SourceColumn("tenant_id", "String"),
+                SourceColumn("order_id", "String"),
+                SourceColumn("region", "String"),
+                SourceColumn("amount", "Int64"),
+            ),
+            tenant = "tenant_id",
+        ),
     )
 
     private fun joinDefinition(
@@ -331,7 +341,7 @@ class DatasetMaskedIdentityTest {
             name = "legacy_masked",
             version = 1,
             database = "bi",
-            view = DatasetCompiler.viewOf("shop", "legacy_masked", 1),
+            view = DatasetCompiler.viewOf("shop", "legacy_masked", 1, "SELECT 1"),
             ddl = "CREATE VIEW `bi`.`ds_shop_legacy_masked_v1` AS SELECT 1",
             scope = DatasetScope(tenant = "tenant_id"),
             fields = emptyList(),

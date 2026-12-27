@@ -26,6 +26,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.clickhouse.query.ClickHouseExecutor
 import me.ahoo.wow.clickhouse.sink.CatalogRowFreshness
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
+import me.ahoo.wow.clickhouse.sink.ClickHouseSinkRestoreCheck
 import me.ahoo.wow.clickhouse.sink.ClientStatements
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
@@ -77,6 +78,32 @@ class ClickHouseMetadataTest {
             .isEqualTo(mapOf("database" to "analytics", "table" to "orders"))
         ClickHouseMetadata.tablesParams("analytics", linkedSetOf("a", "b")).assert()
             .isEqualTo(mapOf("database" to "analytics", "names" to listOf("a", "b")))
+    }
+
+    @Test
+    fun `every read the sink decides by takes no stale replica, and no other read is held to that`() {
+        FinalReads.FRESH_REPLICA_SETTINGS.assert().isEqualTo(
+            mapOf(
+                "max_replica_delay_for_distributed_queries" to "1",
+                "fallback_to_stale_replicas_for_distributed_queries" to "0",
+            ),
+        )
+        listOf(
+            ClientStatements.STATE_QUERY_SETTINGS,
+            ClickHouseSinkRestoreCheck.RESTORE_CHECK_SETTINGS,
+            ClickHouseSinkRestoreCheck.settingsOf(5),
+        ).forEach { it.assert().containsAllEntriesOf(FinalReads.FRESH_REPLICA_SETTINGS) }
+        listOf(FinalReads.SETTINGS, ClickHouseMetadata.READ_SETTINGS).forEach {
+            it.assert().doesNotContainKeys(*FinalReads.FRESH_REPLICA_SETTINGS.keys.toTypedArray())
+        }
+    }
+
+    @Test
+    fun `the listing of the tables views read should leave out none, and say what each view selects`() {
+        ClickHouseMetadata.SPREAD_TABLES_SQL.assert()
+            .contains("WHERE database IN {databases:Array(String)} ORDER BY")
+            .contains("if(engine IN ('View', 'MaterializedView'), as_select, '') AS as_select")
+            .contains("if(engine = 'MaterializedView', create_table_query, '') AS create_table_query")
     }
 
     @Test

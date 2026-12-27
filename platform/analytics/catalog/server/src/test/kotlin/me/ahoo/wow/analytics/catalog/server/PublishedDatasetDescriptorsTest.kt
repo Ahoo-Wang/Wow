@@ -310,6 +310,7 @@ class PublishedDatasetDescriptorsTest {
         val node = WowJson.mapper.readTree(
             """
             {
+              "format": 1,
               "database": "default",
               "table": "shop__order__state_flat",
               "table_uuid": "00000000-0000-0000-0000-000000000001",

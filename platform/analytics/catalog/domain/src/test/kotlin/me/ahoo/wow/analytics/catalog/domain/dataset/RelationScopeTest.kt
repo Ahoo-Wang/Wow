@@ -34,6 +34,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceReference
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
+import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.FakeCatalog
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
@@ -134,7 +135,7 @@ class RelationScopeTest {
                 SourceColumn("total", "Decimal(76, 38)"),
                 SourceColumn("tax_code", "String"),
                 SourceColumn("buyer_phone", "String"),
-            ),
+            ) + DatasetFixtures.ACCESS_COLUMNS,
             sensitivity = listOf(
                 FieldSensitivity("buyer_phone", SensitivityLevel.DISPLAY, keepPrefix = 3, keepSuffix = 2),
             ),

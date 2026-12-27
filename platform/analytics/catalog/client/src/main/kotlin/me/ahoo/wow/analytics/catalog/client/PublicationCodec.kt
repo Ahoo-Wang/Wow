@@ -141,6 +141,9 @@ object PublicationCodec {
     private fun requireProtectionRead(publication: Publication) {
         val fields = publication.schema.fields
         val scope = publication.scope
+        requireKnown(publication, "The publication")
+        requireKnown(publication.schema, "The publication's schema")
+        requireKnown(publication.storage, "The publication's storage")
         requireKnown(scope, "The publication's scope")
         val tenant = scope.tenant?.takeIf(String::isNotBlank)
         require((tenant == null) == scope.tenantless) {

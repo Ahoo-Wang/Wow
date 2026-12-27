@@ -451,10 +451,8 @@ class DatasetPinnedVersionSpec {
         )
         val governedMembers = SourceState().apply {
             val base = DatasetFixtures.members()
-            val cols = base.columns + listOf(
-                me.ahoo.wow.analytics.catalog.api.source.SourceColumn("access", "String"),
-                me.ahoo.wow.analytics.catalog.api.source.SourceColumn("access_region", "Nullable(String)"),
-            )
+            val cols = base.columns +
+                me.ahoo.wow.analytics.catalog.api.source.SourceColumn("access_region", "Nullable(String)")
             onSourcing(
                 me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted(
                     connection = me.ahoo.wow.analytics.catalog.domain.FakeCatalog.CONNECTION,

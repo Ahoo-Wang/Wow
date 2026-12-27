@@ -88,7 +88,8 @@ import kotlin.time.toKotlinDuration
  *   unless `wow.analytics.catalog.watch.enabled=false`.
  * - The datasets (-2): the [DatasetWarehouse] their versions' views are created in, on the same
  *   ClickHouse server ([DatasetWarehouse.NONE] without one), the [DatasetPolicy] of `wow.analytics.catalog.datasets.*`,
- *   and, unless `wow.analytics.catalog.datasets.serving.enabled=false`, the [DatasetPublicationWatcher] that serves the published
+ *   the [DatasetUpgradeRecompiler] that has every published version compiled again after a start, and, unless
+ *   `wow.analytics.catalog.datasets.serving.enabled=false`, the [DatasetPublicationWatcher] that serves the published
  *   versions on this node, with its readiness (`datasetPublications`, out of service until its first read) and its
  *   metrics (`wow.analytics.catalog.datasets.sync.age`, `wow.analytics.catalog.datasets.publication.lag`, seconds,
  *   and `wow.analytics.catalog.datasets.refused`).
@@ -261,6 +262,22 @@ class AnalyticsCatalogConfiguration {
             approvePublications = properties.requirePublicationApproval,
             approveSources = properties.requireSourceApproval,
         )
+
+    /**
+     * Has every published dataset compiled again by this release's rules after the start, whether or not the warehouse
+     * is watched or this node serves the datasets: what they protect is not a switch's to leave as it was.
+     */
+    @Bean
+    @OptIn(WowSpi::class)
+    fun datasetUpgradeRecompiler(
+        queries: ObjectProvider<NodeQueryApi>,
+        commands: ObjectProvider<CommandClient>,
+        node: ObjectProvider<ServiceNode>,
+    ): DatasetUpgradeRecompiler = DatasetUpgradeRecompiler(
+        QueriedPublishedDatasets { queries.getObject() },
+        { commands.getObject() },
+        launch = { loop, round -> node.getObject().launchWorker(loop, round) },
+    )
 
     @Bean
     @OptIn(WowSpi::class)

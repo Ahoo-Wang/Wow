@@ -52,21 +52,15 @@ internal object MaskLineageFixtures {
     val notesId = DatasetFixtures.id("note__note__state")
     val absentId = DatasetFixtures.id("ext__absent__state")
 
+    private val base = listOf("tenant_id", "aggregate_id", "ref_id", "code", "region").map { SourceColumn(it, "String") } +
+        listOf(SourceColumn("amount", "Int64"), SourceColumn("state", "String"))
+
+    /** An analyst's table of no owner or space: joined, it is held to no access of its own, and masks nothing. */
+    private fun ungoverned(table: String): SourceState = DatasetFixtures.analyst(table, base, tenant = "tenant_id")
+
     private fun wowSource(table: String, context: String, aggregate: String, governed: Boolean): SourceState {
-        val base = listOf(
-            SourceColumn("tenant_id", "String"),
-            SourceColumn("aggregate_id", "String"),
-            SourceColumn("ref_id", "String"),
-            SourceColumn("code", "String"),
-            SourceColumn("region", "String"),
-            SourceColumn("amount", "Int64"),
-            SourceColumn("state", "String"),
-        )
-        val accessCols = if (governed) {
-            listOf(SourceColumn("access", "String"), SourceColumn("access_region", "Nullable(String)"))
-        } else {
-            emptyList()
-        }
+        val region = listOf(SourceColumn("access", "String"), SourceColumn("access_region", "Nullable(String)"))
+        val accessCols = if (governed) region else emptyList()
         val paths = listOf(
             SourcePathType("state.items", SourcePathType.ARRAY, arrayDepth = 0),
             SourcePathType("state.items.code", SourcePathType.SCALAR, "string", arrayDepth = 1),
@@ -115,12 +109,12 @@ internal object MaskLineageFixtures {
     fun catalog(withAbsent: Boolean = false): Map<String, SourceState?> = buildMap {
         put(ordersId, wowSource("shop__order__state", "shop", "order", governed = false))
         put(invoicesId, wowSource("bill__invoice__state", "bill", "invoice", governed = true))
-        put(plainInvoicesId, wowSource("bill__plain_invoice__state", "bill", "plain_invoice", governed = false))
+        put(plainInvoicesId, ungoverned("bill__plain_invoice__state"))
         put(shipmentsId, wowSource("ship__shipment__state", "ship", "shipment", governed = true))
-        put(costsId, wowSource("cost__cost__state", "cost", "cost", governed = false))
+        put(costsId, ungoverned("cost__cost__state"))
         put(governedCostsId, wowSource("cost__governed_cost__state", "cost", "governed_cost", governed = true))
-        put(ledgerId, wowSource("acct__ledger__state", "acct", "ledger", governed = false))
-        put(notesId, wowSource("note__note__state", "note", "note", governed = false))
+        put(ledgerId, ungoverned("acct__ledger__state"))
+        put(notesId, ungoverned("note__note__state"))
         if (withAbsent) put(absentId, null)
     }
 

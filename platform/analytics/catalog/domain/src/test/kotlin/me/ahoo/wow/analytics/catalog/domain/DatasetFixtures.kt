@@ -20,7 +20,9 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
+import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
+import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
 import me.ahoo.wow.analytics.catalog.api.source.SourceReviewed
@@ -31,6 +33,8 @@ import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.SourceFixtures.CARD
 import me.ahoo.wow.analytics.catalog.domain.SourceFixtures.PHONE
+import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompilation
+import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 
@@ -85,10 +89,20 @@ object DatasetFixtures {
         reviewed = reviewed,
     )
 
+    /** What the Sink writes of the owner and the space of every row of a current state, which the default rule compares. */
+    val ACCESS_COLUMNS = listOf(
+        SourceColumn("access", "String"),
+        SourceColumn("access_owner", "Nullable(String)"),
+        SourceColumn("access_space", "Nullable(String)"),
+    )
+
     /** The shop's members as the Sink keeps their state: the customer's phone and card inside `state`. */
     val MEMBERS: SourceState = members()
 
-    /** [MEMBERS], their `wow_catalog` row saying [access] of whether an access policy decides their rows. */
+    /**
+     * [MEMBERS], their `wow_catalog` row saying [access] of whether an access policy decides their rows; of a policy it
+     * says no more, so the catalog cannot read them by it.
+     */
     fun members(access: String = "default"): SourceState = SourceState().apply {
         val columns = listOf(
             SourceColumn("id", "String"),
@@ -97,7 +111,7 @@ object DatasetFixtures {
             SourceColumn("space_id", "String"),
             SourceColumn("state", "String"),
             SourceColumn("version", "UInt32"),
-        )
+        ) + ACCESS_COLUMNS
         onSourcing(
             WowEnrichmentAdopted(
                 connection = FakeCatalog.CONNECTION,
@@ -118,6 +132,11 @@ object DatasetFixtures {
                     "wow_sink",
                     "t",
                     access = access,
+                    accessAttributes = if (access == "default") {
+                        listOf(SourceAccessAttribute("owner", "string"), SourceAccessAttribute("space", "string"))
+                    } else {
+                        emptyList()
+                    },
                 ),
                 tenantColumn = "tenant_id",
                 ownerColumn = "owner_id",
@@ -190,6 +209,20 @@ object DatasetFixtures {
         identity = "order_id",
         eventTime = "month",
     )
+
+    /**
+     * [DEFINITION] that drops the row of a member its caller may not read, where [DEFINITION] masks the member's values:
+     * a filter and an event time may read those.
+     */
+    val MEMBERS_RESTRICTED = DEFINITION.copy(
+        joins = DEFINITION.joins.map { if (it.alias == "m") it.copy(accessMode = JoinAccessMode.RESTRICT) else it },
+    )
+
+    /** The view of [version] of `shop.orders`, published of [definition] over [SOURCES] in the database `bi`. */
+    fun ordersView(version: Int, definition: DatasetDefinition = DEFINITION): String {
+        val compiled = DatasetCompiler.compile(definition, SOURCES, "shop", "orders", version, "bi")
+        return "bi.${(compiled as DatasetCompilation.Compiled).artifact.view}"
+    }
 
     fun id(table: String): String = AnalyticsCatalogContext.sourceIdOf(
         FakeCatalog.CONNECTION,

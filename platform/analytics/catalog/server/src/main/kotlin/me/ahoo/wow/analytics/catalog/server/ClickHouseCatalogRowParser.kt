@@ -19,6 +19,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
 import me.ahoo.wow.analytics.catalog.api.source.SourceReference
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
+import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogTrust
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.DeserializationFeature
@@ -38,6 +39,7 @@ internal object ClickHouseCatalogRowParser {
     private const val DECLARED_PATHS_COLUMN = "declared_paths"
     private const val ACCESS_ATTRIBUTES_COLUMN = "access_attributes"
     private const val PATH_TYPES_COLUMN = "path_types"
+    private const val FORMAT_COLUMN = "format"
 
     private data class ParsedMask(
         val keepPrefix: Int = 0,
@@ -113,6 +115,7 @@ internal object ClickHouseCatalogRowParser {
             val accessPolicyDigest = text("access_policy_digest")
             val accessPolicyRule = text("access_policy_rule")
             val pathTypes = parsePathTypes()
+            val format = parseFormat()
             return CatalogRow(
                 database = database,
                 table = table,
@@ -141,7 +144,21 @@ internal object ClickHouseCatalogRowParser {
                 accessPolicyRule = accessPolicyRule,
                 pathTypes = pathTypes,
                 parseProblems = problems.toList(),
+                format = format,
             )
+        }
+
+        /** The row's format; [CatalogTrust.UNREADABLE_FORMAT] when it has none or no integer, whose text is never told. */
+        private fun parseFormat(): Int {
+            val node = row[FORMAT_COLUMN]
+            val format = node?.nonNegativeInt()
+            when {
+                node == null -> record(FORMAT_COLUMN, "is missing")
+                format == null -> record(FORMAT_COLUMN, "must be a JSON integer")
+                format != CatalogTrust.SUPPORTED_FORMAT ->
+                    record(FORMAT_COLUMN, "is the unsupported format $format, not ${CatalogTrust.SUPPORTED_FORMAT}")
+            }
+            return format ?: CatalogTrust.UNREADABLE_FORMAT
         }
 
         private fun validateHeaderString(name: String) {

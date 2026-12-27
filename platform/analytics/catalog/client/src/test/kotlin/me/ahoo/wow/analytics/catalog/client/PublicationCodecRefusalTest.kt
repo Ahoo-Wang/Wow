@@ -397,4 +397,52 @@ class PublicationCodecRefusalTest {
             (plain.hashCode() != extra.hashCode()).assert().isTrue()
         }
     }
+
+    @Test
+    fun `unknown non-null members on top-level Publication, PublicationSchema, PublicationStorage, and PublicationSemantic are withheld`() {
+        val marker = "SECRET-VALUE-42"
+        val protectionCases = listOf(
+            "rowPolicy" to """
+                {"name":"analytics.orders","context":"analytics","dataset":"orders",
+                 "schema":{"fields":{"tenant_id":{"types":["string"]}}},
+                 "scope":{"tenant":"tenant_id"},
+                 "storage":{"backend":"clickhouse","table":"wow_datasets.orders"},
+                 "rowPolicy":"$marker"}
+            """.trimIndent(),
+            "futureSchemaGuard" to """
+                {"name":"analytics.orders","context":"analytics","dataset":"orders",
+                 "schema":{"fields":{"tenant_id":{"types":["string"]}},"futureSchemaGuard":"$marker"},
+                 "scope":{"tenant":"tenant_id"},
+                 "storage":{"backend":"clickhouse","table":"wow_datasets.orders"}}
+            """.trimIndent(),
+            "encryption" to """
+                {"name":"analytics.orders","context":"analytics","dataset":"orders",
+                 "schema":{"fields":{"tenant_id":{"types":["string"]}}},
+                 "scope":{"tenant":"tenant_id"},
+                 "storage":{"backend":"clickhouse","table":"wow_datasets.orders","encryption":"$marker"}}
+            """.trimIndent(),
+        )
+        protectionCases.forEach { (key, raw) ->
+            val withheld = decodeJson(raw) as DecodedPublication.Withheld
+            withheld.protection.assert().describedAs(key).isTrue()
+            withheld.reason.assert().contains(key).doesNotContain(marker)
+        }
+        val semantic = """"semantic":{"type":"TEMPORAL_DATE","futureSemantic":"$marker"}"""
+        listOf(
+            """{"types":["string"],$semantic}""",
+            """{"kind":"array","items":{"types":["string"],$semantic}}""",
+            """{"kind":"array","items":{"kind":"array","items":{"types":["string"],$semantic}}}""",
+        ).forEach { field ->
+            val semanticRaw = """
+                {"name":"analytics.orders","context":"analytics","dataset":"orders",
+                 "schema":{"fields":{"tenant_id":{"types":["string"]},"created_on":$field}},
+                 "scope":{"tenant":"tenant_id"},
+                 "storage":{"backend":"clickhouse","table":"wow_datasets.orders"}}
+            """.trimIndent()
+            val withheld = decodeJson(semanticRaw) as DecodedPublication.Withheld
+            withheld.protection.assert().describedAs(field).isTrue()
+            withheld.reason.assert().describedAs(field)
+                .contains("[TEMPORAL_DATE]", "futureSemantic").doesNotContain(marker)
+        }
+    }
 }

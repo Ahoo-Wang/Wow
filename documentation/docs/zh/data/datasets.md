@@ -40,8 +40,8 @@ flowchart LR
 <summary><code>wow_catalog</code> 来源治理不变量与排障细节</summary>
 
 - **受信任写入者与表形态校验：** 仅当表 UUID 相符且行中所列每一列均以相同类型存在（顺序不限，空清单拒收）时，分析目录才采纳受信任写入者的 `wow_catalog` 行，数据集也只能读取所列列。受信任写入者写出更新但被拒的行仍会收紧敏感标记、记录拒绝原因，并在访问规则分歧时返回 `409` 暂停服务；已被取代的旧版本迟写行不会恢复旧规则，直至运行节点达成一致（旧版本停止后至多约一小时）。目录仅读取 `writer` 列为 `MATERIALIZED currentUser()` 的 `ReplacingMergeTree` 形态 `wow_catalog`（Sink 默认形态），否则同步失败。每个账户对同一内容保留最后一行（若 `wow_catalog` 在排序键加入 `writer` 之前创建，合并可能丢弃其中一行，直至迁往新库；见 [`wow_catalog`](../operate/clickhouse#wow-catalog)）。
-- **分析师来源的访问策略兜底：** 只要 `wow_catalog` 中存在声明“表由访问策略决定行”的记录，无论写入者是谁，分析目录都会禁止将该表作为分析师来源起草、审核或批准；已引用该表的数据集转为 `NEEDS_REVISION` 并答复 `409 wow.query.dataset-unavailable`。每个写入者以最后一行为准；未声明访问规则的行（例如关闭了查询引擎 `wow.query.enabled: false` 的 Sink 节点）默认按受策略管控处理，除非该写入者另有明确声明。重建表或清空 `wow_catalog` 不会自动解除拒绝。
-- **排查受影响的表：** 可运行 `SELECT database, table, writer, argMax(access, written_at) AS says FROM <database>.wow_catalog GROUP BY database, table, writer HAVING says != 'default'` 定位相关表。随后要么改由拥有该聚合的服务通过本地数据集文件提供（[受访问策略约束聚合的行](../guide/datasets#rows-of-an-aggregate-with-an-access-policy)），要么让受信任写入者写入匹配的新行以 Wow 来源采纳该表并修订数据集。切勿手工删除 `wow_catalog` 旧行：若为废弃账号留下的过期行，等待受信任写入者的服务定期刷新写出更新行即可覆盖（重启仅会重写定义或表 UUID 变更、或已超过 15 分钟刷新间隔的行）；对于 `Distributed` 表，直接使用其底层本地表作为 Wow 来源（配置库内的 `Distributed` 链路会自动识别，`Merge`、`Buffer` 与 `Alias` 转发类表会按 `UNSUPPORTED` 拒绝，须改读底层表；而普通视图、`Dictionary`、物化视图 `TO` 表或改名副本需人工审核）。关闭监听（`wow.analytics.catalog.watch.enabled: false`）时，已有分析师来源仅在审核或批准时触发拦截。
+- **分析师来源的访问策略兜底：** 只要 `wow_catalog` 中存在声明“表由访问策略决定行”的记录，无论写入者是谁，分析目录都会禁止将该表作为分析师来源起草、审核或批准；已引用该表的数据集转为 `NEEDS_REVISION` 并答复 `409 wow.query.dataset-unavailable`。每个写入者以最后一行为准；未声明访问规则的行（例如关闭了查询引擎 `wow.query.enabled: false` 的 Sink 节点）默认按受策略管控处理，除非该写入者另有明确声明；`wow_catalog` 格式不受本目录支持的行同样按受策略管控处理，且从不被采纳。重建表或清空 `wow_catalog` 不会自动解除拒绝。
+- **排查受影响的表：** 可运行 `SELECT database, table, writer, argMax(access, written_at) AS says, argMax(format, written_at) AS format FROM <database>.wow_catalog GROUP BY database, table, writer HAVING says != 'default' OR format != 1` 定位相关表。随后要么改由拥有该聚合的服务通过本地数据集文件提供（[受访问策略约束聚合的行](../guide/datasets#rows-of-an-aggregate-with-an-access-policy)），要么让受信任写入者写入匹配的新行以 Wow 来源采纳该表并修订数据集。切勿手工删除 `wow_catalog` 旧行：若为废弃账号留下的过期行，等待受信任写入者的服务定期刷新写出更新行即可覆盖（重启仅会重写定义或表 UUID 变更、或已超过 15 分钟刷新间隔的行）；对于 `Distributed` 表，直接使用其底层本地表作为 Wow 来源（并将本地表所在库列入 `wow.analytics.catalog.databases`：指向未配置库的 `Distributed` 表会按 `UNSUPPORTED` 拒绝；配置库内的 `Distributed` 链路会自动识别；普通视图按 `wow_catalog` 对它所读每张表（包括经由其他视图读取的表）的声明处理：分析师建在 Wow 表上的视图，无论该表的 `wow_catalog` 行写着什么都会被拒绝；除 `MergeTree` 系列、`Memory`、`Log` 系列、`Distributed` 与视图之外的引擎——包括 `Merge`、`Buffer`、`Alias`、`StorageProxy`、`LiveView`、`WindowView` 等转发/代理引擎以及 `Dictionary`、`Join`、`URL`、`PostgreSQL` 等外部或查找引擎——以及读取这类表、表函数、字典或 `Join` 查找函数、配置库之外的表或目录账号看不见的表（须对其 `GRANT SHOW TABLES`）的视图，会按 `UNSUPPORTED` 拒绝，须改读底层表或将外部数据复制到 `MergeTree` 表；而物化视图 `TO` 表、可执行 UDF 或改名副本需人工审核）。关闭监听（`wow.analytics.catalog.watch.enabled: false`）时，已有分析师来源仅在审核或批准时触发拦截。
 
 </details>
 
@@ -86,7 +86,7 @@ flowchart LR
 以 `DraftDataset` 提交至 `POST /analytics-catalog/dataset/draft-dataset`（ID 为 `<context>.<name>`），后续通过 `ReviseDataset` 修订。分析目录在接收定义时即时校验所有来源、列、关联键与表达式：
 
 - **租户安全关联：** 除非关联表是经审批的共享维表，否则必须配对整列租户键（`<alias>.<column>`）；其他关联键可在任意一侧引用整列（`<alias>.<column>`）、已声明的 JSON 子路径（`<alias>.<column>.<path>`）或已展开的数组字段（遵循 `wow_catalog.declared_paths` 与敏感血缘校验）。当关联键右侧引用该源的展开数组别名时，编译器会先把右表包成子查询，在 `ON` 匹配前用内联 `ARRAY JOIN` 展开祖先链（空数组直接丢弃，不产生空白关联行）。关联键仅在两侧同为整型时使用强类型提取；其余 JSON 文本键（含来自 JSON 文本的汇总分组键）均包以 `nullIf(..., '')`，避免缺失键因 `'' = ''` 误匹配。`kind` 默认为 `INNER`，`LEFT` 缺失侧为 `null`。
-- **受限左关联的未匹配行（`allowUnmatched`）：** 关联上的 `allowUnmatched`（默认 `true`）仅对关联到受 `AccessPolicy` 管控的来源或汇总且 `accessMode: RESTRICT` 的 `LEFT` 关联生效：`true` 保留右表无匹配的主表行、仅丢弃右表匹配到但调用方无权读取的行；`false` 同时丢弃未匹配行与无权查看的匹配行。对无访问策略的来源无效（需要丢弃未匹配行时改用 `INNER`）。
+- **受限左关联的未匹配行（`allowUnmatched`）：** 关联上的 `allowUnmatched`（默认 `true`）仅对关联到 Wow 来源或其汇总且 `accessMode: RESTRICT` 的 `LEFT` 关联生效：`true` 保留右表无匹配的主表行、仅丢弃右表匹配到但调用方无权读取的行；`false` 同时丢弃未匹配行与无权查看的匹配行。对分析师来源无效（需要丢弃未匹配行时改用 `INNER`）。
 - **数组展开（`unnests`）：** 以 `{ "alias", "from": "<alias>.<column>[.<path>]" }` 将 JSON 数组按元素展开为多行；`from` 可引用来源或先前的数组展开，不能引用汇总（`rollup`）。顶层 `unnests` 编译为 `LEFT ARRAY JOIN`（空数组仍保留一行空字段，并对 `LEFT` 关联产生的可空父列包裹 `ifNull(..., '')`）；位于 `rollups` 内或右表预展开子查询中的数组展开编译为内联 `ARRAY JOIN`，直接丢弃空数组。存在 `wow_catalog.path_types` 时，禁止未展开数组直接穿越其内部字段（引用数组容器本身如 `length(o.state.items)` 仍允许），也禁止会产生笛卡尔积的平行数组展开（除非通过关联键或顶层 `AND` 等值过滤相连）。
 - **预汇总（`rollups`）：** 在关联到主体之前先对一对多来源做预聚合，避免一对多关系让主表合计翻倍：包含 `groupBy`（除非来源是无租户列的共享维表，否则必须包含来源的租户列）、`metrics`（`SUM`、`COUNT`、`MIN` 或 `MAX`，可指定 `from` 或标量 `expression` 如 `if(item.kind = 'CREDIT', -item.amount, item.amount)`；只有 `COUNT` 可两者皆省；`SUM` 拒绝非数值列、无类型 JSON 文本路径与非数值表达式）、作用于自身来源（或其内部 `unnests`）的可选 `filters`，以及可选内部 `unnests`。关联汇总时，关联键必须取自其 `groupBy` 分组键。汇总内 `unnests`、`groupBy`、`filters` 与 `metrics`（含条件分支及 `COUNT` 参数）读取的全部敏感引用均沿血缘传播并触发审批。汇总为 `groupBy` 键的每一种组合产出一行：若关联汇总时遗漏了某个 `groupBy` 分组键，主体每一行都会按该遗漏键的每个取值重复成多行——针对主体的求和或计数会被重复计入，`identity` 也不再对应唯一一行（直接关联一对多来源同样会重复主体行）。请按全部 `groupBy` 键关联，或把不需要的键移出 `groupBy`；确实遗漏键时，除非未声明 `identity` 或 `identity` 引用了全部遗漏分组键（`LEFT` 关联时需产出非空值如 `ifNull(toString(pay.region), '')`；受策略管控的汇总需改用 `INNER`，或 `LEFT` 配 `accessMode: RESTRICT` 加非空表达式如 `ifNull(...)`），否则绑定拒绝，允许时发布须经审批并点名遗漏的分组键。
 - **预定义 KPI 指标（`metrics`）：** 在数据集上按名称提供的业务指标（`name`、`kind`，以及可选的 `field`、`quantile`、`filter`、`title`、`description`、`semantic`、`group`）。`kind` 支持 `DatasetMetricKind` 的九种聚合：`COUNT`、`SUM`、`AVG`、`MIN`、`MAX`、`DISTINCT_COUNT`、`STDDEV`、`VARIANCE` 与 `PERCENTILE`。`COUNT` 不接受 `field`；其余八种必须指定数据集已声明列 `field`。`PERCENTILE` 必须提供严格介于 `0` 与 `1` 之间的 `quantile`（其他类型禁止提供 `quantile`）。可选的 `filter` 指定列 `field` 及 `value` 或 `values` 二选一。`field` 与 `filter.field` 均不得引用敏感列。
@@ -179,7 +179,9 @@ flowchart LR
   - 作为主体或 `INNER` 关联时，策略直接过滤行；
   - 作为 `LEFT` 关联时，无权查看的行保留主表记录并将右表列置空（确保主表统计不失真），如需隐藏整行可显式指定 `accessMode: RESTRICT`；凡 `LEFT` 关联键读取该来源的后续来源或汇总，其列也会随之置空。读取遮列来源的定义过滤、`INNER` 关联或受策略管控的 `LEFT` `RESTRICT` 关联均被拒绝：请将该遮列关联改为 `accessMode: RESTRICT` 或 `INNER`；
   - 受策略管控来源的 **rollup（汇总）** 仍保持每组一行，仅当调用方有权读取该组内**全部**记录时才显示汇总值（否则 `LEFT` 置空，`INNER`/`RESTRICT` 过滤该行）；
-  - `REFERENCE_ONLY` 免去右表访问策略（必须经审批人批准，且禁止输出或引用该来源的任何敏感列）；
+  - 被关联的 Wow 表即使**没有**访问策略（`access: default`），或是对它的汇总，也以同样方式按其 `access_owner` 与 `access_space` 列受自身所有者与空间边界约束：数据集的 `owner_id` 与 `space_id` 只属于主体。这样的表作为主体时按数据集的作用域读取；
+  - 请关联聚合的当前状态（`_state` 或 `_state_flat`）：历史表（`_state_events`、`_events`）没有访问属性列，带所有者或空间列的分析师表也没有可约束其行的规则，因此二者只能以 `accessMode: REFERENCE_ONLY` 关联；
+  - `REFERENCE_ONLY` 免去右表的访问约束（必须经审批人批准，且禁止输出或引用该来源的任何敏感列）；
   - 声明式策略随 `wow_catalog` 携带，代码策略在查询时向拥有聚合的服务的任一节点实时询问。没有节点答复时，整个查询被拒绝，通常是 `wow.peer.unavailable`，`LEFT` 关联也一样：只有服务拒绝了调用方，或本节点没有调用方身份可送，才把它的列置空。缺少访问属性列或由关闭查询引擎节点（`wow.query.enabled: false`）写入的受控表会被目录拒绝，此时请改由拥有服务通过绑定聚合的本地数据集文件提供（[受访问策略约束聚合的行](../guide/datasets#rows-of-an-aggregate-with-an-access-policy)）。访问规则或代码策略变更后多久在目录与订阅服务的数据集上生效，见[变更后的规则何时生效](../guide/ownership#when-a-changed-rule-applies)。
 
 <details>
@@ -194,7 +196,7 @@ flowchart LR
 
 ## 发布与版本 {#publish-and-version}
 
-`PublishDataset` 将定义编译为 `wow_datasets` 库下的下一个 ClickHouse 视图 `ds_<context>_<name>_<digest>_v<N>`（`<digest>` 为 `<context>.<name>` 的 SHA-256 前 10 位十六进制；请始终从发布记录读取视图名而非自行拼接）。分析目录节点持续同步发布记录（每 5 秒增量、每 5 分钟全量，加载完成后就绪），订阅服务默认每 30 秒轮询增量（`wow.query.dataset.catalog.poll-interval`）。
+`PublishDataset` 将定义编译为 `wow_datasets` 库下的下一个 ClickHouse 视图 `ds_<context>_<name>_<digest>_v<N>`（`<context>` 与 `<name>` 各截至 64 个字符，`<digest>` 为完整的 `<context>.<name>` 与编译所得 `SELECT` 一并计算的 SHA-256 前 32 位十六进制，因此不同定义的视图不会同名；请始终从发布记录读取视图名而非自行拼接）。分析目录节点持续同步发布记录（每 5 秒增量、每 5 分钟全量，加载完成后就绪），订阅服务默认每 30 秒轮询增量（`wow.query.dataset.catalog.poll-interval`）。
 
 | 命令 | 作用 |
 | --- | --- |
@@ -208,7 +210,7 @@ flowchart LR
 
 ## 源改变时 {#when-a-source-changes}
 
-当来源表结构或保护规则变化时，分析目录会自动重编译所有引用它的已发布数据集：
+当来源表结构或保护规则变化时，分析目录会自动重编译所有引用它的已发布数据集。目录服务启动后也会重编译全部已发布数据集，并在 15 分钟后再做一次，因为升级后的版本对来源的约束可能比当初发布数据集的版本更严：
 
 - **兼容变更（输出列名与类型不变，且未新增审批要求）：** 自动发布下一版本（例如脱敏规则收紧）。
 - **破坏性或需审批变更：** 将数据集标记为 `NEEDS_REVISION`。只要当前在服版本的视图列完整、读取的每一源列类型未变（含 `Nullable`）、定义未因来源缺失或待审以外的原因被拒（有来源缺失或待审时，其余来源仍照常比对）、未新增原版本未获批的审批理由（例如历史发布的遗漏 `groupBy` 键汇总关联），且保护不弱于当前定义，旧版本继续照常服务；一旦上述条件不再满足，查询立即返回 `409 wow.query.dataset-unavailable`，直至重新发布、审批或来源恢复。
@@ -219,7 +221,7 @@ flowchart LR
 <details>
 <summary>通道固定自动推进、分析师自建视图与监听开关说明</summary>
 
-- **分析师自建 ClickHouse 视图：** 分析目录只检测定义直接引用的来源列与带类型 JSON 子路径，无法感知分析师自建 SQL 视图底层又读取了什么。若因超出声明式定义边界（如 `UNION ALL`）而将自建 SQL 视图登记为 `ANALYST` 源，请把视图建在独立的视图数据库中而非 Sink 库内，以免重建 Sink 库时将其一并删掉；上游表列换类型时需先重建该视图再重新发布数据集（[重建数仓](../operate/clickhouse#rebuild-the-warehouse)）。
+- **分析师自建 ClickHouse 视图：** 分析目录只检测定义直接引用的来源列与带类型 JSON 子路径，无法感知分析师自建 SQL 视图底层各表的列变化。因超出声明式定义边界（如 `UNION ALL`）而将自建 SQL 视图登记为 `ANALYST` 源时，视图只能读取没有受信任 `wow_catalog` 行描述的表：读取 Wow 表的视图会被拒绝，因为它会丢掉该表的所有者、空间与脱敏。请把视图建在独立的视图数据库中而非 Sink 库内，以免重建 Sink 库时将其一并删掉；上游表列换类型时需先重建该视图再重新发布数据集（[重建数仓](../operate/clickhouse#rebuild-the-warehouse)）。
 - **关闭监听器：** 设置 `wow.analytics.catalog.watch.enabled: false` 后，目录不再定期巡检数仓元数据，也无法察觉列类型变化。
 - **通道固定自动推进：** 每次来源变化、发布或回滚时都会复核所有通道与应用固定。若某个固定的旧版本会削弱当前保护、改变行作用域、引用了类型已变的源列，或因“来源缺失/审核中”以外的原因无法编译（有来源缺失或审核中时，其余来源仍照常比对），固定会自动推进至数据集当前在服版本（历史记录为 `DatasetDistributionConfigured`）。结束下线的发布或回滚会重建每个仍被固定的版本的视图（此时可能已被删除）：固定保持不变，仅当 ClickHouse 拒绝该视图时才推进。对视图已被删的版本执行固定或通道提升同样会重建其视图，ClickHouse 拒绝时命令被拒（`analytics.catalog.view-failed`）。如需重新固定旧定义，请先执行 `RollbackDataset` 按当前保护重新发布，再固定新生成的版本号。10.0.0 之前设置的固定在同样时机及下一次 `PublishDataset` 时校验。
 - **发布流增量撤回：** 在 `GET /analytics-catalog/publications`（目录的一条服务路由，列在 Manifest 与 OpenAPI 文档里）的 `since` 增量轮询中，已下线、不再匹配目标筛选或所请求通道已无版本的数据集均会返回 `RETIRED` 撤回墓碑（仅携带数据集名称，不含表名、模式或访问策略），订阅节点据此立即撤回而无需等待下一次全量对账。

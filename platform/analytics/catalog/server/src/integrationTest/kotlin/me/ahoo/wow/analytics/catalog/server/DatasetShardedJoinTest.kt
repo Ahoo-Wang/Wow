@@ -203,7 +203,7 @@ class DatasetShardedJoinTest {
     private fun setupDistributedFactTables() {
         // C1c + C3: Distributed credits for pre-unnest and post-LEFT-join unnest, partners on opposite shards
         executeBoth(
-            "CREATE TABLE `$DATABASE`.`credits_local` (tenant_id String, credit_id String, state String) " +
+            "CREATE TABLE `$DATABASE`.`credits_local` (tenant_id String, credit_id String, state String, $ACCESS_DDL) " +
                 "ENGINE = MergeTree ORDER BY (tenant_id, credit_id)",
         )
         executeBoth(
@@ -285,7 +285,7 @@ class DatasetShardedJoinTest {
     private fun setupLocalFactTables() {
         // C2c: local pre-unnest on both nodes, empty on ch2
         executeBoth(
-            "CREATE TABLE `$DATABASE`.`credits_local_only` (tenant_id String, credit_id String, state String) " +
+            "CREATE TABLE `$DATABASE`.`credits_local_only` (tenant_id String, credit_id String, state String, $ACCESS_DDL) " +
                 "ENGINE = MergeTree ORDER BY (tenant_id, credit_id)",
         )
         execute(
@@ -310,7 +310,7 @@ class DatasetShardedJoinTest {
 
         // C3: local order notes for post-LEFT-join unnest (empty on ch2)
         executeBoth(
-            "CREATE TABLE `$DATABASE`.`notes_local_only` (tenant_id String, order_id String, state String) " +
+            "CREATE TABLE `$DATABASE`.`notes_local_only` (tenant_id String, order_id String, state String, $ACCESS_DDL) " +
                 "ENGINE = MergeTree ORDER BY (tenant_id, order_id)",
         )
         execute(
@@ -705,6 +705,9 @@ class DatasetShardedJoinTest {
             onSourcing(SourceReviewed)
         }
 
+        fun stateColumns(id: String) = listOf("tenant_id", id, "state", "access").map { SourceColumn(it, "String") } +
+            listOf("access_owner", "access_space").map { SourceColumn(it, "Nullable(String)") }
+
         fun jsonStateSource(
             table: String,
             engine: String,
@@ -762,11 +765,11 @@ class DatasetShardedJoinTest {
             SourceColumn("ver", "UInt32"),
             SourceColumn("tier", "String"),
         )
-        val CREDIT_COLS = listOf(
-            SourceColumn("tenant_id", "String"),
-            SourceColumn("credit_id", "String"),
-            SourceColumn("state", "String"),
-        )
+
+        /** The access columns of a Sink's table, of rows no owner or space holds; an `INSERT` by position skips them. */
+        const val ACCESS_DDL = "access String MATERIALIZED '{}', " +
+            "access_owner Nullable(String) MATERIALIZED NULL, access_space Nullable(String) MATERIALIZED NULL"
+        val CREDIT_COLS = stateColumns("credit_id")
         val CREDIT_PATHS = listOf("state.lines", "state.lines.orderId", "state.lines.tag")
         val CREDIT_PATH_TYPES = listOf(
             SourcePathType("state.lines", SourcePathType.ARRAY, arrayDepth = 0),
@@ -779,11 +782,7 @@ class DatasetShardedJoinTest {
             SourceColumn("order_id", "String"),
             SourceColumn("paid", "Int64"),
         )
-        val NOTE_COLS = listOf(
-            SourceColumn("tenant_id", "String"),
-            SourceColumn("order_id", "String"),
-            SourceColumn("state", "String"),
-        )
+        val NOTE_COLS = stateColumns("order_id")
         val NOTE_PATHS = listOf("state.tags", "state.tags.code")
         val NOTE_PATH_TYPES = listOf(
             SourcePathType("state.tags", SourcePathType.ARRAY, arrayDepth = 0),

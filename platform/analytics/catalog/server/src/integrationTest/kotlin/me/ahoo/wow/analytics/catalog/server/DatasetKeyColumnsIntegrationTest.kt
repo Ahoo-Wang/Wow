@@ -35,6 +35,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
+import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
@@ -108,7 +109,7 @@ class DatasetKeyColumnsIntegrationTest {
         )
         execute(
             "CREATE TABLE $DATABASE.payments (" +
-                "tenant_id String, order_id String, region String, amount Int64, state String" +
+                "tenant_id String, order_id String, region String, amount Int64, state String, $ACCESS_DDL" +
                 ") ENGINE = MergeTree ORDER BY (tenant_id, order_id, region)",
         )
         execute(
@@ -147,10 +148,11 @@ class DatasetKeyColumnsIntegrationTest {
         client.execute(sql).get(1, TimeUnit.MINUTES).close()
     }
 
-    private fun viewExists(view: String): Boolean = client.queryAll(
-        "SELECT count() AS cnt FROM system.tables WHERE database = '$VIEW_DB' AND name = '$view'",
+    /** Whether a view of the shop's [dataset] was created for [version], whatever its definition. */
+    private fun viewExists(dataset: String, version: Int): Boolean = client.queryAll(
+        "SELECT name FROM system.tables WHERE database = '$VIEW_DB'",
         emptyMap<String, Any>(),
-    ).single().getLong("cnt") > 0L
+    ).any { Regex("ds_shop_${dataset}_[0-9a-f]{32}_v$version").matches(it.getString("name")) }
 
     private fun viewColumns(view: String): List<SourceColumn> = client.queryAll(
         "SELECT name, type FROM system.columns WHERE database = '$VIEW_DB' AND table = '$view' ORDER BY position",
@@ -187,6 +189,7 @@ class DatasetKeyColumnsIntegrationTest {
                 DatasetJoin(
                     alias = "p",
                     kind = DatasetJoinKind.LEFT,
+                    accessMode = JoinAccessMode.RESTRICT,
                     on = listOf(
                         DatasetJoinKey("o.tenant_id", "p.tenant_id"),
                         DatasetJoinKey("o.aggregate_id", if (preUnnest) "note.code" else "p.order_id"),
@@ -273,13 +276,13 @@ class DatasetKeyColumnsIntegrationTest {
                 }
             }
 
-            val view = DatasetCompiler.viewOf("shop", dsName, 1)
             val engineAccepted = if (published != null) {
                 engineCanRead(published!!)
             } else {
-                viewExists(view).assert().describedAs("dropped view for ${case.name}").isFalse()
+                viewExists(dsName, 1).assert().describedAs("dropped view for ${case.name}").isFalse()
                 val raw = DatasetCompiler.compile(case.definition, SOURCES, "shop", dsName, 1, database = VIEW_DB)
                     as DatasetCompilation.Compiled
+                val view = raw.artifact.view
                 execute(raw.artifact.ddl)
                 try {
                     engineCanRead(raw.artifact.copy(columns = viewColumns(view)))
@@ -312,6 +315,7 @@ class DatasetKeyColumnsIntegrationTest {
                 DatasetJoin(
                     alias = "pay",
                     kind = DatasetJoinKind.LEFT,
+                    accessMode = JoinAccessMode.RESTRICT,
                     on = listOf(
                         DatasetJoinKey("o.tenant_id", "pay.tenant_id"),
                         DatasetJoinKey("o.aggregate_id", "pay.order_id"),
@@ -348,7 +352,7 @@ class DatasetKeyColumnsIntegrationTest {
                     message.assert().contains("The identity column row_id is Nullable(String)")
                 }
             }
-            viewExists(DatasetCompiler.viewOf("shop", "rollup_keys", 1)).assert().isFalse()
+            viewExists("rollup_keys", 1).assert().isFalse()
 
             whenCommand(ReviseDataset(goodDef)) { expectNoError() }
             whenCommand(PublishDataset) { expectEventTypes(DatasetPublicationRequested::class) }
@@ -412,7 +416,7 @@ class DatasetKeyColumnsIntegrationTest {
                 }
             }
         }
-        viewExists(DatasetCompiler.viewOf("shop", "nullable_scope", 1)).assert().isFalse()
+        viewExists("nullable_scope", 1).assert().isFalse()
     }
 
     @Test
@@ -472,12 +476,16 @@ class DatasetKeyColumnsIntegrationTest {
                 }
             }
         }
-        viewExists(DatasetCompiler.viewOf("shop", "alter_id", 2)).assert().isFalse()
+        viewExists("alter_id", 2).assert().isFalse()
     }
 
     private companion object {
         const val DATABASE = "key_cols_it"
         const val VIEW_DB = "key_cols_ds_it"
+
+        /** The access columns of a Sink's table, of rows no owner or space holds; an `INSERT` by position skips them. */
+        const val ACCESS_DDL = "access String MATERIALIZED '{}', " +
+            "access_owner Nullable(String) MATERIALIZED NULL, access_space Nullable(String) MATERIALIZED NULL"
         val ORDERS_ID = AnalyticsCatalogContext.sourceIdOf("ch", DATABASE, "orders")
         val PAYMENTS_ID = AnalyticsCatalogContext.sourceIdOf("ch", DATABASE, "payments")
         val NULLABLE_TENANT_ID = AnalyticsCatalogContext.sourceIdOf("ch", DATABASE, "nullable_tenant")
@@ -564,6 +572,9 @@ class DatasetKeyColumnsIntegrationTest {
                     SourceColumn("region", "String"),
                     SourceColumn("amount", "Int64"),
                     SourceColumn("state", "String"),
+                    SourceColumn("access", "String"),
+                    SourceColumn("access_owner", "Nullable(String)"),
+                    SourceColumn("access_space", "Nullable(String)"),
                 ),
                 paths = listOf(
                     SourcePathType("state.notes", SourcePathType.ARRAY, arrayDepth = 0),

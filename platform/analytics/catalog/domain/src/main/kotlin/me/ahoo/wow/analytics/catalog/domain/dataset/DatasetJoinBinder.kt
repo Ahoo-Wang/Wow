@@ -98,6 +98,7 @@ internal object DatasetJoinBinder {
             val joinBound = subject != null && source != null && keys.size == join.on.size
             if (join.alias !in joined) {
                 maskLineage.joinProblem(join, source)?.let { problems += it }
+                source?.let { DatasetRowAccess.joinProblem(it, effectiveMode) }?.let { problems += "$what $it" }
                 val check = DatasetRollupJoinGuard.Context(
                     what = what,
                     rollup = rollup,

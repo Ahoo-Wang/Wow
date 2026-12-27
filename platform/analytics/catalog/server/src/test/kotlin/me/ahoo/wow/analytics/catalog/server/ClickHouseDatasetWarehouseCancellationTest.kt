@@ -560,7 +560,7 @@ class ClickHouseDatasetWarehouseCancellationTest {
             }
 
             val rowJson =
-                """{"database":"analytics","name":"orders_dist","engine_full":"Distributed('c','analytics','orders')"}"""
+                """{"database":"analytics","name":"orders_dist","engine":"Distributed","engine_full":"Distributed('c','analytics','orders')"}"""
             val catalogResponse = mockk<QueryResponse>(relaxed = true) {
                 every { inputStream } returns ByteArrayInputStream("$rowJson\n".toByteArray())
             }

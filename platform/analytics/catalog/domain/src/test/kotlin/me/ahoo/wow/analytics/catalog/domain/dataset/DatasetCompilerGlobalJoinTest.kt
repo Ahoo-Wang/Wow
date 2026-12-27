@@ -25,6 +25,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
+import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
@@ -108,6 +109,8 @@ class DatasetCompilerGlobalJoinTest {
                 "w",
                 listOf(DatasetJoinKey("o.tenant", "w.tenant"), DatasetJoinKey("o.member_id", "w.member")),
                 kind,
+                // The orders belong to owners: their totals are joined by an exemption alone.
+                accessMode = JoinAccessMode.REFERENCE_ONLY,
             ),
         ),
         columns = listOf(
@@ -123,7 +126,7 @@ class DatasetCompilerGlobalJoinTest {
             SourceColumn("tenant_id", "String"),
             SourceColumn("id", "String"),
             SourceColumn("state", "String"),
-        )
+        ) + DatasetFixtures.ACCESS_COLUMNS
         onSourcing(
             WowEnrichmentAdopted(
                 connection = "warehouse",

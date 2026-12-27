@@ -359,7 +359,11 @@ internal class ClickHouseSinkRestoreCheck(
             47, // UNKNOWN_IDENTIFIER
         )
 
-        val RESTORE_CHECK_SETTINGS: Map<String, String> = FinalReads.BASE + mapOf(
+        /**
+         * Settings of the restore probes, from no stale replica ([FinalReads.FRESH_REPLICA_SETTINGS]): one that lags may
+         * lack the newest row, the one a restored event log no longer holds.
+         */
+        val RESTORE_CHECK_SETTINGS: Map<String, String> = FinalReads.BASE + FinalReads.FRESH_REPLICA_SETTINGS + mapOf(
             "final" to "0",
             "skip_unavailable_shards" to "0",
             "additional_result_filter" to "",
