@@ -249,6 +249,9 @@ include("d1", "d2")"""
         CHANGE_CONTEXT({ root ->
             ContextsFixture.write(root, "d1/src/main/kotlin/c1/Context.kt", context("c1", "c1", "Orders"))
         }),
+        RENAME_CONTEXT({ root ->
+            ContextsFixture.write(root, "d1/src/main/kotlin/c1/Context.kt", context("c1", "renamed"))
+        }),
 
         // A class a state holds changes: the state's query fields follow it.
         CHANGE_NESTED_TYPE({ root ->

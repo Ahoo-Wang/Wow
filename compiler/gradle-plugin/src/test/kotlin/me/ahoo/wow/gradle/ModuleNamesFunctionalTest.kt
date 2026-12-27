@@ -284,7 +284,9 @@ class ModuleNamesFunctionalTest {
             .buildAndFail()
         result.output.assert().contains(
             "The model provider com.acme.Shop2DomainModelProvider is registered by project ':service-a:domain' and " +
-                "project ':service-b:domain'",
+                "project ':service-b:domain': each module's provider is named after its bounded context and module " +
+                "in the package its models share",
         )
+        result.output.assert().contains("change one context's name")
     }
 }

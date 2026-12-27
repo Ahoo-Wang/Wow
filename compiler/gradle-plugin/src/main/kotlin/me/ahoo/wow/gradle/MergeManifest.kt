@@ -34,7 +34,7 @@ import javax.inject.Inject
 /**
  * Merges every Manifest fragment on the module's runtime class path into the service's `manifest.json`,
  * for offline tools; the runtime merges the same fragments when it starts. A conflict between fragments
- * (`ManifestMerger`) fails the task, and so do two fragments of one name (two modules of one name, from two builds)
+ * (`ManifestMerger`) fails the task, and so do two fragments of one name (two modules of one context and project path, from two builds)
  * and a schema reference no fragment resolves (a module whose fragment was not completed by this plugin). A failure
  * names the projects and modules the fragments come from ([owners]). It runs in an isolated worker with the tools, like [GenerateManifestFragment].
  */

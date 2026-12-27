@@ -575,6 +575,27 @@ class TravellingUpgradesTest {
     }
 
     @Test
+    fun `floors are written under the bounded context and module path when wow manifest module is set`() {
+        val domain = domain(
+            """
+            @Upgrade(event = Entered::class, from = 1)
+            fun addFields(node: ObjectNode): ObjectNode = node.put("currency", "CNY").put("source", "unknown")
+            """,
+        )
+        val (compilation, result) = compileModelAgainst(
+            "generate",
+            mapOf("wow.manifest.module" to "domain"),
+            listOf(api(revision = 2, body = "")),
+            ManifestFragmentFixtures.context,
+            domain,
+        )
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        val nested = compilation.workingDir.walkTopDown()
+            .single { it.invariantSeparatorsPath.endsWith("META-INF/wow/event-upgrades/shop/domain.json") }
+        nested.readText().replace(Regex("\\s+"), "").assert().isEqualTo("""{"shop.ledger.Entered":2}""")
+    }
+
+    @Test
     fun `no floor is listed for an event whose class the module compiles`() {
         val (compilation, result) = compileModelAgainst(
             "generate",

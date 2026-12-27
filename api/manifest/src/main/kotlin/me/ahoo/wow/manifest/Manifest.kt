@@ -135,7 +135,7 @@ class Manifest @InternalWowApi constructor(
 
         /**
          * Where a module lists, beside its fragment, the earliest revision a typed consumer of another context reads of
-         * each of its events whose class comes from a dependency, its api module (`<module>.json`,
+         * each of its events whose class comes from a dependency, its api module (`<context>/<module>.json`,
          * `context.aggregate.Event` to that revision, the event's own when its class carries no `@Upgrade` function;
          * none when no event's does): what the compiler writes and the Manifest gate reads (#7644).
          */

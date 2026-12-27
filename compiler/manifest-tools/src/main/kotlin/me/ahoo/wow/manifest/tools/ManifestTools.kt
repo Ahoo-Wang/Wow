@@ -192,9 +192,8 @@ object ManifestTools {
 
     /**
      * Fails when two owners of the [classpath] entries register one model provider class: a module's provider is named
-     * after its module (`OrdersDomainModelProvider` of both `orders/domain` and `orders-domain`) in the package its
-     * models share, so two modules of one package and one such name give one class, and `ServiceLoader` loads one of
-     * them: the other module's models would not be bound. The build refuses them, naming both owners.
+     * after its bounded context and module (`Shop2DomainModelProvider` of `shop-2` + `:domain` and `shop2` + `:domain`)
+     * in its models' package, so `ServiceLoader` would load only one and leave the other unbound; both owners are named.
      */
     internal fun checkModelProviders(classpath: List<File>, owners: Map<String, String>) {
         val registered = classpath.flatMap { entry ->
@@ -204,8 +203,9 @@ object ManifestTools {
         check(registered.isEmpty()) {
             registered.entries.joinToString("\n") { (provider, registrants) ->
                 "The model provider $provider is registered by ${registrants.joinToString(" and ")}: each module's " +
-                    "provider is named after its module in the package its models share, so one of them would not " +
-                    "be bound. Move one module's models to another package, or rename one of the projects."
+                    "provider is named after its bounded context and module in the package its models share, so one " +
+                    "of them would not be bound. Move one module's models to another package, change one context's " +
+                    "name, or rename one of the projects."
             }
         }
     }
