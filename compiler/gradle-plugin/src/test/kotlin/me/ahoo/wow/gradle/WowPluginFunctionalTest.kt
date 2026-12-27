@@ -501,8 +501,11 @@ class WowPluginFunctionalTest {
         (addItem["required"] as List<*>).assert().containsExactlyInAnyOrder("sku", "price")
         ((defs["shop.cart.ItemPut"] as Map<*, *>)["properties"] as Map<*, *>).keys.assert()
             .containsExactlyInAnyOrder("sku", "quantity")
-        // Money is written by @JsonValue: its schema is the declared override.
+        // Money is written by @JsonValue: its schema is the declared override, referenced from $defs.
         (addItem["properties"] as Map<*, *>)["price"].assert().isEqualTo(
+            mapOf("\$ref" to "#/\$defs/shop.Money")
+        )
+        defs["shop.Money"].assert().isEqualTo(
             mapOf("type" to "string", "pattern" to "^[0-9]+$", "x-wow-class" to "sample.Money")
         )
         defs.keys.assert().contains("shop.cart", "billing.account", "billing.account.OpenAccount")
