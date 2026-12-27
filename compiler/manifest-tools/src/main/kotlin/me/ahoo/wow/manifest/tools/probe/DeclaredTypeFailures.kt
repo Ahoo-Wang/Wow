@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools.probe
 
 import me.ahoo.wow.manifest.tools.model.attempt
 import me.ahoo.wow.manifest.tools.model.isValueClass
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.DatabindException
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.ValueDeserializer
@@ -29,16 +30,18 @@ import tools.jackson.databind.exc.InvalidDefinitionException
 import tools.jackson.databind.exc.InvalidFormatException
 import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.exc.ValueInstantiationException
+import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.json.JsonMapper
 
 /**
  * Failure classification decision table for [DeclaredTypeProbe] (#10389):
- * 1. Identify a failing sibling property from [DatabindException.getPath] so sibling failures warn instead of blaming
- *    the target property.
+ * 1. Identify a failing property from [DatabindException.getPath] (or detect a pathless [JacksonException] / creator
+ *    failure on an owner containing synthetic text) so sibling failures warn instead of blaming the target.
  * 2. Always refuse structural/missing-reader failures and Jackson default-reader shape mismatches (including a
  *    [StdConvertingDeserializer]'s built-in delegate rejecting the written JSON shape).
- * 3. Treat domain creator/constructor [ValueInstantiationException]s and custom deserializers/converters (unwrapping
- *    [TypeWrappedDeserializer] and platform [DelegatingDeserializer]s) as custom codecs eligible for synthetic retry.
+ * 3. Treat domain creator/constructor [ValueInstantiationException]s, validating value classes, and custom
+ *    deserializers/converters (resolved on the concrete `instanceType` via `findContextualValueDeserializer`) as
+ *    custom codecs eligible for synthetic retry.
  */
 internal object DeclaredTypeFailures {
     fun isHardRefuse(failure: Throwable): Boolean =
@@ -65,27 +68,29 @@ internal object DeclaredTypeFailures {
 
     @Suppress("LongParameterList", "ReturnCount")
     fun isCustomReader(
-        wireType: JavaType,
+        instanceType: JavaType,
         reader: JsonMapper,
         propWireName: String?,
         propType: JavaType?,
+        propMember: AnnotatedMember?,
         isAnyEntry: Boolean,
         failure: Throwable,
     ): Boolean {
-        val targetType = propType ?: wireType
+        val targetType = propType ?: instanceType
         if (hasCause(failure) { it is ValueInstantiationException }) return true
         if (isForeignShapeMismatch(failure, targetType)) return false
         if (targetType.rawClass.isValueClass() && !isPlainShapeMismatch(failure) && failure !is InvalidFormatException) {
             return true
         }
         if (isAnyEntry) return true
-        val deserializer = resolveDeserializer(wireType, reader, propWireName) ?: return false
+        if (hasCustomKeyReader(reader, propMember) || hasCustomContentReader(reader, propMember)) return true
+        val deserializer = resolveDeserializer(instanceType, reader, propWireName) ?: return false
         return isCustomDeserializer(deserializer, targetType, reader, failure)
     }
 
     fun isMissingReaderFailure(
         failure: Throwable,
-        wireType: JavaType,
+        instanceType: JavaType,
         reader: JsonMapper,
         propWireName: String?,
         isAnyEntry: Boolean,
@@ -93,23 +98,26 @@ internal object DeclaredTypeFailures {
         if (failure is NotImplementedError || failure is InvalidDefinitionException) return true
         if (failure is InvalidFormatException || failure is ValueInstantiationException) return false
         if (failure !is MismatchedInputException || isAnyEntry) return false
-        val deserializer = unwrap(resolveDeserializer(wireType, reader, propWireName))
+        val deserializer = unwrap(resolveDeserializer(instanceType, reader, propWireName))
         return deserializer == null || deserializer is AbstractDeserializer || deserializer is BeanDeserializerBase
     }
 
     /**
      * Whether [value] holds synthetic probe text visible to the codec that failed: for a standard [MapDeserializer]
-     * whose custom reader is only on its values (`contentUsing`), ignores the synthetic map key `"__wow_probe__"`.
+     * with no custom key reader (only `contentUsing` on values), ignores the synthetic map key `"__wow_probe__"`.
      */
+    @Suppress("LongParameterList")
     fun hasSyntheticTextForCodec(
         value: Any?,
-        wireType: JavaType,
+        instanceType: JavaType,
         reader: JsonMapper,
         propWireName: String?,
+        propMember: AnnotatedMember?,
         writing: Boolean,
     ): Boolean {
-        if (!writing && value is Map<*, *> && propWireName != null) {
-            val deserializer = resolveDeserializer(wireType, reader, propWireName)
+        val mapRead = !writing && value is Map<*, *> && propWireName != null
+        if (mapRead && !hasCustomKeyReader(reader, propMember)) {
+            val deserializer = resolveDeserializer(instanceType, reader, propWireName)
             if (deserializer is MapDeserializer && isPlatformDeserializer(deserializer)) {
                 return value.values.any { DeclaredTypeVariants.valueContainsSyntheticText(it) }
             }
@@ -117,12 +125,30 @@ internal object DeclaredTypeFailures {
         return DeclaredTypeVariants.valueContainsSyntheticText(value)
     }
 
+    private fun hasCustomKeyReader(reader: JsonMapper, propMember: AnnotatedMember?): Boolean {
+        if (propMember == null) return false
+        val config = reader.deserializationConfig()
+        return attempt { config.annotationIntrospector.findKeyDeserializer(config, propMember) } != null
+    }
+
+    private fun hasCustomContentReader(reader: JsonMapper, propMember: AnnotatedMember?): Boolean {
+        if (propMember == null) return false
+        val config = reader.deserializationConfig()
+        val intro = config.annotationIntrospector
+        return attempt {
+            intro.findContentDeserializer(config, propMember) != null ||
+                intro.findDeserializationContentConverter(config, propMember) != null
+        } == true
+    }
+
     private fun resolveDeserializer(
-        wireType: JavaType,
+        instanceType: JavaType,
         reader: JsonMapper,
         propWireName: String?,
     ): ValueDeserializer<*>? {
-        val root = unwrap(attempt { reader._deserializationContext().findContextualValueDeserializer(wireType, null) })
+        val root = unwrap(
+            attempt { reader._deserializationContext().findContextualValueDeserializer(instanceType, null) },
+        )
         if (propWireName == null) return root
         val bean = root as? BeanDeserializerBase ?: return null
         val prop = (bean.properties().asSequence() + bean.creatorProperties().asSequence())
@@ -193,10 +219,18 @@ internal object DeclaredTypeFailures {
             failure !is InvalidFormatException &&
             failure.cause == null
 
-    /** A plain shape mismatch on a delegate/target type other than [targetType] (e.g. converter or ctxt.readValue). */
-    private fun isForeignShapeMismatch(failure: Throwable, targetType: JavaType): Boolean =
-        isPlainShapeMismatch(failure) &&
-            (failure as MismatchedInputException).targetType?.let { it != targetType.rawClass } == true
+    /** A plain shape mismatch on a type other than [targetType] or its element/key/referenced types. */
+    private fun isForeignShapeMismatch(failure: Throwable, targetType: JavaType): Boolean {
+        if (!isPlainShapeMismatch(failure)) return false
+        val failedType = (failure as MismatchedInputException).targetType ?: return false
+        val ownTypes = listOfNotNull(
+            targetType.rawClass,
+            targetType.contentType?.rawClass,
+            targetType.keyType?.rawClass,
+            targetType.referencedType?.rawClass,
+        )
+        return ownTypes.none { it == failedType || it.isAssignableFrom(failedType) }
+    }
 
     private fun isPlatformDeserializer(deserializer: ValueDeserializer<*>): Boolean {
         val name = deserializer.javaClass.name
@@ -213,4 +247,9 @@ internal object DeclaredTypeFailures {
         }
         return false
     }
+
+    /** True when [failure] is a pathless [JacksonException] or creator error whose source may be a sibling member. */
+    fun isPathlessOwnerFailure(failure: Throwable): Boolean =
+        failingTopProperty(failure) == null &&
+            (failure is JacksonException || hasCause(failure) { it is JacksonException })
 }

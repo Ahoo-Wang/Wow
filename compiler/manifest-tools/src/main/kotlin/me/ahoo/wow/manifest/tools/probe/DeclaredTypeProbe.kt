@@ -22,6 +22,7 @@ import me.ahoo.wow.manifest.tools.probe.DeclaredTypeSamples.Sample
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.json.JsonMapper
 import java.lang.reflect.Modifier
 import java.util.Optional
@@ -47,6 +48,7 @@ internal object DeclaredTypeProbe {
         val propType: JavaType,
         val expectedValue: Any?,
         val readProperty: (Any) -> Any?,
+        val propMember: AnnotatedMember? = null,
         val isAnyEntry: Boolean = false,
     )
 
@@ -200,6 +202,7 @@ internal object DeclaredTypeProbe {
                         target.propType,
                         populated.expectedValue,
                         populated.readProperty,
+                        propMember = target.propMember,
                     ),
                     unprobedKey = key,
                     unprobedLabel = label,
@@ -240,7 +243,7 @@ internal object DeclaredTypeProbe {
                 wireName = ANY_ENTRY_KEY,
                 propType = target.entryType,
                 expectedValue = entry.value,
-                readProperty = { owner -> DeclaredTypeVariants.readAnyEntry(owner, ANY_ENTRY_KEY) },
+                readProperty = { owner -> DeclaredTypeVariants.readAnyEntry(owner, ANY_ENTRY_KEY)?.value },
                 isAnyEntry = true,
             )
             val outcome = probe(
@@ -367,6 +370,13 @@ internal object DeclaredTypeProbe {
         unprobedLabel: String,
     ): Outcome {
         if (propertyCheck != null) {
+            if (propertyCheck.isAnyEntry && DeclaredTypeVariants.readAnyEntry(actual, ANY_ENTRY_KEY) == null) {
+                return Outcome.Unprobed(
+                    unprobedKey,
+                    unprobedLabel,
+                    "the owner's @JsonAnyGetter map could not be read back after round trip",
+                )
+            }
             val actualProp = attempt { propertyCheck.readProperty(actual) }
             if (StateSnapshotProbe.valuesEqual(actualProp, propertyCheck.expectedValue)) return Outcome.Passed
             if (DeclaredTypeVariants.isDiscreteIdentity(propertyCheck.expectedValue)) {
@@ -431,13 +441,13 @@ internal object DeclaredTypeProbe {
                 sample,
             )
         }
-        siblingFailureOutcome(failure, propertyCheck, unprobedKey, unprobedLabel)?.let {
+        siblingFailureOutcome(failure, sample, propertyCheck, unprobedKey, unprobedLabel)?.let {
             return ProbeResult(it, sample)
         }
         val hardRefuse = DeclaredTypeFailures.isHardRefuse(failure)
         val missingReader = !writing && DeclaredTypeFailures.isMissingReaderFailure(
             failure,
-            target.wireType,
+            target.instanceType,
             reader,
             propertyCheck?.wireName,
             propertyCheck?.isAnyEntry == true,
@@ -462,20 +472,35 @@ internal object DeclaredTypeProbe {
 
     private fun siblingFailureOutcome(
         failure: Throwable,
+        sample: Sample,
         propertyCheck: PropertyCheck?,
         unprobedKey: String,
         unprobedLabel: String,
     ): Outcome? {
-        if (propertyCheck == null || propertyCheck.isAnyEntry) return null
-        val failingProp = DeclaredTypeFailures.failingTopProperty(failure) ?: return null
-        if (failingProp == propertyCheck.wireName || failingProp == propertyCheck.internalName) return null
-        return Outcome.Unprobed(
-            unprobedKey,
-            unprobedLabel,
-            "a sibling property ($failingProp) failed during owner round trip (${UnprobedClasses.summary(failure)})",
-        )
+        if (propertyCheck == null || DeclaredTypeFailures.isHardRefuse(failure)) return null
+        val failingProp = DeclaredTypeFailures.failingTopProperty(failure)
+        if (failingProp != null) {
+            if (failingProp == propertyCheck.wireName || failingProp == propertyCheck.internalName) return null
+            return Outcome.Unprobed(
+                unprobedKey,
+                unprobedLabel,
+                "a sibling property ($failingProp) failed during owner round trip " +
+                    "(${UnprobedClasses.summary(failure)})",
+            )
+        }
+        if (DeclaredTypeFailures.isPathlessOwnerFailure(failure) &&
+            DeclaredTypeVariants.valueContainsSyntheticText(sample.value)
+        ) {
+            return Outcome.Unprobed(
+                unprobedKey,
+                unprobedLabel,
+                "owner round trip failed without a target property path (${UnprobedClasses.summary(failure)})",
+            )
+        }
+        return null
     }
 
+    @Suppress("LongParameterList")
     private fun isSyntheticFormatRejection(
         failure: Throwable,
         sample: Sample,
@@ -488,17 +513,19 @@ internal object DeclaredTypeProbe {
         val value = propertyCheck?.expectedValue ?: sample.value
         val hasSynthetic = retrying || DeclaredTypeFailures.hasSyntheticTextForCodec(
             value,
-            target.wireType,
+            target.instanceType,
             reader,
             propertyCheck?.wireName,
+            propertyCheck?.propMember,
             writing,
         )
         if (!hasSynthetic) return false
         return writing || DeclaredTypeFailures.isCustomReader(
-            target.wireType,
+            target.instanceType,
             reader,
             propertyCheck?.wireName,
             propertyCheck?.propType,
+            propertyCheck?.propMember,
             propertyCheck?.isAnyEntry == true,
             failure,
         )
@@ -547,6 +574,7 @@ internal object DeclaredTypeProbe {
                     propertyCheck.propType,
                     altProp,
                     propertyCheck.readProperty,
+                    propMember = propertyCheck.propMember,
                 )
                 val result = probe(target, altOwner, altCheck, unprobedKey, unprobedLabel, allowRetry = false)
                 if (result.outcome is Outcome.Passed || result.outcome is Outcome.Refused) return result

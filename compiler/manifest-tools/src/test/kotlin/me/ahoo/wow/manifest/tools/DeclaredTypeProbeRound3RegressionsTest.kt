@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
@@ -27,6 +29,7 @@ import org.junit.jupiter.api.assertThrows
 import tools.jackson.core.JsonGenerator
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.KeyDeserializer
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.ValueSerializer
@@ -36,6 +39,8 @@ import tools.jackson.databind.ser.std.ToStringSerializer
 import tools.jackson.databind.util.StdConverter
 import java.math.BigDecimal
 import java.util.Currency
+import java.util.Optional
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Round 3 regression tests for [me.ahoo.wow.manifest.tools.probe.DeclaredTypeProbe] (#10389):
@@ -360,5 +365,359 @@ class DeclaredTypeProbeRound3RegressionsTest {
                 mapOf("${ValuesOnlyMapPropState::class.java.name}#byCurrency" to arraySchema),
             ).complete(stateFragment(ValuesOnlyMapPropState::class.java))
         }.message.assert().contains("does not preserve member key")
+    }
+
+    // --- F18 (Round 4): pathless sibling StreamReadException, owner @JsonCreator, any-setter sibling, keyUsing ---
+    class RawNumberStringWriter : ValueSerializer<String>() {
+        override fun serialize(value: String, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeNumber(value)
+        }
+    }
+
+    class RawNumberStringReader : ValueDeserializer<String>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): String = p.decimalValue.toPlainString()
+    }
+
+    class OrderWithRawSibling(
+        val id: String,
+        @param:JsonSerialize(using = RawNumberStringWriter::class)
+        @param:JsonDeserialize(using = RawNumberStringReader::class)
+        val amount: String,
+        @field:JsonSerialize(using = ToStringSerializer::class)
+        @param:JsonDeserialize(using = LongFromStringReader::class)
+        val no: Long,
+    )
+
+    class OwnerCreatorOrder(
+        val id: String,
+        val country: String,
+        @field:JsonSerialize(using = ToStringSerializer::class)
+        @param:JsonDeserialize(using = LongFromStringReader::class)
+        val no: Long,
+    ) {
+        companion object {
+            @JvmStatic
+            @JsonCreator
+            fun of(
+                @JsonProperty("id") id: String,
+                @JsonProperty("country") country: String,
+                @JsonProperty("no") @JsonDeserialize(using = LongFromStringReader::class) no: Long,
+            ): OwnerCreatorOrder {
+                require(country.length == 2) { "need ISO-2" }
+                return OwnerCreatorOrder(id, country, no)
+            }
+        }
+    }
+
+    class SafeBadgeWriter : ValueSerializer<SafeBadge>() {
+        override fun serialize(value: SafeBadge, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeNumber(value.rank)
+        }
+    }
+
+    class SafeBadgeReader : ValueDeserializer<SafeBadge>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): SafeBadge = SafeBadge(p.intValue)
+    }
+
+    @JsonSerialize(using = SafeBadgeWriter::class)
+    data class SafeBadge(val rank: Int)
+
+    class AnySetterWithSiblingCountry(val id: String, val country: StrictCountry) {
+        private val extras = LinkedHashMap<String, SafeBadge>()
+
+        @JsonAnyGetter
+        fun all(): Map<String, SafeBadge> = extras
+
+        @JsonAnySetter
+        @JsonDeserialize(contentUsing = SafeBadgeReader::class)
+        fun put(name: String, badge: SafeBadge) {
+            extras[name] = badge
+        }
+    }
+
+    class CurrencyKeyReader : KeyDeserializer() {
+        override fun deserializeKey(key: String, ctxt: DeserializationContext): Any {
+            Currency.getInstance(key)
+            return key
+        }
+    }
+
+    class CurrencyKeyMapState(
+        val id: String,
+        @param:JsonDeserialize(keyUsing = CurrencyKeyReader::class)
+        val rates: Map<String, BigDecimal>,
+    )
+
+    @Test
+    fun `F18 warns on pathless StreamReadException sibling, validating owner creator, any-setter sibling, and keyUsing map`() {
+        val rawWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${OrderWithRawSibling::class.java.name}#amount" to """{"type":"number"}""",
+                "${OrderWithRawSibling::class.java.name}#no" to stringSchema,
+            ),
+            WrittenModels(),
+            rawWarnings::add,
+        ).complete(stateFragment(OrderWithRawSibling::class.java))
+        rawWarnings.any { "${OrderWithRawSibling::class.java.name}#no" in it }.assert().isTrue()
+
+        val creatorWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${OwnerCreatorOrder::class.java.name}#no" to stringSchema),
+            WrittenModels(),
+            creatorWarnings::add,
+        ).complete(stateFragment(OwnerCreatorOrder::class.java))
+        creatorWarnings.any { "${OwnerCreatorOrder::class.java.name}#no" in it }.assert().isTrue()
+
+        val anyWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                StrictCountry::class.java.name to stringSchema,
+                SafeBadge::class.java.name to """{"type":"integer","format":"int32"}""",
+            ),
+            WrittenModels(),
+            anyWarnings::add,
+        ).complete(stateFragment(AnySetterWithSiblingCountry::class.java))
+        anyWarnings.any { AnySetterWithSiblingCountry::class.java.name in it }.assert().isTrue()
+
+        val keyWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${CurrencyKeyMapState::class.java.name}#rates" to objectSchema),
+            WrittenModels(),
+            keyWarnings::add,
+        ).complete(stateFragment(CurrencyKeyMapState::class.java))
+        keyWarnings.any { "${CurrencyKeyMapState::class.java.name}#rates" in it }.assert().isTrue()
+    }
+
+    // --- F19 (Round 4): converter-read subtype with @JsonTypeInfo & container contentUsing reportInputMismatch ---
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    @JsonSubTypes(JsonSubTypes.Type(TypedPayment.Card::class, name = "card"))
+    sealed interface TypedPayment {
+        @JsonSerialize(using = TypedCardWriter::class)
+        @JsonDeserialize(converter = TextToCard::class)
+        data class Card(val code: String) : TypedPayment
+    }
+
+    class TypedCardWriter : ValueSerializer<TypedPayment.Card>() {
+        override fun serialize(value: TypedPayment.Card, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.code)
+        }
+
+        override fun serializeWithType(
+            value: TypedPayment.Card,
+            gen: JsonGenerator,
+            ctxt: SerializationContext,
+            typeSer: tools.jackson.databind.jsontype.TypeSerializer,
+        ) {
+            val typeId = typeSer.typeId(value, tools.jackson.core.JsonToken.VALUE_STRING)
+            val id = typeSer.writeTypePrefix(gen, ctxt, typeId)
+            serialize(value, gen, ctxt)
+            typeSer.writeTypeSuffix(gen, ctxt, id)
+        }
+    }
+
+    class TextToCard : StdConverter<String, TypedPayment.Card>() {
+        override fun convert(value: String): TypedPayment.Card {
+            require(value.length == 2) { "need ISO-2" }
+            return TypedPayment.Card(value)
+        }
+    }
+
+    class TypedPaymentState(val id: String, val payment: TypedPayment)
+
+    class MismatchElementWriter : ValueSerializer<MismatchElement>() {
+        override fun serialize(value: MismatchElement, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.raw)
+        }
+    }
+
+    class MismatchElementReader : ValueDeserializer<MismatchElement>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): MismatchElement {
+            val raw = p.string
+            if (!raw.startsWith("ACME-")) {
+                ctxt.reportInputMismatch<MismatchElement>(MismatchElement::class.java, "need ACME-")
+            }
+            return MismatchElement(raw)
+        }
+    }
+
+    @JsonSerialize(using = MismatchElementWriter::class)
+    data class MismatchElement(val raw: String)
+
+    class MismatchListState(
+        val id: String,
+        @param:JsonDeserialize(contentUsing = MismatchElementReader::class)
+        val items: List<MismatchElement>,
+    )
+
+    class MismatchOptionalState(
+        val id: String,
+        @param:JsonDeserialize(contentUsing = MismatchElementReader::class)
+        val item: Optional<MismatchElement>,
+    )
+
+    @Test
+    fun `F19 retries converter-read polymorphic subtype cleanly and warns on container element reportInputMismatch`() {
+        val polyWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(TypedPayment.Card::class.java.name to stringSchema),
+            WrittenModels(),
+            polyWarnings::add,
+        ).complete(stateFragment(TypedPaymentState::class.java))
+        polyWarnings.assert().isEmpty()
+
+        val listWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(MismatchElement::class.java.name to stringSchema),
+            WrittenModels(),
+            listWarnings::add,
+        ).complete(stateFragment(MismatchListState::class.java))
+        listWarnings.any { "${MismatchListState::class.java.name}#items" in it }.assert().isTrue()
+
+        val optWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(MismatchElement::class.java.name to stringSchema),
+            WrittenModels(),
+            optWarnings::add,
+        ).complete(stateFragment(MismatchOptionalState::class.java))
+        optWarnings.any { "${MismatchOptionalState::class.java.name}#item" in it }.assert().isTrue()
+    }
+
+    // --- F23 + coverage: private-field @JsonAnyGetter/@JsonAnySetter with enum entry, unbuilt/omitted any-entry, Java classes ---
+    enum class BadgeKind { GOLD, SILVER }
+
+    class BadgeKindWriter : ValueSerializer<BadgeKind>() {
+        override fun serialize(value: BadgeKind, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.name.lowercase())
+        }
+    }
+
+    class BadgeKindReader : ValueDeserializer<BadgeKind>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): BadgeKind =
+            BadgeKind.valueOf(p.string.uppercase())
+    }
+
+    @JsonSerialize(using = FieldAnyEnumWriter::class)
+    enum class FieldAnyEnum { GOLD, SILVER }
+
+    class FieldAnyEnumWriter : ValueSerializer<FieldAnyEnum>() {
+        override fun serialize(value: FieldAnyEnum, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.name.lowercase())
+        }
+    }
+
+    class FieldAnyEnumReader : ValueDeserializer<FieldAnyEnum>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): FieldAnyEnum =
+            FieldAnyEnum.valueOf(p.string.uppercase())
+    }
+
+    class PrivateFieldAnyMapState(val id: String = "i") {
+        @field:JsonAnyGetter
+        @field:JsonAnySetter
+        @field:JsonDeserialize(contentUsing = FieldAnyEnumReader::class)
+        private val extra: MutableMap<String, FieldAnyEnum> = LinkedHashMap()
+    }
+
+    interface UnbuiltAnyEntry
+
+    class UnbuiltAnyEntryReader : ValueDeserializer<UnbuiltAnyEntry>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UnbuiltAnyEntry = error("unused")
+    }
+
+    class UnbuiltAnySetterState(val id: String = "i") {
+        private val extra = LinkedHashMap<String, UnbuiltAnyEntry>()
+
+        @JsonAnyGetter
+        fun all(): Map<String, UnbuiltAnyEntry> = extra
+
+        @JsonAnySetter
+        @JsonDeserialize(contentUsing = UnbuiltAnyEntryReader::class)
+        fun put(name: String, entry: UnbuiltAnyEntry) {
+            extra[name] = entry
+        }
+    }
+
+    class OmittingAnySetterState(val id: String = "i") {
+        @JsonAnyGetter
+        fun all(): Map<String, SafeBadge> = emptyMap()
+
+        @JsonAnySetter
+        @JsonDeserialize(contentUsing = SafeBadgeReader::class)
+        fun put(@Suppress("UNUSED_PARAMETER") name: String, @Suppress("UNUSED_PARAMETER") badge: SafeBadge) = Unit
+    }
+
+    class RefDiscreteEnumState(
+        val id: String,
+        @param:JsonSerialize(contentUsing = BadgeKindWriter::class)
+        @param:JsonDeserialize(contentUsing = BadgeKindReader::class)
+        val opt: Optional<BadgeKind>,
+        @param:JsonSerialize(contentUsing = BadgeKindWriter::class)
+        @param:JsonDeserialize(contentUsing = BadgeKindReader::class)
+        val ref: AtomicReference<BadgeKind>,
+    )
+
+    class LossyJavaClassState(val id: String, val money: JavaDeclaredRecord.LossyJavaClass)
+
+    @Test
+    fun `F23 reads private-field any-getter cleanly and exercises Java non-record owners and any-setter edge cases`() {
+        val fieldWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(FieldAnyEnum::class.java.name to stringSchema),
+            WrittenModels(),
+            fieldWarnings::add,
+        ).complete(stateFragment(PrivateFieldAnyMapState::class.java))
+        fieldWarnings.assert().isEmpty()
+
+        val unbuiltWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(UnbuiltAnyEntry::class.java.name to objectSchema),
+            WrittenModels(),
+            unbuiltWarnings::add,
+        ).complete(stateFragment(UnbuiltAnySetterState::class.java))
+        unbuiltWarnings.any { UnbuiltAnySetterState::class.java.name in it }.assert().isTrue()
+
+        val omittedWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(SafeBadge::class.java.name to """{"type":"integer","format":"int32"}"""),
+            WrittenModels(),
+            omittedWarnings::add,
+        ).complete(stateFragment(OmittingAnySetterState::class.java))
+        omittedWarnings.any { OmittingAnySetterState::class.java.name in it }.assert().isTrue()
+
+        val refWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${RefDiscreteEnumState::class.java.name}#opt" to stringSchema,
+                "${RefDiscreteEnumState::class.java.name}#ref" to stringSchema,
+            ),
+            WrittenModels(),
+            refWarnings::add,
+        ).complete(stateFragment(RefDiscreteEnumState::class.java))
+        refWarnings.assert().isEmpty()
+
+        assertThrows<IllegalStateException>("FinalEnumHolder") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${JavaDeclaredRecord.FinalEnumHolder::class.java.name}#level" to stringSchema),
+            ).complete(stateFragment(JavaDeclaredRecord.FinalEnumHolder::class.java))
+        }.message.assert().contains("enum constant HIGH", "broken level")
+
+        assertThrows<IllegalStateException>("LossyJavaClass") {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(JavaDeclaredRecord.LossyJavaClass::class.java.name to """{"type":"integer","format":"int64"}"""),
+            ).complete(stateFragment(LossyJavaClassState::class.java))
+        }.message.assert().contains("does not preserve member currency")
     }
 }

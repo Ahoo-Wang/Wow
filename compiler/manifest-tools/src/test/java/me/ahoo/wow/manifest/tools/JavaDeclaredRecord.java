@@ -140,4 +140,38 @@ public record JavaDeclaredRecord(String code, int count) {
         SealedKind kind
     ) {
     }
+
+    /** Non-record Java class with public parameterized constructor and declared enum property. */
+    public static final class FinalEnumHolder {
+        public final String id;
+        @JsonSerialize(using = LevelWriter.class)
+        @JsonDeserialize(using = BrokenLevelReader.class)
+        public final Level level;
+
+        public FinalEnumHolder(String id, Level level) {
+            this.id = id;
+            this.level = level;
+        }
+    }
+
+    /** Non-record Java class with public constructor whose custom codec drops currency. */
+    public static final class LossyJavaClass {
+        public final String currency;
+        public final long cents;
+
+        public LossyJavaClass(String currency, long cents) {
+            this.currency = currency;
+            this.cents = cents;
+        }
+
+        @JsonValue
+        public long wire() {
+            return cents;
+        }
+
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static LossyJavaClass of(long cents) {
+            return new LossyJavaClass("USD", cents);
+        }
+    }
 }

@@ -390,14 +390,18 @@ internal object DeclaredTypeVariants {
         return if (ok) Sample(owner.value, owner.trusted && entry.trusted) else null
     }
 
-    /** Reads [key] back from [owner]'s `@JsonAnyGetter` map if present (#10389). */
-    fun readAnyEntry(owner: Any, key: String): Any? {
+    /** Holder distinguishing an unreadable `@JsonAnyGetter` (`null`) from a readable entry (`AnyRead(value)`). */
+    class AnyRead(val value: Any?)
+
+    /** Reads [key] back from [owner]'s `@JsonAnyGetter` map after opening access, or `null` if unreadable (#10389). */
+    fun readAnyEntry(owner: Any, key: String): AnyRead? {
         val type = StateJson.mapper.constructType(owner.javaClass)
         val getter = attempt {
             StateJson.mapper._serializationContext().introspectBeanDescription(type).findAnyGetter()
         } ?: return null
-        val map = attempt { getter.getValue(owner) as? Map<*, *> }
-        return map?.get(key)
+        attempt { getter.fixAccess(true) }
+        val map = attempt { getter.getValue(owner) as? Map<*, *> } ?: return null
+        return AnyRead(map[key])
     }
 
     /** Alternative domain-shaped string instances for retrying a format-checking codec (#10389). */
