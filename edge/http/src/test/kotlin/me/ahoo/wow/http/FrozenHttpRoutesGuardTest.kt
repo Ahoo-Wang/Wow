@@ -19,6 +19,8 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.lifecycle.TransferOwner
+import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.ScheduleRule
@@ -43,7 +45,18 @@ import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.query.backend.QueryBackendStorages
+import me.ahoo.wow.query.dataset.DatasetQueryGateways
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.policy.OwnerRestrictions
+import me.ahoo.wow.query.policy.QueryOwnership
+import me.ahoo.wow.query.policy.ScopeQueryPolicy
+import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QuerySchemaCatalog
+import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.ClusterMembers
 import me.ahoo.wow.runtime.cluster.ForwardReply
@@ -73,8 +86,7 @@ import kotlin.io.path.writeText
  * Golden fail-on-change guard for frozen non-experimental HTTP routes, internal/node control routes, and header names
  * (#8631):
  * - Walks every route registered on the public [wowRoutes] router via [RouterFunctions.Visitor] and asserts exact
- *   bidirectional parity with `GET /wow/openapi` (excluding experimental dataset and ops surfaces, and the context
- *   404 catch-all).
+ *   bidirectional parity with `GET /wow/openapi` (excluding experimental ops surfaces, and the context 404 catch-all).
  * - Pins the sorted public route inventory and OpenAPI operationIds in a golden snapshot.
  * - Pins the frozen internal/node route paths and wire payloads (`GET /wow/internal/members`, `GET /wow/node/standby`,
  *   `POST /wow/node/activate`, plus forward/signals paths) and frozen `Wow-*` header names (`Wow-Call`, `Wow-Reveal`,
@@ -98,6 +110,7 @@ class FrozenHttpRoutesGuardTest {
             HttpQueries(
                 snapshots = listOf(cartSnapshots(snapshots, manifest = manifest)),
                 events = listOf(cartEvents(log, manifest = manifest)),
+                datasets = datasets(),
                 displayShared = false,
             )
         }
@@ -270,8 +283,43 @@ class FrozenHttpRoutesGuardTest {
         return routes
     }
 
-    private fun isExperimental(path: String): Boolean =
-        path == WowPaths.DATASETS || path.startsWith("${WowPaths.DATASETS}/") || path.startsWith("/wow/ops")
+    /** Whether [path] is one of the ops routes, the only public ones that are `@ExperimentalWowApi` (D374). */
+    private fun isExperimental(path: String): Boolean = path.startsWith("/wow/ops")
+
+    /** One dataset kept in memory: its routes are mounted, and documented, as on any node that serves a dataset. */
+    private fun datasets(): DatasetQueryGateways {
+        val rows = InMemoryDatasetStorage()
+        val datasets = QueryDatasets(
+            listOf(
+                QueryDataset.of(DatasetName.of(CONTEXT, "sales")) {
+                    tenant("tenant_id")
+                    owner("owner_id")
+                    identity("id")
+                    storage(InMemoryDatasetStorage.binding("sales"))
+                    listOf("id", "tenant_id", "owner_id").forEach { name ->
+                        field(name) {
+                            types(QueryValueType.STRING)
+                            nullable(false)
+                        }
+                    }
+                },
+            ),
+        )
+        val catalog = QuerySchemaCatalog(
+            storages = QueryBackendStorages(datasetBindings = rows, datasets = datasets),
+            compiler = QueryModelCompiler.of(datasets = datasets),
+            datasets = datasets,
+        )
+        return DatasetQueryGateways.of(
+            datasets,
+            catalog,
+            rows,
+            policies = listOf(
+                ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, restrictions = OwnerRestrictions.BY_OWNERSHIP),
+            ),
+            freshness = { FreshnessSignal.CURRENT },
+        )
+    }
 
     private fun routeHandler(name: String): ServiceRouteHandler = object : ServiceRouteHandler {
         override val context: String = CONTEXT

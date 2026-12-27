@@ -26,6 +26,8 @@
     "GET /shop/cart/{id}/state" : "shop.cart.state",
     "GET /shop/cart/{id}/state/trace" : "shop.cart.state.trace",
     "GET /shop/summaries/{day}" : "shop.summary",
+    "GET /wow/dataset" : "wow.dataset.list",
+    "GET /wow/dataset/{context}/{dataset}/query" : "wow.dataset.describe",
     "GET /wow/manifest" : "wow.manifest",
     "GET /wow/openapi" : "wow.openapi",
     "POST /shop/basket/open-basket" : "shop.basket.OpenBasket.withoutId",
@@ -48,7 +50,8 @@
     "POST /shop/notes" : "shop.addNote",
     "POST /shop/schedule/{id}/wow.schedule.disable-job" : "shop.schedule.wow.schedule.DisableJob",
     "POST /shop/schedule/{id}/wow.schedule.enable-job" : "shop.schedule.wow.schedule.EnableJob",
-    "POST /shop/schedule/{id}/wow.schedule.reschedule-job" : "shop.schedule.wow.schedule.RescheduleJob"
+    "POST /shop/schedule/{id}/wow.schedule.reschedule-job" : "shop.schedule.wow.schedule.RescheduleJob",
+    "POST /wow/dataset/{context}/{dataset}/query" : "wow.dataset.query"
   },
   "internal_and_node_routes" : {
     "paths" : {

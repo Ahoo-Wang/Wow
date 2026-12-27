@@ -22,7 +22,7 @@
 
 - 〔至少一次〕订阅该收的条目，没处理完、没停放、broker 也没确认的，检查点不越过它；没订的、用户明说略过的、重复导入的，以及目标表已标为被删的内置订阅，不算该收。读日志不越过还可能提交的位置。守 `SubscriptionCheckpointTest` `HeldEntriesTest` `PublishedSinksTest` `EventLogSpec`。缺▲ 台账写不进去时，检查点停在失败的那条之前。
 - 〔按先后〕前一版没处理完，不处理同一聚合的后一版；前一版停放了，后面的都扣住，直到它处理好，或由人明说略过。换节点、加分区、重试时也一样。守 `SubscriptionOrderingTest` `SubscriptionParkingTest` `RetryStartTest` `TopicGrowthOrderTest`。缺 真实存储上杀节点时的先后。
-- 〔请求 ID 不变〕同一订阅重投同一条提交，每条引出的命令都得到原来的请求 ID，不同的命令不会撞；处理函数里的先后、类改名、别的事件退役、Wow 升级都不改变它。守 `DerivedIdentityTest` `DerivedRequestIdsGoldenTest` `RedeliveredAfterEvolutionTest` `SagaReceiptsTest`。缺▲ 发布流退役后位置。
+- 〔请求 ID 不变〕同一订阅重投同一条提交，每条引出的命令都得到原来的请求 ID，不同的命令不会撞；处理函数里的先后、类改名、别的事件退役、Wow 升级都不改变它。守 `DerivedIdentityTest` `DerivedRequestIdsGoldenTest` `RedeliveredAfterEvolutionTest` `SinkStoredPositionsTest` `SagaReceiptsTest`。
   解：订阅换了名字从头读，是新订阅，不是重投。
 
 **用**
@@ -39,13 +39,13 @@
 ## 第一条　事实
 
 - 〔不得丢失〕写入落盘或到达多数副本，才答“已提交”；说不准就答“结果不明”。内存存储只供开发与测试，不在此列。守 `MongoWriteConcernTest` `MongoFailoverTest`（每晚）`KernelBatchSettlementTest` `KernelFailedRetryTest` `PostgresSynchronousCommitTest` `KernelThrownAppendTest` `StoreTck`。缺▲ 写入途中把同步备库升为主库；MongoDB 上只撞了请求键、多数副本里还查不到的重试，答“结果不明”。
-- 〔只能追加〕没有代码改写或删除日志行，只有“现在谁能看”一栏除外。守 `EventLogAccessCases`。缺▲ 改写这一栏后其余不变；扫描后端的写语句。
+- 〔只能追加〕没有代码改写或删除日志行，只有“现在谁能看”一栏除外。守 `EventLogAccessCases` `PostgresEventLogAppendOnlyTest` `MongoEventLogAppendOnlyTest`。
   解：这一栏由事实算出，供授权用；提交时记下的归属才是事实。
 - 〔谁、何时、因何〕命令不论从哪来，提交里都有这三样，操作人是认定的那个。守 `KernelTest` `CommandGatewayTest`。缺▲ 每种来路与匿名各一例。
 
 ## 第二条　状态
 
-- 〔重算必须相同〕演化函数只看原来的状态、事件和它所在的提交，计算属性只看状态；都不看时钟、随机数、默认时区与语言。守 `ReplayCheckSpecTest` `DetektPurityFunctionalTest`。缺▲ 换默认时区与语言再算一次。
+- 〔重算必须相同〕演化函数只看原来的状态、事件和它所在的提交，计算属性只看状态；都不看时钟、随机数、默认时区与语言。守 `ReplayCheckSpecTest` `DetektPurityFunctionalTest`。
 - 〔从事实重算〕只有演化函数能改状态；决定函数改了它，测试里必定失败。守 `DecidePuritySpecTest`。
   解：直接改状态是业务代码写错，由聚合的测试守住；运行中不查，文档写明。
 - 〔与原来相同〕写成 JSON 再读回来的状态与事件，能赋值的成员都与内存里的相等；JSON 留不住的，构建时拒绝。守 `StateRoundTripProbeTest` `UnheldStateMembersTest` `EventReplayRetentionTest`。缺 类型写成任意的，构建时告警。
@@ -116,8 +116,8 @@
 
 ## 第十条　演进
 
-- 〔格式必须公开〕日志的每一栏与消息信封都写在公开页面上，与测试比对的样本一致。守 `ProtocolSamplesTest`（只管消息）。缺▲ 存储文档引用冻结样本。
-- 〔一直读得懂〕每个 x.Y.0 写下的样本各存一份，只增不改；以后同一主版本的每一版都读出同样的记录、算出同样的状态；下个主版本换了格式的，由迁移工具完整搬过来。守 `EventUpgradeTest` `PostgresFrozenShapeGuardTest` `MongoFrozenShapeGuardTest`。缺▲ 每个读取方读每一份样本，并算出当时的状态；拦住改动旧样本的 PR。
+- 〔格式必须公开〕日志的每一栏与消息信封都写在公开页面上，与测试比对的样本一致。守 `ProtocolSamplesTest` `docs-samples.test.mjs` `live-samples.test.mjs`。
+- 〔一直读得懂〕每个 x.Y.0 写下的样本各存一份，只增不改；以后同一主版本的每一版都读出同样的记录、算出同样的状态；下个主版本换了格式的，由迁移工具完整搬过来。守 `EventUpgradeTest` `PostgresFrozenShapeGuardTest` `MongoFrozenShapeGuardTest` `FrozenWireSamplesTest` `PostgresFrozenSamplesTest` `MongoFrozenSamplesTest` `ElasticsearchFrozenSamplesTest` `pr-rules.test.mjs`。
 - 〔要略过哪些，只能由用户明说〕用户改自己的模型，旧事件照样读得全：改完读不出旧值、或读出来会变的（删字段、改名、收窄类型），没有新修订号和升级函数，也没点名略过的，构建时拒绝，已经记进基线的也算；把自己的服务升一个主版本号，不算点名。守 `StoredHistoryGateTest` `EventReadsTest`。
   解：原地改名，由唯一一个同类型的新属性注明旧名接管的，放宽类型的，旧值都读得全，照常放行；别名的其他改动一律要新修订号；这只管自己的历史，对外的读者由兼容检查另判。点名写在类的属性上，一次对用到它的所有事件都算数。
 - 〔完整搬过来〕检查时已有的数据，检查通过后导入不再因它停下；检查后才写的，不认识就点名停下，不丢掉。值只按地图与文档写明的规则转换，其余原样；存不下的与不搬的，由检查逐项列出。守 `MappingCheckTest` `NineXExampleImportTest`。缺▲ 改到导入或存储的 PR 上跑 `hostile.sh`。
