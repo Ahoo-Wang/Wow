@@ -18,6 +18,7 @@ import com.mongodb.event.CommandListener
 import com.mongodb.event.CommandSucceededEvent
 import com.zaxxer.hikari.HikariDataSource
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.mongo.MongoPoolGauge
 import me.ahoo.wow.runtime.CallClock
 import me.ahoo.wow.runtime.log.HandoffLog
@@ -137,6 +138,7 @@ class BenchPipeline(private val sections: () -> Map<String, Map<String, Number>>
         private const val MILLIS_PER_SECOND = 1_000
 
         /** The line of the node among [beans]. */
+        @OptIn(WowSpi::class)
         fun of(beans: BeanFactory): BenchPipeline {
             val node = beans.getBean(ServiceNode::class.java)
             val listed = beans as? ListableBeanFactory
@@ -152,6 +154,7 @@ class BenchPipeline(private val sections: () -> Map<String, Map<String, Number>>
          * The pools of [hikari] and [gauges] now, as `pool`, or `pool.<bean>` each when there are several: a pool not
          * started yet says nothing.
          */
+        @OptIn(WowSpi::class)
         internal fun poolsOf(
             hikari: Map<String, HikariDataSource>,
             gauges: Map<String, MongoPoolGauge>,

@@ -122,7 +122,7 @@ val abiProjects = includedProjects(
     ":annotations", ":api", ":manifest", ":query-api", ":spi", ":kernel", ":runtime", ":reactor", ":query",
     ":postgres", ":mongo", ":kafka", ":clickhouse", ":elasticsearch", ":openapi", ":http", ":client", ":cosec",
     ":observability", ":spring-boot",
-    ":cosid", ":cocache-api", ":cocache", ":spring-cloud", ":models", ":test-dsl", ":test-query", ":test-spring-boot", ":tck", ":query-tck", ":tck-containers", ":test-matrix", ":ops-api", ":view-store-api",
+    ":cosid", ":cocache-api", ":cocache", ":spring-cloud", ":models", ":test-dsl", ":test-query", ":test-spring-boot", ":tck", ":query-tck", ":tck-containers",
     ":compiler", ":gradle-plugin", ":analytics-catalog-client",
 )
 // What a 10.x release publishes to Maven (R.1, D205): the published modules above, :migrate-data and :manifest-tools
@@ -155,7 +155,7 @@ fun Project.artifactName(): String =
         name
     }
 // Libraries that build and test like the others but are not published yet: the modules a release does not publish
-// (the platform's domains and servers, :architecture, the spikes and the eShop).
+// (the platform's APIs, domains and servers, :test-matrix, :architecture, the spikes and the eShop).
 val incubatingProjects = moduleProjects - publishedLibraries
 val publishProjects = subprojects - exampleProjects - codeCoverageReportProject - e2eBenchmarkProjects - incubatingProjects
 val libraryProjects = publishProjects - bomProjects + incubatingProjects + e2eBenchmarkProjects
@@ -1390,10 +1390,10 @@ tasks.register("publicationCheck") {
 // what `publicationCheck` published into its scratch repository, as a user's build resolves a release from Maven
 // Central: the plugins by their markers, the modules and the BOM by their coordinates. It records the service's
 // baseline, builds and checks it with the configuration cache, builds it again from that cache, and checks that the
-// api module's contract jar carries the contract and the service's Manifest holds the context. Then
-// test/publication-consumer/contracts resolves the feature contract of each of Wow's published api modules by its
-// coordinates, with no Wow plugin: an api module published under another name than its project's offered no
-// capability of that name (10.0.0-beta.8).
+// api module's contract jar carries the contract and the service's Manifest holds the context. Then, when a release
+// publishes api modules of Wow's own (none now: the platform's stay unpublished),
+// test/publication-consumer/contracts resolves the feature contract of each by its coordinates, with no Wow plugin: an
+// api module published under another name than its project's offered no capability of that name (10.0.0-beta.8).
 tasks.register("publicationConsumerCheck") {
     description = "Builds the documented three-module layout against the release publicationCheck published."
     group = LifecycleBasePlugin.VERIFICATION_GROUP
@@ -1433,19 +1433,26 @@ tasks.register("publicationConsumerCheck") {
         val manifest = consumer.resolve("catalog-server/build/wow/manifest.json").readText()
         if ("\"catalog\"" !in manifest) throw GradleException("The consumer's Manifest holds no context catalog")
         // Wow's own api modules' contracts, by their feature, as an outside build asks: `<group>:<artifactId>-contract`.
-        val asked = apis.map { "$group:$it-contract" }
-        val contracts = try {
-            runProcess(
-                listOf(gradlew, "-p", consumer.resolve("contracts").path, "--no-daemon", "-q") + properties +
-                    listOf("-Pwow.consumer.apis=${apis.joinToString(",")}", "contracts"),
-            )
-        } catch (e: GradleException) {
-            // Gradle's refusal lists the capabilities each variant offers.
-            throw GradleException("Resolving the feature contract by coordinates asks for $asked:\n${e.message}", e)
-        }.lines().single { it.startsWith("CONTRACTS=") }.removePrefix("CONTRACTS=").split(',')
-        val missing = apis.map { "$it-$version-contract.jar" } - contracts.toSet()
-        if (missing.isNotEmpty()) {
-            throw GradleException("Resolving the feature contract by coordinates asks for $asked, and gave $contracts")
+        // With none published there is nothing to ask for: an empty `wow.consumer.apis` would name an artifact "".
+        if (apis.isNotEmpty()) {
+            val asked = apis.map { "$group:$it-contract" }
+            val contracts = try {
+                runProcess(
+                    listOf(gradlew, "-p", consumer.resolve("contracts").path, "--no-daemon", "-q") + properties +
+                        listOf("-Pwow.consumer.apis=${apis.joinToString(",")}", "contracts"),
+                )
+            } catch (e: GradleException) {
+                // Gradle's refusal lists the capabilities each variant offers.
+                throw GradleException("Resolving the feature contract by coordinates asks for $asked:\n${e.message}", e)
+            }.lines().single { it.startsWith("CONTRACTS=") }.removePrefix("CONTRACTS=").split(',')
+            val missing = apis.map { "$it-$version-contract.jar" } - contracts.toSet()
+            if (missing.isNotEmpty()) {
+                throw GradleException(
+                    "Resolving the feature contract by coordinates asks for $asked, and gave $contracts",
+                )
+            }
+        } else {
+            logger.lifecycle("Skipped feature-contract coordinate check: no release module applies me.ahoo.wow.api.")
         }
     }
 }

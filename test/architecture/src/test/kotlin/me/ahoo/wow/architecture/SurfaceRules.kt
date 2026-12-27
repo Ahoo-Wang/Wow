@@ -15,16 +15,30 @@ package me.ahoo.wow.architecture
 
 import me.ahoo.wow.architecture.ArchitectureRules.API
 import me.ahoo.wow.architecture.ArchitectureRules.CLIENT
+import me.ahoo.wow.architecture.ArchitectureRules.COCACHE
+import me.ahoo.wow.architecture.ArchitectureRules.COMPILER
 import me.ahoo.wow.architecture.ArchitectureRules.COSEC
+import me.ahoo.wow.architecture.ArchitectureRules.COSID
+import me.ahoo.wow.architecture.ArchitectureRules.ELASTICSEARCH
 import me.ahoo.wow.architecture.ArchitectureRules.HTTP
+import me.ahoo.wow.architecture.ArchitectureRules.KAFKA
 import me.ahoo.wow.architecture.ArchitectureRules.KERNEL
 import me.ahoo.wow.architecture.ArchitectureRules.MANIFEST
 import me.ahoo.wow.architecture.ArchitectureRules.MIGRATE_DATA
 import me.ahoo.wow.architecture.ArchitectureRules.MODULES
+import me.ahoo.wow.architecture.ArchitectureRules.MONGO
+import me.ahoo.wow.architecture.ArchitectureRules.OBSERVABILITY
+import me.ahoo.wow.architecture.ArchitectureRules.OPENAPI
+import me.ahoo.wow.architecture.ArchitectureRules.POSTGRES
+import me.ahoo.wow.architecture.ArchitectureRules.QUERY
 import me.ahoo.wow.architecture.ArchitectureRules.QUERY_API
+import me.ahoo.wow.architecture.ArchitectureRules.QUERY_TCK
+import me.ahoo.wow.architecture.ArchitectureRules.REACTOR
 import me.ahoo.wow.architecture.ArchitectureRules.RUNTIME
 import me.ahoo.wow.architecture.ArchitectureRules.SPI
 import me.ahoo.wow.architecture.ArchitectureRules.SPRING_BOOT
+import me.ahoo.wow.architecture.ArchitectureRules.SPRING_CLOUD
+import me.ahoo.wow.architecture.ArchitectureRules.TCK
 import me.ahoo.wow.architecture.ArchitectureRules.TEST_DSL
 import java.io.File
 
@@ -39,56 +53,6 @@ object SurfaceRules {
      * signatures when it does. Every other module's dump is held to the same rule through [DATA_CLASS_EXCEPTIONS].
      */
     val PLAIN_CLASS_MODULES: List<WowProject> = listOf(API, SPI, MANIFEST, QUERY_API)
-
-    /**
-     * The commands, events and values of the platform contexts' APIs: an application's message types, as an eShop
-     * context's are, whose fields their Manifest's compatibility check governs, not the ABI.
-     */
-    private val PLATFORM_MESSAGES = listOf(
-        "me/ahoo/wow/ops/api/parked/EntryAggregate",
-        "me/ahoo/wow/ops/api/parked/EntryRetrySpec",
-        "me/ahoo/wow/ops/api/parked/ParkedResolution",
-        "me/ahoo/wow/ops/api/parked/ActionRefused",
-        "me/ahoo/wow/ops/api/parked/ApplyRetrySpec",
-        "me/ahoo/wow/ops/api/parked/ApplyRetrySpecRequested",
-        "me/ahoo/wow/ops/api/parked/MarkRecoverable",
-        "me/ahoo/wow/ops/api/parked/MarkRecoverableRequested",
-        "me/ahoo/wow/ops/api/parked/ParkedRecorded",
-        "me/ahoo/wow/ops/api/parked/ParkedResolved",
-        "me/ahoo/wow/ops/api/parked/RecordActionRefused",
-        "me/ahoo/wow/ops/api/parked/RecordParked",
-        "me/ahoo/wow/ops/api/parked/RecordResolved",
-        "me/ahoo/wow/ops/api/parked/Retry",
-        "me/ahoo/wow/ops/api/parked/RetryRequested",
-        "me/ahoo/wow/ops/api/parked/Skip",
-        "me/ahoo/wow/ops/api/parked/SkipRequested",
-        "me/ahoo/wow/ops/api/topology/RemoveTopology",
-        "me/ahoo/wow/ops/api/topology/SyncTopology",
-        "me/ahoo/wow/ops/api/topology/TopologyAggregate",
-        "me/ahoo/wow/ops/api/topology/TopologyCommand",
-        "me/ahoo/wow/ops/api/topology/TopologyContext",
-        "me/ahoo/wow/ops/api/topology/TopologyEvent",
-        "me/ahoo/wow/ops/api/topology/TopologyJob",
-        "me/ahoo/wow/ops/api/topology/TopologyPublished",
-        "me/ahoo/wow/ops/api/topology/TopologyRemoved",
-        "me/ahoo/wow/ops/api/topology/TopologyRoute",
-        "me/ahoo/wow/ops/api/topology/TopologySource",
-        "me/ahoo/wow/ops/api/topology/TopologySubscription",
-        "me/ahoo/wow/ops/api/topology/TopologySynced",
-        "me/ahoo/wow/viewstore/api/preferences/SetViewPreferences",
-        "me/ahoo/wow/viewstore/api/preferences/ViewPreferencesSet",
-        "me/ahoo/wow/viewstore/api/view/CreateView",
-        "me/ahoo/wow/viewstore/api/view/RenameView",
-        "me/ahoo/wow/viewstore/api/view/SaveView",
-        "me/ahoo/wow/viewstore/api/view/ViewAudienceChanged",
-        "me/ahoo/wow/viewstore/api/view/ViewClaimed",
-        "me/ahoo/wow/viewstore/api/view/ViewCreated",
-        "me/ahoo/wow/viewstore/api/view/ViewRenamed",
-        "me/ahoo/wow/viewstore/api/view/ViewSaved",
-        "me/ahoo/wow/viewstore/api/wording/ClearDatasetWording",
-        "me/ahoo/wow/viewstore/api/wording/DatasetWordingSet",
-        "me/ahoo/wow/viewstore/api/wording/SetDatasetWording",
-    )
 
     /** The wire types of the analytics catalog's publication feed, which the catalog writes and its nodes read. */
     private val PUBLICATION_FEED = listOf(
@@ -108,7 +72,8 @@ object SurfaceRules {
 
     /**
      * The data classes the ABI dumps may keep, by their JVM names, each with why: closed value types, whose fields are
-     * their identity, so a new field would make another type; and the platform's messages.
+     * their identity, so a new field would make another type; and the messages of the analytics catalog's publication
+     * feed. The platform contexts' own messages need no entry: their API modules are not published and keep no dump.
      */
     val DATA_CLASS_EXCEPTIONS: Map<String, String> = mapOf(
         "me/ahoo/wow/api/aggregate/AggregateType" to "an aggregate's identity: its context and name",
@@ -116,8 +81,7 @@ object SurfaceRules {
         "me/ahoo/wow/api/aggregate/Scope" to "the owner and space dimensions of authorization (D56, D189)",
         "me/ahoo/wow/api/decide/Causation" to "the causal link of a command: its correlation and causation ids",
         "me/ahoo/wow/spi/log/LogPosition" to "a position in the log: a partition and a sequence",
-    ) + PLATFORM_MESSAGES.associateWith { "a platform context's message type, governed by its Manifest" } +
-        PUBLICATION_FEED.associateWith { "a message of the analytics catalog's publication feed, read by name" }
+    ) + PUBLICATION_FEED.associateWith { "a message of the analytics catalog's publication feed, read by name" }
 
     private val ABI_CLASS = Regex("""^public (?:final |abstract |open |sealed )*class ([\w/$]+)""")
     private val DATA_CLASS_MEMBER = Regex("""\bfun (?:copy|copy\${'$'}default|component\d+) \(""")
@@ -438,9 +402,38 @@ object SurfaceRules {
         "me.ahoo.wow.runtime.subscription.ParkedNotice" to "parked aggregate notice delivered to a ParkedNotifier",
         "me.ahoo.wow.runtime.subscription.ParkedNotifier" to
             "bean an application gives to observe parked subscription entries",
+        // :reactor
+        "me.ahoo.wow.reactor.awaitResult" to "generated adapter awaiting what a Reactor-style handler returned",
+        // :openapi
+        "me.ahoo.wow.openapi.ManifestOpenApi" to "builds the OpenAPI document of a service from its Manifest",
+        "me.ahoo.wow.openapi.OpenApiOptions" to "what a ManifestOpenApi document says beyond the Manifest",
+        "me.ahoo.wow.openapi.OpenApiSecurityScheme" to "security scheme a WowOpenApiSecurity bean declares",
+        // :cosid
+        "me.ahoo.wow.cosid.WowCosIdAutoConfiguration" to "auto-configuration for CosId aggregate id generators",
+        // :cocache
+        "me.ahoo.wow.cocache.StateViewCacheRegistrar" to
+            "registers a StateViewCache bean for each state view the peer contracts name",
+        "me.ahoo.wow.cocache.StateViewCaches" to
+            "creates StateViewCache instances, also without Spring (guide/extensions/cocache.md)",
+        "me.ahoo.wow.cocache.StateViewWriter" to "writes an owner's states into the cache StateViewCaches created",
+        "me.ahoo.wow.cocache.WowCoCacheAutoConfiguration" to "auto-configuration for states shared through CoCache",
+        // :compiler
+        "me.ahoo.wow.compiler.model.ModelSymbolProcessorProvider" to
+            "KSP's entry point of wow-compiler, which a domain build puts on its processor path",
     )
 
-    private val LEVELED = listOf(SPI, ArchitectureRules.QUERY, KERNEL, RUNTIME, HTTP, CLIENT, SPRING_BOOT, COSEC)
+    /**
+     * The published modules whose public top-level declarations each say what they are: a level, or an entry in
+     * [APPLICATION_API]. Pure contract, model and test-kit modules (`:annotations`, `:api`, `:manifest`, `:query-api`,
+     * `:models`, `:test-dsl`, `:test-query`, `:test-spring-boot`), modules whose main compilation carries no
+     * `:annotations` (`:cocache-api`, `:tck-containers`, `:gradle-plugin`), and the no-dump tools (`:migrate-data`,
+     * `:manifest-tools`) stay outside by design; `:clickhouse` and `:analytics-catalog-client` join once their
+     * declarations are marked (#10498).
+     */
+    private val LEVELED = listOf(
+        SPI, QUERY, KERNEL, RUNTIME, HTTP, CLIENT, SPRING_BOOT, COSEC, POSTGRES, MONGO, KAFKA, ELASTICSEARCH,
+        OBSERVABILITY, SPRING_CLOUD, TCK, QUERY_TCK, REACTOR, OPENAPI, COSID, COCACHE, COMPILER,
+    )
 
     private val TOP_LEVEL = Regex(
         """^(?:@\w+(?:\([^)]*\))?\s+)*(?:public )?(?:(?:data|sealed|abstract|open|final|enum|value|inline|fun|""" +

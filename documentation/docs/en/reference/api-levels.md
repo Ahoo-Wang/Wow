@@ -293,7 +293,9 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.store.QueryIndexReport` | class | `wow-query` |
 | `me.ahoo.wow.query.store.QueryIndexBuild` | class | `wow-query` |
 | `me.ahoo.wow.query.store.StoreQueryOptions` | class | `wow-query` |
+| `me.ahoo.wow.postgres.query.PostgresDatasetOptions` | class | `wow-postgres` |
 | `me.ahoo.wow.postgres.query.PostgresDatasetBindings` | class | `wow-postgres` |
+| `me.ahoo.wow.mongo.MongoPoolGauge` | class | `wow-mongo` |
 | `me.ahoo.wow.kafka.KafkaTransportProvider` | class | `wow-kafka` |
 | `me.ahoo.wow.client.AccessResolveRequest` | class | `wow-client` |
 | `me.ahoo.wow.client.AccessResolveResult` | class | `wow-client` |

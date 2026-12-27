@@ -45,6 +45,7 @@ class TransferServer
 @Profile("mongo")
 class MongoBackend {
     @Bean(destroyMethod = "close")
+    @OptIn(WowSpi::class)
     fun mongoClient(
         environment: Environment,
         listeners: ObjectProvider<CommandListener>,
@@ -78,7 +79,7 @@ MongoDB 是 Wow 服务的默认存储（[选择存储](./choosing-storage)）。
 
 `wow.mongo.append-timeout`（默认 5 秒）限制一次追加的全部往返合计的时长：块的预留、对聚合上一条流的读取、插入、被拒绝之后的查询以及占位。它低于默认的等待超时，所以在故障期间追加的命令会在它的等待结束之前得到回答。存储的其他每次调用——包括查询的 schema 读取——由 `wow.mongo.operation-timeout` 限制（默认 30 秒，单个存储的 `operation-timeout`（`wow.stores.<name>.operation-timeout`）可覆盖），后台快照形态新鲜度检查为 2 分钟（服务端 `maxTime` 为 115 秒），建表类命令（格式记录、索引、分片）为 5 分钟：在故障切换中或代理之后丢失的回应会让调用以暂时性错误失败，而不是一直挂住。查询保留自己的超时预算，并在到达预算或调用方取消时中断底层套接字、关闭并替换其连接，不会因回应丢失而一直等待。
 
-宿主用一个 `MongoPoolGauge` 构建它创建的 `MongoClient`，或 Spring Boot 创建的那个：基于这个客户端的存储，其查询按客户端的连接池限定（取四分之一，驱动默认 100 个连接时为 25，写入允许时最多升到一半），快照订阅落后时的写入同样至多占四分之一（驱动默认连接池时为 16，平时为两个），等待连接的签出计入存储的写入压力。自己构建客户端的应用把 gauge 加到客户端上（`MongoClientSettings.builder().applyToConnectionPoolSettings(gauge::applyTo)`），并把它声明为 bean；有多个时由存储的 `pool-gauge` 指明。没有 gauge 的存储会在启动时说明，它的查询取默认上限 16，它的快照订阅落后时至多用 16 个连接写入。
+宿主用一个 `MongoPoolGauge` 构建它创建的 `MongoClient`，或 Spring Boot 创建的那个：基于这个客户端的存储，其查询按客户端的连接池限定（取四分之一，驱动默认 100 个连接时为 25，写入允许时最多升到一半），快照订阅落后时的写入同样至多占四分之一（驱动默认连接池时为 16，平时为两个），等待连接的签出计入存储的写入压力。自己构建客户端的应用把 gauge 加到客户端上（在 bean 方法上加 `@OptIn(WowSpi::class)`，调用 `MongoClientSettings.builder().applyToConnectionPoolSettings(gauge::applyTo)`），并把它声明为 bean；有多个时由存储的 `pool-gauge` 指明。没有 gauge 的存储会在启动时说明，它的查询取默认上限 16，它的快照订阅落后时至多用 16 个连接写入。
 
 ## 故障切换 {#failover}
 

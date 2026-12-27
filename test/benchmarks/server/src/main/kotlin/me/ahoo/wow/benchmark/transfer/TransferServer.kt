@@ -22,6 +22,7 @@ import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.http.caller.CallerResolver
@@ -69,6 +70,7 @@ class TransferServer
 @Profile("mongo")
 class MongoBackend {
     @Bean(destroyMethod = "close")
+    @OptIn(WowSpi::class)
     fun mongoClient(
         environment: Environment,
         listeners: ObjectProvider<CommandListener>,

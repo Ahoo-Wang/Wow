@@ -421,13 +421,13 @@ object ArchitectureRules {
 
     /**
      * The projects whose published Maven coordinates the root build substitutes with project dependencies
-     * (`releaseProjects` in the root build): every module except the unpublished ones (`:simulation`, the platform
-     * domains and the analytics catalog) plus `:bom`.
+     * (`releaseProjects` in the root build): every module except the unpublished ones (`:test-matrix`, `:simulation`,
+     * `:gateway-affinity`, and the platform's APIs and domains) plus `:bom`.
      */
     val RELEASE_PROJECTS: Set<String> =
         (
-            MODULES - SIMULATION - OPS_DOMAIN - VIEW_STORE_DOMAIN - ANALYTICS_CATALOG_API -
-                ANALYTICS_CATALOG_DOMAIN - GATEWAY_AFFINITY
+            MODULES - TEST_MATRIX - SIMULATION - OPS_API - OPS_DOMAIN - VIEW_STORE_API - VIEW_STORE_DOMAIN -
+                ANALYTICS_CATALOG_API - ANALYTICS_CATALOG_DOMAIN - GATEWAY_AFFINITY
             )
             .map { it.name }.toSet() + "bom"
 
