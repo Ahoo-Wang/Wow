@@ -1,6 +1,6 @@
 {
   "name": "@ahoo-wang/wow-ai-tools",
-  "version": "10.0.0-rc.32",
+  "version": "10.0.0-rc.33",
   "description": "Protocol-neutral AI tools for Wow (https://github.com/Ahoo-Wang/Wow): headless client tools over Manifests/queries/commands/routes, lightweight view tool registry and React hooks, and view-engine assistant tools.",
   "keywords": [
     "wow",
