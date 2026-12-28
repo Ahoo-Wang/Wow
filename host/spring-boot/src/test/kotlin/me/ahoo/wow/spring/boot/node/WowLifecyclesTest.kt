@@ -23,10 +23,15 @@ import me.ahoo.wow.http.internal.internalRoutes
 import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.runtime.cluster.ClusterChannel
 import me.ahoo.wow.runtime.manifest.ManifestLoader
+import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.Routing
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.ServiceNodeOptions
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spring.boot.BankModels
 import me.ahoo.wow.spring.boot.DecidedCommands
 import me.ahoo.wow.spring.boot.store.HostBackends
@@ -52,18 +57,46 @@ class WowLifecyclesTest {
     private val events = CopyOnWriteArrayList<Any>()
     private val publisher = ApplicationEventPublisher { events += it }
 
-    private fun node(address: String? = "127.0.0.1:1"): ServiceNode {
+    private fun node(
+        address: String? = "127.0.0.1:1",
+        observer: Observer = Observer.NONE,
+        failModelLeaveSecret: String? = null,
+    ): ServiceNode {
         val dependencies = Dependencies.of(DecidedCommands())
         val providers = listOf(BankModels())
+        val baseFactory = memoryHostBackends(2).factory
         return ServiceNode(
             service = "bank-service",
             node = "node-1",
             address = address,
             models = ServiceNode.models(dependencies, providers),
             manifest = ManifestLoader(javaClass.classLoader, WowJson.mapper).load("bank-service"),
-            backends = memoryHostBackends(2).factory,
+            backends = { context ->
+                val base = baseFactory.backends(context)
+                if (failModelLeaveSecret == null) {
+                    base
+                } else {
+                    val failingLeases = object : LeaseStore by base.leases {
+                        // The context's model membership has a name; the service's own, which the ownership leaves, none.
+                        override suspend fun leave(service: String, node: String, membership: String) {
+                            check(membership.isEmpty()) { "model leave failed: $failModelLeaveSecret" }
+                            base.leases.leave(service, node, membership)
+                        }
+                    }
+                    ContextBackends(
+                        base.log,
+                        base.checkpoints,
+                        failingLeases,
+                        base.ledger,
+                        base.snapshots,
+                        base.reservations,
+                        base.timers,
+                    )
+                }
+            },
             channel = ClusterChannel { _, _ -> error("A single node forwards nothing.") },
             options = ServiceNodeOptions(routing = Routing.LOCAL),
+            observer = observer,
         )
     }
 
@@ -124,6 +157,35 @@ class WowLifecyclesTest {
         stopped.await(30, TimeUnit.SECONDS).assert().isTrue()
         node.state.assert().isEqualTo(ServiceNode.State.STOPPED)
         events.assert().isEmpty()
+    }
+
+    @Test
+    fun `async stop with a failing node step should still run callback and have emitted NODE_STOP`() {
+        val secret = "secret-model-leave-9911"
+        val observed = CopyOnWriteArrayList<ObservedEvent>()
+        val observer = object : Observer {
+            override fun observed(event: ObservedEvent) {
+                observed += event
+            }
+        }
+        val failingNode = node(observer = observer, failModelLeaveSecret = secret)
+        val lifecycle = ServiceNodeLifecycle(failingNode, publisher) { Readiness(ReadinessState.REFUSING_TRAFFIC) }
+        lifecycle.start()
+        val stopped = CountDownLatch(1)
+
+        lifecycle.stop { stopped.countDown() }
+
+        stopped.await(30, TimeUnit.SECONDS).assert().isTrue()
+        failingNode.state.assert().isEqualTo(ServiceNode.State.STOPPED)
+        val failures = observed.filterIsInstance<NodeStepFailed>()
+        failures.assert().containsExactly(
+            NodeStepFailed(
+                NodeStepFailed.Step.NODE_STOP,
+                ServiceNode.Step.HANDED_OFF.name,
+                IllegalStateException::class.java.name,
+            ),
+        )
+        failures.single().toString().assert().doesNotContain(secret)
     }
 
     @Test

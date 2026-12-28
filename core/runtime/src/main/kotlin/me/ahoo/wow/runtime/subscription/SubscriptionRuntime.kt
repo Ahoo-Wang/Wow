@@ -193,7 +193,7 @@ class SubscriptionRuntime internal constructor(
     private val halts = PartitionHalts(shown, options, flush)
 
     /** The partitions started again from their stored checkpoints, once the store refused to save past them. */
-    private val restarts = PartitionRestarts(shown, options, lifecycle, halts, ::startPartition)
+    private val restarts = PartitionRestarts(shown, options, lifecycle, halts, ::startPartition, observer)
 
     @Volatile
     private var running: Running? = null

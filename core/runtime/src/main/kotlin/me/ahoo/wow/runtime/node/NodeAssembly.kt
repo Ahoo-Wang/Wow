@@ -548,7 +548,7 @@ internal class NodeAssembly(
         topicAssembly.intakes(contexts.values, parked) { ledgerPublisher }
 
     /** The command topics of the [intakes]: checked at the node's start and watched while it works. */
-    val commandTopics = CommandTopics(node, topics, wiring::takesCommands, observer, clock)
+    val commandTopics = CommandTopics(node, topics, wiring::takesCommands, observer, clock, startChecks)
 
     init {
         // A start configured for a subscription the node does not have is a typo, not a no-op.

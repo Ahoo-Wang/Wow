@@ -285,6 +285,7 @@ class ServiceNodeLifecycle(
             try {
                 runBlocking { node.stop() }
             } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+                // The first failed step's, which the node has already observed as NodeStepFailed(NODE_STOP).
                 logger.error(failure) { "Node ${node.node} of ${node.service} failed to stop cleanly." }
             } finally {
                 callback.run()

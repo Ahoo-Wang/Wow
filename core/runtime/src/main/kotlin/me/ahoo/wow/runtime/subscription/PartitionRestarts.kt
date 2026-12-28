@@ -22,6 +22,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.runtime.health.launchWorker
 import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import java.util.TreeSet
@@ -48,6 +50,8 @@ internal class PartitionRestarts(
     private val halts: PartitionHalts,
     /** Starts a partition, its reads held back by the job given, as long as the predicate holds. */
     private val start: suspend (partition: Int, reads: Job?, wanted: (Running) -> Boolean) -> Unit,
+    /** Told each partition whose stop before its restart failed to save its checkpoints. */
+    private val observer: Observer = Observer.NONE,
 ) {
     /**
      * Restarts the partitions of [run] that [refused] are of, each once, and tells them in one line. One no longer read,
@@ -108,6 +112,7 @@ internal class PartitionRestarts(
             throw cancelled
         } catch (failure: Exception) {
             Fatals.fatalIn(failure)?.let { throw it }
+            observer.observed(NodeStepFailed.of(NodeStepFailed.Step.PARTITION_HALT, shown().display, failure))
             logger.warn(failure.redacted()) {
                 "Failed to save the checkpoints of partition ${halting.part.partition} of group ${shown().display} as it " +
                     "stopped to start again: it starts from the stored ones."

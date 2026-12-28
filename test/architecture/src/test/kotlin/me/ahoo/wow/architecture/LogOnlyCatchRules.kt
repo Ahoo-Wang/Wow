@@ -312,6 +312,12 @@ object LogOnlyCatchRules {
             AllowedSite(1, RecordedIn.REPLY, "advisory resolv.conf read; DNS failure surfaces on peer call reply"),
         ("$HOST_MAIN/node/ShutdownTimeoutEnvironmentPostProcessor.kt" to "postProcessEnvironment") to
             AllowedSite(1, RecordedIn.REPLY, "defers WowConfigurationException to WowConfigurationFailureAnalyzer"),
+        ("$HOST_MAIN/node/WowLifecycles.kt" to "stop") to
+            AllowedSite(
+                1,
+                RecordedIn.METRIC,
+                "NodeLifecycle.Steps.failed already emitted NodeStepFailed(NODE_STOP) before ServiceNode.stop rethrew",
+            ),
         ("$HOST_MAIN/transport/SinkStartupCheck.kt" to "refusalOf") to
             AllowedSite(
                 1,
@@ -399,28 +405,6 @@ object LogOnlyCatchRules {
             TrackedDefect(1, "tracked by #11565: one-time version probe; a failed probe is only in the DEBUG log"),
         ("$PG_MAIN/subscription/PostgresLeaseStore.kt" to "deleteExpired") to
             TrackedDefect(1, "tracked by #11565: expired members that cannot be deleted pile up, only in the DEBUG log"),
-
-        // Runtime: startup checks, topic record decoding, and undo/hand-off/stop steps (plus host WowLifecycles.stop).
-        ("$RUNTIME_MAIN/cluster/LeaseRenewals.kt" to "report") to
-            TrackedDefect(1, "tracked by #11565: renewal round callback hook failure only logs"),
-        ("$RUNTIME_MAIN/cluster/PartitionRuns.kt" to "runLogged") to
-            TrackedDefect(1, "tracked by #11565: a failed hand-off, undo or stop step of a partition only logs"),
-        ("$RUNTIME_MAIN/cluster/PartitionRuns.kt" to "runPast") to
-            TrackedDefect(1, "tracked by #11565: a hand-off, undo or stop step ended by its own cancellation only logs"),
-        ("$RUNTIME_MAIN/node/CommandTopics.kt" to "ledgerTopicReady") to
-            TrackedDefect(1, "tracked by #11565: returns false on unready ledger topic without health/metric"),
-        ("$RUNTIME_MAIN/node/FixedTenants.kt" to "probe") to
-            TrackedDefect(1, "tracked by #11565: with allow-other-tenants, a store that does not answer only warns"),
-        ("$RUNTIME_MAIN/node/UnmodelledLogTypes.kt" to "readRecordedTypes") to
-            TrackedDefect(3, "tracked by #11565: returns null on store check failure without health/metric"),
-        ("$RUNTIME_MAIN/source/TopicEntries.kt" to "decodedOrNull") to
-            TrackedDefect(1, "tracked by #11565: a start-at-instant search passes over undecodable records unseen"),
-        ("$RUNTIME_MAIN/subscription/PartitionRestarts.kt" to "haltBeforeRestart") to
-            TrackedDefect(1, "tracked by #11565: the failed checkpoint save only logs; health names the later restart"),
-        ("$RUNTIME_MAIN/timer/TimerRunner.kt" to "stop") to
-            TrackedDefect(1, "tracked by #11565: a timer partition's stop ended by its own cancellation only logs"),
-        ("$HOST_MAIN/node/WowLifecycles.kt" to "stop") to
-            TrackedDefect(1, "tracked by #11565: node stop failure in async callback only logs"),
     )
 
     private val FUNCTION = Regex(

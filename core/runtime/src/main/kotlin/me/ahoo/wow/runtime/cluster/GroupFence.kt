@@ -38,8 +38,8 @@ import kotlin.time.TimeSource
  * [timers] are not started ([PartitionRuns]).
  *
  * Once the reconcile finishes a step again, [check] recovers: the node is a member again, and the reconciler is woken
- * ([wake]), whose next round drops the partitions the fence gave up. Each fence and recovery is observed and logged at
- * WARN.
+ * ([wake]), whose next round drops the partitions the fence gave up. Each fence and recovery, and each stop of a
+ * partition's timers that failed, is observed and logged at WARN.
  *
  * It reads [gates], which the ownership builds and its runs alone change, and flips only a gate's own fields.
  */
@@ -142,11 +142,14 @@ internal class GroupFence(
         gate.accepting = false
     }
 
-    /** Stops [partition]'s timers, within the drain timeout: past it, the next reconcile stops them. */
+    /**
+     * Stops [partition]'s timers, within the drain timeout: past it, the next reconcile stops them. A stop that fails,
+     * with a cancellation of its own too, leaves the others to be stopped all the same.
+     */
     private suspend fun stopTimers(partition: Int) {
         withTimeoutOrNull(options.drainTimeout) {
             timers.forEach { runner ->
-                runLogged(node, group, "stop the timers of partition $partition", TIMERS_LATER) {
+                runPast(node, group, "stop the timers of partition $partition", TIMERS_LATER, observer) {
                     runner.stopPartition(partition)
                 }
             }

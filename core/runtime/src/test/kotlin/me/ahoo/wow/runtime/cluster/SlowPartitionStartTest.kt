@@ -24,6 +24,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
@@ -40,7 +41,6 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -57,8 +57,8 @@ class SlowPartitionStartTest {
     fun `a partition slower to start than the margin should keep its lease, and take no command before it started`(): Unit =
         runTest(timeout = 1.minutes) {
             val store = InMemoryLeaseStore(virtualClock())
-            val rounds = CopyOnWriteArrayList<RenewalRound>()
-            val ownership = ownership(store, rounds)
+            val logged = LoggedEvents.of<PartitionOwnership>()
+            val ownership = ownership(store)
             val starting = launch { ownership.start() }
             try {
                 delay(5.seconds)
@@ -79,8 +79,11 @@ class SlowPartitionStartTest {
                 // Not taken for overdue once it opens: its lease was renewed while it started.
                 delay(10.seconds)
                 ownership.owned.assert().containsExactly(0)
-                rounds.sumOf { it.lost }.assert().isZero()
+                logged.messages.filter {
+                    GROUP.display in it && ("lost the lease" in it || "has not renewed the lease" in it)
+                }.assert().isEmpty()
             } finally {
+                logged.close()
                 ownership.stop()
             }
         }
@@ -102,7 +105,7 @@ class SlowPartitionStartTest {
                 }
             }
             // Slower still: a renewal finds the lease taken while the partition is starting.
-            val ownership = ownership(store, CopyOnWriteArrayList(), start = 15.seconds)
+            val ownership = ownership(store, start = 15.seconds)
             val starting = launch { ownership.start() }
             try {
                 delay(1.seconds)
@@ -125,7 +128,7 @@ class SlowPartitionStartTest {
     @Test
     fun `a partition whose start fails should be released, then acquired again`(): Unit = runTest(timeout = 1.minutes) {
         val store = InMemoryLeaseStore(virtualClock())
-        val ownership = ownership(store, CopyOnWriteArrayList(), start = 1.seconds, failures = 1)
+        val ownership = ownership(store, start = 1.seconds, failures = 1)
         try {
             ownership.start()
             // Its start failed: released, and no longer tracked, so the next reconcile acquires it anew.
@@ -146,8 +149,7 @@ class SlowPartitionStartTest {
             // released, so nobody ran the partition until it expired.
             val store = InMemoryLeaseStore(virtualClock())
             val reports = AtomicInteger()
-            val ownership =
-                ownership(store, CopyOnWriteArrayList()) { check(reports.incrementAndGet() > 1) { "Gone." } }
+            val ownership = ownership(store) { check(reports.incrementAndGet() > 1) { "Gone." } }
             try {
                 ownership.start()
                 ownership.owned.assert().isEmpty()
@@ -162,7 +164,6 @@ class SlowPartitionStartTest {
 
     private fun TestScope.ownership(
         store: LeaseStore,
-        rounds: MutableList<RenewalRound>,
         start: Duration = START,
         failures: Int = 0,
         partitionChanged: (Int) -> Unit = {},
@@ -184,7 +185,6 @@ class SlowPartitionStartTest {
             subscriptions = runtime,
             context = StandardTestDispatcher(testScheduler),
             timeSource = testScheduler.timeSource,
-            renewalRounds = { rounds += it },
             partitionChanged = partitionChanged,
         )
     }

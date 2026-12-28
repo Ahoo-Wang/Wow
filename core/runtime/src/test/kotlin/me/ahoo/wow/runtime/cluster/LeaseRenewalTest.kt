@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -47,8 +48,8 @@ class LeaseRenewalTest {
     @Test
     fun `a slow store does not cost a healthy node its leases`(): Unit = runTest(timeout = 1.minutes) {
         val store = SlowLeases(InMemoryLeaseStore(virtualClock()), renewLatency = 150.milliseconds)
-        val rounds = CopyOnWriteArrayList<RenewalRound>()
-        val ownership = ownership(store, rounds)
+        val logged = LoggedEvents.of<PartitionOwnership>()
+        val ownership = ownership(store)
 
         try {
             ownership.start()
@@ -56,14 +57,12 @@ class LeaseRenewalTest {
 
             store.lost.get().assert().isZero()
             ownership.owned.size.assert().isEqualTo(PARTITIONS)
-            val margin = ClusterOptions().leaseTtl - ClusterOptions().renewInterval
-            val full = rounds.filter { it.leases == PARTITIONS }
-            full.assert().isNotEmpty()
-            full.forEach {
-                it.lost.assert().isZero()
-                (it.duration < margin / 2).assert().isTrue()
-            }
+            store.calls.assert().contains(PARTITIONS)
+            // No round took more than half the margin, and none lost a lease.
+            logged.slowRounds().assert().isEmpty()
+            logged.lostLeases().assert().isEmpty()
         } finally {
+            logged.close()
             ownership.stop()
         }
     }
@@ -78,7 +77,7 @@ class LeaseRenewalTest {
                 renewLatency = 10.milliseconds,
                 acquireLatency = 300.milliseconds,
             )
-            val ownership = ownership(store, CopyOnWriteArrayList())
+            val ownership = ownership(store)
 
             try {
                 ownership.start()
@@ -92,52 +91,51 @@ class LeaseRenewalTest {
         }
 
     @Test
-    fun `every renewal round renews all its leases with one call and is reported`(): Unit =
+    fun `every renewal round renews all its leases with one call`(): Unit =
         runTest(timeout = 1.minutes) {
             val store = SlowLeases(InMemoryLeaseStore(virtualClock()), renewLatency = 10.milliseconds)
-            val rounds = CopyOnWriteArrayList<RenewalRound>()
-            val ownership = ownership(store, rounds)
+            val logged = LoggedEvents.of<PartitionOwnership>()
+            val ownership = ownership(store)
 
             try {
                 ownership.start()
                 // Short of the TTL: the lease that fails to renew is still live.
-                delay(8.seconds)
+                val observed = 8.seconds
+                delay(observed)
 
-                val full = rounds.filter { it.leases == PARTITIONS }
-                full.assert().isNotEmpty()
-                full.forEach {
-                    it.group.assert().isEqualTo(GROUP)
-                    it.node.assert().isEqualTo(NODE)
-                    it.failed.assert().isZero()
-                    it.lost.assert().isZero()
-                }
-                // Decision D270: one store call a round, whatever the leases held.
-                store.calls.get().assert().isEqualTo(rounds.count { it.leases > 0 })
+                store.calls.assert().contains(PARTITIONS)
+                // Decision D270: one store call a round, whatever the leases held. A round starts every renew interval.
+                val rounds = (observed / ClusterOptions().renewInterval).toInt() + 1
+                store.calls.size.assert().isLessThanOrEqualTo(rounds)
+                store.lost.get().assert().isZero()
+                logged.lostLeases().assert().isEmpty()
                 ownership.owned.size.assert().isEqualTo(PARTITIONS)
             } finally {
+                logged.close()
                 ownership.stop()
             }
         }
 
     @Test
-    fun `a round that outlasts the margin is reported with the leases it lost, even when the hook fails`(): Unit =
+    fun `a round that outlasts the margin is warned of, with the leases it lost`(): Unit =
         runTest(timeout = 1.minutes) {
             // A store that takes 8 s to renew, against a 7 s margin (spike H6).
             val store = SlowLeases(InMemoryLeaseStore(virtualClock()), renewLatency = 8.seconds)
-            val rounds = CopyOnWriteArrayList<RenewalRound>()
-            val ownership = ownership(store, rounds) {
-                error("The metric hook failed.")
-            }
+            val logged = LoggedEvents.of<PartitionOwnership>()
+            val ownership = ownership(store)
             try {
                 ownership.start()
                 delay(30.seconds)
 
-                val margin = ClusterOptions().leaseTtl - ClusterOptions().renewInterval
-                rounds.any { it.duration > margin }.assert().isTrue()
+                val slow = logged.slowRounds()
+                slow.filter { "$NODE took 8s to renew" in it }.assert().isNotEmpty()
                 // Lost in the store, or taken as lost here first, unrenewed for the margin (finding A1-8).
-                (rounds.sumOf { it.lost } >= store.lost.get()).assert().isTrue()
-                (rounds.sumOf { it.lost } > 0).assert().isTrue()
+                val lost = slow.sumOf { LOST.find(it)!!.groupValues[1].toInt() }
+                (lost >= store.lost.get()).assert().isTrue()
+                (lost > 0).assert().isTrue()
+                logged.lostLeases().assert().isNotEmpty()
             } finally {
+                logged.close()
                 ownership.stop()
             }
         }
@@ -148,6 +146,8 @@ class LeaseRenewalTest {
             // Finding A1-8: the lease store is unreachable, so every renewal throws, while the node runs on.
             val delegate = InMemoryLeaseStore(virtualClock())
             var down = false
+            // How many leases each renewal that failed asked for.
+            val failed = CopyOnWriteArrayList<Int>()
             val store = object : LeaseStore by delegate {
                 override suspend fun renew(
                     group: LeaseGroup,
@@ -155,6 +155,7 @@ class LeaseRenewalTest {
                     owner: String,
                     ttl: Duration
                 ): List<Lease> {
+                    if (down) failed += partitions.size
                     check(!down) { "The lease store is unreachable." }
                     return delegate.renew(group, partitions, owner, ttl)
                 }
@@ -164,8 +165,7 @@ class LeaseRenewalTest {
                     return delegate.acquire(group, partition, owner, ttl)
                 }
             }
-            val rounds = CopyOnWriteArrayList<RenewalRound>()
-            val ownership = ownership(store, rounds)
+            val ownership = ownership(store)
             val limit = ClusterOptions().leaseTtl - ClusterOptions().renewInterval
             try {
                 ownership.start()
@@ -180,7 +180,7 @@ class LeaseRenewalTest {
                 ownership.owned.assert().isEmpty()
                 ownership.accepts(0).assert().isFalse()
                 ownership.runIfAccepting(0) { "ran" }.assert().isNull()
-                rounds.filter { it.failed == PARTITIONS }.assert().isNotEmpty()
+                failed.assert().contains(PARTITIONS)
                 // Not released: the store still names this node until the leases expire.
                 delegate.owners(GROUP).map { it.owner }.toSet().assert().containsExactly(NODE)
 
@@ -207,24 +207,23 @@ class LeaseRenewalTest {
             .assert().isEqualTo(4_999.milliseconds)
     }
 
-    private fun TestScope.ownership(
-        store: LeaseStore,
-        rounds: MutableList<RenewalRound>,
-        options: ClusterOptions = ClusterOptions(),
-        afterRound: () -> Unit = {},
-    ) = PartitionOwnership(
+    /** The warnings of the group's rounds that took more than half the margin. */
+    private fun LoggedEvents.slowRounds(): List<String> =
+        messages.filter { GROUP.display in it && "more than half the margin" in it }
+
+    /** The lines of the group's leases that the store did not give back, or that went unrenewed for the margin. */
+    private fun LoggedEvents.lostLeases(): List<String> = messages.filter {
+        GROUP.display in it && ("lost the lease of" in it || "has not renewed the lease of" in it)
+    }
+
+    private fun TestScope.ownership(store: LeaseStore) = PartitionOwnership(
         GROUP,
         NODE,
         "$NODE.internal:7070",
         PARTITIONS,
         store,
-        options,
         context = StandardTestDispatcher(testScheduler),
         timeSource = testScheduler.timeSource,
-        renewalRounds = {
-            rounds += it
-            afterRound()
-        },
     )
 
     /** The store's clock follows the test's virtual time. */
@@ -238,7 +237,7 @@ class LeaseRenewalTest {
 
     /**
      * A lease store whose renewals take [renewLatency] and acquisitions [acquireLatency]; it counts the renewals that
-     * find their lease lost. Renewing partition [failing] throws.
+     * find their lease lost.
      */
     private class SlowLeases(
         private val delegate: LeaseStore,
@@ -246,7 +245,9 @@ class LeaseRenewalTest {
         private val acquireLatency: Duration = Duration.ZERO,
     ) : LeaseStore by delegate {
         val lost = AtomicInteger()
-        val calls = AtomicInteger()
+
+        /** How many leases each renewal asked for. */
+        val calls = CopyOnWriteArrayList<Int>()
 
         override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
             delay(acquireLatency)
@@ -260,7 +261,7 @@ class LeaseRenewalTest {
             owner: String,
             ttl: Duration
         ): List<Lease> {
-            calls.incrementAndGet()
+            calls += partitions.size
             delay(renewLatency)
             return delegate.renew(group, partitions, owner, ttl).also { lost.addAndGet(partitions.size - it.size) }
         }
@@ -270,5 +271,8 @@ class LeaseRenewalTest {
         const val PARTITIONS = 64
         const val NODE = "only-node"
         val GROUP = LeaseGroup(SERVICE, "renewal")
+
+        /** How many leases a slow round says it lost. */
+        val LOST = Regex("""; lost (\d+), failed""")
     }
 }

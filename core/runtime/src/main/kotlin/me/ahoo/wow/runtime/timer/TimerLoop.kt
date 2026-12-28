@@ -92,6 +92,9 @@ class TimerLoop(
         runners -= runner
     }
 
+    /** Whether [runner]'s timers are fired by this loop. */
+    internal fun isRegistered(runner: TimerRunner): Boolean = runner in runners
+
     /** Asks for a round at once: a partition started, or a firing ended. */
     internal fun wakeUp() {
         wake.trySend(Unit)

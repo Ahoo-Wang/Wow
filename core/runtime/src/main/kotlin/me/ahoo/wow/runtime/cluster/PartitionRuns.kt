@@ -31,6 +31,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.health.RoundFailures
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -81,6 +83,8 @@ internal class PartitionRuns(
     private val acquisitions: AcquisitionGate? = null,
     /** Partitions handed off by this node whose next owner has not been seen owning the lease yet (#10053). */
     private val handedOff: MutableSet<Int> = ConcurrentHashMap.newKeySet(),
+    /** Told each step out of a partition or of the group that failed ([runPast]). */
+    private val observer: Observer = Observer.NONE,
 ) {
     /**
      * Not cancellable: a lease acquired is either tracked by a gate or released. The partition's subscriptions read once
@@ -218,7 +222,7 @@ internal class PartitionRuns(
                 withTimeoutOrNull(options.drainTimeout) { gate.inFlight.awaitZero() } ?: logger.warn {
                     "$node handed off partition $partition of ${group.display} with commands still in flight."
                 }
-                runPast(node, group, "close the log's sequences of partition $partition", LOG_RESOLVES) {
+                runPast(node, group, "close the log's sequences of partition $partition", LOG_RESOLVES, observer) {
                     drained(partition)
                 }
                 stopSubscriptions(partition)
@@ -267,7 +271,7 @@ internal class PartitionRuns(
     }
 
     private suspend fun dropStates(partition: Int) =
-        runPast(node, group, "drop the cached states of partition $partition", STATES_DROPPED_AGAIN) {
+        runPast(node, group, "drop the cached states of partition $partition", STATES_DROPPED_AGAIN, observer) {
             partitionChanged(partition)
         }
 
@@ -277,36 +281,40 @@ internal class PartitionRuns(
      */
     private suspend fun release(partition: Int, gate: PartitionGate) {
         gate.released = true
-        runPast(node, group, "release partition $partition", LEASE_EXPIRES) { leases.release(group, partition, node) }
+        runPast(node, group, "release partition $partition", LEASE_EXPIRES, observer) {
+            leases.release(group, partition, node)
+        }
     }
 
     private suspend fun stopTimers(partition: Int) = timers.forEach { runner ->
-        runPast(node, group, "stop the timers of partition $partition", OTHERS_STOPPED) {
+        runPast(node, group, "stop the timers of partition $partition", OTHERS_STOPPED, observer) {
             runner.stopPartition(partition)
         }
     }
 
     private suspend fun stopIntake(partition: Int) =
-        runPast(node, group, "stop the command intake of partition $partition", OTHERS_STOPPED) {
+        runPast(node, group, "stop the command intake of partition $partition", OTHERS_STOPPED, observer) {
             intake?.stopPartition(partition)
         }
 
     private suspend fun stopSubscriptions(partition: Int) = coroutineScope {
         val action = "stop the subscriptions of partition $partition"
-        runtimes.forEach { launch { runPast(node, group, action, OTHERS_STOPPED) { it.stopPartition(partition) } } }
+        runtimes.forEach {
+            launch { runPast(node, group, action, OTHERS_STOPPED, observer) { it.stopPartition(partition) } }
+        }
     }
 
-    /** Stops the timers, the intake and the subscriptions, each failure logged: a stop leaves none of them running. */
+    /**
+     * Stops the timers, the intake and the subscriptions, each failure observed and logged: a stop leaves none of them
+     * running.
+     */
     suspend fun stop() {
-        timers.forEach { runPast(node, group, "stop the timers of ${group.display}", REST_STOPPED) { it.stop() } }
-        runPast(node, group, "stop the command intake of ${group.display}", REST_STOPPED) { intake?.stop() }
+        timers.forEach {
+            runPast(node, group, "stop the timers of ${group.display}", REST_STOPPED, observer) { it.stop() }
+        }
+        runPast(node, group, "stop the command intake of ${group.display}", REST_STOPPED, observer) { intake?.stop() }
         runtimes.forEach {
-            runPast(
-                node,
-                group,
-                "stop the subscriptions of ${group.display}",
-                REST_STOPPED
-            ) { it.stop() }
+            runPast(node, group, "stop the subscriptions of ${group.display}", REST_STOPPED, observer) { it.stop() }
         }
     }
 
@@ -335,8 +343,8 @@ internal class PartitionRuns(
 }
 
 /**
- * Runs [block], [action] of [node] in [group]; a failure, never a cancellation, is logged at WARN with what follows it
- * ([then]) and not thrown: what happens all the same. A loop's round reports itself instead
+ * Runs [block], [action] of [node] in [group]; a failure, never a cancellation, is told to [observer], logged at WARN
+ * with what follows it ([then]) and not thrown: what happens all the same. A loop's round reports itself instead
  * ([me.ahoo.wow.runtime.health.reportRound]).
  */
 internal suspend fun runLogged(
@@ -344,16 +352,25 @@ internal suspend fun runLogged(
     group: LeaseGroup,
     action: String,
     then: String,
+    observer: Observer = Observer.NONE,
     block: suspend () -> Unit
-) = runLogged(node, group.display, action, then, block)
+) = runLogged(node, group.display, action, then, observer, block)
 
 @Suppress("TooGenericExceptionCaught") // Whatever failed, what follows it is the caller's to say.
-private suspend fun runLogged(node: String, place: String, action: String, then: String, block: suspend () -> Unit) {
+private suspend fun runLogged(
+    node: String,
+    place: String,
+    action: String,
+    then: String,
+    observer: Observer,
+    block: suspend () -> Unit
+) {
     try {
         block()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
+        observer.observed(NodeStepFailed.of(NodeStepFailed.Step.PARTITION_STEP, place, failure))
         logger.warn(FailureReasons.DEFAULT.forLog(failure)) { "$node failed to $action in $place; $then." }
     }
 }
@@ -361,17 +378,31 @@ private suspend fun runLogged(node: String, place: String, action: String, then:
 /**
  * [runLogged] for a step on the way out of a partition or a group (a hand-off, a drop, a stop, a step-out, the undo of
  * a start): a cancellation of the block's own (a timeout that escaped a store's call, say) is that step's failure,
- * logged, and the way out goes on to what follows; the caller's own cancellation is thrown (#9778).
+ * observed and logged, and the way out goes on to what follows; the caller's own cancellation is thrown (#9778).
  */
-internal suspend fun runPast(node: String, group: LeaseGroup, action: String, then: String, block: suspend () -> Unit) =
-    runPast(node, group.display, action, then, block)
+internal suspend fun runPast(
+    node: String,
+    group: LeaseGroup,
+    action: String,
+    then: String,
+    observer: Observer = Observer.NONE,
+    block: suspend () -> Unit
+) = runPast(node, group.display, action, then, observer, block)
 
 /** [runPast] for a step out of [place], a context or a service, rather than of a lease group. */
-internal suspend fun runPast(node: String, place: String, action: String, then: String, block: suspend () -> Unit) {
+internal suspend fun runPast(
+    node: String,
+    place: String,
+    action: String,
+    then: String,
+    observer: Observer = Observer.NONE,
+    block: suspend () -> Unit
+) {
     try {
-        runLogged(node, place, action, then, block)
+        runLogged(node, place, action, then, observer, block)
     } catch (cancelled: CancellationException) {
         currentCoroutineContext().ensureActive()
+        observer.observed(NodeStepFailed.of(NodeStepFailed.Step.PARTITION_STEP, place, cancelled))
         logger.warn(FailureReasons.DEFAULT.forLog(cancelled)) {
             "$node failed to $action in $place, with a cancellation of its own; $then."
         }

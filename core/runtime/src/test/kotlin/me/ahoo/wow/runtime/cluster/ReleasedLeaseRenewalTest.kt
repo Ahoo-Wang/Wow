@@ -39,7 +39,9 @@ class ReleasedLeaseRenewalTest {
     private val options = ClusterOptions()
     private val limit = options.leaseTtl - options.renewInterval
     private val gates = ConcurrentHashMap<Int, PartitionGate>()
-    private val rounds = CopyOnWriteArrayList<RenewalRound>()
+
+    /** What came of the renewal rounds run while a partition is given up. */
+    private val rounds = CopyOnWriteArrayList<LeaseRenewals.Round>()
     private var woken = 0
     private val runtime = mockk<SubscriptionRuntime>(relaxed = true)
 
@@ -71,7 +73,7 @@ class ReleasedLeaseRenewalTest {
         }
     }
 
-    private val renewals = LeaseRenewals(GROUP, NODE, leases, options, time, gates, limit, { rounds += it }) { woken++ }
+    private val renewals = LeaseRenewals(GROUP, NODE, leases, options, time, gates, limit) { woken++ }
 
     private val runs = runs()
 
@@ -100,7 +102,7 @@ class ReleasedLeaseRenewalTest {
     private fun roundWhileReleased(partition: Int) {
         afterRelease = {
             gates.containsKey(partition).assert().isTrue()
-            renewals.renew()
+            rounds += renewals.renew()
         }
     }
 
@@ -142,7 +144,7 @@ class ReleasedLeaseRenewalTest {
      * neither renewed nor reported by the rounds since, so it expires by its TTL and another node takes the partition.
      */
     private suspend fun assertLeftToExpire(expiry: Long) {
-        rounds.forEach { round ->
+        rounds.single().let { round ->
             round.leases.assert().isEqualTo(0)
             round.lost.assert().isEqualTo(0)
         }
@@ -180,7 +182,7 @@ class ReleasedLeaseRenewalTest {
         afterRelease = {
             expiry = inner.owners(GROUP).single().expiresAt
             gates.containsKey(0).assert().isTrue()
-            renewals.renew()
+            rounds += renewals.renew()
         }
 
         runs.acquire(0, null)
@@ -195,7 +197,7 @@ class ReleasedLeaseRenewalTest {
                 // The lease expires and another node takes the partition while this one drains it.
                 now = inner.owners(GROUP).single().expiresAt
                 inner.acquire(GROUP, partition, OTHER, options.leaseTtl).assert().isNotNull()
-                renewals.renew()
+                rounds += renewals.renew()
             }
             draining.acquire(0, null)
             val gate = gates.getValue(0)

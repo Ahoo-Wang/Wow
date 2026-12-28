@@ -46,6 +46,8 @@ import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
 import me.ahoo.wow.runtime.timer.TimerLoop
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitRegistry
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Lease
@@ -322,6 +324,114 @@ class NodeLifecycleTest {
         boundedLifecycle.stop()
     }
 
+    @Test
+    fun `failed stop steps should emit NodeStepFailed NODE_STOP with class name only and still throw first failure`():
+        Unit = runBlocking {
+        val secret = "secret-stop-dsn-1122"
+        val failingOwnership = mockk<PartitionOwnership>(relaxed = true) {
+            coEvery { stop() } throws IllegalStateException("handoff failed: $secret")
+        }
+        val cancellingLog = mockk<PartitionAppendQueue>(relaxed = true) {
+            coEvery { close() } throws CancellationException("log close cancelled: $secret")
+        }
+        val observed = CopyOnWriteArrayList<ObservedEvent>()
+        val lifecycle = mockedLifecycle(
+            linkedMapOf(BANK to mockedContext(ownership = failingOwnership, log = cancellingLog)),
+            observer = recording(observed),
+        )
+        lifecycle.start(standby = true)
+
+        assertThrows<IllegalStateException> { lifecycle.stop() }
+
+        val failures = observed.filterIsInstance<NodeStepFailed>()
+        failures.assert().containsExactly(
+            NodeStepFailed(
+                NodeStepFailed.Step.NODE_STOP,
+                ServiceNode.Step.HANDED_OFF.name,
+                IllegalStateException::class.java.name,
+            ),
+            NodeStepFailed(
+                NodeStepFailed.Step.NODE_STOP,
+                ServiceNode.Step.LOGS_CLOSED.name,
+                CancellationException::class.java.name,
+            ),
+        )
+        failures.forEach { event ->
+            event.error.assert().doesNotContain(secret)
+            event.toString().assert().doesNotContain(secret)
+        }
+    }
+
+    @Test
+    fun `a listener that throws should fail its step, which the later steps run past and the stop throws`(): Unit =
+        runBlocking {
+            val secret = "secret-listener-token-3344"
+            val listenerFailed = IllegalArgumentException("listener failed: $secret")
+            val observed = CopyOnWriteArrayList<ObservedEvent>()
+            val log = mockk<PartitionAppendQueue>(relaxed = true)
+            val lifecycle = mockedLifecycle(
+                linkedMapOf(BANK to mockedContext(log = log)),
+                observer = recording(observed),
+                listener = { step ->
+                    steps += step
+                    if (step == ServiceNode.Step.HANDED_OFF) throw listenerFailed
+                },
+            )
+            lifecycle.start(standby = true)
+
+            assertThrows<IllegalArgumentException> { lifecycle.stop() }.assert().isSameAs(listenerFailed)
+
+            steps.assert().containsExactly(*ServiceNode.Step.entries.toTypedArray())
+            coVerify(exactly = 1) { log.close() }
+            lifecycle.state.assert().isEqualTo(ServiceNode.State.STOPPED)
+            val failure = observed.filterIsInstance<NodeStepFailed>().single()
+            failure.assert().isEqualTo(
+                NodeStepFailed(
+                    NodeStepFailed.Step.NODE_STOP,
+                    ServiceNode.Step.HANDED_OFF.name,
+                    IllegalArgumentException::class.java.name,
+                ),
+            )
+            failure.toString().assert().doesNotContain(secret)
+        }
+
+    @Test
+    fun `a listener that ends with a cancellation of its own should fail its step, not cancel the stop`(): Unit =
+        runBlocking {
+            val listenerCancelled = CancellationException("listener timed out")
+            val observed = CopyOnWriteArrayList<ObservedEvent>()
+            val lifecycle = mockedLifecycle(
+                linkedMapOf(BANK to mockedContext()),
+                observer = recording(observed),
+                listener = { step ->
+                    steps += step
+                    if (step == ServiceNode.Step.WAITS_ENDED) throw listenerCancelled
+                },
+            )
+            lifecycle.start(standby = true)
+
+            val thrown = assertThrows<IllegalStateException> { lifecycle.stop() }
+
+            // Thrown as it is, a caller not cancelled would read it as its own cancellation.
+            thrown.assert().isNotInstanceOf(CancellationException::class.java)
+            thrown.cause.assert().isSameAs(listenerCancelled)
+            steps.assert().containsExactly(*ServiceNode.Step.entries.toTypedArray())
+            lifecycle.state.assert().isEqualTo(ServiceNode.State.STOPPED)
+            observed.filterIsInstance<NodeStepFailed>().assert().containsExactly(
+                NodeStepFailed(
+                    NodeStepFailed.Step.NODE_STOP,
+                    ServiceNode.Step.WAITS_ENDED.name,
+                    CancellationException::class.java.name,
+                ),
+            )
+        }
+
+    private fun recording(events: MutableList<ObservedEvent>) = object : Observer {
+        override fun observed(event: ObservedEvent) {
+            events += event
+        }
+    }
+
     private fun mockedContext(
         coordinator: WaitCoordinator = mockk(relaxed = true),
         executor: Executor = mockk(relaxed = true),
@@ -347,6 +457,8 @@ class NodeLifecycleTest {
     private fun mockedLifecycle(
         contexts: Map<String, ContextNode>,
         options: ServiceNodeOptions = fastNodeOptions(),
+        observer: Observer = Observer.NONE,
+        listener: (ServiceNode.Step) -> Unit = { steps += it },
     ): NodeLifecycle {
         val fatals = NodeFatals("node-1")
         val assembly = mockk<NodeAssembly>(relaxed = true) {
@@ -363,10 +475,11 @@ class NodeLifecycleTest {
             every { this@mockk.options } returns options
             every { this@mockk.fatals } returns fatals
             every { this@mockk.contexts } returns contexts
+            every { this@mockk.observer } returns observer
             every { waits } returns WaitRegistry()
             every { timerLoop } returns mockk<TimerLoop>(relaxed = true)
         }
-        return NodeLifecycle(assembly) { steps += it }
+        return NodeLifecycle(assembly, listener)
     }
 
     private companion object {

@@ -17,8 +17,8 @@ import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
@@ -28,11 +28,9 @@ import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -45,13 +43,12 @@ class LeaseRenewalsTest {
     private val options = ClusterOptions()
     private val limit = options.leaseTtl - options.renewInterval
     private val gates = ConcurrentHashMap<Int, PartitionGate>()
-    private val rounds = CopyOnWriteArrayList<RenewalRound>()
     private var woken = 0
 
     private val acquisitions = AcquisitionGate(NODE, GROUP.service, options.reconcileInterval, options.leaseTtl, time)
 
-    private fun renewals(leases: LeaseStore, hook: (RenewalRound) -> Unit = { rounds += it }) =
-        LeaseRenewals(GROUP, NODE, leases, options, time, gates, limit, hook, acquisitions) { woken++ }
+    private fun renewals(leases: LeaseStore) =
+        LeaseRenewals(GROUP, NODE, leases, options, time, gates, limit, acquisitions) { woken++ }
 
     private fun held(partition: Int): PartitionGate =
         PartitionGate(time.markNow(), limit).also { it.started() }.also { gates[partition] = it }
@@ -66,11 +63,15 @@ class LeaseRenewalsTest {
                 error("The lease store is unreachable.")
             }
         }
-        renewals(leases).renew()
+        val round = renewals(leases).renew()
         gate.lost.assert().isTrue()
         gate.open.assert().isFalse()
-        rounds.single().lost.assert().isEqualTo(1)
-        rounds.single().failed.assert().isEqualTo(0)
+        round.asked.assert().isTrue()
+        round.failure.assert().isInstanceOf(IllegalStateException::class.java)
+        round.leases.assert().isEqualTo(1)
+        round.lost.assert().isEqualTo(1)
+        round.failed.assert().isEqualTo(0)
+        round.duration.assert().isEqualTo(limit + 1.seconds)
         woken.assert().isEqualTo(1)
     }
 
@@ -87,16 +88,15 @@ class LeaseRenewalsTest {
                 emptyList()
             }
         }
-        val sut = LeaseRenewals(GROUP, NODE, leases, options, clock, own, limit, { rounds += it }, held) { woken++ }
-        val round = launch { sut.renew() }
+        val sut = LeaseRenewals(GROUP, NODE, leases, options, clock, own, limit, held) { woken++ }
+        val round = async { sut.renew() }
         advanceTimeBy(limit + 1.milliseconds)
         gate.lost.assert().isTrue()
         woken.assert().isEqualTo(1)
         held.state.assert().isEqualTo(AcquisitionGate.State.HOLDING)
-        round.join()
         // Lost once, in time: the round reports it, and the store's answer wakes nothing again.
+        round.await().lost.assert().isEqualTo(1)
         woken.assert().isEqualTo(1)
-        rounds.single().lost.assert().isEqualTo(1)
     }
 
     @Test
@@ -112,10 +112,10 @@ class LeaseRenewalsTest {
             }
         }
         val own = ConcurrentHashMap(mapOf(0 to gate))
-        LeaseRenewals(GROUP, NODE, leases, options, clock, own, limit, { rounds += it }, held) { woken++ }.renew()
+        val round = LeaseRenewals(GROUP, NODE, leases, options, clock, own, limit, held) { woken++ }.renew()
         gate.lost.assert().isTrue()
-        rounds.single().lost.assert().isEqualTo(1)
-        rounds.single().failed.assert().isEqualTo(0)
+        round.lost.assert().isEqualTo(1)
+        round.failed.assert().isEqualTo(0)
         woken.assert().isEqualTo(1)
     }
 
@@ -134,18 +134,17 @@ class LeaseRenewalsTest {
             }
         }
         val own = ConcurrentHashMap(mapOf(0 to gate, 1 to starting))
-        val sut = LeaseRenewals(GROUP, NODE, leases, options, clock, own, limit, { rounds += it }, null) {
+        val sut = LeaseRenewals(GROUP, NODE, leases, options, clock, own, limit, null) {
             woken++
             if (cancelled) throw CancellationException("The wake was cancelled.") else error("The wake failed.")
         }
-        val round = launch { sut.renew() }
+        val round = async { sut.renew() }
         advanceTimeBy(limit + 1.milliseconds)
         // The watch took the lease as lost before its wake failed, and ended; the round still waits for its store.
         gate.lost.assert().isTrue()
         round.isActive.assert().isTrue()
-        round.join()
+        round.await().lost.assert().isEqualTo(1)
         round.isCancelled.assert().isFalse()
-        rounds.single().lost.assert().isEqualTo(1)
     }
 
     @Test
@@ -164,8 +163,8 @@ class LeaseRenewalsTest {
                 emptyList()
             }
         }
-        val sut = LeaseRenewals(GROUP, NODE, leases, short, clock, own, margin, { rounds += it }, held) { woken++ }
-        val round = launch(Dispatchers.Default) { sut.renew() }
+        val sut = LeaseRenewals(GROUP, NODE, leases, short, clock, own, margin, held) { woken++ }
+        val round = async(Dispatchers.Default) { sut.renew() }
         try {
             delay(margin + 150.milliseconds)
             round.isCompleted.assert().isFalse()
@@ -175,8 +174,7 @@ class LeaseRenewalsTest {
         } finally {
             answer.countDown()
         }
-        round.join()
-        rounds.single().lost.assert().isEqualTo(1)
+        round.await().lost.assert().isEqualTo(1)
         woken.assert().isEqualTo(1)
     }
 
@@ -187,7 +185,9 @@ class LeaseRenewalsTest {
             val failing = mockk<LeaseStore> {
                 coEvery { renew(any(), any(), any(), any()) } throws IllegalStateException("The lease store is down.")
             }
-            renewals(failing).renew()
+            val round = renewals(failing).renew()
+            round.lost.assert().isEqualTo(0)
+            round.failed.assert().isEqualTo(1)
             acquisitions.state.assert().isEqualTo(AcquisitionGate.State.SUSPECTED)
             val answering = mockk<LeaseStore> {
                 coEvery { renew(any(), any(), any(), any()) } answers { emptyList() }
@@ -225,9 +225,9 @@ class LeaseRenewalsTest {
                 emptyList()
             }
         }
-        renewals(leases).renew()
+        val round = renewals(leases).renew()
         gate.lost.assert().isFalse()
-        rounds.single().lost.assert().isEqualTo(0)
+        round.lost.assert().isEqualTo(0)
         woken.assert().isEqualTo(0)
     }
 
@@ -242,19 +242,10 @@ class LeaseRenewalsTest {
                 emptyList()
             }
         }
-        renewals(leases).renew()
+        val round = renewals(leases).renew()
         gate.lost.assert().isFalse()
-        rounds.single().lost.assert().isEqualTo(0)
+        round.lost.assert().isEqualTo(0)
         woken.assert().isEqualTo(0)
-    }
-
-    @Test
-    fun `a round's hook cancelled is not taken for a failure of the hook`(): Unit = runBlocking {
-        held(0)
-        val leases = mockk<LeaseStore> { coEvery { renew(any(), any(), any(), any()) } returns emptyList() }
-        assertThrows<CancellationException> {
-            renewals(leases) { throw CancellationException("The node stops.") }.renew()
-        }
     }
 
     @Test
@@ -263,14 +254,15 @@ class LeaseRenewalsTest {
             val all = (0 until 4).map { held(it) }
             val leases = mockk<LeaseStore> { coEvery { renew(any(), any(), any(), any()) } returns emptyList() }
             var allLostAtWake = false
-            val sut = LeaseRenewals(GROUP, NODE, leases, options, time, gates, limit, { rounds += it }, acquisitions) {
+            val sut = LeaseRenewals(GROUP, NODE, leases, options, time, gates, limit, acquisitions) {
                 woken++
                 allLostAtWake = all.all { it.lost && !it.open }
             }
-            sut.renew()
+            val round = sut.renew()
             woken.assert().isEqualTo(1)
             allLostAtWake.assert().isTrue()
-            rounds.single().lost.assert().isEqualTo(4)
+            round.leases.assert().isEqualTo(4)
+            round.lost.assert().isEqualTo(4)
         }
 
     @Test
@@ -279,7 +271,7 @@ class LeaseRenewalsTest {
         time += limit + 1.seconds
         var allLostAtWake = false
         var stateAtWake: AcquisitionGate.State? = null
-        val sut = LeaseRenewals(GROUP, NODE, mockk(), options, time, gates, limit, { rounds += it }, acquisitions) {
+        val sut = LeaseRenewals(GROUP, NODE, mockk(), options, time, gates, limit, acquisitions) {
             woken++
             allLostAtWake = all.all { it.lost && !it.open }
             stateAtWake = acquisitions.state
