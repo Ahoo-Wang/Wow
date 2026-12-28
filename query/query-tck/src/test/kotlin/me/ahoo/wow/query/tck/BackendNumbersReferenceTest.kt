@@ -23,6 +23,7 @@ import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.dataset.DatasetColumnSpec
 import me.ahoo.wow.query.dataset.DatasetSchemaBinding
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.descriptor.NumericRoundingDescriptor
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
@@ -161,7 +162,39 @@ class BackendNumbersReferenceTest {
             ).schema()
         }
         memorySchema.approximateMetrics.assert().isEmpty()
-        RoundingContract.describe(memorySchema).analysis.approximate.assert().isEmpty()
+        val memoryDescriptor = RoundingContract.describe(memorySchema)
+        memoryDescriptor.analysis.approximate.assert().isEmpty()
+        val memoryRounding = memoryDescriptor.analysis.rounding.orEmpty()
+        memoryRounding.any { entry ->
+            entry.arithmetic == "double" &&
+                entry.functions == listOf("stddev", "variance", "percentile") &&
+                "state.amount" in entry.fields &&
+                "state.quantity" in entry.fields
+        }.assert()
+            .describedAs("exact backend descriptor must declare double rounding for stddev, variance, and percentile")
+            .isTrue()
+        memoryRounding.any { entry ->
+            entry.fields.isNotEmpty() &&
+                entry.functions.any { it in setOf("sum", "avg", "min", "max") }
+        }.assert()
+            .describedAs("exact backend descriptor must omit sum/avg/min/max from analysis.rounding")
+            .isFalse()
+        memoryRounding.assert().contains(
+            NumericRoundingDescriptor("double", listOf("expression", "derived"), emptyList()),
+        )
+        PAGES.keys.forEach { page ->
+            val roundingNote = File(root, page).readLines()
+                .filter { "`analysis.rounding`" in it && "`fields: []`" in it }
+            roundingNote.assert()
+                .describedAs("$page must have one note documenting universal double rounding in analysis.rounding")
+                .hasSize(1)
+            val line = roundingNote.single()
+            listOf("`stddev`", "`variance`", "`percentile`", "`expression`", "`derived`").forEach { token ->
+                line.assert()
+                    .describedAs("$page rounding note must document $token in analysis.rounding")
+                    .contains(token)
+            }
+        }
 
         val pgSource = File(root, PG_ADAPTER).readText()
         pgSource.assert()

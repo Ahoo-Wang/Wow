@@ -32,14 +32,15 @@ import org.junit.jupiter.api.assertThrows
 
 /** Tests descriptor capability facts: `analysis.rounding`, `overlong-keyword-skipped`, `computed-overflow-omitted`, `exactNumber`, and policy filtering. */
 class DescriptorRoundingAndOverflowTest {
-    private val plainCaps = setOf(
+    private val stringCaps = setOf(
         QueryCapability.PRESENCE,
         QueryCapability.EXACT_MATCH,
         QueryCapability.RANGE,
         QueryCapability.SORT,
-        QueryCapability.AGGREGATE_NUMERIC,
         QueryCapability.AGGREGATE_TERMS,
     )
+
+    private val plainCaps = stringCaps + QueryCapability.AGGREGATE_NUMERIC
 
     private fun logicalOf(declaration: QuerySchemaDeclaration): LogicalQuerySchema =
         QuerySchemaMerger().merge(declaration, emptyList(), extensionRoots = null)
@@ -48,8 +49,9 @@ class DescriptorRoundingAndOverflowTest {
         p: QueryPathTemplate,
         rounding: Map<AggregationFunction, NumericArithmetic> = emptyMap(),
         skipsOverlong: Boolean = false,
+        caps: Set<QueryCapability> = plainCaps,
     ) = QueryValueBindings.of(
-        plainCaps.associateWith { QueryFieldBindingTemplate.of(p, null) },
+        caps.associateWith { QueryFieldBindingTemplate.of(p, null) },
         p,
         p,
         rounding = rounding,
@@ -84,8 +86,7 @@ class DescriptorRoundingAndOverflowTest {
         }.assert().isTrue()
     }
 
-    @Test
-    fun `analysis rounding groups fields and dynamic patterns, validates functions, and updates schema version`() {
+    private fun roundingStateLogical(): LogicalQuerySchema {
         val state = mapOf(
             "type" to "object",
             "properties" to mapOf(
@@ -98,14 +99,18 @@ class DescriptorRoundingAndOverflowTest {
         )
         val decl = ManifestSchemaReader(emptyMap(), "shop", MaskStrategyResolver.NONE)
             .declaration(state, QueryField("state"))
-        val logical = logicalOf(QuerySchemaDeclaration(mapOf(QueryField("state") to decl)))
+        return logicalOf(QuerySchemaDeclaration(mapOf(QueryField("state") to decl)))
+    }
 
-        val doubleAll = mapOf(
-            AggregationFunction.SUM to NumericArithmetic.DOUBLE,
-            AggregationFunction.AVG to NumericArithmetic.DOUBLE,
-            AggregationFunction.MIN to NumericArithmetic.DOUBLE,
-            AggregationFunction.MAX to NumericArithmetic.DOUBLE,
-        )
+    @Test
+    fun `analysis rounding groups fields and dynamic patterns, validates functions, and updates schema version`() {
+        val logical = roundingStateLogical()
+        val doubleAll = listOf(
+            AggregationFunction.SUM,
+            AggregationFunction.AVG,
+            AggregationFunction.MIN,
+            AggregationFunction.MAX,
+        ).associateWith { NumericArithmetic.DOUBLE }
         val dec128 = mapOf(
             AggregationFunction.SUM to NumericArithmetic.DECIMAL128,
             AggregationFunction.AVG to NumericArithmetic.DECIMAL128,
@@ -116,20 +121,25 @@ class DescriptorRoundingAndOverflowTest {
 
         fun path(p: String) = QueryPathTemplate.fromField(QueryField(p))
         val dynamicPath = logical.values.keys.single { it.keyCount == 1 }
+        val exactFields = listOf("state.amount", "state.tax", "state.quantity")
         val exactSchema = QueryStorageFacts.build {
-            listOf("state.amount", "state.tax", "state.quantity", "state.title").forEach { name ->
-                val p = path(name)
-                binding(p, bindOf(p))
-            }
+            exactFields.forEach { binding(path(it), bindOf(path(it))) }
+            binding(path("state.title"), bindOf(path("state.title"), caps = stringCaps))
             binding(dynamicPath, bindOf(dynamicPath))
         }.compile(QueryModel.SNAPSHOT, logical)
-        exactSchema.describe(null, null).analysis.rounding.assert().isNull()
+        val statsDouble = listOf("stddev", "variance", "percentile")
+        val modelDouble = NumericRoundingDescriptor("double", listOf("expression", "derived"), emptyList())
+        val allNumeric = listOf("state.amount", "state.quantity", "state.tax", "state.metrics.{key}")
+        exactSchema.describe(null, null).analysis.rounding.assert().containsExactly(
+            NumericRoundingDescriptor("double", statsDouble, allNumeric),
+            modelDouble,
+        )
 
         val roundedSchema = QueryStorageFacts.build {
             binding(path("state.amount"), bindOf(path("state.amount"), rounding = doubleAll))
             binding(path("state.tax"), bindOf(path("state.tax"), rounding = doubleAll))
             binding(path("state.quantity"), bindOf(path("state.quantity"), rounding = dec128))
-            binding(path("state.title"), bindOf(path("state.title"), skipsOverlong = true))
+            binding(path("state.title"), bindOf(path("state.title"), skipsOverlong = true, caps = stringCaps))
             binding(dynamicPath, bindOf(dynamicPath, rounding = doubleAll))
         }.compile(QueryModel.SNAPSHOT, logical)
 
@@ -138,13 +148,45 @@ class DescriptorRoundingAndOverflowTest {
         descriptor.analysis.rounding.assert().containsExactly(
             NumericRoundingDescriptor(
                 "double",
-                listOf("sum", "avg", "min", "max"),
+                listOf("sum", "avg", "min", "max") + statsDouble,
                 listOf("state.amount", "state.tax", "state.metrics.{key}"),
             ),
             NumericRoundingDescriptor("decimal128", listOf("sum", "avg"), listOf("state.quantity")),
+            NumericRoundingDescriptor("double", statsDouble, listOf("state.quantity")),
+            modelDouble,
         )
         descriptor.constraints.single { it.type == ConstraintDescriptor.OVERLONG_KEYWORD_SKIPPED }.fields
             .assert().containsExactly("state.title")
+    }
+
+    @Test
+    fun `analysis rounding omits percentile and model-level entries when not offered`() {
+        val logical = logicalOf(
+            querySchema {
+                field("state.amount") { types(QueryValueType.DECIMAL) }
+                field("state.title") { types(QueryValueType.STRING) }
+            },
+        )
+        val amountPath = QueryPathTemplate.fromField(QueryField("state.amount"))
+        val titlePath = QueryPathTemplate.fromField(QueryField("state.title"))
+        val cheapBudget = QueryBudget(label = "cheap", allowExpensiveOperators = false)
+
+        val noPercentileSchema = QueryStorageFacts.build {
+            binding(amountPath, bindOf(amountPath))
+            binding(titlePath, bindOf(titlePath, caps = stringCaps))
+            storage(StorageSupport.of(aggregation = AggregationSupport.of(percentile = SupportMode.NONE)))
+        }.compile(QueryModel.SNAPSHOT, logical)
+        noPercentileSchema.describe(cheapBudget, null).analysis.rounding.assert().containsExactly(
+            NumericRoundingDescriptor("double", listOf("stddev", "variance"), listOf("state.amount")),
+        )
+
+        val stringOnlySchema = QueryStorageFacts.build {
+            binding(titlePath, bindOf(titlePath, caps = stringCaps))
+        }.compile(QueryModel.SNAPSHOT, logical)
+        stringOnlySchema.describe(null, null).analysis.rounding.assert().containsExactly(
+            NumericRoundingDescriptor("double", listOf("expression", "derived"), emptyList()),
+        )
+        stringOnlySchema.describe(cheapBudget, null).analysis.rounding.assert().isNull()
     }
 
     @Test
@@ -176,7 +218,12 @@ class DescriptorRoundingAndOverflowTest {
 
         descriptor.fields.single { it.path == "ratio" }.exactNumber.assert().isEqualTo(false)
         descriptor.analysis.rounding.assert().containsExactly(
-            NumericRoundingDescriptor("double", listOf("sum", "avg"), listOf("ratio", "secret_ratio")),
+            NumericRoundingDescriptor(
+                "double",
+                listOf("sum", "avg", "stddev", "variance", "percentile"),
+                listOf("ratio", "secret_ratio"),
+            ),
+            NumericRoundingDescriptor("double", listOf("expression", "derived"), emptyList()),
         )
 
         val filtered = EffectiveDataset.of(
@@ -190,7 +237,12 @@ class DescriptorRoundingAndOverflowTest {
             logical,
         ).applyDescriptor(descriptor)
         filtered.analysis.rounding.assert().containsExactly(
-            NumericRoundingDescriptor("double", listOf("sum", "avg"), listOf("ratio")),
+            NumericRoundingDescriptor(
+                "double",
+                listOf("sum", "avg", "stddev", "variance", "percentile"),
+                listOf("ratio"),
+            ),
+            NumericRoundingDescriptor("double", listOf("expression", "derived"), emptyList()),
         )
         filtered.constraints.none { it.type == ConstraintDescriptor.OVERLONG_KEYWORD_SKIPPED }.assert().isTrue()
 
@@ -204,7 +256,29 @@ class DescriptorRoundingAndOverflowTest {
             ),
             logical,
         ).applyDescriptor(descriptor)
-        allHidden.analysis.rounding.assert().isNull()
+        allHidden.analysis.rounding.assert().containsExactly(
+            NumericRoundingDescriptor("double", listOf("expression", "derived"), emptyList()),
+        )
+    }
+
+    @Test
+    fun `policy hiding all numeric fields returns null rounding when expensive analyses are off`() {
+        val dataset = floatDataset()
+        val logical = logicalOf(dataset.declaration)
+        val bound = DatasetSchemaBinding.bind(dataset, logical, "table [metrics]", floatSpecs()::get)
+        val cheapDescriptor = QueryStorageFacts(bindings = bound)
+            .compile(QueryModel.DATASET, logical, DatasetQueryModelProfile(dataset))
+            .describe(QueryBudget(label = "cheap", allowExpensiveOperators = false), null)
+        EffectiveDataset.of(
+            dataset,
+            DatasetPolicyDecision(
+                columnActions = mapOf(
+                    "ratio" to ColumnAction.MASK,
+                    "secret_ratio" to ColumnAction.DENY,
+                ),
+            ),
+            logical,
+        ).applyDescriptor(cheapDescriptor).analysis.rounding.assert().isNull()
     }
 
     private fun floatDataset() = QueryDataset.of(DatasetName.of("demo", "metrics")) {
@@ -228,11 +302,11 @@ class DescriptorRoundingAndOverflowTest {
     }
 
     private fun floatSpecs(): Map<String, DatasetColumnSpec> = mapOf(
-        "tenant_id" to DatasetColumnSpec("tenant_id", "text", "STRING", QueryValueType.STRING, false, true, false, false, plainCaps),
-        "id" to DatasetColumnSpec("id", "text", "STRING", QueryValueType.STRING, false, true, false, false, plainCaps),
+        "tenant_id" to DatasetColumnSpec("tenant_id", "text", "STRING", QueryValueType.STRING, false, true, false, false, stringCaps),
+        "id" to DatasetColumnSpec("id", "text", "STRING", QueryValueType.STRING, false, true, false, false, stringCaps),
         "ratio" to DatasetColumnSpec("ratio", "float8", "FLOAT", QueryValueType.DECIMAL, false, true, false, true, plainCaps),
         "secret_ratio" to DatasetColumnSpec("secret_ratio", "float8", "FLOAT", QueryValueType.DECIMAL, false, true, false, true, plainCaps),
-        "note" to DatasetColumnSpec("note", "text", "STRING", QueryValueType.STRING, false, true, false, true, plainCaps),
+        "note" to DatasetColumnSpec("note", "text", "STRING", QueryValueType.STRING, false, true, false, true, stringCaps),
     )
 
     @Test

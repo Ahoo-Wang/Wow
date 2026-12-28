@@ -329,14 +329,20 @@ internal object QueryDescriptorSchemas {
                 NUMERIC_ARITHMETICS,
                 "The finite-precision arithmetic used to compute the listed metrics.",
             ),
-            "functions" to array(open(AGGREGATION_FUNCTIONS, "A plain-field numeric aggregation function.")),
+            "functions" to array(
+                open(
+                    AGGREGATION_FUNCTIONS + listOf("percentile", "expression", "derived"),
+                    "A numeric aggregation function or model-level computed analysis.",
+                ),
+            ),
             "fields" to array(STRING),
         ),
         listOf("arithmetic", "functions", "fields"),
-        "Plain-field numeric aggregations computed in finite-precision arithmetic whose results can differ from " +
+        "Aggregations and computed analyses run in finite-precision arithmetic whose results can differ from " +
             "exact arithmetic over stored values; `having` comparisons on listed metrics use the same arithmetic. " +
-            "`variance`, `stddev`, `percentile`, computed expressions, and derived metrics compute in doubles on " +
-            "every backend and are not listed.",
+            "Covers backend-rounded plain-field aggregations (`sum`, `avg`, `min`, `max`), per-field statistical " +
+            "aggregations (`stddev`, `variance`, `percentile`), and model-level computed analyses (`expression`, " +
+            "`derived`, with an empty `fields` array) whenever offered.",
     )
 
     private fun fieldDescriptor(): Map<String, Any?> = objectSchema(

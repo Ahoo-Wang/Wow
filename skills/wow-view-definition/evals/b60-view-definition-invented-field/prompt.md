@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:faf6c8128299cf5a9f8997209d565ca2cf232bf12d62b8052e1d7e72c3a1df64",
+  "version" : "sha256:07e304ba4181c9895e6c119b44e474317befdb5d454dd6e538e4ac194ceee085",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -64,8 +64,16 @@ Files from the user's project, shown inline:
     "rootGroups" : true,
     "rounding" : [ {
       "arithmetic" : "double",
-      "functions" : [ "sum", "avg", "min", "max" ],
+      "functions" : [ "sum", "avg", "min", "max", "stddev", "variance", "percentile" ],
       "fields" : [ "firstEventTime", "lastEventTime", "state.createdAt", "state.paidAmount", "state.paidAt" ]
+    }, {
+      "arithmetic" : "double",
+      "functions" : [ "stddev", "variance", "percentile" ],
+      "fields" : [ "state.items.qty", "version" ]
+    }, {
+      "arithmetic" : "double",
+      "functions" : [ "expression", "derived" ],
+      "fields" : [ ]
     } ]
   },
   "fields" : [ {

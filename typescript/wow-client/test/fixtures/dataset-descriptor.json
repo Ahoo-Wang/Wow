@@ -1,6 +1,6 @@
 {
   "model" : "dataset",
-  "version" : "sha256:a92874aa4744cfcd287c6402203bc0cb371ef5dabfe6079e03f71e1d105ceee5",
+  "version" : "sha256:bc3fea6656067480f4faac44827134a6dd1163ad4e21840270f0412db386c5e1",
   "timeZone" : "Z",
   "record" : {
     "identity" : "id",
@@ -44,7 +44,16 @@
     "dateParts" : [ "day-of-week", "day-of-month", "hour-of-day", "month-of-year" ],
     "dateDiffUnits" : [ "second", "minute", "hour", "day" ],
     "windows" : [ "total", "running", "previous", "rank" ],
-    "rootGroups" : true
+    "rootGroups" : true,
+    "rounding" : [ {
+      "arithmetic" : "double",
+      "functions" : [ "stddev", "variance", "percentile" ],
+      "fields" : [ "attributes.count", "lines.sku", "member", "attributes.{key}" ]
+    }, {
+      "arithmetic" : "double",
+      "functions" : [ "expression", "derived" ],
+      "fields" : [ ]
+    } ]
   },
   "fields" : [ {
     "path" : "attributes",

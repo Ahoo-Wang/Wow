@@ -29,6 +29,7 @@ import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.query.DefaultQueryGateway
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
+import me.ahoo.wow.query.descriptor.NumericRoundingDescriptor
 import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
@@ -232,19 +233,62 @@ internal object RoundingContract {
         field: QueryField<*>,
         declared: Map<AggregationFunction, NumericArithmetic>,
     ) {
-        if (declared.isEmpty()) return
-        val entries = describe(schema).analysis.rounding.orEmpty()
+        val descriptor = describe(schema)
+        val entries = descriptor.analysis.rounding.orEmpty()
+        val published: Set<Triple<String, String, String?>> = entries.flatMapTo(hashSetOf()) { entry ->
+            val targets: List<String?> = entry.fields.ifEmpty { listOf(null) }
+            targets.flatMap { target -> entry.functions.map { fn -> Triple(entry.arithmetic, fn, target) } }
+        }
         declared.forEach { (function, arithmetic) ->
             val wireArithmetic = WireNames.of(arithmetic)
             val wireFunction = WireNames.of(function)
-            val listed = entries.any { entry ->
-                entry.arithmetic == wireArithmetic &&
-                    wireFunction in entry.functions &&
-                    field.path in entry.fields
-            }
-            listed.assert()
+            (Triple(wireArithmetic, wireFunction, field.path) in published).assert()
                 .describedAs(
                     "descriptor analysis.rounding must publish (${field.path}, $wireFunction, $wireArithmetic), " +
+                        "was $entries",
+                )
+                .isTrue()
+        }
+        val fieldFunctions = published.mapNotNullTo(hashSetOf()) { (_, fn, path) ->
+            fn.takeIf { path == field.path }
+        }
+        PLAIN_FUNCTIONS.filterNot { it in declared }.forEach { function ->
+            val wireFunction = WireNames.of(function)
+            (wireFunction in fieldFunctions).assert()
+                .describedAs(
+                    "descriptor analysis.rounding must not publish undeclared plain function " +
+                        "(${field.path}, $wireFunction), was $entries",
+                )
+                .isFalse()
+        }
+        assertDescriptorDoubleRounding(descriptor, field, published, entries)
+    }
+
+    private fun assertDescriptorDoubleRounding(
+        descriptor: QueryModelDescriptor,
+        field: QueryField<*>,
+        published: Set<Triple<String, String, String?>>,
+        entries: List<NumericRoundingDescriptor>,
+    ) {
+        val aggregate = descriptor.fields.first { it.path == field.path }.aggregate
+        val offeredFunctions = aggregate?.functions.orEmpty()
+        val expectedFieldDouble = offeredFunctions.filter { it == "stddev" || it == "variance" } +
+            listOfNotNull("percentile".takeIf { aggregate?.percentile == true })
+        expectedFieldDouble.forEach { wireFunction ->
+            (Triple("double", wireFunction, field.path) in published).assert()
+                .describedAs(
+                    "descriptor analysis.rounding must publish (${field.path}, $wireFunction, double), was $entries",
+                )
+                .isTrue()
+        }
+        val expectedModelDouble = listOfNotNull(
+            "expression".takeIf { descriptor.analysis.expressions },
+            "derived".takeIf { "derived" in descriptor.analysis.metrics },
+        )
+        expectedModelDouble.forEach { wireFunction ->
+            (Triple("double", wireFunction, null) in published).assert()
+                .describedAs(
+                    "descriptor analysis.rounding must publish model-level ($wireFunction, double, fields=[]), " +
                         "was $entries",
                 )
                 .isTrue()

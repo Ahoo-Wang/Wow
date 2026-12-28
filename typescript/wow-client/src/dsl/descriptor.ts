@@ -378,25 +378,35 @@ export interface AnalysisDescriptor {
    */
   hidesGroups?: boolean;
   /**
-   * Plain-field numeric aggregations (`sum`, `avg`, `min`, `max`) that this
-   * backend computes in a finite-precision arithmetic whose results can differ
-   * from exact arithmetic over stored values; `having` comparisons on listed
-   * metrics run in the same arithmetic. Absent when every plain-field metric
-   * is exact.
+   * Aggregations and computed analyses run in a finite-precision arithmetic
+   * (`double` or `decimal128`) whose results can differ from exact arithmetic
+   * over stored values; `having` comparisons on listed metrics run in the same
+   * arithmetic. Covers backend-rounded plain-field aggregations (`sum`, `avg`,
+   * `min`, `max`), per-field statistical aggregations (`stddev`, `variance`,
+   * `percentile`), and model-level computed analyses (`expression`, `derived`
+   * with `fields: []`) whenever offered. Absent when no rounded aggregation or
+   * computed analysis is offered.
    */
   rounding?: NumericRoundingDescriptor[];
 }
 
 /**
- * One group of fields and plain-field numeric aggregation functions computed
- * in finite-precision `arithmetic` (`double` or `decimal128`).
+ * One group of aggregation functions or computed analyses run in
+ * finite-precision `arithmetic` (`double` or `decimal128`).
  */
 export interface NumericRoundingDescriptor {
   /** The finite-precision arithmetic used (`double` or `decimal128`). */
   arithmetic: NumericArithmetic;
-  /** The plain-field numeric aggregation functions computed in `arithmetic`. */
+  /**
+   * The rounded aggregation functions (`sum`, `avg`, `min`, `max`, `stddev`,
+   * `variance`, `percentile`) or model-level analyses (`expression`, `derived`)
+   * computed in `arithmetic`.
+   */
   functions: (AggregationFunction | (string & {}))[];
-  /** Logical field paths (or dynamic `{key}` patterns) affected. */
+  /**
+   * Logical field paths (or dynamic `{key}` patterns) affected, or an empty
+   * array for model-level entries (`expression`, `derived`).
+   */
   fields: string[];
 }
 

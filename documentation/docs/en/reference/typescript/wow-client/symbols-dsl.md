@@ -117,7 +117,7 @@ Every name `@ahoo-wang/wow-client/dsl` exports, with its kind and the first sent
 | `NumericArithmetics` | const | Finite-precision numeric arithmetics named in `analysis.rounding`. | — |
 | `NumericDecimal` | interface | A number field meant as a fixed-point decimal with `scale` fraction digits: format and total it at that precision. | — |
 | `NumericMoney` | type | A number field meant as an amount of money, in exactly one of a fixed ISO 4217 `currency` or the currency held by the sibling string field `currencyField` (a property of the same object or element). | — |
-| `NumericRoundingDescriptor` | interface | One group of fields and plain-field numeric aggregation functions computed in finite-precision `arithmetic` (`double` or `decimal128`). | — |
+| `NumericRoundingDescriptor` | interface | One group of aggregation functions or computed analyses run in finite-precision `arithmetic` (`double` or `decimal128`). | — |
 | `PagedList` | interface | A page of a paged query: `total` is exact when `exact`, a lower bound otherwise, and null for total `none`. | — |
 | `PagedQuery` | interface | The body of a `paged` query: a page, and how its total is counted; Kotlin's `PagedQuery`. | — |
 | `Pagination` | interface | Interface for pagination information. | — |

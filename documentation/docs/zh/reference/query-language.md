@@ -264,7 +264,7 @@ outline: deep
 
 计算值在每个后端上都是双精度，正如 `AggregationExpression` 所声明的：`expression` 过滤、基于表达式的指标或分组，以及派生指标。所以 `amount * 3 > 0.3` 会匹配 `amount` 为 0.1 的记录，因为 0.1 × 3 是 0.30000000000000004；`amount / 0.1 < 3` 会匹配 0.3。需要精确的地方（如金额），比较存储的字段，而不是计算值：在每个存储十进制数的后端上，字段与值的比较都是精确的。超出双精度范围的计算值（`expression` 过滤、表达式分组、表达式指标，或不读窗口的派生指标）是无值（在允许表达式时由描述符约束 `computed-overflow-omitted` 声明），下溢的计算值是 0；只有 PostgreSQL 例外，它会拒绝该查询（`wow.query.out-of-range`），下溢也是如此；基于窗口的算术溢出在每个后端上都会把非有限值转为 `null`（纯 `total` 或 `running` `sum` 本身超出双精度范围时查询失败）。作为常量或比较值的次正规双精度数（小于 2.2250738585072014E-308 的非零值），除 ClickHouse 外的每个后端都会计算；ClickHouse 读不了这种值，会拒绝该查询（`storage-unsupported`）。
 
-普通字段的聚合按存储的十进制数计算，只有后端按有限精度计算的地方例外；各后端在描述符的 `analysis.rounding` 中列出受影响的字段、函数与精度（`double` 或 `decimal128`）：
+普通字段的聚合按存储的十进制数计算，只有后端按有限精度计算的地方例外；各后端在描述符的 `analysis.rounding` 中列出受影响的字段、函数与精度（`double` 或 `decimal128`），同时也列出每个后端都按双精度计算的聚合（凡提供的字段或动态模式均列出 `stddev`、`variance`、`percentile`，凡提供算式或派生指标均列出 `fields` 为空列表的模型级 `expression` 与 `derived`）：
 
 | 计算 | 按存储的十进制数 | 按双精度 |
 | --- | --- | --- |
@@ -282,6 +282,8 @@ outline: deep
 | Elasticsearch | `double` | `sum`、`avg`、`min`、`max` | 十进制数与非 32 位整数 |
 | ClickHouse | `double` | `sum`、`avg` | 浮点数据集列 |
 | ClickHouse | `double` | `avg` | `Decimal` 列与超过 32 位的整数 |
+
+除上表列出的后端特定普通字段舍入项外，每个后端还会在 `analysis.rounding` 中以 `double` 声明凡提供的每字段或动态模式的 `stddev`、`variance`、`percentile`，以及在允许算式（`analysis.expressions` 为 `true`）或派生指标（`analysis.metrics` 包含 `"derived"`）时声明 `fields: []` 的 `expression` 与 `derived`。
 
 小数位多于 PostgreSQL 的 `numeric` 所保留的 `having` 操作数，或双精度值无法与 0 区分的操作数（`1e-400`），在每个后端上都按它的双精度值比较；在 MongoDB 自己筛选分组时，有效数字多于 34 位的操作数也是如此。派生指标和窗口把它引用的每个指标都按双精度读取，与每个计算值一样。在 ClickHouse 上，桶需要超过 76 位数字的 `histogram` 会被拒绝（`storage-unsupported`），基于 `Int256` 或 `UInt256` 列的就是如此（状态里 `BigInteger` 的列是 `Int256`）。在 MongoDB 上，存为 double 的字段按它的 15 位有效数字进入 `histogram`；十进制数或无界整数的 `sum` 与 `avg` 保留 34 位有效数字（在 `analysis.rounding` 中声明为 `decimal128`），需要更多位的结果会舍入到 34 位。
 
