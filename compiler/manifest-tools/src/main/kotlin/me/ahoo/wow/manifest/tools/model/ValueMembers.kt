@@ -13,8 +13,10 @@
 
 package me.ahoo.wow.manifest.tools.model
 
+import com.fasterxml.jackson.annotation.JsonKey
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.wow.api.query.annotation.Sensitive
+import java.lang.reflect.AccessibleObject
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Field
 import java.lang.reflect.Member
@@ -92,6 +94,17 @@ internal class ValueMember private constructor(
         }?.let { "${it.declaringClass.name}.${nameOf(it)}" }
     }
 
+    /** Whether any declaration or type-use annotation on the member marks its value `@Nullable` (Java/JSpecify). */
+    val isNullableAnnotated: Boolean
+        get() = elements.any { element ->
+            val typeUse = when (element) {
+                is Method -> element.annotatedReturnType.annotations.asList()
+                is Field -> element.annotatedType.annotations.asList()
+                else -> emptyList()
+            }
+            (element.annotations.asList() + typeUse).any { it.annotationClass.java.simpleName == "Nullable" }
+        }
+
     /** The member's type as a failure names it: its Kotlin type, else its JVM type. */
     val typeName: String get() = kotlinType?.toString() ?: javaType.typeName
 
@@ -101,6 +114,25 @@ internal class ValueMember private constructor(
     companion object {
         /** The member [type] is written by; null for a type that is no value class and has no `@JsonValue` member. */
         fun of(type: Class<*>): ValueMember? = jsonValueMember(type) ?: valueClassMember(type)
+
+        /** The `@JsonKey` member of [type], of it or a supertype, a field or a method; null when it has none. */
+        fun jsonKeyOf(type: Class<*>): Member? = supertypesOf(type)
+            .flatMap { it.declaredFields.asSequence<AccessibleObject>() + it.declaredMethods.asSequence() }
+            .firstOrNull { it.getAnnotation(JsonKey::class.java)?.value == true } as Member?
+
+        /** [type] and all of its superclasses and interfaces in breadth-first order, each once. */
+        fun supertypesOf(type: Class<*>): Sequence<Class<*>> = sequence {
+            val seen = HashSet<Class<*>>()
+            val queue = ArrayDeque<Class<*>>()
+            queue.add(type)
+            while (queue.isNotEmpty()) {
+                val current = queue.removeFirst()
+                if (!seen.add(current)) continue
+                yield(current)
+                current.superclass?.let(queue::addLast)
+                current.interfaces.forEach(queue::addLast)
+            }
+        }
 
         private fun valueClassMember(type: Class<*>): ValueMember? {
             if (!type.isValueClass()) return null

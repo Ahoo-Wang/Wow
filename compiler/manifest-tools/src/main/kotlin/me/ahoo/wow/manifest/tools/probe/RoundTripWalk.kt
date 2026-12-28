@@ -15,6 +15,8 @@ package me.ahoo.wow.manifest.tools.probe
 
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenShapes
+import me.ahoo.wow.spi.json.StateJson
+import tools.jackson.databind.json.JsonMapper
 import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -26,45 +28,55 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
  * that is read by its own class ([WrappedValues]), or as an any-getter's entry (#10531, #11158). Without
  * [checkWriteRoundTrip], only the map keys nothing reads, as a service route's request asks (#9321).
  */
-internal class RoundTripWalk(private val checkWriteRoundTrip: Boolean = true) {
+internal class RoundTripWalk(
+    private val checkWriteRoundTrip: Boolean = true,
+    private val reader: JsonMapper = StateJson.mapper,
+    private val warn: (String) -> Unit = {},
+) {
     val found = mutableListOf<String>()
     private val seenObjects = IdentityHashMap<Node.Object, MutableSet<Boolean>>()
     private val checkedObjects = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
     private val wrapped = EnteredValues()
 
     fun walk(model: WrittenModel, path: String) =
-        walkNode(model, model.root, path, checkMapKeys = true, readBack = true, property = null)
+        walkNode(model, model.root, path, checkMapKeys = true, readBack = true, probeJsonKeys = true, property = null)
 
+    @Suppress("LongParameterList")
     private fun walkNode(
         model: WrittenModel,
         node: Node,
         path: String,
         checkMapKeys: Boolean,
         readBack: Boolean,
+        probeJsonKeys: Boolean,
         property: Node.Property?,
     ) {
         when (node) {
-            is Node.Bean -> walkObject(model, model.objectOf(node), path, readBack)
-            is Node.Object -> walkObject(model, node, path, readBack)
-            is Node.Array -> walkNode(model, node.element, "$path[]", checkMapKeys, readBack, property)
-            is Node.Map -> walkMap(model, node, path, checkMapKeys, readBack, property)
-            is Node.Reference -> walkNode(model, node.content, path, checkMapKeys, readBack, property)
-            is Node.Union -> walkUnion(model, node, path, checkMapKeys, readBack, property)
-            is Node.Declared -> walkWrapped(model, node, path, checkMapKeys, readBack, property)
+            is Node.Bean ->
+                walkObject(model, model.objectOf(node), path, readBack && readsTarget(property, node.type.rawClass))
+            is Node.Object ->
+                walkObject(model, node, path, readBack && readsTarget(property, node.type.rawClass))
+            is Node.Array -> walkNode(model, node.element, "$path[]", checkMapKeys, readBack, probeJsonKeys, property)
+            is Node.Map -> walkMap(model, node, path, checkMapKeys, readBack, probeJsonKeys, property)
+            is Node.Reference -> walkNode(model, node.content, path, checkMapKeys, readBack, probeJsonKeys, property)
+            is Node.Union -> walkUnion(model, node, path, checkMapKeys, readBack, probeJsonKeys, property)
+            is Node.Declared -> walkWrapped(model, node, path, checkMapKeys, readBack, probeJsonKeys, property)
             is Node.Unknown, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
         }
     }
 
+    @Suppress("LongParameterList")
     private fun walkUnion(
         model: WrittenModel,
         node: Node.Union,
         path: String,
         checkMapKeys: Boolean,
         readBack: Boolean,
+        probeJsonKeys: Boolean,
         property: Node.Property?,
     ) {
         val compared = checkWriteRoundTrip && readBack && !node.customReader &&
-            readsUnion(property, node.type.rawClass) && node.typeId?.id in DUPLICATE_TYPE_ID_KINDS
+            readsTarget(property, node.type.rawClass) && node.typeId?.id in DUPLICATE_TYPE_ID_KINDS
         if (compared) {
             node.branches.filter { !it.ownReader }.forEach { branch ->
                 val written = branch.node.type.rawClass
@@ -76,12 +88,12 @@ internal class RoundTripWalk(private val checkWriteRoundTrip: Boolean = true) {
         node.branches.forEach { branch ->
             val leaf = branch.node.type.rawClass
             val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
-            walkNode(model, branch.node, branchPath, checkMapKeys, readBack, property)
+            walkNode(model, branch.node, branchPath, checkMapKeys, readBack, probeJsonKeys, property)
         }
     }
 
     /** Whether [property]'s reader reads [target] itself (no converter, or a converter whose input carries [target]). */
-    private fun readsUnion(property: Node.Property?, target: Class<*>): Boolean {
+    private fun readsTarget(property: Node.Property?, target: Class<*>): Boolean {
         val from = property?.convertedFrom ?: return true
         return generateSequence(from) { it.contentType ?: it.referencedType }.any {
             it.rawClass != Any::class.java &&
@@ -89,31 +101,38 @@ internal class RoundTripWalk(private val checkWriteRoundTrip: Boolean = true) {
         }
     }
 
+    @Suppress("LongParameterList")
     private fun walkMap(
         model: WrittenModel,
         node: Node.Map,
         path: String,
         checkMapKeys: Boolean,
         readBack: Boolean,
+        probeJsonKeys: Boolean,
         property: Node.Property?,
     ) {
+        val readableProperty = property == null || property.read != null
         if (checkMapKeys && !node.readableKey) {
             found += "$path{key} (${node.key.type.rawClass.name}): map key has no KeyDeserializer " +
                 "and cannot be read back"
+        } else if (probeJsonKeys && readableProperty) {
+            JsonKeyProbe.mismatch(node, property, reader, path, warn)?.let(found::add)
         }
-        walkNode(model, node.key, "$path{key}", checkMapKeys, readBack, property)
-        walkNode(model, node.value, "$path{}", checkMapKeys, readBack, property)
+        walkNode(model, node.key, "$path{key}", checkMapKeys, readBack, probeJsonKeys, property)
+        walkNode(model, node.value, "$path{}", checkMapKeys, readBack, probeJsonKeys, property)
     }
 
+    @Suppress("LongParameterList")
     private fun walkWrapped(
         model: WrittenModel,
         node: Node.Declared,
         path: String,
         checkMapKeys: Boolean,
         readBack: Boolean,
+        probeJsonKeys: Boolean,
         property: Node.Property?,
     ) {
-        val state = (if (checkMapKeys) 1 else 0) or (if (readBack) 2 else 0)
+        val state = (if (checkMapKeys) 1 else 0) or (if (readBack) 2 else 0) or (if (probeJsonKeys) 4 else 0)
         if (!wrapped.enter(node, state)) return
         if (!WrappedValues.isReadBack(node, property)) {
             if (checkWriteRoundTrip && readBack) {
@@ -121,7 +140,9 @@ internal class RoundTripWalk(private val checkWriteRoundTrip: Boolean = true) {
             }
             return
         }
-        WrappedValues.insideOf(model, node)?.let { walkNode(model, it, path, checkMapKeys, readBack, null) }
+        WrappedValues.insideOf(model, node)?.let {
+            walkNode(model, it, path, checkMapKeys, readBack, probeJsonKeys, null)
+        }
     }
 
     private fun walkObject(model: WrittenModel, owner: Node.Object, path: String, readBack: Boolean) {
@@ -135,14 +156,18 @@ internal class RoundTripWalk(private val checkWriteRoundTrip: Boolean = true) {
         }
         val checkKeys = firstVisit && owner.readerKind != Node.ReaderKind.CUSTOM
         for (property in owner.properties) {
-            val propReadBack = ownerReadBack && property.read != null &&
-                (!property.readWhole || property.convertedFrom != null || property.readByTypeId)
-            walkNode(model, property.node, "$path.${property.name}", checkKeys, propReadBack, property)
+            val propReadBack = isPropertyReadBack(ownerReadBack, property)
+            val propProbeKeys = ownerReadBack && property.read != null
+            walkNode(model, property.node, "$path.${property.name}", checkKeys, propReadBack, propProbeKeys, property)
         }
         WrappedValues.readBackEntryOf(model, owner)?.let {
-            walkNode(model, it, "$path{}", checkKeys, ownerReadBack, null)
+            walkNode(model, it, "$path{}", checkKeys, ownerReadBack, ownerReadBack, null)
         }
     }
+
+    private fun isPropertyReadBack(ownerReadBack: Boolean, property: Node.Property): Boolean =
+        ownerReadBack && property.read != null &&
+            (!property.readWhole || property.convertedFrom != null || property.readByTypeId)
 
     private fun checkRoundTrip(owner: Node.Object, raw: Class<*>, path: String) {
         if (raw.isEnum) {

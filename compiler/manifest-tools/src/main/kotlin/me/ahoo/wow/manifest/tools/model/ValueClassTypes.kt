@@ -152,7 +152,7 @@ internal class ValueClassTypes(private val types: TypeFactory) {
         return InPlace(
             type = unboxed?.let(::innermostHeldBy) ?: kept,
             mayBeNull = isNullable(member, type.rawClass) || unboxed?.let(::mayHoldNull) == true ||
-                !isLast && kept.isReferenceType,
+                kept.isReferenceType,
             unboxed = unboxed,
             isLast = isLast,
         )

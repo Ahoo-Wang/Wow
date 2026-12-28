@@ -27,8 +27,10 @@ import tools.jackson.databind.ser.jdk.EnumSerializer
 import tools.jackson.databind.ser.std.ReferenceTypeSerializer
 import tools.jackson.databind.ser.std.StdContainerSerializer
 import tools.jackson.databind.ser.std.StdConvertingSerializer
+import java.lang.reflect.TypeVariable
 import java.util.EnumMap
 import java.util.EnumSet
+import kotlin.reflect.KClass
 import kotlin.reflect.KType
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
@@ -178,7 +180,11 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
         kotlin: KType?,
     ): Node {
         val given = attempt { ValueClassTypes(writing.typeFactory).memberOf(type) }
-        val holder = KotlinHolder(type.rawClass, KotlinArguments.seenAs(type, kotlin))
+        val member = ValueMember.of(type.rawClass)
+        val seen = KotlinArguments.seenAs(type, kotlin)
+        val holder = KotlinHolder(type.rawClass, seen)
+        val writtenKotlin = holder.resolved(member?.kotlinType) ?: javaMemberKotlinType(member, seen)
+        val mayBeNull = writtenKotlin?.isMarkedNullable == true || member?.isNullableAnnotated == true
         val reader = scope.lookups.readerOf(type, null)
         return Node.Declared(
             type,
@@ -186,14 +192,33 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
             written = given?.let {
                 laterOf(
                     it,
-                    kotlin = holder.resolved(ValueMember.of(type.rawClass)?.kotlinType),
+                    kotlin = writtenKotlin,
                     property = property,
                 )
             },
             by = Node.DeclaredBy.JSON_VALUE,
             canReadObject = canReadObject(reader, scope.reading, scope.lookups),
             unreadable = isUnreadable(reader),
+            writtenMayBeNull = mayBeNull,
         )
+    }
+
+    /**
+     * Resolves a Java generic `@JsonValue` member returning a [TypeVariable] against the use-site Kotlin type [seen]
+     * so nullable Kotlin type arguments (`Res<Item?>` with Java subtype `JavaDone<T>`) are preserved (#11159).
+     */
+    private fun javaMemberKotlinType(member: ValueMember?, seen: KType?): KType? {
+        if (member == null || seen == null) return null
+        val tv = member.javaType as? TypeVariable<*> ?: return null
+        val owner = member.owner
+        val idx = owner.typeParameters.indexOfFirst { it.name == tv.name }
+        if (idx < 0) return null
+        val seenRaw = (seen.classifier as? KClass<*>)?.javaObjectType ?: return null
+        val ownerType = if (seenRaw == owner) seen else KotlinArguments.supertypeOf(seenRaw, owner) ?: return null
+        val arg = ownerType.arguments.getOrNull(idx)?.type ?: return null
+        return KotlinArguments.reflected {
+            KotlinArguments.resolved(arg, KotlinArguments.bindingsOf(seenRaw.kotlin, seen))
+        }
     }
 
     private fun convertedOf(

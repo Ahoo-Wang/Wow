@@ -30,6 +30,7 @@ import me.ahoo.wow.manifest.tools.probe.DashNamedProperties
 import me.ahoo.wow.manifest.tools.probe.DeclaredTypeProbe
 import me.ahoo.wow.manifest.tools.probe.InternalSerializedProperties
 import me.ahoo.wow.manifest.tools.probe.PassedOverNames
+import me.ahoo.wow.manifest.tools.probe.PolymorphicJsonValues
 import me.ahoo.wow.manifest.tools.probe.UnheldEventMembers
 import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers
 import me.ahoo.wow.manifest.tools.probe.UnwrittenReads
@@ -224,6 +225,7 @@ internal class SchemaIntrospector(
             requests = contract.requests,
             declared = declaredOverrides,
             models = models,
+            warn = warnOnce,
         )
         // An any-setter whose value type the Manifest does not describe, so a lost field or precision loss would go
         // unseen (#11115). Runs after structural round-trip checks so broken shapes keep their own error message.
@@ -375,6 +377,11 @@ internal class SchemaIntrospector(
             contract.states + contract.events,
             contract.commands + contract.requests,
             contract.responses,
+            models,
+        )
+        PolymorphicJsonValues.refuse(
+            contract.states + contract.events + contract.responses,
+            contract.commands + contract.requests,
             models,
         )
         val uncarried = CommandBodyProperties.problems(fragment, contract.types)
