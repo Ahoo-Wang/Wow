@@ -94,6 +94,10 @@ export function setupCLI(target: Command = program): Command {
       '--emit-schemas',
       'Emit machine-readable JSON Schemas (schemas.ts per context) from a Wow Manifest',
     )
+    .option(
+      '--namespace-exports',
+      'Re-export each bounded context under its namespace in the root index.ts (export * as <Context>) from a Wow Manifest',
+    )
     .option('--strict', 'Exit with code 4 when the run logs a warning')
     .option(
       '--check',

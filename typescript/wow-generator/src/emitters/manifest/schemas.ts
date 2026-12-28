@@ -13,6 +13,7 @@
 
 import type { ModuleSet } from '../../emit/moduleBuilder';
 import {
+  isObject,
   type JsonSchema,
   type ManifestContext,
   type ManifestDocument,
@@ -27,7 +28,9 @@ import { addStatement, doc } from './generatedModule';
  * Emits `<context>/schemas.ts` holding machine-readable JSON Schemas directly
  * from the Manifest: every `$defs` entry reachable from the context's
  * aggregates and service routes, plus structured maps of each aggregate's
- * state, command, and event schema references.
+ * state, command, and event schema references. Beside them it declares which
+ * `$defs` keys are enums and the values of each, so that a UI's label map is
+ * checked when it compiles.
  */
 export function emitContextSchemas(
   context: ContextModel,
@@ -66,12 +69,20 @@ export function emitContextSchemas(
     addRoot(route.parameters);
   }
   const defs = Object.create(null) as Record<string, JsonSchema>;
+  const enumDefKeys: string[] = [];
   for (const key of types.closure(roots).sort(compareNames)) {
     const schema = Object.prototype.hasOwnProperty.call(allDefs, key)
       ? allDefs[key]
       : undefined;
     if (schema !== undefined) {
       defs[key] = schema;
+      if (
+        isObject(schema) &&
+        Array.isArray(schema.enum) &&
+        schema.enum.length > 0
+      ) {
+        enumDefKeys.push(key);
+      }
     }
   }
 
@@ -138,6 +149,35 @@ export function emitContextSchemas(
     `${doc([
       `Machine-readable JSON Schemas of \`${context.name}\`, emitted directly from its Manifest: \`$defs\` holds every schema definition referenced by this context, and \`aggregates\` maps each aggregate to its state, command, and event schema references.`,
     ])}export const ${name} = ${formatTsLiteral(payload, 0)} as const;`,
+  );
+  const enumKeys = `${context.typeName}EnumDefKeys`;
+  const enumKey = `${context.typeName}EnumDefKey`;
+  const enumValue = `${context.typeName}EnumValue`;
+  addStatement(
+    module,
+    `${doc([
+      `The \`$defs\` keys of \`${name}\` whose schema is an enum, sorted.`,
+    ])}export const ${enumKeys} = ${formatTsLiteral(enumDefKeys, 0)} as const;`,
+  );
+  addStatement(
+    module,
+    `${doc([
+      `A \`$defs\` key of \`${name}\` whose schema is an enum. Key a UI label map by it, \`{ [K in ${enumKey}]: Record<${enumValue}<K>, string> }\`, and a missing, renamed or unknown enum or value fails to compile.`,
+    ])}export type ${enumKey} = (typeof ${enumKeys})[number];`,
+  );
+  // `Extract` makes the type a property key while `K` is still open, which the
+  // `Record` of a label map mapped over the keys asks for. Constraining `V`
+  // itself would turn an enum that lists `null` into `never`.
+  addStatement(
+    module,
+    `${doc([
+      `The values of the enum \`K\` of \`${name}.$defs\` that can key a label map: its strings and numbers, without a \`null\` it lists.`,
+    ])}export type ${enumValue}<K extends ${enumKey}> =
+  (typeof ${name}.$defs)[K] extends {
+    readonly enum: readonly (infer V)[];
+  }
+    ? Extract<V, string | number>
+    : never;`,
   );
 }
 

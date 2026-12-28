@@ -52,6 +52,71 @@ console.log(page.total);
 
 `--strict` 让有警告的运行失败；在 CI 里从服务提交的 Manifest 重新生成客户端时正需要它。`--check` 什么也不写，已提交的输出与本次运行要写的不同时，列出这些文件并以退出码 6 结束。
 
+### 多个服务共用一个 barrel
+
+每个服务生成到各自的目录。自 schema 修订 3 起，每个类、枚举与联合类型无论只被一处属性引用还是
+多处引用，一律作为顶层 `$defs` 条目以其类型名写出（此前仅引用一次的类型会内联写出），两个服务
+因此常常都导出 `Status` 或 `Money`，同时再导出两者的 barrel 会以 `TS2308` 编译失败。
+为每个服务加上 `--namespace-exports`（`CodeGenerator` 中为 `namespaceExports: true`），它的根
+`index.ts` 就把每个限界上下文放在自己的名字下再导出，即
+`export * as EshopOrdering from './eshop-ordering/index.js'`：
+
+<!-- typecheck: skip — 演示在两个以 --namespace-exports 生成的服务目录之上手写汇总 barrel -->
+
+```ts
+// src/generated/index.ts，手写，汇总两个服务的目录
+export * from './ordering/index.js';
+export * from './payment/index.js';
+```
+
+<!-- typecheck: skip — 依赖两个以 --namespace-exports 生成的服务客户端 -->
+
+```ts
+import { EshopOrdering, EshopPayment } from './generated/index.js';
+
+const order: EshopOrdering.OrderStatus = 'SHIPPED';
+const payment: EshopPayment.PaymentStatus = 'SUCCEEDED';
+```
+
+同一个 Manifest 中两个上下文的名字得到同一个命名空间时（`a-1` 与 `a1` 都是 `A1`），按目录顺序
+编号：`A1` 与 `A12`。同一份 Manifest 中多个上下文共同引用的类型只声明并导出在排在最前的那个上
+下文的命名空间下。每个上下文自己的 `index.ts` 仍平铺导出；不加这个选项时，根 `index.ts` 也是。
+
+### 编译期校验的枚举文案
+
+由于 schema 修订 3 将所有枚举提升为顶层 `$defs` 条目，旧的 `Aggregate.field` 路径键随之变为
+`$defs` 键。`--emit-schemas`（`emitSchemas: true`）为每个上下文另外写出 `schemas.ts`：
+`<Context>Schemas` 是 Manifest 中的 JSON Schema，另有按 `$defs` 键为枚举提供类型的几个名字，
+取代已移除的 `<context>/enums.ts` 中的文案键：
+
+- `<Context>EnumDefKeys`：`<Context>Schemas.$defs` 中所有枚举的键；
+- `<Context>EnumDefKey`：这些键的联合类型；
+- `<Context>EnumValue<K>`：枚举 `K` 列出的字符串与数字。
+
+用它们标注的文案表，缺少、改名或写错枚举或枚举值时都无法编译，旧的 `Aggregate.field` 键也不例外：
+
+<!-- typecheck: skip — 依赖以 --emit-schemas 生成的 ordering schemas 模块 -->
+
+```ts
+import type {
+  EshopOrderingEnumDefKey,
+  EshopOrderingEnumValue,
+} from './generated/ordering/eshop-ordering/index.js';
+
+const labels: {
+  [K in EshopOrderingEnumDefKey]: Record<EshopOrderingEnumValue<K>, string>;
+} = {
+  'eshop-ordering.OrderStatus': {
+    SUBMITTED: '已提交',
+    AWAITING_VALIDATION: '待校验',
+    STOCK_CONFIRMED: '库存已确认',
+    PAID: '已支付',
+    SHIPPED: '已发货',
+    CANCELLED: '已取消',
+  },
+};
+```
+
 ## 从 OpenAPI 文档生成
 
 任意 OpenAPI 3 文档——服务自己的路由或第三方接口——为每个组件 schema 生成一个模型，为每个
@@ -86,18 +151,20 @@ Generated 12 files into src/generated with wow-generator.config.json, 1 warning
 
 ## 选项与退出码
 
-| 选项                    | 含义                                                             |
-| ----------------------- | ---------------------------------------------------------------- |
-| `-i, --input <file>`    | Wow Manifest 或 OpenAPI 3.x 文档：文件路径或 http(s) URL（必填） |
-| `-o, --output <path>`   | 输出目录，默认 `src/generated`                                   |
-| `-c, --config <file>`   | 配置文件，默认 `./wow-generator.config.json`                     |
-| `-H, --header <header>` | 读取 http(s) 输入或配置时发送的 `Name: value` 请求头，可重复     |
-| `--timeout <ms>`        | http(s) 请求超过这个毫秒数即放弃，默认 30000                     |
-| `--schema-docs <mode>`  | `summary`（默认）或 `full`，后者还嵌入每个模型的 JSON schema     |
-| `--strict`              | 本次运行有警告时以退出码 4 结束                                  |
-| `--check`               | 什么也不写；输出不同时列出这些文件并以退出码 6 结束              |
-| `--verbose`             | 输出每一步（带时间戳），失败时输出堆栈                           |
-| `--quiet`               | 只输出警告和错误                                                 |
+| 选项                    | 含义                                                                                         |
+| ----------------------- | -------------------------------------------------------------------------------------------- |
+| `-i, --input <file>`    | Wow Manifest 或 OpenAPI 3.x 文档：文件路径或 http(s) URL（必填）                             |
+| `-o, --output <path>`   | 输出目录，默认 `src/generated`                                                               |
+| `-c, --config <file>`   | 配置文件，默认 `./wow-generator.config.json`                                                 |
+| `-H, --header <header>` | 读取 http(s) 输入或配置时发送的 `Name: value` 请求头，可重复                                 |
+| `--timeout <ms>`        | http(s) 请求超过这个毫秒数即放弃，默认 30000                                                 |
+| `--schema-docs <mode>`  | `summary`（默认）或 `full`，后者还嵌入每个模型的 JSON schema                                 |
+| `--emit-schemas`        | 为每个上下文另写 `schemas.ts`：JSON Schema 与带类型的枚举键；仅用于 Manifest                 |
+| `--namespace-exports`   | 根 `index.ts` 把每个上下文放在其命名空间下再导出（`export * as <Context>`）；仅用于 Manifest |
+| `--strict`              | 本次运行有警告时以退出码 4 结束                                                              |
+| `--check`               | 什么也不写；输出不同时列出这些文件并以退出码 6 结束                                          |
+| `--verbose`             | 输出每一步（带时间戳），失败时输出堆栈                                                       |
+| `--quiet`               | 只输出警告和错误                                                                             |
 
 http(s) 输入的响应不是 2xx 或超时都会失败。Swagger 2.0 文档会被拒绝，请先转换为 OpenAPI 3。
 

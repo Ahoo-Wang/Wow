@@ -52,6 +52,14 @@ export interface GeneratorOptions {
    * schema references. Defaults to `false` (ignored for an OpenAPI document).
    */
   readonly emitSchemas?: boolean;
+  /**
+   * Re-export each bounded context under its PascalCase namespace in the root
+   * `index.ts` (`export * as <Context>`) instead of flattening exports with
+   * `export *`. Prevents cross-service `TS2308` re-export collisions on lifted
+   * `$defs` names when a consumer barrel combines multiple generated services.
+   * Defaults to `false` (ignored for an OpenAPI document).
+   */
+  readonly namespaceExports?: boolean;
 }
 
 /**

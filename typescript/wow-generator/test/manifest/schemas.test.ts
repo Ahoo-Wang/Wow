@@ -228,6 +228,15 @@ describe('emitSchemas option for Manifest generation', () => {
       expect(edgeSchemas).toContain('"description": "Item was upserted."');
       expect(edgeSchemas).toContain('"x-wow-enum-descriptions"');
       expect(edgeSchemas).toContain('"edge.Status"');
+      expect(edgeSchemas).toContain(
+        'export const EdgeEnumDefKeys = [\n  "edge.Status"\n] as const;',
+      );
+      expect(edgeSchemas).toContain(
+        'export type EdgeEnumDefKey = (typeof EdgeEnumDefKeys)[number];',
+      );
+      expect(edgeSchemas).toContain(
+        'export type EdgeEnumValue<K extends EdgeEnumDefKey>',
+      );
 
       const emptySchemas = readFileSync(
         result.files.find(file => file.endsWith('/empty/schemas.ts'))!,
@@ -236,6 +245,12 @@ describe('emitSchemas option for Manifest generation', () => {
       expect(emptySchemas).toContain('export const EmptySchemas =');
       expect(emptySchemas).toContain('"$defs": {}');
       expect(emptySchemas).not.toContain('"routes":');
+      expect(emptySchemas).toContain(
+        'export const EmptyEnumDefKeys = [] as const;',
+      );
+      expect(emptySchemas).toContain(
+        'export type EmptyEnumDefKey = (typeof EmptyEnumDefKeys)[number];',
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

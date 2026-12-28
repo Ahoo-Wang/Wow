@@ -37,6 +37,8 @@ export interface GenerateCommandOptions {
   schemaDocs?: string;
   /** Emit machine-readable JSON Schemas (`schemas.ts` per context) from a Manifest. */
   emitSchemas?: boolean;
+  /** Re-export each bounded context of a Manifest under its namespace in the root `index.ts`. */
+  namespaceExports?: boolean;
   /** Exit with a non-zero code when the run logged a warning. */
   strict?: boolean;
   /** Write nothing: compare what the run would write with the output directory. */
@@ -186,6 +188,7 @@ export async function runGenerate(
       timeoutMs: parseTimeout(options.timeout),
       schemaDocs: parseSchemaDocs(options.schemaDocs),
       ...(options.emitSchemas ? { emitSchemas: true } : {}),
+      ...(options.namespaceExports ? { namespaceExports: true } : {}),
       logger,
     };
     const result = await new CodeGenerator(generatorOptions).generate();

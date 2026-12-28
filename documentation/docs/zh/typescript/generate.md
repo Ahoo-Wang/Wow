@@ -93,7 +93,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 | `<aggregate>/aggregate.ts` | 聚合的描述符、查询能指明的 `state.*` 字段，以及它的事件的联合类型；以 `@Alias` 改名的事件也以每个旧名字列出，即尚未升级的服务端回答它的名字 |
 | `<aggregate>/commandClient.ts` | `<Aggregate>CommandClient`：每条命令一个方法，每个方法有一个 `…Stream` 孪生方法，以及聚合列出的生命周期命令。内部命令（`"internal": true`，[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）没有方法，`manifest.ts` 里也没有它的条目，只有它用到的类型也不生成：公开端口不提供它 |
 | `<aggregate>/queryClient.ts` | `<Aggregate>SnapshotQueryClient`、`<Aggregate>EventQueryClient` 和 `<Aggregate>StateClient` |
-| `index.ts` | 以上全部，再导出一次；在根目录，两个上下文都导出的名字（两者都有的聚合名）不进入根索引，也不产生警告：从它所在上下文的 `index.ts` 导入 |
+| `schemas.ts` | `<Context>Schemas`（上下文可达的 `$defs` 与各聚合的 schema 引用）以及带类型的 `$defs` 枚举键与值辅助声明（`<Context>EnumDefKeys`、`<Context>EnumDefKey`、`<Context>EnumValue<K>`），供 UI 枚举文案表在编译期校验；仅在开启 `--emit-schemas`（`emitSchemas: true`）时写出 |
+| `index.ts` | 以上全部，再导出一次。默认在根目录中，两个上下文都导出的名字（两者都有的聚合名）不进入根索引，也不产生警告：从它所在上下文的 `index.ts` 导入。传入 `--namespace-exports`（`namespaceExports: true`）后，根 `index.ts` 改为将每个上下文按其 PascalCase 命名空间再导出（`export * as <Context>`），使汇总多个服务的 barrel 避免 schema 修订 3 中 `$defs` 同名类型引发的 `TS2308` 冲突（同一份 Manifest 中多个上下文共用的类型只导出在排在最前的上下文命名空间下） |
 | `.wow-generator.json` | 这次运行写出的文件及其哈希，以便之后的运行删除它不再写出的文件，以及因此变空的目录 |
 
 <details>

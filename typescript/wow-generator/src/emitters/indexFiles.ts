@@ -22,6 +22,18 @@ type ExportedNames = Map<string, boolean>;
 interface IndexChild {
   readonly specifier: string;
   readonly exports: ExportedNames;
+  /** The namespace the index re-exports the module under; flat without one. */
+  readonly namespaceExport?: string;
+}
+
+/** How the index files re-export what is under them. */
+export interface EmitIndexOptions {
+  /**
+   * The namespace of each directory directly under the output directory, by
+   * its name: the root index re-exports it with `export * as <Namespace>`. A
+   * directory it does not name, and every index below the root, stays flat.
+   */
+  readonly rootNamespaces?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -31,21 +43,25 @@ interface IndexChild {
  * @param outputDir - The output directory, holding the files written
  * @param claim - Returns the index file of a directory, emptied and claimed
  * for the generation
+ * @param options - How the index files re-export; all flat by default
  * @returns A warning for every name an index leaves out because two of its
  * children export it
  */
 export function emitIndexFiles(
   outputDir: Directory,
   claim: (directoryPath: string) => SourceFile,
+  options?: EmitIndexOptions,
 ): string[] {
   const warnings: string[] = [];
-  indexDirectory(outputDir, claim, warnings);
+  indexDirectory(outputDir, claim, warnings, options?.rootNamespaces);
   return warnings;
 }
 
 /**
  * Writes the index files of a directory and its subdirectories.
  *
+ * @param namespaces - The namespaces of the directory's own subdirectories, by
+ * their names; the indexes below them stay flat
  * @returns The names the directory's index exports, each mapped to whether
  * it is a type only; undefined when the directory has no index.
  */
@@ -53,6 +69,7 @@ function indexDirectory(
   dir: Directory,
   claim: (directoryPath: string) => SourceFile,
   warnings: string[],
+  namespaces?: ReadonlyMap<string, string>,
 ): ExportedNames | undefined {
   const children: IndexChild[] = [];
   for (const file of dir.getSourceFiles()) {
@@ -66,9 +83,16 @@ function indexDirectory(
   for (const subDir of dir.getDirectories()) {
     const exports = indexDirectory(subDir, claim, warnings);
     if (exports) {
+      const namespaceExport = namespaces?.get(subDir.getBaseName());
       children.push({
         specifier: `./${subDir.getBaseName()}/index.js`,
-        exports,
+        // A namespace is all its module exports here, and a value: the names
+        // inside it cannot clash with a sibling's.
+        exports:
+          namespaceExport === undefined
+            ? exports
+            : new Map([[namespaceExport, false]]),
+        namespaceExport,
       });
     }
   }
@@ -121,7 +145,10 @@ function writeIndex(
       .sort(([left], [right]) => compareNames(left, right));
     names.forEach(([name, typeOnly]) => exported.set(name, typeOnly));
     if (names.length === child.exports.size) {
-      indexFile.addExportDeclaration({ moduleSpecifier: child.specifier });
+      indexFile.addExportDeclaration({
+        namespaceExport: child.namespaceExport,
+        moduleSpecifier: child.specifier,
+      });
     } else if (names.length > 0) {
       indexFile.addExportDeclaration({
         moduleSpecifier: child.specifier,

@@ -17,6 +17,7 @@ import {
   toTypeIdentifier,
   uniqueParameterName,
 } from '../naming/naming';
+import { compareNames } from '../naming/order';
 import {
   type ManifestAggregate,
   type ManifestContext,
@@ -70,6 +71,17 @@ const CONTEXT_DECLARATIONS = [
   'Manifest',
   'Routes',
   'Subscription',
+];
+
+/**
+ * What `<context>/schemas.ts` declares for each context, after its type name;
+ * only a run with `emitSchemas` writes that module.
+ */
+const SCHEMA_DECLARATIONS = [
+  'Schemas',
+  'EnumDefKeys',
+  'EnumDefKey',
+  'EnumValue',
 ];
 
 /** What the generator declares for each aggregate, after its type name. */
@@ -156,6 +168,32 @@ export function contextDirectory(
   return context.name;
 }
 
+/**
+ * The namespace the root index re-exports each of `contexts` under
+ * (`namespaceExports`), by its directory: its type name. Of two contexts of
+ * one type name (`a-1` and `a1`, both `A1`) the first by directory keeps it and
+ * the other's is numbered (`A12`), apart from every context's type name; the
+ * order the Manifest lists them in changes nothing.
+ */
+export function contextNamespaces(
+  contexts: readonly {
+    readonly directory: string;
+    readonly typeName: string;
+  }[],
+): Map<string, string> {
+  const sorted = [...contexts].sort((left, right) =>
+    compareNames(left.directory, right.directory),
+  );
+  const namespaces = classMembers(
+    sorted.map(context => context.typeName),
+    [],
+    '',
+  );
+  return new Map(
+    sorted.map((context, index) => [context.directory, namespaces[index]]),
+  );
+}
+
 /** The directory of an aggregate's modules, in its context's: its name. */
 export function aggregateDirectory(
   context: Pick<ManifestContext, 'name'>,
@@ -200,13 +238,21 @@ export function sharedCodeName(context: string, code: string): string {
  * `ShopRecord`), so every generated module can import it beside them.
  *
  * @param manifest - The Manifest
+ * @param options - `emitSchemas`: the run also emits each context's
+ * `schemas.ts`, whose names are then among them
  */
-export function generatedNames(manifest: ManifestDocument): Set<string> {
+export function generatedNames(
+  manifest: ManifestDocument,
+  options?: { readonly emitSchemas?: boolean },
+): Set<string> {
   const names = new Set([...GLOBALS, ...CLIENT_NAMES]);
   for (const name of Object.values(LIFECYCLE_BODIES)) names.add(name);
+  const contextDeclarations = options?.emitSchemas
+    ? [...CONTEXT_DECLARATIONS, ...SCHEMA_DECLARATIONS]
+    : CONTEXT_DECLARATIONS;
   for (const context of manifest.contexts) {
     const name = contextTypeName(context);
-    for (const suffix of CONTEXT_DECLARATIONS) names.add(`${name}${suffix}`);
+    for (const suffix of contextDeclarations) names.add(`${name}${suffix}`);
     for (const aggregate of context.aggregates ?? []) {
       const type = aggregateTypeName(aggregate);
       for (const suffix of AGGREGATE_DECLARATIONS) {

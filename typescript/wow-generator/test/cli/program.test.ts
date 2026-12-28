@@ -101,6 +101,14 @@ describe('CLI setup', () => {
       'summary',
     );
     expect(result.option).toHaveBeenCalledWith(
+      '--emit-schemas',
+      expect.any(String),
+    );
+    expect(result.option).toHaveBeenCalledWith(
+      '--namespace-exports',
+      expect.any(String),
+    );
+    expect(result.option).toHaveBeenCalledWith(
       '--strict',
       'Exit with code 4 when the run logs a warning',
     );

@@ -26,7 +26,8 @@ description: '程序化 API — @ahoo-wang/wow-generator'
 | `headers`               | 无                             | `inputPath` 或 `configPath` 为 HTTP/HTTPS URL 时发送的请求头 |
 | `timeoutMs`             | `30000`                        | 获取 HTTP/HTTPS 文档的超时毫秒数                             |
 | `schemaDocs`            | `'summary'`                    | `'full'` 时在每个模型的文档注释中嵌入其 JSON schema          |
-| `emitSchemas`           | `false`                        | 从 Wow Manifest 为每个上下文写出机器可读的 JSON Schema（`<context>/schemas.ts`）；OpenAPI 文档下会被忽略 |
+| `emitSchemas`           | `false`                        | 从 Wow Manifest 为每个上下文写出机器可读的 JSON Schema 与带类型的 `$defs` 枚举键（`<context>/schemas.ts`）；OpenAPI 文档下会被忽略 |
+| `namespaceExports`      | `false`                        | 从 Wow Manifest 在根 `index.ts` 中将每个限界上下文按其 PascalCase 命名空间再导出（`export * as <Context>`），以避免跨服务 `TS2308` 冲突；OpenAPI 文档下会被忽略 |
 
 `GeneratorOptions` 不涉及任何 ts-morph 类型，也没有 tsconfig：输出从不依赖它。
 

@@ -132,6 +132,7 @@ describe('runGenerate', () => {
         output: 'out',
         header: ['Authorization: Bearer t'],
         timeout: '5000',
+        namespaceExports: true,
       },
       testLogger(),
     );
@@ -140,6 +141,7 @@ describe('runGenerate', () => {
       inputPath: 'http://10.0.0.5/v3/api-docs',
       headers: { Authorization: 'Bearer t' },
       timeoutMs: 5000,
+      namespaceExports: true,
     });
   });
 
