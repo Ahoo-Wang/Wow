@@ -20,7 +20,7 @@ export const RUNNER_PROFILES = {
     diskSizeGb: 100,
     maxRunSeconds: 7200,
     testMaxParallelForks: 4,
-    gradlePluginTestMaxParallelForks: 4,
+    gradlePluginTestMaxParallelForks: 8,
     integrationTestMaxParallelForks: 3,
   },
   'gcp-c3d-16-cache-writer': {
@@ -33,7 +33,7 @@ export const RUNNER_PROFILES = {
     diskSizeGb: 100,
     maxRunSeconds: 7200,
     testMaxParallelForks: 4,
-    gradlePluginTestMaxParallelForks: 4,
+    gradlePluginTestMaxParallelForks: 8,
     integrationTestMaxParallelForks: 3,
   },
   'gcp-c3d-16-nocache': {
@@ -46,7 +46,7 @@ export const RUNNER_PROFILES = {
     diskSizeGb: 100,
     maxRunSeconds: 7200,
     testMaxParallelForks: 4,
-    gradlePluginTestMaxParallelForks: 4,
+    gradlePluginTestMaxParallelForks: 8,
     integrationTestMaxParallelForks: 3,
   },
   'gcp-c3d-8': {
@@ -95,7 +95,7 @@ export const RUNNER_PROFILES = {
     localSsdCount: 1,
     maxRunSeconds: 12600,
     testMaxParallelForks: 4,
-    gradlePluginTestMaxParallelForks: 4,
+    gradlePluginTestMaxParallelForks: 8,
     integrationTestMaxParallelForks: 3,
   },
 };

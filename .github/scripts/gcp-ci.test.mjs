@@ -349,7 +349,7 @@ test('buildStartupScript ensures clean ~/.gradle, detects runner root, skips red
   assert.match(withCache, /RUNNER_DIR="\$RUNNER_HOME\/actions-runner"/);
   assert.match(withCache, /RUNNER_TOOL_CACHE=\/opt\/hostedtoolcache/);
   assert.match(withCache, /WOW_TEST_MAX_PARALLEL_FORKS=4/);
-  assert.match(withCache, /WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=4/);
+  assert.match(withCache, /WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=8/);
   assert.match(withCache, /WOW_INTEGRATION_TEST_MAX_PARALLEL_FORKS=3/);
   assert.match(withCache, /"default-ulimits"/);
   assert.match(withCache, /"Hard": 65536/);
@@ -2189,4 +2189,146 @@ test('golden-image/build-image.sh passes bash -n and pre-populates Temurin JDKs 
     );
     assert.equal(res.stdout.trim(), expected, `toolcache_ver_for_tag(${tag})`);
   }
+});
+
+test('RUNNER_PROFILES and createServer export 8 gradle-plugin forks on 16-vCPU runners and keep 2 on 8-vCPU runners', async () => {
+  for (const [label, profile] of Object.entries(RUNNER_PROFILES)) {
+    const is16Vcpu = /-16(?:-lssd)?$/.test(profile.machineType);
+    const expectedForks = is16Vcpu ? 8 : 2;
+    assert.equal(
+      profile.gradlePluginTestMaxParallelForks,
+      expectedForks,
+      `${label} (${profile.machineType}) gradlePluginTestMaxParallelForks`,
+    );
+    const script = buildStartupScript({
+      jitConfig: 'ENCODED_JIT',
+      internalCacheUrl: '',
+      cachePush: false,
+      profile,
+    });
+    assert.match(
+      script,
+      new RegExp(
+        `^WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=${expectedForks}$`,
+        'm',
+      ),
+      `${label} startup script must export WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=${expectedForks}`,
+    );
+  }
+
+  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  });
+  const secret = 'test-webhook-secret';
+  const baseConfig = {
+    port: 0,
+    projectId: 'probe-project',
+    runnerZones: ['us-central1-a'],
+    subnetwork: 'probe-subnetwork',
+    runnerSaEmail: 'runner@probe-project.iam.gserviceaccount.com',
+    runnerImageFamily: 'wow-ci-runner',
+    cacheReadUrl: 'http://10.128.0.10:8080/cache/',
+    cacheWriteUrl: 'http://10.128.0.10:8081/cache/',
+    allowedRepository: 'Ahoo-Wang/Wow',
+    githubWebhookSecret: secret,
+    githubAppId: '1',
+    githubAppInstallationId: '2',
+    githubAppPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    maxConcurrentRunners: 12,
+    budgetDisableThreshold: 0.9,
+    budgetInvokerSaEmail: '',
+  };
+
+  async function launchStartupScript(label, configOverrides = {}) {
+    const vmCalls = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init = {}) => {
+      const target = String(url);
+      const json = (body, status = 200) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      if (target.startsWith('http://metadata.google.internal')) {
+        return json({ access_token: 'gcp-token', expires_in: 3600 });
+      }
+      if (target.includes('/access_tokens')) {
+        return json({ token: 'gh-token' });
+      }
+      if (/\/actions\/runs\/\d+$/.test(target)) {
+        return json({
+          id: 70001,
+          name: 'CI',
+          path: '.github/workflows/ci.yml',
+          event: 'pull_request',
+          head_branch: 'ci/test',
+          repository: { full_name: 'Ahoo-Wang/Wow' },
+          head_repository: { full_name: 'Ahoo-Wang/Wow' },
+        });
+      }
+      if (/\/instances\?/.test(target)) {
+        return json({ items: [] });
+      }
+      if (target.includes('/generate-jitconfig')) {
+        return json({ encoded_jit_config: 'JIT-CONFIG' });
+      }
+      if (/\/operations\/[^/]+\/wait$/.test(target)) {
+        return json({ status: 'DONE' });
+      }
+      if (target.includes('/instances')) {
+        vmCalls.push(JSON.parse(init.body));
+        return json({ name: 'op-1', status: 'RUNNING' });
+      }
+      return json({}, 404);
+    };
+
+    const server = createServer({ ...baseConfig, ...configOverrides });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    try {
+      const body = JSON.stringify({
+        action: 'queued',
+        repository: { full_name: 'Ahoo-Wang/Wow' },
+        workflow_job: {
+          id: 777001,
+          run_id: 70001,
+          workflow_name: 'CI',
+          head_branch: 'ci/test',
+          labels: [label],
+        },
+      });
+      const signature =
+        'sha256=' +
+        crypto.createHmac('sha256', secret).update(body).digest('hex');
+      const res = await realFetch(`http://127.0.0.1:${port}/webhook`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-github-event': 'workflow_job',
+          'x-hub-signature-256': signature,
+        },
+        body,
+      });
+      assert.equal(res.status, 200);
+      assert.equal(vmCalls.length, 1);
+      return vmCalls[0].metadata.items[0].value;
+    } finally {
+      globalThis.fetch = realFetch;
+      await new Promise(resolve => server.close(resolve));
+    }
+  }
+
+  const startup16 = await launchStartupScript('gcp-c3d-16');
+  assert.match(startup16, /^WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=8$/m);
+
+  const startup8 = await launchStartupScript('gcp-c3d-8');
+  assert.match(startup8, /^WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=2$/m);
+
+  const startupOverride = await launchStartupScript('gcp-c3d-16', {
+    gradlePluginTestMaxParallelForks: 6,
+  });
+  assert.match(
+    startupOverride,
+    /^WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=6$/m,
+  );
 });
