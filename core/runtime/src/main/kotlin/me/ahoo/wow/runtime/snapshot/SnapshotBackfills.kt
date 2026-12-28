@@ -14,12 +14,14 @@
 package me.ahoo.wow.runtime.snapshot
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.observation.SnapshotRejected
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
@@ -54,6 +56,8 @@ internal class SnapshotBackfills(
     private val throttle: BackfillThrottle? = BackfillThrottle.of(options, time),
     /** `(store, type)` pairs currently backfilling through their store's own subscription (`SnapshotFill.SUBSCRIPTION`). */
     private val subscriptionBackfilling: MutableSet<Pair<String, AggregateType>> = ConcurrentHashMap.newKeySet(),
+    /** What a backfill of a store tells of a snapshot there that it gives up; null, the kernel's `discarded`. */
+    private val rejectedIn: (String) -> ((AggregateRef, SnapshotRejected.Reason?) -> Unit)? = { null },
 ) {
     /** The subscription that fills each table not caught up when this node met it. */
     private val tracked = ConcurrentHashMap<Pair<String, AggregateType>, String>()
@@ -242,6 +246,7 @@ internal class SnapshotBackfills(
             epochOf = { targetType -> epochOf(store, targetType) },
             membershipHeld = membershipHeld,
             admission = throttle?.admission(isActive),
+            rejected = rejectedIn(store),
         )
     }
 

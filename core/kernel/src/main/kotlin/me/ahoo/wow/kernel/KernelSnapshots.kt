@@ -391,28 +391,74 @@ fun EventCodec.misfitOf(model: AggregateModel<*>, snapshot: SnapshotRecord): Sna
 fun SnapshotRecord.lacksLessThan(other: SnapshotRecord): Boolean =
     LeftOutFields.fewer(LeftOutFields.namesOf(schemaFingerprint), LeftOutFields.namesOf(other.schemaFingerprint))
 
-/** The state [snapshot] holds, decoded, or null when it does not fit ([misfitOf]) or does not decode. */
+/**
+ * The log of [ref] ends at version [head], before its stored snapshot's [version], as after a restore of the log to an
+ * earlier point: the snapshot cannot be written again from it, for no store lets a lower version replace a higher one.
+ * [message] names the aggregate and both versions, and nothing of its data; so does the reason it parks with
+ * ([FailureReasons]).
+ */
+@InternalWowApi
+class SnapshotPastLogException(val ref: AggregateRef, val head: Int, val version: Int) :
+    IllegalStateException("The log of $ref ends at version $head, before its snapshot's $version.")
+
+/** What this node reads a snapshot back as ([decodeFitting]). */
+internal sealed interface DecodedSnapshot<out S : Any> {
+    /** The [state] it holds. */
+    class State<out S : Any>(val state: S) : DecodedSnapshot<S>
+
+    /** It does not fit, as its header alone says, its state not decoded ([misfitOf]). */
+    class Misfit(val misfit: SnapshotMisfit) : DecodedSnapshot<Nothing>
+
+    /**
+     * It fits, but its state does not decode, for [reason]: it does not read as the state class, or, when [whole], what
+     * was read does not write back as the same JSON ([EventCodec.decodeState]).
+     */
+    class Undecodable(val reason: String, val whole: Boolean) : DecodedSnapshot<Nothing>
+}
+
+/** What this node reads [snapshot], one of [model], back as. It logs and tells nothing: its caller does. */
+internal fun <S : Any> EventCodec.decodeFitting(
+    model: AggregateModel<S>,
+    snapshot: SnapshotRecord,
+): DecodedSnapshot<S> {
+    misfitOf(model, snapshot)?.let { return DecodedSnapshot.Misfit(it) }
+    return try {
+        DecodedSnapshot.State(decodeState(model, snapshot.state))
+    } catch (failure: JacksonException) {
+        DecodedSnapshot.Undecodable(FailureReasons.DEFAULT.reasonOf(failure), whole = false)
+    } catch (failure: IllegalArgumentException) {
+        DecodedSnapshot.Undecodable(FailureReasons.DEFAULT.reasonOf(failure), whole = true)
+    }
+}
+
+/**
+ * Whether [snapshot], one of [model], fits this node by its header but its state does not decode. Writing it again from
+ * the log mends it, unless the state this node replays does not decode either.
+ */
+@InternalWowApi
+fun EventCodec.isUndecodable(model: AggregateModel<*>, snapshot: SnapshotRecord): Boolean =
+    decodeFitting(model, snapshot) is DecodedSnapshot.Undecodable
+
+/** The state [snapshot] holds, decoded, or null, logged, when it does not fit ([misfitOf]) or does not decode. */
 internal fun <S : Any> EventCodec.fitting(model: AggregateModel<S>, snapshot: SnapshotRecord): S? {
-    misfitOf(model, snapshot)?.let { misfit ->
-        logger.debug {
+    val decoded = decodeFitting(model, snapshot)
+    decoded.logUnread(snapshot)
+    return (decoded as? DecodedSnapshot.State)?.state
+}
+
+/**
+ * Logs why this is not the state of [snapshot], if it is not: at debug level when it does not fit, which a rollout has
+ * every snapshot do, and as a warning when it does not decode.
+ */
+internal fun DecodedSnapshot<*>.logUnread(snapshot: SnapshotRecord) {
+    when (this) {
+        is DecodedSnapshot.State -> Unit
+        is DecodedSnapshot.Misfit -> logger.debug {
             "The snapshot of ${snapshot.ref} does not fit ($misfit): state revision ${snapshot.stateRevision}, " +
                 "schema ${snapshot.schemaFingerprint}; replaying its log."
         }
-        return null
-    }
-    return try {
-        decodeState(model, snapshot.state)
-    } catch (failure: JacksonException) {
-        logger.warn {
-            "The snapshot of ${snapshot.ref} does not decode (${FailureReasons.DEFAULT.reasonOf(failure)}); " +
-                "replaying its log."
+        is DecodedSnapshot.Undecodable -> logger.warn {
+            "The snapshot of ${snapshot.ref} does not decode${if (whole) " whole" else ""} ($reason); replaying its log."
         }
-        null
-    } catch (failure: IllegalArgumentException) {
-        logger.warn {
-            "The snapshot of ${snapshot.ref} does not decode whole (${FailureReasons.DEFAULT.reasonOf(failure)}); " +
-                "replaying its log."
-        }
-        null
     }
 }

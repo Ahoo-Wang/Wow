@@ -23,7 +23,11 @@ import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.FirstCommit
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.fromSnapshot
+import me.ahoo.wow.kernel.startSnapshot
+import me.ahoo.wow.kernel.verifiedSnapshot
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.observation.SnapshotRejected
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import tools.jackson.core.JacksonException
@@ -56,7 +60,9 @@ import tools.jackson.core.JacksonException
  * replays its aggregate once, not on every commit. Each read [pass]es the version, so the views this reader no longer
  * needs can be evicted.
  *
- * [logRead] is told of each read of the log a rebuild makes, for a diagnostic count.
+ * [rejected] is told of each stored snapshot a rebuild gives up, and why, in place of the kernel's `discarded`: a reader
+ * whose [snapshots] are not those the kernel loads names their store. [logRead] is told of each read of the log a
+ * rebuild makes, for a diagnostic count.
  *
  * [codec] must be the kernel's, so a view decodes as it was encoded. It runs inside the subscription's retries: a
  * state that cannot be read is retried, then parks the aggregate like a failing handler.
@@ -69,6 +75,7 @@ class SharedStateReader(
     val codec: EventCodec,
     private val views: SharedStates,
     private val snapshots: SnapshotStore? = null,
+    private val rejected: ((AggregateRef, SnapshotRejected.Reason?) -> Unit)? = null,
     private val logRead: () -> Unit = {},
 ) {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
@@ -107,6 +114,9 @@ class SharedStateReader(
         while (true) {
             // Decided once an attempt: the length the gate is asked about is the replay the rebuild makes.
             val base = baseOf(stream, usable)
+            // A base before the snapshot means it was given up, and told of: a wait that ends without a view does not
+            // look at it, and tell of it, again.
+            usable = usable?.takeIf { base != null && base.version >= it.version }
             val streams = when (base) {
                 is Base.Verified -> stream.version - base.version
                 is Base.Unverified -> stream.version - base.version + 1
@@ -126,7 +136,8 @@ class SharedStateReader(
      * is later, decoded, so a view or a snapshot that does not decode is no base and the other, or none, is; a stored
      * snapshot at [stream]'s version is proven against [stream] in memory and ignored if it disagrees, while an earlier
      * stored snapshot is decoded once and left for [Kernel.fromSnapshot] to prove against the log at its version; null
-     * to replay the log from version 1.
+     * to replay the log from version 1. The kernel logs a stored snapshot it gives up, as a command's load does, and
+     * tells [rejected] of it ([Kernel.verifiedSnapshot], [Kernel.startSnapshot]).
      */
     private fun baseOf(stream: EventStreamRecord, snapshot: SnapshotRecord?): Base? {
         val model = modelOf(stream.ref.type)
@@ -138,16 +149,10 @@ class SharedStateReader(
             ?.takeIf { view == null || it.version > view.version }
             ?: return view
         if (candidate.version == version) {
-            if (kernel.snapshotMatches(candidate, stream)) {
-                return kernel.snapshotState(model, candidate)?.let { Base.Verified(it, FirstCommit.of(candidate)) }
-                    ?: view
-            }
-            logger.warn {
-                "The snapshot of ${candidate.ref} at version ${candidate.version} does not match its log; replaying it."
-            }
-            return view
+            return kernel.verifiedSnapshot(model, candidate, stream, rejected)
+                ?.let { Base.Verified(it, FirstCommit.of(candidate)) } ?: view
         }
-        val restored = kernel.snapshotState(model, candidate) ?: return view
+        val restored = kernel.startSnapshot(model, candidate, rejected) ?: return view
         return Base.Unverified(candidate, restored)
     }
 
@@ -166,7 +171,7 @@ class SharedStateReader(
                 logRead()
                 // Proves the already-decoded snapshot against its log stream without a second JSON decode; if stale,
                 // returns StaleSnapshot so rebuild retries against any earlier trusted view under the true ReplayGate count.
-                kernel.fromSnapshot(model, base.snapshot, base.restored, version)
+                kernel.fromSnapshot(model, base.snapshot, base.restored, version, rejected)
                     ?: return RebuildResult.StaleSnapshot
             }
             null -> {

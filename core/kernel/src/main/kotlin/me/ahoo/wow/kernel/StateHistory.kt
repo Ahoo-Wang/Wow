@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.observation.SnapshotRejected
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import java.time.Instant
 
@@ -78,10 +79,12 @@ internal class StateHistory(
         snapshot: SnapshotRecord,
         restored: CachedState,
         until: Int,
+        told: (AggregateRef, SnapshotRejected.Reason?) -> Unit = source.discarded,
     ): CachedState? {
         require(snapshot.ref.type == model.type) { "${snapshot.ref} is not a ${model.type}." }
         require(until >= snapshot.version) { "The target version $until is before ${snapshot.version}." }
-        return source.fromSnapshot(model, snapshot, restored, rebuilds.read(snapshot.ref, snapshot.version, until))
+        val tail = rebuilds.read(snapshot.ref, snapshot.version, until)
+        return source.fromSnapshot(model, snapshot, restored, tail, bounded = until < Int.MAX_VALUE, told = told)
             ?.takeIf { reached(snapshot.ref, it, until, rebuilds) }
     }
 
@@ -270,3 +273,54 @@ suspend fun <S : Any> Kernel.replay(
 @InternalWowApi
 fun Kernel.lacksFields(model: AggregateModel<*>, snapshot: SnapshotRecord): Boolean =
     history.lacksFields(model, snapshot)
+
+/**
+ * The first stream of [ref] the log holds from [version] on, or null when it ends before [version]. One of a later
+ * version says that the log lost [version] and goes on past it, which [Kernel.streamAt] does not tell from its end. The
+ * state cache is not touched.
+ */
+@InternalWowApi
+suspend fun Kernel.streamFrom(ref: AggregateRef, version: Int): EventStreamRecord? {
+    require(version >= 1) { "A stream has a version from 1." }
+    return boundedLog.read(ref, version).firstOrNull()
+}
+
+/**
+ * [Kernel.snapshotState] of [snapshot], for a caller that replays the log when it is null: [rejected], or the kernel's
+ * `discarded` without one, is then told of the snapshot, as undecodable or as one that a rewrite may have fit.
+ */
+@InternalWowApi
+fun <S : Any> Kernel.startSnapshot(
+    model: AggregateModel<S>,
+    snapshot: SnapshotRecord,
+    rejected: ((AggregateRef, SnapshotRejected.Reason?) -> Unit)? = null,
+): CachedState? = source.startOf(model, snapshot, rejected ?: source.discarded)
+
+/**
+ * [startSnapshot] of [snapshot] once [stream], the one the log holds at its version, proves it
+ * ([Kernel.snapshotMatches]); null, and [rejected] told that it diverged, when it disagrees.
+ */
+@InternalWowApi
+fun <S : Any> Kernel.verifiedSnapshot(
+    model: AggregateModel<S>,
+    snapshot: SnapshotRecord,
+    stream: EventStreamRecord,
+    rejected: ((AggregateRef, SnapshotRejected.Reason?) -> Unit)? = null,
+): CachedState? = source.verifiedSnapshot(model, snapshot, stream, rejected ?: source.discarded)
+
+/**
+ * [Kernel.fromSnapshot], with [rejected], or the kernel's `discarded` when null, told of a [snapshot] that is ahead of
+ * its log or diverged from it: for a snapshot of another store than the one the kernel loads from.
+ */
+@InternalWowApi
+suspend fun <S : Any> Kernel.fromSnapshot(
+    model: AggregateModel<S>,
+    snapshot: SnapshotRecord,
+    restored: CachedState,
+    until: Int,
+    rejected: ((AggregateRef, SnapshotRejected.Reason?) -> Unit)?,
+): CachedState? = history.fromSnapshot(model, snapshot, restored, until, rejected ?: source.discarded)
+
+/** Tells the kernel's `discarded` that the caller gave up the snapshot of [ref] for [reason], as a load here would. */
+@InternalWowApi
+fun Kernel.reportRejected(ref: AggregateRef, reason: SnapshotRejected.Reason?): Unit = source.discarded(ref, reason)

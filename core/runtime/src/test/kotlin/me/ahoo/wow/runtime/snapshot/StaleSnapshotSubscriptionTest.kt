@@ -130,7 +130,6 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
             rewritten.state.assert().isEqualTo("""{"total":3}""")
             rewritten.firstEventTime.assert().isEqualTo(firstStream.commitTime)
             rewritten.firstOperator.assert().isEqualTo(ALICE)
-            snapshots.mismatchRewrites.assert().isEqualTo(1L)
 
             committedElsewhere(4)
             awaitSnapshot(4)
@@ -300,7 +299,6 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
             rewritten.state.assert().isEqualTo("""{"total":3}""")
             rewritten.firstEventTime.assert().isEqualTo(firstStream.commitTime)
             rewritten.firstOperator.assert().isEqualTo(ALICE)
-            snapshots.mismatchRewrites.assert().isEqualTo(1L)
         }
 
     @Test
@@ -409,7 +407,6 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
             stored.epoch.assert().isEqualTo(2)
             stored.staleVersion.assert().isEqualTo(3)
             backing.rebuilds.table(counter.type)!!.rebuilding.assert().isTrue()
-            fenced.mismatchRewrites.assert().isEqualTo(0L)
         }
 
     private fun staleV1() = codec.snapshotOf(
@@ -452,7 +449,6 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
         subRuntime.start(setOf(0))
         eventually { subRuntime.hasHandled(SystemSubscriptions.SNAPSHOT, stream1) }
         backing.load(ref("a"))!!.state.assert().isEqualTo("""{"total":1}""")
-        sub.mismatchRewrites.assert().isEqualTo(0L)
         subRuntime.stop()
 
         val membership = AtomicBoolean(false)
@@ -478,7 +474,6 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
         membership.set(true)
         eventually { subRuntime2.hasHandled(SystemSubscriptions.SNAPSHOT, stream1) }
         backing2.load(ref("a"))!!.state.assert().isEqualTo("""{"total":1}""")
-        sub2.mismatchRewrites.assert().isEqualTo(1L)
         subRuntime2.stop()
     }
 
@@ -540,7 +535,6 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
         val subRuntime4 = runtime(InMemoryCheckpointStore(), sub4)
         subRuntime4.start(setOf(0))
         eventually { subRuntime4.hasHandled(SystemSubscriptions.SNAPSHOT, stream1) }
-        sub4.mismatchRewrites.assert().isEqualTo(0L)
         subRuntime4.stop()
     }
 
@@ -576,7 +570,6 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
             eventually { subRuntime.hasHandled(SystemSubscriptions.SNAPSHOT, stream1) }
             attempts.get().assert().isEqualTo(2)
             backing.load(ref("a"))!!.state.assert().isEqualTo("""{"total":1}""")
-            sub.mismatchRewrites.assert().isEqualTo(1L)
             subRuntime.stop()
         }
 
@@ -610,7 +603,6 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
                 it.epoch.assert().isEqualTo(1)
             }
             backing.rebuilds.table(counter.type)!!.rebuilding.assert().isFalse()
-            sub.mismatchRewrites.assert().isEqualTo(1L)
 
             // Always-refusing CAS exhausts MAX_MISMATCH_REWRITES and throws StorageUnavailableException.
             val stuck = InMemorySnapshotStore()
@@ -676,7 +668,6 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
                 it.firstEventTime.assert().isEqualTo(firstStream.commitTime)
                 it.firstOperator.assert().isEqualTo(ALICE)
             }
-            noViewSub.mismatchRewrites.assert().isEqualTo(1L)
         }
 
     @Test
@@ -705,6 +696,5 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
                 it.firstEventTime.assert().isEqualTo(localFirst.commitTime)
                 it.firstOperator.assert().isEqualTo(ALICE)
             }
-            freshSub.mismatchRewrites.assert().isEqualTo(1L)
         }
 }

@@ -27,6 +27,7 @@ import me.ahoo.wow.runtime.snapshot.SnapshotWriter
 import me.ahoo.wow.runtime.snapshot.SnapshotWriters
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.observation.Observer
 
 /** Which aggregates of a node keep snapshots, as its [manifest] says, and what that gives each context. */
 internal class NodeSnapshots(
@@ -64,7 +65,7 @@ internal class NodeSnapshots(
 
     /**
      * The snapshot parts of [context]: its targets and the [models] whose snapshots it keeps, those of the [refreshes]
-     * the [kernel] offers written again.
+     * the [kernel] offers written again, and those its subscriptions reject told to the [observer].
      */
     fun assembly(
         context: String,
@@ -76,6 +77,7 @@ internal class NodeSnapshots(
         refreshes: SnapshotRefreshes,
         epochs: ClaimEpochs<Pair<String, AggregateType>> = ClaimEpochs(),
         membershipHeld: () -> Boolean = { true },
+        observer: Observer = Observer.NONE,
     ): SnapshotAssembly {
         val targets = backends.snapshots
         val snapshotted = if (targets == null) emptyList() else models.filter { enabled(it) }
@@ -90,6 +92,7 @@ internal class NodeSnapshots(
             refreshes,
             epochs,
             membershipHeld,
+            observer,
         )
     }
 }

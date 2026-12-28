@@ -19,13 +19,23 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.kernel.memory.InMemoryTimerStore
+import me.ahoo.wow.runtime.store.StoreLayout
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotFill.BACKFILL
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.store.Opened
+import me.ahoo.wow.spi.store.Store
+import me.ahoo.wow.spi.store.StoreConfig
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -177,4 +187,52 @@ class SnapshotTargetsTest {
         events = listOf(EventRecord("$type.Done", 1, "{}")),
         scope = Scope.NONE,
     )
+
+    private class FakeStore(name: String, override val location: Any) : Store(StoreConfig(name, "fake")) {
+        override val durable: Boolean = false
+        override suspend fun probe() = Unit
+        override fun openCheckpoints() = Opened.of(InMemoryCheckpointStore())
+        override fun openLeases() = Opened.of(InMemoryLeaseStore())
+        override fun openLedger() = Opened.of(InMemoryFailureLedger())
+        override fun openReservations() = Opened.of(InMemoryReservationStore())
+        override fun openLog(context: String, partitions: Int) = Opened.of(InMemoryEventLog(partitions))
+        override fun openSnapshots(context: String) = Opened.of(InMemorySnapshotStore())
+        override fun openTimers(context: String, partitions: Int) = Opened.of(InMemoryTimerStore())
+    }
+
+    @Test
+    fun `StoreLayout open marks snapshot targets apart only when log and primary snapshot Store locations differ`() {
+        val dbA = Any()
+        val dbB = Any()
+        val logA = FakeStore("log-a", dbA)
+        val snapSameLoc = FakeStore("snap-same", dbA)
+        val snapApart = FakeStore("snap-apart", dbB)
+        val logB = FakeStore("log-b", dbB)
+        val stores = mapOf(
+            "log-a" to logA,
+            "snap-same" to snapSameLoc,
+            "snap-apart" to snapApart,
+            "log-b" to logB,
+        )
+
+        // Same location (even under different store names): NOT apart.
+        val sameTargets = StoreLayout("log-a", "snap-same").open("shop", stores, 1).snapshots!!
+        sameTargets.isApart(order).assert().isFalse()
+        sameTargets.isApart(cart).assert().isFalse()
+
+        // Different locations by default, with per-type override back onto same location.
+        val splitTargets = StoreLayout(
+            log = "log-a",
+            snapshot = "snap-apart",
+            logs = mapOf(cart to "log-b"),
+        ).open("shop", stores, 1).snapshots!!
+        // order: log-a (dbA) vs snap-apart (dbB) -> apart.
+        splitTargets.isApart(order).assert().isTrue()
+        // cart: log-b (dbB) vs snap-apart (dbB) -> same location, NOT apart.
+        splitTargets.isApart(cart).assert().isFalse()
+        // withLoads preserves apart classification.
+        val gated = splitTargets.withLoads { _, s -> s }
+        gated.isApart(order).assert().isTrue()
+        gated.isApart(cart).assert().isFalse()
+    }
 }

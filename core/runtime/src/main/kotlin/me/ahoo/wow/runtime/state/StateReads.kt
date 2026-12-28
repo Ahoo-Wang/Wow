@@ -33,6 +33,7 @@ import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import java.time.Instant
 import kotlin.time.Duration
@@ -243,7 +244,9 @@ data class EventView(val name: String, val revision: Int, val body: JsonNode) {
  * the model declares any attribute. A model that declares none decodes nothing, and such a snapshot is its latest state.
  *
  * A snapshot behind the log's head is the latest state as it is: the snapshot is the read model, which the default
- * wait (`SNAPSHOT`) has caught up before a command's answer. One that says it was computed without a field of its
+ * wait (`SNAPSHOT`) has caught up before a command's answer. On a store apart from its log ([ContextReads.apart]) it is
+ * first proven against its own stream there, and given up for the log when it is of another history or past the log's
+ * end, as after a restore of one of the two. One that says it was computed without a field of its
  * events that this node reads ([lacksFields]) is given up as the [Kernel] gives it up, which has it written again,
  * and the log replayed. A read that asks for a minimum version
  * ([latest] of a version) catches a lagging snapshot up with the log instead, under [gate] and
@@ -268,19 +271,30 @@ class KernelStateReads(
 
     private val contexts: Map<String, ContextReads> = contexts.toMap()
 
-    /** What [KernelStateReads] reads a context from: its kernel and its snapshot store. */
+    /**
+     * What [KernelStateReads] reads a context from: its kernel and its snapshot store, and which types' snapshots are
+     * [apart] from their log, on a database of their own ([me.ahoo.wow.runtime.snapshot.SnapshotTargets.isApart]).
+     */
     @InternalWowApi
-    class ContextReads(val kernel: Kernel, val snapshots: SnapshotStore)
+    class ContextReads(
+        val kernel: Kernel,
+        val snapshots: SnapshotStore,
+        val apart: (AggregateType) -> Boolean = { false },
+    )
 
     /**
-     * The snapshot of [ref], unless an older node computed it without a field this node reads ([Kernel.lacksFields]) or
-     * who may read it cannot be derived from it ([view]); else its log replayed as [caughtUp] replays it.
+     * The snapshot of [ref], unless an older node computed it without a field this node reads ([Kernel.lacksFields]),
+     * it is not JSON, or who may read it cannot be derived from it ([view]); else its log replayed as [caughtUp] replays
+     * it. One on a store apart from the log is answered only once its own stream in the log proves it ([verifiedAt]):
+     * the two may be restored to different points in time. That is one more read of the log, whose failure fails this.
      */
     override suspend fun latest(ref: AggregateRef): Snapshot<JsonNode>? {
         val reads = contexts[ref.type.context] ?: return null
         val model = registry.find(ref.type)?.erased() ?: return null
         val snapshot = reads.snapshots.load(ref)
-        snapshot?.takeUnless { reads.kernel.lacksFields(model, it) }?.view(reads.kernel, model)?.let { return it }
+        val whole = snapshot?.takeUnless { reads.kernel.lacksFields(model, it) }
+        val accepted = if (reads.apart(ref.type)) verifiedAt(reads, ref, whole, minVersion = 1) else whole
+        accepted?.view(reads.kernel, model)?.let { return it }
         return caughtUp(reads, model, ref, snapshot)?.view(ref, reads.kernel, model)
     }
 
@@ -455,11 +469,17 @@ class KernelStateReads(
          * are; owner and space are the snapshot's scope. Null when [model] declares some and the kernel does not read
          * the snapshot back as it does to source a command ([Kernel.snapshotState]: the model's state revision and
          * schema, and the text's round trip), a newer release's among them: nothing says that what it stored is what
-         * [model] derives, so the log is to be read. A model that declares none decodes nothing.
+         * [model] derives, so the log is to be read. A model that declares none decodes nothing. Null too when the state
+         * is not JSON: the kernel, replaying the log in its place, tells of it as undecodable.
          */
         private fun SnapshotRecord.view(kernel: Kernel, model: AggregateModel<Any>): Snapshot<JsonNode>? {
             val current =
                 if (model.accessAttributes.isEmpty()) access else derivedAccess(kernel, model) ?: return null
+            val tree = try {
+                WowJson.mapper.readTree(state)
+            } catch (_: JacksonException) {
+                return null
+            }
             return Snapshot.of(
                 ref = ref,
                 version = version,
@@ -469,7 +489,7 @@ class KernelStateReads(
                 operator = operator,
                 firstEventTime = firstEventTime,
                 lastEventTime = lastEventTime,
-                state = WowJson.mapper.readTree(state),
+                state = tree,
                 firstOperator = firstOperator,
                 schedules = schedules,
             )

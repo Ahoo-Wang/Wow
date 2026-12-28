@@ -13,10 +13,14 @@
 
 package me.ahoo.wow.runtime.state
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -32,9 +36,11 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.VersionPages
+import me.ahoo.wow.spi.observation.SnapshotRejected
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -123,9 +129,11 @@ class StaleSnapshotSharedStateTest {
         snapshots: InMemorySnapshotStore,
         log: CountingLog? = null,
         views: SharedStates = SharedStates(codec, mapOf(READER to setOf(type))),
+        rejected: MutableList<Pair<AggregateRef, SnapshotRejected.Reason?>> = ArrayList(),
     ): Pair<SerializedState, SerializedState?> {
         val activeLog = log ?: restoredLog()
-        val reader = SharedStateReader(READER, listOf(bagModel), Kernel(activeLog, codec), codec, views, snapshots)
+        val kernel = Kernel(activeLog, codec, discarded = { ref, reason -> rejected += ref to reason })
+        val reader = SharedStateReader(READER, listOf(bagModel), kernel, codec, views, snapshots)
         val stream = activeLog.read(ref, version, version).toList().single()
         activeLog.streamsRead = 0
         val read = reader.read(stream)
@@ -157,16 +165,98 @@ class StaleSnapshotSharedStateTest {
         }
 
     @Test
-    fun `a stale snapshot at the stream's version is ignored, warned, and replayed from the log`(): Unit = runBlocking {
+    fun `a stale snapshot at the stream's version is ignored, reported via kernel, and replayed from the log`():
+        Unit = runBlocking {
         val snapshots = InMemorySnapshotStore().apply { save(lostSnapshotAtThree()) }
-        LoggedEvents.of<SharedStateReader>().use { logged ->
-            val (read, shared) = readAfter(3, snapshots)
+        val rejected = ArrayList<Pair<AggregateRef, SnapshotRejected.Reason?>>()
+        LoggedEvents.of<Kernel>().use { logged ->
+            val (read, shared) = readAfter(3, snapshots, rejected = rejected)
             read.items().assert().containsExactly("apple", "pear", "mango")
             read.first.assert().isEqualTo(FirstCommit(1_000L, Operator.of("op-1", "t")))
             shared!!.items().assert().containsExactly("apple", "pear", "mango")
             logged.messages.any { "does not match its log" in it }.assert().isTrue()
+            rejected.assert().containsExactly(ref to SnapshotRejected.Reason.DIVERGED)
         }
     }
+
+    @Test
+    fun `an undecodable snapshot is rejected and reported via kernel on both same-version and earlier paths`():
+        Unit = runBlocking {
+        val corrupt = InMemorySnapshotStore().apply { save(validSnapshotAtThree().copyWith(state = "{bad")) }
+        val sameVersionRejected = ArrayList<Pair<AggregateRef, SnapshotRejected.Reason?>>()
+        val (atThree, _) = readAfter(3, corrupt, rejected = sameVersionRejected)
+        atThree.items().assert().containsExactly("apple", "pear", "mango")
+        sameVersionRejected.assert().containsExactly(ref to SnapshotRejected.Reason.UNDECODABLE)
+
+        val earlierRejected = ArrayList<Pair<AggregateRef, SnapshotRejected.Reason?>>()
+        val (atFour, _) = readAfter(4, corrupt, rejected = earlierRejected)
+        atFour.items().assert().containsExactly("apple", "pear", "mango", "kiwi")
+        earlierRejected.assert().containsExactly(ref to SnapshotRejected.Reason.UNDECODABLE)
+    }
+
+    /** It looked at the snapshot before it waited, and rebuilds the state itself once the other's rebuild failed. */
+    @Test
+    fun `a reader that waits for a rebuild that fails tells of its stale snapshot once`(): Unit = runBlocking {
+        val log = restoredLog()
+        val reading = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val down = object : EventLog by log {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+                flow<EventStreamRecord> {
+                    reading.complete(Unit)
+                    release.await()
+                    throw StorageUnavailableException("The log is down.")
+                }
+        }
+        val views = SharedStates(codec, mapOf(OTHER_READER to setOf(type), READER to setOf(type)))
+        val leader = SharedStateReader(OTHER_READER, listOf(bagModel), Kernel(down, codec), codec, views)
+        val rejected = ArrayList<Pair<AggregateRef, SnapshotRejected.Reason?>>()
+        val kernel = Kernel(log, codec, discarded = { ref, reason -> rejected += ref to reason })
+        val waiting = SharedStateReader(READER, listOf(bagModel), kernel, codec, views)
+        val third = log.read(ref, 3, 3).toList().single()
+
+        val failed = async { runCatching { leader.read(third) } }
+        reading.await()
+        val read = async { waiting.read(third, lostSnapshotAtThree()) }
+        while (rejected.isEmpty()) yield()
+        views.rebuilds.assert().isEqualTo(1)
+        release.complete(Unit)
+
+        failed.await().isFailure.assert().isTrue()
+        read.await().items().assert().containsExactly("apple", "pear", "mango")
+        rejected.assert().containsExactly(ref to SnapshotRejected.Reason.DIVERGED)
+    }
+
+    /** A reader of another store than the kernel's names who is told: the kernel would take it for its own store's. */
+    @Test
+    fun `a reader tells whom it is given of a snapshot it gives up, on each path, and not the kernel's`(): Unit =
+        runBlocking {
+            val log = restoredLog()
+            val byKernel = ArrayList<Pair<AggregateRef, SnapshotRejected.Reason?>>()
+            val kernel = Kernel(log, codec, discarded = { ref, reason -> byKernel += ref to reason })
+            val told = ArrayList<SnapshotRejected.Reason?>()
+            suspend fun read(version: Int, snapshot: SnapshotRecord) {
+                val views = SharedStates(codec, mapOf(READER to setOf(type)))
+                val reader = SharedStateReader(
+                    READER,
+                    listOf(bagModel),
+                    kernel,
+                    codec,
+                    views,
+                    rejected = { _, reason -> told += reason },
+                )
+                reader.read(log.read(ref, version, version).toList().single(), snapshot)
+            }
+            read(3, lostSnapshotAtThree())
+            read(4, lostSnapshotAtThree())
+            read(4, validSnapshotAtThree().copyWith(state = "{bad"))
+            told.assert().containsExactly(
+                SnapshotRejected.Reason.DIVERGED,
+                SnapshotRejected.Reason.DIVERGED,
+                SnapshotRejected.Reason.UNDECODABLE,
+            )
+            byKernel.assert().isEmpty()
+        }
 
     @Test
     fun `a stale snapshot at the version before or earlier is neither evolved nor shared`(): Unit = runBlocking {
@@ -328,6 +418,7 @@ class StaleSnapshotSharedStateTest {
 
     private companion object {
         const val READER = "stale-snap-reader"
+        const val OTHER_READER = "other-reader"
         val instances = AtomicInteger()
     }
 }

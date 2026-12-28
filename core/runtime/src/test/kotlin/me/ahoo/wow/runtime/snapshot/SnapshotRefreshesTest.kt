@@ -322,18 +322,25 @@ class SnapshotRefreshesTest {
             refreshes = refreshes,
         )
 
-    /** Three commits of 1, and [stored], the snapshot of the second: the third's is still to be written, say. */
-    private suspend fun stored(stored: (SnapshotRecord) -> SnapshotRecord): AggregateRef {
+    /**
+     * [commits] of 1, three by default, and [stored], the snapshot of the one at version [at], the second by default:
+     * the third's is still to be written, say.
+     */
+    private suspend fun stored(
+        commits: Int = 3,
+        at: Int = 2,
+        stored: (SnapshotRecord) -> SnapshotRecord,
+    ): AggregateRef {
         val ref = TYPE.ref("t", "o-1")
-        repeat(3) { index ->
+        repeat(commits) { index ->
             val committed = kernel.execute(model(1), Command("c-$index", "r-$index", ref, Add(1)))
                 as CommandOutcome.Committed
-            if (committed.stream.version == 2) {
+            if (committed.stream.version == at) {
                 val snapshot = codec.snapshotOf(
                     model(1),
                     ref,
                     committed.state as Counter,
-                    2,
+                    at,
                     committed.stream.scope,
                     committed.first!!.eventTime,
                     committed.stream.commitTime,
@@ -520,10 +527,10 @@ class SnapshotRefreshesTest {
         writes.assert().containsExactly(false)
     }
 
-    /** The type's own store, [memory], with [copy] as the one its queries read. */
-    private fun copiedTo(copy: SnapshotStore) = SnapshotTargets(
+    /** The type's own store, [memory] by default, with [copy] as the one its queries read. */
+    private fun copiedTo(copy: SnapshotStore, own: SnapshotStore = memory) = SnapshotTargets(
         "own",
-        mapOf("own" to memory, "copy" to copy),
+        mapOf("own" to own, "copy" to copy),
         mapOf(TYPE to SnapshotPlacement("own", "copy")),
     )
 
@@ -733,19 +740,48 @@ class SnapshotRefreshesTest {
         copied.load(complete.ref).assert().isEqualTo(complete)
     }
 
-    /** A log restored to an earlier point: the snapshot is not lowered to it, and an operator may still see it. */
+    /** A log restored to an earlier point: an ahead snapshot is marked stale once without replaying, for rebuild. */
     @Test
-    fun `a snapshot past the end of its log stays`(): Unit = runBlocking {
+    fun `a snapshot past the end of its log is marked stale once without replaying`(): Unit = runBlocking {
         val ref = stored { it.copyWith(schemaFingerprint = OTHER, version = 9) }
         val beyond = memory.load(ref)!!
-        maintenance().apply { prepare() }.refresh(ref)
-        memory.load(ref).assert().isEqualTo(beyond)
-        replays.assert().containsExactly(ref)
+        val markStaleCalls = AtomicInteger()
+        val markTableCalls = AtomicInteger()
+        val tracked = object : SnapshotStore by memory, SnapshotRebuildStore by memory {
+            override val rebuilds: SnapshotRebuildStore get() = this
 
+            override suspend fun markStale(ref: AggregateRef): Boolean {
+                markStaleCalls.incrementAndGet()
+                return memory.markStale(ref)
+            }
+
+            override suspend fun replace(type: AggregateType, before: SnapshotTable?, after: SnapshotTable): Boolean {
+                if (before != null && after.marks > before.marks) markTableCalls.incrementAndGet()
+                return memory.replace(type, before, after)
+            }
+        }
+        val maintenance = maintenance(store = tracked).apply { prepare() }
+        // First refresh marks row stale and table rebuilding without replaying.
+        maintenance.refresh(ref).assert().isTrue()
+        replays.assert().isEmpty()
+        markStaleCalls.get().assert().isEqualTo(1)
+        markTableCalls.get().assert().isEqualTo(1)
+        memory.load(ref).assert().isEqualTo(beyond.copyWith(staleVersion = 9))
+        memory.table(TYPE)!!.rebuilding.assert().isTrue()
+
+        // Second refresh sees row is already stale: no-op, no extra markStale or markTable calls.
+        maintenance.refresh(ref).assert().isFalse()
+        replays.assert().isEmpty()
+        markStaleCalls.get().assert().isEqualTo(1)
+        markTableCalls.get().assert().isEqualTo(1)
+
+        // Ahead snapshot over an empty log: also marked stale once without deleting or lowering it.
         val none = TYPE.ref("t", "o-2")
         val ofNoLog = beyond.copyWith(ref = none).also { memory.save(it) }
-        maintenance().apply { prepare() }.refresh(none).assert().isFalse()
-        memory.load(none).assert().isEqualTo(ofNoLog)
+        maintenance.refresh(none).assert().isTrue()
+        replays.assert().isEmpty()
+        memory.load(none).assert().isEqualTo(ofNoLog.copyWith(staleVersion = 9))
+        maintenance.refresh(none).assert().isFalse()
     }
 
     @Test

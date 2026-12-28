@@ -35,6 +35,7 @@ import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.observation.SnapshotRejected
 import me.ahoo.wow.spi.observation.observe
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -121,7 +122,6 @@ import kotlin.coroutines.CoroutineContext
  * at once with [ScheduleNotDueException], and its firing runner sends it again later.
  *
  * A decide function takes its ids from [ids] ([AttemptScopes]).
- *
  * A decide function or after hook marked `@Blocking` runs on [blocking] ([Decisions]).
  *
  * [observer] sees each execution, decision and append; what an append carries for delivery holds the
@@ -145,16 +145,16 @@ class Kernel(
     snapshotTailReaders: (AggregateType) -> SnapshotTailReader? = { null },
     /** Access policy per aggregate type; defaults to [me.ahoo.wow.api.access.ScopeAccess]. */
     policies: WritePolicies = WritePolicies.NONE,
-    /** Told each aggregate whose snapshot a read gave up and a rewrite may mend; it neither waits nor throws. */
-    discarded: (AggregateRef) -> Unit = {},
+    /** Told each aggregate whose snapshot a read gave up, with why if it was rejected; it neither waits nor throws. */
+    discarded: (AggregateRef, SnapshotRejected.Reason?) -> Unit = { _, _ -> },
     /** Current access claim epoch per aggregate type this node owns; 0 when none is held. */
     accessEpochs: (AggregateType) -> Int = { 0 },
 ) {
     /** The log with its command and `/state` reads bounded by [KernelOptions.logReadTimeout] (#8923). */
-    private val boundedLog: EventLog = BoundedEventLog(log, options.logReadTimeout)
+    internal val boundedLog: EventLog = BoundedEventLog(log, options.logReadTimeout)
 
     /** Where a state comes from on a cache miss, and how streams fold into it. */
-    private val source =
+    internal val source =
         StateSourcing(boundedLog, codec, observer, snapshots, snapshotTailReaders, options, discarded)
 
     /** The reads of a committed state at a version or a time, and of its history. */

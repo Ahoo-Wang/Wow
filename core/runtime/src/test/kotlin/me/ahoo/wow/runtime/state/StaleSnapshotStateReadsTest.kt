@@ -13,9 +13,12 @@
 
 package me.ahoo.wow.runtime.state
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.read.Snapshot
@@ -26,10 +29,14 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.admission.ModelRegistry
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.observation.SnapshotRejected
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.JsonNode
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
@@ -101,12 +108,20 @@ class StaleSnapshotStateReadsTest {
     )
 
     private fun reads(
-        log: InMemoryEventLog,
+        log: EventLog,
         snapshots: SnapshotStore,
         wait: Duration = KernelStateReads.DEFAULT_MIN_VERSION_WAIT,
+        apart: (AggregateType) -> Boolean = { false },
+        rejected: MutableList<Pair<AggregateRef, SnapshotRejected.Reason?>> = ArrayList(),
     ): KernelStateReads = KernelStateReads(
         ModelRegistry(listOf(purseModel)),
-        mapOf("snapshop" to KernelStateReads.ContextReads(Kernel(log), snapshots)),
+        mapOf(
+            "snapshop" to KernelStateReads.ContextReads(
+                Kernel(log, discarded = { ref, reason -> rejected += ref to reason }),
+                snapshots,
+                apart,
+            ),
+        ),
         minVersionWait = wait,
     )
 
@@ -206,4 +221,75 @@ class StaleSnapshotStateReadsTest {
                 logged.messages.assert().isEmpty()
             }
         }
+
+    @Test
+    fun `plain latest verifies against the log when snapshot store is apart and skips check when same store`():
+        Unit = runBlocking {
+        val log = logUpTo(4)
+        val logReads = AtomicInteger()
+        val countingLog = object : EventLog by log {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+                log.read(ref, fromVersion, toVersion).onEach { logReads.incrementAndGet() }
+        }
+        val validSnapshots = InMemorySnapshotStore().apply { save(validSnapshotAtThree()) }
+        val rejected = ArrayList<Pair<AggregateRef, SnapshotRejected.Reason?>>()
+
+        // Same-store: skips the log check completely (0 log reads).
+        val sameStore = reads(countingLog, validSnapshots, apart = { false }, rejected = rejected)
+        val sameRead = sameStore.latest(ref)!!
+        sameRead.version.assert().isEqualTo(3)
+        amountOf(sameRead).assert().isEqualTo(60)
+        logReads.get().assert().isEqualTo(0)
+        rejected.assert().isEmpty()
+
+        // Apart store with matching snapshot: verifies via 1 log read and returns the v3 snapshot without catching up.
+        val apartValid = reads(countingLog, validSnapshots, apart = { true }, rejected = rejected)
+        val apartRead = apartValid.latest(ref)!!
+        apartRead.version.assert().isEqualTo(3)
+        amountOf(apartRead).assert().isEqualTo(60)
+        logReads.get().assert().isEqualTo(1)
+        rejected.assert().isEmpty()
+
+        // Apart store with diverged snapshot: rejects, reports DIVERGED, and falls back to the log.
+        val divergedSnapshots = InMemorySnapshotStore().apply { save(lostSnapshotAtThree()) }
+        val diverged = reads(log, divergedSnapshots, apart = { true }, rejected = rejected)
+        val fromLog = diverged.latest(ref)!!
+        fromLog.version.assert().isEqualTo(4)
+        amountOf(fromLog).assert().isEqualTo(100)
+        fromLog.firstEventTime.assert().isEqualTo(1_000L)
+        rejected.assert().containsExactly(ref to SnapshotRejected.Reason.DIVERGED)
+
+        // Apart store with ahead snapshot: rejects, reports AHEAD, and falls back to the shorter log.
+        rejected.clear()
+        val behindLog = logUpTo(2)
+        val ahead = reads(behindLog, divergedSnapshots, apart = { true }, rejected = rejected)
+        val behindRead = ahead.latest(ref)!!
+        behindRead.version.assert().isEqualTo(2)
+        amountOf(behindRead).assert().isEqualTo(30)
+        rejected.assert().containsExactly(ref to SnapshotRejected.Reason.AHEAD)
+
+        // Apart store with ahead snapshot over empty log: reports AHEAD and returns null.
+        rejected.clear()
+        val empty = reads(InMemoryEventLog(partitions = 1), divergedSnapshots, apart = { true }, rejected = rejected)
+        empty.latest(ref).assert().isNull()
+        rejected.assert().containsExactly(ref to SnapshotRejected.Reason.AHEAD)
+
+        // Apart store with undecodable snapshot: rejects, reports UNDECODABLE, and falls back to the log.
+        rejected.clear()
+        val corrupt = InMemorySnapshotStore().apply { save(validSnapshotAtThree().copyWith(state = "{bad")) }
+        val undecodable = reads(log, corrupt, apart = { true }, rejected = rejected)
+        val recovered = undecodable.latest(ref)!!
+        recovered.version.assert().isEqualTo(4)
+        amountOf(recovered).assert().isEqualTo(100)
+        rejected.assert().containsExactly(ref to SnapshotRejected.Reason.UNDECODABLE)
+
+        // Apart store when the log is down: latest(ref) fails instead of serving unverified snapshots.
+        val downLog = object : EventLog by log {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+                throw StorageUnavailableException("Log is down.")
+        }
+        assertThrows<StorageUnavailableException> {
+            runBlocking { reads(downLog, validSnapshots, apart = { true }).latest(ref) }
+        }
+    }
 }

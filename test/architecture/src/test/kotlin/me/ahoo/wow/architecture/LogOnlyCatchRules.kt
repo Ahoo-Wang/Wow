@@ -373,8 +373,6 @@ object LogOnlyCatchRules {
             TrackedDefect(1, "tracked by #10347: topic subscription loops do not yet report round failures to health"),
 
         // L95/Part 1: stale snapshot detection and restore audit.
-        ("$KERNEL_MAIN/KernelSnapshots.kt" to "fitting") to
-            TrackedDefect(2, "tracked by #11565: an undecodable snapshot is replayed past, not reported nor rewritten (line 95)"),
         ("$RUNTIME_MAIN/node/RestoredLogs.kt" to "checkSnapshot") to
             TrackedDefect(1, "tracked by #11565: returns null on StorageUnavailableException without health/metric"),
         ("$RUNTIME_MAIN/node/RestoredLogs.kt" to "recordedGeneration") to
