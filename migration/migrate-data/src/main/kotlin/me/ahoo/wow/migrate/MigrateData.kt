@@ -447,6 +447,7 @@ internal class MigrateData(
         restart: Boolean,
         loaded: MigrationModels? = null,
     ): Int {
+        val fingerprint = blocking { ComparisonFingerprint.forSnapshots(config) }
         val writer = SnapshotWriter(
             source = connections.source,
             plan = plan,
@@ -458,6 +459,8 @@ internal class MigrateData(
             progress = { out.println(it.render()) },
             report = out::println,
             running = running,
+            fingerprint = fingerprint,
+            checkpointStore = connections::checkpointStore,
         )
         val written = plan.aggregates.keys.map { writer.writeAll(it) }
         writer.recordWalks(written)

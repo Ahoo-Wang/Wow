@@ -96,4 +96,25 @@ class ComparisonFingerprintTest {
         val classes = directory.resolve("lib/classes")
         ComparisonFingerprint.toolOf(classes).assert().isEqualTo(classes)
     }
+
+    @Test
+    fun `snapshot fingerprint ignores map edits and tracks manifests, classpath, time zone, and tool (#11482)`() {
+        files(directory)
+        val tool = directory.resolve("tool")
+        val first = ComparisonFingerprint.forSnapshots(config(), ZoneId.of("UTC"), tool)
+        first.assert().hasSize(64)
+
+        // Adding state.ignore to migration-map.json does not alter snapshot content or invalidate its fingerprint.
+        write(directory.resolve("migration-map.json"), """{"state":{"ignore":["$.transient"]}}""")
+        ComparisonFingerprint.forSnapshots(config(), ZoneId.of("UTC"), tool).assert().isEqualTo(first)
+
+        // Changes to time zone, tool, classpath, or manifest do change the snapshot fingerprint.
+        ComparisonFingerprint.forSnapshots(config(), ZoneId.of("Asia/Shanghai"), tool).assert().isNotEqualTo(first)
+        ComparisonFingerprint.forSnapshots(config(), ZoneId.of("UTC"), null).assert().isNotEqualTo(first)
+        write(directory.resolve("lib/classes/State.class"), "state, changed")
+        val afterModel = ComparisonFingerprint.forSnapshots(config(), ZoneId.of("UTC"), tool)
+        afterModel.assert().isNotEqualTo(first)
+        write(directory.resolve("manifest.json"), """{"changed":true}""")
+        ComparisonFingerprint.forSnapshots(config(), ZoneId.of("UTC"), tool).assert().isNotEqualTo(afterModel)
+    }
 }

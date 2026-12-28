@@ -82,7 +82,8 @@
       "failedInstances" : [ {
         "id" : "ord-049",
         "tenantId" : "t1"
-      } ]
+      } ],
+      "fingerprint" : "fp-1"
     }
   },
   "reservations" : {

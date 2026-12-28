@@ -23,6 +23,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.concurrent.ThreadLocalRandom
 
 /**
  * The answer of a command: whether it was applied, the aggregate's version after it, why not, and the aggregate's id
@@ -217,13 +218,21 @@ sealed class Endpoints(val base: URI) {
 
         /**
          * Sends a read, and again after the answer's `Retry-After` while it is a 429: the host's store already runs as
-         * many queries as it allows, and the driver asks more at once than a host's callers do.
+         * many queries as it allows, and the driver asks more at once than a host's callers do. Each waits up to
+         * [RETRY_JITTER_MILLIS] longer, so the reads refused together do not come back together; a `Retry-After` of 0
+         * is not waited for.
          */
         private fun read(body: String?, method: String, request: () -> HttpRequest.Builder): HttpResponse<String> {
             var response = send(request(), body, method)
             repeat(BUSY_RETRIES) {
                 if (response.statusCode() != BUSY) return response
-                Thread.sleep(Duration.ofSeconds(response.headers().firstValueAsLong("Retry-After").orElse(1)))
+                val retryAfterSeconds = response.headers().firstValueAsLong("Retry-After").orElse(1)
+                if (retryAfterSeconds > 0) {
+                    val jitter = ThreadLocalRandom.current().nextLong(RETRY_JITTER_MILLIS)
+                    val wait = Duration.ofSeconds(retryAfterSeconds.coerceAtMost(MAX_RETRY_AFTER_SECONDS))
+                        .plusMillis(jitter)
+                    Thread.sleep(wait)
+                }
                 response = send(request(), body, method)
             }
             return response
@@ -261,6 +270,8 @@ sealed class Endpoints(val base: URI) {
             const val REGION = "X-Rehearsal-Region"
             const val BUSY = 429
             const val BUSY_RETRIES = 60
+            const val RETRY_JITTER_MILLIS = 250L
+            const val MAX_RETRY_AFTER_SECONDS = 60L
 
             /** The order's access attributes: fields of the V10 state, which 9.x kept as tags. */
             val ACCESS_FIELDS = listOf("region", "teams", "country", "province")

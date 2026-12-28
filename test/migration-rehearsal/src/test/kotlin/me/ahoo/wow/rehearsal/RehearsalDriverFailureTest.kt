@@ -18,6 +18,7 @@ import com.sun.net.httpserver.HttpServer
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.rehearsal.driver.RehearsalDriver
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -28,6 +29,10 @@ import java.io.PrintStream
 import java.net.InetSocketAddress
 import java.net.URI
 import java.nio.file.Path
+import java.time.Duration
+import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -39,16 +44,23 @@ class RehearsalDriverFailureTest {
     @TempDir
     lateinit var tempDir: Path
 
-    private class Stub(private val answer: (HttpExchange) -> Unit) : Closeable {
+    private class Stub(concurrent: Boolean = false, private val answer: (HttpExchange) -> Unit) : Closeable {
         private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        private val executor = if (concurrent) Executors.newVirtualThreadPerTaskExecutor() else null
         val base: URI = URI.create("http://127.0.0.1:${server.address.port}")
 
         init {
+            if (executor != null) {
+                server.executor = executor
+            }
             server.createContext("/") { exchange -> answer(exchange) }
             server.start()
         }
 
-        override fun close() = server.stop(0)
+        override fun close() {
+            server.stop(0)
+            executor?.close()
+        }
     }
 
     private fun HttpExchange.reply(status: Int, body: String) {
@@ -163,6 +175,183 @@ class RehearsalDriverFailureTest {
             val (exit, log) = step("access", "--base=${stub.base}", "--book=$book")
             exit.assert().describedAs("the step's log:\n$log").isEqualTo(0)
             busy.get().assert().isLessThan(0)
+        }
+    }
+
+    private fun accessRegionStub(
+        failOrderId: String? = null,
+        listResponse: String = LISTED,
+    ): Stub = Stub { exchange ->
+        val path = exchange.requestURI.path
+        val body = exchange.requestBody.readBytes().decodeToString()
+        val callerRegion = exchange.requestHeaders.getFirst("X-Rehearsal-Region")
+        when {
+            failOrderId != null && path == "/example/order/$failOrderId/state" ->
+                exchange.reply(500, """{"status":500,"code":"wow.storage.unavailable"}""")
+            path == "/example/order/o-00000002/state" && callerRegion == "east" ->
+                exchange.reply(404, "{}")
+            path == "/example/order/o-00000002/state" ->
+                exchange.reply(200, """{"version":2,"state":{"region":"west"}}""")
+            path.endsWith("/state") ->
+                exchange.reply(200, """{"version":2,"state":{"region":"east"}}""")
+            path == "/example/order/events/query" && body.contains("\"kind\":\"count\"") ->
+                exchange.reply(200, if (body.contains("o-00000002")) """{"count":0}""" else """{"count":2}""")
+            path == "/example/order/events/query" ->
+                exchange.reply(200, listResponse)
+            else -> exchange.reply(404, "{}")
+        }
+    }
+
+    @Test
+    fun `access distinguishes unread orders from cross-region leaks (#11482)`() {
+        val book = lines(
+            "access-unread-book.tsv",
+            "o-00000000\tt0\tc-000000\tPAID\t2\t20",
+            "o-00000001\tt0\tc-000000\tPAID\t2\t20",
+            "o-00000002\tt0\tc-000000\tPAID\t2\t20",
+            "o-00000003\tt0\tc-000000\tPAID\t2\t20",
+        )
+        // o-00000000 & o-00000003 are "east" (majority), o-00000001 fails its state read (unread),
+        // and o-00000002 is "west". LISTED contains o-00000000 and unread o-00000001.
+        accessRegionStub(failOrderId = "o-00000001", listResponse = LISTED).use { stub ->
+            val (exit, log) = step("access", "--base=${stub.base}", "--book=$book")
+            // Still fails because o-00000001 was unread (read: 3 < orders: 4), but does NOT falsely report leaked: 1.
+            exit.assert().describedAs("the step's log:\n$log").isNotEqualTo(0)
+            log.assert().contains("\"read\":3").contains("\"leaked\":0").contains("\"unread\":1")
+        }
+
+        // An order read in another region ("west") or not in the tenant's book IS counted as leaked.
+        val leakedList =
+            """{"list":[{"aggregateId":"o-00000000"},{"aggregateId":"o-00000002"},{"aggregateId":"o-foreign"}],"limited":false}"""
+        accessRegionStub(listResponse = leakedList).use { stub ->
+            val (exit, log) = step("access", "--base=${stub.base}", "--book=$book")
+            exit.assert().describedAs("the step's log:\n$log").isNotEqualTo(0)
+            log.assert().contains("\"leaked\":2").contains("\"unread\":0")
+        }
+    }
+
+    @Test
+    fun `an order whose state read stays busy past its retries is unread, not leaked (#11482)`() {
+        val book = lines(
+            "access-stays-busy-book.tsv",
+            "o-00000000\tt0\tc-000000\tPAID\t2\t20",
+            "o-00000001\tt0\tc-000000\tPAID\t2\t20",
+        )
+        val refused = AtomicInteger()
+        Stub { exchange ->
+            val path = exchange.requestURI.path
+            val body = exchange.requestBody.readBytes().decodeToString()
+            when {
+                path == "/example/order/o-00000001/state" -> {
+                    refused.incrementAndGet()
+                    exchange.responseHeaders.add("Retry-After", "0")
+                    exchange.reply(429, """{"status":429,"code":"wow.query.busy"}""")
+                }
+                path.endsWith("/state") -> exchange.reply(200, """{"version":2,"state":{"region":"east"}}""")
+                body.contains("\"kind\":\"count\"") -> exchange.reply(200, """{"count":2}""")
+                else -> exchange.reply(200, LISTED)
+            }
+        }.use { stub ->
+            val (exit, log) = step("access", "--base=${stub.base}", "--book=$book")
+            // The first ask and its 60 retries.
+            refused.get().assert().isEqualTo(61)
+            exit.assert().describedAs("the step's log:\n$log").isEqualTo(1)
+            log.assert().contains("\"read\":1").contains("\"leaked\":0").contains("\"unread\":1")
+        }
+    }
+
+    @Test
+    fun `a busy read is asked again no sooner than the host says, a second when it says nothing (#11482)`() {
+        val book = lines("states-busy-book.tsv", "o-00000000\tt0\tc-000000\tPAID\t2\t20")
+        val out = tempDir.resolve("states-busy.json").toFile()
+        listOf("1", null).forEach { retryAfter ->
+            val asked = CopyOnWriteArrayList<Long>()
+            Stub { exchange ->
+                asked += System.nanoTime()
+                if (asked.size == 1) {
+                    retryAfter?.let { exchange.responseHeaders.add("Retry-After", it) }
+                    exchange.reply(429, """{"status":429,"code":"wow.query.busy"}""")
+                } else {
+                    exchange.reply(200, """{"version":2,"state":{"status":"PAID"}}""")
+                }
+            }.use { stub ->
+                val (exit, log) = step("states", "--version=v10", "--base=${stub.base}", "--book=$book", "--out=$out")
+                exit.assert().describedAs("the step's log:\n$log").isEqualTo(0)
+                asked.assert().hasSize(2)
+                (asked[1] - asked[0]).assert().isGreaterThanOrEqualTo(Duration.ofSeconds(1).toNanos())
+            }
+        }
+    }
+
+    /** The most reads `states` of 32 orders asked at once of a host that takes 25 ms for each, with [options]. */
+    private fun peakOfStates(vararg options: String): Int {
+        val orders = (0 until 32).map { index -> "o-%08d\tt0\tc-000000\tPAID\t2\t20".format(Locale.ROOT, index) }
+        val book = lines("states-concurrency-book.tsv", *orders.toTypedArray())
+        val out = tempDir.resolve("states-concurrency.json").toFile()
+        val active = AtomicInteger()
+        val peak = AtomicInteger()
+        Stub(concurrent = true) { exchange ->
+            peak.accumulateAndGet(active.incrementAndGet(), ::maxOf)
+            try {
+                Thread.sleep(25)
+                exchange.reply(200, """{"version":2,"state":{"status":"PAID"}}""")
+            } finally {
+                active.decrementAndGet()
+            }
+        }.use { stub ->
+            val (exit, log) =
+                step("states", "--version=v10", "--base=${stub.base}", "--book=$book", "--out=$out", *options)
+            exit.assert().describedAs("the step's log:\n$log").isEqualTo(0)
+        }
+        return peak.get()
+    }
+
+    @Test
+    fun `states caps its reads at the query concurrency, not at that of the commands (#11482)`() {
+        peakOfStates("--concurrency=64").assert().isLessThanOrEqualTo(8)
+        // A lower one holds for the reads too, and one given for them holds whatever that of the commands is.
+        peakOfStates("--concurrency=2").assert().isLessThanOrEqualTo(2)
+        peakOfStates("--concurrency=64", "--query-concurrency=3").assert().isLessThanOrEqualTo(3)
+        peakOfStates("--concurrency=2", "--query-concurrency=16").assert().isBetween(3, 16)
+    }
+
+    @Test
+    fun `a concurrency below 1 is refused before a step starts (#11482)`() {
+        listOf("--concurrency=0", "--query-concurrency=0").forEach { option ->
+            assertThrows<IllegalArgumentException> { RehearsalDriver(listOf("states", option)) }.message!!.assert()
+                .contains("${option.substringBefore('=')} is at least 1, not 0.")
+        }
+    }
+
+    @Test
+    fun `access caps query concurrency below bulkheads even when write concurrency is high (#11482)`() {
+        val orders = (0 until 32).map { index -> "o-%08d\tt0\tc-000000\tPAID\t2\t20".format(index) }
+        val book = lines("access-concurrency-book.tsv", *orders.toTypedArray())
+        val active = AtomicInteger()
+        val peak = AtomicInteger()
+        Stub(concurrent = true) { exchange ->
+            val current = active.incrementAndGet()
+            peak.accumulateAndGet(current, ::maxOf)
+            try {
+                Thread.sleep(25)
+                val path = exchange.requestURI.path
+                val body = exchange.requestBody.readBytes().decodeToString()
+                when {
+                    path == "/example/order/events/query" && body.contains("\"kind\":\"count\"") ->
+                        exchange.reply(200, """{"count":2}""")
+                    path == "/example/order/events/query" ->
+                        exchange.reply(200, """{"list":[{"aggregateId":"o-00000000"}],"limited":false}""")
+                    path.endsWith("/state") ->
+                        exchange.reply(200, """{"version":2,"state":{"region":"east"}}""")
+                    else -> exchange.reply(404, "{}")
+                }
+            } finally {
+                active.decrementAndGet()
+            }
+        }.use { stub ->
+            val (exit, log) = step("access", "--base=${stub.base}", "--book=$book", "--concurrency=64", "--sample=4")
+            exit.assert().describedAs("the step's log:\n$log").isEqualTo(0)
+            peak.get().assert().describedAs("peak concurrent queries during access").isLessThanOrEqualTo(8)
         }
     }
 

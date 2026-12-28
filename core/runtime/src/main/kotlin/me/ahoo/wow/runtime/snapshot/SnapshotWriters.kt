@@ -76,14 +76,18 @@ internal class SnapshotWriters(context: LeaseGroup, private val checkpoints: Che
      * Records that this node's subscriptions write the tables of [active], and no other one, before it joins: first
      * [refill] is given each writer that was not recorded, and whether the table's other writer was.
      *
-     * A service that recorded nothing yet adopts its tables as they are.
+     * A service that recorded nothing yet adopts its tables as they are, except an unbackfilled subscription-filled
+     * table whose writer another live member [lacked]: that member passes the type over. A table this node claims is
+     * left to a backfill at its first claim; one `migrate-data` or a node on standby claimed before is given to
+     * [refill] here, while already-backfilled tables are adopted untouched (#11482).
      */
     suspend fun settle(
         active: List<SnapshotWriter>,
-        refill: suspend (writer: SnapshotWriter, otherWrites: Boolean) -> Unit = { _, _ -> },
+        lacked: (writer: SnapshotWriter) -> Boolean = { false },
+        refill: suspend (writer: SnapshotWriter, otherWrites: Boolean, adopting: Boolean) -> Unit = { _, _, _ -> },
     ) {
-        val counts = adopted(active)
-        active.filterNot { counts.writes(it.row) }.forEach { refill(it, counts.writes(it.other.row)) }
+        val counts = adopted(active) { writer -> if (lacked(writer)) refill(writer, false, true) }
+        active.filterNot { counts.writes(it.row) }.forEach { refill(it, counts.writes(it.other.row), false) }
         record(active.mapTo(HashSet()) { it.row }, counts)
     }
 
@@ -93,12 +97,19 @@ internal class SnapshotWriters(context: LeaseGroup, private val checkpoints: Che
         return isOdd(checkpoints.loadCheckpoint(group, subscription, partition)?.position)
     }
 
-    /** The counts recorded, those of [active] stored first when there are none. */
-    private suspend fun adopted(active: List<SnapshotWriter>): Map<Pair<String, Int>, Long> {
+    /**
+     * The counts recorded, those of [active] stored first when there are none, each given to [adopting] before: a node
+     * that stops in between leaves none recorded, so the next one gives them again.
+     */
+    private suspend fun adopted(
+        active: List<SnapshotWriter>,
+        adopting: suspend (SnapshotWriter) -> Unit,
+    ): Map<Pair<String, Int>, Long> {
         val recorded = counts()
         if (recorded.isNotEmpty() || active.isEmpty()) {
             return recorded
         }
+        active.forEach { adopting(it) }
         checkpoints.begin(group, active.map { checkpointOf(it.row, 1) })
         // Another configuration may have adopted its own at the same time.
         return counts()
@@ -155,14 +166,15 @@ internal class SnapshotRefills(
         table: SnapshotTable,
         running: List<String>,
         lacked: Boolean,
+        adopting: Boolean = false,
     ): SnapshotTable {
         val rebuilds = targets.stores.getValue(writer.store).rebuilds
         var current = table
         repeat(MAX_CAS_ATTEMPTS) {
-            val plan = planOf(writer, otherWrites, current, lacked) ?: return current
+            val plan = planOf(writer, otherWrites, current, lacked, adopting) ?: return current
             if (rebuilds.replace(writer.type, current, plan.table)) {
                 plan.seed?.let { goOnFrom(it, backfills.nameOf(writer.store, writer.type, plan.table.generation)) }
-                tell(writer, plan, running)
+                tell(writer, plan, running, adopting)
                 return plan.table
             }
             // Read before the table: a node of this configuration that started at once filled it before it recorded so.
@@ -193,8 +205,12 @@ internal class SnapshotRefills(
         otherWrites: Boolean,
         current: SnapshotTable,
         lacked: Boolean,
+        adopting: Boolean,
     ): Plan? {
         if (current.removed || (!current.backfilled && current.fill == SnapshotFill.BACKFILL)) {
+            return null
+        }
+        if (adopting && (current.backfilled || current.fill != SnapshotFill.SUBSCRIPTION)) {
             return null
         }
         val started = backfills.started(writer.subscription)
@@ -236,7 +252,7 @@ internal class SnapshotRefills(
             )
         }
 
-    private fun tell(writer: SnapshotWriter, plan: Plan, running: List<String>) {
+    private fun tell(writer: SnapshotWriter, plan: Plan, running: List<String>, adopting: Boolean) {
         val table = plan.table
         val filler = if (table.fill == SnapshotFill.BACKFILL) {
             "at generation ${table.generation} by ${backfills.nameOf(writer.store, writer.type, table.generation)}"
@@ -244,6 +260,11 @@ internal class SnapshotRefills(
             "by ${writer.subscription}"
         }
         val start = plan.from?.let { "where $it stood" } ?: "the log's beginning"
+        val cause = if (adopting) {
+            "another live node of the context does not write it"
+        } else {
+            "the service last ran without the type or with another snapshot store"
+        }
         val waits = if (running.isEmpty() || table.fill != SnapshotFill.BACKFILL) {
             ""
         } else {
@@ -252,9 +273,8 @@ internal class SnapshotRefills(
         }
         logger.warn {
             "The snapshot table of ${writer.type} in the store ${writer.store} may miss commits: " +
-                "${writer.subscription} did not write it until this start, as the service last ran without the type " +
-                "or with another snapshot store. It is filled again $filler, from $start, and answers rebuilding " +
-                "until that caught up.$waits"
+                "${writer.subscription} did not write it until this start, as $cause. It is filled again $filler, " +
+                "from $start, and answers rebuilding until that caught up.$waits"
         }
     }
 
