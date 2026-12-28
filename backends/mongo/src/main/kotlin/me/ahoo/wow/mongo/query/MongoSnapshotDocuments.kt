@@ -80,6 +80,17 @@ internal object MongoSnapshotDocuments : MongoQueryDocuments {
     override fun keysOf(tenantId: String): Bson = MongoSnapshotReads.tenantKeys(tenantId)
 
     /**
+     * [tenantId]'s snapshots of [aggregateIds] as `_id` point lookups (`eq` for one, `$in` for several), so
+     * `AggregateIdFilter` and `AggregateIdsFilter` seek straight to `_id` with or without a declared index.
+     */
+    override fun keysOf(tenantId: String, aggregateIds: Collection<String>): Bson? {
+        val distinct = aggregateIds.distinct()
+        if (distinct.isEmpty()) return null
+        return distinct.singleOrNull()?.let { Filters.eq(ID, MongoSnapshotStore.keyOf(tenantId, it)) }
+            ?: Filters.`in`(ID, distinct.map { MongoSnapshotStore.keyOf(tenantId, it) })
+    }
+
+    /**
      * [sort] read in the order of the `_id` index, `{t, a}`, which orders by the tenant, then the aggregate ID. Without
      * it every page would sort the tenant's documents in memory. A position value of either field that is not a string
      * is an invalid cursor.
@@ -109,13 +120,12 @@ internal object MongoSnapshotDocuments : MongoQueryDocuments {
     }
 
     /**
-     * Within [tenantId] the tenant is a constant that orders nothing, so it leaves [sort], and the aggregate ID orders
-     * as `_id` does. It becomes `_id` only where an index gives that order: leading [sort], the `_id` index's; ending
-     * it after the tenant in one direction, as admission ends a cursor's sort, that of a declared index, which `_id`
-     * ends. Behind another field it stays `aggregate_id`, as the index declared for such a sort names it
-     * ([MongoQueryIndexes.plan]).
+     * Within [tenantId] the tenant is a constant that orders nothing, so it leaves [sort], and the aggregate ID,
+     * wherever it stands, orders as `_id` does — matching `_id_`, single-field declared indexes ending in `_id`
+     * (including view-engine `[field DESC, aggregateId DESC]` sorts, #9479), and declared indexes naming `aggregateId`
+     * behind another key ([MongoQueryIndexes.plan]).
      *
-     * `_id` is unique, so the fields after it break no ties: they leave [MongoKeyedSort.sort], which the index then
+     * `_id` is unique, so fields after it break no ties: they leave [MongoKeyedSort.sort], which the index then
      * gives, and stay in [MongoKeyedSort.afterSort], which so compares a position exactly even if one of them changed
      * between pages. A position of another tenant is compared by its own `_id` where [sort] ends with the tenant and
      * the aggregate ID in one direction, so a range outside [tenantId]'s keys scans nothing, and by [sort] otherwise.
@@ -125,11 +135,10 @@ internal object MongoSnapshotDocuments : MongoQueryDocuments {
         val aggregate = sort.indexOfFirst { it.field.path == AGGREGATE_ID }
         val identity = listOf(tenant, aggregate).filter { it >= 0 }
         val acrossTenantTail = isAcrossTenantTail(sort)
-        val keyIndex = aggregate.takeIf { it >= 0 && (it == sort.indices.firstOrNull { i -> i != tenant } || acrossTenantTail) }
 
         // The keyset sort and its position values change alike, so they stay aligned.
         fun <T> List<T>.onKey(key: (T) -> T): List<T> =
-            mapIndexed { index, item -> if (index == keyIndex) key(item) else item }
+            mapIndexed { index, item -> if (index == aggregate) key(item) else item }
                 .filterIndexed { index, _ -> index != tenant }
 
         val afterSort = sort.onKey { it.copy(field = QueryField(ID)) }

@@ -218,24 +218,23 @@ class MongoQueryPartsTest {
     }
 
     @Test
-    fun `within a pinned tenant an aggregate ID behind another field keeps its name, as a declared index has it`() {
+    fun `within a pinned tenant an aggregate ID behind another field also reads _id and drops trailing fields from sort`() {
         val asc = Sort.Direction.ASC
         val desc = Sort.Direction.DESC
         val own = sort("tenant_id" to desc, "state.name" to desc, "aggregate_id" to asc, "version" to desc)
         val keyed = MongoSnapshotDocuments.keyed(own, pinnedTenant = "t")
-        val expected = sort("state.name" to desc, "aggregate_id" to asc, "version" to desc)
-        keyed.sort.assert().isEqualTo(expected)
-        keyed.afterSort.assert().isEqualTo(expected)
-        keyed.values(listOf("t", null, "a", 1)).assert().isEqualTo(listOf(null, "a", 1))
+        keyed.sort.assert().isEqualTo(sort("state.name" to desc, "_id" to asc))
+        keyed.afterSort.assert().isEqualTo(sort("state.name" to desc, "_id" to asc, "version" to desc))
+        keyed.values(listOf("t", null, "a", 1)).assert().isEqualTo(listOf(null, key("t", "a"), 1))
         // Another tenant's position is compared by the cursor's own sort, which still names the tenant.
         keyed.values(listOf("u", "n", "a", 1)).assert().isNull()
         listOf(listOf(1, "n", "a", 1), listOf(null, "n", "a", 1), listOf("t", "n", 2L, 1), listOf("u", "n", null, 1))
             .forEach { assertInvalidCursor(keyed, it) }
-        // As admission ends a cursor's sort that names the aggregate ID: the tenant comes last.
+        // View-engine / compound cursor sorts `[field, aggregateId]` rewrite to `[field, _id]` in either direction.
         listOf(asc, desc).forEach { direction ->
             val explicit = sort("state.name" to asc, "aggregate_id" to direction, "tenant_id" to direction)
             MongoSnapshotDocuments.keyed(explicit, pinnedTenant = "t").sort.assert()
-                .isEqualTo(sort("state.name" to asc, "aggregate_id" to direction))
+                .isEqualTo(sort("state.name" to asc, "_id" to direction))
         }
     }
 
@@ -297,7 +296,11 @@ class MongoQueryPartsTest {
             .isEqualTo(Filters.`in`("partition", partitions).toBsonDocument().toJson())
         // A node without the context's log open has no partition count: the query is not given partitions.
         MongoEventStreams(type) { null }.keysOf("t", listOf("a")).assert().isNull()
-        MongoSnapshotDocuments.keysOf("t", listOf("a")).assert().isNull()
+        MongoSnapshotDocuments.keysOf("t", listOf("a"))!!.toBsonDocument().toJson().assert()
+            .isEqualTo("""{"_id": {"t": "t", "a": "a"}}""")
+        MongoSnapshotDocuments.keysOf("t", listOf("a", "b", "a"))!!.toBsonDocument().toJson().assert()
+            .isEqualTo("""{"_id": {"${'$'}in": [{"t": "t", "a": "a"}, {"t": "t", "a": "b"}]}}""")
+        MongoSnapshotDocuments.keysOf("t", emptyList()).assert().isNull()
         MongoSnapshotDocuments.unread.assert().isEmpty()
     }
 
