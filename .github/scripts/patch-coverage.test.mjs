@@ -433,21 +433,33 @@ test('Kotlin files outside the JVM coverage scope warn instead of failing when o
   assert.deepEqual(missingJvm.untested, [KT, unknown]);
 });
 
-test('ci.yml judges the patch in the coverage job and ci-gate reads its verdict', () => {
+test('ci.yml judges the patch in patch-coverage (without waiting for Codecov) and ci-gate reads its verdict', () => {
   const workflow = readFileSync(
     new URL('../workflows/ci.yml', import.meta.url),
     'utf8',
+  );
+  const patchCoverage = workflow.slice(
+    workflow.indexOf('\n  patch-coverage:\n'),
+    workflow.indexOf('\n  coverage:\n'),
   );
   const coverage = workflow.slice(
     workflow.indexOf('\n  coverage:\n'),
     workflow.indexOf('\n  coverage-trend:\n'),
   );
-  assert.match(coverage, /fetch-depth: 0/);
+  assert.match(patchCoverage, /fetch-depth: 2/);
+  assert.doesNotMatch(patchCoverage, /id-token/);
+  assert.doesNotMatch(patchCoverage, /uses: codecov\/codecov-action@/);
+  assert.match(patchCoverage, /github\.event_name == 'pull_request'/);
   // One artifact or many, each report lands in coverage/<artifact>/ (#5202: a single artifact unpacked into coverage/).
+  assert.match(
+    patchCoverage,
+    /pattern: coverage-\*\n\s+path: coverage\n\s+merge-multiple: true\n/,
+  );
   assert.match(
     coverage,
     /pattern: coverage-\*\n\s+path: coverage\n\s+merge-multiple: true\n/,
   );
+  assert.doesNotMatch(coverage, /patch-coverage\.mjs/);
   const kept = [
     ...workflow.matchAll(
       /ARTIFACT: (coverage-[^\n]+)\n\s+run: mkdir -p "coverage-artifact\/\$ARTIFACT" && cp .+? "coverage-artifact\/\$ARTIFACT\/"\n[\s\S]*?name: (coverage-[^\n]+)\n\s+path: coverage-artifact\/\n/g,
@@ -455,23 +467,25 @@ test('ci.yml judges the patch in the coverage job and ci-gate reads its verdict'
   ];
   assert.equal(kept.length, 4);
   for (const [, staged, uploaded] of kept) assert.equal(staged, uploaded);
-  assert.match(coverage, /BASE=\$\(git rev-parse HEAD\^1\)/);
-  assert.match(coverage, /HEAD_SHA=\$\(git rev-parse HEAD\)/);
-  assert.doesNotMatch(coverage, /git merge-base/);
-  assert.doesNotMatch(coverage, /pull_request\.head\.sha/);
+  assert.match(patchCoverage, /BASE=\$\(git rev-parse HEAD\^1\)/);
+  assert.match(patchCoverage, /HEAD_SHA=\$\(git rev-parse HEAD\)/);
+  assert.doesNotMatch(patchCoverage, /git merge-base/);
+  assert.doesNotMatch(patchCoverage, /pull_request\.head\.sha/);
   assert.match(
-    coverage,
+    patchCoverage,
     /node \.github\/scripts\/patch-coverage\.mjs coverage/,
   );
-  assert.match(coverage, /if: github\.event_name == 'pull_request'\n/);
-  assert.ok(
-    coverage.indexOf('patch-coverage.mjs') <
-      coverage.indexOf('uses: codecov/codecov-action@'),
+  assert.match(
+    patchCoverage,
+    /patch: \$\{\{ steps\.patch\.outputs\.patch \}\}/,
   );
-  assert.match(coverage, /patch: \$\{\{ steps\.patch\.outputs\.patch \}\}/);
   const gate = workflow.slice(workflow.indexOf('\n  ci-gate:\n'));
-  assert.match(gate, /PATCH: \$\{\{ needs\.coverage\.outputs\.patch \}\}/);
+  assert.match(
+    gate,
+    /PATCH: \$\{\{ needs\.patch-coverage\.outputs\.patch \}\}/,
+  );
   assert.match(gate, /if \[ "\$PATCH" = fail \]; then/);
+  assert.doesNotMatch(gate, /needs\.coverage\./);
   assert.doesNotMatch(gate, /codecov-action|codecov\/patch|codecov-patch/);
 });
 

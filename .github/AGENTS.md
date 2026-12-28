@@ -6,10 +6,10 @@ For whoever changes `.github`, `scripts`, `codecov.yml` or `renovate.json`. What
 
 Two required checks on `main`, and nothing else:
 
-- **`ci-gate`**, the last job of `ci.yml`: every job passed or was left out by the scope, and the patch coverage holds. A new job goes into its `needs`, or its failure stops nobody (`release-admission.test.mjs`).
+- **`ci-gate`**, the last job of `ci.yml`: every gating job passed or was left out by the scope, and `patch-coverage` holds. A new job goes into its `needs`, or its failure stops nobody (`release-admission.test.mjs` allows only the informational `coverage` and `coverage-trend` jobs outside it).
 - **PR Safety** (`pr-safety.sh`): no mass deletion, and no dependency update that deletes files; in `pr-rules.mjs`, the review line, that what it names is the code that merges, the size of the rule files and design pages, and no edit, rename or removal under `frozen/<x.Y.0>/` once the base is `x.Y.0` or later; in `pr-guards.mjs`, what the body says of a duration, a default or a key it changes and of a break. It has no concurrency group, because a cancelled run of a required check blocks the pull request.
 
-Codecov, the coverage trend, the dependency graph and the stories in Firefox and WebKit only inform.
+Codecov (`coverage` and `coverage-trend`), the dependency graph and the stories in Firefox and WebKit only inform.
 
 ## What runs when
 

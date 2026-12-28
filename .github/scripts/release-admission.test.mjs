@@ -191,14 +191,17 @@ test('the release commit needs a completed full (dispatch) run whose gate and re
       ),
     /Check \(host\): must pass in that run \(run https:\/\/x\/runs\/2; re-run its failed jobs/,
   );
-  // In ci.yml, coverage-trend is the only job outside ci-gate.needs.
+  // In ci.yml, only the informational Codecov jobs (`coverage`, `coverage-trend`) sit outside ci-gate.needs;
+  // `patch-coverage` and `check-runtime-springdoc` gate merges inside `ci-gate.needs`.
   const ciJobs = workflowJobs('ci.yml');
   const gateNeeds = new Set(ciJobs['ci-gate'].needs);
+  assert.ok(gateNeeds.has('patch-coverage'));
+  assert.ok(gateNeeds.has('check-runtime-springdoc'));
   assert.deepEqual(
     Object.keys(ciJobs).filter(
       name => name !== 'ci-gate' && !gateNeeds.has(name),
     ),
-    ['coverage-trend'],
+    ['coverage', 'coverage-trend'],
   );
 });
 
@@ -230,21 +233,25 @@ test('each gate must have passed in its run', () => {
   assert.throws(() => requireSuccessfulJob([gate], 'Check'));
 });
 
-test("the release's tests are ci.yml's JVM jobs: every check and integration shard on JDK 25 and 21", () => {
+test("the release's tests are ci.yml's JVM jobs: every check and integration shard on JDK 25 and 21 plus Check (runtime-springdoc)", () => {
   const workflow = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
   const names = jvmTestJobs(workflow);
   assert.deepEqual(TEST_JDKS, ['25', '21']);
   for (const name of [
     'Check (host)',
     'Check (rest) / JDK 21',
+    'Check (runtime-springdoc)',
     'Integration Test (eshop)',
     'Integration Test (mongo-postgres) / JDK 21',
   ])
     assert.ok(names.includes(name), `${name} is not required`);
-  // Every shard of each matrix, on each JDK, once.
+  // Every shard of each matrix, on each JDK, once, plus the JDK 25 parallel runtime springdoc job.
   assert.equal(new Set(names).size, names.length);
   assert.equal(
-    names.filter(name => name.startsWith('Check (')).length % TEST_JDKS.length,
+    names.filter(
+      name =>
+        name.startsWith('Check (') && name !== 'Check (runtime-springdoc)',
+    ).length % TEST_JDKS.length,
     0,
   );
   // The names admission derives are the ones ci.yml gives its jobs, and a
@@ -256,6 +263,10 @@ test("the release's tests are ci.yml's JVM jobs: every check and integration sha
       ),
       `ci.yml's ${job} job is not named as jvmTestJobs expects`,
     );
+  assert.ok(
+    workflow.includes('    name: Check (runtime-springdoc)\n'),
+    "ci.yml's check-runtime-springdoc job is not named as jvmTestJobs expects",
+  );
   assert.equal(
     workflow.split(
       `java: \${{ fromJSON(github.event_name == 'workflow_dispatch' && '["25", "21"]' || '["25"]') }}`,
@@ -274,16 +285,32 @@ test('a JVM test job a run skipped, or failed, fails admission whatever ci-gate 
   }));
   for (const job of passed)
     assert.doesNotThrow(() => requireSuccessfulJob(passed, job.name));
-  for (const conclusion of ['skipped', 'failure', 'cancelled']) {
-    const jobs = passed.map(job =>
-      job.name === 'Integration Test (eshop) / JDK 21'
-        ? { ...job, conclusion }
-        : job,
-    );
+  for (const target of [
+    'Integration Test (eshop) / JDK 21',
+    'Check (runtime-springdoc)',
+  ]) {
+    const escaped = target.replace(/[()/]/g, '\\$&');
+    for (const conclusion of ['skipped', 'failure', 'cancelled']) {
+      const jobs = passed.map(job =>
+        job.name === target ? { ...job, conclusion } : job,
+      );
+      assert.throws(
+        () =>
+          jvmTestJobs(workflow).forEach(name =>
+            requireSuccessfulJob(jobs, name),
+          ),
+        new RegExp(`${escaped}: must pass in that run`),
+      );
+    }
     assert.throws(
       () =>
-        jvmTestJobs(workflow).forEach(name => requireSuccessfulJob(jobs, name)),
-      /Integration Test \(eshop\) \/ JDK 21: must pass in that run/,
+        jvmTestJobs(workflow).forEach(name =>
+          requireSuccessfulJob(
+            passed.filter(job => job.name !== target),
+            name,
+          ),
+        ),
+      new RegExp(`${escaped}: must pass`),
     );
   }
   assert.throws(
