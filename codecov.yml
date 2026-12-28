@@ -9,7 +9,7 @@
 # Codecov is informational: every status below is `informational`, so none
 # can block or fail a pull request, and ci.yml's uploads and trigger cannot
 # fail the run. The merge signal judges a pull request's changed lines from
-# the run's own reports (ci.yml's coverage job, .github/scripts/
+# the run's own reports (ci.yml's patch-coverage job, .github/scripts/
 # patch-coverage.mjs), and the nightly compares the week's coverage from
 # Codecov's reports (.github/scripts/coverage-trend.mjs).
 #

@@ -10,14 +10,14 @@ import { pathToFileURL } from 'node:url';
 import { scopes } from './ci-scope.mjs';
 
 // A pull request's patch coverage from its own run's reports, the coverage
-// part of ci.yml's merge signal (the coverage job writes the verdict, ci-gate
-// reads it):
+// part of ci.yml's merge signal (the patch-coverage job writes the verdict,
+// ci-gate reads it):
 //
 //   BASE=<base sha> HEAD_SHA=<head sha> GITHUB_OUTPUT=<file> \
 //     node .github/scripts/patch-coverage.mjs <reports directory>
 //
-// The reports are the run's coverage artifacts as the coverage job downloads
-// them, one directory each: the JaCoCo XML of the check and integration shards
+// The reports are the run's coverage artifacts as the patch-coverage job
+// downloads them, one directory each: the JaCoCo XML of the check and integration shards
 // (already without their closing-brace lines, jacoco-braces.mjs) and each
 // TypeScript package's Istanbul JSON (`coverage-final.json`, vitest's report,
 // which Codecov reads too). A line counts when some report instruments it:

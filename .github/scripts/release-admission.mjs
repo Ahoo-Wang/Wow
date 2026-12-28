@@ -95,9 +95,10 @@ import { publishedNames } from './publish-npm.mjs';
 // (publicationCheck) and the npm packages'. So beside `ci-gate`, which also
 // passes a job its scope skipped, admission requires that run's JVM test jobs
 // by name (jvmTestJobs): every check and integration shard of the run's
-// ci.yml, on each JDK of TEST_JDKS, ran and passed. Together the shards are
-// `./gradlew :check :integrationTest` (integration-shards.mjs holds them to
-// build.gradle.kts).
+// ci.yml, on each JDK of TEST_JDKS, plus `Check (runtime-springdoc)` on JDK 25
+// (which runs `:runtime:testOnSpringdocJackson` in parallel with `Check (runtime)`),
+// ran and passed. Together the shards are `./gradlew :check :integrationTest`
+// (integration-shards.mjs holds them to build.gradle.kts).
 
 /** Workflows that must pass in full on the commit of every release, with their gate job. */
 export const REQUIRED = [{ workflow: 'ci.yml', gate: 'ci-gate' }];
@@ -509,16 +510,33 @@ export const TEST_JDKS = ['25', '21'];
 
 /**
  * The JVM test jobs of a full run of `workflow` (ci.yml's text): the check
- * and integration jobs of each shard, on each of TEST_JDKS, by the names
- * ci.yml gives them (`Check (host)`, `Integration Test (eshop) / JDK 21`).
+ * and integration jobs of each shard, on each of TEST_JDKS, plus any dedicated
+ * parallel runtime springdoc job (`Check (runtime-springdoc)`), by the names
+ * ci.yml gives them (`Check (host)`, `Check (runtime-springdoc)`,
+ * `Integration Test (eshop) / JDK 21`).
  */
 export function jvmTestJobs(workflow) {
   const legs = job => shard =>
     TEST_JDKS.map(
       java => `${job} (${shard})${java === '25' ? '' : ` / JDK ${java}`}`,
     );
+  const springdocJob = workflow
+    .split(/^ {2}check-runtime-springdoc:$/m)[1]
+    ?.split(/^ {2}\S/m)[0];
+  const springdocName = /^\s+name:\s*(.+)$/m
+    .exec(springdocJob ?? '')?.[1]
+    ?.trim();
+  if (
+    workflow.includes('-x :runtime:testOnSpringdocJackson') &&
+    !springdocName
+  ) {
+    throw new Error(
+      'ci.yml excludes :runtime:testOnSpringdocJackson from check without a named check-runtime-springdoc job',
+    );
+  }
   return [
     ...workflowCheckShards(workflow).flatMap(legs('Check')),
+    ...(springdocName ? [springdocName] : []),
     ...workflowShards(workflow)
       .map(({ shard }) => shard)
       .flatMap(legs('Integration Test')),

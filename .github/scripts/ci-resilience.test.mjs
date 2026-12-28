@@ -647,10 +647,25 @@ test('ci.yml runs :runtime:testOnSpringdocJackson in parallel on JDK 25 without 
     'JDK 21 check step must still run :runtime:testOnSpringdocJackson',
   );
 
-  // Confirm build.gradle.kts disables JaCoCo on testOnSpringdocJackson (zero Codecov impact).
+  // Confirm build.gradle.kts disables JaCoCo on testOnSpringdocJackson (zero Codecov impact),
+  // and check-runtime-springdoc's job timeout exceeds the runtime shard's Gradle task timeout (#10317).
   const build = readFileSync(join(ROOT, 'build.gradle.kts'), 'utf8');
   assert.match(
     build,
     /tasks\.register<Test>\(SPRINGDOC_JACKSON_TEST\)[\s\S]*?extensions\.configure<JacocoTaskExtension>\s*\{\s*isEnabled = false\s*\}/,
+  );
+  const jobTimeout = Number(
+    /^ {4}timeout-minutes:\s*(\d+)$/m.exec(springdoc.body)?.[1],
+  );
+  const taskTimeout = Number(
+    /configure\(checkShards\.getValue\("runtime"\)\)[\s\S]*?timeout = Duration\.ofMinutes\((\d+)\)/.exec(
+      build,
+    )?.[1],
+  );
+  assert.ok(
+    Number.isFinite(jobTimeout) &&
+      Number.isFinite(taskTimeout) &&
+      jobTimeout > taskTimeout,
+    `check-runtime-springdoc timeout-minutes (${jobTimeout}) must exceed runtime Gradle test timeout (${taskTimeout}m)`,
   );
 });

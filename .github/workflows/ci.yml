@@ -16,7 +16,8 @@
 # areas run (the JVM build, the TypeScript packages, the site, the stories, the
 # view store contract, the eShop web UI, the ops and catalog consoles, the
 # benchmark's Axon server, the migrate-data image, the workflows), and `ci-gate`
-# is the merge signal: it passes when every job that ran passed. A manual
+# is the merge signal: it passes when every gating job that ran passed (leaving
+# the informational Codecov jobs `coverage` and `coverage-trend` outside). A manual
 # dispatch runs everything. The JVM tests run on Temurin 25, as Wow runs. The
 # Node 22 jobs (the unit matrix's Node 22 legs, view-engine's Node 22 shards and
 # Package / Node 22.12.0) and the JVM tests on Temurin 21, the floor Wow
@@ -289,7 +290,7 @@ jobs:
       - name: Drop the closing-brace lines of the unit test coverage
         if: matrix.java == '25'
         run: node .github/scripts/jacoco-braces.mjs ./test/code-coverage-report/build/reports/jacoco/coverageReport/coverageReport.xml
-      # The coverage job judges the patch from it and uploads it to Codecov.
+      # The patch-coverage job judges the patch from it, and the coverage job uploads it to Codecov.
       - name: Stage the unit test coverage
         if: matrix.java == '25'
         env:
@@ -340,7 +341,7 @@ jobs:
     name: Check (runtime-springdoc)
     needs: scope
     if: needs.scope.outputs.jvm == 'true' && needs.scope.outputs.check-shards != '[]' && contains(fromJSON(needs.scope.outputs.check-shards), 'runtime')
-    timeout-minutes: 30
+    timeout-minutes: 40
     runs-on: ubuntu-latest
     permissions:
       contents: read
