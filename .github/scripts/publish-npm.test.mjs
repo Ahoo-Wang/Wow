@@ -6,7 +6,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -425,4 +431,172 @@ test('publish-npm.mjs --tarballs refuses, before npm runs, a tarball that is not
     assert.match(stderr, refusal);
     assert.doesNotMatch(stdout, /publishing|npm publish/);
   }
+});
+
+test('rc-drill artifacts checks each release tag PUBLISHED packages from real publish-npm.mjs', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'rc-drill-npm-packages-'));
+  roots.push(repo);
+  const git = (...args) =>
+    spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+  assert.equal(git('init', '-q').status, 0);
+  assert.equal(git('config', 'user.email', 'test@example.com').status, 0);
+  assert.equal(git('config', 'user.name', 'Test').status, 0);
+  assert.equal(git('config', 'commit.gpgsign', 'false').status, 0);
+  assert.equal(git('config', 'tag.gpgsign', 'false').status, 0);
+
+  const realPublishNpm = readFileSync(
+    fileURLToPath(new URL('./publish-npm.mjs', import.meta.url)),
+    'utf8',
+  );
+  const olderPublishNpm = realPublishNpm.replace(
+    /^ *'typescript\/wow-ai-tools',\n/m,
+    '',
+  );
+  assert.notEqual(
+    olderPublishNpm,
+    realPublishNpm,
+    'expected typescript/wow-ai-tools entry in publish-npm.mjs',
+  );
+
+  const writeRelease = (publishNpmSource, manifests, tag) => {
+    mkdirSync(join(repo, '.github', 'scripts'), { recursive: true });
+    writeFileSync(
+      join(repo, '.github', 'scripts', 'publish-npm.mjs'),
+      publishNpmSource,
+    );
+    for (const [dir, name] of Object.entries(manifests)) {
+      mkdirSync(join(repo, dir), { recursive: true });
+      writeFileSync(join(repo, dir, 'package.json'), JSON.stringify({ name }));
+    }
+    assert.equal(git('add', '.').status, 0);
+    assert.equal(git('commit', '-q', '-m', tag).status, 0);
+    assert.equal(git('tag', tag).status, 0);
+  };
+
+  const older = PUBLISHED.filter(dir => dir !== 'typescript/wow-ai-tools');
+  const olderManifests = Object.fromEntries(
+    older.map(dir => [dir, `@ahoo-wang/${dir.split('/')[1]}`]),
+  );
+  // Prove npm_packages reads package.json's name rather than deriving it from the directory name.
+  const newerManifests = {
+    ...olderManifests,
+    'typescript/wow-ai-tools': '@ahoo-wang/wow-ai-tools-custom',
+  };
+  writeRelease(olderPublishNpm, olderManifests, 'v10.0.0-rc.32');
+  writeRelease(realPublishNpm, newerManifests, 'v10.0.0-rc.33');
+  writeRelease('export const PUBLISHED = [];\n', {}, 'v10.0.0-empty');
+
+  const releaseSh = fileURLToPath(
+    new URL('../../test/rc-drill/lib/release.sh', import.meta.url),
+  );
+  const runArtifacts = (version, missingUrl = '') => {
+    const evidence = mkdtempSync(join(tmpdir(), 'rc-drill-evidence-'));
+    roots.push(evidence);
+    const urlsLog = join(evidence, 'curl-urls.txt');
+    const script = `
+      root=$1
+      version=$2
+      release_sh=$3
+      evidence=$4
+      urls_log=$5
+      missing_url=$6
+      PLATFORM_IMAGES=(wow-ops-server)
+      REGISTRIES=("ghcr.io/ahoo-wang|")
+      is_local() { return 1; }
+      ref() { echo "v$1"; }
+      log() { echo "$*" >&2; }
+      fail() { log "FAILED: $*"; return 1; }
+      source "$release_sh"
+      manifest() {
+        printf 'docker-content-digest: sha256:abc\\r\\n' > "$evidence/artifacts/headers.tmp"
+        printf '{"manifests":[{"platform":{"os":"linux","architecture":"amd64"}},{"platform":{"os":"linux","architecture":"arm64"}}]}'
+      }
+      curl() {
+        local url="" arg
+        for arg in "$@"; do url=$arg; done
+        printf '%s\\n' "$url" >> "$urls_log"
+        [ "$url" != "$missing_url" ]
+      }
+      artifacts "$version"
+    `;
+    const result = spawnSync(
+      '/bin/bash',
+      [
+        '-euo',
+        'pipefail',
+        '-c',
+        script,
+        '--',
+        repo,
+        version,
+        releaseSh,
+        evidence,
+        urlsLog,
+        missingUrl,
+      ],
+      { encoding: 'utf8' },
+    );
+    const npmUrls = readFileSync(urlsLog, 'utf8')
+      .trim()
+      .split('\n')
+      .filter(line => line.startsWith('https://registry.npmjs.org/'));
+    return { result, npmUrls };
+  };
+
+  const rc32 = runArtifacts('10.0.0-rc.32');
+  assert.equal(rc32.result.status, 0, rc32.result.stderr);
+  assert.deepEqual(
+    rc32.npmUrls,
+    Object.values(olderManifests).map(
+      name =>
+        `https://registry.npmjs.org/${name.replace('/', '%2f')}/10.0.0-rc.32`,
+    ),
+  );
+
+  const rc33 = runArtifacts('10.0.0-rc.33');
+  assert.equal(rc33.result.status, 0, rc33.result.stderr);
+  assert.deepEqual(
+    rc33.npmUrls,
+    PUBLISHED.map(
+      dir =>
+        `https://registry.npmjs.org/${newerManifests[dir].replace('/', '%2f')}/10.0.0-rc.33`,
+    ),
+  );
+
+  // Also confirm a release whose manifests match the workspace checks every publishedNames() entry.
+  writeRelease(
+    realPublishNpm,
+    Object.fromEntries(
+      PUBLISHED.map((dir, index) => [dir, publishedNames()[index]]),
+    ),
+    'v10.0.0-rc.34',
+  );
+  const rc34 = runArtifacts('10.0.0-rc.34');
+  assert.equal(rc34.result.status, 0, rc34.result.stderr);
+  assert.deepEqual(
+    rc34.npmUrls,
+    publishedNames().map(
+      name =>
+        `https://registry.npmjs.org/${name.replace('/', '%2f')}/10.0.0-rc.34`,
+    ),
+  );
+
+  // Missing npm package makes artifacts() return non-zero.
+  const missingUrl =
+    'https://registry.npmjs.org/@ahoo-wang%2fwow-ai-tools-custom/10.0.0-rc.33';
+  const missing = runArtifacts('10.0.0-rc.33', missingUrl);
+  assert.notEqual(missing.result.status, 0);
+  assert.match(
+    missing.result.stderr,
+    /missing: @ahoo-wang\/wow-ai-tools-custom@10\.0\.0-rc\.33 on npm/,
+  );
+
+  // Empty PUBLISHED list aborts artifacts() through lines + npm_packages with a clear diagnostic.
+  const empty = runArtifacts('10.0.0-empty');
+  assert.notEqual(empty.result.status, 0);
+  assert.deepEqual(empty.npmUrls, []);
+  assert.match(
+    empty.result.stderr,
+    /no PUBLISHED npm packages in v10\.0\.0-empty/,
+  );
 });
