@@ -32,6 +32,7 @@ import java.net.InetSocketAddress
 import java.net.URI
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
@@ -574,21 +575,26 @@ class AccessResolveClientTest {
         server.executor = java.util.concurrent.Executors.newCachedThreadPool()
         server.start()
         try {
-            fun client(case: String) = AccessResolveClient(
+            fun client(case: String, timeout: Duration) = AccessResolveClient(
                 service = "insights-service",
                 endpoints = EndpointResolver.of(
                     emptyMap(),
                     mapOf("docs" to URI.create("http://127.0.0.1:${server.address.port}")),
                 ),
                 identityHeaders = { mapOf("CoSec-Identity" to "token", "X-Case" to case) },
-                requestTimeout = 1.seconds,
+                requestTimeout = timeout,
             )
             val req = AccessResolveRequest.of(document, "list")
-            assertThrows<AccessResolveException> { client("stall").resolve(alice, listOf(req)) }.also {
+            assertThrows<AccessResolveException> {
+                client("stall", 1.seconds).use { it.resolve(alice, listOf(req)) }
+            }.also {
                 it.code.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
                 it.message.assert().contains("did not answer access resolve within 1s")
             }
-            assertThrows<AccessResolveException> { client("large").resolve(alice, listOf(req)) }.also {
+            // Not testing timeout: streaming past the 16 MiB body bound can exceed 1s under CI load (#11345).
+            assertThrows<AccessResolveException> {
+                client("large", 15.seconds).use { it.resolve(alice, listOf(req)) }
+            }.also {
                 it.code.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
                 it.message.assert().contains("too large a body")
             }
