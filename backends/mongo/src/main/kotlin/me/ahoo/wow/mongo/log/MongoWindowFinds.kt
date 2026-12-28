@@ -20,6 +20,9 @@ import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Projections
+import com.mongodb.client.model.Sorts
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_TO
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
@@ -30,12 +33,22 @@ import org.bson.types.ObjectId
 
 /**
  * The window `last + 1 .. end` of [partition], read from one aggregate collection at a time ([of]) by [MongoTailReads]
- * and [MongoFrontier] (#11591). Each `find` names the partition, the shard key, so a mongos asks one shard; and at most
- * one small cursor is open at a time, however many aggregate types the context has.
+ * and [MongoFrontier] (#11591, #11613). Each `find` names the partition, the shard key, so a mongos asks one shard;
+ * sorts by `_id` ascending along the hinted `_id` index (zero blocking sort, guaranteeing sequence order for mid-window
+ * byte-budget cutoffs); and bounds cursor `batchSize` by [maxBatchSize] (defaulting to [size] for position-only reads
+ * that project no payload, or to the partition's adapted cursor batch size for tail stream reads).
  */
-internal class MongoWindow(partition: Int, last: Long, end: Long) {
+internal class MongoWindow(
+    partition: Int,
+    last: Long,
+    end: Long,
+    maxBatchSize: Int = Int.MAX_VALUE,
+) {
     /** The most documents a collection holds in the window: it holds a sequence once. */
     val size: Int = (end - last).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+
+    /** The cursor `batchSize` requested on the wire: matches [size] up to [maxBatchSize]. */
+    val batchSize: Int = size.coerceAtMost(maxBatchSize.coerceAtLeast(1))
 
     private val range: Bson = Filters.and(
         Filters.eq(PARTITION, partition),
@@ -43,9 +56,9 @@ internal class MongoWindow(partition: Int, last: Long, end: Long) {
         Filters.lte(ID, positionId(partition, end)),
     )
 
-    /** The window's streams and placeholders in [collection]: by `_id`, in one batch. */
+    /** The window's streams and placeholders in [collection], in ascending `_id` (sequence) order. */
     fun of(collection: AggregateCollection): FindIterable<Document> =
-        collection.committed.find(range).hint(ID_HINT).limit(size).batchSize(size)
+        collection.committed.find(range).hint(ID_HINT).sort(ID_ASC).limit(size).batchSize(batchSize)
 }
 
 /** The open blocks and the sequence of [partition]'s counter, read in [session] when given; null without a counter. */
@@ -70,3 +83,9 @@ internal fun MongoClient.electedPrimary(): ElectedPrimary? =
 
 private val COUNTER_PROJECTION: Bson =
     Projections.fields(Projections.excludeId(), Projections.include(MongoSequencer.BLOCKS, SEQUENCE))
+
+/** Ascending `_id` index order: satisfies `IXSCAN { _id: 1 }` with zero blocking sort. */
+internal val ID_ASC: Bson = Sorts.ascending(ID)
+
+/** Position-only projection for [MongoFrontier] and [MongoTailReads]'s done-block read-through: no event payload. */
+internal val POSITION_PROJECTION: Bson = Projections.include(SEQUENCE, GAP, GAP_TO)

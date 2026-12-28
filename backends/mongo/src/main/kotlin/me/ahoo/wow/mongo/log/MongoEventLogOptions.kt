@@ -37,7 +37,11 @@ class MongoEventLogOptions(
      * it.
      */
     val maxPollInterval: Duration = DEFAULT_MAX_POLL_INTERVAL,
-    /** How many sequences a tail reads past its last at a time. */
+    /**
+     * Upper bound on how many sequences a tail reads past its last at a time; cursor `batchSize` starts conservatively
+     * and both window size and cursor `batchSize` adapt per partition within a byte budget for large event documents
+     * ([TailWindowBudget]).
+     */
     val tailBatch: Int = DEFAULT_TAIL_BATCH,
     /**
      * How long an append may take, all its round trips together (the reservation of a block, the read of the

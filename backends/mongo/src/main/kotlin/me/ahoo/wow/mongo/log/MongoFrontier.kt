@@ -14,14 +14,12 @@
 package me.ahoo.wow.mongo.log
 
 import com.mongodb.client.MongoCollection
-import com.mongodb.client.model.Projections
 import me.ahoo.wow.mongo.forEachClosing
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_SEALED
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_TO
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
 import org.bson.Document
-import org.bson.conversions.Bson
 
 /**
  * The frontier of a partition ([MongoEventLog.frontier]): its head, or the sequence before the first one at or below
@@ -81,7 +79,7 @@ internal class MongoFrontier(
         val gaps = HashMap<Long, Long>()
         val sealed = HashSet<Long>()
         for (collection in collections.known()) {
-            positions.of(collection).projection(POSITION).forEachClosing { document ->
+            positions.of(collection).projection(POSITION_PROJECTION).forEachClosing { document ->
                 val sequence = document.getLong(SEQUENCE)
                 when {
                     document.getString(GAP) == GAP_SEALED -> sealed += sequence
@@ -101,10 +99,5 @@ internal class MongoFrontier(
                 else -> return next
             }
         }
-    }
-
-    private companion object {
-        /** What settles a sequence: a stream there, or a placeholder, by its reason and its last sequence. */
-        val POSITION: Bson = Projections.include(SEQUENCE, GAP, GAP_TO)
     }
 }
