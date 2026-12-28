@@ -45,7 +45,10 @@ import javax.sql.DataSource
  * `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY` ([QUERY_START]). It says its size and the threads
  * awaiting a connection as HikariCP does, so the store derives its queries' bound and its write pressure from it.
  */
-class GatedDataSource(private val pool: HikariDataSource) : DataSource by pool, AutoCloseable {
+class GatedDataSource(
+    private val pool: HikariDataSource,
+    private val holdSeconds: Long = HOLD_SECONDS,
+) : DataSource by pool, AutoCloseable {
     /** While set, every query waits until it is counted down. */
     val gate = AtomicReference<CountDownLatch?>()
 
@@ -94,7 +97,7 @@ class GatedDataSource(private val pool: HikariDataSource) : DataSource by pool, 
         gate.get()?.let { latch ->
             held.incrementAndGet()
             try {
-                latch.await(HOLD_SECONDS, TimeUnit.SECONDS)
+                latch.await(holdSeconds, TimeUnit.SECONDS)
             } finally {
                 held.decrementAndGet()
             }

@@ -28,8 +28,11 @@ import org.junit.jupiter.api.TestInstance
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
+import org.springframework.http.MediaType
+import org.springframework.test.web.reactive.server.WebTestClient
 import java.sql.Connection
 import java.sql.SQLException
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -40,13 +43,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Configuration(proxyBeanMethods = false)
 class LargerGatedDataSource {
     @Bean(destroyMethod = "close")
-    fun dataSource(environment: Environment): GatedDataSource = GatedDataSource(pool(environment, POOL_SIZE))
+    fun dataSource(environment: Environment): GatedDataSource =
+        GatedDataSource(pool(environment, POOL_SIZE), holdSeconds = HOLD_SECONDS)
 
     companion object {
         const val POOL_SIZE = 8
 
         /** The connection the lease store keeps for itself (decision D270): the others are the appends' and queries'. */
         const val LEASE_CONNECTIONS = 1
+
+        /** Generous safety cap while queries are intentionally parked across `climb()` and `pressing()` (#11523). */
+        const val HOLD_SECONDS = 120L
     }
 }
 
@@ -76,6 +83,9 @@ class PostgresAdaptiveQueryLimitTest {
     fun `the bound should fall while appends wait for a connection and climb while the writes are calm`() {
         startHost(
             "wow.log.partitions" to 2,
+            // Disable the server-side 30s HTTP query timeout so queries intentionally parked at pool.gate across
+            // `climb()` and `pressing()` are never cancelled mid-test under slow CI runners (#11523).
+            "wow.query.budgets.http.timeout" to "0",
             "test.postgres.url" to postgres.jdbcUrl,
             "test.postgres.username" to postgres.username,
             "test.postgres.password" to postgres.password,
@@ -90,12 +100,17 @@ class PostgresAdaptiveQueryLimitTest {
             bulkhead.maxConcurrent.assert().isEqualTo(2)
             bulkhead.ceiling.assert().isEqualTo(LargerGatedDataSource.POOL_SIZE / 2)
 
+            // Dedicated client with a longer responseTimeout so intentionally gated queries parked across `climb()`
+            // and `pressing()` do not hit Host.client's 30s timeout under CI load (#11523).
+            val queryClient = host.client.mutate()
+                .responseTimeout(Duration.ofSeconds(LargerGatedDataSource.HOLD_SECONDS))
+                .build()
             val held = CountDownLatch(1)
             pool.gate.set(held)
             val queries = ArrayList<Future<Answer>>()
             try {
                 // Calm writes, queries held back: the bound climbs to the ceiling, one more query running each time.
-                climb(host, pool, limit, queries, to = bulkhead.ceiling)
+                climb(queryClient, pool, limit, queries, to = bulkhead.ceiling)
                 pool.held.get().assert().isEqualTo(bulkhead.ceiling)
 
                 // Appends wait for a connection: the bound halves, down to the floor; the held queries run on.
@@ -120,27 +135,40 @@ class PostgresAdaptiveQueryLimitTest {
             eventually { bulkhead.running == 0 }
 
             // Under the lowered bound, one query holds a connection and the rest are refused; a command is fast.
-            val gate = CountDownLatch(1)
-            pool.gate.set(gate)
-            val again = (1..CLIENTS).map { clients.submit<Answer> { host.list() } }
-            try {
-                // No period ends meanwhile: one runs, against four before, and the rest are refused.
-                eventually { pool.held.get() == 1 && again.count { it.isDone } == CLIENTS - 1 }
-                bulkhead.limit.assert().isEqualTo(1)
-                again.filter { it.isDone }.forEach {
-                    it.get().body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_BUSY)
-                }
-                val started = System.nanoTime()
-                host.post("/bank/account/$id/deposit", """{"amount":1}""", COMMITTED).status.assert().isEqualTo(200)
-                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started).assert().isLessThan(COMMAND_BOUND_MS)
-                // Calm again, queries held back: the bound climbs back.
-                climb(host, pool, limit, ArrayList(), to = 3)
-            } finally {
-                pool.gate.set(null)
-                gate.countDown()
-            }
+            verifyLoweredBoundAndRecovery(host, queryClient, pool, limit, id)
             limit.pressed.assert().isFalse()
         }
+    }
+
+    private fun verifyLoweredBoundAndRecovery(
+        host: Host,
+        queryClient: WebTestClient,
+        pool: GatedDataSource,
+        limit: AdaptiveQueryLimit,
+        id: String,
+    ) {
+        val bulkhead = limit.bulkhead
+        val gate = CountDownLatch(1)
+        pool.gate.set(gate)
+        val again = (1..CLIENTS).map { clients.submit<Answer> { queryClient.list() } }
+        val recovered = ArrayList<Future<Answer>>()
+        try {
+            // No period ends meanwhile: one runs, against four before, and the rest are refused.
+            eventually { pool.held.get() == 1 && again.count { it.isDone } == CLIENTS - 1 }
+            bulkhead.limit.assert().isEqualTo(1)
+            again.filter { it.isDone }.forEach {
+                it.get().body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_BUSY)
+            }
+            val started = System.nanoTime()
+            host.post("/bank/account/$id/deposit", """{"amount":1}""", COMMITTED).status.assert().isEqualTo(200)
+            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started).assert().isLessThan(COMMAND_BOUND_MS)
+            // Calm again, queries held back: the bound climbs back.
+            climb(queryClient, pool, limit, recovered, to = 3)
+        } finally {
+            pool.gate.set(null)
+            gate.countDown()
+        }
+        (again + recovered).forEach { it.get(ANSWER_SECONDS, TimeUnit.SECONDS) }
     }
 
     /**
@@ -149,7 +177,7 @@ class PostgresAdaptiveQueryLimitTest {
      * rose holds the new permit at [pool]'s gate. Each step ends with as many queries held as the bound allows.
      */
     private fun climb(
-        host: Host,
+        queryClient: WebTestClient,
         pool: GatedDataSource,
         limit: AdaptiveQueryLimit,
         sent: MutableList<Future<Answer>>,
@@ -158,21 +186,26 @@ class PostgresAdaptiveQueryLimitTest {
         val bulkhead = limit.bulkhead
         eventually { pool.held.get() == bulkhead.running }
         while (bulkhead.limit < to) {
-            fill(host, pool, bulkhead, sent)
-            val refused = clients.submit<Answer> { host.list() }.also { sent += it }
+            fill(queryClient, pool, bulkhead, sent)
+            val refused = clients.submit<Answer> { queryClient.list() }.also { sent += it }
             refused.get(ANSWER_SECONDS, TimeUnit.SECONDS).status.assert().isEqualTo(429)
             val before = bulkhead.limit
             limit.evaluate()
             bulkhead.limit.assert().isEqualTo(before + 1)
         }
-        fill(host, pool, bulkhead, sent)
+        fill(queryClient, pool, bulkhead, sent)
     }
 
     /** Sends queries, one at a time, until as many wait at [pool]'s gate as [bulkhead]'s bound allows. */
-    private fun fill(host: Host, pool: GatedDataSource, bulkhead: QueryBulkhead, sent: MutableList<Future<Answer>>) {
+    private fun fill(
+        queryClient: WebTestClient,
+        pool: GatedDataSource,
+        bulkhead: QueryBulkhead,
+        sent: MutableList<Future<Answer>>,
+    ) {
         while (bulkhead.running < bulkhead.limit) {
             val running = bulkhead.running
-            val query = clients.submit<Answer> { host.list() }.also { sent += it }
+            val query = clients.submit<Answer> { queryClient.list() }.also { sent += it }
             eventually { bulkhead.running > running || query.isDone }
             eventually { pool.held.get() == bulkhead.running }
         }
@@ -212,8 +245,11 @@ class PostgresAdaptiveQueryLimitTest {
         }
     }
 
-    private fun Host.list(): Answer =
-        post("/bank/account/snapshot/query", """{"kind":"list","filter":{"op":"match-all"},"limit":10}""")
+    private fun WebTestClient.list(): Answer = post()
+        .uri("/bank/account/snapshot/query")
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue("""{"kind":"list","filter":{"op":"match-all"},"limit":10}""")
+        .answer()
 
     private fun Host.openAccount(owner: String): String {
         val opened = post("/bank/account/open-account", """{"owner":"$owner"}""", COMMITTED)
