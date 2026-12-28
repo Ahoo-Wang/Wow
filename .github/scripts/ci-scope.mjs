@@ -182,11 +182,18 @@ export const KOTLIN_EXTERNAL_INPUTS = new Map([
   ['deploy/migrate-data/job/job.yaml', [':migrate-data']],
   ['documentation/docs/en/start/quickstart.md', [':quickstart']],
   ['documentation/docs/zh/start/quickstart.md', [':quickstart']],
+  // Their rounding table is held to the code (ReferenceRoundingTable) by
+  // `:query-tck`'s audit and by the contract specs that `:query` and
+  // `:spi-consumer` run.
+  [
+    'documentation/docs/en/reference/query-language.md',
+    [':query', ':query-tck', ':spi-consumer'],
+  ],
+  [
+    'documentation/docs/zh/reference/query-language.md',
+    [':query', ':query-tck', ':spi-consumer'],
+  ],
 ]);
-// The pages whose rounding table `:query-tck`'s audit and `:query`'s in-memory
-// contract specs hold to the code (ReferenceRoundingTable).
-const QUERY_LANGUAGE_PATH =
-  /^documentation\/docs\/(?:en|zh)\/reference\/query-language\.md$/;
 // Cross-module JVM test resource directories whose consumers do not depend on
 // the owning module in Gradle's project graph: changing any file under a prefix
 // must run every reading module's JVM check shard.
@@ -978,10 +985,6 @@ export function jvmShards(paths, { fullShards = false } = {}) {
     // in does not know which test reads the page.
     if (readsDesignIds(path)) addCheckShard(':architecture');
     if (readsQueryExamples(path)) addCheckShard(':http');
-    if (QUERY_LANGUAGE_PATH.test(path)) {
-      addCheckShard(':query');
-      addCheckShard(':query-tck');
-    }
     if (DEPLOY_KEYS_PATH.test(path) || APP_CONFIG_KEYS_PATH.test(path))
       addCheckShard(':spring-boot');
     if (!scopes([path])[JVM]) continue;

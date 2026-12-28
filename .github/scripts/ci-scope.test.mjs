@@ -2033,12 +2033,18 @@ test('non-TypeScript external files read by Kotlin unit tests run their owning J
   const web = 'examples/eshop/web/src/App.tsx';
   for (const locale of ['en', 'zh']) {
     const page = `documentation/docs/${locale}/reference/query-language.md`;
-    assert.ok(scopes([page]).documentedQueries && !scopes([page]).jvm, page);
-    assert.deepEqual(
-      jvmShards([web, page]),
-      { checkShards: ['host', 'apps', 'rest'], integrationShards: [] },
-      page,
-    );
+    const alone = scopes([page]);
+    assert.equal(alone.jvm, true, page);
+    // `:check` runs both there, so the standalone job stays off.
+    assert.equal(alone.documentedQueries, false, page);
+    assert.equal(alone.architecture, false, page);
+    assert.equal(alone.docs, true, page);
+    for (const paths of [[page], [web, page]])
+      assert.deepEqual(
+        jvmShards(paths),
+        { checkShards: ['host', 'apps', 'rest'], integrationShards: [] },
+        paths.join(' + '),
+      );
   }
 });
 
