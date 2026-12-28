@@ -24,7 +24,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The one rule of the reserved keys, for every [store]: who may take a key, who holds it, and what a commit makes of it
- * (documentation/designs/01-programming-model.md §7). A key has one row ([ReservationRow]), and [log] says what a hold
+ * (documentation/designs/01-reservations.md §7). A key has one row ([ReservationRow]), and [log] says what a hold
  * in it came to.
  *
  * A hold **stands** when [log] has the stream of its request, of its own aggregate, which names this very hold and has

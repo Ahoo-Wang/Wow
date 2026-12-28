@@ -65,7 +65,7 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.sql.DataSource
 
 /**
- * The [SnapshotStore] of one bounded context on PostgreSQL (documentation/designs/03-log-and-snapshot.md §3).
+ * The [SnapshotStore] of one bounded context on PostgreSQL (documentation/designs/03-snapshots.md §3).
  *
  * Each aggregate type has a table of its own ([PostgresSnapshotTables]), created on its first save or
  * load, which claims its format version first ([PostgresFormat]). One table holds one row per aggregate. The state and

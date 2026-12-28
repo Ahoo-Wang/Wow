@@ -45,14 +45,6 @@
 - 守住：`TopicIncarnationsTest` `UnadoptedCheckpointsTest` `JoinEarlierIncarnationTest`
 - 来历：D512、D565、#8064、#10978
 
-### 发布的流里，每个提交都有一条记录
-
-事件全部退役的提交也发，只是记录里没有事件；只改定时的照样发。同一聚合的版本因此连续，接收方看到跳号就知道缺了，停放在缺的那一版（见过哪一版只记在内存里，见[例外](exceptions.md) 1）。只有发往主题的 Sink 这样，数仓与索引的读者不跟版本，不写空记录。
-
-- 没取：不发没有事件的提交：接收方分不清是缺了还是本来就没有；在记录里写上一版的版本号：Sink 要按聚合记住上次发到哪里，热路径上多一份存储
-- 守住：`PublishedSinksTest` `TopicVersionGapTest`
-- 来历：D482、D491、#6786
-
 ### 按类型取的，读不了的修订号就停放；取整个流的，不停放也不升级
 
 比契约新的，或早到升级函数接不上的，都不调用，重试后停放这个聚合，原因写明各是哪个修订号；换上读得了它的契约，再重试就能交付。取整个流的（`StateEvent<S>`），修订号等于契约的照样是 api 的类，其余的原样给 `PublishedEvent`（发布时的名字、修订号与正文）：它是有意自己读任何修订号的写法。
@@ -93,14 +85,6 @@ Saga 派生的命令被拒绝，没有处理函数接，或 `accept` 没列出�
 - 没取：跨上下文的一律记在 `wow.receipts.<上下文>` 名下：在那里重试，不会重新派生命令。次数只记在内存：重启、换节点就从头数
 - 守住：`CrossContextParkedRetryTest` `DerivingParkTest` `DurableDerivingParkTest`
 - 来历：D472、#6694、#7456
-
-### 对方服务的节点默认由 DNS SRV 找，来源可以换
-
-Kubernetes 为无头 Service 的每个 Pod 发布 SRV 记录，带着地址和端口，服务名取自对方的契约，所以默认不用配。客户端在各节点间轮换，连不上，或对方在启动、关闭或待命，就在同一次尝试里换下一个。别的来源实现 `PeerDiscovery`；写了 `wow.peers.<ctx>.url` 的只用那一个地址，不换节点；`static` 一律不找。
-
-- 没取：按模板拼一个 URL：只有一个地址，端口要另外约定，不能换节点；要求有注册中心：多一个要运维的系统，已经有的用 `wow-spring-cloud` 接
-- 守住：`DnsPeerDiscoveryTest` `PeerFailoverTest`
-- 来历：D305、D325
 
 ## 6. 等待
 

@@ -67,7 +67,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * End-to-end regression tests for #11369: `run-job` and `fire-timer` with a simulated future or past `now` propagate
  * `now` to `DecideScope.now` while keeping physical `EventStreamRecord.commitTime` on the node's real wall clock so
- * subsequent real-clock commands never break `SnapshotRecord` (`firstEventTime <= lastEventTime`).
+ * history records actual commit times regardless of simulated `now`.
  */
 class ScheduleOpsCommitTimeTest {
     data class OpenReport(val title: String)
@@ -238,7 +238,7 @@ class ScheduleOpsCommitTimeTest {
             // 2. Follow-up real-clock command commits v2 immediately at realNow.
             n.send(reportRef, ApproveReport("ok"))
 
-            // 3. SnapshotSubscription must advance cleanly to v2 with firstEventTime <= lastEventTime.
+            // 3. SnapshotSubscription must advance cleanly to v2 with physical commit times at realNow.
             val snapshots = n.context(CONTEXT).backends.primarySnapshots!!
             eventually { snapshots.load(reportRef)?.version == 2 }
             val snap = snapshots.load(reportRef)!!
@@ -278,7 +278,7 @@ class ScheduleOpsCommitTimeTest {
             // 2. Follow-up real-clock command commits v2 at realNow.
             n.send(reportRef, ApproveReport("after-timer"))
 
-            // 3. SnapshotSubscription advances cleanly to v2 without IllegalArgumentException.
+            // 3. SnapshotSubscription advances cleanly to v2 with physical commit times at realNow.
             val snapshots = n.context(CONTEXT).backends.primarySnapshots!!
             eventually { snapshots.load(reportRef)?.version == 2 }
             val snap = snapshots.load(reportRef)!!
@@ -327,7 +327,7 @@ class ScheduleOpsCommitTimeTest {
             triggered.status.assert().isEqualTo(TriggerStatus.EXECUTED)
             triggered.commands.single().status.assert().isEqualTo(CommandOutcomeStatus.COMMITTED)
 
-            // 3. SnapshotSubscription advances cleanly to v2 with firstEventTime <= lastEventTime.
+            // 3. SnapshotSubscription advances cleanly to v2 with physical commit times at realNow.
             eventually { snapshots.load(reportRef)?.version == 2 }
             val snap = snapshots.load(reportRef)!!
             snap.firstEventTime.assert().isEqualTo(realNow.toEpochMilli())

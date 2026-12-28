@@ -1,6 +1,6 @@
 # 04 订阅
 
-提交之后的事由订阅做：快照、投影、Saga、反应器、Sink。本页写读日志、失败、起点与抄到别处（§1～§4）；跨上下文与发命令（§5）、等待（§6）见[上下文之间与等待](04-contexts-and-waits.md)，处理函数写法见[订阅](../docs/zh/concepts/subscriptions.md)。
+提交之后的事由订阅做：快照、投影、Saga、反应器、Sink。本页写读日志、失败与起点（§1～§3）；抄到别处（§4）见[Sink](04-sinks.md)，跨上下文与发命令（§5）、等待（§6）见[上下文之间与等待](04-contexts-and-waits.md)，处理函数写法见[订阅](../docs/zh/concepts/subscriptions.md)。
 
 ## 1. 怎么跑
 
@@ -40,7 +40,7 @@
 
 ### 落后订阅排队追赶，日志与主题分池，默认各四个
 
-激活先启全部分区。落后不超 512 条的实时订阅立即读；有受存储所限订阅超 512 条时，该分区所有超 512 条的订阅（含 Sink）共等许可（`wow.subscription.max-catch-ups`，默认 4，日志与主题分池），受存储所限订阅追平、暂停或 30 秒无进展即还，等待数计入 `catchUpWaitingPartitions`。
+激活先启全部分区。落后不超 512 条的实时订阅立即读；有受存储所限订阅超 512 条时，该分区所有超 512 条的订阅（含 Sink）共等许可（`wow.subscription.max-catch-ups`，默认 4，日志与主题分池），只有 Sink 的分区，Sink 同样排队；追平、暂停或 30 秒无进展即还，等待数计入 `catchUpWaitingPartitions`。
 
 - 没取：整分区阻塞与共享 2 许可（挡实时订阅，慢主题饿死本地）；不限或 8（演练 50/s：2/4 均 0 失败，p99 2–3.7 s 对 4.5–10.2 s；8 败 48 条；不限败 772–2,495 条；紧池可调回 2）
 - 守住：`CatchUpPermitsTest` `CatchUpIsolationTest` `BacklogActivationTest` `NodeSubscriptionHealthTest`
@@ -48,7 +48,7 @@
 
 ### 租约、成员与预留按节点的时钟过期，不取数据库的时间
 
-时间只取宿主 `Clock`：存储经 `StoreConfig.clock` 拿到，预留由 `:spi` 判。节点偏差只会让两节点短暂重做同分区；接手过期预留前先作废原请求（[01](01-programming-model.md) §7），只要求偏差远小于租约时限。
+时间只取宿主 `Clock`：存储经 `StoreConfig.clock` 拿到，预留由 `:spi` 判。节点偏差只会让两节点短暂重做同分区；接手过期预留前先作废原请求（[01](01-reservations.md)），只要求偏差远小于租约时限。
 
 - 没取：以数据库的时间判过期：消掉的偏差本来就写不坏数据，却让测试拨不动时间
 - 守住：`LeaseStoreSpec` `ReservationHoldsSpec`
@@ -143,27 +143,3 @@
 - 没取：读别的上下文一律从头：给已接入的服务加一个处理函数，就把整段历史再做一遍
 - 守住：`:compiler SubscriptionManifestTest` `JoinEarlierIncarnationTest` `PaymentJoinsLaterTest` `:runtime FirstCheckpointAtomicityTest` `RenamedServiceTest` `InstantStartActivationTest`
 - 来历：D154、D194、D347
-
-## 4. 抄到别处：Sink
-
-Sink 是内置订阅，只管写；写成才推检查点，重写按 `ref@version` 去重。`PreparableSink`（ClickHouse、ES）须 `prepare()` 成功才取条目与存 >0 检查点，失败停分区重试；启动前问 `startupRefusal()`，确知目标有误拒启，读不到只警告。检查点 >0 后目标被删不重建，以 `SinkDestinationRemovedException` 停分区、查询答 409，直至调高 `sink.generation`。
-
-| Sink | 写什么 |
-|---|---|
-| Kafka，`wow.transport-sink.<聚合>` | 发布的流，给别的上下文与外部系统（§5）：事件先升到当前修订号，敏感值先遮罩（[10](10-data-access.md)） |
-| ClickHouse，`wow.clickhouse-sink@2.<聚合>` | 数仓与数据集的源；各表见 [08](08-clickhouse-tables.md) |
-| Elasticsearch，`wow.elasticsearch-sink.<聚合>` | 事件流的副本，供全文检索；从不存日志 |
-| CoCache，`wow.cocache-sink.<聚合>` | 最新状态的缓存，供别的服务按 ID 读，先遮罩；属主在缓存里报敏感指纹（租约 30 秒），遮法不同的版本并存时只驱逐不写 |
-
-数仓与检索存原值，读时才遮；第三方 `Sink` 收到的也是，写到外面须先遮。
-
-待写的记录限内存：节点的 Sink 平分堆的一成，满了先等再读状态，不占处理超时。守 `SinkHeldBytesTest`。
-
-历史盖章只守一条：各 Sink 的检查点都越过的流，日志里才抬到认领的纪元，更晚的等自己的条目。目标没盖完，条目、停放或遍历游标不动，崩了由接手的重来。等不到，或本节点少读了字段，就重试、停放，不当盖过：否则被撤销的人还看得见旧历史。守 `AccessRuleRInterleavingTest` `PartialStateAccessStampingTest`。
-
-### 写到的地方比日志活得久：它自己写明最后来自哪次提交
-
-日志回滚后，状态视图缓存仍答丢失历史并拒新提交。每分区存最后提交标记：先于状态写、不退回、不过期、同前缀。启动前核对日志（`MarkingSink`），缺失拒启；读不到不挡启动，断连逐分区轮询；查出丢失单记错误并停该分区。
-
-- 没取：写入被拒时再比较，只查得出又有提交的聚合；每个类型一个条目，慢的分区会用旧提交盖掉新的
-- 守住：`SinkHistoryTest` `SinkOutageTest` `LostHistoryTest` `StateViewMarksTest`

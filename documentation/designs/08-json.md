@@ -1,14 +1,15 @@
 # 08 JSON 与数字
 
-存下的、发出的与答复里的 JSON 怎么写、怎么读，为什么读得这样严。有哪些结构、怎么演进，见[数据协议](08-data-protocols.md)。每种平台类型写成什么，见文档站的 [JSON 中的值](../docs/zh/reference/json-values.md)。
+存下的、发出的与答复里的 JSON 怎么写、怎么读，为什么读得这样严（§6），以及对外的命令结果与错误格式（§7）。有哪些结构、怎么演进，见[数据协议](08-data-protocols.md)。每种平台类型写成什么，见文档站的 [JSON 中的值](../docs/zh/reference/json-values.md)。
 
 ## 6. JSON
 
 载荷一律是 JSON，MongoDB 上存成等值的 BSON；要换二进制，先量出收益。读写只有一份配置 `WowJson`，内核、后端、节点间的消息与 HTTP 都从它来，另建映射器的要逐个登记理由，守 `ArchitectureTest`。它的模块是固定的，不从类路径上找，也不用宿主的映射器：存下与发出的形状不能随宿主带了什么而变。Wow 自己的线上类型靠其中的 Kotlin 模块读回默认值，不为此写 `@JsonCreator`；`CommandWire` 的主构造函数私有，才写。
 
-- **不认识的属性，看它在哪里。** 事件、状态、消息信封与本上下文存下的定时命令里的，忽略：新旧节点要读得了彼此写的；事件里略过的，会跟着算出的状态写明（[03](03-log-and-snapshot.md)）。查询里的拒绝：少看一个条件就会多给数据。命令体里的也拒绝：忽略它，命令就按少了一样的意思提交了。台账的 `wow.ledger.*` 由运行时执行，它的忽略。
+- **不认识的属性，看它在哪里。** 事件、状态、消息信封与本上下文存下的定时命令里的，忽略：新旧节点要读得了彼此写的；事件里略过的，会跟着算出的状态写明（[03](03-snapshots.md)）。查询里的拒绝：少看一个条件就会多给数据。命令体里的也拒绝：忽略它，命令就按少了一样的意思提交了。台账的 `wow.ledger.*` 由运行时执行，它的忽略。
 - **命令体里不认识的属性是 `null`，看它从哪里来。** 从命令主题与节点间的转发来的，当作没有：那是较新的节点写的，丢了也不少什么；含 `@JsonUnwrapped` 成员、经构造函数读的对象同样按缺失处理。从端口来的，公开端口与别的服务同步调用的内部端口都算，照样拒绝：可能是拼错了名字，本想清空一个值。守 `UnknownNullBodiesTest`。
 - **Wow 自己的枚举写成小写短横线**（`catch-up`），读也只认这一种。新的枚举要登记进 `WowEnums`，漏了就照 Jackson 写成常量名。领域的枚举照领域自己的写法，所以不设全局的命名策略。守 `WowJsonTest` `WireSpellingTest`。
+- **键与值自己读不回的，构建时拒绝。** 多态子类型的 `@JsonValue` 又答多态值，或可能写出裸 `null` 的，类型 ID 没处放，连路由的应答也拒，声明 schema 不放行；状态、事件、命令与路由请求里映射键的 `@JsonKey` 写出后读不回同一个键的也拒（只写路由应答除外），无法抽样探测的构建告警。守 `JsonValueAndJsonKeyRoundTripRefusalsTest`。
 
 ### 数字按原样往返，存不准就拒绝
 
@@ -49,3 +50,15 @@ Jackson 默认把 `1.5` 读成整数 `1`，丢掉 `LocalDate` 后面的时间，
 - 没取：一律拒绝包着多态类型或自己就是集合的值类，合乎惯例的也起不来；只等 Kotlin 模块修，照样丢字段
 - 守住：`ValueClassesTest` `ValueClassContainersTest` `ValueClassNestingTest` `UnreadValueClassesTest` `UnreadValueClassShapesTest` `ValueClassCreatorsTest` `ErasedValueClassesTest` `ValueClassReplaySpecTest`
 - 来历：#11049
+
+## 7. 命令结果
+
+内核的结局只在进程内用。对外只有一个结构 `CommandResult`，说的是等待链上的一跳；两种客户端也用它。哪种结局对应哪个状态，见[线上协议](../docs/zh/reference/protocols.md)。
+
+### 拒绝与失败答 problem+json，整个结果嵌在 `result` 下
+
+通用的 HTTP 工具认得 RFC 9457；Wow 的客户端从 `result` 读出与成功时相同的结构。拒绝要带给程序看的数据，放在 `extensions`，写成同名的扩展成员，客户端不必去拆 `detail` 里的文字；与 problem 自己的成员重名的不写，并告警一次。
+
+- 没取：把结果的字段摊平在 problem 里，`status` 与 RFC 9457 的整数状态码撞名
+- 守住：`ProblemTest` `TypeScriptProblemMembersTest`
+- 来历：D60、D101、D211

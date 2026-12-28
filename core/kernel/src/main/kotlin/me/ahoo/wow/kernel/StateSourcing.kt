@@ -33,7 +33,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
 /**
  * Where the [Kernel] gets an aggregate's committed state, and how the log's streams fold into it. On a cache miss, the
  * state comes from the aggregate's snapshot in [snapshots] and the log's tail after it when the snapshot fits the
- * model's state schema (03-log-and-snapshot.md §3), else from replaying the whole log. A snapshot is only a cache: one
+ * model's state schema (03-snapshots.md §3), else from replaying the whole log. A snapshot is only a cache: one
  * that does not fit, or a store that fails, is logged and costs a full replay, never the command. One that does not fit
  * for its fingerprint, and that the log is replayed in place of, is told to [discarded] before that replay, so also when
  * the replay is refused as too long: a rewrite may have it fit ([SnapshotMisfit.rewritten]). The fold is the one

@@ -82,7 +82,7 @@ curl -X POST "http://<service>/<context>/<aggregate>/wow.snapshot.rebuild-snapsh
 - **回滚到早于此记录机制的旧版本不会被记下。** 旧版本不会改写这些记录行，行仍保持在写状态；再次升级回来后，请手工调高 `snapshot.generation`（查询副本为 `query.snapshot.generation`）来回填（[重新填充：提高它的代数](#fill-it-again-raise-its-generation)）。
 - **不要让两套存储配置长期并存**（滚动重启期间除外）：它们各自只写自己的存储，另一套配置每启动一次，就会再填一次自己的表。
 - **给默认快照存储改名等于换到另一个存储**，它的表会重新填充。
-- **首次启动带有此记录的版本时，按现状接受已有的表。** 在此之前留下的缺口，仍需调高代数来补（[重新填充：提高它的代数](#fill-it-again-raise-its-generation)）。
+- **首次启动带有此记录的版本时，按现状接受已回填完成的表；** 若某张由 `SUBSCRIPTION` 填充的表尚未回填完成，且此时另有存活成员不具备该写者，则自动切换到新一代回填。在此记录之前已留下的缺口，仍需调高代数来补（[重新填充：提高它的代数](#fill-it-again-raise-its-generation)）。
 
 ## 在记录之下被删除的快照表 {#a-snapshot-table-removed-under-its-record}
 
