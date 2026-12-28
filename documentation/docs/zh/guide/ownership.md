@@ -112,7 +112,7 @@ Saga 派生的命令、补偿和定时命令会自动继承来源提交的作用
 | `TransferOwner` | `POST /<context>/<aggregate>/{id}/wow.lifecycle.transfer-owner` | `{"ownerId": "…"}` |
 | `TransferSpace` | `POST /<context>/<aggregate>/{id}/wow.lifecycle.transfer-space` | `{"spaceId": "…"}` |
 
-`TENANT` 与 `AggregateIdSource.OWNER` 聚合自动排除 `TransferOwner`（显式声明或产出 `OwnerTransferred` 会导致编译失败或 `wow.command.undeclared-event`）。每次提交均会记录最新作用域，内置订阅 `wow.access` 会自动回刷早期事件流，使整个历史跟随新所有者。
+`TENANT` 与 `AggregateIdSource.OWNER` 聚合自动排除 `TransferOwner`（显式声明或产出 `OwnerTransferred` 会导致编译失败或 `wow.command.undeclared-event`）。每次提交均会记录最新作用域，内置订阅 `wow.access` 会自动回刷早期事件流，使整个历史跟随新所有者（见[归属与属性变更何时反映到读取](#when-ownership-or-attribute-changes-reach-reads)）。
 
 ## 声明访问属性 {#declare-access-attributes}
 
@@ -241,13 +241,20 @@ private val documentRuleAccess = accessPolicy<Document> {
 
 同一份 `AccessPolicy` 贯穿所有读写链路：
 
-- **快照查询**：`read` 谓词直接下推为数据库过滤条件。
-- **状态读取、历史与追溯**：按聚合当前最新属性判定（无权读取的聚合返回 `404 wow.aggregate.not-found`）。
-- **事件查询**：按事件流上标记的当前 `access` 属性过滤（归属或属性变更后由 `wow.access` 在秒级内回刷历史）。
+- **快照查询**：`read` 谓词直接下推为数据库过滤条件，针对由 `wow.snapshot`（以及其他存储上的 `wow.snapshot:<store>`）异步写出的快照求值。
+- **状态读取、历史与追溯**：按聚合属性判定（无权读取的聚合返回 `404 wow.aggregate.not-found`）；最新状态读取在存在快照时读取已存快照，历史与追溯读取会先追平到日志头（[谁能看到状态](./reading-state#who-sees-a-state)）。
+- **事件查询**：按事件流上标记的 `access` 属性过滤，归属或属性变更后由 `wow.access` 异步回刷历史（订阅正常运行时通常在秒级内追平）。
 - **数据集**：绑定聚合的数据集按 ClickHouse 中该聚合的最新属性执行 `read`（[发布数据集](./datasets#rows-of-an-aggregate-with-an-access-policy)）。
 - **命令**：**决策前**先验 `write`（不可读返回 `404`，可读或创建命令返回 `403`）；创建命令或修改了 `@Access` 属性的决策在**决策后**再次校验（防止调用方将聚合改出自己可写范围，违反则不追加并返回 `403`；`TransferOwner`/`TransferSpace` 仅决策前校验）。
 
 `ReadAuthorizer` / `CommandAuthorizer` 在策略之前运行；`@Sensitive` 脱敏在读取返回时生效。
+
+### 归属与属性变更何时反映到读取 {#when-ownership-or-attribute-changes-reach-reads}
+
+命令、历史读取（`?version=`、`?at=`）与追溯始终立即按日志头的最新状态判定。快照读取、快照查询与事件查询则跟随异步订阅（快照由 `wow.snapshot` / `wow.snapshot:<store>` 写出，早期事件流由 `wow.access` 重刷标记）：
+
+- **正常运行时通常在秒级内追平，停机或停放时没有时间上限**：订阅正常运行时，变更通常在几秒内反映到读取（使用默认 `snapshot` 等待的公开命令会在主快照写出后才返回）。但当 `wow.snapshot`（或 `wow.snapshot:<store>`）或 `wow.access` 停止、落后或将该聚合停放时，传播**没有时间上限**。在订阅追平或停放条目重试成功之前，快照读取与快照查询只会继续返回**变更前最后一次写出的快照**（绝不会返回更新的提交），事件查询也会继续按早期事件流上原有标记的属性过滤。
+- **需要立即切断访问时**：不要等待异步快照写出或事件重刷。应在身份提供方或网关侧立即吊销调用方的会话或令牌，在 `ReadAuthorizer` / `CommandAuthorizer`（先于任何查询或策略运行）中拒绝该调用方，或在 `AccessPolicy` 中增加直接针对传入调用方声明或角色的规则，而不要依赖存储侧聚合属性重新盖章。
 
 ### 变更后的规则何时生效 {#when-a-changed-rule-applies}
 

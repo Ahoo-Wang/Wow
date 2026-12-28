@@ -4,6 +4,7 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -45,8 +46,8 @@ export const THRESHOLD = 1;
 
 /** Kotlin and Java main sources, and the TypeScript packages' sources. */
 const MAIN_SOURCE = [
-  /(^|\/)src\/main\/(kotlin|java)\/.+\.(kt|java)$/,
-  /^typescript\/(wow-[\w-]+)\/src\/.+\.tsx?$/,
+  /(^|\/)src\/main\/(kotlin|java)\/.+\.(kt|java)$/s,
+  /^typescript\/(wow-[\w-]+)\/src\/.+\.tsx?$/s,
 ];
 const NOT_SOURCE = /\.d\.ts$|\.(test|spec|stories)\.tsx?$/;
 
@@ -311,15 +312,51 @@ export function patchVerdict({
   };
 }
 
+/** Escapes a GitHub Actions workflow-command parameter value (`%`, CR, LF, `:`, `,`). */
+export function escapeWorkflowProperty(value) {
+  return String(value)
+    .replaceAll('%', '%25')
+    .replaceAll('\r', '%0D')
+    .replaceAll('\n', '%0A')
+    .replaceAll(':', '%3A')
+    .replaceAll(',', '%2C');
+}
+
+/** Escapes GitHub Actions workflow-command data (`%`, CR, LF) so a value stays a single safe line. */
+export function escapeWorkflowData(value) {
+  return String(value)
+    .replaceAll('%', '%25')
+    .replaceAll('\r', '%0D')
+    .replaceAll('\n', '%0A');
+}
+
+/** Formats a GITHUB_OUTPUT entry using a randomized heredoc delimiter absent from `value`. */
+export function formatGithubOutput(name, value) {
+  const text = String(value);
+  let delimiter;
+  do {
+    delimiter = `ghadelimiter_${randomBytes(16).toString('hex')}`;
+  } while (text.includes(delimiter));
+  return `${name}<<${delimiter}\n${text}\n${delimiter}\n`;
+}
+
+/** Keeps a displayed summary fragment on a single line so line breaks cannot inject workflow commands. */
+const sanitizeSummaryLine = text =>
+  String(text).replaceAll('\r', '\\r').replaceAll('\n', '\\n');
+
 /** The verdict as Markdown, for the job summary. */
 export function summary(verdict) {
-  const lines = [`### Patch coverage: ${verdict.state}`, '', verdict.message];
+  const lines = [
+    `### Patch coverage: ${verdict.state}`,
+    '',
+    sanitizeSummaryLine(verdict.message),
+  ];
   if (verdict.uncovered.length)
     lines.push(
       '',
       '**Changed lines no test runs:**',
       '',
-      ...verdict.uncovered.map(line => `- \`${line}\``),
+      ...verdict.uncovered.map(line => `- \`${sanitizeSummaryLine(line)}\``),
     );
   if (verdict.state === 'fail' && verdict.uncovered.length)
     lines.push(
@@ -331,7 +368,7 @@ export function summary(verdict) {
       '',
       '**Changed files no report instruments** (no executable line, or outside the coverage aggregation):',
       '',
-      ...verdict.noData.map(path => `- \`${path}\``),
+      ...verdict.noData.map(path => `- \`${sanitizeSummaryLine(path)}\``),
     );
   return `${lines.join('\n')}\n`;
 }
@@ -375,7 +412,7 @@ if (
   console.log(text);
   for (const path of verdict.noData)
     console.log(
-      `::warning file=${path}::no coverage report instruments this changed file`,
+      `::warning file=${escapeWorkflowProperty(path)}::no coverage report instruments this changed file`,
     );
   if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, text);
   const uncovered = verdict.uncovered.slice(0, 20).join(', ');
@@ -383,8 +420,12 @@ if (
     verdict.uncovered.length > 20
       ? ` and ${verdict.uncovered.length - 20} more`
       : '';
-  appendFileSync(
-    GITHUB_OUTPUT,
-    `patch=${verdict.state}\npatch-message=${verdict.message}${uncovered ? `; uncovered: ${uncovered}${more}` : ''}\n`,
+  const patchMessage = escapeWorkflowData(
+    `${verdict.message}${uncovered ? `; uncovered: ${uncovered}${more}` : ''}`,
   );
+  if (GITHUB_OUTPUT)
+    appendFileSync(
+      GITHUB_OUTPUT,
+      `patch=${verdict.state}\n${formatGithubOutput('patch-message', patchMessage)}`,
+    );
 }
