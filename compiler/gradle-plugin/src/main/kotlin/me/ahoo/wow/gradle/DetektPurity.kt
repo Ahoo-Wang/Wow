@@ -29,6 +29,7 @@ import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
+import org.gradle.api.provider.SetProperty
 import org.gradle.api.specs.Spec
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
@@ -40,6 +41,7 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.jvm.toolchain.JavaToolchainService
 import org.gradle.language.base.plugins.LifecycleBasePlugin
 import java.io.File
+import java.nio.file.FileSystems
 
 /**
  * Automatically wires Wow's aggregate `decide`- and state-purity detekt rules (`ForbiddenMethodCall` and
@@ -54,7 +56,10 @@ import java.io.File
  * On split `me.ahoo.wow.service` modules that declare zero aggregates in their own Manifest fragment (such as a server
  * module whose aggregates live in a separate `-domain` module), [PURITY_TASK] skips automatically so server wiring and
  * background watchers are not stopped; single-module `me.ahoo.wow.service` projects with aggregates and all
- * `me.ahoo.wow` domain modules are checked. Setting [WowExtension.detektPurity] to `false` opts out completely.
+ * `me.ahoo.wow` domain modules are checked. [WowExtension.detektPurityExcludes] injects explicit path glob exclusions
+ * into both purity rules (`ForbiddenMethodCall` and `ForbiddenImport`) in the generated config so non-aggregate
+ * adapters are exempted consistently across [PURITY_TASK] and `detektMain` without silencing unrelated user detekt
+ * rules on `detektMain`. Setting [WowExtension.detektPurity] to `false` opts out completely.
  *
  * The plugin carries no compile or runtime dependency on Detekt: it reacts only when `io.gitlab.arturbosch.detekt` is
  * applied and accesses Detekt task/extension properties reflectively (preferring Detekt's `jvmTarget` convention
@@ -82,11 +87,13 @@ internal object DetektPurity {
     }
 
     /**
-     * Sets [WowExtension.detektPurity] convention to `true`, attaches Wow's purity rules to `detektMain`, and
-     * registers [PURITY_TASK] wired into `check` whenever the Detekt plugin is applied to [project].
+     * Sets [WowExtension.detektPurity] convention to `true` and [WowExtension.detektPurityExcludes] to empty,
+     * attaches Wow's purity rules to `detektMain`, and registers [PURITY_TASK] wired into `check` whenever the
+     * Detekt plugin is applied to [project].
      */
     fun register(project: Project, extension: WowExtension, service: Boolean) {
         extension.detektPurity.convention(true)
+        extension.detektPurityExcludes.convention(emptySet())
         project.pluginManager.withPlugin(DETEKT_PLUGIN_ID) {
             configure(project, extension, service)
         }
@@ -96,6 +103,7 @@ internal object DetektPurity {
         val writeConfig = project.tasks.register(WRITE_CONFIG_TASK, WriteDetektPurityConfig::class.java) { task ->
             task.description = "Writes Wow's bundled aggregate decide-purity detekt configuration."
             task.content.convention(bundledYaml)
+            task.excludes.set(extension.detektPurityExcludes)
             task.outputFile.set(project.layout.buildDirectory.file(OUTPUT_FILE))
         }
         val enabledFiles: FileCollection = project.files(writeConfig.flatMap { it.outputFile })
@@ -385,6 +393,79 @@ internal object DetektPurity {
     private const val COMPILE_KOTLIN_TASK = "compileKotlin"
     private const val LEGACY_JAVA_VERSION = 8
     internal const val MAX_DETEKT_JVM_TARGET = 22
+    private const val PURITY_RULE_COUNT = 2
+    private val WINDOWS_DRIVE_PREFIX = Regex("""^[A-Za-z]:/""")
+
+    /**
+     * Normalizes and validates a path glob from [WowExtension.detektPurityExcludes] for Detekt's `PathFilters`
+     * (which matches `FileSystem.getPathMatcher("glob:...")` against each file's absolute path).
+     *
+     * Rejects blank strings, control characters (including line breaks), `regex:` prefixes, and invalid glob syntax;
+     * expands a Gradle-style trailing `/` to match all nested files; and anchors relative globs with a leading
+     * double-star wildcard so project-relative patterns match Detekt's absolute paths rather than silently matching
+     * nothing.
+     */
+    internal fun normalizeExcludePattern(raw: String): String {
+        require(raw.isNotBlank() && raw.none(Char::isISOControl)) {
+            val escaped = raw.replace("\n", "\\n").replace("\r", "\\r")
+            "wow.detektPurityExcludes pattern must be a non-blank single-line glob, got: '$escaped'"
+        }
+        val syntaxPrefix = raw.substringBefore(':', missingDelimiterValue = "")
+        require(syntaxPrefix != "regex") {
+            "wow.detektPurityExcludes supports only glob patterns (Detekt does not support 'regex:'): '$raw'"
+        }
+        val normalized = if (syntaxPrefix == "glob") {
+            require(raw.removePrefix("glob:").isNotBlank()) {
+                "wow.detektPurityExcludes pattern after 'glob:' must not be blank: '$raw'"
+            }
+            raw
+        } else {
+            val withDirGlob = if (raw.endsWith("/")) "$raw**" else raw
+            val anchored = withDirGlob.startsWith("**") ||
+                withDirGlob.startsWith("/") ||
+                WINDOWS_DRIVE_PREFIX.containsMatchIn(withDirGlob)
+            if (anchored) withDirGlob else "**/$withDirGlob"
+        }
+        val matcherPattern = if (normalized.startsWith("glob:")) normalized else "glob:$normalized"
+        try {
+            FileSystems.getDefault().getPathMatcher(matcherPattern)
+        } catch (ex: IllegalArgumentException) {
+            throw IllegalArgumentException(
+                "Invalid glob pattern in wow.detektPurityExcludes: '$raw' (${ex.message})",
+                ex,
+            )
+        }
+        return normalized
+    }
+
+    /**
+     * Renders [template] (`detekt-purity.yml`) with normalized, deduplicated, deterministically sorted [excludes]
+     * injected into both `ForbiddenMethodCall` and `ForbiddenImport` rule `excludes:` lists.
+     */
+    internal fun renderConfig(template: String, excludes: Collection<String>): String {
+        val extras = excludes
+            .map(::normalizeExcludePattern)
+            .filterTo(LinkedHashSet()) { it != GENERATED_SOURCES_PATTERN }
+            .sorted()
+        if (extras.isEmpty()) return template
+        val marker = "      - ${yamlSingleQuoted(GENERATED_SOURCES_PATTERN)}"
+        val extraBlock = extras.joinToString("\n") { "      - ${yamlSingleQuoted(it)}" }
+        var injected = 0
+        val rendered = template.lineSequence().joinToString("\n") { line ->
+            if (line == marker) {
+                injected++
+                "$line\n$extraBlock"
+            } else {
+                line
+            }
+        }
+        check(injected == PURITY_RULE_COUNT) {
+            "Expected $PURITY_RULE_COUNT '$marker' entries in detekt-purity.yml, found $injected."
+        }
+        return rendered
+    }
+
+    private fun yamlSingleQuoted(value: String): String = "'${value.replace("'", "''")}'"
 
     /**
      * Configuration-cache safe [Spec] matching any [FileTreeElement] located under [generatedDir]. Captures only the
@@ -399,11 +480,14 @@ internal object DetektPurity {
         }
     }
 
-    /** Writes the bundled `detekt-purity.yml` to [outputFile] on demand; configuration-cache compatible. */
+    /** Writes the bundled `detekt-purity.yml` (with any [excludes]) to [outputFile] on demand; configuration-cache compatible. */
     @CacheableTask
     internal abstract class WriteDetektPurityConfig : DefaultTask() {
         @get:Input
         abstract val content: Property<String>
+
+        @get:Input
+        abstract val excludes: SetProperty<String>
 
         @get:OutputFile
         abstract val outputFile: RegularFileProperty
@@ -412,7 +496,7 @@ internal object DetektPurity {
         fun write() {
             val file = outputFile.get().asFile
             file.parentFile.mkdirs()
-            file.writeText(content.get(), Charsets.UTF_8)
+            file.writeText(renderConfig(content.get(), excludes.get()), Charsets.UTF_8)
         }
     }
 }
