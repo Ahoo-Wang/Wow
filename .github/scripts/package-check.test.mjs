@@ -310,18 +310,19 @@ test('the release workflow smoke-tests npm after npm-deploy, with pinned actions
   }
 });
 
-test('npm-deploy publishes only after both Maven publications succeed', () => {
+test('npm-deploy publishes only after Maven Central succeeds, without waiting on GitHub Packages', () => {
   const workflow = readFileSync(
     join(ROOT, '.github/workflows/package-deploy.yml'),
     'utf8',
   );
   const job = /^ {2}npm-deploy:\n(?:(?: {4}.*)?\n)+/m.exec(workflow)?.[0];
   assert.ok(job, 'package-deploy.yml has no npm-deploy job');
-  // No reviewer gates the npm-publish environment: this ordering is what
-  // keeps a release from reaching npm without its JVM artifacts.
+  // No reviewer gates the npm-publish environment: this ordering keeps a
+  // release from reaching npm without its Maven Central artifacts while
+  // letting npm and images proceed without waiting on GitHub Packages.
   assert.match(
     job,
-    /^ {4}needs: \[npm-pack, npm-check, preflight, github-deploy, central-deploy\]$/m,
+    /^ {4}needs: \[npm-pack, npm-check, preflight, central-deploy\]$/m,
   );
   // npm's trusted publisher is bound to this environment.
   assert.match(job, /^ {4}environment: npm-publish$/m);

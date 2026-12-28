@@ -18,9 +18,11 @@
 # console (wow-analytics-insights-server) and the data migration tool
 # (wow-migrate-data). package-deploy.yml calls it once npm is published, and
 # only it: a workflow_call is its one trigger, so the images are admitted
-# once, by package-deploy.yml's admission (#8453). A failed push is finished
-# with "Re-run failed jobs" on the release run. release-plan.mjs gives the
-# tags: a pre-release gets exactly its version, never `latest` and no `X.Y`; a
+# once, by package-deploy.yml's admission (#8453), which forwards the release
+# plan's version and floating-tag inputs here alongside preflight's server
+# distributions and npm-pack's console UI tarballs (so no Gradle or pnpm runs
+# here). A failed push is finished with "Re-run failed jobs" on the release
+# run. A pre-release gets exactly its version, never `latest` and no `X.Y`; a
 # stable release gets its version, `X.Y` when it is the highest stable version
 # of that line, and `latest` when it is the latest line, so a re-run of an
 # older patch moves no floating tag.
@@ -38,10 +40,34 @@ name: Docker Images Deploy
 on:
   workflow_call:
     inputs:
+      version:
+        type: string
+        required: true
+      major:
+        type: string
+        required: true
+      line:
+        type: string
+        required: true
+      line-tag:
+        type: string
+        required: true
+      prerelease:
+        type: string
+        required: true
+      latest:
+        type: string
+        required: true
       ops-server-artifact-id:
         type: string
         required: true
       ops-server-sha256:
+        type: string
+        required: true
+      ops-server-ui-artifact-id:
+        type: string
+        required: true
+      ops-server-ui-sha256:
         type: string
         required: true
       view-store-server-artifact-id:
@@ -56,10 +82,22 @@ on:
       analytics-catalog-server-sha256:
         type: string
         required: true
+      analytics-catalog-server-ui-artifact-id:
+        type: string
+        required: true
+      analytics-catalog-server-ui-sha256:
+        type: string
+        required: true
       analytics-insights-server-artifact-id:
         type: string
         required: true
       analytics-insights-server-sha256:
+        type: string
+        required: true
+      analytics-insights-server-ui-artifact-id:
+        type: string
+        required: true
+      analytics-insights-server-ui-sha256:
         type: string
         required: true
       migrate-data-artifact-id:
@@ -90,242 +128,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  plan:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    outputs:
-      version: ${{ steps.plan.outputs.version }}
-      major: ${{ steps.plan.outputs.major }}
-      line: ${{ steps.plan.outputs.line }}
-      line-tag: ${{ steps.plan.outputs.line-tag }}
-      prerelease: ${{ steps.plan.outputs.prerelease }}
-      latest: ${{ steps.plan.outputs.latest }}
-    steps:
-      - name: Require a release tag
-        env:
-          REF: ${{ github.ref }}
-        run: |
-          case "$REF" in
-            refs/tags/v*) echo "Pushing the images of $REF" ;;
-            *)
-              echo "::error::Images are pushed from a v* release tag, not $REF."
-              exit 1
-              ;;
-          esac
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # All v* tags decide which floating tags this release moves.
-          fetch-depth: 0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: 24.24.0
-          package-manager-cache: false
-
-      # gradle.properties, every package.json and the release tag agree.
-      - name: Verify release versions
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: node .github/scripts/project-version.mjs check
-
-      - name: Plan the release
-        id: plan
-        env:
-          REF: ${{ github.ref }}
-        run: node .github/scripts/release-plan.mjs
-
-  # Reads which console images the registries lack, with the Docker Hub
-  # credentials the push job reads with (#8854): read anonymously, Docker Hub's
-  # rate limit failed every image push here (#9988). It runs no pnpm, so the
-  # credentials never sit beside a package's install script; build-consoles
-  # takes its answers.
-  console-registries:
-    needs: plan
-    name: Read the console images' registries
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    outputs:
-      consoles: ${{ steps.registries.outputs.consoles }}
-      ops-server: ${{ steps.registries.outputs.ops-server }}
-      analytics-catalog-server: ${{ steps.registries.outputs.analytics-catalog-server }}
-      analytics-insights-server: ${{ steps.registries.outputs.analytics-insights-server }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: 24.24.0
-          package-manager-cache: false
-
-      - name: Read what the registries hold
-        id: registries
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: |
-          consoles=false
-          for entry in \
-            wow-ops-server:ops-server \
-            wow-analytics-catalog-server:analytics-catalog-server \
-            wow-analytics-insights-server:analytics-insights-server; do
-            image=${entry%%:*}
-            project=${entry#*:}
-            out=$(GITHUB_OUTPUT='' node .github/scripts/registry-push.mjs image "$image" --version "$VERSION")
-            printf '%s\n' "$out"
-            build=$(awk -F= '$1 == "build" { print $2 }' <<<"$out")
-            echo "${project}=${build}" >> "$GITHUB_OUTPUT"
-            if [ "$build" = true ]; then
-              consoles=true
-            fi
-          done
-          echo "consoles=${consoles}" >> "$GITHUB_OUTPUT"
-
-  # Builds the console static UIs once in a single cache-free, credential-free
-  # job so pnpm stays isolated from both package-deploy.yml's signing key and
-  # the registry credentials here. The JVM server distributions themselves come
-  # straight from package-deploy.yml's preflight job (built once with
-  # --no-build-cache alongside the Maven artifacts, #8444), so no Gradle runs
-  # here. Builds only the console UIs whose images are not yet on GHCR
-  # (console-registries), so a re-run that only finishes registry copies builds
-  # nothing.
-  build-consoles:
-    needs: [plan, console-registries]
-    name: Build consoles
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    outputs:
-      ops-server-ui-artifact-id: ${{ steps.upload-ops-server-ui.outputs.artifact-id }}
-      analytics-catalog-server-ui-artifact-id: ${{ steps.upload-analytics-catalog-server-ui.outputs.artifact-id }}
-      analytics-insights-server-ui-artifact-id: ${{ steps.upload-analytics-insights-server-ui.outputs.artifact-id }}
-      ops-server-ui-sha256: ${{ steps.pack.outputs.ops-server-ui-sha256 }}
-      analytics-catalog-server-ui-sha256: ${{ steps.pack.outputs.analytics-catalog-server-ui-sha256 }}
-      analytics-insights-server-ui-sha256: ${{ steps.pack.outputs.analytics-insights-server-ui-sha256 }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # No pnpm store cache: a release's jobs that run unpinned code on the
-      # runner (npm-check, #8532) can save an entry into the tag's scope, and a
-      # restore on a tag falls back to main's, which every ci.yml run on main
-      # writes (its unpinned code runs in a container since #8470). The consoles
-      # go into the pushed images; their store is filled from the registry,
-      # checked against the lockfile's integrity.
-      - name: Set up Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: 24.24.0
-          package-manager-cache: false
-
-      # A version, once pushed, is never replaced by other bytes (#8453):
-      # console-registries read the registries, and pnpm is set up only when a
-      # console image is missing, so a re-run that only finishes copies builds
-      # nothing.
-      - name: Set up pnpm
-        if: needs.console-registries.outputs.consoles == 'true'
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      # The consoles the ops, analytics catalog and analytics insights servers
-      # serve from their distributions' ui/. Built once in one workspace install.
-      - name: Build the consoles
-        if: needs.console-registries.outputs.consoles == 'true'
-        env:
-          BUILD_OPS: ${{ needs.console-registries.outputs.ops-server }}
-          BUILD_CATALOG: ${{ needs.console-registries.outputs.analytics-catalog-server }}
-          BUILD_INSIGHTS: ${{ needs.console-registries.outputs.analytics-insights-server }}
-        run: |
-          pnpm install --frozen-lockfile
-          if [ "$BUILD_OPS" = true ]; then
-            pnpm --filter "wow-ops-console..." build
-          fi
-          if [ "$BUILD_CATALOG" = true ]; then
-            pnpm --filter "wow-analytics-catalog-console..." build
-          fi
-          if [ "$BUILD_INSIGHTS" = true ]; then
-            pnpm --filter "wow-analytics-insights-console..." build
-          fi
-
-      # Pack each console UI as a tarball and record its SHA-256 in an
-      # immutable job output that image-deploy verifies before unpacking into
-      # the preflight distribution's ui/ directory.
-      - name: Pack console UIs
-        id: pack
-        if: needs.console-registries.outputs.consoles == 'true'
-        env:
-          BUILD_OPS: ${{ needs.console-registries.outputs.ops-server }}
-          BUILD_CATALOG: ${{ needs.console-registries.outputs.analytics-catalog-server }}
-          BUILD_INSIGHTS: ${{ needs.console-registries.outputs.analytics-insights-server }}
-        run: |
-          mkdir -p "${RUNNER_TEMP}/consoles"
-          pack_ui() {
-            local flag=$1 project=$2 dist_dir=$3
-            [ "$flag" = true ] || return 0
-            local tarball="${RUNNER_TEMP}/consoles/${project}-ui.tar"
-            tar -C "$dist_dir" -cf "$tarball" .
-            local digest
-            digest=$(sha256sum "$tarball" | awk '{print $1}')
-            echo "${project}-ui-sha256=${digest}" >> "$GITHUB_OUTPUT"
-          }
-          pack_ui "$BUILD_OPS" ops-server platform/ops/console/dist
-          pack_ui "$BUILD_CATALOG" analytics-catalog-server platform/analytics/catalog/console/dist
-          pack_ui "$BUILD_INSIGHTS" analytics-insights-server platform/analytics/insights/console/dist
-
-      - name: Upload ops-server console UI
-        id: upload-ops-server-ui
-        if: needs.console-registries.outputs.ops-server == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ui-ops-server
-          path: ${{ runner.temp }}/consoles/ops-server-ui.tar
-          retention-days: 1
-          if-no-files-found: error
-          overwrite: true
-
-      - name: Upload analytics-catalog-server console UI
-        id: upload-analytics-catalog-server-ui
-        if: needs.console-registries.outputs.analytics-catalog-server == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ui-analytics-catalog-server
-          path: ${{ runner.temp }}/consoles/analytics-catalog-server-ui.tar
-          retention-days: 1
-          if-no-files-found: error
-          overwrite: true
-
-      - name: Upload analytics-insights-server console UI
-        id: upload-analytics-insights-server-ui
-        if: needs.console-registries.outputs.analytics-insights-server == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ui-analytics-insights-server
-          path: ${{ runner.temp }}/consoles/analytics-insights-server-ui.tar
-          retention-days: 1
-          if-no-files-found: error
-          overwrite: true
-
   image-deploy:
-    needs: [plan, build-consoles]
     name: Push ${{ matrix.image }}
     runs-on: ubuntu-latest
     # 1.9 to 3.2 minutes with the caches (10.0.0-rc.1); the JVM distributions
-    # come from preflight and the consoles from build-consoles above, leaving
-    # only Docker buildx and pushes here.
+    # come from preflight and the console UIs from npm-pack, leaving only
+    # Docker buildx and pushes here.
     # 90m fits worst-case build (30m) + Docker Hub copy (10m) + Aliyun copy (25m)
     # + signing (15m) plus setup steps without cutting off a slow cross-border
     # Aliyun copy (#9476).
@@ -348,8 +156,8 @@ jobs:
             has-console: true
             dist-artifact-id: ${{ inputs.ops-server-artifact-id }}
             dist-sha256: ${{ inputs.ops-server-sha256 }}
-            ui-artifact-id: ${{ needs.build-consoles.outputs.ops-server-ui-artifact-id }}
-            ui-sha256: ${{ needs.build-consoles.outputs.ops-server-ui-sha256 }}
+            ui-artifact-id: ${{ inputs.ops-server-ui-artifact-id }}
+            ui-sha256: ${{ inputs.ops-server-ui-sha256 }}
           - image: wow-view-store-server
             project: view-store-server
             context: platform/view-store/view-store-server
@@ -368,8 +176,8 @@ jobs:
             has-console: true
             dist-artifact-id: ${{ inputs.analytics-catalog-server-artifact-id }}
             dist-sha256: ${{ inputs.analytics-catalog-server-sha256 }}
-            ui-artifact-id: ${{ needs.build-consoles.outputs.analytics-catalog-server-ui-artifact-id }}
-            ui-sha256: ${{ needs.build-consoles.outputs.analytics-catalog-server-ui-sha256 }}
+            ui-artifact-id: ${{ inputs.analytics-catalog-server-ui-artifact-id }}
+            ui-sha256: ${{ inputs.analytics-catalog-server-ui-sha256 }}
           - image: wow-analytics-insights-server
             project: analytics-insights-server
             context: platform/analytics/insights/server
@@ -378,8 +186,8 @@ jobs:
             has-console: true
             dist-artifact-id: ${{ inputs.analytics-insights-server-artifact-id }}
             dist-sha256: ${{ inputs.analytics-insights-server-sha256 }}
-            ui-artifact-id: ${{ needs.build-consoles.outputs.analytics-insights-server-ui-artifact-id }}
-            ui-sha256: ${{ needs.build-consoles.outputs.analytics-insights-server-ui-sha256 }}
+            ui-artifact-id: ${{ inputs.analytics-insights-server-ui-artifact-id }}
+            ui-sha256: ${{ inputs.analytics-insights-server-ui-sha256 }}
           - image: wow-migrate-data
             project: migrate-data
             context: migration/migrate-data
@@ -391,17 +199,36 @@ jobs:
             ui-artifact-id: ''
             ui-sha256: ''
     steps:
+      - name: Require a release tag
+        env:
+          REF: ${{ github.ref }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          case "$REF" in
+            refs/tags/v*) echo "Pushing the images of $REF" ;;
+            *)
+              echo "::error::Images are pushed from a v* release tag, not $REF."
+              exit 1
+              ;;
+          esac
+          if [ "$VERSION" != "${REF#refs/tags/v}" ]; then
+            echo "::error::Release version input ($VERSION) does not match tag $REF."
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # All v* tags decide whether floating tags still belong to this release on re-runs.
+          fetch-depth: 0
 
       # A pre-release says it is one; the caveat holds for every release.
       - name: Describe the image
         id: describe
         env:
-          MAJOR: ${{ needs.plan.outputs.major }}
-          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+          MAJOR: ${{ inputs.major }}
+          PRERELEASE: ${{ inputs.prerelease }}
           SERVICE: ${{ matrix.service }}
           CAVEAT: ${{ matrix.caveat }}
         run: |
@@ -418,6 +245,15 @@ jobs:
           node-version: 24.24.0
           package-manager-cache: false
 
+      # Re-read all v* tags right before pushing so a re-run of an older patch
+      # after a newer release never moves `x.y` or `latest` backwards, even
+      # when admission's outputs came from an earlier attempt.
+      - name: Refresh release plan
+        id: plan
+        env:
+          REF: ${{ github.ref }}
+        run: node .github/scripts/release-plan.mjs
+
       # A version, once pushed, is never replaced by other bytes (#8453). What
       # each registry holds at the version (registry-push.mjs): absent
       # everywhere, build; on GHCR, no build, and the copies below finish with
@@ -428,7 +264,7 @@ jobs:
         id: registries
         env:
           IMAGE: ${{ matrix.image }}
-          VERSION: ${{ needs.plan.outputs.version }}
+          VERSION: ${{ inputs.version }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: node .github/scripts/registry-push.mjs image "$IMAGE" --version "$VERSION"
@@ -455,7 +291,7 @@ jobs:
           mkdir -p "${CONTEXT}/build/install"
           tar -C "${CONTEXT}/build/install" -xf "$tarball"
 
-      # By ID: the console UI tarball build-consoles built and uploaded.
+      # By ID: the console UI tarball npm-pack built and uploaded.
       - name: Download console UI
         if: steps.registries.outputs.build == 'true' && matrix.has-console
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -528,9 +364,9 @@ jobs:
           flavor: |
             latest=false
           tags: |
-            type=raw,value=${{ needs.plan.outputs.version }}
-            type=raw,value=${{ needs.plan.outputs.line }},enable=${{ needs.plan.outputs.line-tag == 'true' }}
-            type=raw,value=latest,enable=${{ needs.plan.outputs.latest == 'true' }}
+            type=raw,value=${{ inputs.version }}
+            type=raw,value=${{ inputs.line }},enable=${{ inputs.line-tag == 'true' && steps.plan.outputs.line-tag == 'true' }}
+            type=raw,value=latest,enable=${{ inputs.latest == 'true' && steps.plan.outputs.latest == 'true' }}
           labels: |
             org.opencontainers.image.description=${{ steps.describe.outputs.description }}
 
@@ -699,7 +535,7 @@ jobs:
   # holds no credentials and changes nothing published: a failure here is
   # re-run alone, and re-running it publishes nothing.
   image-check:
-    needs: [plan, image-deploy]
+    needs: image-deploy
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -720,5 +556,5 @@ jobs:
 
       - name: Check the published images
         env:
-          VERSION: ${{ needs.plan.outputs.version }}
+          VERSION: ${{ inputs.version }}
         run: node .github/scripts/release-published.mjs --version "$VERSION" --only images

@@ -251,8 +251,6 @@ test('a job that holds a secret or can write, or builds what one publishes, rest
     'documentation-deploy.yml:site',
     'documentation-deploy.yml:site-9x',
     'gitee-sync.yml:build',
-    'image-deploy.yml:build-consoles',
-    'image-deploy.yml:console-registries',
     'image-deploy.yml:image-deploy',
     'nightly-issues.yml:report',
     'nightly.yml:dispatch',

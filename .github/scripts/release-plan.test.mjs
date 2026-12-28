@@ -88,21 +88,30 @@ test('an older major and anything but a v<version> tag are refused', () => {
 test('both release workflows take their decisions from the plan', () => {
   const workflow = name =>
     readFileSync(join(ROOT, '.github/workflows', name), 'utf8');
-  for (const name of ['package-deploy.yml', 'image-deploy.yml']) {
-    const text = workflow(name);
+  const deploy = workflow('package-deploy.yml');
+  const image = workflow('image-deploy.yml');
+  for (const [name, text] of [
+    ['package-deploy.yml', deploy],
+    ['image-deploy.yml', image],
+  ]) {
     assert.match(text, /node \.github\/scripts\/release-plan\.mjs/, name);
-    // No version special case in the admission: the plan decides.
+    // No version special case in the release workflows: the plan decides.
     assert.doesNotMatch(text, /refs\/tags\/v\d/, name);
   }
-  // The images take their line tag from the plan's decision, not from whether the release is stable.
+  // The images gate floating tags on both the forwarded admission inputs and
+  // the fresh plan read at push time so a re-run of an older patch never moves
+  // `x.y` or `latest` backwards.
   assert.match(
-    workflow('image-deploy.yml'),
-    /value=\$\{\{ needs\.plan\.outputs\.line \}\},enable=\$\{\{ needs\.plan\.outputs\.line-tag == 'true' \}\}/,
+    image,
+    /value=\$\{\{ inputs\.line \}\},enable=\$\{\{ inputs\.line-tag == 'true' && steps\.plan\.outputs\.line-tag == 'true' \}\}/,
+  );
+  assert.match(
+    image,
+    /value=latest,enable=\$\{\{ inputs\.latest == 'true' && steps\.plan\.outputs\.latest == 'true' \}\}/,
   );
   for (const notes of Object.values(NOTES))
     assert.ok(existsSync(join(ROOT, notes)), notes);
   // Pre-release notes render the plan's actual npm dist-tag (alpha, beta, next).
-  const deploy = workflow('package-deploy.yml');
   assert.match(
     deploy,
     /npm-dist-tag: \$\{\{ steps\.plan\.outputs\.npm-dist-tag \}\}/,
