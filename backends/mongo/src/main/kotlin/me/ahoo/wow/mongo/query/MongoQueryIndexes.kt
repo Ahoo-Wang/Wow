@@ -101,11 +101,9 @@ data class MongoQueryIndex(
  * deleted, its default scope: a query whose filter holds `deleted: false` can use it. A key is the document path the
  * filter, sort and aggregation compilers read for it ([MongoSnapshotDocuments]), so the planner matches the two.
  * A declared index ends with the tie-breakers every snapshot sort ends with ([MongoSnapshotDocuments.tieBreakers],
- * `_id`) in the direction of its last key, and within the leading tenant a declared `aggregateId` key maps to `_id` in
- * its own direction and ends the index there (matching [MongoSnapshotDocuments.keyed]), so a sort by its keys in their
- * declared directions (or all reversed) under the tenant's equality is the index's order, forward or backward, with no
- * sort stage: every sort ends with the tie-breaker in the direction of its last field
- * ([me.ahoo.wow.query.backend.tieBreakerDirection]).
+ * `_id`) in the direction of its last key, so a sort by its keys in their declared directions (or all reversed) under
+ * the tenant's equality is the index's order, forward or backward, with no sort stage: every sort ends with the
+ * tie-breaker in the direction of its last field ([me.ahoo.wow.query.backend.tieBreakerDirection]).
  *
  * MongoDB names indexes per collection; a planned index's name is its declared one, then the fingerprint of its
  * definition ([QueryIndexNames]): a changed definition is another index, built beside the one it replaces
@@ -137,25 +135,16 @@ object MongoQueryIndexes {
             require(index.keys.count { it.cardinality != QueryCardinality.SINGLE } <= 1) {
                 "Index [${index.name}] has more than one key with many values: MongoDB cannot index parallel arrays."
             }
-            // Within the leading tenant `aggregate_id` orders as `_id`, the unique snapshot key, so a declared
-            // `aggregateId` key maps to `_id` in its own direction and ends the index there, matching
-            // `MongoSnapshotDocuments.keyed`. Any other index ends with the tie-breakers in its last key's direction.
-            val declaredKeys = buildList {
-                for (key in index.keys) {
-                    // A planned key, not an admitted query: no admission resolved it, so its physical field is read directly.
-                    val physical = key.physicalField
-                    val path = MongoSnapshotDocuments.checked(physical.path)
-                    if (path == MongoSnapshotDocuments.AGGREGATE_ID) {
-                        add(MongoSnapshotDocuments.ID to key.direction)
-                        break
-                    }
-                    add(path to key.direction)
-                }
-            }
-            val tieDirection = declaredKeys.last().second
+            // Ended by the tie-breakers the snapshot documents end a sort with, in the last key's direction: a sort by
+            // the keys in their declared directions (or all reversed) is the index's order, forward or backward.
+            val tieDirection = index.keys.last().direction
             val ordered = (
                 listOf(MongoSnapshotDocuments.TENANT_ID to Sort.Direction.ASC) +
-                    declaredKeys +
+                    index.keys.map { key ->
+                        // A planned key, not an admitted query: no admission resolved it, so its physical field is read directly.
+                        val physical = key.physicalField
+                        MongoSnapshotDocuments.checked(physical.path) to key.direction
+                    } +
                     MongoSnapshotDocuments.tieBreakers.map { it to tieDirection }
                 ).distinctBy { it.first }
             val paths = ordered.map { it.first }

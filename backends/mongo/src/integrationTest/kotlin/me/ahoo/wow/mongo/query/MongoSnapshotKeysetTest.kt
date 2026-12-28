@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.AggregateIdFilter
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.DeletionFilter
@@ -37,6 +38,7 @@ import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.QueryModelSchema
+import me.ahoo.wow.query.store.QueryIndexReport
 import org.bson.Document
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
@@ -244,100 +246,137 @@ class MongoSnapshotKeysetTest {
         }
 
     @Test
-    fun `pinned-tenant compound cursor sorted by declared field and aggregateId uses declared index with zero SORT`(): Unit =
+    fun `declared index on one field serves pinned-tenant cursor sorted by it with zero SORT`(): Unit = runBlocking {
+        assumeFalse(MongoLogFixture.sharded, "The profiler is not on a mongos.")
+        val indexed = indexed(QueryIndexDeclaration("ix_status", listOf("state.status")))
+        val sort = listOf(Sort(QueryField("state.status"), Sort.Direction.ASC))
+
+        val (seen, finds) = profiled(indexed.namespace) {
+            walkCursor(indexed.backend, indexed.schema, ACTIVE_OF_T0, sort)
+        }
+        seen.assert().isEqualTo(byStatusAndId(Sort.Direction.ASC, Sort.Direction.ASC))
+        finds.size.assert().isEqualTo(PER_TENANT / PAGE)
+        finds.first().get("docsExamined", Number::class.java).toLong().assert().isLessThanOrEqualTo(PAGE + 1L)
+        finds.forEach { find ->
+            // Page 1 is one IXSCAN; subsequent pages are a non-blocking SORT_MERGE of IXSCAN branches over the same
+            // declared index (`$or` of `state.status > v` and `state.status = v AND _id > k`).
+            assertReadsInOrder(find, "IXSCAN { tenant_id: 1, state.status: 1, _id: 1 }")
+            find.get("docsExamined", Number::class.java).toLong().assert().isLessThan(PER_TENANT.toLong() / 3)
+        }
+    }
+
+    @Test
+    fun `declared index naming aggregateId serves pinned-tenant list and cursor both ways with zero SORT`(): Unit =
         runBlocking {
             assumeFalse(MongoLogFixture.sharded, "The profiler is not on a mongos.")
-            val type = seeded()
-            val storage = MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
-            val binding = checkNotNull(storage.binding(type))
-            val schema = QueryFixtures.schema(type, binding.storage)
-            val declared = QueryIndexDeclaration("ix_status", listOf("state.status"))
-            storage.manageIndexes(
-                type.name,
-                MongoQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, listOf(declared))),
-            )
-            val namespace = "${MongoLogFixture.DATABASE}.${storage.collection(type.name)}"
-            val filter = AndFilter(listOf(TenantIdFilter("t0"), DeletionFilter(DeletionState.ACTIVE)))
-            val sort = listOf(
-                Sort(QueryField("state.status"), Sort.Direction.ASC),
-                Sort(QueryField("aggregateId"), Sort.Direction.ASC),
-            )
+            val asc = Sort.Direction.ASC
+            val desc = Sort.Direction.DESC
+            val keys = listOf("state.status", "aggregateId")
+            listOf(
+                Triple(
+                    QueryIndexDeclaration("ix_status_id_asc", keys),
+                    "IXSCAN { tenant_id: 1, state.status: 1, aggregate_id: 1, _id: 1 }",
+                    listOf(asc to asc, desc to desc),
+                ),
+                Triple(
+                    QueryIndexDeclaration("ix_status_id_desc", keys, setOf("aggregateId")),
+                    "IXSCAN { tenant_id: 1, state.status: 1, aggregate_id: -1, _id: -1 }",
+                    listOf(asc to desc, desc to asc),
+                ),
+            ).forEach { (declaration, scan, directions) ->
+                val indexed = indexed(declaration)
+                directions.forEach { (status, id) ->
+                    val sort = listOf(Sort(QueryField("state.status"), status), Sort(QueryField("aggregateId"), id))
+                    val expected = byStatusAndId(status, id)
+                    val (listed, listFinds) = profiled(indexed.namespace) { indexed.firstPage(ACTIVE_OF_T0, sort) }
+                    listed.assert().describedAs("list by $sort").isEqualTo(expected.take(PAGE))
+                    assertReadsInOrder(listFinds.single(), scan)
 
-            val (seen, finds) = profiled(namespace) {
-                walkCursor(binding.backend, schema, filter, sort)
-            }
-            seen.size.assert().isEqualTo(PER_TENANT)
-            seen.distinct().size.assert().isEqualTo(PER_TENANT)
-            finds.size.assert().isEqualTo(PER_TENANT / PAGE)
-            val scan = "IXSCAN { tenant_id: 1, state.status: 1, _id: 1 }"
-            finds.first().get("docsExamined", Number::class.java).toLong().assert().isLessThanOrEqualTo(PAGE + 1L)
-            finds.forEach { find ->
-                // Page 1 is one IXSCAN; subsequent pages are a non-blocking SORT_MERGE of two IXSCAN branches over
-                // the same declared index (`$or` of `state.status > v` and `state.status = v AND _id > k`).
-                find.getString("planSummary").assert().isIn(scan, "$scan, $scan")
-                find.getBoolean("hasSortStage", false).assert().isFalse()
-                find.get("docsExamined", Number::class.java).toLong().assert().isLessThan(PER_TENANT.toLong() / 3)
+                    val (seen, cursorFinds) = profiled(indexed.namespace) {
+                        walkCursor(indexed.backend, indexed.schema, ACTIVE_OF_T0, sort)
+                    }
+                    seen.assert().describedAs("cursor by $sort").isEqualTo(expected)
+                    cursorFinds.size.assert().isEqualTo(PER_TENANT / PAGE)
+                    cursorFinds.forEach { find -> assertReadsInOrder(find, scan) }
+                }
             }
         }
 
     @Test
-    fun `declared index naming aggregateId serves pinned-tenant list and cursor in both directions with zero SORT`(): Unit =
+    fun `indexes declared with and without aggregateId stand side by side, each serving its own sort`(): Unit =
         runBlocking {
             assumeFalse(MongoLogFixture.sharded, "The profiler is not on a mongos.")
-            val status = QueryField("state.status")
-            val aggId = QueryField("aggregateId")
-            val filter = AndFilter(listOf(TenantIdFilter("t0"), DeletionFilter(DeletionState.ACTIVE)))
-
-            val suites = listOf(
-                Triple(
-                    QueryIndexDeclaration("ix_status_id_asc", listOf("state.status", "aggregateId")),
-                    "IXSCAN { tenant_id: 1, state.status: 1, _id: 1 }",
-                    listOf(listOf(Sort(status, Sort.Direction.ASC), Sort(aggId, Sort.Direction.ASC))),
-                ),
-                Triple(
-                    QueryIndexDeclaration(
-                        "ix_status_id_desc",
-                        listOf("state.status", "aggregateId"),
-                        setOf("aggregateId"),
-                    ),
-                    "IXSCAN { tenant_id: 1, state.status: 1, _id: -1 }",
-                    listOf(
-                        listOf(Sort(status, Sort.Direction.ASC), Sort(aggId, Sort.Direction.DESC)),
-                        listOf(Sort(status, Sort.Direction.DESC), Sort(aggId, Sort.Direction.ASC)),
-                    ),
-                ),
+            // MongoDB refuses one definition under two names, so these two must stay two definitions.
+            val indexed = indexed(
+                QueryIndexDeclaration("ix_status", listOf("state.status")),
+                QueryIndexDeclaration("ix_status_id", listOf("state.status", "aggregateId")),
             )
-            suites.forEach { (declaration, scan, sorts) ->
-                val type = seeded()
-                val storage = MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
-                val binding = checkNotNull(storage.binding(type))
-                val schema = QueryFixtures.schema(type, binding.storage)
-                storage.manageIndexes(
-                    type.name,
-                    MongoQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, listOf(declaration))),
-                )
-                val namespace = "${MongoLogFixture.DATABASE}.${storage.collection(type.name)}"
-                sorts.forEach { sort ->
-                    val (_, listFinds) = profiled(namespace) {
-                        binding.backend.list(
-                            QueryAdmission.Trusted.list(ListQuery(filter, sort = sort, limit = PAGE), schema),
-                        ).toList()
-                    }
-                    listFinds.single().getString("planSummary").assert().isEqualTo(scan)
-                    listFinds.single().getBoolean("hasSortStage", false).assert().isFalse()
+            indexed.unsettled.assert().isEqualTo(QueryIndexReport.NONE)
 
-                    val (seen, cursorFinds) = profiled(namespace) {
-                        walkCursor(binding.backend, schema, filter, sort)
-                    }
-                    seen.distinct().size.assert().isEqualTo(PER_TENANT)
-                    cursorFinds.forEach { find ->
-                        // Page 1 is 1 IXSCAN; ASC cursor `$or` has 2 branches and nullable DESC `$or` has 3 branches.
-                        find.getString("planSummary").assert().isIn(scan, "$scan, $scan", "$scan, $scan, $scan")
-                        find.getBoolean("hasSortStage", false).assert().isFalse()
-                    }
-                }
+            val byStatus = Sort(QueryField("state.status"), Sort.Direction.ASC)
+            val byId = Sort(QueryField("aggregateId"), Sort.Direction.ASC)
+            listOf(
+                listOf(byStatus) to "IXSCAN { tenant_id: 1, state.status: 1, _id: 1 }",
+                listOf(byStatus, byId) to "IXSCAN { tenant_id: 1, state.status: 1, aggregate_id: 1, _id: 1 }",
+            ).forEach { (sort, scan) ->
+                val (listed, finds) = profiled(indexed.namespace) { indexed.firstPage(ACTIVE_OF_T0, sort) }
+                listed.assert().isEqualTo(byStatusAndId(Sort.Direction.ASC, Sort.Direction.ASC).take(PAGE))
+                assertReadsInOrder(finds.single(), scan)
             }
         }
+
+    @Test
+    fun `an index declared on aggregateId serves a filter by it, one document examined`(): Unit = runBlocking {
+        assumeFalse(MongoLogFixture.sharded, "The profiler is not on a mongos.")
+        val indexed = indexed(QueryIndexDeclaration("ix_id", listOf("aggregateId")))
+        val filter = AndFilter(ACTIVE_OF_T0.operands + AggregateIdFilter("id-0042"))
+
+        val (listed, finds) = profiled(indexed.namespace) { indexed.firstPage(filter, emptyList()) }
+        listed.assert().containsExactly("t0/id-0042")
+        assertReadsInOrder(finds.single(), "IXSCAN { tenant_id: 1, aggregate_id: 1, _id: 1 }")
+        finds.single().get("docsExamined", Number::class.java).toLong().assert().isEqualTo(1L)
+    }
+
+    /** A [seeded] collection after its declared indexes were built: [unsettled] reports those that do not stand. */
+    private class Indexed(
+        val backend: QueryBackend,
+        val schema: QueryModelSchema,
+        val namespace: String,
+        val unsettled: QueryIndexReport,
+    )
+
+    private suspend fun indexed(vararg declared: QueryIndexDeclaration): Indexed {
+        val type = seeded()
+        val storage = MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
+        val binding = checkNotNull(storage.binding(type))
+        val schema = QueryFixtures.schema(type, binding.storage)
+        val indexes = MongoQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, declared.toList()))
+        storage.manageIndexes(type.name, indexes)
+        return Indexed(
+            binding.backend,
+            schema,
+            "${MongoLogFixture.DATABASE}.${storage.collection(type.name)}",
+            storage.inspectIndexes(type.name, indexes),
+        )
+    }
+
+    private suspend fun Indexed.firstPage(filter: FilterExpression, sort: List<Sort>): List<String> =
+        backend.list(QueryAdmission.Trusted.list(ListQuery(filter, sort = sort, limit = PAGE), schema)).toList()
+            .map { it.path("tenantId").stringValue() + "/" + it.path("aggregateId").stringValue() }
+
+    /** [find] read [scan] alone, once or as the branches of a keyset's `$or`, and sorted nothing in memory. */
+    private fun assertReadsInOrder(find: Document, scan: String) {
+        find.getString("planSummary").split(Regex(", (?=[A-Z])")).distinct().assert().containsExactly(scan)
+        find.getBoolean("hasSortStage", false).assert().isFalse()
+    }
+
+    /** The rows of `t0` by their status, then by their aggregate ID, each in its own direction. */
+    private fun byStatusAndId(status: Sort.Direction, id: Sort.Direction): List<String> {
+        fun Int.towards(direction: Sort.Direction): Int = if (direction == Sort.Direction.ASC) this else -this
+        return (0 until PER_TENANT)
+            .sortedWith(compareBy({ (it % STATUSES).towards(status) }, { it.towards(id) }))
+            .map { "t0/id-%04d".format(it) }
+    }
 
     private suspend fun <T> profiled(namespace: String, block: suspend () -> T): Pair<T, List<Document>> {
         database.getCollection("system.profile").drop()
@@ -390,7 +429,7 @@ class MongoSnapshotKeysetTest {
                     .append("aggregate_id", aggregateId)
                     .append("version", 1)
                     .append("schema_fingerprint", "it")
-                    .append("state", Document("status", "S${i % 7}"))
+                    .append("state", Document("status", "S${i % STATUSES}"))
                     .append("deleted", false)
                     .append("first_event_time", 0L)
                     .append("last_event_time", i.toLong())
@@ -403,6 +442,8 @@ class MongoSnapshotKeysetTest {
         const val TENANTS = 2
         const val PER_TENANT = 300
         const val PAGE = 20
+        const val STATUSES = 7
         const val SEED = 7L
+        val ACTIVE_OF_T0 = AndFilter(listOf(TenantIdFilter("t0"), DeletionFilter(DeletionState.ACTIVE)))
     }
 }

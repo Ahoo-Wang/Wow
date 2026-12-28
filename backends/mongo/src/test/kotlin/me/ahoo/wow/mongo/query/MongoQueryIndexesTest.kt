@@ -88,34 +88,6 @@ class MongoQueryIndexesTest {
     }
 
     @Test
-    fun `declared aggregateId key maps to _id in its own direction and ends snapshot index (#11590)`() {
-        plan(QueryIndexDeclaration("ix_status_id", listOf("state.status", "aggregateId"))).single().spec().assert()
-            .isEqualTo(
-                """wow_snapshot__shop__order.ix_status_id__wq_* {"tenant_id": 1, "state.status": 1, "_id": 1} """ +
-                    """partialFilterExpression {"deleted": false}""",
-            )
-        plan(
-            QueryIndexDeclaration("ix_status_id_desc", listOf("state.status", "aggregateId"), setOf("aggregateId")),
-        ).single().spec().assert().isEqualTo(
-            """wow_snapshot__shop__order.ix_status_id_desc__wq_* {"tenant_id": 1, "state.status": 1, "_id": -1} """ +
-                """partialFilterExpression {"deleted": false}""",
-        )
-        // Keys after aggregateId are dropped because `_id` is unique within the leading tenant.
-        plan(QueryIndexDeclaration("ix_id_status", listOf("aggregateId", "state.status"))).single().spec().assert()
-            .isEqualTo(
-                """wow_snapshot__shop__order.ix_id_status__wq_* {"tenant_id": 1, "_id": 1} """ +
-                    """partialFilterExpression {"deleted": false}""",
-            )
-        // Log indexes keep `aggregate_id` because a stream's `_id` is not `{t, a}`.
-        val logIndex = MongoQueryIndexes.planLog(
-            "shop",
-            "order",
-            QueryIndexPlan.of(schema, listOf(QueryIndexDeclaration("ix_log_id", listOf("state.name", "aggregateId")))),
-        ).single()
-        logIndex.keys.assert().containsExactly("tenant_id", "state.name", "aggregate_id")
-    }
-
-    @Test
     fun `a name is its declared one and the fingerprint of its definition, the same for the same definition`() {
         val name = plan(QueryIndexDeclaration("ix_name", listOf("state.name"))).single().name
         plan(QueryIndexDeclaration("ix_name", listOf("state.name"))).single().name.assert().isEqualTo(name)

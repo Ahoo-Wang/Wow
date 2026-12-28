@@ -47,9 +47,10 @@ import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
 
 /**
- * Regression tests for #11590: pinned-tenant snapshot queries sorted by `aggregateId` (in any direction or combined
- * with `tenantId` in either order/direction) must rewrite to `_id` so MongoDB scans `_id_` with no in-memory `SORT`,
- * while unpinned multi-tenant queries preserve true `[aggregate_id, tenant_id]` ordering.
+ * Regression tests for #11590: pinned-tenant snapshot queries whose sort `aggregateId` leads (in any direction or
+ * combined with `tenantId` in either order/direction) must rewrite to `_id` so MongoDB scans `_id_` with no in-memory
+ * `SORT`, while those naming it behind another field keep `aggregate_id`, as a declared index does, and unpinned
+ * multi-tenant queries preserve true `[aggregate_id, tenant_id]` ordering.
  */
 class MongoPinnedTenantCursorSortTest {
     private val schema = MongoQueryTestSchemas.SCHEMA
@@ -138,16 +139,28 @@ class MongoPinnedTenantCursorSortTest {
     }
 
     @Test
-    fun `pinned-tenant compound cursor sort ending with aggregateId rewrites tail to _id`() {
+    fun `pinned-tenant compound cursor sort reads _id for its tie-breakers and aggregate_id where it names it`() {
         val pinned = TenantIdFilter("t0")
-        val byStatusAndId = sort("state.status" to Sort.Direction.ASC, "aggregateId" to Sort.Direction.ASC)
-        val page1 = captureKeyset(pinned, byStatusAndId, after = null)
-        page1.sortJson.assert().isEqualTo("""{"state.status": 1, "_id": 1}""")
+        // The tie-breakers admission appends are `_id`, which ends the index declared on `state.status`.
+        val byStatus = sort("state.status" to Sort.Direction.ASC)
+        captureKeyset(pinned, byStatus).sortJson.assert().isEqualTo("""{"state.status": 1, "_id": 1}""")
+        val byStatusPage2 = captureKeyset(pinned, byStatus, after = listOf("S1", "t0", "id-0010"))
+        byStatusPage2.sortJson.assert().isEqualTo("""{"state.status": 1, "_id": 1}""")
+        byStatusPage2.filterJson.assert().contains("""{"_id": {"${'$'}gt": {"t": "t0", "a": "id-0010"}}}""")
+            .doesNotContain("aggregate_id")
 
+        // Named behind another field it stays `aggregate_id`, the key of the index declared for that sort.
+        val byStatusAndId = sort("state.status" to Sort.Direction.ASC, "aggregateId" to Sort.Direction.DESC)
+        val expectedSort = """{"state.status": 1, "aggregate_id": -1}"""
+        val page1 = captureKeyset(pinned, byStatusAndId)
+        page1.sortJson.assert().isEqualTo(expectedSort)
         val page2 = captureKeyset(pinned, byStatusAndId, after = listOf("S1", "id-0010", "t0"))
-        page2.sortJson.assert().isEqualTo("""{"state.status": 1, "_id": 1}""")
-        page2.filterJson.assert().contains("""{"_id": {"${'$'}gt": {"t": "t0", "a": "id-0010"}}}""")
-            .doesNotContain("""aggregate_id""")
+        page2.sortJson.assert().isEqualTo(expectedSort)
+        page2.filterJson.assert()
+            .contains("""{"state.status": {"${'$'}gt": "S1"}}""")
+            .contains("""{"aggregate_id": {"${'$'}lt": "id-0010"}}""")
+        // The tenant is only the filter's own condition, not one of the position's.
+        page2.filterJson.split("tenant_id").size.assert().isEqualTo(page1.filterJson.split("tenant_id").size)
     }
 
     @Test

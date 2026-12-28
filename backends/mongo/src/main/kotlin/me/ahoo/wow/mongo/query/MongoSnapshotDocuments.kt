@@ -87,19 +87,20 @@ internal object MongoSnapshotDocuments : MongoQueryDocuments {
     override fun keyed(sort: List<Sort>, pinnedTenant: String?): MongoKeyedSort =
         if (pinnedTenant == null) keyedAcrossTenants(sort) else keyedWithin(pinnedTenant, sort)
 
+    private fun isAcrossTenantTail(sort: List<Sort>): Boolean {
+        val tenant = sort.getOrNull(sort.size - 2)
+        val aggregate = sort.lastOrNull()
+        return tenant?.field?.path == TENANT_ID && aggregate?.field?.path == AGGREGATE_ID &&
+            tenant.direction == aggregate.direction
+    }
+
     /**
      * Across tenants only a sort that ends with the tenant and the aggregate ID, in one direction, is `_id`'s order:
      * those two fields are `_id` in that direction, and their position values the key they make.
      */
     private fun keyedAcrossTenants(sort: List<Sort>): MongoKeyedSort {
-        val tenant = sort.getOrNull(sort.size - 2)
-        val aggregate = sort.lastOrNull()
-        if (tenant?.field?.path != TENANT_ID || aggregate?.field?.path != AGGREGATE_ID ||
-            tenant.direction != aggregate.direction
-        ) {
-            return MongoKeyedSort(sort) { it }
-        }
-        return MongoKeyedSort(sort.dropLast(2) + Sort(QueryField(ID), tenant.direction)) { values ->
+        if (!isAcrossTenantTail(sort)) return MongoKeyedSort(sort) { it }
+        return MongoKeyedSort(sort.dropLast(2) + Sort(QueryField(ID), sort.last().direction)) { values ->
             val (tenantId, aggregateId) = values.takeLast(2)
             // A position of another query or a damaged one holds something else there: a caller's bad cursor.
             if (tenantId !is String || aggregateId !is String) throw QueryViolation.InvalidCursor.rejection()
@@ -108,24 +109,27 @@ internal object MongoSnapshotDocuments : MongoQueryDocuments {
     }
 
     /**
-     * Within [tenantId] the tenant is a constant that orders nothing, so it leaves [sort], and the aggregate ID,
-     * wherever it stands, orders as `_id` does. Because `_id` is unique within [tenantId], any sort field after it
-     * breaks no ties and leaves [MongoKeyedSort.sort] so `_id` or a declared index ending in `_id` gives the order;
-     * [MongoKeyedSort.afterSort] keeps those trailing fields so keyset comparisons stay exact even if a document's
-     * trailing field changed between pages. A position of another tenant keeps the across-tenants `_id` key when
-     * [sort] ends with `(tenant_id, aggregate_id)` in one direction (so an empty `_id` range scans nothing), and falls
-     * back to [sort] otherwise.
+     * Within [tenantId] the tenant is a constant that orders nothing, so it leaves [sort], and the aggregate ID orders
+     * as `_id` does. It becomes `_id` only where an index gives that order: leading [sort], the `_id` index's; ending
+     * it after the tenant in one direction, as admission ends a cursor's sort, that of a declared index, which `_id`
+     * ends. Behind another field it stays `aggregate_id`, as the index declared for such a sort names it
+     * ([MongoQueryIndexes.plan]).
+     *
+     * `_id` is unique, so the fields after it break no ties: they leave [MongoKeyedSort.sort], which the index then
+     * gives, and stay in [MongoKeyedSort.afterSort], which so compares a position exactly even if one of them changed
+     * between pages. A position of another tenant is compared by its own `_id` where [sort] ends with the tenant and
+     * the aggregate ID in one direction, so a range outside [tenantId]'s keys scans nothing, and by [sort] otherwise.
      */
     private fun keyedWithin(tenantId: String, sort: List<Sort>): MongoKeyedSort {
         val tenant = sort.indexOfFirst { it.field.path == TENANT_ID }
         val aggregate = sort.indexOfFirst { it.field.path == AGGREGATE_ID }
         val identity = listOf(tenant, aggregate).filter { it >= 0 }
-        val acrossTenantTail = tenant >= 0 && tenant == sort.size - 2 && aggregate == sort.size - 1 &&
-            sort[tenant].direction == sort[aggregate].direction
+        val acrossTenantTail = isAcrossTenantTail(sort)
+        val keyIndex = aggregate.takeIf { it >= 0 && (it == sort.indices.firstOrNull { i -> i != tenant } || acrossTenantTail) }
 
         // The keyset sort and its position values change alike, so they stay aligned.
         fun <T> List<T>.onKey(key: (T) -> T): List<T> =
-            mapIndexed { index, item -> if (index == aggregate) key(item) else item }
+            mapIndexed { index, item -> if (index == keyIndex) key(item) else item }
                 .filterIndexed { index, _ -> index != tenant }
 
         val afterSort = sort.onKey { it.copy(field = QueryField(ID)) }
