@@ -97,16 +97,12 @@ class EventLogFaultContractTest {
     @Nested
     inner class InMemoryContract : EventLogSpec() {
         private val stores = ConcurrentHashMap<String, InMemoryEventLog>()
-        private val removedPositions = ConcurrentHashMap<String, MutableSet<LogPosition>>()
 
         private fun baseOf(context: String, partitions: Int): InMemoryEventLog =
             stores.computeIfAbsent(context) { InMemoryEventLog(partitions, context) }
 
-        private fun removedOf(context: String): MutableSet<LogPosition> =
-            removedPositions.computeIfAbsent(context) { ConcurrentHashMap.newKeySet() }
-
         override fun createLog(context: String, partitions: Int): EventLog =
-            FaultableInMemoryLog(baseOf(context, partitions), removedOf(context))
+            FaultableInMemoryLog(baseOf(context, partitions))
 
         override fun createSnapshots(context: String): SnapshotStore = InMemorySnapshotStore()
 
@@ -125,7 +121,6 @@ class EventLogFaultContractTest {
         override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog =
             FaultableInMemoryLog(
                 baseOf(context, partitions),
-                removedOf(context),
                 loseFirstAnswer = lost,
             )
 
@@ -135,7 +130,6 @@ class EventLogFaultContractTest {
             disconnected: () -> Unit,
         ): EventLog = FaultableInMemoryLog(
             baseOf(context, partitions),
-            removedOf(context),
             disconnectFirstWrite = disconnected,
         )
 
@@ -155,7 +149,6 @@ class EventLogFaultContractTest {
             val disconnected = AtomicBoolean()
             val faulty = FaultableInMemoryLog(
                 base,
-                ConcurrentHashMap.newKeySet(),
                 disconnectFirstWrite = { disconnected.set(true) },
             )
             val kernel = Kernel(faulty, codec)
@@ -183,7 +176,6 @@ class EventLogFaultContractTest {
             val lost = AtomicBoolean()
             val faulty = FaultableInMemoryLog(
                 base,
-                ConcurrentHashMap.newKeySet(),
                 loseFirstAnswer = { lost.set(true) },
             )
             val kernel = Kernel(faulty, codec)
@@ -250,11 +242,11 @@ class EventLogFaultContractTest {
 
     /**
      * Wraps [InMemoryEventLog] with one-shot mid-write disconnect / lost-answer injection and removed-entry filtering
-     * so `tail` stops at removed sequences while aggregate reads expose the version gap.
+     * on aggregate reads so callers observe the simulated version gap.
      */
     private class FaultableInMemoryLog(
         private val delegate: InMemoryEventLog,
-        private val removed: Set<LogPosition>,
+        private val removed: Set<LogPosition> = emptySet(),
         private val disconnectFirstWrite: (() -> Unit)? = null,
         private val loseFirstAnswer: (() -> Unit)? = null,
     ) : EventLog by delegate {

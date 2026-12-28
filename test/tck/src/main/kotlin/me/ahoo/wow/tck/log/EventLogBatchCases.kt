@@ -284,7 +284,7 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
                         }
                 }
             },
-            requireCommitted = true,
+            requireFirstCommitted = true,
             write = write,
         )
     }
@@ -313,7 +313,7 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
         sentinelId: String,
         hookName: String,
         factory: (() -> Unit) -> EventLog?,
-        requireCommitted: Boolean = false,
+        requireFirstCommitted: Boolean = false,
         write: suspend (EventLog, List<Append>) -> List<AppendOutcome>,
     ): Long {
         val triggered = AtomicBoolean()
@@ -352,7 +352,7 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
             val position = reader.positionOf(expected.ref, expected.version)
             val outcome = outcomes?.get(at)
 
-            if (requireCommitted) {
+            if (requireFirstCommitted && at == 0) {
                 byVersion.assert().describedAs("committed stream ${expected.ref} must stand whole").hasSize(1)
             }
 

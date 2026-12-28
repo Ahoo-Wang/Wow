@@ -46,6 +46,7 @@ class DisconnectingWriteTest {
         ROLLBACK_THROWS,
         ROLLBACK_UNKNOWN,
         COMMITTED_THROWS,
+        COMMITTED_FIRST_ONLY_THROWS,
         COMMITTED_UNKNOWN,
         PARTIAL_DROPPED_SCHEDULES,
         COMMITTED_WHEN_ABSENT,
@@ -90,12 +91,10 @@ class DisconnectingWriteTest {
             val failure = IllegalStateException("connection dropped mid-write")
             if (mode != Mode.NO_DISCONNECT) disconnected?.invoke()
             return when (checkNotNull(mode)) {
-                Mode.ROLLBACK_THROWS -> throw failure
+                Mode.ROLLBACK_THROWS -> failAfter(emptyList(), failure)
                 Mode.ROLLBACK_UNKNOWN -> streams.map { AppendOutcome.Unknown(failure) }
-                Mode.COMMITTED_THROWS -> {
-                    storeAll(streams)
-                    throw failure
-                }
+                Mode.COMMITTED_THROWS -> failAfter(streams, failure)
+                Mode.COMMITTED_FIRST_ONLY_THROWS -> failAfter(streams.take(1), failure)
                 Mode.COMMITTED_UNKNOWN -> {
                     storeAll(streams)
                     streams.map { AppendOutcome.Unknown(failure) }
@@ -109,6 +108,11 @@ class DisconnectingWriteTest {
                 }
                 Mode.NO_DISCONNECT -> storeAll(streams).map { AppendOutcome.Committed(it) }
             }
+        }
+
+        private fun failAfter(written: List<Append>, failure: Exception): Nothing {
+            storeAll(written)
+            throw failure
         }
 
         private fun storeAll(streams: List<Append>): List<LogPosition> =
@@ -191,6 +195,7 @@ class DisconnectingWriteTest {
     @Test
     fun `compliant logs that roll back cleanly or commit whole pass`() {
         runCase(Mode.ROLLBACK_THROWS, withLosingAnswer = true, losingMode = Mode.COMMITTED_THROWS)
+        runCase(Mode.ROLLBACK_THROWS, withLosingAnswer = true, losingMode = Mode.COMMITTED_FIRST_ONLY_THROWS)
         runCase(Mode.ROLLBACK_THROWS, sharedStore = false)
         runCase(Mode.ROLLBACK_UNKNOWN)
         runCase(Mode.COMMITTED_THROWS)

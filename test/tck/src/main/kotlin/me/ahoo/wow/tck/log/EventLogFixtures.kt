@@ -52,7 +52,8 @@ import kotlin.time.Duration.Companion.seconds
  * Every hook that can skip a case is abstract: a backend answers each, `null` or `false` where it has none, so that no
  * case is skipped because a backend did not say (#8430). [disconnectingWrite] and [removeEntry] are `open` with
  * skipping defaults (`null` and `false`) to keep published [EventLogSpec] subclasses source- and binary-compatible;
- * in-repo backend specs override them explicitly. Each skipped case names the hook in its reason.
+ * the PostgreSQL and MongoDB specs and `StoreTck` answer both hooks explicitly, while the remaining in-repo specs take
+ * the defaults until #11581. Each skipped case names the hook in its reason.
  *
  * The contract's cases come in families, one class each: [EventLogRecordCases], [EventLogAccessCases],
  * [EventLogEntryCases], [EventLogReadCases], [EventLogBatchCases], [EventLogWriterCases] and [EventLogVoidCases], then
