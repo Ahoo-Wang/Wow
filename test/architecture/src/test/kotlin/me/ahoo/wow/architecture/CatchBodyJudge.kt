@@ -242,7 +242,8 @@ internal class CatchBodyJudge(
         )
         private val NEUTRAL_VALUE = Regex(
             """null|false|true|Unit|0L?|Observation\.NONE|""" +
-                """(?:emptyList|emptySet|emptyMap|listOf|setOf|mapOf)(?:<.*>)?\s*\(\s*\)""",
+                """(?:emptyList|emptySet|emptyMap|emptyFlow|emptySequence|listOf|setOf|mapOf|flowOf|sequenceOf)""" +
+                """(?:<.*>)?\s*\(\s*\)""",
         )
     }
 }

@@ -286,6 +286,25 @@ object LogOnlyCatchRules {
             AllowedSite(1, RecordedIn.REPLY, "defers WowConfigurationException to WowConfigurationFailureAnalyzer"),
         ("$CATALOG_DOMAIN_MAIN/dataset/DatasetPins.kt" to "createdAgain") to
             AllowedSite(1, RecordedIn.REPLY, "returns false so dataset is marked NEEDS_REVISION with problems"),
+        ("$CATALOG_SERVER_MAIN/CatalogInserterWatcher.kt" to "releaseOnStop") to
+            AllowedSite(
+                1,
+                RecordedIn.CLEANUP_AFTER_OUTCOME,
+                "stop() cancelled the loop; INSERTERS_LEASE_GROUP lease expires on watchLeaseTtl",
+            ),
+        ("$CATALOG_SERVER_MAIN/CatalogWatcher.kt" to "releaseOnStop") to
+            AllowedSite(
+                1,
+                RecordedIn.CLEANUP_AFTER_OUTCOME,
+                "stop() cancelled the loop; WATCH_LEASE_GROUP lease expires on watchLeaseTtl",
+            ),
+        ("$CATALOG_SERVER_MAIN/CatalogWatcher.kt" to "start") to
+            AllowedSite(
+                1,
+                RecordedIn.HEALTH,
+                "look() marks every configured database failing in HealthSnapshot before throwing; " +
+                    "with none configured there is nothing to watch",
+            ),
         ("$CATALOG_SERVER_MAIN/DatasetPublicationWatcher.kt" to "withhold") to
             AllowedSite(1, RecordedIn.HEALTH, "caller records dataset in refused map surfaced by publications health"),
         ("$QUERY_MAIN/QueryGateway.kt" to "unlessUnavailable") to
@@ -359,10 +378,6 @@ object LogOnlyCatchRules {
             TrackedDefect(1, "tracked by #11565: a failed close of the catalog client is not even logged"),
 
         // Background upkeep whose failing rounds nothing but the log shows.
-        ("$CLICKHOUSE_MAIN/sink/ClickHouseSinks.kt" to "refreshOpenedSinks") to
-            TrackedDefect(1, "tracked by #11565: periodic sink.prepare() catch only logs; recheck failure not in health"),
-        ("$CLICKHOUSE_MAIN/sink/ClickHouseCatalogWriter.kt" to "addMissingColumns") to
-            TrackedDefect(1, "tracked by #11565: ALTER TABLE catch only logs throttled warn without setting issue"),
         ("$ES_MAIN/query/ElasticsearchRewrites.kt" to "isRunning") to
             TrackedDefect(1, "tracked by #11565: an unreadable task is taken as running, only to word a warning"),
         ("$MONGO_MAIN/MongoSharding.kt" to "tryCommand") to
@@ -383,26 +398,16 @@ object LogOnlyCatchRules {
             TrackedDefect(1, "tracked by #11565: peer greeting failure only logs via PeerGreetings; not in health/metrics"),
         ("$SPRING_CLOUD_MAIN/SpringCloudPeerDiscovery.kt" to "instancesOf") to
             TrackedDefect(1, "tracked by #11565: a failed registry read keeps the last targets, stale, and only logs"),
-        ("$CATALOG_CLIENT_MAIN/DatasetCatalogSubscriber.kt" to "persistLkg") to
-            TrackedDefect(1, "tracked by #11565: LKG disk write failure only logs; unsaved not in health"),
-        ("$CATALOG_SERVER_MAIN/CatalogInserterWatcher.kt" to "start") to
-            TrackedDefect(1, "tracked by #11565: non-caller CancellationException only logs without HealthSnapshot"),
-        ("$CATALOG_SERVER_MAIN/CatalogWatcher.kt" to "start") to
-            TrackedDefect(1, "tracked by #11565: non-caller CancellationException only logs without HealthSnapshot"),
-        ("$CATALOG_SERVER_MAIN/DatasetPublicationWatcher.kt" to "start") to
-            TrackedDefect(1, "tracked by #11565: sync() catch only logs; health stays UP once synced=true"),
         ("$CATALOG_SERVER_MAIN/DatasetReferenceActions.kt" to "manifestOf") to
             TrackedDefect(1, "tracked by #11565: a peer's unread Manifest lists no actions, as if it offered none"),
         ("$CATALOG_SERVER_MAIN/DatasetUpgradeRecompiler.kt" to "attempt") to
             TrackedDefect(1, "tracked by #11565: returns null on post-start recompile error without health/metric"),
         ("$CATALOG_SERVER_MAIN/DatasetUpgradeRecompiler.kt" to "published") to
             TrackedDefect(1, "tracked by #11565: returns emptySet() on QueryNotServedException without health/metric"),
-        ("$CATALOG_SERVER_MAIN/QueriedCatalogSources.kt" to "present") to
-            TrackedDefect(1, "tracked by #11565: returns emptySet() on QueryNotServedException without health/metric"),
-        ("$QUERY_MAIN/admission/AdaptiveQueryLimit.kt" to "evaluate") to
-            TrackedDefect(1, "tracked by #11565: background limit evaluation catch only logs with no health/metric"),
-        ("$QUERY_MAIN/dataset/QueryDatasets.kt" to "commitPrepared") to
-            TrackedDefect(1, "tracked by #11565: QueryDatasetListener commit catch only logs"),
+        ("$CATALOG_SERVER_MAIN/QueriedCatalogSources.kt" to "statesOf") to
+            TrackedDefect(1, "tracked by #11565: returns emptyFlow() on QueryNotServedException without health/metric"),
+        // AdaptiveQueryLimit.evaluate and QueryDatasets.commitPrepared record in-memory counters (#11577) so this
+        // scanner no longer flags them, but those counters are not yet wired to health/metrics (tracked by #11582).
         ("$QUERY_MAIN/observe/QueryObserver.kt" to "started") to
             TrackedDefect(1, "tracked by #11565: observer start failure only logs and returns Observation.NONE"),
         ("$QUERY_MAIN/observe/QueryObserver.kt" to "isolated") to
