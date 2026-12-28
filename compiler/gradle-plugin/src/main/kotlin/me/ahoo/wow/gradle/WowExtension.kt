@@ -174,12 +174,44 @@ abstract class WowExtension {
      * config before the project's own `detekt { config }` files on `detektMain`. Both tasks exclude
      * `<buildDir>/generated` (such as KSP-generated `*Model.kt` and `*StateProperties.kt`) without replacing user
      * exclusions. On split `me.ahoo.wow.service` modules that declare no aggregates of their own, `wowDetektPurity`
-     * skips automatically. Non-aggregate adapters in a domain module (such as `@ServiceRoute` handlers) that
-     * legitimately read a clock, random source, or JVM default can annotate locally with
-     * `@Suppress("ForbiddenMethodCall")` / `@file:Suppress("ForbiddenImport")` or exclude the file on
-     * `wowDetektPurity`. Set to `false` to opt out of the purity rules completely.
+     * skips automatically. Non-aggregate adapters in a domain module (such as `@ServiceRoute` handlers or
+     * infrastructure helpers) that legitimately read a clock, random source, or JVM default can be excluded via
+     * [detektPurityExcludes] or annotated locally with `@Suppress("ForbiddenMethodCall")` /
+     * `@file:Suppress("ForbiddenImport")`. Set to `false` to opt out of the purity rules completely.
      */
     abstract val detektPurity: Property<Boolean>
+
+    /**
+     * Path glob patterns excluded from Wow's aggregate `decide`- and state-purity detekt rules
+     * (`ForbiddenMethodCall` and `ForbiddenImport`) on both `wowDetektPurity` and `detektMain` (empty by default).
+     *
+     * ```kotlin
+     * wow {
+     *     detektPurityExcludes.add("sample/adapter/")
+     *     detektPurityExcludes.add("sample/infra/ClockHelper.kt")
+     * }
+     * ```
+     *
+     * Patterns are injected into Wow's purity rule `excludes:` lists in the generated purity config rather than
+     * removing files from `detektMain`, so the project's own detekt rules continue checking excluded adapters on
+     * `detektMain` while aggregate `decide` and state files stay strictly checked. On `detektMain`, if the project's
+     * own detekt config defines custom `methods:` under `ForbiddenMethodCall` or `imports:` under `ForbiddenImport`,
+     * Wow does not inject `detektPurityExcludes` into that rule so user-defined entries still run on excluded
+     * adapters; if the project's own detekt config defines `excludes:` on a purity rule, Detekt's config layering
+     * gives the project's `excludes:` precedence on `detektMain` (repeat excluded paths there if needed). Non-aggregate
+     * exclusions are explicit (never inferred by scanning source text for `@ServiceRoute`) so a file sharing a
+     * `@ServiceRoute` with aggregate state or helper logic cannot silently bypass purity checks.
+     *
+     * Accepts Detekt and Gradle path globs (double-star directory globs, `glob:` patterns, or relative paths such as
+     * `sample/adapter/` and `ClockAdapter.kt`). Leading `./` prefixes are stripped, a trailing `/` matches all files
+     * under that directory (a directory pattern needs a trailing `/`), a leading `/` denotes an absolute filesystem
+     * path, and relative patterns (including after `glob:`) are anchored so they match Detekt's absolute file paths.
+     * Because Detekt evaluates `excludes:` against absolute paths, any pattern that matches an entire main source root
+     * (for example `infra/` when the checkout lies under `/workspace/infra/...`, or a catch-all wildcard) fails the
+     * build instead of silently exempting aggregates; use a specific package subpath (such as `sample/infra/`) or set
+     * [detektPurity] to `false`. Blank, multiline, `regex:`, or syntactically invalid glob patterns also fail the build.
+     */
+    abstract val detektPurityExcludes: SetProperty<String>
 }
 
 /**

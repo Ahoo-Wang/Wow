@@ -17,6 +17,7 @@ import io.gitlab.arturbosch.detekt.Detekt
 import io.gitlab.arturbosch.detekt.extensions.DetektExtension
 import me.ahoo.test.asserts.assert
 import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
 import org.gradle.api.JavaVersion
 import org.gradle.api.Project
 import org.gradle.api.file.ConfigurableFileCollection
@@ -28,8 +29,10 @@ import org.gradle.testfixtures.ProjectBuilder
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Files
 
 /** In-process wiring tests for [DetektPurity] (#9279, #9545). */
 class DetektPurityTest {
@@ -45,6 +48,7 @@ class DetektPurityTest {
         project.pluginManager.hasPlugin(DetektPurity.DETEKT_PLUGIN_ID).assert().isFalse()
         project.tasks.findByName(DetektPurity.WRITE_CONFIG_TASK).assert().isNull()
         project.extensions.getByType(WowExtension::class.java).detektPurity.get().assert().isTrue()
+        project.extensions.getByType(WowExtension::class.java).detektPurityExcludes.get().assert().isEmpty()
     }
 
     @Test
@@ -370,6 +374,177 @@ class DetektPurityTest {
         File(badDir, "no-contexts.json").writeText("""{"format":1}""")
         File(badDir, "non-object-context.json").writeText("""{"contexts":["bad",{}]}""")
         DetektPurity.hasOwnAggregates(badDir).assert().isFalse()
+    }
+
+    @Test
+    fun `detektPurityExcludes renders normalized, deduplicated, YAML-safe excludes and respects user rule overrides`() {
+        val project = domainProject("purity-excludes")
+        project.pluginManager.apply(DetektPurity.DETEKT_PLUGIN_ID)
+        val userConfig = File(project.projectDir, "config/detekt.yml").apply {
+            parentFile.mkdirs()
+            writeText(
+                """
+                style:
+                  ForbiddenImport:
+                    active: true
+                    imports:
+                      - value: 'java.util.logging.*'
+                  ForbiddenMethodCall:
+                    active: true
+                    excludes:
+                      - '**/other/**'
+                """.trimIndent(),
+            )
+        }
+        val detektExt = project.extensions.getByType(DetektExtension::class.java)
+        detektExt.config.setFrom(userConfig)
+        val extension = project.extensions.getByType(WowExtension::class.java)
+        extension.detektPurityExcludes.addAll(
+            listOf("**/adapter/**", "./sample/infra/", "ClockHelper.kt", "**/O'BrienAdapter.kt"),
+        )
+        extension.detektPurityExcludes.addAll(listOf("build/generated/**", "**/build/generated/**", "glob:custom/**"))
+
+        val writeTask = project.tasks.getByName(DetektPurity.WRITE_CONFIG_TASK) as DetektPurity.WriteDetektPurityConfig
+        writeTask.write()
+        val rendered = writeTask.outputFile.get().asFile.readText(Charsets.UTF_8)
+        val expectedBlock = """
+            |    excludes:
+            |      - '**/build/generated/**'
+            |      - '**/ClockHelper.kt'
+            |      - '**/O''BrienAdapter.kt'
+            |      - '**/adapter/**'
+            |      - '**/sample/infra/**'
+            |      - 'glob:**/custom/**'
+        """.trimMargin()
+        rendered.split(expectedBlock).size.assert().isEqualTo(3)
+        rendered.assert().contains("detektPurityExcludes")
+
+        val writeMainTask = project.tasks.getByName(DetektPurity.WRITE_MAIN_CONFIG_TASK) as
+            DetektPurity.WriteDetektPurityConfig
+        writeMainTask.write()
+        writeMainTask.outputFile.get().asFile.readText(Charsets.UTF_8).split(expectedBlock).size.assert().isEqualTo(2)
+
+        val detektMain = project.tasks.getByName(DetektPurity.DETEKT_MAIN_TASK) as Detekt
+        detektMain.config.files.map { it.canonicalFile }.assert().containsExactly(
+            writeMainTask.outputFile.get().asFile.canonicalFile,
+            userConfig.canonicalFile,
+        )
+        DetektPurity.WarnDisabledPurityRules(
+            extension.detektPurity,
+            detektExt.config,
+            extension.detektPurityExcludes,
+        ).execute(detektMain)
+    }
+
+    @Test
+    fun `normalizeExcludePattern, inspectUserPurityRules, renderConfig, and validateExcludeReach handle edge cases`() {
+        DetektPurityConfig.normalizeExcludePattern("**/adapter/**").assert().isEqualTo("**/adapter/**")
+        DetektPurityConfig.normalizeExcludePattern("**/adapter/").assert().isEqualTo("**/adapter/**")
+        DetektPurityConfig.normalizeExcludePattern("sample/adapter/**").assert().isEqualTo("**/sample/adapter/**")
+        DetektPurityConfig.normalizeExcludePattern("./sample/adapter/").assert().isEqualTo("**/sample/adapter/**")
+        DetektPurityConfig.normalizeExcludePattern("ClockAdapter.kt").assert().isEqualTo("**/ClockAdapter.kt")
+        DetektPurityConfig.normalizeExcludePattern("**Adapter.kt").assert().isEqualTo("**Adapter.kt")
+        DetektPurityConfig.normalizeExcludePattern("/abs/path/Adapter.kt").assert().isEqualTo("/abs/path/Adapter.kt")
+        DetektPurityConfig.normalizeExcludePattern("C:/proj/adapter/**").assert().isEqualTo("C:/proj/adapter/**")
+        DetektPurityConfig.normalizeExcludePattern("glob:**/adapter/**").assert().isEqualTo("glob:**/adapter/**")
+        DetektPurityConfig.normalizeExcludePattern("glob:./sample/adapter/").assert()
+            .isEqualTo("glob:**/sample/adapter/**")
+
+        val inspected = DetektPurityConfig.inspectUserPurityRules(
+            """
+            style:
+              ForbiddenMethodCall:
+                active: true
+                methods:
+                  - value: 'kotlin.io.println'
+              ForbiddenImport:
+                active: true
+                excludes:
+                  - '**/other/**'
+            """.trimIndent(),
+        )
+        inspected.disabledRules.assert().isEmpty()
+        inspected.overriddenTargetRules.assert().containsExactly(DetektPurityConfig.FORBIDDEN_METHOD_CALL)
+        inspected.overriddenExcludeRules.assert().containsExactly(DetektPurityConfig.FORBIDDEN_IMPORT)
+
+        // Template returned verbatim when excludes are empty or only duplicate generated sources.
+        val sampleTemplate = "ForbiddenMethodCall:\n      - '**/build/generated/**'\n" +
+            "ForbiddenImport:\n      - '**/build/generated/**'\n"
+        DetektPurityConfig.renderConfig(sampleTemplate, emptyList()).assert().isEqualTo(sampleTemplate)
+        DetektPurityConfig.renderConfig(sampleTemplate, listOf("build/generated/**", "glob:**/build/generated/**"))
+            .assert().isEqualTo(sampleTemplate)
+
+        assertThrows<IllegalArgumentException> { DetektPurityConfig.normalizeExcludePattern("") }
+        assertThrows<IllegalArgumentException> { DetektPurityConfig.normalizeExcludePattern("   ") }
+        assertThrows<IllegalArgumentException> { DetektPurityConfig.normalizeExcludePattern("./") }
+        assertThrows<IllegalArgumentException> { DetektPurityConfig.normalizeExcludePattern("**/a\n**/b") }
+        assertThrows<IllegalArgumentException> { DetektPurityConfig.normalizeExcludePattern("**/a\r**/b") }
+        assertThrows<IllegalArgumentException> { DetektPurityConfig.normalizeExcludePattern("regex:.*Adapter\\.kt") }
+        assertThrows<IllegalArgumentException> { DetektPurityConfig.normalizeExcludePattern("glob:   ") }
+        assertThrows<IllegalArgumentException> { DetektPurityConfig.normalizeExcludePattern("**/[unclosed") }
+        assertThrows<IllegalStateException> {
+            DetektPurityConfig.renderConfig(
+                "ForbiddenMethodCall:\n      - '**/build/generated/**'\n",
+                listOf("**/adapter/**"),
+            )
+        }
+
+        // validateExcludeReach rejects patterns matching an ancestor directory or whole source root.
+        val root = File(directory, "infra/shop/src/main/kotlin").apply { mkdirs() }
+        DetektPurityConfig.validateExcludeReach(emptyList(), listOf(root))
+        DetektPurityConfig.validateExcludeReach(listOf("sample/infra/"), listOf(root))
+        assertThrows<GradleException> { DetektPurityConfig.validateExcludeReach(listOf("infra/"), listOf(root)) }
+        assertThrows<GradleException> { DetektPurityConfig.validateExcludeReach(listOf("**/*.kt"), listOf(root)) }
+    }
+
+    @Test
+    fun `inspectUserPurityRules handles inline maps, quoted keys, anchors, and aliases and ValidatePurityExcludes guards symlinks`() {
+        val inlineYaml = """
+            style:
+              ForbiddenImport: { active: true, imports: [{ value: 'java.util.logging.*' }] }
+              'ForbiddenMethodCall': { "active": false, 'methods': [], 'excludes': ['**/a/**'] }
+        """.trimIndent()
+        val inlineOverrides = DetektPurityConfig.inspectUserPurityRules(inlineYaml)
+        inlineOverrides.disabledRules.assert().containsExactly(DetektPurityConfig.FORBIDDEN_METHOD_CALL)
+        inlineOverrides.overriddenTargetRules.assert()
+            .containsExactlyInAnyOrder(DetektPurityConfig.FORBIDDEN_IMPORT, DetektPurityConfig.FORBIDDEN_METHOD_CALL)
+        inlineOverrides.overriddenExcludeRules.assert().containsExactly(DetektPurityConfig.FORBIDDEN_METHOD_CALL)
+
+        val quotedAndAnchored = """
+            style:
+              "ForbiddenImport": &shared # inline comment
+                "imports":
+                  - value: 'java.util.logging.*'
+              ForbiddenMethodCall: *shared
+        """.trimIndent()
+        DetektPurityConfig.inspectUserPurityRules(quotedAndAnchored).overriddenTargetRules.assert()
+            .containsExactlyInAnyOrder(DetektPurityConfig.FORBIDDEN_IMPORT, DetektPurityConfig.FORBIDDEN_METHOD_CALL)
+
+        // ValidatePurityExcludes probes unresolved symlink paths so a symlinked `infra` root is refused too (#11543).
+        val realRoot = File(directory, "real-mod/src/main/kotlin").apply { mkdirs() }
+        val linkParent = File(directory, "linked").apply { mkdirs() }
+        val linkPath = File(linkParent, "infra").toPath()
+        val symlink = Files.createSymbolicLink(linkPath, realRoot.parentFile.parentFile.toPath())
+        val linkedSrcRoot = File(symlink.toFile(), "src/main/kotlin")
+
+        val project = domainProject("validate-action")
+        project.pluginManager.apply(DetektPurity.DETEKT_PLUGIN_ID)
+        val extension = project.extensions.getByType(WowExtension::class.java)
+        val detektMain = project.tasks.getByName(DetektPurity.DETEKT_MAIN_TASK) as Detekt
+        val generatedDir = project.layout.buildDirectory.dir(DetektPurity.GENERATED_DIRECTORY)
+        val action = DetektPurity.ValidatePurityExcludes(
+            extension.detektPurity,
+            extension.detektPurityExcludes,
+            project.files(linkedSrcRoot, generatedDir.get().asFile),
+            generatedDir,
+        )
+        action.execute(detektMain) // empty excludes -> no-op
+        extension.detektPurityExcludes.add("sample/adapter/")
+        action.execute(detektMain) // narrow exclude -> passes
+        extension.detektPurityExcludes.set(listOf("glob:infra/"))
+        assertThrows<GradleException> { action.execute(detektMain) }
+        extension.detektPurity.set(false)
+        action.execute(detektMain) // disabled -> no-op
     }
 
     abstract class ConfigOnlyTask : DefaultTask() {

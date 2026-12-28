@@ -26,13 +26,18 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileCollection
 import org.gradle.api.file.FileTreeElement
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.file.SourceDirectorySet
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
+import org.gradle.api.provider.SetProperty
 import org.gradle.api.specs.Spec
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.SourceTask
@@ -54,7 +59,10 @@ import java.io.File
  * On split `me.ahoo.wow.service` modules that declare zero aggregates in their own Manifest fragment (such as a server
  * module whose aggregates live in a separate `-domain` module), [PURITY_TASK] skips automatically so server wiring and
  * background watchers are not stopped; single-module `me.ahoo.wow.service` projects with aggregates and all
- * `me.ahoo.wow` domain modules are checked. Setting [WowExtension.detektPurity] to `false` opts out completely.
+ * `me.ahoo.wow` domain modules are checked. [WowExtension.detektPurityExcludes] injects explicit path glob exclusions
+ * into both purity rules (`ForbiddenMethodCall` and `ForbiddenImport`) in the generated config so non-aggregate
+ * adapters are exempted consistently across [PURITY_TASK] and `detektMain` without silencing unrelated user detekt
+ * rules on `detektMain`. Setting [WowExtension.detektPurity] to `false` opts out completely.
  *
  * The plugin carries no compile or runtime dependency on Detekt: it reacts only when `io.gitlab.arturbosch.detekt` is
  * applied and accesses Detekt task/extension properties reflectively (preferring Detekt's `jvmTarget` convention
@@ -68,8 +76,10 @@ internal object DetektPurity {
     const val DETEKT_MAIN_TASK = "detektMain"
     const val PURITY_TASK = "wowDetektPurity"
     const val WRITE_CONFIG_TASK = "writeWowDetektPurityConfig"
+    const val WRITE_MAIN_CONFIG_TASK = "writeWowDetektMainPurityConfig"
     const val RESOURCE_PATH = "/META-INF/wow/detekt-purity.yml"
     const val OUTPUT_FILE = "wow/detekt-purity.yml"
+    const val MAIN_OUTPUT_FILE = "wow/detekt-main-purity.yml"
     const val REPORTS_DIR = "reports/detekt/wow-purity"
     const val GENERATED_DIRECTORY = "generated"
     const val GENERATED_SOURCES_PATTERN = "**/build/generated/**"
@@ -82,11 +92,13 @@ internal object DetektPurity {
     }
 
     /**
-     * Sets [WowExtension.detektPurity] convention to `true`, attaches Wow's purity rules to `detektMain`, and
-     * registers [PURITY_TASK] wired into `check` whenever the Detekt plugin is applied to [project].
+     * Sets [WowExtension.detektPurity] convention to `true` and [WowExtension.detektPurityExcludes] to empty,
+     * attaches Wow's purity rules to `detektMain`, and registers [PURITY_TASK] wired into `check` whenever the
+     * Detekt plugin is applied to [project].
      */
     fun register(project: Project, extension: WowExtension, service: Boolean) {
         extension.detektPurity.convention(true)
+        extension.detektPurityExcludes.convention(emptySet())
         project.pluginManager.withPlugin(DETEKT_PLUGIN_ID) {
             configure(project, extension, service)
         }
@@ -96,21 +108,60 @@ internal object DetektPurity {
         val writeConfig = project.tasks.register(WRITE_CONFIG_TASK, WriteDetektPurityConfig::class.java) { task ->
             task.description = "Writes Wow's bundled aggregate decide-purity detekt configuration."
             task.content.convention(bundledYaml)
+            task.excludes.set(extension.detektPurityExcludes)
             task.outputFile.set(project.layout.buildDirectory.file(OUTPUT_FILE))
         }
+        val extensionConfig = project.extensions.findByName(DETEKT_EXTENSION)?.let(::configOf)
         val enabledFiles: FileCollection = project.files(writeConfig.flatMap { it.outputFile })
         val emptyFiles: FileCollection = project.files()
         val purityFiles: Provider<FileCollection> = extension.detektPurity.map { enabled ->
             if (enabled) enabledFiles else emptyFiles
         }
-        val extensionConfig = project.extensions.findByName(DETEKT_EXTENSION)?.let(::configOf)
+        val mainPurityFiles: Provider<FileCollection> = if (extensionConfig != null) {
+            val writeMainConfig = project.tasks.register(
+                WRITE_MAIN_CONFIG_TASK,
+                WriteDetektPurityConfig::class.java,
+            ) { task ->
+                task.description = "Writes Wow's aggregate decide-purity detekt configuration for detektMain."
+                task.content.convention(bundledYaml)
+                task.excludes.set(extension.detektPurityExcludes)
+                task.userConfig.from(extensionConfig)
+                task.outputFile.set(project.layout.buildDirectory.file(MAIN_OUTPUT_FILE))
+            }
+            val emptyFilesProvider: Provider<FileCollection> = project.provider { emptyFiles }
+            val mainEnabledFiles: FileCollection = project.files(writeMainConfig.flatMap { it.outputFile })
+            val activeMainFiles: Provider<FileCollection> = extension.detektPurityExcludes.map { excludes ->
+                if (excludes.isEmpty()) enabledFiles else mainEnabledFiles
+            }
+            extension.detektPurity.flatMap { enabled ->
+                if (enabled) activeMainFiles else emptyFilesProvider
+            }
+        } else {
+            purityFiles
+        }
         val generatedDir = project.layout.buildDirectory.dir(GENERATED_DIRECTORY)
+        val mainSourceRoots = mainSourceDirectoriesOf(project)
         project.tasks.configureEach { task ->
             if (task.name == DETEKT_MAIN_TASK) {
-                attach(task, purityFiles, extensionConfig, generatedDir, extension.detektPurity)
+                attach(
+                    task = task,
+                    purityFiles = mainPurityFiles,
+                    extensionConfig = extensionConfig,
+                    generatedDir = generatedDir,
+                    detektPurity = extension.detektPurity,
+                    detektPurityExcludes = extension.detektPurityExcludes,
+                    sourceRoots = mainSourceRoots,
+                )
             }
         }
-        registerPurityTask(project, extension, service, purityFiles, generatedDir)
+        registerPurityTask(project, extension, service, purityFiles, generatedDir, mainSourceRoots)
+    }
+
+    private fun mainSourceDirectoriesOf(project: Project): FileCollection {
+        val main = project.extensions.getByType(SourceSetContainer::class.java)
+            .getByName(SourceSet.MAIN_SOURCE_SET_NAME)
+        return (main.extensions.findByName("kotlin") as? SourceDirectorySet)?.sourceDirectories
+            ?: main.allJava.sourceDirectories
     }
 
     private fun registerPurityTask(
@@ -119,6 +170,7 @@ internal object DetektPurity {
         service: Boolean,
         purityFiles: Provider<FileCollection>,
         generatedDir: Provider<Directory>,
+        mainSourceRoots: FileCollection,
     ) {
         val taskClass = detektTaskClass(project)
         val main = project.extensions.getByType(SourceSetContainer::class.java)
@@ -146,6 +198,14 @@ internal object DetektPurity {
             invokeGetter<Property<File>>(task, "getReportsDir").set(reportsDir)
             task.setSource(mainSources)
             excludeGeneratedSources(task, generatedDir)
+            task.doFirst(
+                ValidatePurityExcludes(
+                    extension.detektPurity,
+                    extension.detektPurityExcludes,
+                    mainSourceRoots,
+                    generatedDir,
+                ),
+            )
             if (service) {
                 task.dependsOn(GENERATE_FRAGMENT_TASK)
             }
@@ -176,15 +236,20 @@ internal object DetektPurity {
         extensionConfig: ConfigurableFileCollection?,
         generatedDir: Provider<Directory>,
         detektPurity: Provider<Boolean>? = null,
+        detektPurityExcludes: Provider<Set<String>>? = null,
+        sourceRoots: FileCollection? = null,
     ) {
         val taskConfig = configOf(task) ?: return
         if (extensionConfig != null) {
             taskConfig.setFrom(purityFiles, extensionConfig)
             if (detektPurity != null) {
-                task.doFirst(WarnDisabledPurityRules(detektPurity, extensionConfig))
+                task.doFirst(WarnDisabledPurityRules(detektPurity, extensionConfig, detektPurityExcludes))
             }
         } else {
             taskConfig.from(purityFiles)
+        }
+        if (detektPurity != null && detektPurityExcludes != null && sourceRoots != null) {
+            task.doFirst(ValidatePurityExcludes(detektPurity, detektPurityExcludes, sourceRoots, generatedDir))
         }
         if (task is SourceTask) {
             excludeGeneratedSources(task, generatedDir)
@@ -231,52 +296,66 @@ internal object DetektPurity {
      * Returns any Wow decide-purity rule (`ForbiddenMethodCall`, `ForbiddenImport`) explicitly set `active: false` in
      * a Detekt YAML file (#9833).
      */
-    internal fun disabledPurityRules(yaml: String): Set<String> {
-        val disabled = LinkedHashSet<String>()
-        var currentRule: String? = null
-        var ruleIndent = -1
-        for (rawLine in yaml.lineSequence()) {
-            val trimmed = rawLine.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
-            val indent = rawLine.takeWhile { it == ' ' || it == '\t' }.length
-            if (currentRule != null && indent <= ruleIndent) {
-                currentRule = null
-                ruleIndent = -1
-            }
-            val ruleMatch = PURITY_RULE_HEADER.matchEntire(rawLine)
-            if (ruleMatch != null) {
-                currentRule = ruleMatch.groupValues[2]
-                ruleIndent = ruleMatch.groupValues[1].length
-            } else if (currentRule != null && ACTIVE_FALSE.matches(rawLine)) {
-                disabled += currentRule
-            }
-        }
-        return disabled
-    }
+    internal fun disabledPurityRules(yaml: String): Set<String> =
+        DetektPurityConfig.inspectUserPurityRules(yaml).disabledRules
 
-    /** Configuration-cache safe action warning when a user detekt config disables Wow's purity rules (#9833). */
+    /**
+     * Configuration-cache safe action warning when a user detekt config disables Wow's purity rules (#9833) or
+     * overrides a purity rule's `excludes:` while [detektPurityExcludes] is non-empty (#11543).
+     */
     internal class WarnDisabledPurityRules(
         private val detektPurity: Provider<Boolean>,
         private val userConfig: ConfigurableFileCollection,
+        private val detektPurityExcludes: Provider<Set<String>>? = null,
     ) : Action<Task> {
         override fun execute(task: Task) {
             if (!detektPurity.getOrElse(true)) return
+            val hasExcludes = detektPurityExcludes?.getOrElse(emptySet())?.isNotEmpty() == true
             userConfig.files.filter { it.isFile }.forEach { file ->
-                val disabled = disabledPurityRules(file.readText(Charsets.UTF_8))
-                if (disabled.isNotEmpty()) {
+                val overrides = DetektPurityConfig.inspectUserPurityRules(file.readText(Charsets.UTF_8))
+                if (overrides.disabledRules.isNotEmpty()) {
                     task.logger.warn(
                         "Wow decide-purity detekt rules {} are set active: false in {}; re-enable them to keep " +
                             "aggregate decide-purity checks active, or set wow { detektPurity = false } to opt out.",
-                        disabled.joinToString(),
+                        overrides.disabledRules.joinToString(),
                         file.path,
+                    )
+                }
+                val shadowedExcludes = overrides.overriddenExcludeRules -
+                    overrides.overriddenTargetRules -
+                    overrides.disabledRules
+                if (hasExcludes && shadowedExcludes.isNotEmpty()) {
+                    task.logger.warn(
+                        "User detekt config {} defines excludes: for {}, which overrides wow.detektPurityExcludes on " +
+                            "detektMain; repeat excluded paths there if needed on detektMain.",
+                        file.path,
+                        shadowedExcludes.joinToString(),
                     )
                 }
             }
         }
     }
 
-    private val PURITY_RULE_HEADER = Regex("""^(\s*)(ForbiddenMethodCall|ForbiddenImport)\s*:\s*(?:#.*)?$""")
-    private val ACTIVE_FALSE = Regex("""^\s*active\s*:\s*false\b(?:\s*#.*)?$""")
+    /**
+     * Configuration-cache safe action verifying that no pattern in [detektPurityExcludes] matches an entire non-generated
+     * main source root on this checkout (#11543).
+     */
+    internal class ValidatePurityExcludes(
+        private val detektPurity: Provider<Boolean>,
+        private val detektPurityExcludes: Provider<Set<String>>,
+        private val sourceRoots: FileCollection,
+        private val generatedDir: Provider<Directory>,
+    ) : Action<Task> {
+        override fun execute(task: Task) {
+            if (!detektPurity.getOrElse(true)) return
+            val patterns = detektPurityExcludes.getOrElse(emptySet())
+            if (patterns.isEmpty()) return
+            val generatedPath = generatedDir.get().asFile.canonicalFile.toPath()
+            val nonGenerated = sourceRoots.files.filterNot { it.canonicalFile.toPath().startsWith(generatedPath) }
+            val existing = nonGenerated.filter { it.isDirectory }
+            DetektPurityConfig.validateExcludeReach(patterns, existing.ifEmpty { nonGenerated })
+        }
+    }
 
     /**
      * Additively excludes generated sources under [generatedDir] from [task] without overwriting user-defined
@@ -399,20 +478,35 @@ internal object DetektPurity {
         }
     }
 
-    /** Writes the bundled `detekt-purity.yml` to [outputFile] on demand; configuration-cache compatible. */
+    /** Writes the bundled `detekt-purity.yml` (with any [excludes]) to [outputFile] on demand; configuration-cache compatible. */
     @CacheableTask
     internal abstract class WriteDetektPurityConfig : DefaultTask() {
         @get:Input
         abstract val content: Property<String>
+
+        @get:Input
+        abstract val excludes: SetProperty<String>
+
+        @get:InputFiles
+        @get:PathSensitive(PathSensitivity.RELATIVE)
+        abstract val userConfig: ConfigurableFileCollection
 
         @get:OutputFile
         abstract val outputFile: RegularFileProperty
 
         @TaskAction
         fun write() {
+            val skipRules = userConfig.files
+                .filter { it.isFile }
+                .flatMapTo(LinkedHashSet()) { file ->
+                    DetektPurityConfig.inspectUserPurityRules(file.readText(Charsets.UTF_8)).overriddenTargetRules
+                }
             val file = outputFile.get().asFile
             file.parentFile.mkdirs()
-            file.writeText(content.get(), Charsets.UTF_8)
+            file.writeText(
+                DetektPurityConfig.renderConfig(content.get(), excludes.get(), skipRules),
+                Charsets.UTF_8,
+            )
         }
     }
 }
