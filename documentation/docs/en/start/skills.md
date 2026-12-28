@@ -23,7 +23,7 @@ Install the `ahoo-wow-skills` plugin with your agent's plugin manager (for Wow 9
 **Option 2 — Copy directly into your project's skills directory (pinned to your Wow tag):**
 
 ```bash
-git clone --depth 1 --branch v10.0.0-rc.33 https://github.com/Ahoo-Wang/Wow.git /tmp/wow-skills
+git clone --depth 1 --branch v10.0.0-rc.34 https://github.com/Ahoo-Wang/Wow.git /tmp/wow-skills
 mkdir -p .claude/skills
 for skill in wow-develop wow-operate wow-client wow-data-query wow-view-definition wow-view-host wow-migrate; do
   cp -R "/tmp/wow-skills/skills/$skill" ".claude/skills/$skill"

@@ -9,7 +9,7 @@ outline: deep
 在 Wow 中，你只需用纯 Kotlin 编写领域模型：命令、事件、状态与做出决定的聚合。编译器会在构建期将它们绑定为内核模型与 Manifest，Spring Boot 宿主据此自动提供 HTTP 路由、参数校验、RFC 9457 错误响应与快照查询——无需手写控制器或仓储层。
 
 ::: warning 预发布版本
-Wow 10.0.0-rc.33 为预发布版本。在 10.0.0 正式发布前，API、配置项与存储格式仍可能调整。
+Wow 10.0.0-rc.34 为预发布版本。在 10.0.0 正式发布前，API、配置项与存储格式仍可能调整。
 :::
 
 ## 方式 A：两分钟直接跑起来 {#option-a-run-it-in-two-minutes}
@@ -57,7 +57,7 @@ rootProject.name = "bank"
 plugins {
     kotlin("jvm") version "2.4.21"
     // 单模块服务插件：自动配置 KSP + wow-compiler、wow-bom、wow-kernel 与服务 Manifest。
-    id("me.ahoo.wow.service") version "10.0.0-rc.33"
+    id("me.ahoo.wow.service") version "10.0.0-rc.34"
     application
 }
 
@@ -94,7 +94,7 @@ tasks.test {
 }
 ```
 
-Wow 插件连同 marker 一起发布到 Maven Central，因此 `pluginManagement` 必须包含 `mavenCentral()`。预发布版本需填写确切版本号（`10.0.0-rc.33`）。
+Wow 插件连同 marker 一起发布到 Maven Central，因此 `pluginManagement` 必须包含 `mavenCentral()`。预发布版本需填写确切版本号（`10.0.0-rc.34`）。
 
 ### 2. 编写命令与事件 {#_2-write-the-commands-and-events}
 

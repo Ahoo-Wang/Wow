@@ -23,7 +23,7 @@ description: 安装七个 Wow 10 Agent Skills，让 AI 编程与运维 Agent 交
 **方式二：按精确版本 tag 复制到项目的 Skills 目录**
 
 ```bash
-git clone --depth 1 --branch v10.0.0-rc.33 https://github.com/Ahoo-Wang/Wow.git /tmp/wow-skills
+git clone --depth 1 --branch v10.0.0-rc.34 https://github.com/Ahoo-Wang/Wow.git /tmp/wow-skills
 mkdir -p .claude/skills
 for skill in wow-develop wow-operate wow-client wow-data-query wow-view-definition wow-view-host wow-migrate; do
   cp -R "/tmp/wow-skills/skills/$skill" ".claude/skills/$skill"
