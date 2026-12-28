@@ -20,6 +20,7 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.RejectionBinding
 import me.ahoo.wow.runtime.node.InMemoryBackends
+import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -90,6 +91,11 @@ class ReceiptsGrowthTest : CommandIntakeFixtures() {
         eventually { topics.messages(RECEIPTS).size == 3 }
         topics.offsets(RECEIPTS, replyTo.partition).end.assert().isEqualTo(3L)
 
+        // Wait until the restarted node owns the partition and has read through c-grown (holding it back behind the
+        // parked entry), so the retry runs immediately on the worker rather than queueing a scan request.
+        receiptsRead(topics, RECEIPTS, salesBackends.backends(SALES).checkpoints, SALES_SERVICE, SALES)
+        eventually { after.parked.owns(RECEIPTS_SUBSCRIPTION, order) }
+
         // The parked one is where it was, and may still be retried: no start on the grown topic moved it.
         val parked = checkNotNull(ledger.parked(RECEIPTS_SUBSCRIPTION, order))
         parked.partition.assert().isEqualTo(replyTo.partition)
@@ -97,7 +103,7 @@ class ReceiptsGrowthTest : CommandIntakeFixtures() {
         handled.assert().containsExactly(sent.id)
 
         failing = false
-        after.parked.retry(RECEIPTS_SUBSCRIPTION, order)
+        after.parked.retry(RECEIPTS_SUBSCRIPTION, order).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
         eventually { ledger.parked(RECEIPTS_SUBSCRIPTION, order) == null && handled.size == 3 }
         handled.assert().containsExactly(sent.id, "c-parked", "c-grown")
     }

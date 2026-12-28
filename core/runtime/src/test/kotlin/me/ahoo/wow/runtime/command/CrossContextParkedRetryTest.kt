@@ -243,7 +243,12 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
 
             val order = ORDER.ref(TENANT, "o-hold")
             sales.place("o-hold", AVAILABLE + 1)
-            eventually { ledger.parked(SAGA_SUBSCRIPTION, order) != null }
+            // Wait for the PARKED notice, which fires only after DerivingPark.holdBack has registered the parking on
+            // the deriving worker so later commits are held back in memory rather than racing with the ledger write.
+            eventually {
+                ledger.parked(SAGA_SUBSCRIPTION, order) != null &&
+                    notices.any { it.kind == ParkedNotice.Kind.PARKED && it.entry.ref == order }
+            }
             seenVersions.assert().containsExactly(1)
 
             // Commit version 2 while version 1 is parked: held back by the deriving subscription's worker.
@@ -286,7 +291,10 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
 
             val order = ORDER.ref(TENANT, "o-race")
             sales.place("o-race", AVAILABLE + 1)
-            eventually { ledger.parked(SAGA_SUBSCRIPTION, order) != null }
+            eventually {
+                ledger.parked(SAGA_SUBSCRIPTION, order) != null &&
+                    notices.any { it.kind == ParkedNotice.Kind.PARKED && it.entry.ref == order }
+            }
             sales.context(SALES).coordinator.execute(
                 sales.context(SALES).models.first(),
                 Command("confirm-o-race", "confirm-o-race", order, ConfirmOrder(), wait = WaitPlan.COMMITTED),
