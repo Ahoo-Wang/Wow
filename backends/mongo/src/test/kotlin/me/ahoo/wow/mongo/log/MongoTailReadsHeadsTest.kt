@@ -408,7 +408,6 @@ class MongoTailReadsHeadsTest {
         count: Int,
         initiallyKnown: Int = count,
         mongos: Boolean = false,
-        maxUnions: Int = UNIONS,
         cold: Boolean = false,
     ) {
         val types = (0 until count).map { AggregateType(context, "agg$it") }
@@ -496,7 +495,6 @@ class MongoTailReadsHeadsTest {
             committedRegistry = committedRegistry,
             context = context,
             mongos = mongos,
-            maxUnions = maxUnions,
         )
     }
 

@@ -14,19 +14,14 @@
 package me.ahoo.wow.mongo.log
 
 import com.mongodb.client.MongoCollection
-import com.mongodb.client.model.Aggregates
-import com.mongodb.client.model.Field
-import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Projections
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.BRANCH
+import me.ahoo.wow.mongo.forEachClosing
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_SEALED
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_TO
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.positionId
 import org.bson.Document
+import org.bson.conversions.Bson
 
 /**
  * The frontier of a partition ([MongoEventLog.frontier]): its head, or the sequence before the first one at or below
@@ -50,16 +45,12 @@ internal class MongoFrontier(
     private val collections: MongoLogCollections,
     private val sequencer: MongoSequencer,
     private val window: Int,
-    /** Maximum `$unionWith` branches per aggregation, keeping every pipeline below MongoDB's 1,000-stage limit (#8872). */
-    private val maxUnions: Int = UNIONS,
     /** The head of a partition ([MongoTailReads.headOf]): read first. */
     private val headOf: (Int) -> Long?,
 ) {
     fun frontierOf(partition: Int): Long {
         val head = headOf(partition) ?: return 0L
-        val counter = committedCounters.find(Filters.eq(ID, partition))
-            .projection(Projections.include(MongoSequencer.BLOCKS, SEQUENCE))
-            .first()
+        val counter = committedCounters.counterOf(partition)
         val cap = minOf(head, counter?.getLong(SEQUENCE) ?: 0L)
         val open = sequencer.openBlocks(counter).filter { it.from <= cap }
         if (open.isEmpty()) {
@@ -79,28 +70,20 @@ internal class MongoFrontier(
 
     /**
      * The first sequence after [last] that the documents of `last + 1 .. end` do not settle: the counter of
-     * [partition] first, then each known collection's streams and placeholders there, by position alone, in one
-     * aggregation, as [MongoTailReads.read] reads a window. A seal's placeholder is not final while the counter lists
-     * a block that holds it, or past the counter's own sequence ([sealing]).
+     * [partition] first, then each known collection's streams and placeholders there, by position alone, a `find`
+     * each ([MongoWindow]), as [MongoTailReads.read] reads a window. A seal's placeholder is not final while the
+     * counter lists a block that holds it, or past the counter's own sequence ([sealing]).
      */
     private fun settledThrough(partition: Int, last: Long, end: Long): Long {
-        val range = Filters.and(
-            Filters.eq(PARTITION, partition),
-            Filters.gt(ID, positionId(partition, last)),
-            Filters.lte(ID, positionId(partition, end)),
-        )
-        val position = Projections.include(SEQUENCE, GAP, GAP_TO)
-        val branchStages =
-            listOf(Aggregates.match(range), Aggregates.project(position), Aggregates.addFields(Field(BRANCH, 0)))
+        val counter = committedCounters.counterOf(partition)
+        val positions = MongoWindow(partition, last, end)
         val streams = HashSet<Long>()
         val gaps = HashMap<Long, Long>()
         val sealed = HashSet<Long>()
-        var counter: Document? = null
-        for ((batchIndex, batch) in collectionBatches(collections.known(), maxUnions).withIndex()) {
-            settledBatch(partition, batchIndex, batch, branchStages).forEach { document ->
+        for (collection in collections.known()) {
+            positions.of(collection).projection(POSITION).forEachClosing { document ->
                 val sequence = document.getLong(SEQUENCE)
                 when {
-                    document[BRANCH] == null -> counter = document
                     document.getString(GAP) == GAP_SEALED -> sealed += sequence
                     document.containsKey(GAP) -> gaps.merge(sequence, document.getLong(GAP_TO) ?: sequence, ::maxOf)
                     else -> streams += sequence
@@ -120,20 +103,8 @@ internal class MongoFrontier(
         }
     }
 
-    private fun settledBatch(
-        partition: Int,
-        batchIndex: Int,
-        batch: List<AggregateCollection>,
-        branchStages: List<org.bson.conversions.Bson>,
-    ): Iterable<Document> = if (batchIndex == 0) {
-        val pipeline = listOf(
-            Aggregates.match(Filters.eq(ID, partition)),
-            Aggregates.project(
-                Projections.fields(Projections.excludeId(), Projections.include(MongoSequencer.BLOCKS, SEQUENCE)),
-            ),
-        ) + batch.map { collection -> Aggregates.unionWith(collection.name, branchStages) }
-        committedCounters.aggregate(pipeline)
-    } else {
-        aggregateCollectionBatch(batch, baseIndex = 0) { _, _ -> branchStages }
+    private companion object {
+        /** What settles a sequence: a stream there, or a placeholder, by its reason and its last sequence. */
+        val POSITION: Bson = Projections.include(SEQUENCE, GAP, GAP_TO)
     }
 }

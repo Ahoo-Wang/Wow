@@ -40,6 +40,7 @@ import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A MongoDB log retires its current block of a partition when the probe ([MongoEventLog.appendedElsewhere]) finds
@@ -158,8 +159,9 @@ class MongoForeignBlockRetireTest : MongoLogFixtures() {
         .countDocuments(Filters.eq(MongoEventLog.GAP, MongoEventLog.GAP_CLOSED))
 
     /**
-     * Holds the insert of [aggregateId]'s stream before it is sent until [release], and tells when a read of the
-     * partition (an aggregation, the tail's) answered after a point the test names.
+     * Holds the insert of [aggregateId]'s stream before it is sent until [release], and tells when the tail made a whole
+     * read of the partition after a point the test names. A read begins with a `find` of the partition's counter: once
+     * a second one is answered from then on, the read the first began is over.
      */
     private class HeldInsert(private val aggregateId: String) : CommandListener {
         val held = CompletableDeferred<Unit>()
@@ -167,9 +169,10 @@ class MongoForeignBlockRetireTest : MongoLogFixtures() {
 
         @Volatile
         private var watching: (() -> Boolean)? = null
+        private val counterReads = AtomicInteger()
         private val read = CompletableDeferred<Unit>()
 
-        /** Completes once an aggregation answers while [alive], from now on. */
+        /** Completes once a read of the tail begun from now on is over, while [alive]. */
         fun readWhile(alive: () -> Boolean): CompletableDeferred<Unit> {
             watching = alive
             return read
@@ -189,7 +192,11 @@ class MongoForeignBlockRetireTest : MongoLogFixtures() {
         }
 
         override fun commandSucceeded(event: CommandSucceededEvent) {
-            if (event.commandName == "aggregate" && watching?.invoke() == true) {
+            if (event.commandName != "find" || watching?.invoke() != true) {
+                return
+            }
+            val collection = event.response.getDocument("cursor").getString("ns").value.substringAfter('.')
+            if (collection.startsWith("wow_log_partition__") && counterReads.incrementAndGet() == 2) {
                 read.complete(Unit)
             }
         }

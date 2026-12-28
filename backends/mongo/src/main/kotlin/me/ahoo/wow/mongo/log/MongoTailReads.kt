@@ -15,17 +15,13 @@ package me.ahoo.wow.mongo.log
 
 import com.mongodb.ClientSessionOptions
 import com.mongodb.MongoException
+import com.mongodb.ServerAddress
 import com.mongodb.client.ClientSession
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
-import com.mongodb.client.model.Aggregates
-import com.mongodb.client.model.Field
 import com.mongodb.client.model.Filters
-import com.mongodb.client.model.Projections
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.mongo.forEachClosing
-import me.ahoo.wow.mongo.hasMoreThan
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.BRANCH
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_SEALED
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_TO
@@ -63,13 +59,9 @@ internal class MongoTailReads(
     private val mongos: Boolean = false,
     /** Finishes a half-sealed done block that every tail began past (#7650). */
     private val placeholders: MongoLogPlaceholders = MongoLogPlaceholders(sequencer, collections),
-    /** Maximum `$unionWith` branches per aggregation, keeping every pipeline below MongoDB's 1,000-stage limit (#8872). */
-    private val maxUnions: Int = UNIONS,
+    /** The replica set's primary as [client] knows it now ([electedPrimary]); unless given, one that never changes. */
+    private val primary: () -> ElectedPrimary? = { SOLE_PRIMARY },
 ) {
-    init {
-        require(maxUnions >= 1) { "At least one union per batch is required." }
-    }
-
     /** When this log last warned of each collection an open block names that the registry does not list. */
     private val unlistedWarned = ConcurrentHashMap<String, TimeMark>()
 
@@ -81,10 +73,9 @@ internal class MongoTailReads(
 
     /**
      * One read of the tail after [last]: the counter of [partition], then each aggregate collection's entries and
-     * placeholders of the window `last + 1 .. last + tailBatch`, in one aggregation over the counters ([window]). Each
+     * placeholders of the window `last + 1 .. last + tailBatch`, a `find` each, one after another ([window]). Each
      * collection holds a sequence once, so a window is at most [tailBatch] documents a collection (a sealed block
-     * leaves its placeholders in each collection it listed), and no branch needs a sort or a limit: the read orders by
-     * sequence.
+     * leaves its placeholders in each collection it listed), and no `find` needs a sort: the read orders by sequence.
      *
      * It gives the entries of the final run from `last + 1` (placeholders stepped over), the sequence that run reaches,
      * and that sequence as missing when anything lies past it. Past the window it looks only when the window holds
@@ -95,7 +86,7 @@ internal class MongoTailReads(
      *
      * **A seal's placeholder is final only against a counter that knew its block and no longer lists it** (#7597):
      * not while the counter lists a block that holds it, nor while it lies past the counter's own sequence (a counter
-     * this read got before the block was reserved, its later branches reading the placeholder). This is the rule's one
+     * this read got before the block was reserved, its later finds reading the placeholder). This is the rule's one
      * statement; the log's other parts point here. A seal writes its placeholders, over the whole block, one collection
      * after another ([MongoLogPlaceholders.seal]), so until the last is written the block's node may still insert its
      * stream at a sealed sequence into a collection not sealed yet. What takes a block off the list waits until no
@@ -103,17 +94,20 @@ internal class MongoTailReads(
      * (acknowledged by a majority, or held by one); a tail, once a read went through every sequence of it from before
      * its first ([DoneBlocks]); its own node's next reservation, which takes out only its done blocks, each sequence it
      * gave written. A seal's placeholder not final is not stepped over: the run stops there, as at a missing sequence,
-     * and the tail waits, sealing the block itself after the grace, whoever's it is ([MongoMissingSequences]). The
-     * counter is this aggregation's first stage, and on a replica set each `$unionWith` branch is read after it at a
-     * majority snapshot no older than the counter's, so a block that counter knew and no longer lists has every
-     * sequence held in every collection a branch reads. On a sharded cluster (`mongos`) the counter and a log
-     * collection may live on different shards, and right after a log shard's failover its new primary may serve a
-     * majority read at an older commit point than the counter's shard (#7619): the main read therefore runs in a
-     * causally consistent session, and when the run would step over a final seal placeholder that has no entry, a
-     * single confirming read of the collections runs in the same session (at `afterClusterTime` with majority) so any
-     * committed stream that shard missed is delivered instead of stepped over. A closing's placeholder and a fill's are
-     * final as they are: their node wrote them for sequences none of its appends can still take. On a replica set, or
-     * when no final seal placeholder is stepped over, the check costs no round trip: the counter is this read's own.
+     * and the tail waits, sealing the block itself after the grace, whoever's it is ([MongoMissingSequences]).
+     *
+     * The counter is this read's first `find`, and the rule needs each collection read after it at a majority snapshot
+     * no older than the counter's: a block that counter knew and no longer lists then has every sequence held in every
+     * collection read. On a replica set one primary answers every `find`, and its majority snapshots only move on. A
+     * new primary may, right after a failover, serve a majority read at an older commit point (#7619): a read during
+     * which the primary changed ([primary]) therefore takes no seal's placeholder as final, and the next read decides.
+     * On a sharded cluster (`mongos`) the counter and a log collection may live on different shards, each with a commit
+     * point of its own: the main read therefore runs in a causally consistent session, and when the run would step over
+     * a final seal placeholder that has no entry, a confirming read of the collections runs in the same session (at
+     * `afterClusterTime` with majority), so any committed stream a lagging shard missed is delivered instead of stepped
+     * over. A closing's placeholder and a fill's are final as they are: their node wrote them for sequences none of its
+     * appends can still take. On a replica set, or when no final seal placeholder is stepped over, the check costs no
+     * round trip: the counter is this read's own, and the driver knows the primary.
      */
     fun read(partition: Int, last: Long): TailBatch {
         val known = collections.known()
@@ -134,7 +128,7 @@ internal class MongoTailReads(
     }
 
     /**
-     * Reads the window `last + 1 .. end` and its final run: on a replica set in one aggregation, on a mongos inside a
+     * Reads the window `last + 1 .. end` and its final run: on a replica set without a session, on a mongos inside a
      * causally consistent session so that stepping over a final seal placeholder with no entry confirms first against
      * the collections at `afterClusterTime` with majority (#7619).
      */
@@ -177,9 +171,9 @@ internal class MongoTailReads(
         }
 
     /**
-     * One majority read of [known] in [session], causally after the main read (`afterClusterTime`), for streams at
-     * [sequences] alone: a stream a lagging shard missed in [window] is returned here and delivered instead of stepped
-     * over (#7619).
+     * One majority read of [known], a `find` each in [session], causally after the main read (`afterClusterTime`), for
+     * streams at [sequences] alone: a stream a lagging shard missed in [window] is returned here and delivered instead
+     * of stepped over (#7619).
      */
     private fun confirm(
         partition: Int,
@@ -187,18 +181,17 @@ internal class MongoTailReads(
         known: List<AggregateCollection>,
         session: ClientSession,
     ): Map<Long, LogEntry> {
-        if (known.isEmpty()) return emptyMap()
         val filter = confirmFilter(partition, sequences)
         val entries = HashMap<Long, LogEntry>()
-        var baseIndex = 0
-        for (batch in known.chunked(maxUnions)) {
-            aggregateCollectionBatch(batch, baseIndex, session) { index, _ ->
-                listOf(Aggregates.match(filter), Aggregates.addFields(Field(BRANCH, index)))
-            }.forEachClosing { document ->
-                val branch = document.getInteger(BRANCH)
-                entries[document.getLong(SEQUENCE)] = documents.entryOf(known[branch].aggregate, document)
-            }
-            baseIndex += batch.size
+        for (collection in known) {
+            collection.committed.find(session, filter)
+                .hint(ID_HINT)
+                .limit(sequences.size)
+                .batchSize(sequences.size)
+                .forEachClosing { document ->
+                    entries[document.getLong(SEQUENCE)] = documents.entryOf(collection.aggregate, document)
+                }
+            if (entries.size >= sequences.size) break
         }
         return entries
     }
@@ -227,10 +220,12 @@ internal class MongoTailReads(
     }
 
     /**
-     * The counter of [partition], then each of [known]'s entries and placeholders of `last + 1 .. end`, in one
-     * aggregation over the counters (within [session] when given): the placeholders final by [read]'s rule are among
-     * its gaps (and the seals' among [Window.finalSealed]), the seals' others apart ([Window.notFinal]). A partition
-     * without its counter document is refused, as [headOf] refuses it.
+     * The counter of [partition], then each of [known]'s entries and placeholders of `last + 1 .. end`, a `find` each
+     * ([MongoWindow]), one after another as [session], when given, needs (no two threads may use it): the placeholders
+     * final by [read]'s rule are among its gaps (and the seals' among [Window.finalSealed]), the seals' others apart
+     * ([Window.notFinal]). A partition without its counter document is refused, as [headOf] refuses it, before any
+     * collection is read. Once each sequence of the window has its entry, no other collection is read; a placeholder
+     * does not count, as another collection may hold a stream at a sealed sequence.
      */
     private fun window(
         partition: Int,
@@ -239,50 +234,31 @@ internal class MongoTailReads(
         known: List<AggregateCollection>,
         session: ClientSession? = null,
     ): Window {
-        val range = Filters.and(
-            Filters.eq(PARTITION, partition),
-            Filters.gt(ID, positionId(partition, last)),
-            Filters.lte(ID, positionId(partition, end)),
-        )
+        val elected = primary()
+        val partitionCounter = checkNotNull(committedCounters.counterOf(partition, session)) {
+            "The log of $context has no counter of partition $partition."
+        }
+        val positions = MongoWindow(partition, last, end)
         val entries = HashMap<Long, LogEntry>()
         val gaps = HashMap<Long, Long>()
         val sealed = HashSet<Long>()
-        var counter: Document? = null
-        var baseIndex = 0
-        for ((batchIndex, batch) in collectionBatches(known, maxUnions).withIndex()) {
-            val cursor = if (batchIndex == 0) {
-                val pipeline = listOf(
-                    Aggregates.match(Filters.eq(ID, partition)),
-                    Aggregates.project(
-                        Projections.fields(Projections.excludeId(), Projections.include(MongoSequencer.BLOCKS, SEQUENCE)),
-                    ),
-                ) + batch.withIndex().map { (offset, collection) ->
-                    Aggregates.unionWith(
-                        collection.name,
-                        listOf(Aggregates.match(range), Aggregates.addFields(Field(BRANCH, offset))),
-                    )
-                }
-                session?.let { committedCounters.aggregate(it, pipeline) } ?: committedCounters.aggregate(pipeline)
-            } else {
-                aggregateCollectionBatch(batch, baseIndex, session) { index, _ ->
-                    listOf(Aggregates.match(range), Aggregates.addFields(Field(BRANCH, index)))
-                }
-            }
-            cursor.forEachClosing { document ->
-                val branch = document.getInteger(BRANCH)
+        for (collection in known) {
+            positions.of(collection, session).forEachClosing { document ->
                 val sequence = document.getLong(SEQUENCE)
                 when {
-                    branch == null -> counter = document
                     document.getString(GAP) == GAP_SEALED -> sealed += sequence
                     document.containsKey(GAP) -> gaps.merge(sequence, document.getLong(GAP_TO) ?: sequence, ::maxOf)
-                    else -> entries[sequence] = documents.entryOf(known[branch].aggregate, document)
+                    else -> entries[sequence] = documents.entryOf(collection.aggregate, document)
                 }
             }
-            baseIndex += batch.size
+            if (entries.size >= positions.size) break
         }
-        val partitionCounter = checkNotNull(counter) { "The log of $context has no counter of partition $partition." }
         val blocks = sequencer.openBlocks(partitionCounter)
-        val notFinal = notFinal(sealed, blocks, partitionCounter.getLong(SEQUENCE) ?: 0L)
+        val notFinal = if (mongos || (elected != null && elected == primary())) {
+            notFinal(sealed, blocks, partitionCounter.getLong(SEQUENCE) ?: 0L)
+        } else {
+            sealed
+        }
         val finalSealed = sealed - notFinal
         finalSealed.forEach { gaps.merge(it, it, ::maxOf) }
         return Window(partitionCounter, blocks, entries, gaps, notFinal, finalSealed)
@@ -292,7 +268,7 @@ internal class MongoTailReads(
      * Whether a read of [block] alone, from before its first sequence, goes through its last: each of its sequences an
      * entry or a final placeholder by [read]'s rule, so that no write of its node can land in it unread. The read a
      * tail makes for the purpose ([DoneBlocks]), once a grace, for a done block its own read did not begin before (the
-     * next owner's tail begins inside the block its previous owner closed): one aggregation, at most the block's
+     * next owner's tail begins inside the block its previous owner closed): one [window], at most the block's
      * sequences in each collection it names. Its counter decides as the tail's does: one that still lists the block
      * keeps the seals' placeholders in it from counting, and after one that no longer lists it the pull is a no-op.
      *
@@ -445,28 +421,18 @@ internal class MongoTailReads(
         next <= end && (counter.getLong(SEQUENCE) ?: 0L) > end
 
     /**
-     * Whether a collection of [known] holds an entry or placeholder of [partition] after the sequence [end], in one
-     * aggregation over the counters: the first document past it in each, by `_id`, which is all a missing sequence
+     * Whether a collection of [known] holds an entry or placeholder of [partition] after the sequence [end]: one
+     * document past it, by `_id`, in one collection after another until one holds any, which is all a missing sequence
      * needs (not where it lies).
      */
     private fun beyond(partition: Int, end: Long, known: List<AggregateCollection>): Boolean {
-        if (known.isEmpty()) return false
-        val past = listOf(
-            Aggregates.match(
-                Filters.and(
-                    Filters.eq(PARTITION, partition),
-                    Filters.gt(ID, positionId(partition, end)),
-                    Filters.lte(ID, lastPositionId(partition)),
-                ),
-            ),
-            Aggregates.limit(1),
-            Aggregates.project(Projections.include(ID)),
+        val past = Filters.and(
+            Filters.eq(PARTITION, partition),
+            Filters.gt(ID, positionId(partition, end)),
+            Filters.lte(ID, lastPositionId(partition)),
         )
-        val prefix = listOf(Aggregates.match(Filters.eq(ID, partition)), Aggregates.project(Projections.include(ID)))
-        // The counter, then whatever lies past the window, batched to stay below the 1,000-stage limit (#8872).
-        return known.chunked(maxUnions).any { batch ->
-            val pipeline = prefix + batch.map { Aggregates.unionWith(it.name, past) }
-            committedCounters.aggregate(pipeline).hasMoreThan(1)
+        return known.any { collection ->
+            collection.committed.find(past).projection(ID_ONLY).hint(ID_HINT).limit(1).first() != null
         }
     }
 
@@ -505,7 +471,7 @@ internal class MongoTailReads(
 }
 
 /**
- * What one aggregation of a tail's window read ([MongoTailReads.read]): the partition's [counter] and the [blocks] it
+ * What one read of a tail's window found ([MongoTailReads.read]): the partition's [counter] and the [blocks] it
  * lists, the [entries], the final placeholders' [gaps] (each one's first sequence to its last), the seals'
  * placeholders not final yet ([notFinal]), and the seals' final placeholders ([finalSealed]).
  */
@@ -537,11 +503,8 @@ internal class TailBatch(
 // The log's category, which the tail's warning on an unlisted collection keeps.
 private val logger = KotlinLogging.logger(MongoEventLog::class.java.name)
 
-/**
- * The most `$unionWith` branches one aggregation holds: MongoDB refuses a pipeline of more than 1,000 stages by
- * default (`internalPipelineLengthLimit`), so multi-branch reads are chunked to stay well below it (#8872).
- */
-internal const val UNIONS = 500
+/** The primary of a store that never fails over: what [MongoTailReads] goes by when it is given none to watch. */
+private val SOLE_PRIMARY = ElectedPrimary(ServerAddress(), election = null)
 
 /** How often a log warns again of one collection an open block names that the registry does not list. */
 private val UNLISTED_REPEAT = 1.minutes

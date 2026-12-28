@@ -367,8 +367,8 @@ private val logger = KotlinLogging.logger(MongoEventLog::class.java.name)
 /** Counter fields needed by [MongoLogHeads.headsOf]: partition `_id` and reserved `sequence`. */
 private val COUNTER_HEAD_PROJECTION: Bson = Projections.include(ID, SEQUENCE)
 
-/** Registry `_id` alone, used to detect collections registered by another node. */
-private val ID_ONLY: Bson = Projections.include(ID)
+/** `_id` alone: which registry records there are, or whether anything lies in a range of positions. */
+internal val ID_ONLY: Bson = Projections.include(ID)
 
 /** Single-partition head probe projection: `sequence` alone without `_id` or payload fields. */
 private val SEQUENCE_ONLY: Bson = Projections.fields(Projections.include(SEQUENCE), Projections.excludeId())
@@ -377,5 +377,5 @@ private val SEQUENCE_ONLY: Bson = Projections.fields(Projections.include(SEQUENC
 private val PARTITION_AND_SEQUENCE: Bson =
     Projections.fields(Projections.include(PARTITION, SEQUENCE), Projections.excludeId())
 
-/** Explicit `_id` index hint preventing MongoDB from choosing `version_key` + blocking `SORT` on head probes. */
-private val ID_HINT: Bson = Document(ID, 1)
+/** Explicit `_id` index hint of the reads by position: never `version_key` (+ a blocking `SORT`) or `request_key`. */
+internal val ID_HINT: Bson = Document(ID, 1)
