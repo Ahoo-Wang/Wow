@@ -115,7 +115,7 @@ A source over a Wow service is Storybook's integration walk-through's [`wowSourc
 The only interface between a runtime and its host. Relative dates, the refresh timer, the "is anyone looking" question and the failures a host wants to hear about all pass through it, so the layers from `model` to `store` stay free of the DOM and of the system clock, and a test drives time without faking globals. In a browser use `/react`'s `browserRuntimeEnvironment(overrides?)`; without a screen, the root entry's `defaultRuntimeEnvironment(overrides?)`.
 
 - `timeZone`: the IANA zone relative and preset dates are resolved in.
-- `onError`: told once of every failure the engine meets doing its work — a query, a store call, an export, a render, a chart, a declared action's command. The failure is still answered on screen; this is the host's copy. Whatever it throws is dropped, and left out, nothing is logged anywhere.
+- `onError`: told once of every failure the engine meets doing its work — a query, a store call, an export, a render, a chart, a declared action's command (including `optionsFor` load failures). The failure is still answered on screen; this is the host's copy. Whatever it throws is dropped, and left out, nothing is logged anywhere.
 
 ```ts
 export interface RuntimeEnvironment {

@@ -115,7 +115,7 @@ export interface ViewSource {
 运行时与宿主之间唯一的接口。相对日期、刷新计时、「有没有人在看」以及宿主想听的失败都经过它，所以 `model` 到 `store` 各层不碰 DOM 和系统时钟，测试也不必伪造全局对象就能驱动时间。浏览器里用 `/react` 的 `browserRuntimeEnvironment(overrides?)`；无界面时用根入口的 `defaultRuntimeEnvironment(overrides?)`。
 
 - `timeZone`：解析相对日期与预设日期用的 IANA 时区。
-- `onError`：引擎干活时遇到的每个失败——查询、存储调用、导出、渲染、图表、声明的操作所发的命令——各告诉一次。界面照常在原地答复，这是给宿主的副本；它抛出的东西被丢弃，不提供时哪里都不记。
+- `onError`：引擎干活时遇到的每个失败——查询、存储调用、导出、渲染、图表、声明的操作所发的命令（含 `optionsFor` 加载失败）——各告诉一次。界面照常在原地答复，这是给宿主的副本；它抛出的东西被丢弃，不提供时哪里都不记。
 
 ```ts
 export interface RuntimeEnvironment {
