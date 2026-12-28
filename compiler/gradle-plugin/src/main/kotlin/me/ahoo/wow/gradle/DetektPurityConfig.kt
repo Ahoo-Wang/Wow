@@ -25,11 +25,17 @@ internal object DetektPurityConfig {
     const val FORBIDDEN_IMPORT = "ForbiddenImport"
     private const val PURITY_RULE_COUNT = 2
     private const val EXCLUDE_PROBE_FILE = "__wow_purity_probe__.kt"
-    private val PURITY_RULE_HEADER = Regex("""^(\s*)($FORBIDDEN_METHOD_CALL|$FORBIDDEN_IMPORT)\s*:\s*(?:#.*)?$""")
-    private val ACTIVE_FALSE = Regex("""^\s*active\s*:\s*false\b(?:\s*#.*)?$""")
-    private val METHODS_KEY = Regex("""^\s*methods\s*:.*$""")
-    private val IMPORTS_KEY = Regex("""^\s*imports\s*:.*$""")
-    private val EXCLUDES_KEY = Regex("""^\s*excludes\s*:.*$""")
+    private val PURITY_RULE_HEADER =
+        Regex("""^(\s*)(?:['"])?($FORBIDDEN_METHOD_CALL|$FORBIDDEN_IMPORT)(?:['"])?\s*:\s*(.*)$""")
+    private val BLOCK_HEADER_TAIL = Regex("""^(?:&\S+\s*)?(?:#.*)?$""")
+    private val ACTIVE_FALSE = Regex("""^\s*(?:['"])?active(?:['"])?\s*:\s*false\b(?:\s*#.*)?$""")
+    private val METHODS_KEY = Regex("""^\s*(?:['"])?methods(?:['"])?\s*:.*$""")
+    private val IMPORTS_KEY = Regex("""^\s*(?:['"])?imports(?:['"])?\s*:.*$""")
+    private val EXCLUDES_KEY = Regex("""^\s*(?:['"])?excludes(?:['"])?\s*:.*$""")
+    private val INLINE_ACTIVE_FALSE = Regex("""[{,]\s*(?:['"])?active(?:['"])?\s*:\s*false\b""")
+    private val INLINE_METHODS_KEY = Regex("""[{,]\s*(?:['"])?methods(?:['"])?\s*:""")
+    private val INLINE_IMPORTS_KEY = Regex("""[{,]\s*(?:['"])?imports(?:['"])?\s*:""")
+    private val INLINE_EXCLUDES_KEY = Regex("""[{,]\s*(?:['"])?excludes(?:['"])?\s*:""")
     private val WINDOWS_DRIVE_PREFIX = Regex("""^[A-Za-z]:/""")
 
     /**
@@ -41,9 +47,9 @@ internal object DetektPurityConfig {
      *   `detektMain`.
      */
     internal data class UserPurityRuleOverrides(
-        val disabledRules: Set<String> = emptySet(),
-        val overriddenTargetRules: Set<String> = emptySet(),
-        val overriddenExcludeRules: Set<String> = emptySet(),
+        val disabledRules: Set<String>,
+        val overriddenTargetRules: Set<String>,
+        val overriddenExcludeRules: Set<String>,
     )
 
     /** Inspects a Detekt YAML document for user overrides on Wow's purity rules (#9833, #11543). */
@@ -57,7 +63,7 @@ internal object DetektPurityConfig {
         for (rawLine in yaml.lineSequence()) {
             val trimmed = rawLine.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
-            val indent = rawLine.takeWhile { it == ' ' || it == '\t' }.length
+            val indent = leadingIndent(rawLine)
             if (currentRule != null && indent <= ruleIndent) {
                 currentRule = null
                 ruleIndent = -1
@@ -65,9 +71,15 @@ internal object DetektPurityConfig {
             }
             val ruleMatch = PURITY_RULE_HEADER.matchEntire(rawLine)
             if (ruleMatch != null) {
-                currentRule = ruleMatch.groupValues[2]
-                ruleIndent = ruleMatch.groupValues[1].length
-                propertyIndent = -1
+                val rule = ruleMatch.groupValues[2]
+                val tail = ruleMatch.groupValues[3].trim()
+                if (BLOCK_HEADER_TAIL.matches(tail)) {
+                    currentRule = rule
+                    ruleIndent = ruleMatch.groupValues[1].length
+                    propertyIndent = -1
+                } else {
+                    recordInlineRuleHeader(rule, tail, disabled, overriddenTargets, overriddenExcludes)
+                }
                 continue
             }
             val activeRule = currentRule ?: continue
@@ -77,6 +89,26 @@ internal object DetektPurityConfig {
             }
         }
         return UserPurityRuleOverrides(disabled, overriddenTargets, overriddenExcludes)
+    }
+
+    private fun leadingIndent(line: String): Int = line.takeWhile { it == ' ' || it == '\t' }.length
+
+    private fun recordInlineRuleHeader(
+        rule: String,
+        tail: String,
+        disabled: MutableSet<String>,
+        overriddenTargets: MutableSet<String>,
+        overriddenExcludes: MutableSet<String>,
+    ) {
+        if (!tail.startsWith("{")) {
+            // Uninspectable inline YAML value (for example an alias `*shared`): fail safe by skipping exclude injection.
+            overriddenTargets += rule
+            return
+        }
+        if (INLINE_ACTIVE_FALSE.containsMatchIn(tail)) disabled += rule
+        if (rule == FORBIDDEN_METHOD_CALL && INLINE_METHODS_KEY.containsMatchIn(tail)) overriddenTargets += rule
+        if (rule == FORBIDDEN_IMPORT && INLINE_IMPORTS_KEY.containsMatchIn(tail)) overriddenTargets += rule
+        if (INLINE_EXCLUDES_KEY.containsMatchIn(tail)) overriddenExcludes += rule
     }
 
     private fun recordRuleProperty(
@@ -191,13 +223,13 @@ internal object DetektPurityConfig {
             Triple(raw, normalized, FileSystems.getDefault().getPathMatcher(matcherPattern))
         }
         for (root in sourceRoots) {
-            val canonicalRoot = root.canonicalFile
-            val probe = canonicalRoot.toPath().resolve(EXCLUDE_PROBE_FILE)
+            val normalizedRoot = root.absoluteFile.toPath().normalize()
+            val probe = normalizedRoot.resolve(EXCLUDE_PROBE_FILE)
             for ((raw, normalized, matcher) in matchers) {
                 if (matcher.matches(probe)) {
                     throw GradleException(
                         "wow.detektPurityExcludes pattern '$raw' (normalized to '$normalized') matches source root " +
-                            "'$canonicalRoot' and would disable purity checks for every file under it, including " +
+                            "'$normalizedRoot' and would disable purity checks for every file under it, including " +
                             "aggregates. Detekt matches excludes against absolute file paths; use a more specific " +
                             "package subpath (for example 'sample/adapter/') or set wow { detektPurity = false } to " +
                             "opt out of the module.",

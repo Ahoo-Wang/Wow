@@ -351,9 +351,7 @@ internal object DetektPurity {
             val patterns = detektPurityExcludes.getOrElse(emptySet())
             if (patterns.isEmpty()) return
             val generatedPath = generatedDir.get().asFile.canonicalFile.toPath()
-            val nonGenerated = sourceRoots.files
-                .map { it.canonicalFile }
-                .filterNot { it.toPath().startsWith(generatedPath) }
+            val nonGenerated = sourceRoots.files.filterNot { it.canonicalFile.toPath().startsWith(generatedPath) }
             val existing = nonGenerated.filter { it.isDirectory }
             DetektPurityConfig.validateExcludeReach(patterns, existing.ifEmpty { nonGenerated })
         }

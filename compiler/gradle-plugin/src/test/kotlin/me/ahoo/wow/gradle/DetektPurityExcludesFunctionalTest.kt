@@ -322,12 +322,30 @@ class DetektPurityExcludesFunctionalTest {
         narrowImpure.output.assert().contains("ForbiddenMethodCall", "Instant.now")
 
         // 3. With pure Cart.kt, wowDetektPurity passes on ClockAdapter.kt, while detektMain STILL enforces the user's
-        //    own ForbiddenMethodCall (`println`) and ForbiddenImport (`java.util.logging.*`) rules on ClockAdapter.kt!
+        //    own ForbiddenMethodCall (`System.getenv`) and ForbiddenImport (`java.util.logging.*`) rules without
+        //    emitting a shadowed-excludes warning.
         writeDomain(body = "productId = event.productId", root = nestedRoot)
         runner("check", root = nestedRoot).build()
             .task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
         val userForbidden = runner("detektMain", root = nestedRoot).buildAndFail()
         userForbidden.task(":detektMain")?.outcome.assert().isEqualTo(TaskOutcome.FAILED)
         userForbidden.output.assert().contains("USER-FORBIDDEN-IMPORT", "USER-FORBIDDEN-METHOD")
+        userForbidden.output.assert().doesNotContain("overrides wow.detektPurityExcludes")
+
+        // 4. When user config overrides `excludes:` on a purity rule without replacing `methods:`, detektMain warns
+        //    that the user's `excludes:` takes precedence over wow.detektPurityExcludes.
+        write(
+            "config/user-detekt.yml",
+            """
+            style:
+              ForbiddenMethodCall:
+                active: true
+                excludes:
+                  - '**/other/**'
+            """,
+            nestedRoot,
+        )
+        val shadowedWarning = runner("detektMain", root = nestedRoot).buildAndFail()
+        shadowedWarning.output.assert().contains("overrides wow.detektPurityExcludes", "ForbiddenMethodCall")
     }
 }

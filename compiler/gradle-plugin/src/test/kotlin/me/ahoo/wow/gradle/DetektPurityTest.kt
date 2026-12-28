@@ -32,6 +32,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Files
 
 /** In-process wiring tests for [DetektPurity] (#9279, #9545). */
 class DetektPurityTest {
@@ -492,12 +493,58 @@ class DetektPurityTest {
         val root = File(directory, "infra/shop/src/main/kotlin").apply { mkdirs() }
         DetektPurityConfig.validateExcludeReach(emptyList(), listOf(root))
         DetektPurityConfig.validateExcludeReach(listOf("sample/infra/"), listOf(root))
-        assertThrows<GradleException> {
-            DetektPurityConfig.validateExcludeReach(listOf("infra/"), listOf(root))
-        }
-        assertThrows<GradleException> {
-            DetektPurityConfig.validateExcludeReach(listOf("**/*.kt"), listOf(root))
-        }
+        assertThrows<GradleException> { DetektPurityConfig.validateExcludeReach(listOf("infra/"), listOf(root)) }
+        assertThrows<GradleException> { DetektPurityConfig.validateExcludeReach(listOf("**/*.kt"), listOf(root)) }
+    }
+
+    @Test
+    fun `inspectUserPurityRules handles inline maps, quoted keys, anchors, and aliases and ValidatePurityExcludes guards symlinks`() {
+        val inlineYaml = """
+            style:
+              ForbiddenImport: { active: true, imports: [{ value: 'java.util.logging.*' }] }
+              'ForbiddenMethodCall': { "active": false, 'methods': [], 'excludes': ['**/a/**'] }
+        """.trimIndent()
+        val inlineOverrides = DetektPurityConfig.inspectUserPurityRules(inlineYaml)
+        inlineOverrides.disabledRules.assert().containsExactly(DetektPurityConfig.FORBIDDEN_METHOD_CALL)
+        inlineOverrides.overriddenTargetRules.assert()
+            .containsExactlyInAnyOrder(DetektPurityConfig.FORBIDDEN_IMPORT, DetektPurityConfig.FORBIDDEN_METHOD_CALL)
+        inlineOverrides.overriddenExcludeRules.assert().containsExactly(DetektPurityConfig.FORBIDDEN_METHOD_CALL)
+
+        val quotedAndAnchored = """
+            style:
+              "ForbiddenImport": &shared # inline comment
+                "imports":
+                  - value: 'java.util.logging.*'
+              ForbiddenMethodCall: *shared
+        """.trimIndent()
+        DetektPurityConfig.inspectUserPurityRules(quotedAndAnchored).overriddenTargetRules.assert()
+            .containsExactlyInAnyOrder(DetektPurityConfig.FORBIDDEN_IMPORT, DetektPurityConfig.FORBIDDEN_METHOD_CALL)
+
+        // ValidatePurityExcludes probes unresolved symlink paths so a symlinked `infra` root is refused too (#11543).
+        val realRoot = File(directory, "real-mod/src/main/kotlin").apply { mkdirs() }
+        val linkParent = File(directory, "linked").apply { mkdirs() }
+        val linkPath = File(linkParent, "infra").toPath()
+        val symlink = Files.createSymbolicLink(linkPath, realRoot.parentFile.parentFile.toPath())
+        val linkedSrcRoot = File(symlink.toFile(), "src/main/kotlin")
+
+        val project = domainProject("validate-action")
+        project.pluginManager.apply(DetektPurity.DETEKT_PLUGIN_ID)
+        val extension = project.extensions.getByType(WowExtension::class.java)
+        val detektMain = project.tasks.getByName(DetektPurity.DETEKT_MAIN_TASK) as Detekt
+        val generatedDir = project.layout.buildDirectory.dir(DetektPurity.GENERATED_DIRECTORY)
+        val action = DetektPurity.ValidatePurityExcludes(
+            extension.detektPurity,
+            extension.detektPurityExcludes,
+            project.files(linkedSrcRoot, generatedDir.get().asFile),
+            generatedDir,
+        )
+        action.execute(detektMain) // empty excludes -> no-op
+        extension.detektPurityExcludes.add("sample/adapter/")
+        action.execute(detektMain) // narrow exclude -> passes
+        extension.detektPurityExcludes.set(listOf("glob:infra/"))
+        assertThrows<GradleException> { action.execute(detektMain) }
+        extension.detektPurity.set(false)
+        action.execute(detektMain) // disabled -> no-op
     }
 
     abstract class ConfigOnlyTask : DefaultTask() {
