@@ -93,6 +93,10 @@ async function boardDrawn(canvasElement: HTMLElement) {
   await waitFor(() =>
     expect(readColumn(table, '订单号').length).toBeGreaterThan(0),
   );
+  // Filling the overdue table can trigger a deferred ResizeObserver pass on the
+  // charts above it; wait two animation frames for layout and SVG resizes to
+  // land before measuring geometry or capturing a screenshot.
+  await nextFrame();
 }
 
 /**
