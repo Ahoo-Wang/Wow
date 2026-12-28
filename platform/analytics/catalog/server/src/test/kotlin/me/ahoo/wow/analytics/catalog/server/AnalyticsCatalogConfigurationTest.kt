@@ -27,7 +27,15 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
+import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouse
 import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
 import me.ahoo.wow.analytics.catalog.domain.warehouse.TrustedWriters
@@ -36,8 +44,12 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.read.NodeQueryApi
+import me.ahoo.wow.api.read.Snapshot
+import me.ahoo.wow.api.read.SnapshotQueries
+import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.cosec.CoSecCommandAuthorizer
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -48,6 +60,9 @@ import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spring.boot.store.HostBackends
@@ -667,4 +682,54 @@ class AnalyticsCatalogConfigurationTest {
             watcher.stop()
         }
     }
+
+    @Test
+    @OptIn(InternalWowApi::class)
+    fun `datasetReferenceActions bean wires Observer beans so unreadable peer Manifests emit PEER_MANIFEST`(): Unit =
+        runBlocking {
+            val definition = DatasetDefinition(emptyList(), "i", emptyList())
+            val artifact = DatasetArtifact(
+                context = "shop",
+                name = "invoices",
+                version = 1,
+                database = "wow_datasets",
+                view = "ds_shop_invoices_v1",
+                ddl = "",
+                scope = DatasetScope(tenant = "tenant"),
+                fields = listOf(DatasetField("member", reference = DatasetReference("crm", "member"))),
+                sources = emptyList(),
+                sourceColumns = emptyList(),
+            )
+            val dataset = DatasetState().apply {
+                onSourcing(DatasetDrafted("shop", "invoices", definition, emptyList()))
+                onSourcing(DatasetPublished(artifact, definition))
+            }
+            val snapshots = mockk<SnapshotQueries<DatasetState>> {
+                every { type } returns AnalyticsCatalogContract.Dataset.TYPE
+                coEvery { state(any()) } returns mockk<Snapshot<DatasetState>> { every { state } returns dataset }
+            }
+            val queries = mockk<NodeQueryApi> {
+                every { trusted().snapshots(DatasetState::class.java) } returns snapshots
+            }
+            val client = mockk<WowClient> {
+                every { manifestPeers } returns setOf("crm")
+                coEvery { manifestOf("crm", any()) } throws java.io.IOException("secret peer down")
+            }
+            val seen = mutableListOf<NodeStepFailed>()
+            val observer = object : Observer {
+                override fun observed(event: ObservedEvent) {
+                    if (event is NodeStepFailed) seen += event
+                }
+            }
+            val actions = configuration.datasetReferenceActions(
+                mockk<ObjectProvider<NodeQueryApi>> { every { getObject() } returns queries },
+                mockk<ObjectProvider<WowClient>> { every { getObject() } returns client },
+                mockk<ObjectProvider<Observer>> { every { orderedStream() } returns java.util.stream.Stream.of(observer) },
+            )
+            actions.actionsOf("shop.invoices", Caller.of(tenantId = "t1", subject = "mary"))!!
+                .fields.single().commands.assert().isEmpty()
+            seen.assert().containsExactly(
+                NodeStepFailed(NodeStepFailed.Step.PEER_MANIFEST, "crm", java.io.IOException::class.java.name),
+            )
+        }
 }

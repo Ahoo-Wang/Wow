@@ -49,6 +49,9 @@ import me.ahoo.wow.client.NamedCommand
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.test.answeringCommandClient
 import me.ahoo.wow.test.routeCall
 import org.junit.jupiter.api.Test
@@ -112,7 +115,8 @@ class DatasetReferenceActionsTest {
         dataset: DatasetState? = state(),
         manifest: suspend () -> Manifest = { MANIFEST },
         described: Set<String> = setOf("crm"),
-    ) = DatasetReferenceActions({ dataset }, { _, _ -> manifest() }, described)
+        observer: Observer = Observer.NONE,
+    ) = DatasetReferenceActions({ dataset }, { _, _ -> manifest() }, described, observer)
 
     @Test
     fun `a dataset not served, or retired, offers nothing`(): Unit = runBlocking {
@@ -203,6 +207,68 @@ class DatasetReferenceActionsTest {
         } finally {
             logger.detachAppender(appender)
         }
+    }
+
+    @Test
+    @OptIn(InternalWowApi::class)
+    fun `a Manifest that cannot be read during listing emits NodeStepFailed PEER_MANIFEST without the peer message`(): Unit =
+        runBlocking {
+            val seen = mutableListOf<NodeStepFailed>()
+            val observer = object : Observer {
+                override fun observed(event: ObservedEvent) {
+                    if (event is NodeStepFailed) seen += event
+                }
+            }
+            val problem = WowProblemException("wow.peer.unavailable", 503, RetryAdvice.NONE, null, "SECRET-PEER-BODY")
+            actions(manifest = { throw problem }, observer = observer)
+                .actionsOf("shop.invoices", caller)!!.fields.single().commands.assert().isEmpty()
+            actions(manifest = { throw IOException("SECRET-IO") }, observer = observer)
+                .actionsOf("shop.invoices", caller)!!.fields.single().commands.assert().isEmpty()
+            seen.assert().containsExactly(
+                NodeStepFailed(NodeStepFailed.Step.PEER_MANIFEST, "crm", WowProblemException::class.java.name),
+                NodeStepFailed(NodeStepFailed.Step.PEER_MANIFEST, "crm", IOException::class.java.name),
+            )
+            seen.forEach { it.toString().assert().doesNotContain("SECRET") }
+        }
+
+    @Test
+    fun `a Manifest read failure on send propagates the peer failure instead of 400 command unhandled`() {
+        val commands = mockk<CommandClient> {
+            every { of(any()) } returns this
+            coEvery { wait(any()) } returns mockk(relaxed = true)
+        }
+        val peerUnavailable = WowProblemException("wow.peer.unavailable", 503, RetryAdvice.NONE, null, "Peer down.")
+        val problem = assertThrownBy<WowProblemException> {
+            runBlocking {
+                actions(manifest = { throw peerUnavailable }).send(
+                    "shop.invoices",
+                    "member",
+                    "m-1",
+                    "Bare",
+                    WowJson.mapper.createObjectNode(),
+                    caller,
+                    commands,
+                )
+            }
+        }.actual()
+        problem.assert().isSameAs(peerUnavailable)
+        problem.status.assert().isEqualTo(503)
+        problem.code.assert().isEqualTo("wow.peer.unavailable")
+
+        assertThrownBy<IOException> {
+            runBlocking {
+                actions(manifest = { throw IOException("socket closed") }).send(
+                    "shop.invoices",
+                    "member",
+                    "m-1",
+                    "Bare",
+                    WowJson.mapper.createObjectNode(),
+                    caller,
+                    commands,
+                )
+            }
+        }
+        coVerify(exactly = 0) { commands.wait(any()) }
     }
 
     @Test

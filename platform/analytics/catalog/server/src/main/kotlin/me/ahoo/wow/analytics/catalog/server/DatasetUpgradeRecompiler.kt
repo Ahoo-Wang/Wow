@@ -16,6 +16,7 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -26,18 +27,19 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toSet
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
-import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.client.CommandClient
+import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.wait
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.snapshots
-import me.ahoo.wow.query.read.QueryNotServedException
+import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.spi.Fatals
 import org.springframework.context.SmartLifecycle
 import java.time.Duration
@@ -63,6 +65,7 @@ class DatasetUpgradeRecompiler(
 ) : SmartLifecycle {
     /** The datasets of this pass that have not taken the command, by their ids; null before the pass listed them. */
     private var remaining: Set<String>? = null
+    private var lastFailedReasons: Map<String, String> = emptyMap()
     private var attempts = 0
     private var passes = 0
 
@@ -76,35 +79,74 @@ class DatasetUpgradeRecompiler(
     }
 
     /**
-     * Sends the command to each dataset of the pass that has not taken it, listing them first. Returns how long to wait
-     * before the next round, or null when there is none.
+     * Sends the command to each dataset of the pass that has not taken it, listing them first, reporting any failure
+     * through the worker loop's [reportRound] (`loops` health). Returns how long to wait before the next round, or
+     * null when there is none.
      */
+    @OptIn(InternalWowApi::class)
     suspend fun round(): Duration? {
-        val pending = remaining ?: attempt("list the published datasets") { datasets.published() }
-        remaining = pending?.filterTo(LinkedHashSet()) { id ->
-            attempt("recompile $id") { commands().of(CatalogWatcher.CALLER).wait(RecompileDataset, id) } == null
+        val recompiled = reportRound("recompile the published datasets after the start") {
+            val pending = remaining ?: guardForeignCancellation("list the published datasets") {
+                datasets.published()
+            }
+            val failed = LinkedHashSet<String>()
+            val failedReasons = LinkedHashMap<String, String>()
+            var firstFailure: Exception? = null
+            for (id in pending) {
+                val failure = recompileOne(id) ?: continue
+                failed += id
+                failedReasons[id] = reasonOf(failure)
+                if (firstFailure == null) firstFailure = failure else firstFailure.addSuppressed(failure)
+            }
+            remaining = failed
+            if (failedReasons.isNotEmpty() && failedReasons != lastFailedReasons) {
+                lastFailedReasons = failedReasons
+                logger.warn {
+                    "Could not recompile published dataset(s) after the start: " +
+                        failedReasons.entries.joinToString { "${it.key} (${it.value})" } +
+                        "; they are tried again."
+                }
+            }
+            firstFailure?.let { throw it }
+            pending.size
         }
-        if (pending == null || !remaining.isNullOrEmpty()) return backoff(++attempts)
-        logger.info { "Recompiled ${pending.size} published dataset(s) after the start (pass ${passes + 1} of $PASSES)." }
+        if (recompiled == null) return backoff(++attempts)
+        logger.info { "Recompiled $recompiled published dataset(s) after the start (pass ${passes + 1} of $PASSES)." }
         remaining = null
+        lastFailedReasons = emptyMap()
         attempts = 0
         return settle.takeIf { ++passes < PASSES }
     }
 
-    /** What [act] gives, or null when it failed, which is logged as why it could not [what]. */
-    private suspend fun <T : Any> attempt(what: String, act: suspend () -> T): T? = try {
-        act()
+    private suspend fun <T> guardForeignCancellation(what: String, block: suspend () -> T): T = try {
+        block()
+    } catch (cancelled: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        throw IllegalStateException("Cancelled while trying to $what (${cancelled.javaClass.simpleName}).", cancelled)
+    }
+
+    private suspend fun recompileOne(id: String): Exception? = try {
+        commands().of(CatalogWatcher.CALLER).wait(RecompileDataset, id)
+        null
+    } catch (cancelled: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        IllegalStateException("Cancelled while recompiling $id (${cancelled.javaClass.simpleName}).", cancelled)
     } catch (
         @Suppress(
-            "TooGenericExceptionCaught"
-        ) // Whatever kept one dataset from it, the others take it, and it is retried.
+            "TooGenericExceptionCaught", // Remaining datasets still run; caller throws firstFailure to reportRound.
+        )
         failure: Exception,
     ) {
         currentCoroutineContext().ensureActive()
         Fatals.fatalIn(failure)?.let { throw it }
-        val why = (failure as? WowProblemException)?.code ?: failure.javaClass.name
-        logger.warn { "Could not $what after the start: $why ${failure.message.orEmpty()}; it is tried again." }
-        null
+        failure
+    }
+
+    /** Why a dataset did not take the command: a code or a type, never a message, which may quote what it holds. */
+    private fun reasonOf(failure: Exception): String = when (failure) {
+        is CommandRejectedException -> failure.code
+        is WowProblemException -> failure.code
+        else -> (failure.cause as? CancellationException)?.javaClass?.name ?: failure.javaClass.name
     }
 
     private fun backoff(attempts: Int): Duration {
@@ -116,6 +158,7 @@ class DatasetUpgradeRecompiler(
     override fun start() {
         if (isRunning) return
         remaining = null
+        lastFailedReasons = emptyMap()
         attempts = 0
         passes = 0
         job = launch(WORKER) {
@@ -164,27 +207,16 @@ fun interface PublishedDatasets {
 
 /**
  * The published datasets from the datasets' snapshots, read as a job that reads the whole model, as trusted code, the
- * catalog's own. A node whose backend serves no snapshot query knows none, and says so in its log.
+ * catalog's own.
  */
 class QueriedPublishedDatasets(private val queries: () -> NodeQueryApi) : PublishedDatasets {
-    override suspend fun published(): Set<String> {
-        val snapshots = try {
-            queries().trusted().unbounded().snapshots<DatasetState>()
-        } catch (_: QueryNotServedException) {
-            logger.warn {
-                "No snapshot query serves ${AnalyticsCatalogContract.Dataset.TYPE}: a dataset published by a former " +
-                    "release is recompiled only once a source of it changes."
-            }
-            return emptySet()
-        }
-        return snapshots.list(listQuery { filter { tenantId(AnalyticsCatalogContext.TENANT_ID) } })
-            .map { it.state }
-            .filter { it.status == DatasetStatus.PUBLISHED || it.status == DatasetStatus.NEEDS_REVISION }
-            .map { AnalyticsCatalogContext.datasetIdOf(it.context, it.name) }
-            .toSet()
-    }
-
-    private companion object {
-        val logger = KotlinLogging.logger {}
-    }
+    override suspend fun published(): Set<String> = queries()
+        .trusted()
+        .unbounded()
+        .snapshots<DatasetState>()
+        .list(listQuery { filter { tenantId(AnalyticsCatalogContext.TENANT_ID) } })
+        .map { it.state }
+        .filter { it.status == DatasetStatus.PUBLISHED || it.status == DatasetStatus.NEEDS_REVISION }
+        .map { AnalyticsCatalogContext.datasetIdOf(it.context, it.name) }
+        .toSet()
 }

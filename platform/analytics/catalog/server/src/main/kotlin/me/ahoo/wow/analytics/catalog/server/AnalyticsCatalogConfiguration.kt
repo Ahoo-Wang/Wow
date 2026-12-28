@@ -45,6 +45,7 @@ import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.spring.boot.security.SignedInCallerResolver
@@ -243,6 +244,7 @@ class AnalyticsCatalogConfiguration {
     fun datasetReferenceActions(
         queries: ObjectProvider<NodeQueryApi>,
         client: ObjectProvider<WowClient>,
+        observers: ObjectProvider<Observer>,
     ): DatasetReferenceActions = DatasetReferenceActions(
         datasets = { id ->
             queries.getObject().trusted().snapshots<DatasetState>().let {
@@ -251,6 +253,7 @@ class AnalyticsCatalogConfiguration {
         },
         manifests = { context, caller -> client.getObject().manifestOf(context, caller) },
         described = { client.getObject().manifestPeers },
+        observer = Observer.of(observers.orderedStream().toList()),
     )
 
     /**

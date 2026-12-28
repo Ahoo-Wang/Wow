@@ -16,6 +16,7 @@ package me.ahoo.wow.spring.boot.observability
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.query.admission.AdaptiveQueryLimits
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.store.QueryStores
 import me.ahoo.wow.runtime.health.ComponentHealth
 import me.ahoo.wow.runtime.health.HealthStatus
@@ -113,8 +114,9 @@ class HealthAutoConfiguration {
     }
 
     /**
-     * `wow`: every component of the node's health, and `queries`, the stores' query bulkheads and the datasets' failed
-     * changes, when the node queries its stores or serves datasets ([queriesHealth]).
+     * `wow`: every component of the node's health, and `queries`, the stores' query bulkheads, the datasets' failed
+     * changes, and query observer failure counts, when the node queries its stores, serves datasets, or runs a
+     * [QueryEngine] ([queriesHealth]).
      */
     @Bean(WOW_CONTRIBUTOR)
     @InternalWowApi
@@ -124,15 +126,17 @@ class HealthAutoConfiguration {
         limits: ObjectProvider<AdaptiveQueryLimits>,
         datasets: ObjectProvider<QueryDatasets>,
         sinks: ObjectProvider<SinkPreparationLifecycle>,
+        engine: ObjectProvider<QueryEngine>,
     ): HealthContributor {
         val components: MutableMap<String, HealthContributor> = COMPONENTS.associateWithTo(LinkedHashMap()) { name ->
             HealthIndicator { toHealth(health.health().components.first { it.name == name }) }
         }
         val stores = queries.ifAvailable ?: QueryStores()
         val served = datasets.ifAvailable
-        if (stores.all.isNotEmpty() || served != null) {
+        val queryEngine = engine.ifAvailable
+        if (stores.all.isNotEmpty() || served != null || queryEngine != null) {
             val adaptive = limits.orderedStream().toList()
-            components[QUERIES] = HealthIndicator { queriesHealth(stores, adaptive, served) }
+            components[QUERIES] = HealthIndicator { queriesHealth(stores, adaptive, served, queryEngine) }
         }
         sinks.ifAvailable?.takeIf { it.hasTargets }?.let { lifecycle ->
             components[SINKS] = HealthIndicator { toHealth(lifecycle.health()) }
@@ -182,20 +186,23 @@ class HealthAutoConfiguration {
 
         /**
          * Each store's query bulkhead: its limit, what runs and waits, and, when it adapts, its write pressure and its
-         * failed evaluations; and the changes of [datasets] a listener failed to commit. `DEGRADED` while the last
-         * evaluation of a limit ([limits] runs them) or the last change of a dataset failed, each named with the
-         * failure's class, never its message; `UP` otherwise.
+         * failed evaluations; the changes of [datasets] a listener failed to commit; and [engine]'s observer failure
+         * counts when any query observer callback has failed. `DEGRADED` while the last evaluation of a limit ([limits]
+         * runs them) or the last change of a dataset failed, each named with the failure's class, never its message;
+         * `UP` otherwise.
          */
         fun queriesHealth(
             stores: QueryStores,
             limits: AdaptiveQueryLimits? = null,
             datasets: QueryDatasets? = null,
-        ): Health = queriesHealth(stores, listOfNotNull(limits), datasets)
+            engine: QueryEngine? = null,
+        ): Health = queriesHealth(stores, listOfNotNull(limits), datasets, engine)
 
         fun queriesHealth(
             stores: QueryStores,
             limits: Collection<AdaptiveQueryLimits>,
             datasets: QueryDatasets? = null,
+            engine: QueryEngine? = null,
         ): Health {
             val failing = linkedMapOf<String, String>()
             limits.forEach { failing.putAll(it.failingStores) }
@@ -210,6 +217,12 @@ class HealthAutoConfiguration {
             }
             if (failedCommits.isNotEmpty()) {
                 details["failedDatasetCommits"] = failedCommits.mapKeys { it.key.toString() }.toSortedMap()
+            }
+            val observerFailures = engine?.observerFailures
+            val observerFailureCount = observerFailures?.failures ?: 0L
+            if (observerFailureCount > 0) {
+                details["observerFailures"] = observerFailureCount
+                observerFailures?.lastFailure?.let { details["lastObserverFailure"] = it }
             }
             val status = if (failing.isEmpty() && failedCommits.isEmpty()) Status.UP else DEGRADED
             return Health.status(status).withDetails(details).build()

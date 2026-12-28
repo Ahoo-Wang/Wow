@@ -39,6 +39,9 @@ import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SchemaProperties
+import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.Observer
 import tools.jackson.databind.node.ObjectNode
 
 /** A command a dataset's row offers on the aggregate a field refers to: its name, what it says it does, its inputs. */
@@ -93,10 +96,12 @@ object ReferenceActionErrors {
  * - [send]: a command [actionsOf] offers, sent through the caller's commands as a [NamedCommand] to the aggregate
  *   of the row's id, in the call's tenant, waiting with the default plan ([WaitPlan.DEFAULT]: until it is committed
  *   where the owning service is called in service mode, else until its snapshot holds the commit). An unknown dataset
- *   or field is 404 ([ReferenceActionErrors]), a command not offered 400 `wow.command.unhandled`: the relay is no open
- *   door. An internal command of the owning service (`@InternalCommand`) is refused so whatever the rows offer: the
- *   relay reaches the owning service's internal port, where it is served, while a direct call of it is 404 on the
- *   public port. The owning service's refusal passes through, in its code, status and words.
+ *   or field is 404 ([ReferenceActionErrors]), a command not offered or an undescribed context 400
+ *   `wow.command.unhandled`: the relay is no open door. When the owning peer's Manifest cannot be read, the peer's own
+ *   failure propagates instead of 400 `wow.command.unhandled`. An internal command of the owning service
+ *   (`@InternalCommand`) is refused so whatever the rows offer: the relay reaches the owning service's internal port,
+ *   where it is served, while a direct call of it is 404 on the public port. The owning service's refusal passes
+ *   through, in its code, status and words.
  *
  * Both are service routes of the context: [referenceActions] and [sendReferenceAction].
  */
@@ -104,12 +109,14 @@ class DatasetReferenceActions(
     private val datasets: suspend (String) -> DatasetState?,
     private val manifests: suspend (context: String, caller: Caller) -> Manifest,
     private val described: () -> Set<String>,
+    private val observer: Observer = Observer.NONE,
 ) {
     constructor(
         datasets: suspend (String) -> DatasetState?,
         manifests: suspend (context: String, caller: Caller) -> Manifest,
         described: Set<String>,
-    ) : this(datasets, manifests, { described })
+        observer: Observer = Observer.NONE,
+    ) : this(datasets, manifests, { described }, observer)
 
     /** The commands each REFERENCE field of the served [dataset] offers on its rows, as the caller may see them. */
     @ServiceRoute(
@@ -203,7 +210,8 @@ class DatasetReferenceActions(
 
     /**
      * The aggregate [field] of [dataset] refers to and its context's Manifest, once that Manifest declares [command]
-     * among those a row offers; else the refusal: 404 for an unknown dataset or field, 400 for a command not offered.
+     * among those a row offers; else the refusal: 404 for an unknown dataset or field, 400 for an undescribed context
+     * or a command not offered, or the peer's own failure when its Manifest cannot be read.
      */
     private suspend fun offeredOf(
         dataset: String,
@@ -212,7 +220,8 @@ class DatasetReferenceActions(
         caller: Caller,
     ): Pair<DatasetReference, Manifest> {
         val reference = referenceOf(dataset, field)
-        val manifest = manifestOf(reference.context, caller) ?: throw unhandled(reference, command)
+        if (reference.context !in described()) throw unhandled(reference, command)
+        val manifest = manifests(reference.context, caller)
         refusalOf(manifest, reference, command)?.let { throw it }
         return reference to manifest
     }
@@ -233,6 +242,7 @@ class DatasetReferenceActions(
         return artifact.fields.mapNotNull { field -> field.reference?.let { field.name to it } }.toMap()
     }
 
+    @OptIn(InternalWowApi::class)
     @Suppress("TooGenericExceptionCaught") // A peer that cannot answer now offers nothing; the listing still answers.
     private suspend fun manifestOf(context: String, caller: Caller): Manifest? {
         if (context !in described()) return null
@@ -241,6 +251,8 @@ class DatasetReferenceActions(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            Fatals.fatalIn(failure)?.let { throw it }
+            observer.observed(NodeStepFailed.of(NodeStepFailed.Step.PEER_MANIFEST, context, failure))
             // No throwable: its messages may quote what the peer answered (#11209).
             val reason = when (failure) {
                 is WowProblemException -> "${failure.code}, HTTP ${failure.status}"

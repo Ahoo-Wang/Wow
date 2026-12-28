@@ -47,13 +47,17 @@ import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.events.UnpinnedEvents
 import me.ahoo.wow.query.events.UnpinnedEventsPolicy
+import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.observe.QueryAudit
+import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.state.SnapshotPolicyGateway
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.observation.Observation
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.JsonNode
@@ -275,5 +279,27 @@ class QueryEngineTest {
             .isEmpty()
         runBlocking { schemas.load(QuerySchemaContext(QueryModelRef.Dataset(DatasetName.of("crm", "leads")))) }.assert()
             .isEmpty()
+    }
+
+    @Test
+    fun `observer failures during snapshot queries are recorded on QueryEngine observerFailures`(): Unit = runBlocking {
+        val broken = object : QueryObserver {
+            override val audits: Boolean = true
+            override fun start(ref: QueryModelRef, queryType: QueryType): Observation =
+                throw IllegalStateException("secret start failure")
+
+            override fun onComplete(ref: QueryModelRef, queryType: QueryType) =
+                throw IllegalArgumentException("secret complete failure")
+
+            override fun onAudit(audit: QueryAudit) =
+                throw UnsupportedOperationException("secret audit failure")
+        }
+        val engine = builder().observers(listOf(broken)).build()
+        engine.observerFailures.failures.assert().isEqualTo(0L)
+        engine.observerFailures.lastFailure.assert().isNull()
+
+        engine.snapshots(order)!!.count(CountQuery(MatchAllFilter), QueryCaller.IN_PROCESS).count.assert().isEqualTo(0L)
+        engine.observerFailures.failures.assert().isEqualTo(3L)
+        engine.observerFailures.lastFailure.assert().isEqualTo(UnsupportedOperationException::class.java.name)
     }
 }

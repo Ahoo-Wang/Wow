@@ -13,10 +13,13 @@
 
 package me.ahoo.wow.spring.boot.observability
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ServiceInfo
+import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.admission.AdaptiveQueryLimit
 import me.ahoo.wow.query.admission.AdaptiveQueryLimits
 import me.ahoo.wow.query.admission.QueryBulkhead
@@ -24,6 +27,11 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetChange
 import me.ahoo.wow.query.dataset.QueryDatasetListener
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.engine.QueryEngine
+import me.ahoo.wow.query.filter.QueryType
+import me.ahoo.wow.query.observe.QueryObserver
+import me.ahoo.wow.query.schema.QueryModelRef
+import me.ahoo.wow.query.state.StateRead
 import me.ahoo.wow.query.store.QueryStores
 import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.cluster.Refusal
@@ -31,6 +39,7 @@ import me.ahoo.wow.runtime.health.NodeHealth
 import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.store.WritePressure
 import me.ahoo.wow.spi.store.WritePressureSample
 import me.ahoo.wow.spring.boot.WowPropertiesConfiguration
@@ -295,6 +304,43 @@ class HealthAutoConfigurationTest {
             queries.health()!!.let { health ->
                 health.status.assert().isEqualTo(Status.UP)
                 health.details.assert().isEqualTo(mapOf("datasetCommitFailures" to 1L))
+            }
+        }
+    }
+
+    @Test
+    fun `the queries component should surface QueryEngine observer failures without leaking messages`() {
+        val broken = object : QueryObserver {
+            override fun start(ref: QueryModelRef, queryType: QueryType): Observation =
+                throw IllegalStateException("secret observer boom")
+        }
+        val engine = QueryEngine.Builder(Manifest(service = ServiceInfo("health-service")))
+            .observers(listOf(broken))
+            .build()
+
+        runner.withBean(QueryEngine::class.java, { engine }).run { context ->
+            val wow = context.getBean(HealthAutoConfiguration.WOW_CONTRIBUTOR, CompositeHealthContributor::class.java)
+            val queries = wow.getContributor(HealthAutoConfiguration.QUERIES) as HealthIndicator
+            queries.health()!!.let { health ->
+                health.status.assert().isEqualTo(Status.UP)
+                health.details.assert().isEmpty()
+            }
+
+            // Trigger the failing observer through the engine's ReadFacade.
+            runBlocking {
+                engine.reads.observed(AggregateType("shop", "order"), StateRead.LATEST, QueryCaller.IN_PROCESS) {
+                    Unit
+                }
+            }
+            queries.health()!!.let { health ->
+                health.status.assert().isEqualTo(Status.UP)
+                health.details.assert().isEqualTo(
+                    mapOf(
+                        "observerFailures" to 1L,
+                        "lastObserverFailure" to IllegalStateException::class.java.name,
+                    ),
+                )
+                health.details.toString().assert().doesNotContain("secret observer boom")
             }
         }
     }

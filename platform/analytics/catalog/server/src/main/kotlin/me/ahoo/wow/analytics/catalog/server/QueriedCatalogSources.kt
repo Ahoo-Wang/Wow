@@ -13,25 +13,20 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
-import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.toSet
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
-import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogTrust
 import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.snapshots
-import me.ahoo.wow.query.read.QueryNotServedException
 
 /**
  * The sources the catalog holds, from the sources' snapshots, read as a job that reads the whole model, as trusted
- * code, the catalog's own, in the catalog's tenant. A node whose backend serves no snapshot query holds none it can
- * read, and says so in its log: the watcher then knows only the tables it sees.
+ * code, the catalog's own, in the catalog's tenant.
  */
 class QueriedCatalogSources(private val queries: () -> NodeQueryApi) : CatalogSources {
     override suspend fun present(connection: String, database: String): Set<String> =
@@ -41,17 +36,11 @@ class QueriedCatalogSources(private val queries: () -> NodeQueryApi) : CatalogSo
         statesOf(connection, database).toList().associate { it.table to heldOf(it) }
 
     /** The states of the sources of [database] that are not marked missing. */
-    private fun statesOf(connection: String, database: String): Flow<SourceState> {
-        val sources = try {
-            queries().trusted().unbounded().snapshots<SourceState>()
-        } catch (_: QueryNotServedException) {
-            logger.warn {
-                "No snapshot query serves ${AnalyticsCatalogContract.Source.TYPE}: a table dropped while the catalog " +
-                    "was down is not marked missing."
-            }
-            return emptyFlow()
-        }
-        return sources.list(
+    private fun statesOf(connection: String, database: String): Flow<SourceState> = queries()
+        .trusted()
+        .unbounded()
+        .snapshots<SourceState>()
+        .list(
             listQuery {
                 filter {
                     tenantId(AnalyticsCatalogContext.TENANT_ID)
@@ -60,12 +49,10 @@ class QueriedCatalogSources(private val queries: () -> NodeQueryApi) : CatalogSo
                     "state.missing" eq false
                 }
             },
-        ).map { it.state }
-    }
+        )
+        .map { it.state }
 
     private companion object {
-        val logger = KotlinLogging.logger {}
-
         /** What the catalog holds of [state]'s table, as `ClickHouseWarehouseCatalog.watchSnapshot` lists a table. */
         fun heldOf(state: SourceState): HeldCatalogSource {
             val mode = state.tableReadMode.name
