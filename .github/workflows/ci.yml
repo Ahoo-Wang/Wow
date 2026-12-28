@@ -937,8 +937,9 @@ jobs:
   # catalog), while the published packages accept the whole `peers` range, so
   # this job overrides every fetcher to that range's floor
   # (.github/scripts/fetcher-floor.mjs), reruns the tests of the packages with
-  # a fetcher peer, and checks the tarballs as a consumer on the floor. One
-  # job, not a matrix: unit and package cover the newest fetcher.
+  # a fetcher peer, and checks the tarballs as a consumer on the floor. Two
+  # parallel legs (`generator` and `others`), keeping tests serial inside each
+  # container (#10203); unit and package cover the newest fetcher.
   #
   # The overrides change resolution, so the install cannot be frozen: all of it
   # runs code the lockfile does not pin, and all of it runs in run-unpinned.sh's
@@ -946,11 +947,15 @@ jobs:
   # that nothing on the runner reads afterwards (fetcher-floor-check.sh). No
   # Node.js, pnpm or cache on the runner.
   fetcher-floor:
-    name: Fetcher floor
+    name: Fetcher floor (${{ matrix.suite }})
     needs: scope
     if: needs.scope.outputs.package == 'true'
     timeout-minutes: 30
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [generator, others]
     permissions:
       contents: read
     env:
@@ -965,7 +970,7 @@ jobs:
           mkdir "$RUNNER_TEMP/unpinned"
           git archive HEAD | tar -x -C "$RUNNER_TEMP/unpinned"
           .github/scripts/run-unpinned.sh --image "$NODE_IMAGE" --rw "$RUNNER_TEMP/unpinned:/work" \
-            -- bash .github/scripts/fetcher-floor-check.sh
+            -- bash .github/scripts/fetcher-floor-check.sh "${{ matrix.suite }}"
 
   # View-engine's suite (`vitest run --coverage && pnpm test:type`) split in
   # four: each shard collects its quarter of the coverage as a blob report, and
