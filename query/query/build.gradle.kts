@@ -32,12 +32,6 @@ tasks.named<Test>("test") {
     inputs.dir(dialectGolden)
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("dialectGolden")
-    // BackendHelperGuardrailTest counts the shared query helpers' uses in the backends' sources (#6984).
-    inputs.files(
-        listOf("postgres", "mongo", "elasticsearch").map {
-            rootProject.fileTree("backends/$it/src/main/kotlin") { include("**/*.kt") }
-        },
-    ).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("backendSources")
     // TypeScriptMemorySourceCasesTest holds wow-view-engine's memorySource fixture to the in-memory reference (#10459).
     inputs.file(rootProject.file("typescript/wow-view-engine/test/fixtures/memory-source-cases.json"))
         .withPathSensitivity(PathSensitivity.RELATIVE)
@@ -51,4 +45,13 @@ tasks.named<Test>("test") {
         .withPropertyName("queryLanguageReference")
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .ignoreEmptyDirectories()
+}
+
+// BackendHelperGuardrailTest counts the shared query helpers' uses in the backends' sources (#6984).
+tasks.named<Test>("auditTest") {
+    inputs.files(
+        listOf("postgres", "mongo", "elasticsearch").map {
+            rootProject.fileTree("backends/$it/src/main/kotlin") { include("**/*.kt") }
+        },
+    ).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("backendSources")
 }

@@ -197,8 +197,8 @@ export const KOTLIN_EXTERNAL_INPUTS = new Map([
   ['documentation/docs/en/start/quickstart.md', [':quickstart']],
   ['documentation/docs/zh/start/quickstart.md', [':quickstart']],
   // Their rounding table is held to the code (ReferenceRoundingTable) by
-  // `:query-tck`'s audit and by the contract specs that `:query` and
-  // `:spi-consumer` run.
+  // `:query-tck:auditTest` and by the contract specs that `:query`,
+  // `:query-tck` and `:spi-consumer` run in `test`.
   [
     'documentation/docs/en/reference/query-language.md',
     [':query', ':query-tck', ':spi-consumer'],
@@ -231,13 +231,16 @@ export const readsDesignIds = path =>
     (/(?:^|\/)README\.md$/.test(path) &&
       !path.startsWith('test/') &&
       !path.includes('/docs/design/')));
-// The same job's `:http:test --tests '*DocumentedQueriesTest'`, for a change
-// no JVM job runs but that test reads (edge/http): the query examples of the
-// user documentation, the skills and the READMEs under examples/, platform/
-// and typescript/, a migration page left out (it shows 9.x queries on
-// purpose). An upper-case `op`, `direction` or `kind` on a docs-only change
-// would otherwise wait for the next JVM change. Decided apart from RULES, by
-// readsQueryExamples; off when the JVM jobs run, since `:check` runs it there.
+// The same job's `:http:auditTest` and `:query-tck:auditTest`, for a change no
+// JVM job runs but `:http:auditTest` reads: the query examples of the user
+// documentation, the skills and the READMEs under examples/, platform/ and
+// typescript/ (DocumentedQueriesTest), a migration page left out (it shows 9.x
+// queries on purpose), and among those pages the HTTP API reference
+// (HttpReferenceTest). An upper-case `op`, `direction` or `kind` on a docs-only
+// change would otherwise wait for the next JVM change. The page
+// `:query-tck:auditTest` reads, the query language reference, runs the JVM jobs
+// itself (KOTLIN_EXTERNAL_INPUTS). Decided apart from RULES, by
+// readsQueryExamples; off when the JVM jobs run, since `:check` runs both there.
 const DOCUMENTED_QUERIES = 'documentedQueries';
 export const readsQueryExamples = path =>
   !/(?:^|\/)(?:wow-)?migrate\//.test(path) &&
@@ -266,9 +269,9 @@ const HELM_PATH =
   /^(?:deploy\/helm\/|\.github\/helm\/|\.github\/workflows\/ci\.yml$|deploy\/[^/]+\/values[^/]*\.yaml$)/;
 // The WOW_ variables and configuration keys of deploy/ (the chart's templates,
 // the services' values, helper templates, properties) and shipped application
-// configs under examples/ and platform/ are checked by ConfigurationKeysTest
-// and KeyLevelTest, which the JVM jobs run, and the architecture job runs on
-// their behalf otherwise.
+// configs under examples/ and platform/ are checked by `:spring-boot:auditTest`
+// (ConfigurationKeysTest and KeyLevelTest), which the JVM jobs run, and the
+// architecture job runs on their behalf otherwise.
 const DEPLOY_KEYS = 'deployKeys';
 const DEPLOY_KEYS_PATH = /^deploy\/.+\.(?:ya?ml|tpl|properties)$/;
 const APP_CONFIG_KEYS_PATH =
@@ -1000,8 +1003,9 @@ export function jvmShards(paths, { fullShards = false } = {}) {
 
   for (const path of paths) {
     // The standalone `architecture` job is off while `jvm` is true, so the
-    // check shards of the tests it stands in for (DesignIdRule,
-    // DocumentedQueriesTest, the deploy/ keys) run instead. Added before every
+    // check shards of the tasks it stands in for (`:architecture:test`,
+    // `:http:auditTest`, `:spring-boot:auditTest`; `:query-tck:auditTest`'s
+    // comes from KOTLIN_EXTERNAL_INPUTS) run instead. Added before every
     // branch below: the Gradle module graph a README's own path is looked up
     // in does not know which test reads the page.
     if (readsDesignIds(path)) addCheckShard(':architecture');
@@ -1056,9 +1060,10 @@ export function jvmShards(paths, { fullShards = false } = {}) {
       continue;
     }
     addMainImpact(proj);
-    // `:spring-boot`'s KeyLevelTest audits every module's configuration metadata
-    // (shipped YAML/properties/tpl files under examples/ and platform/ already
-    // added `:spring-boot` via APP_CONFIG_KEYS_PATH above).
+    // `:spring-boot:auditTest` (KeyLevelTest and KeyNamingTest) reads every
+    // module's configuration metadata (shipped YAML/properties/tpl files under
+    // examples/ and platform/ already added `:spring-boot` via
+    // APP_CONFIG_KEYS_PATH above).
     if (
       rel === 'src/main/resources/META-INF/spring-configuration-metadata.json'
     ) {

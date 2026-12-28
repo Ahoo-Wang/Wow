@@ -18,7 +18,7 @@
  *   node scripts/patch-coverage-local.mjs postgres
  *   node scripts/patch-coverage-local.mjs --base origin/main :kernel :runtime
  *
- * 1. Runs each module's `test` and, when it has one, `integrationTest`, with JaCoCo, through a Gradle init script
+ * 1. Runs each module's `test` and, when it has them, `auditTest` and `integrationTest`, with JaCoCo, through a Gradle init script
  *    of its own (no build file changes), and writes one XML report per module from the execution files of every
  *    module given: a line of one module that only another's tests take is covered, as in CI, which merges every
  *    module's execution data.
@@ -53,7 +53,7 @@ import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /** The Gradle init script: a `patchCoverageReport` task on each project, writing its XML and its source roots. */
-const INIT_SCRIPT = `
+export const INIT_SCRIPT = `
 gradle.projectsEvaluated {
     val out = providers.gradleProperty("patchCoverageOut").orNull
     val modules = providers.gradleProperty("patchCoverageModules").orNull.orEmpty().split(',')
@@ -61,7 +61,7 @@ gradle.projectsEvaluated {
     if (out != null) {
         val named = rootProject.allprojects.filter { it.path in modules && it.plugins.hasPlugin("jacoco") }
         val testTasks = named.flatMap { project ->
-            listOf("test", "integrationTest").mapNotNull { project.tasks.findByName(it) as? Test }
+            listOf("test", "auditTest", "integrationTest").mapNotNull { project.tasks.findByName(it) as? Test }
         }
         val executionFiles = testTasks.mapNotNull {
             it.extensions.getByType(JacocoTaskExtension::class.java).destinationFile

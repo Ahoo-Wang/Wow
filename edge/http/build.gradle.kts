@@ -55,9 +55,10 @@ configurations.configureEach {
     }
 }
 
-// DocumentedQueriesTest reads the query examples of the user documentation, the skills and the READMEs: declare them
-// as inputs, so a changed page runs it again instead of reusing a cached result.
-tasks.named<Test>("test") {
+// DocumentedQueriesTest reads the query examples of the user documentation, the skills and the READMEs, and
+// HttpReferenceTest the HTTP API reference among them: declare them as inputs, so a changed page runs both again
+// instead of reusing a cached result.
+tasks.named<Test>("auditTest") {
     inputs.files(
         rootProject.fileTree("documentation/docs") { include("**/*.md") },
         rootProject.fileTree("skills") { include("**/*.md") },
@@ -65,6 +66,9 @@ tasks.named<Test>("test") {
         rootProject.fileTree("platform") { include("**/README.md"); exclude("**/node_modules/**", "**/build/**") },
         rootProject.fileTree("typescript") { include("**/README.md"); exclude("**/node_modules/**", "**/build/**") },
     ).withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories().withPropertyName("documentedQueries")
+}
+
+tasks.named<Test>("test") {
     // StorybookOrdersDescriptorTest holds the Storybook stories' orders descriptor to the one the edge answers (#6984).
     inputs.file(rootProject.file("typescript/storybook/stories/view-engine/integration/ordersDescriptor.json"))
         .withPathSensitivity(PathSensitivity.RELATIVE)

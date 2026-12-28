@@ -16,7 +16,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { changedPaths, modulePath, nameByRepositoryPath, readRoots } from './patch-coverage-local.mjs';
+import { changedPaths, INIT_SCRIPT, modulePath, nameByRepositoryPath, readRoots } from './patch-coverage-local.mjs';
 
 const repository = '/repo';
 const kotlin = join(repository, 'core/kernel/src/main/kotlin');
@@ -97,4 +97,8 @@ test("a report's source roots are read against the repository, so a cached one n
   ]);
   // An absolute root stays as it is.
   assert.deepEqual(readRoots(join('/', 'elsewhere', 'src'), repository), [join('/', 'elsewhere', 'src')]);
+});
+
+test('the init script reads every test layer a module can have', () => {
+  assert.match(INIT_SCRIPT, /listOf\("test", "auditTest", "integrationTest"\)/);
 });
