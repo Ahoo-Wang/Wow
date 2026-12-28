@@ -186,22 +186,26 @@ class TimerRunner(
     }
 
     /**
-     * Stops every partition and unregisters from the loop. A flush that ends with a cancellation of its own fails
-     * only that partition so the remaining partitions still stop; the caller's own cancellation ends the stop
-     * (#10056).
+     * Stops every partition and unregisters from the loop. A flush that ends with a cancellation of its own fails only
+     * that partition: the remaining ones still stop, the runner unregisters, and the first such cancellation is then
+     * thrown, the later ones suppressed in it, for the caller to report as this stop's failure. The caller's own
+     * cancellation ends the stop at once, the runner unregistered all the same (#10056).
      */
     override suspend fun stop() {
-        for (partition in parts.keys.toList()) {
-            try {
-                stopPartition(partition)
-            } catch (cancelled: CancellationException) {
-                currentCoroutineContext().ensureActive()
-                logger.warn(cancelled) {
-                    "Stopping timer partition $partition of $context ended with a cancellation of its own; stopping on."
+        var first: CancellationException? = null
+        try {
+            for (partition in parts.keys.toList()) {
+                try {
+                    stopPartition(partition)
+                } catch (cancelled: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    first = first?.apply { addSuppressed(cancelled) } ?: cancelled
                 }
             }
+        } finally {
+            loop.unregister(this)
         }
-        loop.unregister(this)
+        first?.let { throw it }
     }
 
     /**

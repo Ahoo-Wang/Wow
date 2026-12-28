@@ -15,6 +15,9 @@ package me.ahoo.wow.runtime.node
 
 import ch.qos.logback.classic.Level
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -34,16 +37,23 @@ import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.health.HealthStatus
+import me.ahoo.wow.runtime.health.NodeHealth
+import me.ahoo.wow.runtime.health.StartChecks
 import me.ahoo.wow.runtime.store.AggregatePlacement
 import me.ahoo.wow.runtime.store.StoreLayout
 import me.ahoo.wow.runtime.store.StorePlacements
 import me.ahoo.wow.spi.StorageRefusedException
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.HeldLogs
@@ -136,6 +146,8 @@ class FixedTenantsTest {
         otherTenants: Set<AggregateType> = emptySet(),
         own: Map<AggregateType, String> = emptyMap(),
         contexts: List<String> = listOf(BANK),
+        observer: Observer = Observer.NONE,
+        startChecks: StartChecks = StartChecks(),
     ): ServiceNode {
         val named = stores.associateBy { it.name }
         val models = contexts.map { accountModel(it) }
@@ -154,6 +166,8 @@ class FixedTenantsTest {
             LoopbackClusterChannel(),
             options = fastNodeOptions(),
             admission = AdmissionPlugins(tenants = TenantPolicy.fixed(fixed), otherTenants = otherTenants),
+            observer = observer,
+            startChecks = startChecks,
         ).also { nodes += it }
     }
 
@@ -444,6 +458,116 @@ class FixedTenantsTest {
         node.state.assert().isEqualTo(ServiceNode.State.STOPPED)
 
         refused { node(main).start(standby = true) }.reason.assert().contains("bank.account")
+    }
+
+    @Test
+    fun `a probe failure with allow-other-tenants should record FIXED_TENANTS in StartChecks and clear on activation`():
+        Unit = runBlocking {
+        val secret = "secret-db-host-10.9.8.7"
+        var down = true
+        val store = object : LogStore("main") {
+            override suspend fun outside(type: AggregateType, tenant: String): AggregateRef? {
+                if (down) throw StorageUnavailableException("cannot reach $secret")
+                return null
+            }
+        }
+        val observed = CopyOnWriteArrayList<ObservedEvent>()
+        val checks = StartChecks()
+        val node = node(store, otherTenants = setOf(ACCOUNT), observer = recording(observed), startChecks = checks)
+        val sampler = NodeSampler(node)
+        val health = NodeHealth(node, sampler)
+        try {
+            node.start(standby = true)
+
+            val expectedKey = "${NodeStepFailed.Step.FIXED_TENANTS.value}/$ACCOUNT"
+            val expectedError = StorageUnavailableException::class.java.name
+            checks.failures.assert().isEqualTo(mapOf(expectedKey to expectedError))
+            node.failedChecks.assert().isEqualTo(mapOf(expectedKey to expectedError))
+            val nodeHealth = health.health().component(NodeHealth.NODE)!!
+            nodeHealth.status.assert().isEqualTo(HealthStatus.UP)
+            nodeHealth.details[NodeHealth.FAILED_CHECKS].assert().isEqualTo(mapOf(expectedKey to expectedError))
+            val event = observed.filterIsInstance<NodeStepFailed>().single()
+            event.assert().isEqualTo(NodeStepFailed(NodeStepFailed.Step.FIXED_TENANTS, "$ACCOUNT", expectedError))
+            event.toString().assert().doesNotContain(secret)
+
+            down = false
+            node.activate("alice")
+            checks.failures.assert().isEmpty()
+            node.failedChecks.assert().isEmpty()
+        } finally {
+            health.close()
+            sampler.close()
+        }
+    }
+
+    @Test
+    fun `a probe the store cancels of its own should start a type let have other tenants, its check recorded`(): Unit =
+        runBlocking {
+            val secret = "secret-db-host-10.9.8.6"
+            val cancelling = object : LogStore("main") {
+                override suspend fun outside(type: AggregateType, tenant: String): AggregateRef? =
+                    throw CancellationException("timed out at $secret")
+            }
+            val observed = CopyOnWriteArrayList<ObservedEvent>()
+            val checks = StartChecks()
+            val node = node(
+                cancelling,
+                otherTenants = setOf(ACCOUNT),
+                observer = recording(observed),
+                startChecks = checks,
+            )
+
+            LoggedEvents.of<ServiceNode>().use { logged ->
+                node.start()
+                val warning = logged.events.single {
+                    it.level == Level.WARN && "allow-other-tenants=true" in it.formattedMessage
+                }
+                warning.formattedMessage.assert()
+                    .contains("The store main did not answer", "bank.account", "tenant shared")
+                    .doesNotContain(secret)
+            }
+
+            node.state.assert().isEqualTo(ServiceNode.State.RUNNING)
+            val step = NodeStepFailed.Step.FIXED_TENANTS
+            val error = CancellationException::class.java.name
+            checks.failures.assert().isEqualTo(mapOf("${step.value}/$ACCOUNT" to error))
+            val event = observed.filterIsInstance<NodeStepFailed>().single()
+            event.assert().isEqualTo(NodeStepFailed(step, "$ACCOUNT", error))
+            event.toString().assert().doesNotContain(secret)
+        }
+
+    @Test
+    fun `a start its caller cancels mid-probe should stay a cancellation and record no check`(): Unit = runBlocking {
+        val probing = CompletableDeferred<Unit>()
+        val hanging = object : LogStore("main") {
+            override suspend fun outside(type: AggregateType, tenant: String): AggregateRef? {
+                probing.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        val observed = CopyOnWriteArrayList<ObservedEvent>()
+        val checks = StartChecks()
+        val node = node(
+            hanging,
+            otherTenants = setOf(ACCOUNT),
+            observer = recording(observed),
+            startChecks = checks,
+        )
+
+        val starting = async { node.start() }
+        probing.await()
+        starting.cancel()
+
+        assertThrows<CancellationException> { starting.await() }
+        node.state.assert().isEqualTo(ServiceNode.State.STOPPED)
+        checks.failures.assert().isEmpty()
+        observed.filterIsInstance<NodeStepFailed>().assert().isEmpty()
+    }
+
+    private fun recording(events: MutableList<ObservedEvent>) = object : Observer {
+        override fun observed(event: ObservedEvent) {
+            events += event
+        }
     }
 
     private companion object {

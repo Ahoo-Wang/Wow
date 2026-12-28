@@ -21,7 +21,6 @@ import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
@@ -38,7 +37,6 @@ class LapsedDuringFailedRenewalTest {
     private val options = ClusterOptions()
     private val limit = options.leaseTtl - options.renewInterval
     private val gates = ConcurrentHashMap<Int, PartitionGate>()
-    private val rounds = CopyOnWriteArrayList<RenewalRound>()
     private val acquisitions =
         AcquisitionGate(NODE, GROUP.service, options.reconcileInterval, options.leaseTtl, time, Random(1))
 
@@ -54,7 +52,7 @@ class LapsedDuringFailedRenewalTest {
     }
 
     private fun renewals(leases: LeaseStore, onWake: () -> Unit = {}) =
-        LeaseRenewals(GROUP, NODE, leases, options, time, gates, limit, { rounds += it }, acquisitions, onWake)
+        LeaseRenewals(GROUP, NODE, leases, options, time, gates, limit, acquisitions, onWake)
 
     @Test
     fun `current leases that go overdue while their renewal fails hold the acquisitions back`(): Unit = runBlocking {

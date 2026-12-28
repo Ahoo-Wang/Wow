@@ -14,7 +14,10 @@
 package me.ahoo.wow.runtime.timer
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.health.HealthOptions
@@ -163,6 +166,94 @@ class TimerLoopsHealthTest : TimerRunnerFixtures() {
         fatals.failing().assert().isEmpty()
         fatals.failingLoops.assert().isEmpty()
     }
+
+    @Test
+    fun `runner stop should stop remaining partitions, unregister, and rethrow store cancellation at the end`(): Unit =
+        runTimerTest {
+            val timers = FlakyTimers(store)
+            var cancelSettle = false
+            val cancelling = object : TimerStore by timers {
+                override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
+                    if (cancelSettle) throw CancellationException("store write timed out during stop")
+                    return timers.settle(changes)
+                }
+            }
+            val loop = loop()
+            val runner = runner(timers = cancelling, loop = loop)
+            runner.startPartition(0)
+            runner.startPartition(1)
+            val sample = timer("pay")
+            val part = checkNotNull(runner.partOf(0))
+            runner.settle(part, sample, sample.copyWith(status = TimerStatus.FIRED))
+            cancelSettle = true
+            loop.isRegistered(runner).assert().isTrue()
+
+            assertThrows<CancellationException> { runner.stop() }
+            runner.partitions.assert().isEmpty()
+            runner.hasPartitions().assert().isFalse()
+            loop.isRegistered(runner).assert().isFalse()
+        }
+
+    @Test
+    fun `runner stop should unregister and throw its caller's cancellation when cancelled mid-stop`(): Unit =
+        runTimerTest {
+            var hang = false
+            val hanging = object : TimerStore by store {
+                override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
+                    if (hang) awaitCancellation()
+                    return store.settle(changes)
+                }
+            }
+            val loop = loop()
+            val runner = runner(timers = hanging, loop = loop)
+            runner.startPartition(0)
+            runner.startPartition(1)
+            val sample = timer("pay")
+            val part = checkNotNull(runner.partOf(0))
+            runner.settle(part, sample, sample.copyWith(status = TimerStatus.FIRED))
+            hang = true
+
+            // Undispatched: the stop writes the outcome itself, and hangs at it, before the loop runs a round.
+            val stopping = async(start = CoroutineStart.UNDISPATCHED) { runner.stop() }
+            stopping.isActive.assert().isTrue()
+            loop.isRegistered(runner).assert().isTrue()
+            stopping.cancel()
+
+            assertThrows<CancellationException> { stopping.await() }
+            loop.isRegistered(runner).assert().isFalse()
+            // It ended at once, the partition after the one it was stopping left alone.
+            runner.partitions.assert().containsExactly(1)
+        }
+
+    @Test
+    fun `runner stop should suppress a later partition's store cancellation in the first one it rethrows`(): Unit =
+        runTimerTest {
+            var writes = 0
+            var settleLater: () -> Unit = {}
+            val cancelling = object : TimerStore by store {
+                override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
+                    writes++
+                    // While partition 0 stops, a timer of partition 1 settles: its stop has an outcome to write too.
+                    if (writes == 1) settleLater()
+                    throw CancellationException("store write $writes timed out during stop")
+                }
+            }
+            val runner = runner(timers = cancelling, loop = loop())
+            runner.startPartition(0)
+            runner.startPartition(1)
+            val first = checkNotNull(runner.partOf(0))
+            val second = checkNotNull(runner.partOf(1))
+            val pay = timer("pay")
+            val later = timer("later", partition = 1)
+            settleLater = { runner.settle(second, later, later.copyWith(status = TimerStatus.FIRED)) }
+            runner.settle(first, pay, pay.copyWith(status = TimerStatus.FIRED))
+
+            val thrown = assertThrows<CancellationException> { runner.stop() }
+
+            thrown.message.assert().isEqualTo("store write 1 timed out during stop")
+            thrown.suppressed.map { it.message }.assert().containsExactly("store write 2 timed out during stop")
+            runner.partitions.assert().isEmpty()
+        }
 
     /** [ledger], whose writes fail while [down]. */
     private class FlakyLedger(private val ledger: FailureLedger) : FailureLedger by ledger {

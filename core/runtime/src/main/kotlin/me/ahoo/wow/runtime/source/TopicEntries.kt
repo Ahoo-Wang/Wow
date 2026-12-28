@@ -146,15 +146,18 @@ internal class TopicEntries(
             val millis = start.instant.toEpochMilli()
             var passedBeforeInstant = false
             var trimmedTo = offsets.start
-            // A record this version cannot decode is passed over: a partition of nothing else starts at its end.
+            var undecodable = 0
+            // One this version cannot decode is reported and passed over: a partition of nothing else starts at its end.
             val commits = source.read(topic, partition, ReadPosition.First.of(offsets.start), offsets.end)
                 .transform { signal ->
                     when (signal) {
                         is SourceGap -> trimmedTo = maxOf(trimmedTo, signal.next)
                         is AdvancedTo -> Unit
                         is SourceMessage -> {
-                            val writtenAt = decodedOrNull(signal)?.writtenAt
-                            if (writtenAt != null && writtenAt < millis) {
+                            val writtenAt = decodedOrNull(partition, signal, warns = undecodable == 0)?.writtenAt
+                            if (writtenAt == null) {
+                                undecodable++
+                            } else if (writtenAt < millis) {
                                 passedBeforeInstant = true
                             }
                             emit(TimedEntry(signal.offset + 1, writtenAt))
@@ -165,6 +168,12 @@ internal class TopicEntries(
                 // Warn whenever retention already dropped earlier offsets and no retained record before the instant was seen.
                 if (!passedBeforeInstant && trimmedTo > 0L) {
                     beginnings.instantAt(partition, start.instant, trimmedTo)
+                }
+                if (undecodable > 1) {
+                    logger.warn {
+                        "Passed over $undecodable undecodable records in partition $partition of $topic while searching " +
+                            "for a start instant (first logged above)."
+                    }
                 }
             }
         }
@@ -263,13 +272,32 @@ internal class TopicEntries(
         }
     }
 
-    /** The state event [message] holds, or null when it holds none this version reads. */
+    /**
+     * The state event [message] of [partition] holds, or null when it holds none this version reads, which is reported
+     * ([reportUndecodableSearch]), and logged when it [warns].
+     */
     @Suppress("TooGenericExceptionCaught") // A search passes over what it cannot decode.
-    private fun decodedOrNull(message: SourceMessage): StateEventRecord? = try {
+    private fun decodedOrNull(partition: Int, message: SourceMessage, warns: Boolean): StateEventRecord? = try {
         EnvelopeCodec.checkHeaders(message.headers, EnvelopeKind.STATE_EVENT)
         EnvelopeCodec.stateEventOf(message.value)
-    } catch (_: Exception) {
+    } catch (failure: Exception) {
+        reportUndecodableSearch(partition, message, failure, warns)
         null
+    }
+
+    /**
+     * Tells [observer] of an undecodable [message] that a search for a start instant passes over, and the log when it
+     * [warns]: of a search's first one, since a partition may hold any number of them, which its end counts. It parks
+     * nothing: a read from the start found meets the message as any other, when it is not before that start.
+     */
+    private fun reportUndecodableSearch(partition: Int, message: SourceMessage, failure: Exception, warns: Boolean) {
+        observer.observed(ObservedEvent.Undecodable(topic, partition, message.offset, parked = false))
+        if (!warns) return
+        // The failure is a codec's, whose message may quote the record.
+        logger.warn(failure.redacted()) {
+            "Passing over offset ${message.offset} of partition $partition of $topic while searching for a start " +
+                "instant: it holds no state event this version reads (${FailureReasons.DEFAULT.reasonOf(failure)})."
+        }
     }
 
     /** The entry of an undecodable [message]: its aggregate's when its key names one, else a [PassedOverMessage]'s. */

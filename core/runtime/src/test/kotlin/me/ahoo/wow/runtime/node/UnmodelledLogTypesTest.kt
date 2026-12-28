@@ -38,6 +38,7 @@ import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.health.HealthStatus
 import me.ahoo.wow.runtime.health.NodeHealth
+import me.ahoo.wow.runtime.health.StartChecks
 import me.ahoo.wow.runtime.store.StoreLayout
 import me.ahoo.wow.runtime.store.StorePlacements
 import me.ahoo.wow.spi.ledger.FailureLedger
@@ -45,6 +46,9 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.HeldLogs
@@ -137,6 +141,8 @@ class UnmodelledLogTypesTest {
         log: String? = null,
         contexts: List<String> = listOf(BANK),
         leftOutContexts: Set<String> = emptySet(),
+        observer: Observer = Observer.NONE,
+        startChecks: StartChecks = StartChecks(),
     ): ServiceNode {
         val named = stores.associateBy { it.name }
         val models = contexts.map { accountModel(it) }
@@ -150,7 +156,9 @@ class UnmodelledLogTypesTest {
             { context -> layout.open(context, named, PARTITIONS) },
             LoopbackClusterChannel(),
             options = fastNodeOptions(),
+            observer = observer,
             leftOutContexts = leftOutContexts,
+            startChecks = startChecks,
         ).also { nodes += it }
     }
 
@@ -414,6 +422,61 @@ class UnmodelledLogTypesTest {
                 .none { "did not answer" in it }.assert().isTrue()
         }
         started.state.assert().isEqualTo(ServiceNode.State.STOPPED)
+    }
+
+    @Test
+    fun `store check failures should record UNMODELLED_LOG_TYPES in StartChecks and Observer and clear on recovery`():
+        Unit = runBlocking {
+        val secret = "secret-pg-password-9876"
+        var failDown = true
+        val main = DatabaseStore("main", Database())
+        val denied = object : DatabaseStore("denied", Database()) {
+            override suspend fun recordedTypes(): Set<AggregateType> =
+                throw HeldLogsDeniedException("denied $secret", Exception("42501"))
+        }
+        val failing = object : DatabaseStore("down", Database()) {
+            override suspend fun recordedTypes(): Set<AggregateType> {
+                if (failDown) throw IllegalStateException("boom $secret")
+                return emptySet()
+            }
+        }
+        val cancelling = object : DatabaseStore("cancelling", Database()) {
+            override suspend fun recordedTypes(): Set<AggregateType> = throw CancellationException("timeout $secret")
+        }
+        val observed = CopyOnWriteArrayList<ObservedEvent>()
+        val observer = object : Observer {
+            override fun observed(event: ObservedEvent) {
+                observed += event
+            }
+        }
+        val checks = StartChecks()
+        val node = node(main, denied, failing, cancelling, log = "main", observer = observer, startChecks = checks)
+        val health = healthOf(node)
+
+        node.start(standby = true)
+
+        val step = NodeStepFailed.Step.UNMODELLED_LOG_TYPES
+        val expected = mapOf(
+            "${step.value}/cancelling" to CancellationException::class.java.name,
+            "${step.value}/denied" to HeldLogsDeniedException::class.java.name,
+            "${step.value}/down" to IllegalStateException::class.java.name,
+        )
+        checks.failures.assert().isEqualTo(expected)
+        node.failedChecks.assert().isEqualTo(expected)
+        val nodeHealth = health.health().component(NodeHealth.NODE)!!
+        nodeHealth.status.assert().isEqualTo(HealthStatus.UP)
+        nodeHealth.details[NodeHealth.FAILED_CHECKS].assert().isEqualTo(expected)
+        val events = observed.filterIsInstance<NodeStepFailed>()
+        events.assert().containsExactlyInAnyOrder(
+            NodeStepFailed(step, "denied", HeldLogsDeniedException::class.java.name),
+            NodeStepFailed(step, "down", IllegalStateException::class.java.name),
+            NodeStepFailed(step, "cancelling", CancellationException::class.java.name),
+        )
+        events.forEach { it.toString().assert().doesNotContain(secret) }
+
+        failDown = false
+        node.activate("alice")
+        checks.failures.containsKey("${step.value}/down").assert().isFalse()
     }
 
     private companion object {

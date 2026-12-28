@@ -15,10 +15,15 @@ package me.ahoo.wow.runtime.node
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.runtime.health.StartChecks
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.HeldLogsDeniedException
 
@@ -54,11 +59,17 @@ internal object FixedTenants {
     /**
      * Refuses the start, every type of [contexts] that hides commits named, to be decided in one stop. One that
      * [admission] lets have them ([AdmissionPlugins.otherTenants]) is warned of instead, at every start, and starts
-     * with a warning even when the probe cannot finish.
+     * with a warning even when the probe cannot finish, a cancellation of the store's own included: that failure is told
+     * to [observer], and kept in [startChecks] until a later probe of the type is answered.
      */
-    suspend fun requireNoneHidden(contexts: Collection<ContextNode>, admission: AdmissionPlugins) {
+    suspend fun requireNoneHidden(
+        contexts: Collection<ContextNode>,
+        admission: AdmissionPlugins,
+        startChecks: StartChecks = StartChecks(),
+        observer: Observer = Observer.NONE,
+    ) {
         val unasked = LinkedHashMap<String, MutableList<AggregateType>>()
-        val (allowed, refused) = contexts.flatMap { hiddenIn(it, admission, unasked) }
+        val (allowed, refused) = contexts.flatMap { hiddenIn(it, admission, unasked, startChecks, observer) }
             .partition { it.type in admission.otherTenants }
         unasked.forEach { (store, types) ->
             logger.info {
@@ -82,6 +93,8 @@ internal object FixedTenants {
         context: ContextNode,
         admission: AdmissionPlugins,
         unasked: MutableMap<String, MutableList<AggregateType>>,
+        startChecks: StartChecks,
+        observer: Observer,
     ): List<HiddenCommits> {
         val types = context.logGroups.flatMap { it.types }
         val placements = context.backends.placements
@@ -101,7 +114,8 @@ internal object FixedTenants {
             if (store.facet(HeldLogs::class.java) == null) {
                 unasked.getOrPut(store.name) { ArrayList() } += type
             }
-            val found = probe(placements, store.name, type, tenant, allowed = type in admission.otherTenants)
+            val allowed = type in admission.otherTenants
+            val found = probe(placements, store.name, type, tenant, allowed, startChecks, observer)
             found?.let { HiddenCommits(type, tenant, store.name, it) }
         }
     }
@@ -112,19 +126,45 @@ internal object FixedTenants {
         type: AggregateType,
         tenant: String,
         allowed: Boolean,
+        startChecks: StartChecks,
+        observer: Observer,
     ): AggregateRef? = try {
-        placements.outside(type, tenant)
+        val found = placements.outside(type, tenant)
+        startChecks.clear(NodeStepFailed.Step.FIXED_TENANTS, type.toString())
+        found
     } catch (cancelled: CancellationException) {
-        throw cancelled
+        if (!allowed) throw cancelled
+        // The caller's own cancellation ends the start; one the store threw is a probe that did not finish.
+        currentCoroutineContext().ensureActive()
+        recordUnfinished(type, unanswered(store, type, tenant), cancelled, startChecks, observer)
+        null
     } catch (failure: IllegalStateException) {
         if (!allowed) throw failure
         val reason = when (failure.cause) {
             is HeldLogsDeniedException, is StorageRefusedException -> failure.message
-            else -> "The store $store did not answer whether it holds commits of $type outside the tenant $tenant."
+            else -> unanswered(store, type, tenant)
         }
+        // What the store threw, which the placements wrap in an operator's words.
+        recordUnfinished(type, reason, failure.cause ?: failure, startChecks, observer)
+        null
+    }
+
+    private fun unanswered(store: String, type: AggregateType, tenant: String): String =
+        "The store $store did not answer whether it holds commits of $type outside the tenant $tenant."
+
+    /** Keeps the probe of [type] that [failure] ended in [startChecks], tells [observer], and warns with its [reason]. */
+    private fun recordUnfinished(
+        type: AggregateType,
+        reason: String?,
+        failure: Throwable,
+        startChecks: StartChecks,
+        observer: Observer,
+    ) {
+        val event = NodeStepFailed.of(NodeStepFailed.Step.FIXED_TENANTS, type.toString(), failure)
+        startChecks.record(event)
+        observer.observed(event)
         logger.warn {
             "$reason The node starts all the same: wow.aggregates.[$type].allow-other-tenants=true."
         }
-        null
     }
 }

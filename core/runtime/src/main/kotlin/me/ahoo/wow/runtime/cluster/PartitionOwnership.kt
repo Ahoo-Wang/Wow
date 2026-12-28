@@ -67,11 +67,11 @@ import kotlin.time.TimeSource
  *   held times the store's latency and asks the store's pool for one connection, not one per lease.
  *   Renewing starts before the first acquisition, and covers a partition from the moment its lease is taken, while
  *   its runtimes, intake and timers start: a start slower than the margin keeps its lease.
- *   Each round is reported to [renewalRounds] and logged, as a warning when it took more than half the margin
- *   `leaseTtl − renewInterval`. A lease lost to expiry stops the partition here, and so does one left unrenewed for
- *   `leaseTtl − renewInterval` (the store unreachable, say), without a release. The next reconcile stops the lost
- *   partitions together, beside its hand-offs and acquisitions, and acquires each one still in the target anew once
- *   its own stop ended ([PartitionRuns.dropLost]), so one partition's long drain holds up only that partition.
+ *   Each round is logged, as a warning when it took more than half the margin `leaseTtl − renewInterval`. A lease lost
+ *   to expiry stops the partition here, and so does one left unrenewed for that margin (the store unreachable, say),
+ *   without a release. The next reconcile stops the lost partitions together, beside its hand-offs and acquisitions,
+ *   and acquires each one still in the target anew once its own stop ended ([PartitionRuns.dropLost]), so one
+ *   partition's long drain holds up only that partition.
  * - **Hand-off** of a partition goes in this order: stop accepting new commands for it, stop its command intake,
  *   which settles the commands it took and saves its checkpoint, wait for its other commands in
  *   flight for at most [ClusterOptions.drainTimeout], tell the log ([drained]), stop its subscriptions, which saves
@@ -116,8 +116,6 @@ class PartitionOwnership internal constructor(
     private val context: CoroutineContext = Dispatchers.Default,
     /** Measures renewal rounds; a test passes its virtual time. */
     private val timeSource: TimeSource = TimeSource.Monotonic,
-    /** Called after every renewal round, from the renewing coroutine: a metric hook. */
-    private val renewalRounds: (RenewalRound) -> Unit = {},
     /** Called, in its own coroutine, for each other member the routes show at an address not seen before. */
     private val peers: suspend (Member) -> Unit = {},
     /**
@@ -150,7 +148,7 @@ class PartitionOwnership internal constructor(
      * record and one read of the members per node, whatever the number of groups. One of its own when not given.
      */
     membership: ServiceMembership? = null,
-    /** Told when a stuck reconcile fences the group, and when it recovers. */
+    /** Told when a stuck reconcile fences the group, when it recovers, and each step out of it that failed. */
     private val observer: Observer = Observer.NONE,
 ) {
     /**
@@ -169,8 +167,6 @@ class PartitionOwnership internal constructor(
         context: CoroutineContext = Dispatchers.Default,
         /** Measures renewal rounds; a test passes its virtual time. */
         timeSource: TimeSource = TimeSource.Monotonic,
-        /** Called after every renewal round, from the renewing coroutine: a metric hook. */
-        renewalRounds: (RenewalRound) -> Unit = {},
         /** Called, in its own coroutine, for each other member the routes show at an address not seen before. */
         peers: suspend (Member) -> Unit = {},
     ) : this(
@@ -183,7 +179,6 @@ class PartitionOwnership internal constructor(
         subscriptions,
         context,
         timeSource,
-        renewalRounds,
         peers,
     )
 
@@ -224,6 +219,7 @@ class PartitionOwnership internal constructor(
             drained = drained,
             acquisitions = this.membership.acquisitions,
             handedOff = handedOff,
+            observer = observer,
         )
     }
 
@@ -254,7 +250,6 @@ class PartitionOwnership internal constructor(
             timeSource,
             gates,
             unrenewedLimit,
-            renewalRounds,
             this.membership.acquisitions,
         ) { wakeReconcile.trySend(Unit) }
 
@@ -610,9 +605,9 @@ class PartitionOwnership internal constructor(
             reportRound(action, block)
         }
 
-    /** [block], [action] of this node on its way out of [group], as [runPast]: a failure is logged, then [then]. */
+    /** [block], [action] on this node's way out of [group], as [runPast]: a failure is observed, logged, then [then]. */
     private suspend fun onTheWayOut(action: String, then: String, block: suspend () -> Unit) =
-        runPast(node, group, action, then, block)
+        runPast(node, group, action, then, observer, block)
 
     private class Running(val root: Job, scope: CoroutineScope) {
         val membershipJob = SupervisorJob(root)

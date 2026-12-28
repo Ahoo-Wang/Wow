@@ -19,11 +19,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.command.IntakeIncarnation
+import me.ahoo.wow.runtime.health.StartChecks
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.spi.observation.CommandTopicMismatch
+import me.ahoo.wow.spi.observation.NodeStepFailed
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.TopicAdmin
@@ -37,7 +40,8 @@ import java.time.Instant
  * where no owner of their aggregate reads them.
  *
  * - **At the node's start** ([running]) a context that takes commands is refused unless its topic is so. A context that
- *   takes the ledger's commands alone runs without them instead, with a warning.
+ *   takes the ledger's commands alone runs without them instead, with a warning, the failed check kept in [startChecks]
+ *   and observed as a [NodeStepFailed].
  * - **While the node works** ([start]) each topic is read again every [SourceTopics.partitionRefreshInterval], when
  *   that is finite. A topic found with another count, 0 once it does not exist, is a [CommandTopic.mismatch] until its
  *   count is its log's again: an ERROR for each new count, a [CommandTopicMismatch] observed at every round, and the
@@ -54,6 +58,7 @@ internal class CommandTopics(
     private val takesCommands: (context: String) -> Boolean,
     private val observer: Observer,
     private val clock: Clock,
+    private val startChecks: StartChecks = StartChecks(),
 ) {
     /** The command topics that run, as last seen: those [running] let through. */
     @Volatile
@@ -91,7 +96,7 @@ internal class CommandTopics(
         }
         if (takesCommands(context)) {
             check()
-        } else if (!ledgerTopicReady(context, check)) {
+        } else if (!ledgerTopicReady(context, topic, check)) {
             return false
         }
         states = states + CommandTopic(topic, context, partitions, readingIncarnation)
@@ -99,22 +104,34 @@ internal class CommandTopics(
     }
 
     /**
-     * Whether [context]'s command topic is as its ledger's commands need it, [check] says; when it is not, the node runs
-     * without them, as it did before it took them, and warns: the operators' actions on its parked entries do not
-     * reach it until the topic has its log's partitions.
+     * Whether [context]'s command [topic] is as its ledger's commands need it, [check] says; when it is not, the node
+     * runs without them, as it did before it took them, and warns: the operators' actions on its parked entries do not
+     * reach it until the topic has its log's partitions. The failed check is kept in [startChecks] and observed, one the
+     * broker's client ended with a cancellation of its own too; the start's own cancellation ends the start.
      */
-    private suspend fun ledgerTopicReady(context: String, check: suspend () -> Unit): Boolean = try {
+    private suspend fun ledgerTopicReady(context: String, topic: String, check: suspend () -> Unit): Boolean = try {
         check()
+        startChecks.clear(NodeStepFailed.Step.LEDGER_TOPIC, topic)
         true
     } catch (cancelled: CancellationException) {
-        throw cancelled
+        currentCoroutineContext().ensureActive()
+        recordUnready(context, topic, cancelled, FailureReasons.DEFAULT.reasonOf(cancelled))
+        false
     } catch (unready: IllegalStateException) {
+        recordUnready(context, topic, unready, unready.message)
+        false
+    }
+
+    /** Keeps the check of [topic] that [failure] ended in [startChecks], tells [observer], and warns with its [reason]. */
+    private fun recordUnready(context: String, topic: String, failure: Exception, reason: String?) {
+        val event = NodeStepFailed.of(NodeStepFailed.Step.LEDGER_TOPIC, topic, failure)
+        startChecks.record(event)
+        observer.observed(event)
         logger.warn {
             "Node $node takes no ledger command of $context, so the operators' actions on its parked entries do not " +
                 "reach it until the topic is ready and this node restarts (actions sent before the restart must be " +
-                "repeated): ${unready.message}"
+                "repeated): $reason"
         }
-        false
     }
 
     /**

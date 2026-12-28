@@ -281,7 +281,8 @@ class TimerRunnerFailuresTest : TimerRunnerFixtures() {
             testScheduler.runCurrent()
             cancelFirstOutcomeFlush.set(true)
 
-            runner.stop()
+            // Thrown once all of it has stopped, for the ownership to report.
+            assertThrows<CancellationException> { runner.stop() }
 
             runner.partitions.assert().isEmpty()
             resumePoll.complete(Unit)

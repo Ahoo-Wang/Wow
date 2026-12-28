@@ -35,7 +35,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AttemptWatch
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.admission.CommandGateway
@@ -46,6 +45,7 @@ import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.health.launchWorker
 import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.runtime.withBoundedLock
+import me.ahoo.wow.spi.observation.NodeStepFailed
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.store.Store
 import java.util.concurrent.ConcurrentHashMap
@@ -141,7 +141,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         try {
             // Before creating, joining or admitting: Spring Boot's schema prep commits nothing (#10783, #10424).
             MovedLogs.requireNone(contexts.values)
-            FixedTenants.requireNoneHidden(contexts.values, assembly.admission)
+            FixedTenants.requireNoneHidden(contexts.values, assembly.admission, assembly.startChecks, assembly.observer)
             // The schemas of what the stores opened, before anything reads or writes them.
             withContext(Dispatchers.IO) { placedStores.forEach(Store::createSchemas) }
             if (!standby) assembly.memberships.requireCompatible()
@@ -216,7 +216,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         try {
             assembly.memberships.requireCompatible()
             MovedLogs.requireNone(contexts.values)
-            FixedTenants.requireNoneHidden(contexts.values, assembly.admission)
+            FixedTenants.requireNoneHidden(contexts.values, assembly.admission, assembly.startChecks, assembly.observer)
             RestoredLogs.requireNoneBehind(applicationSubscriptions)
             assembly.unmodelled.refresh()
             // Ready to join, as a start is: a member of its access walks first (#9779), then the gateway admits (#7413),
@@ -399,9 +399,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         supervisorScope {
             ledgerPublisher?.let { publisher ->
                 launch {
-                    withTimeoutOrNull(bound) {
-                        runPast(node, service, "stop publishing its ledger", STEPPING_OUT) { publisher.stop() }
-                    }
+                    withTimeoutOrNull(bound) { stepPast(service, "stop publishing its ledger") { publisher.stop() } }
                 }
             }
             contexts.values.forEach { context ->
@@ -409,19 +407,19 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 launch {
                     withTimeoutOrNull(bound) {
                         val name = context.context
-                        runPast(node, name, "leave the snapshot maintenance", STEPPING_OUT) {
-                            context.snapshotMaintenance?.stop()
-                        }
-                        runPast(node, name, "leave the access walks", STEPPING_OUT) { context.accessWalking?.stop() }
-                        runPast(node, name, "leave the model membership", STEPPING_OUT) {
-                            context.modelMembership?.leave()
-                        }
+                        stepPast(name, "leave the snapshot maintenance") { context.snapshotMaintenance?.stop() }
+                        stepPast(name, "leave the access walks") { context.accessWalking?.stop() }
+                        stepPast(name, "leave the model membership") { context.modelMembership?.leave() }
                     }
                 }
             }
             topicSubscriptions.values.forEach { launch { it.stepOut(bound) } }
         }
     }
+
+    /** Runs [block], [action] of the step-out in [place], as [runPast]: a failure is observed, logged and gone past. */
+    private suspend fun stepPast(place: String, action: String, block: suspend () -> Unit) =
+        runPast(node, place, action, STEPPING_OUT, assembly.observer, block)
 
     /**
      * Stops what a [failure]d [what] (the start, the activation) had started, as a stop does, and whatever cancelled it:
@@ -525,37 +523,45 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
     }
 
     /**
-     * The steps of one stop, run in turn: each logged once done and told to the listener, done or not; the first that
-     * failed is kept for the stop to throw once every step ran. A step that ends with a cancellation of its own (a
-     * timeout that escaped it, say) failed as any other, and is kept as an [IllegalStateException] caused by it: thrown
-     * as it is, a caller not cancelled would read it as its own cancellation. The stop's own cancellation ends the stop
-     * (#9778).
+     * The steps of one stop, run in turn: each logged once done and told to the listener, done or not; one that failed,
+     * or whose listener did, is observed, and the first failure is kept for the stop to throw once every step ran. A
+     * step or a listener that ends with a cancellation of its own (a timeout that escaped it, say) failed as any other:
+     * it is observed as it is, and kept as an [IllegalStateException] caused by it, since thrown as it is, a caller not
+     * cancelled would read it as its own cancellation. The stop's own cancellation ends the stop (#9778).
      */
     private inner class Steps {
         var failure: Exception? = null
             private set
 
         suspend fun run(step: ServiceNode.Step, block: suspend () -> Unit) {
-            try {
+            run(step, step.name) {
                 block()
                 reached += step
                 logger.info { "Node $node of $service: $step." }
+            }
+            run(step, "$step listener") { listener(step) }
+        }
+
+        /** Runs [block], [what] of [step]: a failure is the step's ([failed]), never thrown, so the stop goes on. */
+        private suspend fun run(step: ServiceNode.Step, what: String, block: suspend () -> Unit) {
+            try {
+                block()
             } catch (cancelled: CancellationException) {
                 currentCoroutineContext().ensureActive()
-                failed(step, IllegalStateException("$step ended with a cancellation of its own: $cancelled", cancelled))
+                val kept = IllegalStateException("$what ended with a cancellation of its own: $cancelled", cancelled)
+                failed(step, cancelled, kept)
             } catch (@Suppress("TooGenericExceptionCaught") failed: Exception) {
                 failed(step, failed)
             }
-            listener(step)
         }
 
-        private fun failed(step: ServiceNode.Step, failed: Exception) {
-            logger.warn(FailureReasons.DEFAULT.forLog(failed)) {
-                "Node $node of $service failed to reach $step (${FailureReasons.DEFAULT.reasonOf(
-                    failed
-                )}); stopping on."
+        /** Observes [observed], what failed at [step], and keeps [kept] for the stop to throw when it is the first. */
+        private fun failed(step: ServiceNode.Step, observed: Exception, kept: Exception = observed) {
+            assembly.observer.observed(NodeStepFailed.of(NodeStepFailed.Step.NODE_STOP, step.name, observed))
+            logger.warn(FailureReasons.DEFAULT.forLog(kept)) {
+                "Node $node of $service failed at $step (${FailureReasons.DEFAULT.reasonOf(kept)}); stopping on."
             }
-            failure = failure ?: failed
+            failure = failure ?: kept
         }
     }
 
@@ -589,11 +595,3 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         val logger = KotlinLogging.logger(ServiceNode::class.java.name)
     }
 }
-
-/**
- * The activation of a node started on standby ([ServiceNode.activate]): the [node], when it was activated ([at], epoch
- * milliseconds; null for a node that never was), [by] whom and why ([reason]). [activated] is false when the node was
- * not on standby, so the call changed nothing.
- */
-@InternalWowApi
-data class Activation(val node: String, val at: Long?, val by: String, val reason: String?, val activated: Boolean)

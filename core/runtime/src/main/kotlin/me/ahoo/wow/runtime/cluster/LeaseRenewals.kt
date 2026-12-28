@@ -21,7 +21,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.health.launchWorker
 import me.ahoo.wow.runtime.health.reportRound
@@ -34,25 +33,10 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
- * One renewal round of [node] in [group]: the [leases] it held, of which [lost] were found already expired or
- * taken, or went unrenewed for `leaseTtl − renewInterval`, and [failed] threw, and how long the round
- * took. A round longer than `leaseTtl − renewInterval` lets the node's own leases expire between renewals.
- */
-@InternalWowApi
-data class RenewalRound(
-    val group: LeaseGroup,
-    val node: String,
-    val leases: Int,
-    val lost: Int,
-    val failed: Int,
-    val duration: Duration,
-)
-
-/**
  * The renewals of the leases one [PartitionOwnership] holds, and their fencing: every round renews all of them with one
  * [LeaseStore.renew], and a lease the store did not give back, or one left unrenewed for [unrenewedLimit]
  * (`leaseTtl − renewInterval`), is taken as lost: its partition stops taking commands at once, and the reconciler is
- * woken ([wake]) to stop it. Each round is reported to [renewalRounds].
+ * woken ([wake]) to stop it. Each round is logged, as a warning when it took more than half that margin.
  *
  * It reads [gates], which the ownership builds and alone changes, and flips only a gate's own fields
  * ([PartitionGate.renewedAt], [PartitionGate.lost], [PartitionGate.accepting]): it never puts, removes or clears an entry.
@@ -65,7 +49,6 @@ internal class LeaseRenewals(
     private val timeSource: TimeSource,
     private val gates: Map<Int, PartitionGate>,
     private val unrenewedLimit: Duration,
-    private val renewalRounds: (RenewalRound) -> Unit,
     /** The node's acquisitions on [leases]: a renewal that fails, or leases left unrenewed, hold them back. */
     private val acquisitions: AcquisitionGate? = null,
     private val wake: () -> Unit,
@@ -164,12 +147,25 @@ internal class LeaseRenewals(
                 wake()
             }
         }
-        report(RenewalRound(group, node, held.size + overdue, lost, failed, started.elapsedNow()))
-        return Round(asked = held.isNotEmpty(), thrown)
+        val round = Round(held.isNotEmpty(), thrown, held.size + overdue, lost, failed, started.elapsedNow())
+        report(round.leases, round.lost, round.failed, round.duration)
+        return round
     }
 
-    /** What came of a round ([renew]), for the loop's report: whether it [asked] the store, and what the call threw. */
-    class Round(val asked: Boolean, val failure: Exception?)
+    /**
+     * What came of a round ([renew]): whether it [asked] the store and the [failure] its call threw, for the loop's
+     * report; the [leases] it held, of which [lost] were found already expired or taken, or went unrenewed for
+     * `leaseTtl − renewInterval`, and [failed] were left to the next round by a call that threw; and its [duration],
+     * which past `leaseTtl − renewInterval` lets the node's own leases expire between renewals.
+     */
+    class Round(
+        val asked: Boolean,
+        val failure: Exception?,
+        val leases: Int = 0,
+        val lost: Int = 0,
+        val failed: Int = 0,
+        val duration: Duration = Duration.ZERO,
+    )
 
     /**
      * How [partition]'s lease fared in a round asked at [asked]: [renewed] the partitions renewed, null on a failure, in
@@ -244,26 +240,15 @@ internal class LeaseRenewals(
     private fun untilOverdue(): Duration? =
         gates.values.filter { it.accepting && !it.lost }.minOfOrNull { it.untilOverdue }
 
-    private fun report(round: RenewalRound) {
+    private fun report(leases: Int, lost: Int, failed: Int, duration: Duration) {
         val margin = options.leaseTtl - options.renewInterval
-        if (round.duration > margin / 2) {
+        if (duration > margin / 2) {
             logger.warn {
-                "$node took ${round.duration} to renew ${round.leases} leases of ${group.display}, more than half the margin " +
-                    "$margin before they expire; lost ${round.lost}, failed ${round.failed}."
+                "$node took $duration to renew $leases leases of ${group.display}, more than half the margin $margin before " +
+                    "they expire; lost $lost, failed $failed."
             }
         } else {
-            logger.debug { "$node renewed ${round.leases} leases of ${group.display} in ${round.duration}." }
-        }
-        try {
-            renewalRounds(round)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
-            logger.warn(FailureReasons.DEFAULT.forLog(failure)) {
-                "The renewal round hook of $node in ${group.display} failed: ${FailureReasons.DEFAULT.reasonOf(
-                    failure
-                )}."
-            }
+            logger.debug { "$node renewed $leases leases of ${group.display} in $duration." }
         }
     }
 

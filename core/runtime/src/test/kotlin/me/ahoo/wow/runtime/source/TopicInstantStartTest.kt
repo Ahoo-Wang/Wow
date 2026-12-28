@@ -185,7 +185,10 @@ class TopicInstantStartTest {
                     .startsWith("Partition 0 of $ORDER_TOPIC is read from offset 3, ")
                     .contains("1970-01-01T00:00:02Z")
             }
-            observed.assert().containsExactly(TrimmedStart(ORDER_TOPIC, 0, 3))
+            observed.assert().containsExactly(
+                ObservedEvent.Undecodable(ORDER_TOPIC, 0, 3, parked = false),
+                TrimmedStart(ORDER_TOPIC, 0, 3),
+            )
         }
 
     private companion object {
