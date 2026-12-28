@@ -280,6 +280,7 @@ jobs:
             extra+=(-x :runtime:testOnSpringdocJackson)
           fi
           ./gradlew :check :code-coverage-report:coverageReport "-Pwow.check.shard=$SHARD" "-Pwow.test.java=$JAVA" \
+            "-Pwow.runtime.test.maxParallelForks=8" \
             "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_${JAVA}_X64" "${extra[@]}" --stacktrace
       # The toolchain's own JDK, 21, launches the tests when no other is named.
       - name: Check the modules, the tests on JDK ${{ matrix.java }}
@@ -390,6 +391,7 @@ jobs:
       - name: Run runtime tests on springdoc Jackson (JDK 25)
         run: >-
           ./gradlew :runtime:testOnSpringdocJackson "-Pwow.test.java=25"
+          "-Pwow.runtime.test.maxParallelForks=4"
           "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64" --stacktrace
 
   # The container-backed tests of the modules, in shards that run in parallel, each on a runner and a Docker of

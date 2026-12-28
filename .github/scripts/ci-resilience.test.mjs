@@ -669,3 +669,34 @@ test('ci.yml runs :runtime:testOnSpringdocJackson in parallel on JDK 25 without 
     `check-runtime-springdoc timeout-minutes (${jobTimeout}) must exceed runtime Gradle test timeout (${taskTimeout}m)`,
   );
 });
+
+test('ci.yml wires wow.runtime.test.maxParallelForks for runtime unit tests without touching wow.test.maxParallelForks', () => {
+  const ci = workflowJobs('ci.yml');
+  const springdoc = ci['check-runtime-springdoc'];
+  assert.ok(springdoc, 'ci.yml has no check-runtime-springdoc job');
+  assert.match(
+    springdoc.body,
+    /\.\/gradlew :runtime:testOnSpringdocJackson[\s\S]*?-Pwow\.runtime\.test\.maxParallelForks=4\b/,
+    'check-runtime-springdoc must pass -Pwow.runtime.test.maxParallelForks=4',
+  );
+  assert.doesNotMatch(
+    springdoc.body,
+    /-Pwow\.test\.maxParallelForks=/,
+    'check-runtime-springdoc must not override wow.test.maxParallelForks',
+  );
+
+  const jdk25Step = ci.check.steps.find(step =>
+    step.includes("if: matrix.java == '25'"),
+  );
+  assert.ok(jdk25Step, 'ci.yml check job has no JDK 25 step');
+  assert.match(
+    jdk25Step,
+    /\.\/gradlew :check :code-coverage-report:coverageReport[\s\S]*?-Pwow\.runtime\.test\.maxParallelForks=8\b/,
+    'JDK 25 check step must pass -Pwow.runtime.test.maxParallelForks=8',
+  );
+  assert.doesNotMatch(
+    jdk25Step,
+    /-Pwow\.test\.maxParallelForks=/,
+    'JDK 25 check step must not override wow.test.maxParallelForks',
+  );
+});

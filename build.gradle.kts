@@ -708,11 +708,15 @@ configure(libraryProjects) {
     apply<TestRetryPlugin>()
     tasks.withType<Test> {
         useJUnitPlatform()
-        if ((name == JavaPlugin.TEST_TASK_NAME || name == SPRINGDOC_JACKSON_TEST) && project !in gradlePluginProjects) {
-            val maxTestForks = providers.gradleProperty("wow.test.maxParallelForks").orNull?.toIntOrNull()
-                ?: providers.environmentVariable("WOW_TEST_MAX_PARALLEL_FORKS").orNull?.toIntOrNull()
-                ?: 4
-            maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, maxTestForks.coerceAtLeast(1))
+        if (name == JavaPlugin.TEST_TASK_NAME || name == SPRINGDOC_JACKSON_TEST) {
+            // Skip Reactor Netty's default 2s shutdown quiet period in unit tests; integrationTest keeps the default.
+            systemProperty("reactor.netty.ioShutdownQuietPeriod", "0")
+            if (project !in gradlePluginProjects) {
+                val maxTestForks = providers.gradleProperty("wow.test.maxParallelForks").orNull?.toIntOrNull()
+                    ?: providers.environmentVariable("WOW_TEST_MAX_PARALLEL_FORKS").orNull?.toIntOrNull()
+                    ?: 4
+                maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, maxTestForks.coerceAtLeast(1))
+            }
         }
         testLogging {
             exceptionFormat = TestExceptionFormat.FULL
