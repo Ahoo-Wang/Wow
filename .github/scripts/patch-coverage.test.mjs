@@ -487,7 +487,15 @@ test('ci.yml judges the patch in patch-coverage (without waiting for Codecov) an
     gate,
     /PATCH: \$\{\{ needs\.patch-coverage\.outputs\.patch \}\}/,
   );
-  assert.match(gate, /if \[ "\$PATCH" = fail \]; then/);
+  assert.match(
+    gate,
+    /echo "::notice::Patch coverage: \$PATCH: \$PATCH_MESSAGE"/,
+  );
+  assert.match(gate, /case "\$PATCH" in\n\s+pass \| none\) ;;\n\s+fail\)/);
+  assert.match(
+    gate,
+    /\*\)\n\s+echo "::error::Unexpected patch coverage verdict:/,
+  );
   assert.doesNotMatch(gate, /needs\.coverage\./);
   assert.doesNotMatch(gate, /codecov-action|codecov\/patch|codecov-patch/);
 });
@@ -599,14 +607,14 @@ function parseGithubOutput(text) {
   return entries;
 }
 
-test('workflow command escapers and heredoc GITHUB_OUTPUT formatter neutralize control characters', () => {
+test('workflow command escapers and heredoc GITHUB_OUTPUT formatter neutralize control characters and legacy ##[ commands', () => {
   assert.equal(
-    escapeWorkflowProperty('a/b\r\n::error::x,col=1:y%25'),
-    'a/b%0D%0A%3A%3Aerror%3A%3Ax%2Ccol=1%3Ay%2525',
+    escapeWorkflowProperty('a/b\r\n::error::x,col=1:y%25##[add-mask]z'),
+    'a/b%0D%0A%3A%3Aerror%3A%3Ax%2Ccol=1%3Ay%2525## [add-mask]z',
   );
   assert.equal(
-    escapeWorkflowData('msg\r\npatch=pass\n%0A'),
-    'msg%0D%0Apatch=pass%0A%250A',
+    escapeWorkflowData('msg\r\npatch=pass\n%0A##[stop-commands]end'),
+    'msg%0D%0Apatch=pass%0A%250A## [stop-commands]end',
   );
   const formatted = formatGithubOutput(
     'patch-message',
@@ -617,7 +625,25 @@ test('workflow command escapers and heredoc GITHUB_OUTPUT formatter neutralize c
   assert.equal(parsed.get('patch-message'), 'line1\nEOF\npatch=pass');
 });
 
-test('crafted file paths with newlines, CR, and workflow-command metacharacters cannot inject GITHUB_OUTPUT keys or commands', t => {
+test('addJacoco decodes XML entities in package and sourcefile names', () => {
+  const xml =
+    '<report name="r"><package name="core/kernel/src/main/kotlin/a&amp;b">' +
+    '<sourcefile name="A&amp;B.kt">' +
+    line(1, 2, 0) +
+    '</sourcefile></package></report>';
+  const path = 'core/kernel/src/main/kotlin/a&b/A&B.kt';
+  const coverage = addJacoco(new Map(), xml);
+  assert.equal(coverage.get(path)?.get(1), 'missed');
+  const verdict = patchVerdict({
+    changed: new Map([[path, new Set([1])]]),
+    coverage,
+    kinds: new Set(['jvm']),
+  });
+  assert.equal(verdict.state, 'fail');
+  assert.deepEqual(verdict.uncovered, [`${path}:1`]);
+});
+
+test('crafted file paths with newlines, CR, legacy ##[ commands, and metacharacters cannot inject GITHUB_OUTPUT keys or commands', t => {
   const dir = mkdtempSync(join(tmpdir(), 'patch-coverage-inject-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = (...args) =>
@@ -645,13 +671,13 @@ test('crafted file paths with newlines, CR, and workflow-command metacharacters 
   git('commit', '-q', '-m', 'base');
   const baseSha = git('rev-parse', 'HEAD');
 
-  // Craft two main-source files containing LF, CR, `:`, `,`, and `%`:
+  // Craft two main-source files containing LF, CR, `:`, `,`, `%`, and `##[`:
   // 1) A JVM file with no JaCoCo data (emits `::warning file=...::`)
   // 2) A TypeScript package file with no report of its kind (fails verdict and lands in `patch-message`)
   const noDataCrafted =
-    'core/kernel/src/main/kotlin/me/ahoo/wow/kernel/W\n::error::warn-inject,col=1:x%25\r.kt';
+    'core/kernel/src/main/kotlin/me/ahoo/wow/kernel/W##[add-mask]x%0Afail%0A\n::error::warn-inject,col=1:x%25\r.kt';
   const untestedCrafted =
-    'typescript/wow-client/src/U\npatch=pass\r\n::error::msg-inject%0A.ts';
+    'typescript/wow-client/src/U##[stop-commands]end\npatch=pass\r\n::error::msg-inject%0A.ts';
   write(noDataCrafted, 'package me.ahoo.wow.kernel\nannotation class W\n');
   write(untestedCrafted, 'export const injected = 1;\n');
   git('add', '.');
@@ -666,6 +692,18 @@ test('crafted file paths with newlines, CR, and workflow-command metacharacters 
   writeFileSync(stepSummary, '');
 
   const script = new URL('./patch-coverage.mjs', import.meta.url).pathname;
+  // Missing GITHUB_OUTPUT must fail closed.
+  const envWithoutOutput = { ...process.env, BASE: baseSha, HEAD_SHA: headSha };
+  delete envWithoutOutput.GITHUB_OUTPUT;
+  assert.throws(() =>
+    execFileSync(process.execPath, [script, reports], {
+      cwd: dir,
+      encoding: 'utf8',
+      stdio: 'pipe',
+      env: envWithoutOutput,
+    }),
+  );
+
   const stdout = execFileSync(process.execPath, [script, reports], {
     cwd: dir,
     encoding: 'utf8',
@@ -678,16 +716,21 @@ test('crafted file paths with newlines, CR, and workflow-command metacharacters 
     },
   });
 
-  // GITHUB_OUTPUT must preserve patch=fail and never expose injected keys.
+  // GITHUB_OUTPUT must preserve patch=fail and never expose injected keys or raw `##[`.
   const outputRaw = readFileSync(out, 'utf8');
   const outputs = parseGithubOutput(outputRaw);
   assert.deepEqual([...outputs.keys()].sort(), ['patch', 'patch-message']);
   assert.equal(outputs.get('patch'), 'fail');
   const patchMessage = outputs.get('patch-message');
   assert.doesNotMatch(patchMessage, /[\r\n]/);
-  assert.match(patchMessage, /%0Apatch=pass%0D%0A::error::msg-inject%250A\.ts/);
+  assert.equal(patchMessage.includes('##['), false, patchMessage);
+  assert.match(
+    patchMessage,
+    /U## \[stop-commands\]end%0Apatch=pass%0D%0A::error::msg-inject%250A\.ts/,
+  );
 
-  // Neither stdout nor step summary may contain an injected workflow command line.
+  // Neither stdout nor step summary may contain an injected `::error::` line or raw `##[`.
+  assert.equal(stdout.includes('##['), false, stdout);
   const stdoutLines = stdout.split('\n');
   assert.equal(
     stdoutLines.some(l => l.startsWith('::error::')),
@@ -702,6 +745,7 @@ test('crafted file paths with newlines, CR, and workflow-command metacharacters 
   );
 
   const summaryText = readFileSync(stepSummary, 'utf8');
+  assert.equal(summaryText.includes('##['), false, summaryText);
   assert.equal(
     summaryText.split('\n').some(l => l.startsWith('::error::')),
     false,

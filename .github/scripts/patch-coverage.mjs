@@ -191,14 +191,41 @@ function merge(coverage, path, nr, state) {
   if (was === undefined || RANK[state] > RANK[was]) lines.set(nr, state);
 }
 
+const XML_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
+function decodeXmlEntities(text) {
+  return text.replace(
+    /&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g,
+    (match, entity) => {
+      if (entity.startsWith('#x')) {
+        const cp = Number.parseInt(entity.slice(2), 16);
+        return cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+      }
+      if (entity.startsWith('#')) {
+        const cp = Number.parseInt(entity.slice(1), 10);
+        return cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+      }
+      return XML_ENTITIES[entity];
+    },
+  );
+}
+
 /** A JaCoCo XML report's lines, by repository path (the report's package is the file's directory). */
 export function addJacoco(coverage, xml) {
   for (const [, pkg, body] of xml.matchAll(
     /<package name="([^"]*)">([\s\S]*?)<\/package>/g,
-  ))
+  )) {
+    const decodedPkg = decodeXmlEntities(pkg);
     for (const [, name, lines] of body.matchAll(
       /<sourcefile name="([^"]*)">([\s\S]*?)<\/sourcefile>/g,
-    ))
+    )) {
+      const decodedName = decodeXmlEntities(name);
       for (const [, attributes] of lines.matchAll(/<line ([^>]*?)\/>/g)) {
         const at = Object.fromEntries(
           [...attributes.matchAll(/(\w+)="(\d+)"/g)].map(([, k, v]) => [
@@ -209,8 +236,10 @@ export function addJacoco(coverage, xml) {
         if (at.mi + at.ci === 0) continue;
         const state =
           at.ci === 0 ? 'missed' : at.mb > 0 ? 'partial' : 'covered';
-        merge(coverage, `${pkg}/${name}`, at.nr, state);
+        merge(coverage, `${decodedPkg}/${decodedName}`, at.nr, state);
       }
+    }
+  }
   return coverage;
 }
 
@@ -312,9 +341,12 @@ export function patchVerdict({
   };
 }
 
-/** Escapes a GitHub Actions workflow-command parameter value (`%`, CR, LF, `:`, `,`). */
+/** Neutralizes the runner's legacy `##[command]` form, recognized anywhere in a printed line. */
+const breakLegacyCommand = text => String(text).replaceAll('##[', '## [');
+
+/** Escapes a GitHub Actions workflow-command parameter value (`%`, CR, LF, `:`, `,`, `##[`). */
 export function escapeWorkflowProperty(value) {
-  return String(value)
+  return breakLegacyCommand(value)
     .replaceAll('%', '%25')
     .replaceAll('\r', '%0D')
     .replaceAll('\n', '%0A')
@@ -322,9 +354,9 @@ export function escapeWorkflowProperty(value) {
     .replaceAll(',', '%2C');
 }
 
-/** Escapes GitHub Actions workflow-command data (`%`, CR, LF) so a value stays a single safe line. */
+/** Escapes GitHub Actions workflow-command data (`%`, CR, LF, `##[`) so a value stays a single safe line. */
 export function escapeWorkflowData(value) {
-  return String(value)
+  return breakLegacyCommand(value)
     .replaceAll('%', '%25')
     .replaceAll('\r', '%0D')
     .replaceAll('\n', '%0A');
@@ -340,9 +372,9 @@ export function formatGithubOutput(name, value) {
   return `${name}<<${delimiter}\n${text}\n${delimiter}\n`;
 }
 
-/** Keeps a displayed summary fragment on a single line so line breaks cannot inject workflow commands. */
+/** Keeps a displayed summary fragment on a single line so line breaks or `##[` cannot inject workflow commands. */
 const sanitizeSummaryLine = text =>
-  String(text).replaceAll('\r', '\\r').replaceAll('\n', '\\n');
+  breakLegacyCommand(text).replaceAll('\r', '\\r').replaceAll('\n', '\\n');
 
 /** The verdict as Markdown, for the job summary. */
 export function summary(verdict) {
@@ -379,9 +411,9 @@ if (
 ) {
   const [directory] = process.argv.slice(2);
   const { BASE, HEAD_SHA, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY } = process.env;
-  if (!directory || !BASE || !HEAD_SHA)
+  if (!directory || !BASE || !HEAD_SHA || !GITHUB_OUTPUT)
     throw new Error(
-      'usage: BASE=<sha> HEAD_SHA=<sha> patch-coverage.mjs <reports directory>',
+      'usage: BASE=<sha> HEAD_SHA=<sha> GITHUB_OUTPUT=<file> patch-coverage.mjs <reports directory>',
     );
   const coverage = new Map();
   const kinds = new Set();
@@ -423,9 +455,8 @@ if (
   const patchMessage = escapeWorkflowData(
     `${verdict.message}${uncovered ? `; uncovered: ${uncovered}${more}` : ''}`,
   );
-  if (GITHUB_OUTPUT)
-    appendFileSync(
-      GITHUB_OUTPUT,
-      `patch=${verdict.state}\n${formatGithubOutput('patch-message', patchMessage)}`,
-    );
+  appendFileSync(
+    GITHUB_OUTPUT,
+    `patch=${verdict.state}\n${formatGithubOutput('patch-message', patchMessage)}`,
+  );
 }

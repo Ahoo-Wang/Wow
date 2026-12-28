@@ -251,10 +251,10 @@ private val documentRuleAccess = accessPolicy<Document> {
 
 ### 归属与属性变更何时反映到读取 {#when-ownership-or-attribute-changes-reach-reads}
 
-命令、历史读取（`?version=`、`?at=`）与追溯始终立即按日志头的最新状态判定。快照读取、快照查询与事件查询则跟随异步订阅（快照由 `wow.snapshot` / `wow.snapshot:<store>` 写出，早期事件流由 `wow.access` 重刷标记）：
+命令、历史读取（`?version=`、`?at=`）与追溯始终立即按日志头的最新状态判定。快照读取、快照查询、事件查询与绑定数据集则跟随异步订阅（快照由 `wow.snapshot` / `wow.snapshot:<store>` 写出，早期事件流由 `wow.access` 重刷标记，数据集跟随 ClickHouse Sink 的 `_state` 表）：
 
-- **正常运行时通常在秒级内追平，停机或停放时没有时间上限**：订阅正常运行时，变更通常在几秒内反映到读取（使用默认 `snapshot` 等待的公开命令会在主快照写出后才返回）。但当 `wow.snapshot`（或 `wow.snapshot:<store>`）或 `wow.access` 停止、落后或将该聚合停放时，传播**没有时间上限**。在订阅追平或停放条目重试成功之前，快照读取与快照查询只会继续返回**变更前最后一次写出的快照**（绝不会返回更新的提交），事件查询也会继续按早期事件流上原有标记的属性过滤。
-- **需要立即切断访问时**：不要等待异步快照写出或事件重刷。应在身份提供方或网关侧立即吊销调用方的会话或令牌，在 `ReadAuthorizer` / `CommandAuthorizer`（先于任何查询或策略运行）中拒绝该调用方，或在 `AccessPolicy` 中增加直接针对传入调用方声明或角色的规则，而不要依赖存储侧聚合属性重新盖章。
+- **正常运行时通常在秒级内追平，停机或停放时没有时间上限**：订阅正常运行时，变更通常在几秒内反映到读取（使用默认 `snapshot` 等待的公开命令会在主快照写出后才返回）。但当 `wow.snapshot`（或 `wow.snapshot:<store>`）、`wow.access` 或 ClickHouse Sink 停止、落后或将该聚合停放时，传播**没有时间上限**。在订阅追平或停放条目重试成功之前，快照读取与快照查询只会继续返回**变更前最后一次写出的快照**（绝不会返回更新的提交），事件查询继续按早期事件流上原有标记的属性过滤，数据集继续按 `_state` 表中此前写出的属性判定（数据集策略变更的缓存与轮询窗口见[变更后的规则何时生效](#when-a-changed-rule-applies)）。
+- **需要立即切断访问时**：不要等待异步快照写出、事件重刷或 ClickHouse Sink 更新。应在身份提供方或网关侧立即吊销调用方的会话或令牌，在 `ReadAuthorizer` / `CommandAuthorizer`（先于任何查询或策略运行）中拒绝该调用方，或在 `AccessPolicy` 中增加直接针对传入调用方声明或角色的规则，而不要依赖存储侧聚合属性重新盖章。
 
 ### 变更后的规则何时生效 {#when-a-changed-rule-applies}
 
