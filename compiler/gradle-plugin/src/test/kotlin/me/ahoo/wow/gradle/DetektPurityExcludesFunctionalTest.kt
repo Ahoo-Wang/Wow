@@ -38,8 +38,8 @@ class DetektPurityExcludesFunctionalTest {
             .split(File.pathSeparator)
             .joinToString(", ") { "\"${it.replace("\\", "/")}\"" }
 
-    private fun write(path: String, content: String) {
-        File(projectDir, path).apply { parentFile.mkdirs() }.writeText(content.trimIndent() + "\n")
+    private fun write(path: String, content: String, root: File = projectDir) {
+        File(root, path).apply { parentFile.mkdirs() }.writeText(content.trimIndent() + "\n")
     }
 
     private fun detektPluginClasspath(): List<File> =
@@ -47,28 +47,22 @@ class DetektPurityExcludesFunctionalTest {
             "System property wow-test.fixture.detektPluginClasspath is not set."
         }.split(File.pathSeparator).filter(String::isNotBlank).map(::File)
 
-    private fun runner(vararg tasks: String): GradleRunner {
+    private fun runner(vararg tasks: String, root: File = projectDir): GradleRunner {
         val base = GradleRunner.create().withPluginClasspath()
         return base
-            .withProjectDir(projectDir)
+            .withProjectDir(root)
             .withPluginClasspath(base.pluginClasspath + detektPluginClasspath())
             .withArguments(*tasks, "--offline", "--stacktrace")
             .forwardOutput()
     }
 
-    private fun writeBuild(vararg excludes: String) {
-        val daemonJdk = File(
-            requireNotNull(System.getProperty("wow-test.jdk.daemon")) {
-                "System property wow-test.jdk.daemon is not set."
-            },
-        )
-        val wowBlock = if (excludes.isEmpty()) {
-            ""
-        } else {
-            val adds = excludes.joinToString("\n") { """    detektPurityExcludes.add("$it")""" }
+    private fun writeBuild(vararg excludes: String, root: File = projectDir) {
+        val daemonJdk = File(requireNotNull(System.getProperty("wow-test.jdk.daemon")))
+        val wowBlock = excludes.takeIf { it.isNotEmpty() }?.let { patterns ->
+            val adds = patterns.joinToString("\n") { """    detektPurityExcludes.add("$it")""" }
             "wow {\n$adds\n}\n"
-        }
-        write("settings.gradle.kts", """rootProject.name = "shop"""")
+        }.orEmpty()
+        write("settings.gradle.kts", """rootProject.name = "shop"""", root)
         write(
             "gradle.properties",
             """
@@ -76,6 +70,7 @@ class DetektPurityExcludesFunctionalTest {
             org.gradle.jvmargs=-Xmx1g
             org.gradle.java.home=${daemonJdk.invariantSeparatorsPath}
             """,
+            root,
         )
         write(
             "build.gradle.kts",
@@ -113,10 +108,11 @@ class DetektPurityExcludesFunctionalTest {
             }
             tasks.named("detekt") { enabled = false }
             """,
+            root,
         )
     }
 
-    private fun writeDomain(imports: String = "", body: String) {
+    private fun writeDomain(imports: String = "", body: String, root: File = projectDir) {
         write(
             "src/main/kotlin/sample/Cart.kt",
             """
@@ -146,6 +142,7 @@ class DetektPurityExcludesFunctionalTest {
                 }
             }
             """,
+            root,
         )
     }
 
@@ -196,8 +193,9 @@ class DetektPurityExcludesFunctionalTest {
         unexcludedMain.task(":detektMain")?.outcome.assert().isEqualTo(TaskOutcome.FAILED)
         unexcludedMain.output.assert().contains("ForbiddenMethodCall", "ForbiddenImport")
 
-        // 2. wow { detektPurityExcludes } exempts matching paths on both tasks and reuses the configuration cache.
-        writeBuild("**/adapter/**", "sample/infra/**")
+        // 2. wow { detektPurityExcludes } exempts matching paths on both tasks (including `./` and `glob:` forms)
+        //    and reuses the configuration cache.
+        writeBuild("./sample/adapter/", "glob:sample/infra/**")
         val excludedCheckFirst = runner("check", "--configuration-cache").build()
         excludedCheckFirst.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
         runner("check", "--configuration-cache").build().output.assert().contains("Configuration cache entry reused")
@@ -263,5 +261,73 @@ class DetektPurityExcludesFunctionalTest {
         val invalidPattern = runner("check").buildAndFail()
         invalidPattern.task(":${DetektPurity.WRITE_CONFIG_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.FAILED)
         invalidPattern.output.assert().contains("wow.detektPurityExcludes", "regex:")
+    }
+
+    @Test
+    @Suppress("LongMethod") // End-to-end verification for ancestor-dir reach guard and user Forbidden* rules (#11543).
+    fun `detektPurityExcludes refuses ancestor-matching globs and preserves user ForbiddenImport and ForbiddenMethodCall rules`() {
+        // Place the project under an ancestor directory named `infra/` to verify `infra/` cannot silently exempt Cart.kt.
+        val nestedRoot = File(projectDir, "infra/shop").apply { mkdirs() }
+        write(
+            "config/user-detekt.yml",
+            """
+            style:
+              ForbiddenImport:
+                active: true
+                imports:
+                  - value: 'java.util.logging.*'
+                    reason: 'USER-FORBIDDEN-IMPORT'
+              ForbiddenMethodCall:
+                active: true
+                methods:
+                  - value: 'java.lang.System.getenv'
+                    reason: 'USER-FORBIDDEN-METHOD'
+            """,
+            nestedRoot,
+        )
+        writeDomain(
+            imports = "import java.time.Instant",
+            body = "productId = event.productId + Instant.now()",
+            root = nestedRoot,
+        )
+        write(
+            "src/main/kotlin/sample/adapter/ClockAdapter.kt",
+            """
+            package sample.adapter
+
+            import java.time.Instant
+            import java.util.logging.Logger
+
+            class ClockAdapter {
+                fun stamp(): String =
+                    Logger.GLOBAL_LOGGER_NAME + "-" + System.getenv("WOW_TEST") + "-" + Instant.now()
+            }
+            """,
+            nestedRoot,
+        )
+
+        // 1. Broad `infra/` matches ancestor `<tmp>/infra/shop/src/main/kotlin` -> refused before Detekt runs.
+        writeBuild("infra/", root = nestedRoot)
+        val broadCheck = runner("check", root = nestedRoot).buildAndFail()
+        broadCheck.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.FAILED)
+        broadCheck.output.assert().contains("wow.detektPurityExcludes", "infra/", "matches source root")
+        val broadMain = runner("detektMain", root = nestedRoot).buildAndFail()
+        broadMain.task(":detektMain")?.outcome.assert().isEqualTo(TaskOutcome.FAILED)
+        broadMain.output.assert().contains("wow.detektPurityExcludes", "infra/", "matches source root")
+
+        // 2. Narrow `sample/adapter/` does not match the ancestor dir: impure Cart.kt still fails wowDetektPurity.
+        writeBuild("sample/adapter/", root = nestedRoot)
+        val narrowImpure = runner("check", root = nestedRoot).buildAndFail()
+        narrowImpure.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.FAILED)
+        narrowImpure.output.assert().contains("ForbiddenMethodCall", "Instant.now")
+
+        // 3. With pure Cart.kt, wowDetektPurity passes on ClockAdapter.kt, while detektMain STILL enforces the user's
+        //    own ForbiddenMethodCall (`println`) and ForbiddenImport (`java.util.logging.*`) rules on ClockAdapter.kt!
+        writeDomain(body = "productId = event.productId", root = nestedRoot)
+        runner("check", root = nestedRoot).build()
+            .task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        val userForbidden = runner("detektMain", root = nestedRoot).buildAndFail()
+        userForbidden.task(":detektMain")?.outcome.assert().isEqualTo(TaskOutcome.FAILED)
+        userForbidden.output.assert().contains("USER-FORBIDDEN-IMPORT", "USER-FORBIDDEN-METHOD")
     }
 }

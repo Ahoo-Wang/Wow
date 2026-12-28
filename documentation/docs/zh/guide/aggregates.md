@@ -388,7 +388,7 @@ fun onSourcing(event: OrderPaid, commit: EventStream) {
 
 状态必须是事件的纯函数：**严禁在状态属性或溯源函数中读取系统时钟、随机源，或 JVM 默认时区与区域设置**。时间取自事件或 `commit.commitTime`，ID 取自决策时的 `scope.ids`，时区与区域显式传入（如 `ZoneOffset.UTC`、`Locale.ROOT`），状态只存截止时间而不计算 `isExpired`。
 
-`aggregateSpec` 在每次提交后会等待 JVM 时钟前进，并在另一套默认时区与区域设置下重放状态，若序列化 JSON 不同立即失败。应用 Detekt Gradle 插件（`io.gitlab.arturbosch.detekt`）时，`me.ahoo.wow`（以及自身声明了聚合的单模块 `me.ahoo.wow.service`）默认在 `check` 中通过 `wowDetektPurity` 自动执行 Wow 内置的纯度规则（`wow { detektPurity = true }`，设 `detektPurity = false` 可关闭），在构建期拒绝时钟、随机源、默认时区与默认区域调用——非聚合适配器（如 `@ServiceRoute`）可局部标注 `@Suppress("ForbiddenMethodCall")` 或 `@file:Suppress("ForbiddenImport")`。
+`aggregateSpec` 在每次提交后会等待 JVM 时钟前进，并在另一套默认时区与区域设置下重放状态，若序列化 JSON 不同立即失败。应用 Detekt Gradle 插件（`io.gitlab.arturbosch.detekt`）时，`me.ahoo.wow`（以及自身声明了聚合的单模块 `me.ahoo.wow.service`）默认在 `check` 中通过 `wowDetektPurity` 自动执行 Wow 内置的纯度规则（`wow { detektPurity = true }`，设 `detektPurity = false` 可关闭）并叠加到 `detektMain`，在构建期拒绝时钟、随机源、默认时区与默认区域调用。领域模块中的非聚合适配器（如 `@ServiceRoute` 处理器或基础设施辅助类）可通过 `wow { detektPurityExcludes.add("com/example/adapter/") }` 显式排除路径（末尾 `/` 匹配目录下全部文件；相对模式会自动锚定以匹配 Detekt 的绝对路径，匹配到整个主源码根的过宽模式会直接令构建失败而非静默放行聚合；在 `detektMain` 上项目自身的 Detekt 规则——含自定义 `ForbiddenMethodCall`/`ForbiddenImport` 列表——仍会继续检查），或局部标注 `@Suppress("ForbiddenMethodCall")` / `@file:Suppress("ForbiddenImport")`。
 
 ## 在每条命令之后执行代码 {#run-code-after-every-command}
 

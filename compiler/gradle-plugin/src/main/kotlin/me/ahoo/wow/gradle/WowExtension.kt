@@ -192,16 +192,24 @@ abstract class WowExtension {
      * }
      * ```
      *
-     * Patterns are injected into Wow's purity rule `excludes:` lists in `build/wow/detekt-purity.yml` rather than
+     * Patterns are injected into Wow's purity rule `excludes:` lists in the generated purity config rather than
      * removing files from `detektMain`, so the project's own detekt rules continue checking excluded adapters on
-     * `detektMain` while aggregate `decide` and state files stay strictly checked. Non-aggregate exclusions are
-     * explicit (never inferred by scanning source text for `@ServiceRoute`) so a file sharing a `@ServiceRoute` with
-     * aggregate state or helper logic cannot silently bypass purity checks.
+     * `detektMain` while aggregate `decide` and state files stay strictly checked. On `detektMain`, if the project's
+     * own detekt config defines custom `methods:` under `ForbiddenMethodCall` or `imports:` under `ForbiddenImport`,
+     * Wow does not inject `detektPurityExcludes` into that rule so user-defined entries still run on excluded
+     * adapters; if the project's own detekt config defines `excludes:` on a purity rule, Detekt's config layering
+     * gives the project's `excludes:` precedence on `detektMain` (repeat excluded paths there if needed). Non-aggregate
+     * exclusions are explicit (never inferred by scanning source text for `@ServiceRoute`) so a file sharing a
+     * `@ServiceRoute` with aggregate state or helper logic cannot silently bypass purity checks.
      *
-     * Accepts Detekt and Gradle path globs (double-star directory globs, `glob:` patterns, or project-relative paths
-     * such as `sample/adapter/` and `ClockAdapter.kt`, which are anchored automatically so they match Detekt's
-     * absolute file paths; a trailing `/` matches all files under that directory). Blank, multiline, `regex:`, or
-     * syntactically invalid glob patterns fail the build.
+     * Accepts Detekt and Gradle path globs (double-star directory globs, `glob:` patterns, or relative paths such as
+     * `sample/adapter/` and `ClockAdapter.kt`). Leading `./` prefixes are stripped, a trailing `/` matches all files
+     * under that directory (a directory pattern needs a trailing `/`), a leading `/` denotes an absolute filesystem
+     * path, and relative patterns (including after `glob:`) are anchored so they match Detekt's absolute file paths.
+     * Because Detekt evaluates `excludes:` against absolute paths, any pattern that matches an entire main source root
+     * (for example `infra/` when the checkout lies under `/workspace/infra/...`, or a catch-all wildcard) fails the
+     * build instead of silently exempting aggregates; use a specific package subpath (such as `sample/infra/`) or set
+     * [detektPurity] to `false`. Blank, multiline, `regex:`, or syntactically invalid glob patterns also fail the build.
      */
     abstract val detektPurityExcludes: SetProperty<String>
 }

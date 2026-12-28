@@ -17,6 +17,7 @@ import io.gitlab.arturbosch.detekt.Detekt
 import io.gitlab.arturbosch.detekt.extensions.DetektExtension
 import me.ahoo.test.asserts.assert
 import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
 import org.gradle.api.JavaVersion
 import org.gradle.api.Project
 import org.gradle.api.file.ConfigurableFileCollection
@@ -375,24 +376,36 @@ class DetektPurityTest {
     }
 
     @Test
-    fun `detektPurityExcludes renders normalized, deduplicated, YAML-safe excludes into both purity rules`() {
+    fun `detektPurityExcludes renders normalized, deduplicated, YAML-safe excludes and respects user rule overrides`() {
         val project = domainProject("purity-excludes")
         project.pluginManager.apply(DetektPurity.DETEKT_PLUGIN_ID)
+        val userConfig = File(project.projectDir, "config/detekt.yml").apply {
+            parentFile.mkdirs()
+            writeText(
+                """
+                style:
+                  ForbiddenImport:
+                    active: true
+                    imports:
+                      - value: 'java.util.logging.*'
+                  ForbiddenMethodCall:
+                    active: true
+                    excludes:
+                      - '**/other/**'
+                """.trimIndent(),
+            )
+        }
+        val detektExt = project.extensions.getByType(DetektExtension::class.java)
+        detektExt.config.setFrom(userConfig)
         val extension = project.extensions.getByType(WowExtension::class.java)
         extension.detektPurityExcludes.addAll(
-            "**/adapter/**",
-            "sample/infra/",
-            "ClockHelper.kt",
-            "**/O'BrienAdapter.kt",
-            "build/generated/**",
-            "**/build/generated/**",
-            "glob:**/custom/**",
+            listOf("**/adapter/**", "./sample/infra/", "ClockHelper.kt", "**/O'BrienAdapter.kt"),
         )
+        extension.detektPurityExcludes.addAll(listOf("build/generated/**", "**/build/generated/**", "glob:custom/**"))
 
         val writeTask = project.tasks.getByName(DetektPurity.WRITE_CONFIG_TASK) as DetektPurity.WriteDetektPurityConfig
         writeTask.write()
         val rendered = writeTask.outputFile.get().asFile.readText(Charsets.UTF_8)
-
         val expectedBlock = """
             |    excludes:
             |      - '**/build/generated/**'
@@ -402,37 +415,88 @@ class DetektPurityTest {
             |      - '**/sample/infra/**'
             |      - 'glob:**/custom/**'
         """.trimMargin()
-        // Appears exactly twice: once under ForbiddenMethodCall and once under ForbiddenImport.
         rendered.split(expectedBlock).size.assert().isEqualTo(3)
         rendered.assert().contains("detektPurityExcludes")
+
+        val writeMainTask = project.tasks.getByName(DetektPurity.WRITE_MAIN_CONFIG_TASK) as
+            DetektPurity.WriteDetektPurityConfig
+        writeMainTask.write()
+        writeMainTask.outputFile.get().asFile.readText(Charsets.UTF_8).split(expectedBlock).size.assert().isEqualTo(2)
+
+        val detektMain = project.tasks.getByName(DetektPurity.DETEKT_MAIN_TASK) as Detekt
+        detektMain.config.files.map { it.canonicalFile }.assert().containsExactly(
+            writeMainTask.outputFile.get().asFile.canonicalFile,
+            userConfig.canonicalFile,
+        )
+        DetektPurity.WarnDisabledPurityRules(
+            extension.detektPurity,
+            detektExt.config,
+            extension.detektPurityExcludes,
+        ).execute(detektMain)
     }
 
     @Test
-    fun `normalizeExcludePattern and renderConfig handle edge cases and reject invalid patterns`() {
-        DetektPurity.normalizeExcludePattern("**/adapter/**").assert().isEqualTo("**/adapter/**")
-        DetektPurity.normalizeExcludePattern("**/adapter/").assert().isEqualTo("**/adapter/**")
-        DetektPurity.normalizeExcludePattern("sample/adapter/**").assert().isEqualTo("**/sample/adapter/**")
-        DetektPurity.normalizeExcludePattern("sample/adapter/").assert().isEqualTo("**/sample/adapter/**")
-        DetektPurity.normalizeExcludePattern("ClockAdapter.kt").assert().isEqualTo("**/ClockAdapter.kt")
-        DetektPurity.normalizeExcludePattern("**Adapter.kt").assert().isEqualTo("**Adapter.kt")
-        DetektPurity.normalizeExcludePattern("/abs/path/Adapter.kt").assert().isEqualTo("/abs/path/Adapter.kt")
-        DetektPurity.normalizeExcludePattern("C:/proj/adapter/**").assert().isEqualTo("C:/proj/adapter/**")
-        DetektPurity.normalizeExcludePattern("glob:**/adapter/**").assert().isEqualTo("glob:**/adapter/**")
+    fun `normalizeExcludePattern, inspectUserPurityRules, renderConfig, and validateExcludeReach handle edge cases`() {
+        DetektPurityConfig.normalizeExcludePattern("**/adapter/**").assert().isEqualTo("**/adapter/**")
+        DetektPurityConfig.normalizeExcludePattern("**/adapter/").assert().isEqualTo("**/adapter/**")
+        DetektPurityConfig.normalizeExcludePattern("sample/adapter/**").assert().isEqualTo("**/sample/adapter/**")
+        DetektPurityConfig.normalizeExcludePattern("./sample/adapter/").assert().isEqualTo("**/sample/adapter/**")
+        DetektPurityConfig.normalizeExcludePattern("ClockAdapter.kt").assert().isEqualTo("**/ClockAdapter.kt")
+        DetektPurityConfig.normalizeExcludePattern("**Adapter.kt").assert().isEqualTo("**Adapter.kt")
+        DetektPurityConfig.normalizeExcludePattern("/abs/path/Adapter.kt").assert().isEqualTo("/abs/path/Adapter.kt")
+        DetektPurityConfig.normalizeExcludePattern("C:/proj/adapter/**").assert().isEqualTo("C:/proj/adapter/**")
+        DetektPurityConfig.normalizeExcludePattern("glob:**/adapter/**").assert().isEqualTo("glob:**/adapter/**")
+        DetektPurityConfig.normalizeExcludePattern("glob:./sample/adapter/").assert()
+            .isEqualTo("glob:**/sample/adapter/**")
+
+        val inspected = DetektPurityConfig.inspectUserPurityRules(
+            """
+            style:
+              ForbiddenMethodCall:
+                active: true
+                methods:
+                  - value: 'kotlin.io.println'
+              ForbiddenImport:
+                active: true
+                excludes:
+                  - '**/other/**'
+            """.trimIndent(),
+        )
+        inspected.disabledRules.assert().isEmpty()
+        inspected.overriddenTargetRules.assert().containsExactly(DetektPurityConfig.FORBIDDEN_METHOD_CALL)
+        inspected.overriddenExcludeRules.assert().containsExactly(DetektPurityConfig.FORBIDDEN_IMPORT)
 
         // Template returned verbatim when excludes are empty or only duplicate generated sources.
-        val sampleTemplate = "a:\n      - '**/build/generated/**'\nb:\n      - '**/build/generated/**'\n"
-        DetektPurity.renderConfig(sampleTemplate, emptyList()).assert().isEqualTo(sampleTemplate)
-        DetektPurity.renderConfig(sampleTemplate, listOf("build/generated/**")).assert().isEqualTo(sampleTemplate)
+        val sampleTemplate = "ForbiddenMethodCall:\n      - '**/build/generated/**'\n" +
+            "ForbiddenImport:\n      - '**/build/generated/**'\n"
+        DetektPurityConfig.renderConfig(sampleTemplate, emptyList()).assert().isEqualTo(sampleTemplate)
+        DetektPurityConfig.renderConfig(sampleTemplate, listOf("build/generated/**", "glob:**/build/generated/**"))
+            .assert().isEqualTo(sampleTemplate)
 
-        assertThrows<IllegalArgumentException> { DetektPurity.normalizeExcludePattern("") }
-        assertThrows<IllegalArgumentException> { DetektPurity.normalizeExcludePattern("   ") }
-        assertThrows<IllegalArgumentException> { DetektPurity.normalizeExcludePattern("**/a\n**/b") }
-        assertThrows<IllegalArgumentException> { DetektPurity.normalizeExcludePattern("**/a\r**/b") }
-        assertThrows<IllegalArgumentException> { DetektPurity.normalizeExcludePattern("regex:.*Adapter\\.kt") }
-        assertThrows<IllegalArgumentException> { DetektPurity.normalizeExcludePattern("glob:   ") }
-        assertThrows<IllegalArgumentException> { DetektPurity.normalizeExcludePattern("**/[unclosed") }
+        assertThrows<IllegalArgumentException> { DetektPurityConfig.normalizeExcludePattern("") }
+        assertThrows<IllegalArgumentException> { DetektPurityConfig.normalizeExcludePattern("   ") }
+        assertThrows<IllegalArgumentException> { DetektPurityConfig.normalizeExcludePattern("./") }
+        assertThrows<IllegalArgumentException> { DetektPurityConfig.normalizeExcludePattern("**/a\n**/b") }
+        assertThrows<IllegalArgumentException> { DetektPurityConfig.normalizeExcludePattern("**/a\r**/b") }
+        assertThrows<IllegalArgumentException> { DetektPurityConfig.normalizeExcludePattern("regex:.*Adapter\\.kt") }
+        assertThrows<IllegalArgumentException> { DetektPurityConfig.normalizeExcludePattern("glob:   ") }
+        assertThrows<IllegalArgumentException> { DetektPurityConfig.normalizeExcludePattern("**/[unclosed") }
         assertThrows<IllegalStateException> {
-            DetektPurity.renderConfig("only-one:\n      - '**/build/generated/**'\n", listOf("**/adapter/**"))
+            DetektPurityConfig.renderConfig(
+                "ForbiddenMethodCall:\n      - '**/build/generated/**'\n",
+                listOf("**/adapter/**"),
+            )
+        }
+
+        // validateExcludeReach rejects patterns matching an ancestor directory or whole source root.
+        val root = File(directory, "infra/shop/src/main/kotlin").apply { mkdirs() }
+        DetektPurityConfig.validateExcludeReach(emptyList(), listOf(root))
+        DetektPurityConfig.validateExcludeReach(listOf("sample/infra/"), listOf(root))
+        assertThrows<GradleException> {
+            DetektPurityConfig.validateExcludeReach(listOf("infra/"), listOf(root))
+        }
+        assertThrows<GradleException> {
+            DetektPurityConfig.validateExcludeReach(listOf("**/*.kt"), listOf(root))
         }
     }
 

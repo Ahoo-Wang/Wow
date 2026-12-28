@@ -4,7 +4,7 @@
 # locale directly; time comes from `scope.now`, the event, or `commit.commitTime`, ids / random values from `scope.ids`
 # or the event, and zones / locales from explicit parameters or the event.
 # Non-aggregate adapters in a domain module (e.g. `@ServiceRoute`) that legitimately read a clock, random source, or
-# JVM default can be excluded via `wow { detektPurityExcludes.add("**/adapter/**") }`, suppressed locally with
+# JVM default can be excluded via `wow { detektPurityExcludes.add("sample/adapter/") }`, suppressed locally with
 # `@Suppress("ForbiddenMethodCall")` / `@file:Suppress("ForbiddenImport")`, or disabled via `wow { detektPurity = false }`.
 build:
   maxIssues: 0
