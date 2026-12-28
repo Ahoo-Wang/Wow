@@ -21,10 +21,12 @@ private val DEGRADED = Status("DEGRADED")
 
 /**
  * The health of a node's subscription: `DEGRADED` with `degraded=catalog-unreachable` while polls fail and the node
- * still serves what it had, `DOWN` when it has nothing to serve, `OUT_OF_SERVICE` before the first sync.
+ * still serves what it had, `DEGRADED` with `degraded=lkg-persist-failed` when the last LKG snapshot write failed,
+ * `DOWN` when it has nothing to serve, `OUT_OF_SERVICE` before the first sync.
  */
 internal fun datasetCatalogHealth(subscriber: DatasetCatalogSubscriber): Health {
     val degraded = subscriber.degraded
+    val lkgFailure = subscriber.lkgPersistFailure
     if (degraded != null) {
         val status = if (subscriber.servingLkg || subscriber.synced) DEGRADED else Status.DOWN
         val builder = Health.status(status)
@@ -32,12 +34,20 @@ internal fun datasetCatalogHealth(subscriber: DatasetCatalogSubscriber): Health 
             .withDetail("servingLkg", subscriber.servingLkg)
             .withDetail("datasets", subscriber.appliedCount)
         subscriber.lkgSavedAt?.let { builder.withDetail("savedAt", it) }
+        lkgFailure?.let { builder.withDetail("lkgPersistFailure", it) }
         return builder.build()
     }
     if (!subscriber.synced) {
         return Health.outOfService().withDetail("reason", "initial catalog sync pending").build()
     }
-    val builder = Health.up().withDetail("datasets", subscriber.appliedCount)
+    val builder = if (lkgFailure != null) {
+        Health.status(DEGRADED)
+            .withDetail("degraded", DatasetCatalogSubscriber.DEGRADED_LKG_PERSIST_FAILED)
+            .withDetail("lkgPersistFailure", lkgFailure)
+    } else {
+        Health.up()
+    }
+    builder.withDetail("datasets", subscriber.appliedCount)
     val refused = subscriber.refused
     if (refused.isNotEmpty()) {
         builder.withDetail("refused", refused.keys.map { it.toString() })

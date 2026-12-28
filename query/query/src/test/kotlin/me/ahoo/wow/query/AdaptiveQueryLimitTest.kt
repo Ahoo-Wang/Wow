@@ -418,6 +418,44 @@ class AdaptiveQueryLimitTest {
         }
         samples.assert().isEqualTo(2)
         others.assert().isEqualTo(2)
+        failing.evaluationFailures.assert().isEqualTo(2)
+        failing.lastEvaluationFailure.assert().isEqualTo(NotImplementedError::class.java.name)
+        other.evaluationFailures.assert().isZero()
+        other.lastEvaluationFailure.assert().isNull()
+    }
+
+    @Test
+    fun `evaluation failures are counted and surfaced by store until a subsequent evaluation succeeds`() {
+        var failBroken = true
+        val broken = AdaptiveQueryLimit(
+            QueryBulkhead("broken", 2),
+            WritePressure {
+                check(!failBroken) { "sampler unavailable" }
+                CALM
+            },
+        )
+        val healthy = AdaptiveQueryLimit(QueryBulkhead("main", 4), WritePressure { CALM })
+        AdaptiveQueryLimits(listOf(broken, healthy)).use { limits ->
+            limits.evaluationFailures.assert().isZero()
+            limits.failingStores.assert().isEmpty()
+
+            limits.evaluate()
+            limits.evaluate()
+            limits.evaluationFailures.assert().isEqualTo(2)
+            limits.failingStores.assert().isEqualTo(mapOf("broken" to IllegalStateException::class.java.name))
+            broken.evaluationFailures.assert().isEqualTo(2)
+            broken.lastEvaluationFailure.assert().isEqualTo(IllegalStateException::class.java.name)
+            healthy.evaluationFailures.assert().isZero()
+            healthy.lastEvaluationFailure.assert().isNull()
+
+            failBroken = false
+            limits.evaluate()
+            limits.failingStores.assert().isEmpty()
+            broken.lastEvaluationFailure.assert().isNull()
+            // Cumulative failure counters remain monotonic across recovery.
+            limits.evaluationFailures.assert().isEqualTo(2)
+            broken.evaluationFailures.assert().isEqualTo(2)
+        }
     }
 
     @Test
@@ -427,6 +465,10 @@ class AdaptiveQueryLimitTest {
             val limit = AdaptiveQueryLimit(QueryBulkhead("broken", 2), WritePressure { throw failure })
             AdaptiveQueryLimits(listOf(limit)).use { limits ->
                 assertThrows<OutOfMemoryError> { limits.evaluate() }.assert().isSameAs(fatal)
+                limits.evaluationFailures.assert().isZero()
+                limits.failingStores.assert().isEmpty()
+                limit.evaluationFailures.assert().isZero()
+                limit.lastEvaluationFailure.assert().isNull()
             }
         }
     }

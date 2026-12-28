@@ -657,4 +657,67 @@ class DatasetCatalogSubscriberTest {
             subscriber.stop()
         }
     }
+
+    @Test
+    fun `LKG persist failure is surfaced in health as DEGRADED and cleared once a subsequent persist succeeds`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val blocker = tempDir.resolve("lkg-parent-as-file")
+        Files.writeString(blocker, "not-a-directory")
+        val lkgPath = blocker.resolve("catalog-lkg.json")
+        val options = DatasetCatalogOptions(
+            endpoint = "http://catalog",
+            lkgPath = lkgPath,
+            reconcileInterval = Duration.ofMinutes(5),
+        )
+        val failFetch = AtomicBoolean(false)
+        val feed = PublicationFeed(cursor = 10L, datasets = listOf(simpleDescriptor("orders")))
+        val subscriber = DatasetCatalogSubscriber(
+            QueryDatasets(),
+            options,
+            launch = testCatalogLaunch,
+            client = CatalogFeedClient { since ->
+                if (failFetch.get()) throw IOException("catalog down")
+                CatalogFeedReading.Read(
+                    PublicationFeed(
+                        cursor = feed.cursor,
+                        incremental = since != null,
+                        datasets = if (since == null) feed.datasets else emptyList(),
+                    ),
+                )
+            },
+        )
+
+        subscriber.sync().assert().isEqualTo(1)
+        subscriber.synced.assert().isTrue()
+        subscriber.degraded.assert().isNull()
+        val expectedFailure = java.nio.file.FileAlreadyExistsException::class.java.name
+        subscriber.lkgPersistFailure.assert().isEqualTo(expectedFailure)
+
+        val lkgDegraded = datasetCatalogHealth(subscriber)
+        lkgDegraded.status.assert().isEqualTo(Status("DEGRADED"))
+        lkgDegraded.details["degraded"].assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_LKG_PERSIST_FAILED)
+        lkgDegraded.details["lkgPersistFailure"].assert().isEqualTo(expectedFailure)
+        lkgDegraded.details["lkgPersistFailure"].toString().assert().doesNotContain(blocker.toString())
+        lkgDegraded.details["datasets"].assert().isEqualTo(1)
+
+        // If the catalog also becomes unreachable, lkgPersistFailure stays visible alongside catalog-unreachable.
+        failFetch.set(true)
+        subscriber.initialSync()
+        val bothDegraded = datasetCatalogHealth(subscriber)
+        bothDegraded.status.assert().isEqualTo(Status("DEGRADED"))
+        bothDegraded.details["degraded"].assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
+        bothDegraded.details["lkgPersistFailure"].assert().isEqualTo(expectedFailure)
+
+        // Once the disk obstacle is cleared and a subsequent sync succeeds (even with 0 feed changes), health recovers.
+        failFetch.set(false)
+        Files.delete(blocker)
+        subscriber.sync().assert().isEqualTo(0)
+        subscriber.lkgPersistFailure.assert().isNull()
+        val recovered = datasetCatalogHealth(subscriber)
+        recovered.status.assert().isEqualTo(Status.UP)
+        recovered.details.containsKey("degraded").assert().isFalse()
+        recovered.details.containsKey("lkgPersistFailure").assert().isFalse()
+        recovered.details["datasets"].assert().isEqualTo(1)
+    }
 }

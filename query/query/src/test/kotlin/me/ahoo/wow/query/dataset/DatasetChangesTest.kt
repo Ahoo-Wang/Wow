@@ -196,26 +196,35 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
         )
-        var failBuild = false
+        var failBuild: (() -> Throwable)? = null
         val gateways = DatasetQueryGateways.of(
             datasets,
             catalog,
             factory,
             bulkhead = {
-                check(!failBuild) { "gateway build failed" }
+                failBuild?.let { throw it() }
                 null
             },
         )
         gateways[orders.name].assert().isNotNull()
 
-        failBuild = true
+        failBuild = { IllegalStateException("gateway build failed") }
         datasets.replace(orders.with(title = "broken"))
         // Even though QueryDatasets logs and absorbs commit-phase errors, the stale gateway must be evicted.
         gateways[orders.name].assert().isNull()
 
-        failBuild = false
+        failBuild = null
         datasets.replace(orders.with(title = "recovered"))
         gateways[orders.name]!!.dataset.title.assert().isEqualTo("recovered")
+
+        // Non-fatal Errors isolated by commitPrepared must also evict the stale gateway (#9821).
+        failBuild = { NotImplementedError("gateway build error") }
+        datasets.replace(orders.with(title = "broken-error"))
+        gateways[orders.name].assert().isNull()
+
+        failBuild = null
+        datasets.replace(orders.with(title = "recovered-again"))
+        gateways[orders.name]!!.dataset.title.assert().isEqualTo("recovered-again")
     }
 
     @Test

@@ -232,9 +232,22 @@ class QueryDatasetsUpgradeTest {
         datasets.resolveLineage { it }
 
         val secondCommitted = AtomicBoolean(false)
-        datasets.listen(
+        var failCommit = true
+        val failingHandle = datasets.listen(
             object : QueryDatasetListener {
-                override fun prepare(change: QueryDatasetChange): () -> Unit = { error("commit failure") }
+                override fun prepare(change: QueryDatasetChange): () -> Unit = {
+                    if (failCommit) error("commit failure")
+                }
+
+                override fun apply(change: QueryDatasetChange) = Unit
+            },
+        )
+        val secondFailingHandle = datasets.listen(
+            object : QueryDatasetListener {
+                override fun prepare(change: QueryDatasetChange): () -> Unit = {
+                    if (failCommit) throw NotImplementedError("non-fatal error in commit")
+                }
+
                 override fun apply(change: QueryDatasetChange) = Unit
             },
         )
@@ -244,9 +257,39 @@ class QueryDatasetsUpgradeTest {
                 override fun apply(change: QueryDatasetChange) = Unit
             },
         )
+        datasets.commitFailures.assert().isZero()
+        datasets.failedCommits.assert().isEmpty()
+
+        val itemsName = DatasetName.of("shop", "items")
         datasets.add(dataset("items"))
-        datasets[DatasetName.of("shop", "items")].assert().isNotNull()
+        datasets[itemsName].assert().isNotNull()
         secondCommitted.get().assert().isTrue()
+        datasets.commitFailures.assert().isEqualTo(2)
+        datasets.failedCommits.assert().isEqualTo(mapOf(itemsName to IllegalStateException::class.java.name))
+
+        // A subsequent clean commit for the same dataset clears failedCommits while preserving the monotonic counter.
+        failCommit = false
+        datasets.replace(dataset("items", table = "db.items_v2"))
+        datasets.failedCommits.assert().isEmpty()
+        datasets.commitFailures.assert().isEqualTo(2)
+
+        // A wrapped fatal error during commit propagates instead of being swallowed.
+        failingHandle.close()
+        secondFailingHandle.close()
+        val fatal = OutOfMemoryError("commit-oom")
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun prepare(change: QueryDatasetChange): () -> Unit = {
+                    throw IllegalStateException("wrapped fatal", fatal)
+                }
+
+                override fun apply(change: QueryDatasetChange) = Unit
+            },
+        )
+        assertThrows<OutOfMemoryError> {
+            datasets.replace(dataset("items", table = "db.items_v3"))
+        }.assert().isSameAs(fatal)
+        datasets.commitFailures.assert().isEqualTo(2)
     }
 
     @Test

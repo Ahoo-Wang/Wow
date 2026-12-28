@@ -380,4 +380,37 @@ class DatasetCatalogProtectionTest {
         restarted[metricFilterName]!!.unavailable.assert().isNull()
         restarted[metricFilterName]!!.metrics.map { it.name }.assert().containsExactly("all_orders")
     }
+
+    @Test
+    fun `declarative policy rule with overflowing float exponent is withheld with value-free refusal (#11556)`(): Unit =
+        runBlocking {
+            val overflowingToken = "1e2147483648"
+            val publication = simpleDescriptor("orders").copy(
+                catalogVersion = 2,
+                accessSources = listOf(
+                    PublicationAccessSource(
+                        alias = "o",
+                        context = "shop",
+                        aggregate = "order",
+                        policyMode = "declarative",
+                        policyRule = """{"type":"comparison","attribute":"tier","valueType":"int","operator":"equal","value":{"type":"literal","value":$overflowingToken}}""",
+                    ),
+                ),
+            )
+            val decoded = PublicationCodec.decode(publication) as DecodedPublication.Withheld
+            decoded.protection.assert().isTrue()
+            decoded.reason.assert()
+                .contains("Invalid AccessRule JSON", "tools.jackson.", "line 1, column ")
+                .doesNotContain(overflowingToken)
+            decoded.cause::class.java.assert().isEqualTo(IllegalArgumentException::class.java)
+            decoded.cause.cause.assert().isNull()
+
+            val datasets = QueryDatasets()
+            val subscriber = following(datasets, publication)
+            subscriber.sync()
+            datasets[orders]!!.unavailable.assert().isEqualTo(DatasetCatalogSubscriber.UNREADABLE_PROTECTION)
+            subscriber.refused.getValue(orders).assert()
+                .contains("Invalid AccessRule JSON", "tools.jackson.")
+                .doesNotContain(overflowingToken)
+        }
 }

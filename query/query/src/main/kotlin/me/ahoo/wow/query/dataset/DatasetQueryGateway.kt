@@ -347,7 +347,7 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
                             is QueryDatasetChange.Removed -> gateways.byName.remove(change.dataset.name)
                             else -> try {
                                 gateways.byName[change.dataset.name] = served(change.dataset)
-                            } catch (failure: RuntimeException) {
+                            } catch (failure: Throwable) {
                                 // Never leave a previous gateway serving an older policy if replacement fails (#9821).
                                 gateways.byName.remove(change.dataset.name)
                                 throw failure

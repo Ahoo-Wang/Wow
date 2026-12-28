@@ -93,6 +93,11 @@ internal class DatasetCatalogSubscriber(
     var degraded: String? = null
         private set
 
+    /** Value-free class name of the last failed LKG snapshot write; cleared once a subsequent [persistLkg] succeeds. */
+    @Volatile
+    var lkgPersistFailure: String? = null
+        private set
+
     @Volatile
     var lastSuccess: Long = 0L
         private set
@@ -383,10 +388,13 @@ internal class DatasetCatalogSubscriber(
         try {
             runInterruptible(VirtualThreads.dispatcher) { store.save(snapshot) }
             unsaved = false
+            lkgPersistFailure = null
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             Fatals.fatalIn(failure)?.let { throw it }
+            currentCoroutineContext().ensureActive()
+            lkgPersistFailure = failure.javaClass.name
             logger.warn(failure) { "Failed to write dataset catalog LKG snapshot to [${store.path}]." }
         }
     }
@@ -446,6 +454,9 @@ internal class DatasetCatalogSubscriber(
     companion object {
         /** Degraded reason surfaced in status/health when serving LKG or unable to reach the catalog. */
         const val DEGRADED_CATALOG_UNREACHABLE: String = "catalog-unreachable"
+
+        /** Degraded reason surfaced in health when persisting the LKG snapshot to disk failed. */
+        const val DEGRADED_LKG_PERSIST_FAILED: String = "lkg-persist-failed"
 
         /** Why a dataset whose publication this node cannot read the protection of is unavailable. */
         const val UNREADABLE_PROTECTION: String = "this node cannot read its protection"

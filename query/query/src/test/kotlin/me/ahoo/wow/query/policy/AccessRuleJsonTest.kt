@@ -24,6 +24,10 @@ import me.ahoo.wow.api.access.AccessValueType
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import tools.jackson.core.TokenStreamLocation
+import tools.jackson.core.exc.StreamReadException
+import tools.jackson.core.io.ContentReference
 
 /** Canonical JSON codec and SHA-256 digest of [AccessRule]. */
 class AccessRuleJsonTest {
@@ -195,5 +199,54 @@ class AccessRuleJsonTest {
         assertThrownBy<IllegalArgumentException> {
             AccessRuleJson.fromJsonNode(WowJson.mapper.readTree("42"))
         }
+    }
+
+    @Test
+    fun `malformed JSON and overflowing float exponents fail closed with value-free diagnostics (#11556)`() {
+        val secretMarker = "secret-policy-marker-9f8e7d"
+        val malformed = """{"type":"has-role","role":"$secretMarker",broken}"""
+        val malformedError = assertThrows<IllegalArgumentException> {
+            AccessRuleJson.fromJson(malformed)
+        }
+        malformedError::class.java.assert().isEqualTo(IllegalArgumentException::class.java)
+        malformedError.message.assert()
+            .contains("Invalid AccessRule JSON", "tools.jackson.", "line 1, column ")
+            .doesNotContain(secretMarker, "broken")
+        malformedError.cause.assert().isNull()
+
+        val overflowingToken = "1e2147483648"
+        val overflowingRule =
+            """{"type":"comparison","attribute":"tier","valueType":"int","operator":"equal","value":{"type":"literal","value":$overflowingToken}}"""
+        val overflowError = assertThrows<IllegalArgumentException> {
+            AccessRuleJson.fromJson(overflowingRule)
+        }
+        overflowError::class.java.assert().isEqualTo(IllegalArgumentException::class.java)
+        overflowError.message.assert()
+            .contains("Invalid AccessRule JSON", "tools.jackson.", "line 1, column ")
+            .doesNotContain(overflowingToken)
+        overflowError.cause.assert().isNull()
+
+        // Value-free location formatting across all TokenStreamLocation shapes.
+        fun readEx(location: TokenStreamLocation?): StreamReadException =
+            StreamReadException(null, "secret-value-must-not-appear", location)
+        val name = StreamReadException::class.java.name
+        AccessRuleJson.parseFailureReason(readEx(null)).assert().isEqualTo(name)
+        AccessRuleJson.parseFailureReason(
+            readEx(TokenStreamLocation(ContentReference.unknown(), -1L, -1L, 3, -1)),
+        ).assert().isEqualTo("$name at line 3")
+        AccessRuleJson.parseFailureReason(
+            readEx(TokenStreamLocation(ContentReference.unknown(), -1L, -1L, -1, 7)),
+        ).assert().isEqualTo("$name at column 7")
+        AccessRuleJson.parseFailureReason(
+            readEx(TokenStreamLocation(ContentReference.unknown(), 12L, -1L, -1, -1)),
+        ).assert().isEqualTo("$name at byte offset 12")
+        AccessRuleJson.parseFailureReason(
+            readEx(TokenStreamLocation(ContentReference.unknown(), -1L, 9L, -1, -1)),
+        ).assert().isEqualTo("$name at char offset 9")
+        AccessRuleJson.parseFailureReason(
+            readEx(TokenStreamLocation(ContentReference.unknown(), -1L, -1L, -1, -1)),
+        ).assert().isEqualTo(name)
+        AccessRuleJson.parseFailureReason(IllegalStateException("secret-payload"))
+            .assert().isEqualTo(IllegalStateException::class.java.name)
     }
 }

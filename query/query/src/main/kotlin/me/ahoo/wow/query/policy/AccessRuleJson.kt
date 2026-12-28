@@ -19,10 +19,12 @@ import me.ahoo.wow.api.access.AccessValue
 import me.ahoo.wow.api.access.AccessValueType
 import me.ahoo.wow.api.access.canonicalAccessRuleJson
 import me.ahoo.wow.api.access.sha256Hex
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 
 /**
  * Deterministic canonical JSON codec and SHA-256 digest helpers for declarative [AccessRule] IR.
@@ -35,6 +37,13 @@ import tools.jackson.databind.JsonNode
 object AccessRuleJson {
     private const val MAX_DEPTH = 64
 
+    /**
+     * Tree-only reader backed by `SafeNumberJsonFactory` (via [WowJson.peerReaderBuilder]) so an overflowing float
+     * exponent on Jackson 3.2 throws a [JacksonException] instead of leaking a raw [NumberFormatException] (#11556).
+     * Never used for typed databind decoding: [fromJsonNode] validates every node strictly.
+     */
+    private val treeMapper: JsonMapper = WowJson.peerReaderBuilder().build()
+
     /** Canonical compact JSON of [rule], with fixed alphabetical keys for deterministic hashing. */
     @JvmStatic
     fun toCanonicalJson(rule: AccessRule): String = canonicalAccessRuleJson(rule)
@@ -44,9 +53,9 @@ object AccessRuleJson {
     fun fromJson(json: String): AccessRule {
         require(json.isNotBlank()) { "AccessRule JSON is blank." }
         val node = try {
-            WowJson.mapper.readTree(json)
+            treeMapper.readTree(json)
         } catch (ex: JacksonException) {
-            throw IllegalArgumentException("Invalid AccessRule JSON: ${ex.message}", ex)
+            throw IllegalArgumentException("Invalid AccessRule JSON (${parseFailureReason(ex)}).")
         }
         return fromJsonNode(node)
     }
@@ -177,5 +186,25 @@ object AccessRuleJson {
         val child = requireChild(field)
         require(child.isString) { "Field '$field' must be a JSON string, not ${child.nodeType}." }
         return child.asString()
+    }
+
+    /**
+     * Value-free parse failure diagnostic: names only the exception class and, when [failure] is a [JacksonException]
+     * carrying a known token stream location, the line/column or offset — never raw parser messages or payload
+     * snippets.
+     */
+    @InternalWowApi
+    fun parseFailureReason(failure: Throwable): String {
+        val name = failure.javaClass.name
+        val location = (failure as? JacksonException)?.location ?: return name
+        val position = when {
+            location.lineNr > 0 && location.columnNr > 0 -> "line ${location.lineNr}, column ${location.columnNr}"
+            location.lineNr > 0 -> "line ${location.lineNr}"
+            location.columnNr > 0 -> "column ${location.columnNr}"
+            location.byteOffset >= 0L -> "byte offset ${location.byteOffset}"
+            location.charOffset >= 0L -> "char offset ${location.charOffset}"
+            else -> return name
+        }
+        return "$name at $position"
     }
 }
