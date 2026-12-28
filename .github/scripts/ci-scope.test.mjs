@@ -42,6 +42,7 @@ const KOTLIN_GATES = new Set([
   'insightsConsole',
   'axonServer',
   'migrateDataImage',
+  'migrationHostile',
   'imagePlatforms',
   'imagePins',
   'helm',
@@ -117,6 +118,7 @@ test('ci.yml runs every job it defines, and the static checks', () => {
       ci.catalogConsole &&
       ci.axonServer &&
       ci.migrateDataImage &&
+      ci.migrationHostile &&
       ci.imagePlatforms &&
       ci.imagePins &&
       ci.skills &&
@@ -799,6 +801,100 @@ test('the migrate-data tool, its Kubernetes recipe and the workflow run the imag
   assert.deepEqual(on(['deploy/migrate-data/job/job.yaml']), []);
 });
 
+test('import, storage, rehearsal and view-store changes run the migration-hostile gate', () => {
+  for (const path of [
+    'migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/MigrateData.kt',
+    'migration/migrate-data/build.gradle.kts',
+    'backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/log/MongoEventLog.kt',
+    'backends/mongo/build.gradle.kts',
+    'backends/postgres/src/main/kotlin/me/ahoo/wow/postgres/snapshot/PostgresSnapshotStore.kt',
+    'backends/postgres/build.gradle.kts',
+    'test/migration-rehearsal/rehearsal/hostile.sh',
+    'test/migration-rehearsal/rehearsal/rehearse.sh',
+    'test/migration-rehearsal/rehearsal/seed-hostile.js',
+    'test/migration-rehearsal/src/main/kotlin/A.kt',
+    'platform/view-store/view-store-domain/src/main/kotlin/A.kt',
+    'platform/view-store/view-store-server/manifest/baseline.json',
+    'platform/view-store/view-store-server/build.gradle.kts',
+    'core/kernel/src/main/kotlin/me/ahoo/wow/kernel/EventCodec.kt',
+    'core/kernel/src/main/kotlin/me/ahoo/wow/kernel/StateSourcing.kt',
+    'core/kernel/build.gradle.kts',
+    'core/spi/src/main/kotlin/me/ahoo/wow/spi/Ddl.kt',
+    'core/spi/src/main/kotlin/me/ahoo/wow/spi/StorageRefusedException.kt',
+    'core/spi/src/main/kotlin/me/ahoo/wow/spi/access/Access.kt',
+    'core/spi/src/main/kotlin/me/ahoo/wow/spi/json/WholeDecimals.kt',
+    'core/spi/src/main/kotlin/me/ahoo/wow/spi/ledger/Ledger.kt',
+    'core/spi/src/main/kotlin/me/ahoo/wow/spi/log/EventLog.kt',
+    'core/spi/src/main/kotlin/me/ahoo/wow/spi/reservation/Reservation.kt',
+    'core/spi/src/main/kotlin/me/ahoo/wow/spi/snapshot/SnapshotStore.kt',
+    'core/spi/src/main/kotlin/me/ahoo/wow/spi/state/State.kt',
+    'core/spi/src/main/kotlin/me/ahoo/wow/spi/store/Store.kt',
+    'core/spi/build.gradle.kts',
+    'core/runtime/src/main/kotlin/me/ahoo/wow/runtime/access/AccessSchema.kt',
+    'core/runtime/src/main/kotlin/me/ahoo/wow/runtime/log/LogReader.kt',
+    'core/runtime/src/main/kotlin/me/ahoo/wow/runtime/snapshot/SnapshotWriter.kt',
+    'core/runtime/src/main/kotlin/me/ahoo/wow/runtime/store/StoreLayout.kt',
+    'core/runtime/build.gradle.kts',
+    'gradle/libs.versions.toml',
+    'bom/dependencies/build.gradle.kts',
+    'build.gradle.kts',
+    'settings.gradle.kts',
+    'gradle.properties',
+    'gradlew',
+    '.github/workflows/ci.yml',
+    // An unknown path, a CI script, or dispatch (*) runs everything.
+    '.github/scripts/ci-scope.mjs',
+    'new-directory/index.ts',
+    '*',
+  ])
+    assert.ok(scopes([path]).migrationHostile, path);
+  for (const path of [
+    'backends/clickhouse/src/main/kotlin/A.kt',
+    'backends/elasticsearch/src/main/kotlin/A.kt',
+    'backends/kafka/src/main/kotlin/A.kt',
+    'backends/mongo/src/test/kotlin/A.kt',
+    'backends/mongo/src/integrationTest/kotlin/A.kt',
+    'backends/postgres/src/test/kotlin/A.kt',
+    'migration/migrate-data/src/test/kotlin/A.kt',
+    'migration/migrate-data/src/integrationTest/kotlin/A.kt',
+    'platform/view-store/view-store-server/src/test/kotlin/A.kt',
+    'platform/view-store/view-store-server/src/integrationTest/kotlin/A.kt',
+    'core/kernel/src/test/kotlin/A.kt',
+    'core/spi/src/main/kotlin/me/ahoo/wow/spi/auth/Auth.kt',
+    'core/spi/src/test/kotlin/me/ahoo/wow/spi/log/EventLogTest.kt',
+    'core/runtime/src/main/kotlin/me/ahoo/wow/runtime/command/CommandBus.kt',
+    'core/runtime/src/test/kotlin/me/ahoo/wow/runtime/log/LogReaderTest.kt',
+    'migration/migrate-data/README.md',
+    'backends/postgres/README.md',
+    'platform/view-store/README.md',
+    'test/migration-rehearsal/README.md',
+    'platform/ops/ops-domain/src/main/kotlin/A.kt',
+    'edge/http/src/main/kotlin/A.kt',
+    'documentation/docs/en/migrate/data.md',
+    '.github/workflows/migration-rehearsal.yml',
+  ])
+    assert.ok(!scopes([path]).migrationHostile, path);
+
+  const ci = readFileSync(
+    new URL('../workflows/ci.yml', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    ci,
+    /^ {6}migration-hostile: \$\{\{ steps\.scope\.outputs\.migrationHostile \}\}$/m,
+  );
+  assert.match(
+    ci,
+    /^ {2}migration-hostile:\n[\s\S]*?^ {4}if: needs\.scope\.outputs\.migration-hostile == 'true'$/m,
+  );
+  assert.match(
+    ci,
+    /^ {2}migration-hostile:\n[\s\S]*?V10_JAVA_HOME: \$\{\{ env\.JAVA_HOME_25_X64 \}\}\n +run: test\/migration-rehearsal\/rehearsal\/hostile\.sh$/m,
+  );
+  const gate = ci.split(/^ {2}ci-gate:$/m)[1] ?? '';
+  assert.match(gate, /\bmigration-hostile,/);
+});
+
 test('the image platforms proof runs for what can change the images it proves', () => {
   for (const path of [
     '.github/workflows/image-deploy.yml',
@@ -932,6 +1028,7 @@ test('the command reads the diff and runs everything without a base', () => {
       `insightsConsole=${value}\n` +
       `axonServer=${value}\n` +
       `migrateDataImage=${value}\n` +
+      `migrationHostile=${value}\n` +
       `imagePlatforms=${value}\n` +
       `imagePins=${value}\n` +
       `helm=${value}\n` +
