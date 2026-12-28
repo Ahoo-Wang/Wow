@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.config.configNotNull
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -172,7 +173,8 @@ internal object StoreInstances {
      * (`wow.stores.<name>.<key>`, every key but the host's [StoreProperties.RESERVED]), each read by [settings] of
      * its prefix,
      * a setting its provider does not declare failing the start, naming the ones it does. It is given the application's beans as [resources],
-     * `wow.ddl` unless it names its own, the tails' polling, the [service] and the node's [clock]. `wow.backend=auto`
+     * `wow.ddl` unless it names its own, the tails' polling, the [service], the node's [clock] and the [observer] it
+     * tells what it meets ([StoreConfig.observer]). `wow.backend=auto`
      * without a durable backend opens a store in memory only with a [memoryOptIn] ([BackendSelection.memoryOptIn]),
      * and fails otherwise; with it, the node runs for development, and each store is told so
      * ([StoreConfig.development]).
@@ -185,6 +187,7 @@ internal object StoreInstances {
         memoryOptIn: String? = null,
         clock: Clock = Clock.systemUTC(),
         settings: ProviderSettingsSource,
+        observer: Observer = Observer.NONE,
     ): Map<String, Store> {
         val polling = configured("wow.log") { properties.log.tailPolling() }
         fun open(name: String, type: String, store: StoreProperties?, key: String): Store {
@@ -199,6 +202,7 @@ internal object StoreInstances {
                 resources = resources,
                 development = memoryOptIn != null,
                 clock = clock,
+                observer = observer,
             )
             return provider.open(config)
         }

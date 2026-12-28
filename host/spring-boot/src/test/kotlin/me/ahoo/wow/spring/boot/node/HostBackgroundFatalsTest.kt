@@ -114,6 +114,7 @@ class HostBackgroundFatalsTest {
                 MockEnvironment().withProperty("wow.peer.dns.namespace", "default"),
                 StaticApplicationContext(),
                 hostFatals,
+                StaticListableBeanFactory().getBeanProvider(Observer::class.java),
             )
             (resolver as AutoCloseable).use {
                 assertThrows<OutOfMemoryError> { runBlocking { resolver.resolveAll("mail", Port.INTERNAL) } }

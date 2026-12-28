@@ -94,7 +94,7 @@ class PeerDiscoveryDuplicatesTest {
 
     private fun endpointsOf(discoveries: PeerDiscoveries) {
         val properties = WowProperties().apply { peer.discovery = "static" }
-        PeerEndpoints.of(properties, discoveries, providerSettings(), emptySet()) { null }.close()
+        PeerEndpoints.of(properties, discoveries, providerSettings(), emptySet(), { null }).close()
     }
 
     /** A class loader whose `ServiceLoader` finds [classpath], in order, as the providers of a jar's service file. */

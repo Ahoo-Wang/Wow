@@ -275,7 +275,8 @@ class HostCallsTest {
                 PeerDiscoveries.load(javaClass.classLoader),
                 providerSettings(),
                 emptySet(),
-            ) { null }
+                { null },
+            )
         }.message.assert().contains("Peer mail has no url")
     }
 

@@ -117,6 +117,8 @@ class ObserverTest {
             ObservedEvent.Backpressured(GROUP, "s", 1, "wow.command.busy"),
             ObservedEvent.TailRead("shop", 1, ObservedEvent.TailRead.Reason.GAP),
             ObservedEvent.Undecodable("t", 1, 7, parked = false),
+            SnapshotRejected(cart, "snapshots", SnapshotRejected.Reason.AHEAD),
+            NodeStepFailed(NodeStepFailed.Step.LOG_CATALOG, "main", "java.io.IOException"),
         )
         // Each event equals an equal one built apart, by its fields, and shows them.
         events().map { it.javaClass }.assert().doesNotHaveDuplicates()

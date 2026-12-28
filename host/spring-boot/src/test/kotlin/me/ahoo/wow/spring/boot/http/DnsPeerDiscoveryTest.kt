@@ -31,6 +31,7 @@ import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.peer.PeerDiscovery
 import me.ahoo.wow.spi.peer.PeerDiscoveryConfig
 import me.ahoo.wow.spi.peer.PeerTargets
@@ -384,6 +385,7 @@ class DnsPeerDiscoveryTest {
                 environment,
                 StaticApplicationContext(),
                 HostFatals(),
+                StaticListableBeanFactory().getBeanProvider(Observer::class.java),
             )
             resolver.resolveAll("mail", Port.INTERNAL).assert()
                 .containsExactly(URI.create("http://mail-service.internal:9090"))
@@ -398,6 +400,7 @@ class DnsPeerDiscoveryTest {
                 environment,
                 StaticApplicationContext(),
                 HostFatals(),
+                StaticListableBeanFactory().getBeanProvider(Observer::class.java),
             )
             dns.reaches("mail", Port.INTERNAL).assert().isTrue()
         }
@@ -408,7 +411,7 @@ class DnsPeerDiscoveryTest {
             mapOf("dns" to DnsPeerDiscovery(lookup(dir)), "static" to StaticPeerDiscovery)
         )
         fun refused(properties: WowProperties) = assertThrows<WowConfigurationException> {
-            PeerEndpoints.of(properties, discoveries, providerSettings(), emptySet()) { null }
+            PeerEndpoints.of(properties, discoveries, providerSettings(), emptySet(), { null })
         }
         refused(WowProperties().apply { peers["mail"] = PeerTargetProperties() }).message.assert()
             .contains("no contract on the class path names its service")

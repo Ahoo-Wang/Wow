@@ -66,6 +66,7 @@ internal class NodePeers {
      * `wow.peers.<context>.public-url`; its internal port at `wow.peers.<context>.url`, else at the nodes
      * `wow.peer.discovery` finds of the service its contract on the class path names (`dns` by default, DNS SRV). An
      * application's own bean, a resolver that discovers them, replaces it for the sagas' calls and the clients alike.
+     * The discovery is opened with the node's [observers].
      */
     @Bean
     @ConditionalOnMissingBean
@@ -77,6 +78,7 @@ internal class NodePeers {
         environment: Environment,
         context: ApplicationContext,
         fatals: HostFatals,
+        observers: ObjectProvider<Observer>,
     ): EndpointResolver = PeerEndpoints.of(
         properties,
         PeerDiscoveries.load(
@@ -87,6 +89,7 @@ internal class NodePeers {
         ProviderSettingsSource(environment),
         contracts.localContexts,
         { peer -> serviceOf(contracts, peer) },
+        Observer.of(observers.orderedStream().toList()),
     )
 
     /**

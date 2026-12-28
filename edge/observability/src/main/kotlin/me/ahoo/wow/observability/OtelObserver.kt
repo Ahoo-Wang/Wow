@@ -43,10 +43,12 @@ import me.ahoo.wow.observability.WowMetrics.tagValue
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.CommandHookFailed
 import me.ahoo.wow.spi.observation.CommandTopicMismatch
+import me.ahoo.wow.spi.observation.NodeStepFailed
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.observation.SnapshotRejected
 import me.ahoo.wow.spi.observation.TrimmedStart
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.timer.Timer
@@ -160,6 +162,14 @@ class OtelObserver(
                 cached.counter(WowMetrics.FENCE_NOTICES, event.group.name, WowMetrics.RECOVERED_KIND).increment()
             is ObservedEvent.StoreFellBack -> storeFellBack(event.context, event.capability.value, event.reason.value)
             is ObservedEvent.SnapshotLoaded -> snapshotLoaded(event)
+            is SnapshotRejected ->
+                cached.counter(
+                    WowMetrics.SNAPSHOT_REJECTIONS,
+                    event.type.context,
+                    event.type.name,
+                    event.store,
+                    event.reason.value,
+                ).increment()
             is ObservedEvent.AccessStamped -> accessStamped(event)
             is ObservedEvent.AccessWalked ->
                 cached.counter(WowMetrics.ACCESS_WALKED, event.type.context, event.type.name)
@@ -182,6 +192,8 @@ class OtelObserver(
                 cached.counter(WowMetrics.PEER_BYPASS_NOTICES, event.context, event.reason.value).increment()
             is ObservedEvent.Fatal ->
                 cached.counter(WowMetrics.FATAL_ERRORS, event.component.value, event.error).increment()
+            is NodeStepFailed ->
+                cached.counter(WowMetrics.NODE_STEP_FAILURES, event.step.value, event.error).increment()
         }
     }
 
