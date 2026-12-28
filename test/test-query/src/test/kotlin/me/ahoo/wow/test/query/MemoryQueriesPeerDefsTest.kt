@@ -35,25 +35,30 @@ import java.io.File
 import java.net.URLClassLoader
 
 /**
- * Cross-version `$defs` deduplication and peer-context trimming in [MemoryQueries]: peer contracts carrying differing
- * framework schemas (such as `wow.schedule.EnableJob`) or shared value-object schemas merge cleanly with local
- * fragments winning first and earlier peer contracts winning second, while local-to-local `$defs` conflicts still fail.
+ * Per-peer `$defs` isolation and peer-context trimming in [MemoryQueries]: peer contracts carrying differing framework
+ * schemas (such as `wow.schedule.EnableJob`) or colliding shared value-object `$defs` resolve their own `$defs`
+ * independently of local fragments and other peer contracts without throwing [ManifestConflictException], while
+ * local-to-local `$defs` conflicts still fail.
  */
 class MemoryQueriesPeerDefsTest {
     data class Tag(val label: String = "")
+
+    data class LegacyTag(val oldCode: Int = 0)
 
     data class BinState(val tag: Tag = Tag())
 
     data class Meta(val tier: String = "")
 
+    data class LegacyMeta(val level: Int = 0)
+
     @StateView("billing.account")
-    data class TaggedAccountView(val status: String = "", val tag: Tag = Tag())
+    data class TaggedAccountView(val status: String = "", val tag: LegacyTag = LegacyTag())
 
     @StateView("billing.account")
     data class MetaAccountView(val meta: Meta = Meta())
 
     @StateView("shipping.shipment")
-    data class MetaShipmentView(val meta: Meta = Meta())
+    data class MetaShipmentView(val meta: LegacyMeta = LegacyMeta())
 
     class LocalScheduledModels : ModelProvider {
         override val binding: Int = ModelProvider.BINDING
@@ -110,7 +115,7 @@ class MemoryQueriesPeerDefsTest {
         URLClassLoader(dirs.map { it.toURI().toURL() }.toTypedArray(), javaClass.classLoader)
 
     @Test
-    fun `peer contract with differing framework and shared state defs should merge cleanly and keep local schema`(
+    fun `peer contract with differing framework and shared state defs should isolate peer defs from local defs`(
         @TempDir root: File,
     ): Unit = runBlocking {
         val local = localDir(
@@ -123,30 +128,33 @@ class MemoryQueriesPeerDefsTest {
 
         val queries = MemoryQueries.of(loaderOf(local, peer))
             .snapshot(BIN, "b-1", BinState(Tag("vip")), tenantId = "acme")
-            .snapshot(ACCOUNT, "acc-1", TaggedAccountView("ACTIVE", Tag("gold")), tenantId = "acme")
+            .snapshot(ACCOUNT, "acc-1", TaggedAccountView("ACTIVE", LegacyTag(42)), tenantId = "acme")
 
         val acme = queries.of(Caller.of(tenantId = "acme"))
-        acme.snapshots<BinState>()
-            .list(listQuery { filter { "state.tag.label" eq "vip" } })
+        val bins = acme.snapshots<BinState>()
+        bins.list(listQuery { filter { "state.tag.label" eq "vip" } })
             .toList()
             .map { it.ref.id }
             .assert()
             .containsExactly("b-1")
+        assertThrows<WowProblemException> {
+            bins.list(listQuery { filter { "state.tag.oldCode" eq 42 } }).toList()
+        }
 
-        // Local shared.Tag schema (`label`) won over peer's conflicting shared.Tag (`oldCode`).
+        // Peer resolves its own shared.Tag (`oldCode`) instead of being overwritten by local shared.Tag (`label`).
         val accounts = acme.snapshots<TaggedAccountView>()
-        accounts.list(listQuery { filter { "state.tag.label" eq "gold" } })
+        accounts.list(listQuery { filter { "state.tag.oldCode" eq 42 } })
             .toList()
             .map { it.ref.id }
             .assert()
             .containsExactly("acc-1")
         assertThrows<WowProblemException> {
-            accounts.list(listQuery { filter { "state.tag.oldCode" eq 1 } }).toList()
+            accounts.list(listQuery { filter { "state.tag.label" eq "vip" } }).toList()
         }
     }
 
     @Test
-    fun `two peer contracts with colliding shared defs should merge cleanly with the first peer winning`(
+    fun `two peer contracts with colliding shared defs should each resolve their own defs`(
         @TempDir root: File,
     ): Unit = runBlocking {
         val peerOne = contractDir(root, "billing-peer", PEER_ONE_WITH_SHARED_META)
@@ -154,25 +162,28 @@ class MemoryQueriesPeerDefsTest {
 
         val queries = MemoryQueries.of(loaderOf(peerOne, peerTwo))
             .snapshot(ACCOUNT, "acc-1", MetaAccountView(Meta("gold")), tenantId = "acme")
-            .snapshot(SHIPMENT, "s-1", MetaShipmentView(Meta("gold")), tenantId = "acme")
+            .snapshot(SHIPMENT, "s-1", MetaShipmentView(LegacyMeta(3)), tenantId = "acme")
 
         val acme = queries.of(Caller.of(tenantId = "acme"))
-        acme.snapshots<MetaAccountView>()
-            .list(listQuery { filter { "state.meta.tier" eq "gold" } })
+        val accounts = acme.snapshots<MetaAccountView>()
+        accounts.list(listQuery { filter { "state.meta.tier" eq "gold" } })
             .toList()
             .map { it.ref.id }
             .assert()
             .containsExactly("acc-1")
+        assertThrows<WowProblemException> {
+            accounts.list(listQuery { filter { "state.meta.level" eq 3 } }).toList()
+        }
 
-        // First peer's shared.Meta (`tier`) won over second peer's conflicting shared.Meta (`level`).
+        // Second peer resolves its own shared.Meta (`level`) instead of inheriting first peer's shared.Meta (`tier`).
         val shipments = acme.snapshots<MetaShipmentView>()
-        shipments.list(listQuery { filter { "state.meta.tier" eq "gold" } })
+        shipments.list(listQuery { filter { "state.meta.level" eq 3 } })
             .toList()
             .map { it.ref.id }
             .assert()
             .containsExactly("s-1")
         assertThrows<WowProblemException> {
-            shipments.list(listQuery { filter { "state.meta.level" eq 1 } }).toList()
+            shipments.list(listQuery { filter { "state.meta.tier" eq "gold" } }).toList()
         }
     }
 
