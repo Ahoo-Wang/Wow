@@ -605,10 +605,9 @@ function readOnlySystem(instance: ViewInstance): boolean {
 }
 
 /**
- * A structural copy, so nothing a caller holds is the object the store keeps.
- * A config handed in or read back is a plain JSON tree, and a caller editing
- * one it still has a reference to must not change what is stored.
+ * Plain-JSON structural copy so callers cannot mutate stored state, keeping
+ * clones in this module's realm even when `structuredClone` crosses realms.
  */
-function copy<T>(value: T): T {
-  return structuredClone(value);
+function copy<T extends object>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
 }

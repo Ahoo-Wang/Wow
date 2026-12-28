@@ -18,6 +18,7 @@ import {
   ViewEngine,
   type DataViewDefinition,
   type FieldDefinition,
+  type RecordViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import type { ToolJsonObject } from '../../src/core/contract.js';
@@ -25,6 +26,13 @@ import {
   createViewEngineTools,
   createViewToolRegistry,
 } from '../../src/view/index.js';
+import {
+  closedKanbanRefusal,
+  isClosedKanban,
+  isClosedKanbanEntry,
+  isSensitiveKanban,
+  recordPagingOf,
+} from '../../src/view/inspectRecord.js';
 import { ordersDefinition, recordConfig } from '../fixtures.js';
 
 const OPTIONS = [
@@ -112,5 +120,156 @@ describe('kanban over a withheld field via dashboard_control', () => {
     expect(JSON.stringify(out)).toContain('lane-sensitive');
     expect(board.getSnapshot().draft.panels).toHaveLength(0);
     engine.dispose();
+  });
+});
+
+describe('kanban guard on partial runtime snapshot without applied', () => {
+  it('returns false without throwing TypeError when config or snapshot.applied is missing', async () => {
+    expect(isSensitiveKanban(undefined, () => true)).toBe(false);
+    expect(isSensitiveKanban(null, () => true)).toBe(false);
+
+    const partialRuntime = {
+      kind: 'record',
+      definition: definition([TIER, STAGE]),
+      getSnapshot: () => ({
+        result: null,
+        draft: recordConfig(),
+      }),
+    } as unknown as RecordViewRuntime;
+
+    expect(isClosedKanban(partialRuntime)).toBe(false);
+    expect(
+      closedKanbanRefusal({
+        kind: 'record',
+        targetId: 'orders',
+        surfaceRole: 'workbench',
+        runtime: partialRuntime,
+        editable: false,
+      } as never),
+    ).toBeUndefined();
+
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'orders',
+      surfaceRole: 'workbench',
+      runtime: partialRuntime,
+      editable: false,
+    } as never);
+    const entry = registry.getSnapshot().surfaces[0]!;
+    expect(isClosedKanbanEntry(entry, undefined)).toBe(false);
+
+    const explore = createViewEngineTools({
+      registry,
+      profile: 'full',
+    }).find(tool => tool.name === 'view_explore')!;
+    const out = (await explore.execute(
+      { targetId: 'orders', action: 'export_csv' },
+      { signal: new AbortController().signal },
+    )) as ToolJsonObject;
+    expect(out.ok).toBe(false);
+    expect(out.code).not.toBe('forbidden');
+  });
+
+  it('stays closed on a partial snapshot missing applied when draft is a sensitive kanban or result carries unverified lanes', () => {
+    const sensitiveDraftRuntime = {
+      kind: 'record',
+      definition: definition([TIER, STAGE]),
+      getSnapshot: () => ({
+        result: {
+          data: {
+            kind: 'record',
+            view: {
+              rows: [],
+              lanes: [{ id: 'A', label: 'A', total: 7, rows: [], next: null }],
+              paging: {
+                mode: 'paged',
+                index: 1,
+                size: 20,
+                total: 7,
+                hasNext: true,
+              },
+            },
+          },
+        },
+        draft: recordConfig({ layout: 'kanban', kanban: { lane: 'tier' } }),
+      }),
+    } as unknown as RecordViewRuntime;
+
+    expect(isClosedKanban(sensitiveDraftRuntime)).toBe(true);
+    expect(
+      closedKanbanRefusal({
+        kind: 'record',
+        targetId: 'orders',
+        surfaceRole: 'workbench',
+        runtime: sensitiveDraftRuntime,
+        editable: false,
+      } as never),
+    ).toMatchObject({ ok: false, code: 'forbidden' });
+    expect(recordPagingOf(sensitiveDraftRuntime)).toBeNull();
+
+    const unverifiedLanesRuntime = {
+      kind: 'record',
+      definition: definition([TIER, STAGE]),
+      getSnapshot: () => ({
+        result: {
+          data: {
+            kind: 'record',
+            view: {
+              rows: [],
+              lanes: [{ id: 'A', label: 'A', total: 7, rows: [], next: null }],
+              paging: {
+                mode: 'paged',
+                index: 1,
+                size: 20,
+                total: 7,
+                hasNext: true,
+              },
+            },
+          },
+        },
+      }),
+    } as unknown as RecordViewRuntime;
+
+    expect(isClosedKanban(unverifiedLanesRuntime)).toBe(true);
+    expect(recordPagingOf(unverifiedLanesRuntime)).toBeNull();
+  });
+
+  it('stays closed when only a table draft stands beside lanes of an unknown question', () => {
+    const tableDraftRuntime = {
+      kind: 'record',
+      definition: definition([TIER, STAGE]),
+      getSnapshot: () => ({
+        result: {
+          data: {
+            kind: 'record',
+            view: {
+              rows: [],
+              lanes: [{ id: 'A', label: 'A', total: 7, rows: [], next: null }],
+              paging: {
+                mode: 'paged',
+                index: 1,
+                size: 20,
+                total: 7,
+                hasNext: true,
+              },
+            },
+          },
+        },
+        draft: recordConfig({ layout: 'table' }),
+      }),
+    } as unknown as RecordViewRuntime;
+
+    expect(isClosedKanban(tableDraftRuntime)).toBe(true);
+    expect(
+      closedKanbanRefusal({
+        kind: 'record',
+        targetId: 'orders',
+        surfaceRole: 'workbench',
+        runtime: tableDraftRuntime,
+        editable: false,
+      } as never),
+    ).toMatchObject({ ok: false, code: 'forbidden' });
+    expect(recordPagingOf(tableDraftRuntime)).toBeNull();
   });
 });

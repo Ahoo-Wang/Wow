@@ -11,8 +11,12 @@
  * limitations under the License.
  */
 
-import { dequal } from 'dequal';
-import type { Issue, ViewConfig, ViewInstance } from '../model/index.js';
+import {
+  sameJson,
+  type Issue,
+  type ViewConfig,
+  type ViewInstance,
+} from '../model/index.js';
 import type { RuntimeEnvironment } from './environment.js';
 import { listenerSet } from './listeners.js';
 import { NO_REFUSAL, sameRefusal } from './scope.js';
@@ -236,8 +240,11 @@ export class RuntimeStore<S extends ViewRuntimeState<ViewConfig>> {
    */
   isDirty(draft: S['draft'], saved: ViewInstance | null): boolean {
     if (saved === null) return true;
+    if (draft === saved.config) return false;
     const asked = this.host.asked ?? ((config: ViewConfig) => config);
-    return !dequal(asked(draft), asked(saved.config));
+    const current = asked(draft);
+    const baseline = asked(saved.config);
+    return current !== baseline && !sameJson(current, baseline);
   }
 
   /**
@@ -272,17 +279,23 @@ export class RuntimeStore<S extends ViewRuntimeState<ViewConfig>> {
     const saved = this.current.saved;
     if (this.stopped || saved === null) return;
     const draft = saved.config as S['draft'];
-    const issues = this.host.admit(draft);
     const ran = this.current.applied;
+    const unchanged = ran === draft || sameJson(ran, draft);
+    // What ran already says what was saved: the draft goes back to that very
+    // object. `applied` stays the one the result answers (`result.own`, which
+    // a record view compares by reference), and `comparePending` reads no
+    // difference where the saved copy comes from another realm.
+    const restored = unchanged ? ran : draft;
+    const issues = this.host.admit(restored);
     // The three members every snapshot has; `Partial<S>` cannot be proven of
     // a literal while `S` is a parameter, and `ViewRuntimeState` declares them.
     this.setState({
-      draft,
+      draft: restored,
       issues,
-      dirty: this.isDirty(draft, saved),
+      dirty: this.isDirty(restored, saved),
     } as Partial<S>);
-    this.host.restored?.(draft);
-    if (!dequal(ran, draft) && !this.blocking(issues)) this.host.apply();
+    this.host.restored?.(restored);
+    if (!unchanged && !this.blocking(issues)) this.host.apply();
   }
 
   /**
