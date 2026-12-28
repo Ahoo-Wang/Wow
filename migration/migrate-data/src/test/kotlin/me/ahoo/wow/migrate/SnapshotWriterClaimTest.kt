@@ -16,6 +16,7 @@ package me.ahoo.wow.migrate
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
@@ -24,6 +25,8 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.manifest.AccessAttributeManifest
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.runtime.snapshot.LogProgress
@@ -31,12 +34,15 @@ import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
 import me.ahoo.wow.runtime.snapshot.SnapshotOptions
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -67,7 +73,20 @@ class SnapshotWriterClaimTest {
         options: ImportOptions = ImportOptions(),
         plan: MigrationPlan = NineXExample.plan,
         target: SnapshotStore = store,
-    ) = SnapshotWriter(source, plan, models, { log }, { target }, checkpoints, options)
+        models: MigrationModels = this.models,
+        fingerprint: String? = null,
+        checkpointStore: (suspend () -> CheckpointStore)? = null,
+    ) = SnapshotWriter(
+        source,
+        plan,
+        models,
+        { log },
+        { target },
+        checkpoints,
+        options,
+        fingerprint = fingerprint,
+        checkpointStore = checkpointStore,
+    )
 
     private fun maintenance(
         targetStore: InMemorySnapshotStore = store,
@@ -326,7 +345,7 @@ class SnapshotWriterClaimTest {
     }
 
     @Test
-    fun `unclaimed migrated snapshots mark another model's sealed table, and a removed one is left (#11482)`() =
+    fun `unclaimed migrated snapshots mark another model's sealed table, and a removed one is refused (#11482)`() =
         runTest {
             imported()
             val sealed = cartsClaimed(epoch = 2, rebuilding = false, revision = 2)
@@ -338,9 +357,101 @@ class SnapshotWriterClaimTest {
 
             val removed = sealed.copyWith(removed = true)
             store.rebuilds.replace(cartType, sealed.marked(), removed).assert().isTrue()
-            writer(options = ImportOptions(restart = true)).writeAll(cart)
+            val failure = assertThrows<MigrationException> {
+                writer(options = ImportOptions(restart = true)).writeAll(cart)
+            }
+            failure.message!!.assert().contains(cartType.toString(), "removed", "snapshot.generation")
             store.rebuilds.table(cartType).assert().isEqualTo(removed)
         }
+
+    @Test
+    fun `a model fingerprint change without a revision bump reclaims the table so V10 re-derives access (#11482)`() =
+        runTest {
+            val manifestWithRegion = NineXExample.manifest.copyWith(
+                contexts = NineXExample.manifest.contexts.map { ctx ->
+                    ctx.copyWith(
+                        aggregates = ctx.aggregates.map { agg ->
+                            if (agg.name == "cart") {
+                                agg.copyWith(
+                                    access = listOf(
+                                        AccessAttributeManifest("region", AccessAttributeManifest.Type.STRING),
+                                    ),
+                                )
+                            } else {
+                                agg
+                            }
+                        },
+                    )
+                },
+            )
+            val regionPlan = MigrationPlan(NineXExample.map, manifestWithRegion)
+            imported(plan = regionPlan)
+            val beforeModel = NineXExample.cartModelWithRegion { "old-region" }
+            val afterModel = NineXExample.cartModelWithRegion { "new-region" }
+            val beforeModels = MigrationModels(listOf(NineXExample.orderModel, beforeModel))
+            val afterModels = MigrationModels(listOf(NineXExample.orderModel, afterModel))
+
+            writer(plan = regionPlan, models = beforeModels, fingerprint = "fp-1")
+                .writeAll(cart).written.assert().isEqualTo(1)
+            store.load(cartRef)!!.also {
+                it.epoch.assert().isEqualTo(1)
+                it.access["region"].assert().isEqualTo("old-region")
+            }
+
+            // Catch-up with fixed @Access derivation and new fingerprint bumps claim epoch from 1 to 2.
+            writer(plan = regionPlan, models = afterModels, fingerprint = "fp-2")
+                .writeAll(cart).caughtUp.assert().isTrue()
+            store.rebuilds.table(cartType)!!.also {
+                it.epoch.assert().isEqualTo(2)
+                it.rebuilding.assert().isTrue()
+            }
+            pendingCarts(epoch = 2).assert().containsExactly(cartRef)
+
+            // V10 node starts with the fixed model, re-derives access attributes, and seals the table.
+            val node = maintenance(modelList = listOf(NineXExample.orderModel, afterModel))
+            node.prepare(standby = false).assert().isEmpty()
+            node.maintain()
+            store.load(cartRef)!!.also {
+                it.epoch.assert().isEqualTo(2)
+                it.access["region"].assert().isEqualTo("new-region")
+            }
+            store.rebuilds.table(cartType)!!.rebuilding.assert().isFalse()
+            node.stop()
+        }
+
+    @Test
+    fun `first run skips claiming when the log holds commits past ImportCutover (#11482)`() = runTest {
+        val checkpointStore = InMemoryCheckpointStore()
+        val cutover = CutoverRecorder(listOf(NineXExample.CONTEXT)) { checkpointStore }
+        EventStreamImporter(events, NineXExample.plan, { log }, checkpoints, cutover = cutover).also {
+            it.importAll(order)
+            it.importAll(cart)
+        }
+        cutover.record()
+        // Append a new V10 stream past the recorded ImportCutover.
+        log.append(
+            EventStreamRecord(
+                ref = cartType.ref("(0)", "v10-created-cart"),
+                version = 1,
+                commandId = "v10-cmd-1",
+                commandType = "example.cart.AddCartItem",
+                requestId = "v10-req-1",
+                commitTime = System.currentTimeMillis(),
+                scope = Scope("v10-customer"),
+                events = listOf(
+                    EventRecord(
+                        "example.cart.CartItemAdded",
+                        1,
+                        """{"added":{"productId":"p1","quantity":1}}""",
+                    ),
+                ),
+            ),
+        )
+
+        writer(checkpointStore = { checkpointStore }).writeAll(cart).written.assert().isEqualTo(1)
+        store.rebuilds.table(cartType).assert().isNull()
+        store.load(cartRef)!!.epoch.assert().isEqualTo(0)
+    }
 
     @Test
     fun `a table another model claims and seals while a run writes is marked (#11482)`() = runTest {

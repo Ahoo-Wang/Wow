@@ -174,7 +174,7 @@ internal class SnapshotRefills(
             val plan = planOf(writer, otherWrites, current, lacked, adopting) ?: return current
             if (rebuilds.replace(writer.type, current, plan.table)) {
                 plan.seed?.let { goOnFrom(it, backfills.nameOf(writer.store, writer.type, plan.table.generation)) }
-                tell(writer, plan, running)
+                tell(writer, plan, running, adopting)
                 return plan.table
             }
             // Read before the table: a node of this configuration that started at once filled it before it recorded so.
@@ -252,7 +252,7 @@ internal class SnapshotRefills(
             )
         }
 
-    private fun tell(writer: SnapshotWriter, plan: Plan, running: List<String>) {
+    private fun tell(writer: SnapshotWriter, plan: Plan, running: List<String>, adopting: Boolean) {
         val table = plan.table
         val filler = if (table.fill == SnapshotFill.BACKFILL) {
             "at generation ${table.generation} by ${backfills.nameOf(writer.store, writer.type, table.generation)}"
@@ -260,6 +260,11 @@ internal class SnapshotRefills(
             "by ${writer.subscription}"
         }
         val start = plan.from?.let { "where $it stood" } ?: "the log's beginning"
+        val cause = if (adopting) {
+            "another live node of the context does not write it"
+        } else {
+            "the service last ran without the type or with another snapshot store"
+        }
         val waits = if (running.isEmpty() || table.fill != SnapshotFill.BACKFILL) {
             ""
         } else {
@@ -268,9 +273,8 @@ internal class SnapshotRefills(
         }
         logger.warn {
             "The snapshot table of ${writer.type} in the store ${writer.store} may miss commits: " +
-                "${writer.subscription} did not write it until this start, as the service last ran without the type " +
-                "or with another snapshot store. It is filled again $filler, from $start, and answers rebuilding " +
-                "until that caught up.$waits"
+                "${writer.subscription} did not write it until this start, as $cause. It is filled again $filler, " +
+                "from $start, and answers rebuilding until that caught up.$waits"
         }
     }
 

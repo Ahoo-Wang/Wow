@@ -143,6 +143,9 @@ internal data class SnapshotCheckpoint(
     val skipped: Long = 0,
     val failed: Long = 0,
     val failedInstances: List<NineXAggregateId>? = emptyList(),
+    // Left out while unknown, so earlier checkpoint files keep their shape until a run records its fingerprint (#11482).
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val fingerprint: String? = null,
 )
 
 /**

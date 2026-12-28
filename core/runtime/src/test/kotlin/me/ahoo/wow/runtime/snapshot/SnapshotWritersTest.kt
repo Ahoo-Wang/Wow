@@ -533,10 +533,20 @@ class SnapshotWritersTest {
             // On standby it recorded no writer yet; once activated, its `wow.snapshot` passes the counters over.
             node("old-1", "a", models = listOf(other)).prepare(standby = true)
 
-            node("new-1", "a").counterBackfills().assert().containsExactly("wow.snapshot:a#counter@2")
+            val logger = LoggerFactory.getLogger(SnapshotMaintenance::class.java) as Logger
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            logger.addAppender(appender)
+            try {
+                node("new-1", "a").counterBackfills().assert().containsExactly("wow.snapshot:a#counter@2")
+            } finally {
+                logger.detachAppender(appender)
+            }
 
             table("a").assert().isEqualTo(claimed.copyWith(generation = 2, fill = SnapshotFill.BACKFILL))
             recorded().assert().isEqualTo(mapOf(("a" to 0) to 1L))
+            appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }.single().assert()
+                .contains("another live node of the context does not write it")
+                .doesNotContain("last ran without the type")
         }
 
     @Test

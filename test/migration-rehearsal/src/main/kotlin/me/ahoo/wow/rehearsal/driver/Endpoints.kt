@@ -229,7 +229,9 @@ sealed class Endpoints(val base: URI) {
                 val retryAfterSeconds = response.headers().firstValueAsLong("Retry-After").orElse(1)
                 if (retryAfterSeconds > 0) {
                     val jitter = ThreadLocalRandom.current().nextLong(RETRY_JITTER_MILLIS)
-                    Thread.sleep(retryAfterSeconds * MILLIS_PER_SECOND + jitter)
+                    val wait = Duration.ofSeconds(retryAfterSeconds.coerceAtMost(MAX_RETRY_AFTER_SECONDS))
+                        .plusMillis(jitter)
+                    Thread.sleep(wait)
                 }
                 response = send(request(), body, method)
             }
@@ -269,7 +271,7 @@ sealed class Endpoints(val base: URI) {
             const val BUSY = 429
             const val BUSY_RETRIES = 60
             const val RETRY_JITTER_MILLIS = 250L
-            const val MILLIS_PER_SECOND = 1000L
+            const val MAX_RETRY_AFTER_SECONDS = 60L
 
             /** The order's access attributes: fields of the V10 state, which 9.x kept as tags. */
             val ACCESS_FIELDS = listOf("region", "teams", "country", "province")

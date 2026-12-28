@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.migrate.example
 
+import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
@@ -310,14 +311,20 @@ internal object NineXExample {
     fun raisedCartModel(state: Int = 1, access: Int = 1): AggregateModel<CartState> =
         cartModel(AggregateIdSource.ASSIGNED, state, access)
 
+    /** The cart's V10 model with a derived `region` access attribute computed by [region] at revision 1. */
+    fun cartModelWithRegion(region: (CartState) -> String): AggregateModel<CartState> =
+        cartModel(AggregateIdSource.ASSIGNED, region = region)
+
     private fun cartModel(
         idSource: AggregateIdSource,
         state: Int = 1,
         access: Int = 1,
+        region: ((CartState) -> String)? = null,
     ): AggregateModel<CartState> = aggregate<CartState>(CONTEXT, "cart") {
         id(idSource)
         stateRevision(state)
         accessRevision(access)
+        region?.let { derive -> access(AccessAttribute.single("region", String::class.java), derive) }
         initial { CartState(it.id) }
         evolve<CartItemAdded> { items = items + it.added }
         evolve<CartQuantityChanged> { changed ->

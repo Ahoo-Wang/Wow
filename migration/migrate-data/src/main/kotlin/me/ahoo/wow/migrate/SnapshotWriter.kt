@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.access.AccessWalk.Companion.IMPORTING
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.subscription.CheckpointStore
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -154,10 +155,9 @@ internal data class SnapshotProgress(
  *   ([SnapshotProgress.failed]), and the next run writes them first, each once, then catches up from the heads. One
  *   that fails again stays recorded, and so does one the catch-up fails. Past [MAX_FAILED] the walk records none, and
  *   the next run walks every instance again from the same heads.
- * - **Claimed.** Each snapshot carries the claim epoch of its type's table ([SnapshotTableClaims.epochOf]), which the
- *   first run claims when no node has: the nodes of the same model then rewrite none of them at the cut-over (#11482).
- *   What a rebuild is still to rewrite, a snapshot that lacks a field its model does not know say, marks the table
- *   ([SnapshotTableClaims.markPending]).
+ * - **Claimed.** Each snapshot carries its table's claim epoch ([SnapshotTableClaims.resolveEpoch]), claimed on the
+ *   first run when V10 has not committed past `ImportCutover`, bumped when the classpath/manifest fingerprint changed,
+ *   and marked rebuilding when a page leaves pending or mismatched rows ([SnapshotTableClaims.markPending], #11482).
  *
  * The full import of the aggregate must be complete. The host's snapshot subscription still reads the log from its
  * beginning, and the table answers `rebuilding` until it has: it finds each snapshot written and passes over it.
@@ -177,11 +177,13 @@ internal class SnapshotWriter(
     private val batch: Int = AccessStampOptions.DEFAULT_STAMP_BATCH,
     private val running: () -> Boolean = { true },
     private val clock: () -> Long = System::currentTimeMillis,
+    private val fingerprint: String? = null,
+    private val checkpointStore: (suspend () -> CheckpointStore)? = null,
 ) {
-    /**
-     * Writes the snapshots of [aggregate]'s instances not yet written, and marks its snapshot writing complete, unless
-     * one failed.
-     */
+    /** V10 types whose claim epoch was already bumped in this run after a fingerprint change. */
+    private val reclaimed = HashSet<AggregateType>()
+
+    /** Writes the snapshots of [aggregate]'s instances not yet written, and marks its snapshot writing complete. */
     suspend fun writeAll(aggregate: NineXAggregate): SnapshotProgress {
         val aggregatePlan = plan.of(aggregate)
         if (checkpoints.load().of(aggregate)?.completed != true) {
@@ -197,16 +199,10 @@ internal class SnapshotWriter(
         val recorded = checkpoints.load()
         val saved = recorded.snapshotsOf(aggregate)?.takeUnless { options.restart }
         val walked = saved?.takeIf { it.completed && it.failedInstances != null }
-        val first = plan.aggregates.keys.none { plan.of(it).target == model.type && recorded.snapshotsOf(it) != null }
-        val target = Target(
-            aggregate,
-            aggregatePlan,
-            model,
-            log,
-            store,
-            stampEpochOf(log, model),
-            SnapshotTableClaims.epochOf(store, model, claims = first),
+        val snapshotEpoch = SnapshotTableClaims.resolveEpoch(
+            SnapshotTableClaims.ClaimInput(store, log, model, plan, recorded, fingerprint, reclaimed, checkpointStore),
         )
+        val target = Target(aggregate, aggregatePlan, model, log, store, stampEpochOf(log, model), snapshotEpoch)
         if (walked != null) {
             // A catch-up records where it stands once, at its end: it stops there.
             return catchUp(target, walked, walked.heads, startedAt, stats).also(progress).also { caught ->
@@ -225,7 +221,8 @@ internal class SnapshotWriter(
         val aggregate = target.aggregate
         val total = blocking { source.countInstances(aggregate) }
         var handledInRun = 0L
-        var checkpoint = walkFrom(aggregate, saved) ?: target.log.frontiers().let { SnapshotCheckpoint(heads = it) }
+        var checkpoint = walkFrom(aggregate, saved)
+            ?: target.log.frontiers().let { SnapshotCheckpoint(heads = it, fingerprint = fingerprint) }
         val permits = Semaphore(options.concurrency)
         while (!checkpoint.completed) {
             val page = timedPhase(stats.ids) {
@@ -233,7 +230,7 @@ internal class SnapshotWriter(
             }
             if (page.isEmpty()) {
                 // Completed with its failures recorded, if any: the next run writes them first, then catches up.
-                checkpoint = checkpoint.copy(completed = true)
+                checkpoint = checkpoint.copy(completed = true, fingerprint = fingerprint ?: checkpoint.fingerprint)
                 timedPhase(stats.checkpoint) { checkpoints.update { it.with(aggregate, checkpoint) } }
             } else {
                 val ids = page.filterNot { plan.excludes(aggregate, it.id) }
@@ -246,6 +243,7 @@ internal class SnapshotWriter(
                     skipped = checkpoint.skipped + written.count { it?.saved == false },
                     failed = checkpoint.failed + failed.size,
                     failedInstances = checkpoint.failedInstances.recording(failed),
+                    fingerprint = fingerprint ?: checkpoint.fingerprint,
                 )
                 timedPhase(stats.checkpoint) { checkpoints.update { it.with(aggregate, checkpoint) } }
                 progress(progressOf(aggregate, checkpoint, clock() - startedAt, total, handledInRun, stats.phases()))
@@ -277,7 +275,7 @@ internal class SnapshotWriter(
             "$aggregate: the last walk could not write the snapshots of more than $MAX_FAILED instances, too many " +
                 "to record, or $NUL_UNRECORDED, so every instance is walked again; the catch-up then starts where that walk started.",
         )
-        return SnapshotCheckpoint(heads = saved.heads)
+        return SnapshotCheckpoint(heads = saved.heads, fingerprint = fingerprint ?: saved.fingerprint)
     }
 
     /**
@@ -328,6 +326,7 @@ internal class SnapshotWriter(
                         failed = failed.size.toLong(),
                         heads = if (failedInstances != null) heads else recorded,
                         failedInstances = failedInstances,
+                        fingerprint = fingerprint ?: checkpoint.fingerprint,
                     ),
                 )
             }
