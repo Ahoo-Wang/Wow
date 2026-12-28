@@ -3,7 +3,7 @@
 利用 Google Cloud 赠金（Google AI Ultra 每月 `$100` 开发者赠金 + `$300` 迎新赠金）为 `Ahoo-Wang/Wow` 提供按需开启、随时无感回退的 CI 加速能力：
 
 1. **共享远程 Gradle Build Cache（`gradle/build-cache-node`）**：部署在 `us-central1` 的 `e2-small` + 100 GB 持久盘，摆脱 GitHub Actions 10 GB 缓存上限的频繁驱逐；同区域内网互访流量 `$0`。
-2. **按秒计费、阅后即焚的 GCP Spot VM 自托管 Runner（`c3d-standard-16` / `c3d-standard-8`）**：由零闲置费用的 Cloud Run Webhook 调度器按需拉起，使用预构建 Golden Image（在 `/opt/hostedtoolcache` 预置固定 SHA-256 的 Temurin JDK 21/25 供 `actions/setup-java` 本地离线命中，并内置 Node 24、Docker、常用 Testcontainers 镜像与预热依赖）。
+2. **按秒计费、阅后即焚的 GCP Spot VM 自托管 Runner（`c3d-standard-16` / `c3d-standard-8`）**：由零闲置费用的 Cloud Run Webhook 调度器按需拉起，使用预构建 Golden Image（将 `actions/runner` 直接解压到 `/home/runner` 并配合 `work_folder: 'work'`，使工作区与临时目录路径与 `ubuntu-latest` 完全一致：`/home/runner/work/<repo>/<repo>` 与 `/home/runner/work/_temp`；在 `/opt/hostedtoolcache` 预置固定 SHA-256 的 Temurin JDK 21/25 供 `actions/setup-java` 本地离线命中，并内置 Node 24、Docker、与 `WowContainers.kt` 同步并打好本地标签的 Testcontainers 镜像，同时确保 `/home/runner/.gradle` 不存在，使 `gradle/actions/setup-gradle` 正常恢复 GitHub Actions 缓存）。
 3. **Artifact Registry 镜像代理缓存**：同区域代理 Docker Hub 和 GHCR，消除限流并实现内网 `$0` 秒拉镜像。
 4. **月度预算自动熔断**：当月毛消费达到预算阈值（默认 `$90` 的 90% = `$81`）时，自动清除 GitHub 仓库的 GCP Runner 变量，此后新触发的 CI 运行自动回退免费 `ubuntu-latest`。它不是账单上限：此前已选定 GCP Runner 的运行，仍会为排队中的任务启动新机器；已启动的机器会运行到任务结束或时限为止，缓存节点也继续运行，仍可能产生自费账单。
 
@@ -29,7 +29,7 @@
 - **公开仓库 Fork PR 双重强隔离**：不仅 `ci.yml` 的 `scope` 阶段会将外部 Fork PR 路由回 `ubuntu-latest`，Cloud Run 调度器在签发任何 JIT Token 或创建 VM 之前也会先查询 `GET /repos/{owner}/{repo}/actions/runs/{run_id}`，凡 `head_repository` 不是 `Ahoo-Wang/Wow` 或校验失败（fail-closed）一律拒绝启动 VM；同时每台 VM 启动时均安装 `root` 只读的 `ACTIONS_RUNNER_HOOK_JOB_STARTED` 预检钩子（`/usr/local/libexec/wow-ci-job-guard.sh`），在任何用户步骤执行前校验 `GITHUB_REPOSITORY`、`GITHUB_EVENT_NAME`、`pull_request.head.repo.full_name` 以及写缓存机的精确 `GITHUB_REF`（`refs/heads/main`）与 `GITHUB_WORKFLOW_REF`，杜绝排队中的外部 Fork / 泛 `self-hosted` 任务抢占合法 VM。
 - **单次有效阅后即焚**：每个 Job 通过 GitHub App 动态签发一次性 JIT Token（`--jitconfig`），执行完毕立即关机；Cloud Run 仅在通过 GitHub Runner API 确认该 VM 已非 `busy` 后删除对应实例（并并行清扫 `TERMINATED` VM 与由 GCP `maxRunDuration` 自动删除兜底）。
 - **最小权限 IAM**：Runner VM 仅绑定 `artifactregistry.reader` 与 `logging.logWriter`，不持有任何 Compute、Secret Manager 或管理员权限。
-- **严格遵守缓存隔离规则**：发布与文档部署类工作流（如 `Documentation Build and Deploy`）永远不注入任何缓存环境变量，且启动脚本会先清空 `~/.gradle`；Build Cache 写端口（`8081`）仅对携带 `wow-ci-cache-writer` 网络标签且绑定独立 `gcp-c3d-16-cache-writer` 标签的实例放行，且调度器仅在通过 Runs API 校验为 `Ahoo-Wang/Wow` `main` 分支由 `push` / `schedule` / `workflow_dispatch` 触发的 `.github/workflows/gcp-cache-warm.yml` 时才签发。
+- **严格遵守缓存隔离规则**：发布与文档部署类工作流（如 `Documentation Build and Deploy`）永远不注入任何缓存环境变量，且启动脚本在启动 `./run.sh` 前一律清理 `~/.gradle`（既避免普通 CI 任务因 `~/.gradle` 已存在而被 `gradle/actions/setup-gradle` 跳过缓存恢复，也隔离部署任务）；Build Cache 写端口（`8081`）仅对携带 `wow-ci-cache-writer` 网络标签且绑定独立 `gcp-c3d-16-cache-writer` 标签的实例放行，且调度器仅在通过 Runs API 校验为 `Ahoo-Wang/Wow` `main` 分支由 `push` / `schedule` / `workflow_dispatch` 触发的 `.github/workflows/gcp-cache-warm.yml` 时才签发。
 
 ## 三、完整部署步骤
 
@@ -90,7 +90,12 @@ PROJECT_ID="$PROJECT_ID" REGION="$REGION" ZONE="${REGION}-a" \
   .github/gcp-ci/golden-image/build-image.sh
 ```
 
-后续建议每月（或在重要 JDK / Testcontainers 版本升级后）执行一次，以刷新预装 JDK、预拉取镜像与 Gradle 依赖缓存。
+后续建议每月（或在重要 JDK / Testcontainers 版本升级后）执行一次，以刷新预装 JDK 与预拉取镜像。
+
+> **从旧版 `/home/runner/actions-runner` 镜像升级的零停机发布顺序**：
+> 1. 先部署新版 Cloud Run 调度器（启动脚本会优先检测 `/home/runner/run.sh`，在旧镜像上自动回退到 `/home/runner/actions-runner`，无中断过渡）。
+> 2. 再运行 `build-image.sh` 重建 Golden Image；此后拉起的 VM 会自动切换到 `/home/runner` + `work_folder: 'work'`（`/home/runner/work/Wow/Wow` 与 `/home/runner/work/_temp`）。
+> 3. 若需将调度器回滚到硬编码 `/home/runner/actions-runner` 的旧版本，请先将 Golden Image 镜像族回滚或弃用至旧版镜像。
 
 ### 5. 开启与一键回退
 
