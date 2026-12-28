@@ -470,7 +470,10 @@ internal sealed interface WrittenNode {
      * serializer or a deserializer of its own, which tells of none. [by] says who writes it. [canReadObject] is false
      * when Jackson's deserializer for [type] is a bean deserializer whose `ValueInstantiator` has none of a delegate,
      * properties, or default creator and therefore cannot read a JSON object back. [unreadable] is true when the
-     * reader has no deserializer for [type] or only its placeholder `AbstractDeserializer`.
+     * reader has no deserializer for [type] or only its placeholder `AbstractDeserializer`. [writtenMayBeNull] is true
+     * when a `@JsonValue` member is declared nullable (`isMarkedNullable` in Kotlin, excluding inferred platform types
+     * to match `ValueClassTypes.isNullable`), bound to a nullable Kotlin type argument at the use site (including Java
+     * generic `@JsonValue` members), or annotated `@Nullable` in Java.
      */
     data class Declared(
         override val type: JavaType,
@@ -482,6 +485,7 @@ internal sealed interface WrittenNode {
         val by: DeclaredBy = DeclaredBy.OWN,
         val canReadObject: Boolean = true,
         val unreadable: Boolean = false,
+        val writtenMayBeNull: Boolean = false,
     ) : WrittenNode
 
     /**

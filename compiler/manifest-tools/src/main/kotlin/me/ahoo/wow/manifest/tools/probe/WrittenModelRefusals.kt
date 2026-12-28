@@ -38,7 +38,8 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
  *   2. an enum written as a JSON object (`@JsonFormat(shape = OBJECT)`), which `StrictReads` cannot read back;
  *   3. a bean with `@JsonAnyGetter` and no `@JsonAnySetter` (unless read by a custom deserializer);
  *   4. a readable map whose key class has no Jackson `KeyDeserializer` (e.g., `@JsonKey` or `keyUsing` without a
- *      matching `@JsonDeserialize(keyUsing = …)` or single-String creator); also checked on read-only service route
+ *      matching `@JsonDeserialize(keyUsing = …)` or single-String creator), or whose `@JsonKey` output disagrees with
+ *      its `KeyDeserializer` / single-String creator ([JsonKeyProbe], #11159); also checked on read-only service route
  *      requests (#9321), which skip the write-side round-trip rules (1–3);
  *   5. an unwrapped member that may be null, by its own type or by the type argument given to its class (#10549), and
  *      that Jackson's own readers read back ([UnwrappedWalk], #10409);
@@ -90,6 +91,7 @@ internal object WrittenModelRefusals {
      * events, and commands (regardless of [declared], exempting write-only service route responses), and read-side
      * refusals (unreadable values and map keys without a `KeyDeserializer`) on service route [requests] (#9321).
      */
+    @Suppress("LongParameterList")
     fun requireSupported(
         all: Collection<Class<*>>,
         statesAndEvents: Collection<Class<*>>,
@@ -98,6 +100,7 @@ internal object WrittenModelRefusals {
         models: WrittenModels,
         responses: Collection<Class<*>> = emptyList(),
         requests: Collection<Class<*>> = emptyList(),
+        warn: (String) -> Unit = {},
     ) {
         val problems = all.distinct().flatMap { root ->
             ShapeWalk(declared, earlyOnly = false).also {
@@ -108,13 +111,13 @@ internal object WrittenModelRefusals {
 
         val roundTripProblems = buildList {
             statesAndEvents.distinct().forEach { root ->
-                addAll(roundTripOf(root, StateJson.mapper, models))
+                addAll(roundTripOf(root, StateJson.mapper, models, warn))
             }
             commands.distinct().forEach { root ->
-                addAll(roundTripOf(root, WowJson.mapper, models))
+                addAll(roundTripOf(root, WowJson.mapper, models, warn))
             }
             requests.distinct().forEach { root ->
-                addAll(readableMapKeysOf(root, WowJson.mapper, models))
+                addAll(readableMapKeysOf(root, WowJson.mapper, models, warn))
             }
         }.distinct()
         check(roundTripProblems.isEmpty()) { roundTripProblem(roundTripProblems) }
@@ -155,8 +158,15 @@ internal object WrittenModelRefusals {
         .also { it.walk(models.of(root, StateJson.mapper, reader), root.name) }
         .found
 
-    private fun roundTripOf(root: Class<*>, reader: JsonMapper, models: WrittenModels): List<String> =
-        RoundTripWalk().also { it.walk(models.of(root, StateJson.mapper, reader), root.name) }.found
+    private fun roundTripOf(
+        root: Class<*>,
+        reader: JsonMapper,
+        models: WrittenModels,
+        warn: (String) -> Unit,
+    ): List<String> =
+        RoundTripWalk(reader = reader, warn = warn).also {
+            it.walk(models.of(root, StateJson.mapper, reader), root.name)
+        }.found
 
     private fun unwrappedOf(root: Class<*>, places: UnwrappedPlaces, models: WrittenModels): UnwrappedWalk {
         val model = models.of(root, StateJson.mapper, places.reader)
@@ -164,8 +174,13 @@ internal object WrittenModelRefusals {
             .also { it.walk(model, root.name) }
     }
 
-    private fun readableMapKeysOf(root: Class<*>, reader: JsonMapper, models: WrittenModels): List<String> =
-        RoundTripWalk(checkWriteRoundTrip = false)
+    private fun readableMapKeysOf(
+        root: Class<*>,
+        reader: JsonMapper,
+        models: WrittenModels,
+        warn: (String) -> Unit,
+    ): List<String> =
+        RoundTripWalk(checkWriteRoundTrip = false, reader = reader, warn = warn)
             .also { it.walk(models.of(root, StateJson.mapper, reader), root.name) }
             .found
 
@@ -184,8 +199,10 @@ internal object WrittenModelRefusals {
         "Payloads whose JSON Wow's state/command mappers write cannot be read back: " +
             "${problems.joinToString("; ")}. Change the type so its written JSON and reader agree (add @JsonValue " +
             "or a property-based creator, remove @JsonFormat(shape = OBJECT) from enums, pair @JsonAnyGetter with " +
-            "@JsonAnySetter, add a KeyDeserializer via @JsonDeserialize(keyUsing = …) or a single-String creator " +
-            "for map keys, give each polymorphic subtype a type id of its own, or make an inner class a nested one: " +
+            "@JsonAnySetter, add a matching KeyDeserializer via @JsonDeserialize(keyUsing = …) or single-String " +
+            "@JsonCreator for map keys (making the reader the exact inverse of @JsonKey, or normalizing/validating " +
+            "in the key's constructor so unreadable values cannot exist), give each polymorphic " +
+            "subtype a type id of its own, or make an inner class a nested one: " +
             "Kotlin's without inner, Java's static)."
 
     private fun unwrappedNullProblem(problems: List<String>): String =

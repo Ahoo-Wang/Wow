@@ -12,7 +12,6 @@
  */
 package me.ahoo.wow.manifest.tools.schema
 
-import com.fasterxml.jackson.annotation.JsonKey
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.manifest.tools.model.DescribedMember
 import me.ahoo.wow.manifest.tools.model.KotlinMembers
@@ -23,7 +22,6 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.node.ObjectNode
-import java.lang.reflect.AccessibleObject
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Field
 import java.lang.reflect.Member
@@ -135,29 +133,14 @@ internal object MapKeys {
         .any { it.keyUsing.java != ValueSerializer.None::class.java }
 
     /** Whether [type] says how it is written as a key: a `@JsonKey` member, or its class's key serializer. */
-    fun isKeyedByAuthor(type: Class<*>): Boolean = keyMemberOf(type) != null || supertypesOf(type).any {
+    fun isKeyedByAuthor(type: Class<*>): Boolean = keyMemberOf(type) != null || ValueMember.supertypesOf(type).any {
         it.getAnnotation(JsonSerialize::class.java)?.keyUsing?.java.let { serializer ->
             serializer != null && serializer != ValueSerializer.None::class.java
         }
     }
 
-    private fun supertypesOf(type: Class<*>): Sequence<Class<*>> = sequence {
-        val seen = HashSet<Class<*>>()
-        val queue = ArrayDeque<Class<*>>()
-        queue.add(type)
-        while (queue.isNotEmpty()) {
-            val current = queue.removeFirst()
-            if (!seen.add(current)) continue
-            yield(current)
-            current.superclass?.let(queue::addLast)
-            current.interfaces.forEach(queue::addLast)
-        }
-    }
-
     /** The `@JsonKey` member of [type], of it or a supertype, a field or a method; null when it has none. */
-    private fun keyMemberOf(type: Class<*>): Member? = supertypesOf(type)
-        .flatMap { it.declaredFields.asSequence<AccessibleObject>() + it.declaredMethods.asSequence() }
-        .firstOrNull { it.getAnnotation(JsonKey::class.java)?.value == true } as Member?
+    private fun keyMemberOf(type: Class<*>): Member? = ValueMember.jsonKeyOf(type)
 
     /**
      * The `@JsonKey` member of [type] that is sensitive, as a stop names it: `@Sensitive` on it, or on its Kotlin
