@@ -6,12 +6,12 @@ Tools over Wow for an assistant, tied to no provider's protocol. Workspace, publ
 
 A host pays only for the entry it imports, so each stays free of what the others need. `test/architecture.test.ts` holds this, except where marked.
 
-| Entry             | Holds                                                                                       | Never loads                                                                                             |
-| ----------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `.` (`src/core/`) | The `WowTool` contract, approval, results and errors, byte budgets, confirmation, redaction | Any other package                                                                                       |
-| `./client`        | Tools over `@ahoo-wang/wow-client`                                                          | `react`, `@ahoo-wang/wow-view-engine`, `mdast-util-from-markdown`                                       |
-| `./registry`      | `ViewToolRegistry` and the hooks that register an open view, form or detail                 | `./view`, `./client`, `@ahoo-wang/wow-client`, `mdast-util-from-markdown`                               |
-| `./view`          | Tools over the view engine, and `composeWowTools`                                           | `react`, `@ahoo-wang/wow-view-engine/ui`; outside `composeWowTools` also `./client`, which no test sees |
+| Entry             | Holds                                                                                       | Never loads                                                                                                                                        |
+| ----------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.` (`src/core/`) | The `WowTool` contract, approval, results and errors, byte budgets, confirmation, redaction | Any other package                                                                                                                                  |
+| `./client`        | Tools over `@ahoo-wang/wow-client`                                                          | `react`, `@ahoo-wang/wow-view-engine`, `mdast-util-from-markdown`                                                                                  |
+| `./registry`      | `ViewToolRegistry` and the hooks that register an open view, form or detail                 | `./view`, `./client`, `@ahoo-wang/wow-client`, `mdast-util-from-markdown`, any `@ahoo-wang/wow-view-engine` entry other than `/react/surface-host` |
+| `./view`          | Tools over the view engine, and `composeWowTools`                                           | `react`, `@ahoo-wang/wow-view-engine/ui`; outside `composeWowTools` also `./client`, which no test sees                                            |
 
 ## What an assistant may see
 

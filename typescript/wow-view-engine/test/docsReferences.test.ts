@@ -153,6 +153,7 @@ describe('the entries the READMEs list', () => {
   const ENTRIES: Record<string, Entry> = {
     '@ahoo-wang/wow-view-engine': '@ahoo-wang/wow-view-engine',
     '/react': '@ahoo-wang/wow-view-engine/react',
+    '/react/surface-host': '@ahoo-wang/wow-view-engine/react/surface-host',
     '/ui': '@ahoo-wang/wow-view-engine/ui',
     '/react-router': '@ahoo-wang/wow-view-engine/react-router',
   };

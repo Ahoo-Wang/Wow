@@ -137,7 +137,7 @@ describe('@ahoo-wang/wow-ai-tools/registry bundle isolation (#11538)', () => {
   });
 
   it(
-    'bundles ToolRegistryProvider, ToolSurfaceScope, and useRegisterSurface without pulling the view engine runtime',
+    'bundles ToolRegistryProvider, ToolSurfaceScope, and useRegisterSurface without pulling the view engine runtime even beside a lazy /react route',
     { timeout: 30_000 },
     async () => {
       const distRegistry = join(PACKAGE_ROOT, 'dist/registry.es.js');
@@ -164,6 +164,9 @@ describe('@ahoo-wang/wow-ai-tools/registry bundle isolation (#11538)', () => {
             `  useRegisterSurface,`,
             `  useToolRegistry,`,
             `};`,
+            `export function loadLazyViewRoute() {`,
+            `  return import('@ahoo-wang/wow-view-engine/react');`,
+            `}`,
             '',
           ].join('\n'),
         );
@@ -195,22 +198,57 @@ describe('@ahoo-wang/wow-ai-tools/registry bundle isolation (#11538)', () => {
             ? result.output.filter(item => item.type === 'chunk')
             : [],
         );
-        const totalCode = chunks.map(chunk => chunk.code).join('\n');
-        const gzipBytes = gzipSync(Buffer.from(totalCode, 'utf8'), {
+        const byFile = new Map(chunks.map(chunk => [chunk.fileName, chunk]));
+        const entryChunk = chunks.find(chunk => chunk.isEntry);
+        expect(entryChunk).toBeDefined();
+
+        // Walk only static imports from the initial entry chunk (excluding lazy dynamic chunks).
+        const visited = new Set<string>();
+        const queue = [entryChunk!.fileName];
+        while (queue.length > 0) {
+          const file = queue.shift()!;
+          if (visited.has(file)) continue;
+          visited.add(file);
+          const chunk = byFile.get(file);
+          if (!chunk) continue;
+          for (const imported of chunk.imports) {
+            if (byFile.has(imported) && !visited.has(imported)) {
+              queue.push(imported);
+            }
+          }
+        }
+
+        const staticChunks = [...visited]
+          .map(file => byFile.get(file))
+          .filter(
+            (chunk): chunk is (typeof chunks)[number] => chunk !== undefined,
+          );
+        const lazyChunks = chunks.filter(chunk => !visited.has(chunk.fileName));
+        const staticCode = staticChunks.map(chunk => chunk.code).join('\n');
+        const gzipBytes = gzipSync(Buffer.from(staticCode, 'utf8'), {
           level: 9,
         }).length;
 
         expect(gzipBytes).toBeLessThanOrEqual(12 * 1024);
-        for (const forbidden of [
-          'useWorkbench',
-          'useRecordTable',
-          'useDashboard',
-          'useAnalysisEditor',
-          'useRecordActions',
-          'useSaveCommands',
-        ]) {
-          expect(totalCode).not.toContain(forbidden);
-        }
+
+        const normalizePath = (value: string) => value.replace(/\\/g, '/');
+        const viewEngineDistDir = normalizePath(join(VIEW_ENGINE_ROOT, 'dist'));
+        const allowedSurfaceHost = normalizePath(
+          join(VIEW_ENGINE_ROOT, 'dist/react/surface-host.js'),
+        );
+
+        const staticViewEngineModules = staticChunks
+          .flatMap(chunk => chunk.moduleIds.map(normalizePath))
+          .filter(id => id.startsWith(`${viewEngineDistDir}/`));
+        expect(staticViewEngineModules).toEqual([allowedSurfaceHost]);
+
+        // Confirm the lazy route actually splits @ahoo-wang/wow-view-engine/react into lazy chunks.
+        const lazyViewEngineModules = lazyChunks
+          .flatMap(chunk => chunk.moduleIds.map(normalizePath))
+          .filter(id => id.startsWith(`${viewEngineDistDir}/`));
+        expect(
+          lazyViewEngineModules.some(id => id.endsWith('/dist/react.js')),
+        ).toBe(true);
       } finally {
         rmSync(scratch, { recursive: true, force: true });
       }

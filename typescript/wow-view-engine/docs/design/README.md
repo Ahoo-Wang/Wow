@@ -87,12 +87,13 @@ src/
 
 包入口：
 
-| 入口                         | 内容                                                                                                                             |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `@ahoo-wang/wow-view-engine` | `model`、四个纯内核、`runtime` 的公开面（`ViewEngine` 与运行时合同，见 `runtime/index.ts`）、`ViewStore` 端口、`MemoryViewStore` |
-| `/react`                     | 钩子与控制器                                                                                                                     |
-| `/ui`                        | 默认组件、默认视图、工作台                                                                                                       |
-| `/styles.css`                | 主题；宿主通过 `:root` 上的 `--fve-*`／`--fve-dark-*` 变量定制                                                                   |
+| 入口                         | 内容                                                                                                                                               |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@ahoo-wang/wow-view-engine` | `model`、四个纯内核、`runtime` 的公开面（`ViewEngine` 与运行时合同，见 `runtime/index.ts`）、`ViewStore` 端口、`MemoryViewStore`                   |
+| `/react`                     | 钩子与控制器                                                                                                                                       |
+| `/react/surface-host`        | 仅依赖 `react` 的表面宿主上下文与钩子子入口，供宿主外壳与 `@ahoo-wang/wow-ai-tools/registry` 零引擎开销接入，与 `/react`、`/ui` 共享同一运行时实例 |
+| `/ui`                        | 默认组件、默认视图、工作台                                                                                                                         |
+| `/styles.css`                | 主题；宿主通过 `:root` 上的 `--fve-*`／`--fve-dark-*` 变量定制                                                                                     |
 
 每个代码入口导出什么逐名记在 `test/surface/`，由 `test/publicSurface.test.ts` 守着（[D29](decisions.md#d29-公开面逐名守着运行时只导出宿主要握的2026-09-24)）：三个入口逐名写出每一个公开名、按声明它的文件分组，不经任何 `export *`（[D64](decisions.md#d64-入口逐名写出每个公开导出2026-09-27)，`test/architecture.test.ts` 守着）。层的 `index.ts` 是包内的汇集处，照旧 `export *` 自己的文件，不再是公开面的通道；`runtime/index.ts` 逐名导出——调度器、运行时共用的 store、计时器、监听者集合、运行时的类都不出包，`react`、`ui` 从各自的文件里取。
 

@@ -110,6 +110,7 @@ export const ENTRIES = [
   ['@ahoo-wang/wow-generator', 'CodeGenerator'],
   ['@ahoo-wang/wow-view-engine', 'ViewEngine'],
   ['@ahoo-wang/wow-view-engine/react', 'browserRuntimeEnvironment'],
+  ['@ahoo-wang/wow-view-engine/react/surface-host', 'ViewSurfaceHostContext'],
   ['@ahoo-wang/wow-view-engine/spi', 'describeFilter'],
   ['@ahoo-wang/wow-view-engine/ui', 'AnalysisChart'],
   ['@ahoo-wang/wow-view-engine/ui/embed', 'QuickAnalysis'],
@@ -275,6 +276,10 @@ export const query = () => usePagedQuery(42);
 `;
 const VIEWS = `import { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import { browserRuntimeEnvironment } from '@ahoo-wang/wow-view-engine/react';
+import {
+  ViewSurfaceHostContext,
+  useSurfaceHost,
+} from '@ahoo-wang/wow-view-engine/react/surface-host';
 import { describeFilter } from '@ahoo-wang/wow-view-engine/spi';
 import { createViewEngineTools } from '@ahoo-wang/wow-ai-tools/view';
 import { createViewToolRegistry, ToolRegistryContext, ToolRegistryProvider, useToolRegistry } from '@ahoo-wang/wow-ai-tools/registry';
@@ -295,7 +300,9 @@ export const viewTools = createViewEngineTools(42);
 export const viewToolRegistry = createViewToolRegistry(42);
 // @ts-expect-error tool registry hook takes a registry or null, not a number
 export const activeToolRegistry = () => useToolRegistry(42);
-export const entries = [browserRuntimeEnvironment, describeFilter, ActionRefusedError, useReactRouter, ToolRegistryContext, ToolRegistryProvider];
+// @ts-expect-error surface host hook takes a host or null, not a number
+export const activeSurfaceHost = () => useSurfaceHost(42);
+export const entries = [browserRuntimeEnvironment, ViewSurfaceHostContext, describeFilter, ActionRefusedError, useReactRouter, ToolRegistryContext, ToolRegistryProvider];
 `;
 const CONSUMERS = {
   'client.mts': CLIENT_AND_GENERATOR,
