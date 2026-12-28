@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.SnapshotTail
@@ -44,8 +45,9 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The fixtures and hooks of the [EventLog] contract ([EventLogSpec], the class a backend's test extends): the backend's
- * hooks ([createLog], [refused], [unwritableType], [failingReadAfterWrite], [losingAnswer], [opensOneStorePerContext],
- * [holdingLog], [createSnapshots], [snapshotTailsOf]), the streams a test appends ([stream]) and the suite's constants.
+ * hooks ([createLog], [refused], [unwritableType], [failingReadAfterWrite], [losingAnswer], [disconnectingWrite],
+ * [removeEntry], [opensOneStorePerContext], [holdingLog], [createSnapshots], [snapshotTailsOf]), the streams a test
+ * appends ([stream]) and the suite's constants.
  *
  * Every hook that can skip a case is abstract: a backend answers each, `null` or `false` where it has none, so that no
  * case is skipped because a backend did not say (#8430). Each skipped case names the hook in its reason.
@@ -114,6 +116,26 @@ abstract class EventLogFixtures internal constructor() {
      * memory, or that cannot reach its writes, which skips the case.
      */
     protected abstract fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog?
+
+    /**
+     * A log of [context] with [partitions] partitions, on the store [createLog] opens, whose next write of streams
+     * disconnects mid-flight: the connection is dropped or aborted while writing, so the write either commits whole or
+     * rolls back cleanly. It calls [disconnected] as it severs the write, so that a log whose write met no disconnect
+     * fails the case rather than passing it for an ordinary write. Null (the default) for a backend that cannot sever a
+     * write in flight, which skips the case.
+     */
+    protected open fun disconnectingWrite(
+        context: String,
+        partitions: Int,
+        disconnected: () -> Unit,
+    ): EventLog? = null
+
+    /**
+     * Removes the committed [entry] directly from [log]'s underlying store, leaving a hole in its partition's sequences
+     * and in its aggregate's versions, and returns `true`; or returns `false` (the default) for a backend whose store
+     * the kit cannot delete from directly, which skips the missing-entry case.
+     */
+    protected open suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean = false
 
     /**
      * Whether [createLog] called again with one context opens the same log, as another node of the service does: each
@@ -274,6 +296,12 @@ abstract class EventLogFixtures internal constructor() {
          * under MongoDB's grace before it seals a sequence left open (one second).
          */
         internal const val HOLD_WINDOW = 300L
+
+        /**
+         * How long, in milliseconds, the missing-entry case waits for a tail to stay stopped at a hole: past MongoDB's
+         * 1-second stall grace so its missing-sequence resolver runs and proves it never steps over a deleted entry.
+         */
+        internal const val HOLE_STALL_MS = 1_500L
         internal const val CONTEXT_SUFFIX = 12
     }
 }

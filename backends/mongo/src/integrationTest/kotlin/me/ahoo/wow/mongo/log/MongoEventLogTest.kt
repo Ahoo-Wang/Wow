@@ -15,7 +15,10 @@ package me.ahoo.wow.mongo.log
 
 import com.mongodb.MongoException
 import com.mongodb.MongoSocketReadException
+import com.mongodb.MongoSocketWriteException
 import com.mongodb.ServerAddress
+import com.mongodb.WriteConcern
+import com.mongodb.client.model.Filters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -27,6 +30,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.ClockedMongo
 import me.ahoo.wow.mongo.CountedMongo
+import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -121,6 +125,48 @@ class MongoEventLogTest : EventLogSpec() {
             },
         )
         return MongoEventLog(client, MongoLogFixture.DATABASE, context, partitions).also { it.createSchema() }
+    }
+
+    /** Its first insert of streams, a group's or one alone, severs the socket while sending, applying nothing. */
+    override fun disconnectingWrite(context: String, partitions: Int, disconnected: () -> Unit): EventLog {
+        val first = AtomicBoolean(true)
+        fun disconnectOnce(streams: Boolean): Boolean {
+            if (streams && first.compareAndSet(true, false)) {
+                disconnected()
+                throw MongoSocketWriteException(
+                    "connection reset while sending",
+                    ServerAddress(),
+                    IOException("connection reset"),
+                )
+            }
+            return false
+        }
+        val client = faulty(
+            insert = { document, write ->
+                if (!disconnectOnce(document.containsKey(MongoEventLog.VERSION))) write()
+            },
+            many = { documents, insert ->
+                if (!disconnectOnce(documents.any { it.containsKey(MongoEventLog.VERSION) })) insert(documents)
+            },
+        )
+        return MongoEventLog(client, MongoLogFixture.DATABASE, context, partitions).also { it.createSchema() }
+    }
+
+    override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean {
+        val type = entry.stream.ref.type
+        val collection = MongoNames.of(MongoEventLog.PREFIX, type.context, type.name)
+        val id = MongoEventLog.positionId(entry.position.partition, entry.position.sequence)
+        val deleted = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+            .getCollection(collection)
+            .withWriteConcern(WriteConcern.MAJORITY)
+            .deleteOne(
+                Filters.and(
+                    Filters.eq(MongoEventLog.PARTITION, entry.position.partition),
+                    Filters.eq(MongoEventLog.ID, id),
+                ),
+            )
+        deleted.deletedCount.assert().isEqualTo(1L)
+        return true
     }
 
     /** A decimal of 40 significant digits: MongoDB keeps at most 34 exactly. */

@@ -12,10 +12,16 @@
  */
 
 package me.ahoo.wow.tck.log
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.Append
@@ -23,6 +29,8 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.SnapshotTail
 import me.ahoo.wow.spi.log.VersionPages
 import me.ahoo.wow.spi.log.readSnapshotTailApart
@@ -210,6 +218,98 @@ abstract class EventLogReadCases internal constructor() : EventLogEntryCases() {
             loaded.snapshot?.version.assert().isEqualTo(OLD)
             loaded.tail.assertPage(appended, from = OLD)
         }
+    }
+
+    /**
+     * Removing a committed middle entry leaves a hole in the partition's sequences and in the aggregate's versions:
+     * a partition tail delivers up to the hole and stops there rather than stepping over it, while reads by aggregate
+     * continue past the missing version so callers (kernel commands, state reads, exporter) detect the version gap and
+     * report incomplete history.
+     */
+    @Test
+    fun `removing a committed entry stalls tail at the hole and leaves the version gap visible to reads`(): Unit =
+        runBlocking {
+            val log = createLog(partitions = 1)
+            val first = stream("a", 1)
+            val middle = stream("a", 2)
+            val third = stream("a", 3)
+            val pos1 = (log.append(first) as AppendOutcome.Committed).position
+            val pos2 = (log.append(middle) as AppendOutcome.Committed).position
+            val pos3 = (log.append(third) as AppendOutcome.Committed).position
+            // Settle any open sequence block before deleting entry 2 so the hole lies in settled history rather than
+            // in an open block another node's tail may seal as an abandoned write.
+            log.handedOff(0)
+            val trailing = stream("b", 1)
+            val pos4 = (log.append(trailing) as AppendOutcome.Committed).position
+
+            val removed = removeEntry(log, LogEntry(pos2, middle, null))
+            Assumptions.assumeTrue(
+                removed,
+                "removeEntry returned false: this backend's store cannot remove a committed entry directly.",
+            )
+
+            val snapshots = createSnapshots(context)
+            val readers = if (opensOneStorePerContext) listOf(log, createLog(context, 1)) else listOf(log)
+            for (reader in readers) {
+                assertHoleObserved(reader, first.ref, pos1, pos2, pos3, trailing.ref, pos4)
+            }
+
+            if (snapshots != null) {
+                snapshots.save(snapshot("a", 1)).written.assert().isTrue()
+                for (reader in readers) {
+                    reader.snapshotTail(first.ref, snapshots, earlier = 1).tail.streams.map { it.version }.assert()
+                        .containsExactly(1, 3)
+                }
+                snapshots.save(snapshot("a", 2)).written.assert().isTrue()
+                for (reader in readers) {
+                    reader.snapshotTail(first.ref, snapshots, earlier = 1).tail.let { tail ->
+                        tail.streams.map { it.version }.assert().containsExactly(3)
+                        tail.earlier.map { it.version }.assert().containsExactly(1)
+                    }
+                }
+            }
+        }
+
+    @Suppress("LongParameterList")
+    private suspend fun assertHoleObserved(
+        reader: EventLog,
+        ref: AggregateRef,
+        pos1: LogPosition,
+        pos2: LogPosition,
+        pos3: LogPosition,
+        trailingRef: AggregateRef,
+        pos4: LogPosition,
+    ) {
+        withTimeout(tailTimeout) { reader.tail(0).first() }.position.assert().isEqualTo(pos1)
+        coroutineScope {
+            val pastHole = async { withTimeoutOrNull(HOLE_STALL_MS) { reader.tail(0).take(2).toList() } }
+            val afterFirst = async {
+                withTimeoutOrNull(HOLE_STALL_MS) { reader.tail(0, after = pos1.sequence).first() }
+            }
+            pastHole.await().assert()
+                .describedAs("tail must stop at missing sequence ${pos2.sequence}, never skip to ${pos3.sequence}")
+                .isNull()
+            afterFirst.await().assert()
+                .describedAs("tail after ${pos1.sequence} must stop at missing sequence ${pos2.sequence}")
+                .isNull()
+        }
+
+        // Reads by aggregate expose the gap (1, 3) rather than truncating at 1 as if history ended there.
+        reader.read(ref).toList().map { it.version }.assert().containsExactly(1, 3)
+        reader.readEntries(ref).toList().let { entries ->
+            entries.map { it.stream.version }.assert().containsExactly(1, 3)
+            entries.map { it.position }.assert().containsExactly(pos1, pos3)
+        }
+        reader.readTail(ref, fromVersion = 1, earlier = 0).streams.map { it.version }.assert()
+            .containsExactly(1, 3)
+        reader.readTail(ref, fromVersion = 2, earlier = 1).let { tail ->
+            tail.streams.map { it.version }.assert().containsExactly(3)
+            tail.earlier.map { it.version }.assert().containsExactly(1)
+        }
+        reader.positionOf(ref, 1).assert().isEqualTo(pos1)
+        reader.positionOf(ref, 2).assert().isNull()
+        reader.positionOf(ref, 3).assert().isEqualTo(pos3)
+        reader.positionOf(trailingRef, 1).assert().isEqualTo(pos4)
     }
 
     /** Appends an aggregate [id] of more than two pages, and one stream of another, which no page of it takes. */

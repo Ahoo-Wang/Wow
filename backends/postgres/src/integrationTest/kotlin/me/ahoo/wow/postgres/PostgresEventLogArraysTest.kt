@@ -13,11 +13,13 @@
 
 package me.ahoo.wow.postgres
 
+import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.tck.log.EventLogSpec
@@ -55,6 +57,27 @@ class PostgresEventLogArraysTest : EventLogSpec() {
         partitions,
         options = PostgresEventLogOptions(arraysAbove = 0),
     ).also { it.createSchema() }
+
+    override fun disconnectingWrite(context: String, partitions: Int, disconnected: () -> Unit): EventLog =
+        PostgresEventLog(
+            disconnectingFirstWrite(PostgresFixture.dataSource, disconnected),
+            context,
+            partitions,
+            options = PostgresEventLogOptions(arraysAbove = 0),
+        ).also { it.createSchema() }
+
+    override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean {
+        val type = entry.stream.ref.type
+        val table = PostgresEventLogTables(type.context).aggregate(type.name).log
+        PostgresFixture.dataSource.connection.use { connection ->
+            connection.prepareStatement("DELETE FROM $table WHERE partition = ? AND sequence = ?").use { statement ->
+                statement.setInt(1, entry.position.partition)
+                statement.setLong(2, entry.position.sequence)
+                statement.executeUpdate().assert().isEqualTo(1)
+            }
+        }
+        return true
+    }
 
     override fun createSnapshots(context: String): SnapshotStore =
         PostgresSnapshotStore(PostgresFixture.dataSource, context, arraysAbove = 0)
