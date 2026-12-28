@@ -4,7 +4,10 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -25,6 +28,7 @@ import {
 } from './fetcher-floor.mjs';
 import { floorPeers } from './package-check.mjs';
 import { ROOT } from './project-version.mjs';
+import { publishedNames } from './publish-npm.mjs';
 
 const workspace = readFileSync(join(ROOT, 'pnpm-workspace.yaml'), 'utf8');
 
@@ -217,14 +221,22 @@ test('the fetcher-floor job pins, verifies, tests and smoke-tests the floor, and
     join(ROOT, '.github/scripts/fetcher-floor-check.sh'),
     'utf8',
   );
-  const job =
-    workflow.slice(
-      workflow.indexOf('\n  fetcher-floor:'),
-      workflow.indexOf('\n  view-engine-shard:'),
-    ) + script;
+  const workflowJob = workflow.slice(
+    workflow.indexOf('\n  fetcher-floor:'),
+    workflow.indexOf('\n  view-engine-shard:'),
+  );
+  assert.match(
+    workflowJob,
+    /^ {4}name: Fetcher floor \(\$\{\{ matrix\.suite \}\}\)$/m,
+  );
+  assert.match(
+    workflowJob,
+    /^ {4}strategy:\n {6}fail-fast: false\n {6}matrix:\n {8}suite: \[generator, others\]$/m,
+  );
+  const job = workflowJob + script;
   assert.match(
     job,
-    /^ {10}\.github\/scripts\/run-unpinned\.sh [^\n]*\\\n {12}-- bash \.github\/scripts\/fetcher-floor-check\.sh$/m,
+    /^ {10}\.github\/scripts\/run-unpinned\.sh [^\n]*\\\n {12}-- bash \.github\/scripts\/fetcher-floor-check\.sh "\$\{\{ matrix\.suite \}\}"$/m,
   );
   const steps = [
     'node .github/scripts/fetcher-floor.mjs pin',
@@ -239,10 +251,205 @@ test('the fetcher-floor job pins, verifies, tests and smoke-tests the floor, and
     assert.ok(found > at, `fetcher-floor runs ${step} in order`);
     at = found;
   }
-  for (const pkg of ['wow-client', 'wow-react', 'wow-generator'])
+  for (const pkg of [
+    'wow-client',
+    'wow-react',
+    'wow-generator',
+    'wow-view-store',
+    'wow-ai-tools',
+  ])
     assert.match(job, new RegExp(pkg), pkg);
   const gate = workflow.slice(workflow.indexOf('\n  ci-gate:'));
   assert.match(gate, /^\s+fetcher-floor,$/m);
+});
+
+const FLOOR_SCRIPT = join(ROOT, '.github/scripts/fetcher-floor-check.sh');
+
+/** Runs fetcher-floor-check.sh with stub corepack/node/pnpm binaries that record every invocation. */
+function runFloorScript(args = []) {
+  const dir = mkdtempSync(join(tmpdir(), 'fetcher-floor-check-'));
+  try {
+    const bin = join(dir, 'bin');
+    const home = join(dir, 'home');
+    const log = join(dir, 'commands.log');
+    const publishedFile = join(dir, 'published.txt');
+    mkdirSync(bin);
+    mkdirSync(home);
+    writeFileSync(publishedFile, `${publishedNames().join('\n')}\n`);
+    const recorder = name => `#!/usr/bin/env bash
+printf '%s' ${JSON.stringify(name)} >> ${JSON.stringify(log)}
+for arg in "$@"; do
+  printf '\\t%s' "$arg" >> ${JSON.stringify(log)}
+done
+printf '\\n' >> ${JSON.stringify(log)}
+`;
+    writeFileSync(join(bin, 'corepack'), recorder('corepack'));
+    writeFileSync(join(bin, 'pnpm'), recorder('pnpm'));
+    writeFileSync(
+      join(bin, 'node'),
+      `${recorder('node')}if [ "\${1:-}" = ".github/scripts/publish-npm.mjs" ] && [ "\${2:-}" = "--list" ]; then
+  cat ${JSON.stringify(publishedFile)}
+fi
+`,
+    );
+    for (const tool of ['corepack', 'pnpm', 'node'])
+      chmodSync(join(bin, tool), 0o755);
+    const result = spawnSync('bash', [FLOOR_SCRIPT, ...args], {
+      encoding: 'utf8',
+      env: {
+        PATH: `${bin}:/usr/bin:/bin`,
+        HOME: home,
+      },
+    });
+    const commands = existsSync(log)
+      ? readFileSync(log, 'utf8')
+          .trimEnd()
+          .split('\n')
+          .filter(Boolean)
+          .map(line =>
+            line.split('\t').map(arg => arg.replaceAll(home, '$HOME')),
+          )
+      : [];
+    return { ...result, commands };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Extracts every `--filter <pkg>` value from a recorded `pnpm` invocation. */
+function pnpmFilters(command) {
+  const filters = [];
+  for (let i = 0; i < command.length; i++)
+    if (command[i] === '--filter') filters.push(command[i + 1]);
+  return filters;
+}
+
+test('fetcher-floor-check.sh partitions tests across generator and others with exact parity to all', () => {
+  const expectedPublished = publishedNames();
+  const generator = runFloorScript(['generator']);
+  const others = runFloorScript(['others']);
+  const all = runFloorScript(['all']);
+  const defaulted = runFloorScript();
+
+  for (const [label, run] of [
+    ['generator', generator],
+    ['others', others],
+    ['all', all],
+    ['default', defaulted],
+  ])
+    assert.equal(run.status, 0, `${label}: ${run.stderr}`);
+
+  assert.deepEqual(defaulted.commands, all.commands);
+
+  const testCommand = commands =>
+    commands.find(cmd => cmd[0] === 'pnpm' && cmd.at(-1) === 'test');
+  const buildCommand = commands =>
+    commands.find(cmd => cmd[0] === 'pnpm' && cmd.at(-1) === 'build');
+  const packageCheckIndex = commands =>
+    commands.findIndex(
+      cmd =>
+        cmd[0] === 'node' &&
+        cmd[1] === '.github/scripts/package-check.mjs' &&
+        cmd[2] === '--fetcher-floor',
+    );
+
+  // Every leg pins, installs, verifies, builds, and runs tests serially (#10203).
+  for (const [label, run] of [
+    ['generator', generator],
+    ['others', others],
+    ['all', all],
+  ]) {
+    const pinIdx = run.commands.findIndex(
+      cmd =>
+        cmd[0] === 'node' &&
+        cmd[1] === '.github/scripts/fetcher-floor.mjs' &&
+        cmd[2] === 'pin',
+    );
+    const installIdx = run.commands.findIndex(
+      cmd =>
+        cmd[0] === 'pnpm' &&
+        cmd[1] === 'install' &&
+        cmd[2] === '--no-frozen-lockfile',
+    );
+    const verifyIdx = run.commands.findIndex(
+      cmd =>
+        cmd[0] === 'node' &&
+        cmd[1] === '.github/scripts/fetcher-floor.mjs' &&
+        cmd[2] === 'verify',
+    );
+    const buildIdx = run.commands.indexOf(buildCommand(run.commands));
+    const testIdx = run.commands.indexOf(testCommand(run.commands));
+    assert.ok(pinIdx >= 0, `${label}: runs pin`);
+    assert.ok(installIdx > pinIdx, `${label}: runs install after pin`);
+    assert.ok(verifyIdx > installIdx, `${label}: runs verify after install`);
+    assert.ok(buildIdx > verifyIdx, `${label}: runs build after verify`);
+    assert.ok(testIdx > buildIdx, `${label}: runs test after build`);
+    assert.ok(
+      testCommand(run.commands).includes('--workspace-concurrency=1'),
+      `${label}: keeps --workspace-concurrency=1`,
+    );
+  }
+
+  // generator builds only wow-generator and its deps, and skips package-check.
+  assert.deepEqual(pnpmFilters(buildCommand(generator.commands)), [
+    '@ahoo-wang/wow-generator...',
+  ]);
+  assert.equal(packageCheckIndex(generator.commands), -1);
+
+  // others and all build every published package and run package-check after tests.
+  for (const [label, run] of [
+    ['others', others],
+    ['all', all],
+  ]) {
+    assert.deepEqual(
+      pnpmFilters(buildCommand(run.commands)),
+      expectedPublished.map(name => `${name}...`),
+      `${label}: builds every published package`,
+    );
+    const testIdx = run.commands.indexOf(testCommand(run.commands));
+    const checkIdx = packageCheckIndex(run.commands);
+    assert.ok(checkIdx > testIdx, `${label}: runs package-check after test`);
+  }
+
+  const generatorPkgs = pnpmFilters(testCommand(generator.commands));
+  const othersPkgs = pnpmFilters(testCommand(others.commands));
+  const allPkgs = pnpmFilters(testCommand(all.commands));
+
+  assert.deepEqual(generatorPkgs, ['@ahoo-wang/wow-generator']);
+  assert.deepEqual(
+    generatorPkgs.filter(pkg => othersPkgs.includes(pkg)),
+    [],
+    'generator and others suites must be disjoint',
+  );
+  assert.deepEqual(
+    [...generatorPkgs, ...othersPkgs].sort(),
+    [...allPkgs].sort(),
+    'generator U others must match all with zero packages dropped',
+  );
+  assert.deepEqual([...allPkgs].sort(), [
+    '@ahoo-wang/wow-ai-tools',
+    '@ahoo-wang/wow-client',
+    '@ahoo-wang/wow-generator',
+    '@ahoo-wang/wow-react',
+    '@ahoo-wang/wow-view-store',
+  ]);
+});
+
+test('fetcher-floor-check.sh refuses an unknown suite or extra arguments before touching the workspace', () => {
+  for (const args of [['unknown'], [''], ['generator', 'others'], ['--all']]) {
+    const { status, stderr, commands } = runFloorScript(args);
+    assert.equal(status, 2, `args=${JSON.stringify(args)}`);
+    assert.match(
+      stderr,
+      /Usage: fetcher-floor-check\.sh \[all\|generator\|others\]/,
+      `args=${JSON.stringify(args)}`,
+    );
+    assert.deepEqual(
+      commands,
+      [],
+      `must not run any command for args=${JSON.stringify(args)}`,
+    );
+  }
 });
 
 test("the fetcher-floor job's pin and verify, given no version, act on the floor as before", () => {

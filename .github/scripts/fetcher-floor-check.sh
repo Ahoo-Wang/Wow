@@ -17,11 +17,31 @@
 # published packages built, the tests of the packages with a fetcher peer, and the tarballs checked as a consumer on the
 # floor. All of it runs code resolved from the registry with no lockfile, so none of it runs on the runner.
 #
+# Usage: fetcher-floor-check.sh [all|generator|others]
+# - generator: builds @ahoo-wang/wow-generator and its dependencies, then tests @ahoo-wang/wow-generator serially.
+# - others: builds every published package, tests the remaining fetcher-peer packages serially, and runs
+#   `package-check.mjs --fetcher-floor`.
+# - all (default when omitted): builds every published package, runs all five package suites serially, and runs
+#   `package-check.mjs --fetcher-floor`.
+#
 # pnpm comes from corepack, at the version package.json's packageManager names (it carries no hash), which corepack
 # fetches from the npm registry and checks against npm's registry signature with the keys corepack carries (in the
 # digest-pinned image). A wrong signature aborts it; corepack 0.36.0 does not await that check, so a version with no
 # signature at all is not refused. Every other package here is unpinned all the same, and this runs in the container.
 set -euo pipefail
+
+if [ $# -gt 1 ]; then
+  echo "Usage: fetcher-floor-check.sh [all|generator|others]" >&2
+  exit 2
+fi
+SUITE="${1-all}"
+case "$SUITE" in
+all | generator | others) ;;
+*)
+  echo "Usage: fetcher-floor-check.sh [all|generator|others] (got: $SUITE)" >&2
+  exit 2
+  ;;
+esac
 
 mkdir -p "$HOME/bin"
 corepack enable --install-directory "$HOME/bin"
@@ -32,15 +52,44 @@ node .github/scripts/fetcher-floor.mjs pin
 pnpm install --no-frozen-lockfile
 node .github/scripts/fetcher-floor.mjs verify
 
-filters=()
-for pkg in $(node .github/scripts/publish-npm.mjs --list); do
-  filters+=(--filter "$pkg...")
+GENERATOR_TESTS=(@ahoo-wang/wow-generator)
+OTHER_TESTS=(
+  @ahoo-wang/wow-client
+  @ahoo-wang/wow-react
+  @ahoo-wang/wow-view-store
+  @ahoo-wang/wow-ai-tools
+)
+
+build_filters=()
+if [ "$SUITE" = generator ]; then
+  build_filters=(--filter @ahoo-wang/wow-generator...)
+else
+  published=$(node .github/scripts/publish-npm.mjs --list)
+  for pkg in $published; do
+    build_filters+=(--filter "$pkg...")
+  done
+fi
+pnpm "${build_filters[@]}" build
+
+test_packages=()
+case "$SUITE" in
+generator)
+  test_packages=("${GENERATOR_TESTS[@]}")
+  ;;
+others)
+  test_packages=("${OTHER_TESTS[@]}")
+  ;;
+all)
+  test_packages=("${OTHER_TESTS[@]}" "${GENERATOR_TESTS[@]}")
+  ;;
+esac
+
+test_filters=()
+for pkg in "${test_packages[@]}"; do
+  test_filters+=(--filter "$pkg")
 done
-pnpm "${filters[@]}" build
+pnpm --workspace-concurrency=1 "${test_filters[@]}" test
 
-pnpm --workspace-concurrency=1 \
-  --filter @ahoo-wang/wow-client --filter @ahoo-wang/wow-react \
-  --filter @ahoo-wang/wow-generator --filter @ahoo-wang/wow-view-store \
-  --filter @ahoo-wang/wow-ai-tools test
-
-node .github/scripts/package-check.mjs --fetcher-floor
+if [ "$SUITE" != generator ]; then
+  node .github/scripts/package-check.mjs --fetcher-floor
+fi
