@@ -54,8 +54,23 @@ plugins {
     jacoco
 }
 
-// The projects at the given paths, for the lists below.
-fun includedProjects(vararg paths: String): Set<Project> = paths.map { project(it) }.toSet()
+// A publish of the files an earlier build made (settings.gradle.kts): the build holds the published projects alone, and
+// a placeholder without a build script for each unpublished project their tests name. No list below holds one.
+val prebuiltPublication = providers.gradleProperty("wow.publication.prebuilt").orNull.toBoolean()
+
+@Suppress("UNCHECKED_CAST")
+val prebuiltPlaceholderProjects: Set<Project> =
+    (gradle.extensions.extraProperties["wowPublicationPrebuiltPlaceholders"] as List<String>).map { project(it) }.toSet()
+
+// The projects at the given paths, for the lists below. The build must hold each of them, so a published project that is
+// missing fails it. A list that names unpublished projects says so (`withUnpublished`), and is without those that a
+// prebuilt publication leaves out; the published ones it names are in `publicationProjects` too, which requires them.
+fun includedProjects(vararg paths: String, withUnpublished: Boolean = false): Set<Project> =
+    if (withUnpublished && prebuiltPublication) {
+        paths.mapNotNull { findProject(it) }.toSet() - prebuiltPlaceholderProjects
+    } else {
+        paths.map { project(it) }.toSet()
+    }
 
 // The repository's test logging, relative to the test JVM's working directory (the project's): a JVM argument is an
 // input of the test task, so it is the same in every checkout and the build cache hits across them.
@@ -76,9 +91,9 @@ val eshopProjects = listOf("catalog", "basket", "ordering", "inventory", "paymen
 // The quickstart (D217): the sample of documentation/docs/{en,zh}/start/quickstart.md, one module that is its
 // domain and its server, built and tested like the eShop, never published.
 val exampleNames = eshopProjects + "quickstart"
-val exampleProjects = includedProjects(*exampleNames.map { ":$it" }.toTypedArray())
+val exampleProjects = includedProjects(*exampleNames.map { ":$it" }.toTypedArray(), withUnpublished = true)
 
-val codeCoverageReportProject = project(":code-coverage-report")
+val codeCoverageReportProjects = includedProjects(":code-coverage-report", withUnpublished = true)
 // The end-to-end architecture benchmark (decision D224) under test/benchmarks/: the benchmark
 // domain and server and the load generator (the 9.x twin runs from v10-9x-baseline, D262). Applications, like the
 // examples: never published, without an ABI dump, and left out of the coverage reports (code-coverage-report reads
@@ -88,6 +103,7 @@ val codeCoverageReportProject = project(":code-coverage-report")
 val e2eBenchmarkProjects = includedProjects(
     ":benchmark-server", ":benchmark-search-server", ":benchmark-subscriptions-server", ":benchmark-load",
     ":migration-rehearsal",
+    withUnpublished = true,
 )
 // The modules (documentation/designs/06-modules.md). Every module builds on JDK 21 (decision D29); these stay
 // incubating until their API settles; :architecture (Wow's dependency rules), :routing-spike (spike H2), :lease-spike
@@ -105,7 +121,9 @@ val moduleProjects = listOf(
     "compiler", "gradle-plugin", "manifest-tools",
     "routing-spike", "lease-spike", "benchmark-server", "benchmark-search-server", "benchmark-subscriptions-server",
     "migration-rehearsal", "spi-consumer",
-).plus(exampleNames).let { names -> includedProjects(*names.map { ":$it" }.toTypedArray()) }
+).plus(exampleNames).let { names ->
+    includedProjects(*names.map { ":$it" }.toTypedArray(), withUnpublished = true)
+}
 
 // The contract modules, whose only third-party runtime dependencies are :api's coroutines and Jackson (R5.C-4, G8):
 // they import no platform but the coroutines BOM :api's coroutines dependency takes its version from, and leave out the
@@ -137,11 +155,12 @@ val userProjects = exampleProjects + includedProjects(
     ":console-relay", ":ops-domain", ":ops-server", ":view-store-domain", ":view-store-server", ":analytics-catalog-domain",
     ":analytics-catalog-server", ":analytics-insights-server", ":architecture", ":benchmark-server", ":benchmark-search-server",
     ":benchmark-subscriptions-server", ":migration-rehearsal", ":spi-consumer",
+    withUnpublished = true,
 )
 // Projects whose compile classpath carries no `:annotations` (no Wow module dependencies): passing Wow's opt-in markers
 // to their Kotlin compilation only emits unresolved-marker warnings. `:gradle-plugin` adds `:manifest`/`:kernel` in its
 // tests alone, so only its main compilation skips them.
-val noAnnotationsProjects = includedProjects(":cocache-api", ":tck-containers", ":test-matrix")
+val noAnnotationsProjects = includedProjects(":cocache-api", ":tck-containers", ":test-matrix", withUnpublished = true)
 val gradlePluginProjects = includedProjects(":gradle-plugin")
 
 // D87: a project's name and directory carry no `wow-` prefix (`:kernel` in core/kernel); its jar, Kotlin module and
@@ -157,7 +176,8 @@ fun Project.artifactName(): String =
 // Libraries that build and test like the others but are not published yet: the modules a release does not publish
 // (the platform's APIs, domains and servers, :test-matrix, :architecture, the spikes and the eShop).
 val incubatingProjects = moduleProjects - publishedLibraries
-val publishProjects = subprojects - exampleProjects - codeCoverageReportProject - e2eBenchmarkProjects - incubatingProjects
+val publishProjects = subprojects - prebuiltPlaceholderProjects - exampleProjects - codeCoverageReportProjects -
+    e2eBenchmarkProjects - incubatingProjects
 val libraryProjects = publishProjects - bomProjects + incubatingProjects + e2eBenchmarkProjects
 // What the BOM constrains: exactly the libraries a 10.x release publishes.
 val bomConstrainedProjects = publishedLibraries
@@ -209,6 +229,7 @@ val integrationTestProjects = includedProjects(
     ":analytics-catalog-server",
     ":analytics-catalog-client",
     ":migrate-data",
+    withUnpublished = true,
 )
 // ci.yml runs the integration tests in shards (its `integration` matrix): `-Pwow.integration.projects=":mongo :postgres"`
 // narrows `:integrationTest`, and the test data `integrationCoverageReport` reads, to those projects. The report
@@ -239,8 +260,12 @@ val checkShards = mapOf(
         ":eshop-catalog-server", ":eshop-basket-server", ":eshop-ordering-server", ":eshop-inventory-server",
         ":eshop-payment-server", ":quickstart", ":query", ":query-api", ":query-tck",
         ":elasticsearch", ":migrate-data",
+        withUnpublished = true,
     ),
-    "runtime" to includedProjects(":runtime", ":observability", ":cocache", ":spring-cloud", ":gateway-affinity"),
+    "runtime" to includedProjects(
+        ":runtime", ":observability", ":cocache", ":spring-cloud", ":gateway-affinity",
+        withUnpublished = true,
+    ),
     "gradle-plugin" to includedProjects(":gradle-plugin"),
     "compiler" to includedProjects(":compiler", ":models"),
     "manifest-tools" to includedProjects(":manifest-tools"),
@@ -254,7 +279,7 @@ checkShards.values.flatten().groupBy { it }.filterValues { it.size > 1 }.keys.le
 }
 // The end-to-end benchmark's load generator is no module, but `:check` runs its unit tests and detekt with the rest:
 // no module's check covers it, and the bench workflow only builds it.
-val checkedTools = includedProjects(":benchmark-load")
+val checkedTools = includedProjects(":benchmark-load", withUnpublished = true)
 val checkShardProjects: Set<Project> = when (val shard = providers.gradleProperty("wow.check.shard").orNull) {
     null -> moduleProjects + checkedTools
     "rest" -> moduleProjects - checkShards.values.flatten().toSet() + checkedTools
@@ -495,6 +520,8 @@ fun String.isBuildClasspath(): Boolean = !TOOL_CLASSPATH.matches(this)
 val useMavenLocal = providers.gradleProperty("wow.mavenLocal").orNull.toBoolean()
 
 allprojects {
+    // A placeholder is only a path that a test dependency names: nothing of it is built, published or resolved.
+    if (this in prebuiltPlaceholderProjects) return@allprojects
     repositories {
         mavenCentral()
         if (useMavenLocal) {
@@ -928,8 +955,24 @@ tasks.register(WowTestLayer.INTEGRATION.taskName) {
 // release's preflight). Without it, `publicationCheck` signs the publications with a throwaway key it generates
 // (GnuPG, in a home of its own), so a pull request, which has no key, checks the signatures a release publishes too.
 val requireSignatures = providers.gradleProperty("wow.publication.signed").orNull.toBoolean()
-val prebuiltPublication = providers.gradleProperty("wow.publication.prebuilt").orNull.toBoolean()
 val publicationProjects = releaseProjects + dependenciesProject
+// A deploy job holds and publishes what a release publishes, no project more and none less, and loads no Wow Gradle plugin.
+if (prebuiltPublication) {
+    check(gradle.includedBuilds.isEmpty()) {
+        "A prebuilt publication includes no other build, but this one includes ${gradle.includedBuilds.map { it.name }}"
+    }
+    val heldProjects = subprojects - prebuiltPlaceholderProjects
+    check(heldProjects == publicationProjects) {
+        "A prebuilt publication holds exactly the projects a release publishes, but settings.gradle.kts adds " +
+            "${(heldProjects - publicationProjects).map { it.path }} and leaves out " +
+            "${(publicationProjects - heldProjects).map { it.path }}"
+    }
+    check(publishProjects == publicationProjects) {
+        "A prebuilt publication publishes exactly the projects a release publishes, but publishProjects adds " +
+            "${(publishProjects - publicationProjects).map { it.path }} and leaves out " +
+            "${(publicationProjects - publishProjects).map { it.path }}"
+    }
+}
 
 // A GnuPG home of its own (a short temporary path: gpg-agent's socket lives in it), so no check touches a keyring.
 class GnupgHome {
