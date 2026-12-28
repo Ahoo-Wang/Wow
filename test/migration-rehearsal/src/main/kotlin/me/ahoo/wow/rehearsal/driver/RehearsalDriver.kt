@@ -46,8 +46,8 @@ data class BookedOrder(val ref: OrderRef, val status: String, val version: Int, 
  * driver seed    --version=9x|v10 --base=<url> --book=<file> --orders=N [--carts=M] [--tenants=T] [--concurrency=C]
  * driver traffic --version=9x|v10 --base=<url> --book=<file> --seconds=S [--touched=<file>] [--create=K] [--concurrency=C]
  * driver await   --base=<v10 url> --touched=<file> [--timeout=S]
- * driver states  --version=9x|v10 --base=<url> --book=<file> --out=<file> [--sample=N]
- * driver access  --base=<v10 url> --book=<file> [--tenant=t0] [--sample=N]
+ * driver states  --version=9x|v10 --base=<url> --book=<file> --out=<file> [--sample=N] [--query-concurrency=C]
+ * driver access  --base=<v10 url> --book=<file> [--tenant=t0] [--sample=N] [--query-concurrency=C]
  * driver compare <states a> <states b>
  * driver hostile --base=<v10 view store url> --expected=<file> --store=mongo|postgres  (see HostileRows)
  * driver views …  (the view store's part, see ViewsDriver)
@@ -66,7 +66,12 @@ data class BookedOrder(val ref: OrderRef, val status: String, val version: Int, 
  *   (`views states` on 9.x), and counts them.
  * - `access` reads a tenant's orders under the access policy, once the access walk has stamped them: a caller of the
  *   region most of them are tagged with reads every N-th order's state, and its streams, when it is of that region,
- *   and neither otherwise; and no stream of another order is among the events it finds.
+ *   and neither otherwise; and no stream of another order is among the events it finds: `leaked` counts those of
+ *   another region or tenant, `unread` those of an order whose own state read failed, whose region is not known.
+ *
+ * `states` and `access` ask at most `--query-concurrency` reads at once, [DEFAULT_QUERY_CONCURRENCY] or `--concurrency`
+ * when that is lower: a host's store runs few queries at once and refuses the rest (429), so a load meant for commands
+ * would measure those refusals.
  *
  * Each command prints one JSON line of its numbers, which rehearse.sh copies into the report.
  */
@@ -75,6 +80,13 @@ class RehearsalDriver(private val args: List<String>) {
         option.removePrefix("--").split('=', limit = 2).let { it[0] to it.getOrElse(1) { "true" } }
     }
     private val concurrency = options["concurrency"]?.toInt() ?: DEFAULT_CONCURRENCY
+    private val queryConcurrency =
+        options["query-concurrency"]?.toInt() ?: minOf(concurrency, DEFAULT_QUERY_CONCURRENCY)
+
+    init {
+        require(concurrency >= 1) { "--concurrency is at least 1, not $concurrency." }
+        require(queryConcurrency >= 1) { "--query-concurrency is at least 1, not $queryConcurrency." }
+    }
 
     fun run(): Int = when (args.firstOrNull()) {
         "seed" -> seed()
@@ -296,7 +308,7 @@ class RehearsalDriver(private val args: List<String>) {
         val orders = File(required("book")).readLines().filter { it.isNotBlank() }.map(BookedOrder::parse)
             .filterIndexed { index, _ -> index % every == 0 }
         val states = ConcurrentHashMap<String, JsonNode>()
-        val thrown = parallel(orders.indices) { index ->
+        val thrown = parallel(orders.indices, limit = queryConcurrency) { index ->
             val order = orders[index]
             endpoints.orderState(order.ref)?.let { (_, state) -> states[order.ref.id] = normalized(state) }
         }
@@ -315,7 +327,7 @@ class RehearsalDriver(private val args: List<String>) {
             .filter { it.ref.tenant == tenant }
         // Each order's version and region, read by a caller of the whole tenant.
         val read = ConcurrentHashMap<String, Pair<Int, String?>>()
-        val readFailed = parallel(orders.indices) { index ->
+        val readFailed = parallel(orders.indices, limit = queryConcurrency) { index ->
             val ref = orders[index].ref
             endpoints.accessState(ref)?.let { (version, state) ->
                 read[ref.id] = version to state.get("region")?.takeUnless { it.isNull }?.asString()
@@ -334,7 +346,7 @@ class RehearsalDriver(private val args: List<String>) {
         val streams = AtomicLong()
         val wrongStates = AtomicLong()
         val wrongStreams = AtomicLong()
-        val probeFailed = parallel(sampled.indices) { index ->
+        val probeFailed = parallel(sampled.indices, limit = queryConcurrency) { index ->
             val ref = sampled[index].ref
             val (version, tagged) = read.getValue(ref.id)
             val sees = tagged == region
@@ -349,15 +361,32 @@ class RehearsalDriver(private val args: List<String>) {
         }
         val failed = readFailed + probeFailed
         val listed = endpoints.streamOrders(tenant, region, LIST_LIMIT)
-        val leaked = listed.count { id -> read[id]?.second != region }
+        val (leaked, unread) = listedAnomalies(listed, orders, read, region)
         println(
             """{"command":"access","tenant":"$tenant","region":"$region","orders":${orders.size},"read":${read.size},""" +
                 """"sampled":${sampled.size},"visible":${visible.get()},"streams":${streams.get()},""" +
                 """"wrongStates":${wrongStates.get()},"wrongStreams":${wrongStreams.get()},""" +
-                """"listed":${listed.size},"leaked":$leaked,"failed":$failed}""",
+                """"listed":${listed.size},"leaked":$leaked,"unread":$unread,"failed":$failed}""",
         )
-        val wrong = wrongStates.get() + wrongStreams.get() + leaked + failed
+        val wrong = wrongStates.get() + wrongStreams.get() + leaked + unread + failed
         return if (read.size == orders.size && listed.isNotEmpty() && wrong == 0L) OK else FAILED
+    }
+
+    /**
+     * Classifies [listed] ids from an events query for [region] into `(leaked, unread)`: an order whose own state read
+     * failed has no known region (counted as `unread`, failing the step without a false leak report, #11482); an order
+     * not in [orders] or read in another region is counted as `leaked`.
+     */
+    private fun listedAnomalies(
+        listed: List<String>,
+        orders: List<BookedOrder>,
+        read: Map<String, Pair<Int, String?>>,
+        region: String,
+    ): Pair<Int, Int> {
+        val orderIds = orders.mapTo(HashSet()) { it.ref.id }
+        val leaked = listed.count { id -> id !in orderIds || read[id]?.let { it.second != region } == true }
+        val unread = listed.count { id -> id in orderIds && id !in read }
+        return leaked to unread
     }
 
     private fun compare(left: File, right: File): Int {
@@ -388,9 +417,10 @@ class RehearsalDriver(private val args: List<String>) {
     private fun parallel(
         range: Iterable<Int>,
         onFailure: ((Exception) -> Unit)? = null,
+        limit: Int = concurrency,
         task: (Int) -> Unit,
     ): Long {
-        val permits = Semaphore(concurrency)
+        val permits = Semaphore(limit)
         val failures = AtomicLong()
         Executors.newVirtualThreadPerTaskExecutor().use { executor ->
             range.forEach { index ->
@@ -488,6 +518,9 @@ class RehearsalDriver(private val args: List<String>) {
         const val USAGE = 2
         const val DIFFERS = 3
         const val DEFAULT_CONCURRENCY = 32
+
+        /** Below the reads a host's store runs or queues at once: on PostgreSQL 2 to 5 run and 8 wait. */
+        const val DEFAULT_QUERY_CONCURRENCY = 8
         const val DEFAULT_TENANTS = 4
         const val DEFAULT_AWAIT_SECONDS = 300L
         const val PRICE = 10

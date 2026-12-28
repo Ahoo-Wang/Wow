@@ -249,10 +249,10 @@ class SnapshotMaintenance(
     private suspend fun settleWriters(members: List<Member>) {
         val active = stored.flatMap { (store, types) -> types.map { writerOf(store, it) } }
         val running = members.map { it.node }.filter { it != node }.distinct()
-        writers.settle(active) { writer, otherWrites ->
+        writers.settle(active, lacked = { membership.lacks(it.memberTag, members) }) { writer, otherWrites, adopting ->
             val table = tables.getValue(writer.store to writer.type)
             val lacked = membership.lacks(writer.memberTag, members)
-            val refilled = refills.refilled(writer, otherWrites, table, running, lacked)
+            val refilled = refills.refilled(writer, otherWrites, table, running, lacked, adopting)
             if (refilled != table) {
                 recorded(writer.store, writer.type, refilled)
                 generations.seen(writer.store, writer.type, refilled, round)

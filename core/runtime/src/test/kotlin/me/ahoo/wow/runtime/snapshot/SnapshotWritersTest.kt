@@ -33,6 +33,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.snapshot.SnapshotFill
@@ -490,6 +491,66 @@ class SnapshotWritersTest {
         table("a").assert().isEqualTo(filled)
         recorded(earlier).assert().isEqualTo(mapOf(("a" to 0) to 1L))
     }
+
+    /** The counters' table of [store] as `migrate-data snapshot` claims it before any node started (#11482). */
+    private suspend fun claimedByMigration(store: String): SnapshotTable {
+        val claimed = SnapshotTable.of(
+            revision = counter.stateRevision,
+            accessSchema = AccessSchema.of(counter),
+            epoch = 1,
+            rebuilding = true,
+            backfilled = false,
+            fill = SnapshotFill.SUBSCRIPTION,
+        )
+        val rebuilds = stores.getValue(store).rebuilds
+        rebuilds.prepare(type)
+        rebuilds.replace(type, null, claimed).assert().isTrue()
+        return claimed
+    }
+
+    @Test
+    fun `the first nodes adopt a table migrate-data claimed, left to their subscription (#11482)`(): Unit =
+        runBlocking {
+            commit()
+            val claimed = claimedByMigration("a")
+
+            val first = node("node-1", "a")
+            first.counterBackfills().assert().isEmpty()
+            // One that starts once the subscription moved on fills nothing again either.
+            atHeads(SNAPSHOT)
+            node("node-2", "a").counterBackfills().assert().isEmpty()
+
+            table("a").assert().isEqualTo(claimed)
+            repeat(2) { first.maintain() }
+            table("a").assert().isEqualTo(claimed.filled().finished())
+        }
+
+    @Test
+    fun `a table migrate-data claimed is left to a backfill beside a live member without its writer (#11482)`(): Unit =
+        runBlocking {
+            commit()
+            val claimed = claimedByMigration("a")
+            // On standby it recorded no writer yet; once activated, its `wow.snapshot` passes the counters over.
+            node("old-1", "a", models = listOf(other)).prepare(standby = true)
+
+            node("new-1", "a").counterBackfills().assert().containsExactly("wow.snapshot:a#counter@2")
+
+            table("a").assert().isEqualTo(claimed.copyWith(generation = 2, fill = SnapshotFill.BACKFILL))
+            recorded().assert().isEqualTo(mapOf(("a" to 0) to 1L))
+        }
+
+    @Test
+    fun `a table migrate-data claimed for a service that runs without its type is backfilled (#11482)`(): Unit =
+        runBlocking {
+            commit()
+            // `wow.snapshot` passed the counters over.
+            ran(node("node-1", "a", models = listOf(other)), SNAPSHOT)
+            val claimed = claimedByMigration("a")
+
+            node("node-2", "a").counterBackfills().assert().containsExactly("wow.snapshot:a#counter@2")
+
+            table("a").assert().isEqualTo(claimed.copyWith(generation = 2, fill = SnapshotFill.BACKFILL))
+        }
 
     @Test
     fun `configurations that adopt at once leave the later one's stores alone recorded as written`(): Unit =

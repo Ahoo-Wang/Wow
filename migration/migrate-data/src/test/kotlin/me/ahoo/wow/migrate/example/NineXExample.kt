@@ -306,11 +306,18 @@ internal object NineXExample {
     /** The cart's V10 model, one aggregate per owner ([AggregateIdSource.OWNER]), matching [ownedCartManifest]. */
     val ownedCartModel: AggregateModel<CartState> = cartModel(AggregateIdSource.OWNER)
 
-    private fun cartModel(idSource: AggregateIdSource): AggregateModel<CartState> = aggregate<CartState>(
-        CONTEXT,
-        "cart"
-    ) {
+    /** The cart's V10 model of a later release, which raised its state's revision or its access attributes'. */
+    fun raisedCartModel(state: Int = 1, access: Int = 1): AggregateModel<CartState> =
+        cartModel(AggregateIdSource.ASSIGNED, state, access)
+
+    private fun cartModel(
+        idSource: AggregateIdSource,
+        state: Int = 1,
+        access: Int = 1,
+    ): AggregateModel<CartState> = aggregate<CartState>(CONTEXT, "cart") {
         id(idSource)
+        stateRevision(state)
+        accessRevision(access)
         initial { CartState(it.id) }
         evolve<CartItemAdded> { items = items + it.added }
         evolve<CartQuantityChanged> { changed ->

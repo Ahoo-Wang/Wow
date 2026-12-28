@@ -1,0 +1,400 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.migrate
+
+import kotlinx.coroutines.test.runTest
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.runtime.access.AccessSchema
+import me.ahoo.wow.runtime.snapshot.LogProgress
+import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
+import me.ahoo.wow.runtime.snapshot.SnapshotOptions
+import me.ahoo.wow.runtime.snapshot.SnapshotTargets
+import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
+import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.subscription.LeaseGroup
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.node.ObjectNode
+import kotlin.time.Duration.Companion.hours
+
+/** Snapshot table claim-epoch alignment and rebuild-mark tests for [SnapshotWriter] (#11482). */
+class SnapshotWriterClaimTest {
+    private val order = NineXAggregate("example-service", "order")
+    private val cart = NineXAggregate("example-service", "cart")
+    private val streams = NineXExample.streams()
+    private val cartType = NineXExample.cartModel.type
+    private val cartRef = streams.first { it.aggregate == cart }.aggregateId.let { cartType.ref(it.tenantId, it.id) }
+    private val events = InMemoryNineXEventSource(streams)
+    private val log = InMemoryEventLog(4)
+    private val store = InMemorySnapshotStore()
+    private val checkpoints = InMemoryCheckpointRepository()
+    private val models = MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel))
+
+    private suspend fun imported(source: NineXEventSource = events, plan: MigrationPlan = NineXExample.plan) {
+        val importer = EventStreamImporter(source, plan, { log }, checkpoints)
+        importer.importAll(order)
+        importer.importAll(cart)
+    }
+
+    private fun writer(
+        source: NineXEventSource = events,
+        options: ImportOptions = ImportOptions(),
+        plan: MigrationPlan = NineXExample.plan,
+        target: SnapshotStore = store,
+    ) = SnapshotWriter(source, plan, models, { log }, { target }, checkpoints, options)
+
+    private fun maintenance(
+        targetStore: InMemorySnapshotStore = store,
+        modelList: List<AggregateModel<*>> = listOf(NineXExample.orderModel, NineXExample.cartModel),
+    ): SnapshotMaintenance {
+        val group = LeaseGroup.of("example-service", NineXExample.CONTEXT)
+        val codec = EventCodec()
+        return SnapshotMaintenance(
+            context = NineXExample.CONTEXT,
+            group = group,
+            node = "node-1",
+            models = modelList,
+            targets = SnapshotTargets.single(targetStore),
+            kernel = Kernel(log, codec),
+            codec = codec,
+            log = log,
+            leases = InMemoryLeaseStore(),
+            progress = listOf(LogProgress(group, log, InMemoryCheckpointStore(), InMemoryFailureLedger())),
+            options = SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
+        )
+    }
+
+    /** The carts' table as a node claimed it for state [revision] at [epoch], sealed unless [rebuilding]. */
+    private suspend fun cartsClaimed(
+        epoch: Int,
+        rebuilding: Boolean,
+        revision: Int = NineXExample.cartModel.stateRevision,
+    ): SnapshotTable {
+        val claimed = SnapshotTable.of(
+            revision = revision,
+            accessSchema = AccessSchema.of(NineXExample.cartModel),
+            epoch = epoch,
+            rebuilding = rebuilding,
+            backfilled = !rebuilding,
+            fill = SnapshotFill.SUBSCRIPTION,
+        )
+        store.rebuilds.replace(cartType, null, claimed).assert().isTrue()
+        return claimed
+    }
+
+    private suspend fun pendingCarts(epoch: Int) =
+        store.rebuilds.pending(cartType, epoch = epoch, limit = 10).map { it.ref }
+
+    /** [store] with its rebuild control plane replaced by [plane]. */
+    private fun controlledBy(plane: SnapshotRebuildStore): SnapshotStore = object : SnapshotStore by store {
+        override val rebuilds: SnapshotRebuildStore = plane
+    }
+
+    /** A node whose model is [raised] claims the carts' table anew over the migrated snapshots and rewrites each. */
+    private suspend fun rebuiltFor(raised: AggregateModel<*>) {
+        imported()
+        writer().writeAll(cart).written.assert().isEqualTo(1)
+        store.load(cartRef)!!.epoch.assert().isEqualTo(1)
+
+        val node = maintenance(modelList = listOf(NineXExample.orderModel, raised))
+        node.prepare().assert().isEmpty()
+        val claimed = store.rebuilds.table(cartType)!!
+        claimed.epoch.assert().isEqualTo(2)
+        claimed.revision.assert().isEqualTo(raised.stateRevision)
+        claimed.accessSchema.assert().isEqualTo(AccessSchema.of(raised))
+        claimed.rebuilding.assert().isTrue()
+        pendingCarts(epoch = 2).assert().containsExactly(cartRef)
+
+        node.maintain()
+        store.load(cartRef)!!.also {
+            it.epoch.assert().isEqualTo(2)
+            it.stateRevision.assert().isEqualTo(raised.stateRevision)
+        }
+        pendingCarts(epoch = 2).assert().isEmpty()
+        store.rebuilds.table(cartType)!!.rebuilding.assert().isFalse()
+        node.stop()
+    }
+
+    @Test
+    fun `offline migrated snapshots claim the table epoch so V10 startup leaves nothing pending for rebuild (#11482)`() =
+        runTest {
+            imported()
+            val orderType = NineXExample.orderModel.type
+            writer().writeAll(order).written.assert().isEqualTo(1)
+
+            val claimed = store.rebuilds.table(orderType)
+            claimed.assert().isNotNull()
+            claimed!!.revision.assert().isEqualTo(NineXExample.orderModel.stateRevision)
+            claimed.accessSchema.assert().isEqualTo(AccessSchema.of(NineXExample.orderModel))
+            claimed.epoch.assert().isEqualTo(1)
+            store.rebuilds.pending(orderType, epoch = claimed.epoch, limit = 10).assert().isEmpty()
+
+            val node = maintenance()
+            node.prepare(standby = false).assert().isEmpty()
+            store.rebuilds.pending(orderType, epoch = 1, limit = 10).assert().isEmpty()
+            node.maintain()
+            store.rebuilds.table(orderType)!!.rebuilding.assert().isFalse()
+            node.stop()
+        }
+
+    @Test
+    fun `online migrated snapshots adopt the standby host's claimed epoch so activation rebuilds nothing (#11482)`() =
+        runTest {
+            imported()
+            val orderType = NineXExample.orderModel.type
+            val node = maintenance()
+            // Standby start claims the table at epoch 1 before migrate-data snapshot runs.
+            node.prepare(standby = true).assert().isEmpty()
+            store.rebuilds.table(orderType)!!.epoch.assert().isEqualTo(1)
+
+            writer().writeAll(order).written.assert().isEqualTo(1)
+            store.rebuilds.pending(orderType, epoch = 1, limit = 10).assert().isEmpty()
+
+            // Activation settles writers and starts maintenance: zero pending snapshots, immediate seal.
+            node.prepare(standby = false).assert().isEmpty()
+            node.maintain()
+            store.rebuilds.table(orderType)!!.rebuilding.assert().isFalse()
+            node.stop()
+        }
+
+    @Test
+    fun `migrated snapshots do not forge a foreign model's claim epoch (#11482)`() = runTest {
+        imported()
+        val orderType = NineXExample.orderModel.type
+        store.rebuilds.prepare(orderType)
+        store.rebuilds.replace(
+            orderType,
+            null,
+            SnapshotTable.of(
+                revision = NineXExample.orderModel.stateRevision,
+                accessSchema = "region:string",
+                epoch = 2,
+                rebuilding = true,
+                backfilled = false,
+                fill = SnapshotFill.SUBSCRIPTION,
+            ),
+        ).assert().isTrue()
+
+        writer().writeAll(order).written.assert().isEqualTo(1)
+        val id = streams.first { it.aggregate == order }.aggregateId
+        val ref = orderType.ref(id.tenantId, id.id)
+        store.load(ref)!!.epoch.assert().isEqualTo(0)
+        store.rebuilds.pending(orderType, epoch = 2, limit = 10).map { it.ref }.assert().containsExactly(ref)
+    }
+
+    @Test
+    fun `a node of a raised state revision claims the migrated table anew and rebuilds it (#11482)`() = runTest {
+        rebuiltFor(NineXExample.raisedCartModel(state = 2))
+    }
+
+    @Test
+    fun `a node of another access schema claims the migrated table anew and rebuilds it (#11482)`() = runTest {
+        rebuiltFor(NineXExample.raisedCartModel(access = 2))
+    }
+
+    @Test
+    fun `a catch-up and a restart write at the epoch the first run claimed, and mark nothing (#11482)`() = runTest {
+        imported()
+        writer().writeAll(cart)
+        val claimed = store.rebuilds.table(cartType)
+        val last = streams.last { it.aggregate == cart }
+        val late = last.copy(
+            id = "late",
+            version = last.version + 1,
+            commandId = "late",
+            requestId = "late",
+            createTime = System.currentTimeMillis(),
+        )
+        val source = InMemoryNineXEventSource(streams + late)
+        EventStreamImporter(source, NineXExample.plan, { log }, checkpoints).tailOnce(cart)
+
+        writer(source).writeAll(cart).also {
+            it.caughtUp.assert().isTrue()
+            it.written.assert().isEqualTo(1)
+        }
+        store.load(cartRef)!!.also {
+            it.version.assert().isEqualTo(late.version)
+            it.epoch.assert().isEqualTo(1)
+        }
+        writer(source, ImportOptions(restart = true)).writeAll(cart).skipped.assert().isEqualTo(1)
+
+        pendingCarts(epoch = 1).assert().isEmpty()
+        store.rebuilds.table(cartType).assert().isEqualTo(claimed)
+    }
+
+    @Test
+    fun `migrated snapshots carry the epoch the table reached, whichever it is (#11482)`() = runTest {
+        imported()
+        val sealed = cartsClaimed(epoch = 3, rebuilding = false)
+
+        writer().writeAll(cart).written.assert().isEqualTo(1)
+
+        store.load(cartRef)!!.epoch.assert().isEqualTo(3)
+        pendingCarts(epoch = 3).assert().isEmpty()
+        // Nothing is left to a rebuild, so a table already sealed goes on answering.
+        store.rebuilds.table(cartType).assert().isEqualTo(sealed)
+    }
+
+    @Test
+    fun `a later run that finds no table leaves its claim to the nodes (#11482)`() = runTest {
+        imported()
+        writer().writeAll(cart)
+        // The store was made anew: only a node knows whether its subscription passed what it holds no more.
+        val anew = InMemorySnapshotStore()
+        writer(target = anew).writeAll(cart).caughtUp.assert().isTrue()
+        anew.table(cartType).assert().isNull()
+        writer(options = ImportOptions(restart = true), target = anew).writeAll(cart).written.assert().isEqualTo(1)
+        anew.table(cartType).assert().isNull()
+        anew.load(cartRef)!!.epoch.assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `two 9x aggregates of one type claim its table once, the first of them to run (#11482)`() = runTest {
+        imported()
+        // The 9.x order mapped to the V10 cart too: the log holds none of its instances as carts.
+        val merged = MigrationPlan(
+            NineXExample.map.copy(
+                aggregates = NineXExample.map.aggregates.map {
+                    if (it.to == "example.order") it.copy(to = "example.cart") else it
+                },
+            ),
+            NineXExample.manifest,
+        )
+        writer(plan = merged).writeAll(cart).written.assert().isEqualTo(1)
+        val claimed = store.table(cartType)!!
+        claimed.epoch.assert().isEqualTo(1)
+
+        writer(plan = merged).writeAll(order).failed.assert().isEqualTo(1)
+        store.table(cartType).assert().isEqualTo(claimed)
+
+        // Made anew after the first of them ran, the store would hold the second's instances alone.
+        val anew = InMemorySnapshotStore()
+        checkpoints.update { it.copy(snapshots = it.snapshots - order.toString()) }
+        writer(plan = merged, target = anew).writeAll(order)
+        anew.table(cartType).assert().isNull()
+    }
+
+    @Test
+    fun `an incomplete migrated snapshot is pending, and marks a sealed table rebuilding (#11482)`() = runTest {
+        val source = InMemoryNineXEventSource(
+            streams.map { stream ->
+                if (stream.aggregate != cart || stream.version > 1) return@map stream
+                val added = stream.events.single()
+                stream.copy(
+                    events = listOf(added.copy(body = (added.body as ObjectNode).deepCopy().put("coupon", "C-1"))),
+                )
+            },
+        )
+        imported(source)
+        val sealed = cartsClaimed(epoch = 1, rebuilding = false)
+
+        writer(source).writeAll(cart).written.assert().isEqualTo(1)
+
+        store.load(cartRef)!!.incomplete.assert().isTrue()
+        pendingCarts(epoch = 1).assert().containsExactly(cartRef)
+        store.rebuilds.table(cartType).assert().isEqualTo(sealed.marked())
+
+        // As a run stopped before its checkpoint moved: the store refuses the snapshot, still pending.
+        writer(source, ImportOptions(restart = true)).writeAll(cart).skipped.assert().isEqualTo(1)
+        store.rebuilds.table(cartType).assert().isEqualTo(sealed.marked().marked())
+    }
+
+    @Test
+    fun `unclaimed migrated snapshots mark another model's sealed table, and a removed one is left (#11482)`() =
+        runTest {
+            imported()
+            val sealed = cartsClaimed(epoch = 2, rebuilding = false, revision = 2)
+
+            writer().writeAll(cart).written.assert().isEqualTo(1)
+
+            store.load(cartRef)!!.epoch.assert().isEqualTo(0)
+            store.rebuilds.table(cartType).assert().isEqualTo(sealed.marked())
+
+            val removed = sealed.copyWith(removed = true)
+            store.rebuilds.replace(cartType, sealed.marked(), removed).assert().isTrue()
+            writer(options = ImportOptions(restart = true)).writeAll(cart)
+            store.rebuilds.table(cartType).assert().isEqualTo(removed)
+        }
+
+    @Test
+    fun `a table another model claims and seals while a run writes is marked (#11482)`() = runTest {
+        imported()
+        val raced = object : SnapshotStore by store {
+            override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
+                val table = store.table(cartType)!!
+                store.replace(cartType, table, table.claimed(2, table.accessSchema).finished()).assert().isTrue()
+                return store.save(snapshot)
+            }
+        }
+
+        writer(target = raced).writeAll(cart).written.assert().isEqualTo(1)
+
+        store.rebuilds.table(cartType)!!.also {
+            it.epoch.assert().isEqualTo(2)
+            it.rebuilding.assert().isTrue()
+        }
+        pendingCarts(epoch = 2).assert().containsExactly(cartRef)
+    }
+
+    @Test
+    fun `a run that loses the first claim to a node writes at the node's (#11482)`() = runTest {
+        imported()
+        val target = controlledBy(
+            object : SnapshotRebuildStore by store {
+                override suspend fun prepare(type: AggregateType) {
+                    cartsClaimed(epoch = 4, rebuilding = true)
+                }
+            },
+        )
+
+        writer(target = target).writeAll(cart).written.assert().isEqualTo(1)
+
+        store.load(cartRef)!!.epoch.assert().isEqualTo(4)
+        pendingCarts(epoch = 4).assert().isEmpty()
+    }
+
+    @Test
+    fun `a table that never stays as it was read stops the run, to be run again (#11482)`() = runTest {
+        imported()
+        val moving = controlledBy(
+            object : SnapshotRebuildStore by store {
+                override suspend fun replace(type: AggregateType, before: SnapshotTable?, after: SnapshotTable) = false
+            },
+        )
+        val claiming = assertThrows<StorageBusyException> { writer(target = moving).writeAll(cart) }
+        claiming.message!!.assert().contains("attempts to claim it: run snapshot again")
+        retryable(claiming).assert().isTrue()
+
+        // Claimed for another model, the table is to be marked instead: the checkpoint does not move past the page.
+        cartsClaimed(epoch = 2, rebuilding = true, revision = 2)
+        assertThrows<StorageBusyException> { writer(target = moving).writeAll(cart) }.message!!.assert()
+            .contains("attempts to mark it rebuilding: run snapshot again")
+        checkpoints.load().snapshotsOf(cart).assert().isNull()
+    }
+}
