@@ -805,7 +805,8 @@ configure(pokoProjects) {
 // compiled against Boot's (#6657). The second suite is `test` with its classpath's Jackson moved, and nothing else;
 // it does nothing when the two are one.
 val jacksonTestProjects = listOf(
-    ":spi", ":kernel", ":runtime", ":query", ":manifest-tools", ":http", ":client", ":openapi", ":test-dsl",
+    ":spi", ":kernel", ":runtime", ":query", ":manifest-tools", ":http", ":client", ":openapi",
+    ":analytics-catalog-client", ":test-dsl",
 ).map(::project)
 configure(jacksonTestProjects) {
     val testRuntime = configurations.named(JavaPlugin.TEST_RUNTIME_CLASSPATH_CONFIGURATION_NAME)
