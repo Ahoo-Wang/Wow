@@ -656,6 +656,7 @@ describe('architecture', () => {
       join('ui', 'workbench.ts'),
       join('ui', 'dashboard.ts'),
       join('react', 'index.ts'),
+      join('react', 'surface-host.ts'),
       join('react', 'surfaceHost.ts'),
       join('testing', 'index.ts'),
       join('react-router', 'index.ts'),
@@ -694,16 +695,27 @@ describe('architecture', () => {
    * for React alone; one value import here brings the engine with it.
    */
   it('keeps the surface host entry free of every runtime import but react', () => {
-    const entry = files.filter(
-      file => describePath(file) === join('react', 'surfaceHost.ts'),
+    const facade = files.filter(
+      file => describePath(file) === join('react', 'surface-host.ts'),
     );
-    expect(entry).toHaveLength(1);
-    const runtime = entry.flatMap(file =>
+    expect(facade).toHaveLength(1);
+    const facadeRuntime = facade.flatMap(file =>
       file.imports
         .filter(({ typeOnly }) => !typeOnly)
         .map(({ specifier }) => specifier),
     );
-    expect(runtime).toEqual(['react']);
+    expect(facadeRuntime).toEqual(['./surfaceHost.js']);
+
+    const impl = files.filter(
+      file => describePath(file) === join('react', 'surfaceHost.ts'),
+    );
+    expect(impl).toHaveLength(1);
+    const implRuntime = impl.flatMap(file =>
+      file.imports
+        .filter(({ typeOnly }) => !typeOnly)
+        .map(({ specifier }) => specifier),
+    );
+    expect(implRuntime).toEqual(['react']);
   });
 
   it('places every source file in a known layer or at the root', () => {
