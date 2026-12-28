@@ -40,6 +40,8 @@ The **Analytics Catalog** (*Wow Analytics Catalog* in the UI) turns raw ClickHou
 
 The console uses hash routing (`/#/sources`, `/#/datasets`), so no server-side HTML fallback rule is needed.
 
+- **Production memory sizing:** `deploy/analytics-catalog/values.yaml` defaults to `requests.memory: 768Mi` / `limits.memory: 1Gi`. In production clusters with **100k+ events, warehouse sources, or dataset query/compilation volumes**, raise `wow-analytics-catalog-server` to at least **`limits.memory: 2Gi`** (for example, `requests.memory: 1536Mi`, `limits.memory: 2Gi`) to avoid OOM during catalog syncs and concurrent queries ([Kubernetes › Memory](./kubernetes#memory)).
+
 ## Who may do what {#who-may-do-what}
 
 Data owners sign in by pasting a CoSec access token (`Authorization: Bearer`). The gateway enforces the token's `aud` (and `cosec-app-id` on app-scoped routes; the console sends no `CoSec-App-Id` header, which CoSec 8 ignores). Any `401` signs the console out with the reason (expired or refused). Callers belong to `(platform)` with no owner, and roles control the control plane:
@@ -101,6 +103,49 @@ Once authenticated, the console fetches `GET /analytics-catalog/settings` once:
 - **Draft:** Create analyst sources (connection/database/table) or draft new datasets from JSON, opening straight into their detail pages.
 
 Every action confirms before submitting, supports single or bulk selections, waits on `Wow-Wait: snapshot`, and surfaces exact service codes (`analytics.catalog.incomplete`, `analytics.catalog.definition-invalid`, `wow.auth.forbidden`, etc.). Lists refresh every 15 seconds and immediately after actions. The UI supports English and Chinese (auto-detected from browser language, switchable in the top-right menu).
+
+## Export and restore dataset definitions {#export-and-restore-dataset-definitions}
+
+Dataset definitions are stored as ordinary `analytics-catalog.dataset` aggregates. To back up definitions, promote them across environments, or restore them into a rebuilt catalog over REST (using a `(platform)` token with `analytics.catalog.viewer` to export and `analytics.catalog.editor` to restore):
+
+1. **Export dataset snapshots** via `POST /analytics-catalog/dataset/snapshot/query` (use `cursor` pagination when a catalog holds more than `1000` datasets), saving each record's `state.context`, `state.name`, `state.title`, `state.definition`, `state.status`, and `state.distribution`:
+
+```bash
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/snapshot/query" \
+  -H "Authorization: Bearer $CATALOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"kind":"list","filter":{"op":"match-all"},"limit":1000}' \
+  > datasets-backup.json
+```
+
+2. **Prepare sources in the target catalog:** Wait for `CatalogWatcher` to sync upstream ClickHouse tables (and review/approve analyst sources or any required source approvals) before importing datasets that reference them.
+3. **Import and publish each definition:** For a dataset not yet present in the target catalog, call `DraftDataset` (`POST /analytics-catalog/dataset/draft-dataset`); for an existing dataset, call `ReviseDataset` (`POST /analytics-catalog/dataset/<context>.<name>/revise-dataset`); then publish via `PublishDataset` (`POST /analytics-catalog/dataset/<context>.<name>/publish-dataset`):
+
+```bash
+# Create a new dataset from an exported record's state fields:
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/draft-dataset" \
+  -H "Authorization: Bearer $CATALOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Wow-Wait: snapshot" \
+  -d '{"context":"shop","name":"orders","title":"Orders","definition":{...}}'
+
+# Or update an existing dataset definition in place:
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/shop.orders/revise-dataset" \
+  -H "Authorization: Bearer $CATALOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Wow-Wait: snapshot" \
+  -d '{"title":"Orders","definition":{...}}'
+
+# Compile the ClickHouse view and publish the next version:
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/shop.orders/publish-dataset" \
+  -H "Authorization: Bearer $CATALOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Wow-Wait: snapshot" \
+  -d '{}'
+```
+
+- **Approval gates:** When `wow.analytics.catalog.require-publication-approval` is enabled—or when a dataset triggers a high-risk approval rule ([Approvals](#approvals))—`PublishDataset` creates a pending publication request that an `analytics.catalog.approver` confirms with `POST /analytics-catalog/dataset/<context>.<name>/approve-dataset-publication` (`{}` with `If-Match` set to the dataset's current version).
+- **Distribution pins:** Reapply channel or app version pins afterward with `POST /analytics-catalog/dataset/<context>.<name>/configure-dataset-distribution` if needed (target versions must already be published in the target catalog).
 
 ## Run it locally {#run-it-locally}
 

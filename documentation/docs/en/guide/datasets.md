@@ -92,7 +92,73 @@ How access-policy evaluation behaves on datasets:
 Datasets activate automatically once a dataset backend is wired:
 
 - **ClickHouse:** `wow-clickhouse` on the class path with `wow.clickhouse.endpoint` (or a ClickHouse `Client` bean). Enable the sink with `wow.clickhouse.sink.enabled: true` to populate tables like `<context>__<aggregate>__state_flat` ([ClickHouse](../operate/clickhouse)).
-- **PostgreSQL:** `wow-postgres`, a `DataSource` bean, and `wow.postgres.dataset.enabled: true`.
+- **PostgreSQL:** `wow-postgres`, a `DataSource` bean, and `wow.postgres.dataset.enabled: true` ([PostgreSQL datasets](#postgresql-datasets)).
+
+## PostgreSQL datasets {#postgresql-datasets}
+
+PostgreSQL dataset serving is **off by default** (`wow.postgres.dataset.enabled: false`) so services using PostgreSQL for event sourcing and ClickHouse for analytical datasets do not conflict at startup. Turn it on when a service exposes read-only datasets directly over PostgreSQL tables or views:
+
+<!-- sample: fragment -->
+
+```yaml
+wow:
+  postgres:
+    operation-timeout: 5s
+    dataset:
+      enabled: true
+      schema: analytics
+      metadata-ttl: 30s
+      max-offset-window: 5000
+      fetch-size: 128
+```
+
+- **What they read:** Any existing read-only PostgreSQL table or view named in `"storage": { "table": "orders" }` (resolved in `wow.postgres.dataset.schema`, `public` by default) or schema-qualified as `"storage": { "table": "analytics.orders" }`. Unknown properties in `storage` are refused at binding.
+- **`wow.postgres.dataset.data-source`:** Optional Spring `DataSource` bean name; uses the sole `DataSource` bean when unset.
+- **`wow.postgres.dataset.metadata-ttl`:** How long column metadata read from `pg_catalog` is cached (default `1m`; `0` reloads on every read).
+- **`wow.postgres.dataset.max-offset-window`:** Maximum `offset + limit` reachable by an offset `paged` query (default `10000`; set to `0` to remove the storage bound so only the query budget applies). Prefer `cursor` pagination for deep scans.
+- **`wow.postgres.dataset.fetch-size`:** JDBC rows fetched per round trip for streamed lists (default `256`).
+
+## Enterprise dataset policies {#dataset-policy-resolver}
+
+Layer 3 enterprise policies let a host integrate an external policy decision point (such as CoSec data policies) on top of source aggregate access policies (Layer 1 declarative rules and Layer 2 service policies). Register one or more `DatasetPolicyResolver` Spring beans—the host composes them automatically via `DatasetPolicyResolver.allOf(...)`:
+
+<!-- sample: fragment -->
+
+```kotlin
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessOperator
+import me.ahoo.wow.api.access.AccessPredicate
+import me.ahoo.wow.query.policy.ColumnAction
+import me.ahoo.wow.query.policy.DatasetPolicyDecision
+import me.ahoo.wow.query.policy.DatasetPolicyResolver
+import org.springframework.context.annotation.Bean
+
+@Bean
+fun enterpriseDatasetPolicy(): DatasetPolicyResolver = DatasetPolicyResolver { caller, _, _ ->
+    if ("analyst" !in caller.roles) {
+        DatasetPolicyDecision.deny()
+    } else {
+        DatasetPolicyDecision.of(
+            rowFilter = AccessPredicate.Comparison(
+                AccessAttribute.single<Any, String>("region", String::class.java),
+                AccessOperator.EQUAL,
+                listOf("us-east"),
+            ),
+            columnActions = mapOf(
+                "customer_phone" to ColumnAction.MASK,
+                "customer_ssn" to ColumnAction.DENY,
+            ),
+            minGroupCount = 10,
+        )
+    }
+}
+```
+
+Every `DatasetPolicyDecision` is **strictly narrowing-only**—it can never loosen tenant scoping, source aggregate policies, or static `@Sensitive` schema masking:
+
+- **Row filter (`rowFilter`):** Always intersected via `AND` with source aggregate policies (`DatasetPolicyDecisions.intersect`). Returning `DatasetPolicyDecision.deny(code)` rejects the read immediately (`403 wow.auth.forbidden` by default).
+- **Per-column actions (`columnActions`):** Applies `ALLOW`, `MASK` (non-comparable; preserves static mask shape or masks text to `***` / non-text to `null`), `REDACT` (`null` or omitted), or `DENY` (barred from projection, filtering, sorting, and aggregation). Composition always takes the stricter action (`DENY > REDACT > MASK > ALLOW`), static schema sensitivity stays underneath, and any non-`ALLOW` action targeting an unknown column fails closed by refusing the read.
+- **Minimum group size (`minGroupCount`):** Optional k-anonymity threshold (`>= 1`). Above `1`, it refuses row-level reads (`SINGLE`, `LIST`, `PAGED`, `CURSOR`, `STREAM`) and window metrics (`TOTAL`, `RUNNING`, `PREVIOUS`, `RANK`), normalizes `COUNT` answers below `minGroupCount` to `0` (`exact: false`), and hides any `AGGREGATION` group (or ungrouped row) computed from fewer than `minGroupCount` matching records (keep `minGroupCount` at or below `wow.query.budgets.*.count-limit`, or set `count-limit` to `0`). When multiple resolvers run, the effective threshold is `max` of their `minGroupCount` values.
 
 ## Query it
 
@@ -108,6 +174,60 @@ Send any query in the [Query Language](../reference/query-language) (for example
 - **Non-finite floats and PostgreSQL `numeric` (`NaN`, `±Infinity`):** Any query reading a stored `NaN` or infinity—in returned rows, filters, sorts, `terms`/`histogram` groups, metrics (including expressions, `first`/`last` ordering, and per-metric filters), or cursor positions—fails with `500 wow.query.failed` naming the offending field, group, or metric before `having` or `limit` can drop it (indexed float or `numeric` sorts with `limit` may stop early on leading finite rows). Rows excluded by tenant, access policy, or filters on columns that are neither float nor PostgreSQL `numeric` are never read and do not fail. On PostgreSQL, non-finite guards wrap float and `numeric` filter predicates in `CASE` (so an index on that column cannot serve them), evaluate float and `numeric` aggregation metrics through a materialized CTE, and fence guarded ordinary views with `OFFSET 0` (preventing index-order `LIMIT` pushdown across the view). Arithmetic overflow on finite inputs follows [the expression overflow rule](../reference/query-language#search-and-expressions). To serve such columns safely, map non-finite values to `NULL` in a view—`ifNotFinite(ratio, NULL) AS ratio` on ClickHouse, `CASE WHEN ratio IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8) THEN NULL ELSE ratio END AS ratio` for PostgreSQL floats, or `CASE WHEN amount - amount = 'NaN'::numeric THEN NULL ELSE amount END AS amount` for PostgreSQL `numeric`—and declare `"nullable": true`.
 - **PostgreSQL temporal values and filter bounds:** Filters on PostgreSQL `date`, `timestamp`, and `timestamptz` columns require lowered comparison bounds to fall from `-4712-01-01T00:00:00Z` (4713-01-01 BC) through `+294276-12-31T23:59:59.999999Z` (date filters compare at millisecond resolution); any filter whose lowered bound falls outside that range—including relative time filters or `gt`/`lte` bounds lowered past the end—is refused with `400 wow.query.invalid` (`storage-unsupported`) instead of binding `-infinity` or failing in PostgreSQL. Stored `'infinity'` and `'-infinity'` values return `"infinity"` and `"-infinity"` in record reads (`list`, `single`, `page`, `cursor`, `stream`) and sort/compare naturally (including `first`/`last` order keys), while date computations (`date-histogram`, `date-part`, `date-diff`) over surviving infinite rows fail with `500 wow.query.failed` naming the group, metric, or column before `having` or `limit` can drop them (`date-diff` refuses an infinite operand even when its other operand is `NULL`, and indexed sorts with `limit` may stop early on leading rows). Typed Kotlin/Java row models (`datasets(name, rowType)`) cannot decode `"infinity"`/`"-infinity"` into an `Instant` property—declare such open-ended columns as `String`, or map infinite values to `NULL` in a view (`CASE WHEN isfinite(valid_to) THEN valid_to END AS valid_to`) with `"nullable": true`. When computing over open-ended tables, filter both ends out (for example, `valid_to gte "0001-01-01T00:00:00Z"` and `valid_to lt "9999-12-31T00:00:00Z"`) or use that view mapping.
 
-## Datasets across services
+## Subscribe to an analytics catalog {#subscribe-to-an-analytics-catalog}
 
-Datasets joining tables across multiple services—or authored and approved by analysts without shipping code—belong in the **Analytics Catalog**, which publishes each version as a ClickHouse view served by its own nodes and by any service that subscribes: it adds `me.ahoo.wow:wow-analytics-catalog-client` and sets `wow.query.dataset.catalog.enabled: true` ([Datasets and the Analytics Catalog](../data/datasets)).
+Datasets joining tables across multiple services—or authored and approved by analysts without shipping code—belong in the **Analytics Catalog**, which publishes each version as a ClickHouse view ([Datasets and the Analytics Catalog](../data/datasets)). Any service can serve published catalog datasets locally by adding `me.ahoo.wow:wow-analytics-catalog-client` *(experimental in 10.0)* and enabling `wow.query.dataset.catalog.enabled: true`:
+
+<!-- sample: fragment -->
+
+```yaml
+wow:
+  query:
+    dataset:
+      precedence: file-first
+      catalog:
+        enabled: true
+        endpoint: http://analytics-catalog:8087
+        channel: stable
+        app: retail-web
+        contexts: [shop]
+        tags: [retail]
+        poll-interval: 30s
+        reconcile-interval: 5m
+        request-timeout: 10s
+        lkg-path: /var/lib/wow/catalog-lkg.json
+        headers:
+          Authorization: "Bearer ${CATALOG_FEED_TOKEN}"
+```
+
+- **Selection (`channel`, `app`, `contexts`, `tags`):** Sent as query parameters on `GET /analytics-catalog/publications`. `channel` defaults to `stable`; `contexts` and `tags` are OR-matched selectors; `app` selects application-specific pinned versions when configured. Send credentials required by the catalog's publication route via `headers` ([The Analytics Catalog Console](../operate/analytics-catalog-console#who-may-do-what)).
+- **Polling & reconciliation (no SSE):** The subscriber polls `GET /analytics-catalog/publications` over HTTP every `poll-interval` (default `30s`, bounded by `request-timeout`, default `10s`) using incremental `since` cursors—incremental polls already deliver `RETIRED` withdrawal tombstones for retired, retargeted, or unmapped-channel datasets. Every `reconcile-interval` (default `5m`; `0` makes every poll a full one) it performs a full reconciliation without `since`.
+- **Cold-start fallback (`lkg-path`):** When set, each synced snapshot is persisted atomically at `<lkg-path>.<digest>` (where `<digest>` is the first 16 hex digits of the selection URL's SHA-256, excluding `headers` and endpoint user info). If the catalog is unreachable at startup, the node loads the last-known-good snapshot and serves those datasets immediately.
+- **Name conflicts (`wow.query.dataset.precedence`):** Controls collisions between local file datasets (`META-INF/wow/dataset/` or `config-directory`) and catalog publications of the same `<context>.<dataset>` name: `file-first` (default, file wins), `catalog-first` (catalog replaces file while published, restoring the file if the catalog withdraws it), or `reject-conflict` (refuses the duplicate catalog publication).
+- **Actuator health (`wowDatasetCatalog`):** Exposed beside `wow` whenever `wow.health.enabled` is on:
+  - `OUT_OF_SERVICE` (`reason: initial catalog sync pending`) before the first sync finishes;
+  - `UP` once synced, reporting `datasets` count and any `refused` dataset names;
+  - `DEGRADED` (`degraded: catalog-unreachable`, `servingLkg`, `datasets`, and `savedAt` when LKG is loaded) while polls fail and the node continues serving previously synced or LKG datasets;
+  - `DOWN` (`degraded: catalog-unreachable`) when polls fail and the node has neither synced nor LKG datasets to serve.
+
+## Federated dataset BFF {#federated-dataset-bff}
+
+When a UI or analytical workspace queries datasets served by multiple Wow services (for example, local governed service datasets alongside the Analytics Catalog), the **Wow Insights** server provides a federated dataset BFF configured under `wow.bff.datasets.*` *(experimental in 10.0)*:
+
+<!-- sample: fragment -->
+
+```yaml
+wow:
+  bff:
+    datasets:
+      prefix: /api/datasets
+      timeout: 30s
+      connect-timeout: 5s
+      upstreams:
+        ordering: http://ordering-service:8080
+        catalog: http://analytics-catalog:8087
+```
+
+- **Directory aggregation & path rewriting:** `GET /wow/dataset` (with optional `?tag=<tag>` and `ETag`/`304` support) queries every configured upstream concurrently and rewrites each entry's `path` to `{prefix}/{upstream}/wow/dataset/...` (`prefix` defaults to `/api/datasets`, starting with `/` and without a trailing `/`). Requests to `{prefix}/{upstream}/wow/dataset` and any subpath beneath it are proxied transparently to that upstream within `timeout` (default `30s`) and `connect-timeout` (default `5s`).
+- **Precedence on duplicate names:** `upstreams` is an ordered map—when two upstreams answer with the same dataset `name`, **the upstream listed first wins** among those that answered. Each upstream must be a Wow service itself (chaining another dataset BFF is not supported).
+- **Partial outages & caller refusals:** When some upstreams fail to answer while at least one succeeds, `GET /wow/dataset` returns the available datasets alongside a `missing` array naming the degraded upstreams and omits `ETag`. Upstreams that refuse the caller (`401`/`403`) are not placed in `missing`; if no upstream returns a listing, the BFF relays the refusal (`403` preferred over `401`), or answers `503 wow.peer.unavailable` when none refused. When `upstreams` is empty, `GET /wow/dataset` returns an empty dataset list.

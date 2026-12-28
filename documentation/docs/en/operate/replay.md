@@ -19,6 +19,7 @@ outline: deep
 | Snapshot table dropped, deleted, or emptied | Raise `.snapshot.generation` / `.query.snapshot.generation` | None (`ddl: auto`/`validate`); brief stop under `ddl: none` | [Fill it again: raise its generation](#fill-it-again-raise-its-generation) |
 | New access attribute or changed derivation | Automatic access walk (or raise `@AggregateRoot(accessRevision = n)`) | None | [Access attributes](#access-attributes) |
 | Rebuild ClickHouse warehouse tables | Drop mismatched tables and raise the sink generation | None | [The warehouse](#the-warehouse) |
+| Rebuild all derived stores while preserving the event log | Drop derived snapshot/ES/ClickHouse stores and raise their generations (leaving `wow_log__*` and Saga/reactor checkpoints untouched) | None (`ddl: auto`/`validate`); brief stop under `ddl: none` | [Log-preserving full derived-store rebuild](#log-preserving-full-derived-store-rebuild) |
 | Replay aggregates parked by a handler failure | Fix root cause, then retry via Ops Console or `/wow/ops/parked` | None | [Parked aggregates](#parked-aggregates) |
 
 ## A read model: a new subscription {#a-read-model-a-new-subscription}
@@ -177,6 +178,42 @@ Streams imported from 9.x carry no access attributes initially and are hidden fr
 The ClickHouse sink is a log subscription too: its tables are derived from the event log and stay exact even under redelivery ([ClickHouse](./clickhouse#delivered-once-read-once)).
 
 If a ClickHouse table does not match the sink's expected shape (missing sink format comment, different columns, or missing computed columns), sink writes fail and name the table ([Schema management](./clickhouse#schema-management)). Because the warehouse holds nothing that is not already in the log, drop the mismatched table and raise the sink's generation so fresh subscriptions refill it cleanly from the log ([Rebuild the warehouse](./clickhouse#rebuild-the-warehouse)).
+
+## Log-preserving full derived-store rebuild {#log-preserving-full-derived-store-rebuild}
+
+When a cluster needs a clean rebuild of every derived read store—snapshots (MongoDB, PostgreSQL, or Elasticsearch), Elasticsearch event search indices, and ClickHouse warehouse tables—without losing domain history or replaying Sagas and reactors, keep the primary database's fact tables untouched and drive every rebuild through **generation bumps**:
+
+| Store / Data | Preserve or Reset | How |
+| --- | --- | --- |
+| Event log (`wow_log__*`, `wow_log_partition`, `wow_log_aggregate`, `wow_format`), reservations, creation claims, timers, failure ledger (`wow_ledger`) | **Preserve** | Never drop, truncate, or edit rows; the event log is the sole source of truth |
+| Saga, Reactor, and custom processor checkpoints in `wow_checkpoint` | **Preserve** | Leave untouched so Sagas and reactors never re-emit historical commands or side effects |
+| Primary & query-copy snapshot tables/collections/indices | **Reset & refill** | Drop/delete derived tables, collections, or `<name>--1` indices and raise `snapshot.generation` / `query.snapshot.generation` |
+| Elasticsearch events indices (`[<prefix>_]wow_events__*`) | **Reset & refill** | Delete concrete `<name>--1` indices and raise `wow.stores.<name>.sink.generation` |
+| ClickHouse sink tables & views (`_state_events`, `_state`, `_events`, `_state_mv`, `_events_mv`, `_state_flat`) | **Reset & refill** | Drop derived sink tables/views (keep `wow_catalog` and any custom-view database) and raise `wow.clickhouse.sink.generation` |
+| State view caches (`wow-cocache` in Redis) | **Clear (if used)** | Clear cached keys before starting nodes ([After a restore](../guide/extensions/cocache#after-a-restore)) |
+
+> [!WARNING]
+> **Never delete rows in `wow_checkpoint` or `wow_ledger` by hand to trigger a derived-store rebuild.** Hand-deleting checkpoints risks replaying Sagas/reactors or losing held-back parked entries. Raising snapshot and sink generations starts fresh backfill subscriptions (`wow.snapshot:<store>#<aggregate>@<n>`, `wow.elasticsearch-sink@<n>.<aggregate>`, `wow.clickhouse-sink@<n>.<aggregate>`) from sequence `0` while leaving Saga and reactor checkpoints intact.
+
+Follow this sequence per service:
+
+1. **Quiesce background migrations first:** Wait until no `stateRevision` rebuild is active (`The snapshots of <type> in <store> are rebuilt at epoch <e> (state revision <n>).`) and `wow.access.walk.pending` is `0` for every aggregate type written by the rebuilt sinks. When waiting is not possible—or when any store runs under `ddl: none`—stop every node of the service before step 2 instead of rolling.
+2. **Delete derived stores only (leave `wow_log__*`, `wow_checkpoint`, and `wow_ledger` intact):**
+   - **Snapshots:** Drop the snapshot tables/collections (PostgreSQL/MongoDB) or delete concrete `<name>--1` indices (Elasticsearch). Under `ddl: validate` or `ddl: none`, pre-create the replacement empty tables/collections (including `owner_ix` on MongoDB) or `<name>--1` + write alias on Elasticsearch.
+   - **Elasticsearch events:** Delete concrete `[<prefix>_]wow_events__*--1` indices (pre-create empty pairs under `ddl: validate`).
+   - **ClickHouse warehouse:** Drop the aggregate sink tables and views (leaving `wow_catalog` intact unless rebuilding every service sharing that database; pre-create empty tables/views under `ddl: validate`).
+   - **Redis state view cache (`wow-cocache`):** Clear keys for affected aggregate types if state schemas changed or stale entries exist.
+3. **Raise every derived store's generation** above the highest generation that ever ran (check startup logs or `GET /wow/ops/subscriptions` `orphans` if a generation was bumped previously):
+   - Primary snapshots: `wow.aggregates.[<context>.<aggregate>].snapshot.generation` (default `1` → `2`+)
+   - Query-copy snapshots: `wow.aggregates.[<context>.<aggregate>].query.snapshot.generation` (default `1` → `2`+)
+   - Elasticsearch events sink: `wow.stores.<name>.sink.generation` (default `1` → `2`+), renaming any `wow.subscriptions.[…wow.elasticsearch-sink…]` overrides to `wow.elasticsearch-sink@<new>.<aggregate>`
+   - ClickHouse sink: `wow.clickhouse.sink.generation` (default `2` → `3`+), renaming any `wow.subscriptions.[…wow.clickhouse-sink…]` overrides to `wow.clickhouse-sink@<new>.<aggregate>`
+4. **Roll-restart nodes** (or start all nodes together if stopped in step 1). New-generation subscriptions backfill every derived store from the beginning of the preserved event log while commands keep committing and Sagas/reactors stay at their saved checkpoints. Sinks refresh their `wow_catalog` rows automatically on startup.
+5. **Verify catch-up and clean up:**
+   - Confirm `GET /wow/ops/subscriptions` shows `backlog = 0` and `parked = 0` for every new-generation backfill and sink subscription (`wow.subscription.backlog == 0`, `wow.subscription.progress == 1`).
+   - Confirm snapshot, events, and dataset queries transition from `Wow-Freshness: rebuilding` / `behind` back to `Wow-Freshness: current`.
+   - In Ops Console, skip any stranded parked entries belonging to emptied prior generations listed under `orphans` ([Rename and rewind](./ops-console#rename-and-rewind)).
+   - If the Analytics Catalog watches rebuilt ClickHouse tables whose column types changed, verify or republish affected datasets ([Rebuild the warehouse](./clickhouse#rebuild-the-warehouse)).
 
 ## Parked aggregates {#parked-aggregates}
 

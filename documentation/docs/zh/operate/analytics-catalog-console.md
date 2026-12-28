@@ -40,6 +40,8 @@ description: 部署分析目录的控制台，让数据负责人登录，并用�
 
 控制台采用 Hash 路由（`/#/sources`、`/#/datasets`），服务端无需配置 SPA 回退规则。
 
+- **生产内存规格：** `deploy/analytics-catalog/values.yaml` 默认配置为 `requests.memory: 768Mi` / `limits.memory: 1Gi`。在承载 **10 万级及以上事件、数仓数据源或数据集查询/编译负载**的生产集群中，请将 `wow-analytics-catalog-server` 至少提升至 **`limits.memory: 2Gi`**（例如 `requests.memory: 1536Mi`、`limits.memory: 2Gi`），避免目录同步与并发查询时触发 OOM（[Kubernetes › 内存](./kubernetes#memory)）。
+
 ## 谁能做什么 {#who-may-do-what}
 
 数据负责人粘贴 CoSec 访问令牌登录控制台（随请求附带 `Authorization: Bearer`）。网关按令牌 `aud`（以及应用路由上的 `cosec-app-id`）校验请求，控制台不发送 CoSec 8 忽略的 `CoSec-App-Id` 头。返回 `401` 时控制台自动退出并提示过期或被拒原因。调用方属于 `(platform)` 租户且无所有者，控制面权限由四个角色划分：
@@ -101,6 +103,49 @@ description: 部署分析目录的控制台，让数据负责人登录，并用�
 - **起草：** 按连接/库/表起草分析师数据源，或从 JSON 定义起草新数据集，完成后自动进入详情页继续审查与发布。
 
 所有操作均二次确认、支持单条或批量选中、等待 `Wow-Wait: snapshot` 并展示精确服务错误码（`analytics.catalog.incomplete`、`analytics.catalog.definition-invalid`、`wow.auth.forbidden` 等）。列表每 15 秒及操作后自动刷新。界面内置中英文（自动随浏览器语言切换，亦可在右上角手动选择）。
+
+## 导出与恢复数据集定义 {#export-and-restore-dataset-definitions}
+
+数据集定义以标准 `analytics-catalog.dataset` 聚合保存。如需通过 REST 备份数据集定义、跨环境迁移或在重建目录后恢复（使用 `(platform)` 令牌：导出需 `analytics.catalog.viewer`，导入需 `analytics.catalog.editor`）：
+
+1. **导出数据集快照：** 调用 `POST /analytics-catalog/dataset/snapshot/query`（数据集超过 `1000` 个时改用 `cursor` 分页），保存每条记录的 `state.context`、`state.name`、`state.title`、`state.definition`、`state.status` 与 `state.distribution`：
+
+```bash
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/snapshot/query" \
+  -H "Authorization: Bearer $CATALOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"kind":"list","filter":{"op":"match-all"},"limit":1000}' \
+  > datasets-backup.json
+```
+
+2. **在目标目录中就绪上游数据源：** 等待 `CatalogWatcher` 同步完上游 ClickHouse 表（并完成分析师数据源审查或所需数据源审批），再导入引用这些数据源的数据集。
+3. **导入并发布定义：** 目标目录尚不存在的数据集调用 `DraftDataset`（`POST /analytics-catalog/dataset/draft-dataset`），已存在的数据集调用 `ReviseDataset`（`POST /analytics-catalog/dataset/<context>.<name>/revise-dataset`），随后调用 `PublishDataset`（`POST /analytics-catalog/dataset/<context>.<name>/publish-dataset`）编译视图并发布：
+
+```bash
+# 基于导出记录的 state 字段起草新数据集：
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/draft-dataset" \
+  -H "Authorization: Bearer $CATALOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Wow-Wait: snapshot" \
+  -d '{"context":"shop","name":"orders","title":"Orders","definition":{...}}'
+
+# 或原地修订已有数据集定义：
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/shop.orders/revise-dataset" \
+  -H "Authorization: Bearer $CATALOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Wow-Wait: snapshot" \
+  -d '{"title":"Orders","definition":{...}}'
+
+# 编译 ClickHouse 视图并发布下一版本：
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/shop.orders/publish-dataset" \
+  -H "Authorization: Bearer $CATALOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Wow-Wait: snapshot" \
+  -d '{}'
+```
+
+- **审批门禁：** 若开启了 `wow.analytics.catalog.require-publication-approval`，或数据集触发了高风险审批规则（[审批](#approvals)），`PublishDataset` 会生成待审批发布请求，需由 `analytics.catalog.approver` 调用 `POST /analytics-catalog/dataset/<context>.<name>/approve-dataset-publication`（请求体 `{}`，并在 `If-Match` 头中传入数据集当前版本号）批准发布。
+- **分发版本固定：** 如有需要，待目标版本在目标目录中发布后，再调用 `POST /analytics-catalog/dataset/<context>.<name>/configure-dataset-distribution` 重新配置通道或应用级版本固定。
 
 ## 本地运行 {#run-it-locally}
 

@@ -226,6 +226,31 @@ curl -X PUT "$ELASTICSEARCH_URL/_index_template/shop-wow-events" \
 
 Elasticsearch 只应用匹配的模板中优先级最高的那一个，所以把这个上限和这些索引的其他设置（如 `number_of_shards`）放在同一个模板里。
 
+### 快照索引模板 {#snapshot-index-template}
+
+在 `ddl: auto` 下，Wow 创建具体快照索引（`[<prefix>_]wow_snapshot__<context>__<aggregate>--1`）时不声明 `number_of_shards`、`number_of_replicas` 或 `refresh_interval`，因此 Elasticsearch 会采用集群默认值（通常每个聚合索引 `1` 主分片 + `1` 副本 = `2` 个分片，`refresh_interval: 1s`）。在包含大量聚合类型的多服务集群上，请在节点建索引**之前**配置匹配 `[<prefix>_]wow_snapshot__*` 的索引模板，将分片总量控制在 Elasticsearch 堆预算内（约每 GB JVM 堆 20 个分片）并预设合理的字段数上限：
+
+```bash
+curl -X PUT "$ELASTICSEARCH_URL/_index_template/shop-wow-snapshots" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "index_patterns": ["shop_wow_snapshot__*"],
+    "priority": 500,
+    "template": {
+      "settings": {
+        "number_of_shards": 1,
+        "number_of_replicas": 0,
+        "refresh_interval": "5s",
+        "index.mapping.total_fields.limit": 2000
+      }
+    }
+  }'
+```
+
+- **模板只放布局检查之外的设置：** `number_of_shards`、`number_of_replicas`、`refresh_interval`、`index.mapping.total_fields.limit` 与 `index.mapping.nested_objects.limit` 均不在 Wow 的布局检查范围内，`ddl: auto` 创建 `<name>--1` 时会干净合并这些设置。
+- **不要覆盖 Wow 声明的设置或映射：** 切勿在模板中将 `index.mapping.ignore_malformed` 设为 `false`，也不要写入与 Wow 冲突的 `mappings`（`dynamic`、`date_detection`、`numeric_detection`、`dynamic_templates` 或系统字段类型）——`ddl: auto` 与 `ddl: validate` 会拒绝布局不符的索引（[索引及其别名](#indices-and-aliases)）。
+- **模板只作用于新建索引：** 修改模板不会影响已有具体索引。如需调整已有快照索引的 `number_of_shards`，请删除 `<name>--1` 并提高其快照代数（[重建](#rebuild)）；`number_of_replicas`、`refresh_interval` 与 `index.mapping.total_fields.limit` 则可直接通过 `PUT /<alias>/_settings` 在线调整。
+
 ## 事件检索 {#event-search}
 
 事件检索 Sink 把每次提交写成 `[<prefix>_]wow_events__<context>__<aggregate>` 中的一个文档：`events` 模型的记录、它的系统字段，以及作为嵌套数组 `events` 的事件，每个事件带着名字、修订号和 body，以较旧修订存储的事件先升级到当前修订。文档的 ID 是提交的标识，即租户、聚合 ID 和版本，所以再次写入同一次提交不会增加文档，也不改变其中的事件：只有它的访问属性可能换成更晚版本的。body 字段根据 Manifest 的事件 schema 建立映射；两个事件以不同类型声明的字段不建立映射。索引已映射为值、而事件的后一个修订改成对象（或反过来）的字段保持原来的映射：查询不能按它的新形态过滤、排序或分组，其他字段的查询照旧。索引拒绝新形状的提交，这些提交会停放。重试解决不了，只有清空索引并让 Sink 进入新一代才行（[重建](#rebuild)）。body 中的 [`@Sensitive`](../guide/queries#where-masking-stops) 值按原样写入索引：`events` 查询在返回时脱敏，直接读索引的人读到的是原始值，所以索引的权限就是边界。

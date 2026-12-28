@@ -69,6 +69,8 @@ ops 服务是运行在 MongoDB + Kafka（或 PostgreSQL）上、前置 CoSec 网
 
 静态拓扑由 ops 通过 `wow.peers.<context>`（`contract: manifest` 与目标服务内部端口 `url`，见 [`deploy/ops/values.yaml`](https://github.com/Ahoo-Wang/Wow/blob/main/deploy/ops/values.yaml) 的 `settings.wow.peers`）主动拉取。启用 Kubernetes `NetworkPolicy` 时，请在每个被列服务的内部策略中通过 `networkPolicy.internal.from` 放行 `wow.ahoo.me/service: ops-service`（或与 ops 共用 `partOf: wow-platform`）。
 
+- **生产内存规格：** `deploy/ops/values.yaml` 默认配置为 `requests.memory: 768Mi` / `limits.memory: 1Gi`。在承载 **10 万级及以上事件或停放台账条目**的生产集群中，请将 `wow-ops-server` 至少提升至 **`limits.memory: 2Gi`**（例如 `requests.memory: 1536Mi`、`limits.memory: 2Gi`），避免台账聚合查询或拓扑同步峰值时触发 OOM（[Kubernetes › 内存](./kubernetes#memory)）。
+
 ## 谁能做什么 {#who-may-do-what}
 
 运维人员使用 CoSec 访问令牌登录控制台，服务从网关透传的身份中读取租户、主体与角色：

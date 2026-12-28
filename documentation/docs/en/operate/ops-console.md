@@ -69,6 +69,8 @@ Every service sharing that Kafka cluster begins publishing its ledger automatica
 
 For static topology, list each service context in ops's `wow.peers.<context>` with `contract: manifest` and its internal port `url` (under `settings.wow.peers` in [`deploy/ops/values.yaml`](https://github.com/Ahoo-Wang/Wow/blob/main/deploy/ops/values.yaml)). Under Kubernetes `NetworkPolicy`, each listed service's internal policy must admit ops pods (`wow.ahoo.me/service: ops-service` via `networkPolicy.internal.from`, or share `partOf: wow-platform`).
 
+- **Production memory sizing:** `deploy/ops/values.yaml` defaults to `requests.memory: 768Mi` / `limits.memory: 1Gi`. In production clusters handling **100k+ events or parked ledger entries**, raise `wow-ops-server` to at least **`limits.memory: 2Gi`** (for example, `requests.memory: 1536Mi`, `limits.memory: 2Gi`) to avoid OOM under ledger aggregation and topology sync load ([Kubernetes › Memory](./kubernetes#memory)).
+
 ## Who may do what {#who-may-do-what}
 
 Operators sign in with a CoSec access token. The ops service reads tenant, subject, and roles from the gateway-verified identity:
