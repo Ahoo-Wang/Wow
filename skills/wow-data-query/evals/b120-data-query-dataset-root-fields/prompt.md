@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "dataset",
-  "version" : "sha256:fffea60cdefe219f5e529042bf009e2baf998dddba707d0a5f53c4ab15c6806c",
+  "version" : "sha256:2b4efa5784aeab4fc7ab566297addc4b37ef3b951dcf0a007204d7603004974f",
   "timeZone" : "Z",
   "record" : {
     "identity" : "order_id",
@@ -59,7 +59,16 @@ Files from the user's project, shown inline:
     "dateParts" : [ "day-of-week", "day-of-month", "hour-of-day", "month-of-year" ],
     "dateDiffUnits" : [ "second", "minute", "hour", "day" ],
     "windows" : [ "total", "running", "previous", "rank" ],
-    "rootGroups" : true
+    "rootGroups" : true,
+    "rounding" : [ {
+      "arithmetic" : "double",
+      "functions" : [ "stddev", "variance", "percentile" ],
+      "fields" : [ "amount" ]
+    }, {
+      "arithmetic" : "double",
+      "functions" : [ "expression", "derived" ],
+      "fields" : [ ]
+    } ]
   },
   "fields" : [ {
     "path" : "amount",

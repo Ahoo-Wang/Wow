@@ -1,6 +1,6 @@
 {
   "model" : "snapshot",
-  "version" : "sha256:611aae5fad720088b47a38f4616f6007743a89c789b28b04c7f1e0b7f2e86950",
+  "version" : "sha256:06b17d538022cd54156393025bd07a38f46763d9a7c32156a3de62901d8f502b",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -46,7 +46,16 @@
     "dateDiffUnits" : [ "second", "minute", "hour", "day" ],
     "firstLastOrderBy" : "lastEventTime",
     "windows" : [ "total", "running", "previous", "rank" ],
-    "rootGroups" : true
+    "rootGroups" : true,
+    "rounding" : [ {
+      "arithmetic" : "double",
+      "functions" : [ "stddev", "variance", "percentile" ],
+      "fields" : [ "firstEventTime", "lastEventTime", "state.amount", "version", "schedules.{key}.epochMillis", "schedules.{key}.millis" ]
+    }, {
+      "arithmetic" : "double",
+      "functions" : [ "expression", "derived" ],
+      "fields" : [ ]
+    } ]
   },
   "fields" : [ {
     "path" : "access",

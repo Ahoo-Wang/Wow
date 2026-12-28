@@ -13,9 +13,11 @@
 
 package me.ahoo.wow.query.tck
 
+import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.query.descriptor.NumericRoundingDescriptor
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.NumericArithmetic
@@ -42,6 +44,7 @@ class RoundingContractTest {
     private fun schemaWith(
         rounding: Map<AggregationFunction, NumericArithmetic>,
         approximateMetrics: Set<String> = emptySet(),
+        percentile: SupportMode = SupportMode.NATIVE,
     ) = run {
         val logical = LogicalQuerySchema(
             QueryValueSchema(
@@ -75,7 +78,7 @@ class RoundingContractTest {
             storage(
                 StorageSupport.of(
                     aggregation = AggregationSupport.of(
-                        percentile = SupportMode.NATIVE,
+                        percentile = percentile,
                         distinctCount = SupportMode.NATIVE,
                     ),
                 ),
@@ -232,5 +235,33 @@ class RoundingContractTest {
         assertThrows<AssertionError> {
             RoundingContract.assertPercentile(approxSchema, BigDecimal("99.0"), BigDecimal("30.0"), 25.0..35.0)
         }
+    }
+
+    @Test
+    fun `exact plain-field schema publishes double rounding for statistical, expression, and derived analyses only`() {
+        val exactSchema = schemaWith(emptyMap())
+        val descriptor = RoundingContract.describe(exactSchema)
+        descriptor.analysis.rounding.assert().containsExactly(
+            NumericRoundingDescriptor("double", listOf("stddev", "variance", "percentile"), listOf("state.amount")),
+            NumericRoundingDescriptor("double", listOf("expression", "derived"), emptyList()),
+        )
+        RoundingContract.assertDescriptorRounding(
+            exactSchema,
+            amount,
+            row(sum = "0.3", avg = "0.15", min = "0.1", max = "0.2"),
+            RoundingContract.FLOAT_EXACT,
+        )
+
+        val noPercentile = schemaWith(emptyMap(), percentile = SupportMode.NONE)
+        RoundingContract.describe(noPercentile).analysis.rounding.assert().containsExactly(
+            NumericRoundingDescriptor("double", listOf("stddev", "variance"), listOf("state.amount")),
+            NumericRoundingDescriptor("double", listOf("expression", "derived"), emptyList()),
+        )
+        RoundingContract.assertDescriptorRounding(
+            noPercentile,
+            amount,
+            row(sum = "0.3", avg = "0.15", min = "0.1", max = "0.2"),
+            RoundingContract.FLOAT_EXACT,
+        )
     }
 }

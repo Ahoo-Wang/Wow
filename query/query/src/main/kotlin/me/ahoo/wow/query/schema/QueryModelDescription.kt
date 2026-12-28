@@ -438,7 +438,14 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
             windows = WindowFunction.entries.filter { allowExpensive && support.window(it) != SupportMode.NONE },
             // Expanding elements is itself expensive (the budget refuses it otherwise).
             rootGroups = allowExpensive && support.rootGroups != SupportMode.NONE,
-            rounding = roundingDescriptorOf(schema, fields, dynamic, dynamicFieldSchemas),
+            rounding = roundingDescriptorOf(
+                schema = schema,
+                fields = fields,
+                dynamic = dynamic,
+                dynamicFields = dynamicFieldSchemas,
+                expressions = allowExpensive,
+                derived = MetricSpec.DERIVED in specs,
+            ),
         )
     }
 

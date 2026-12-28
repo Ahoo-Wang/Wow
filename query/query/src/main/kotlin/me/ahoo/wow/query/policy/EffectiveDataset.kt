@@ -29,8 +29,10 @@ import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.SearchMode
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.descriptor.AnalysisDescriptor
 import me.ahoo.wow.query.descriptor.ConstraintDescriptor
 import me.ahoo.wow.query.descriptor.FieldDescriptor
 import me.ahoo.wow.query.descriptor.FieldFilterDescriptor
@@ -43,10 +45,12 @@ import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.descriptor.SensitivityDescriptor
 import me.ahoo.wow.query.descriptor.StreamDescriptor
 import me.ahoo.wow.query.mask.MaskedPaths
+import me.ahoo.wow.query.schema.EXPRESSION_ROUNDING_FUNCTION
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySemanticType
 import me.ahoo.wow.query.schema.versionOf
+import me.ahoo.wow.query.spec.MetricSpec
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
@@ -230,7 +234,7 @@ class EffectiveDataset private constructor(
                 firstLastOrderBy = descriptor.analysis.firstLastOrderBy?.takeUnless { it.isHidden() },
                 windows = descriptor.analysis.windows.takeUnless { decision.hidesGroups }.orEmpty(),
                 hidesGroups = decision.hidesGroups,
-                rounding = filterRounding(descriptor.analysis.rounding),
+                rounding = filterRounding(descriptor.analysis.rounding, descriptor.analysis),
             ),
             fields = descriptor.fields.mapNotNull { fieldUnder(it, it.path.isHidden()) }
                 .map { it.copy(semantic = it.semantic?.without(denied, it.path)) },
@@ -252,8 +256,20 @@ class EffectiveDataset private constructor(
 
     private fun filterRounding(
         rounding: List<NumericRoundingDescriptor>?,
+        analysis: AnalysisDescriptor,
     ): List<NumericRoundingDescriptor>? = rounding?.mapNotNull { entry ->
-        entry.fields.filterNot(::isHiddenPath).takeIf { it.isNotEmpty() }?.let { entry.copy(fields = it) }
+        if (entry.fields.isEmpty()) {
+            val offered = entry.functions.filter { fn ->
+                when (fn) {
+                    EXPRESSION_ROUNDING_FUNCTION -> analysis.expressions
+                    WireNames.of(MetricSpec.DERIVED) -> fn in analysis.metrics
+                    else -> true
+                }
+            }
+            offered.takeIf { it.isNotEmpty() }?.let { entry.copy(functions = it) }
+        } else {
+            entry.fields.filterNot(::isHiddenPath).takeIf { it.isNotEmpty() }?.let { entry.copy(fields = it) }
+        }
     }?.takeIf { it.isNotEmpty() }
 
     private fun filterConstraints(

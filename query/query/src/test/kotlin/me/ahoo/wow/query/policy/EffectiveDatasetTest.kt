@@ -35,12 +35,21 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.QueryCaller
+import me.ahoo.wow.query.dataset.DatasetQueryModelProfile
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.UnavailableDatasetQueryGateway
 import me.ahoo.wow.query.dataset.declaredDefinition
+import me.ahoo.wow.query.descriptor.NumericRoundingDescriptor
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.QueryFieldBindingTemplate
+import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryPathTemplate
+import me.ahoo.wow.query.schema.QueryStorageFacts
+import me.ahoo.wow.query.schema.QueryValueBindings
 import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.describe
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -169,4 +178,65 @@ internal class EffectiveDatasetTest {
             ("hidden" in effective.denied).assert().isTrue()
             calls.assert().isEqualTo(1)
         }
+
+    @Test
+    fun `applyDescriptor preserves offered model-level rounding while filtering hidden fields and unoffered analyses`() {
+        val numericDataset = QueryDataset.of(DatasetName.of("analytics", "scores")) {
+            tenant("tenantId")
+            identity("id")
+            lineage(QueryDatasetLineage.NONE)
+            storage(InMemoryDatasetStorage.binding("scores"))
+            field("id") { types(QueryValueType.STRING) }
+            field("tenantId") { types(QueryValueType.STRING) }
+            field("visible") { types(QueryValueType.DECIMAL) }
+            field("hidden") { types(QueryValueType.DECIMAL) }
+        }
+        val logical = checkNotNull(numericDataset.declaredDefinition())
+        val numericCaps = setOf(QueryCapability.EXACT_MATCH, QueryCapability.AGGREGATE_NUMERIC)
+        val descriptor = QueryStorageFacts.build {
+            listOf("id", "tenantId").forEach { name ->
+                val p = QueryPathTemplate.fromField(QueryField(name))
+                val template = QueryFieldBindingTemplate.of(p, null)
+                binding(p, QueryValueBindings.of(mapOf(QueryCapability.EXACT_MATCH to template), p, p))
+            }
+            listOf("visible", "hidden").forEach { name ->
+                val p = QueryPathTemplate.fromField(QueryField(name))
+                val template = QueryFieldBindingTemplate.of(p, null)
+                binding(p, QueryValueBindings.of(numericCaps.associateWith { template }, p, p))
+            }
+        }.compile(QueryModel.DATASET, logical, DatasetQueryModelProfile(numericDataset)).describe(null, null)
+
+        val effective = EffectiveDataset.of(
+            numericDataset,
+            DatasetPolicyDecision.of(columnActions = mapOf("hidden" to ColumnAction.DENY)),
+            logical,
+        )
+        effective.applyDescriptor(descriptor).analysis.rounding.assert().containsExactly(
+            NumericRoundingDescriptor("double", listOf("stddev", "variance", "percentile"), listOf("visible")),
+            NumericRoundingDescriptor("double", listOf("expression", "derived"), emptyList()),
+        )
+
+        val modelRounding = NumericRoundingDescriptor(
+            "double",
+            listOf("expression", "derived", "future-analysis"),
+            emptyList(),
+        )
+        effective.applyDescriptor(
+            descriptor.copy(analysis = descriptor.analysis.copy(expressions = false, rounding = listOf(modelRounding))),
+        ).analysis.rounding.assert().containsExactly(
+            NumericRoundingDescriptor("double", listOf("derived", "future-analysis"), emptyList()),
+        )
+
+        effective.applyDescriptor(
+            descriptor.copy(
+                analysis = descriptor.analysis.copy(
+                    expressions = false,
+                    metrics = descriptor.analysis.metrics - "derived",
+                    rounding = listOf(
+                        NumericRoundingDescriptor("double", listOf("expression", "derived"), emptyList())
+                    ),
+                ),
+            ),
+        ).analysis.rounding.assert().isNull()
+    }
 }

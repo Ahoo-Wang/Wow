@@ -6157,7 +6157,7 @@
       },
       "wow.NumericRoundingDescriptor" : {
         "type" : "object",
-        "description" : "Plain-field numeric aggregations computed in finite-precision arithmetic whose results can differ from exact arithmetic over stored values; `having` comparisons on listed metrics use the same arithmetic. `variance`, `stddev`, `percentile`, computed expressions, and derived metrics compute in doubles on every backend and are not listed.",
+        "description" : "Aggregations and computed analyses run in finite-precision arithmetic whose results can differ from exact arithmetic over stored values; `having` comparisons on listed metrics use the same arithmetic. Covers backend-rounded plain-field aggregations (`sum`, `avg`, `min`, `max`), per-field statistical aggregations (`stddev`, `variance`, `percentile`), and model-level computed analyses (`expression`, `derived`, with an empty `fields` array) whenever offered.",
         "properties" : {
           "arithmetic" : {
             "type" : "string",
@@ -6168,8 +6168,8 @@
             "type" : "array",
             "items" : {
               "type" : "string",
-              "description" : "A plain-field numeric aggregation function. Known values: `sum`, `avg`, `min`, `max`, `stddev`, `variance`. A later minor may add a value, which a client reads leniently, as one it does not know.",
-              "examples" : [ "sum", "avg", "min", "max", "stddev", "variance" ]
+              "description" : "A numeric aggregation function or model-level computed analysis. Known values: `sum`, `avg`, `min`, `max`, `stddev`, `variance`, `percentile`, `expression`, `derived`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "sum", "avg", "min", "max", "stddev", "variance", "percentile", "expression", "derived" ]
             }
           },
           "fields" : {

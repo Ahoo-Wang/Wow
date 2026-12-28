@@ -233,20 +233,24 @@ data class AnalysisDescriptor(
     @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
     val hidesGroups: Boolean = false,
     /**
-     * Plain-field numeric aggregations (`sum`, `avg`, `min`, `max`) that this backend computes in a finite-precision
-     * arithmetic (`double` or `decimal128`) whose result can differ from exact arithmetic over the stored values, and
-     * whose `having` comparisons run in the same arithmetic. Absent when every plain-field metric is exact.
+     * Aggregations and computed analyses that run in a finite-precision arithmetic (`double` or `decimal128`) whose
+     * result can differ from exact arithmetic over the stored values, and whose `having` comparisons run in the same
+     * arithmetic.
      *
-     * `variance`, `stddev`, `percentile`, computed expressions, and derived metrics are computed in doubles on every
-     * backend and are not listed here.
+     * Lists per-field and dynamic-pattern entries for backend-rounded plain-field aggregations (`sum`, `avg`, `min`,
+     * `max`) alongside the statistical aggregations computed in `double` on every backend (`stddev`, `variance`,
+     * `percentile`) whenever offered, plus a model-level entry (`fields = emptyList()`) for `expression` (when
+     * [expressions] is `true`) and `derived` (when `"derived"` is in [metrics]). Absent when no rounded aggregation
+     * or computed analysis is offered.
      */
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val rounding: List<NumericRoundingDescriptor>? = null,
 )
 
 /**
- * One group of fields and plain-field numeric aggregation functions computed in finite-precision [arithmetic]
- * (`"double"` or `"decimal128"`): a `having` comparison on a listed metric runs in the same arithmetic.
+ * One group of aggregation functions or computed analyses run in finite-precision [arithmetic] (`"double"` or
+ * `"decimal128"`): a `having` comparison on a listed metric runs in the same arithmetic. [fields] lists the logical
+ * field paths (or dynamic `{key}` patterns) affected, or is empty for model-level entries (`expression`, `derived`).
  */
 @InternalWowApi
 data class NumericRoundingDescriptor(
