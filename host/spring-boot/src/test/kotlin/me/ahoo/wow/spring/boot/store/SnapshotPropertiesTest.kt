@@ -16,6 +16,7 @@ package me.ahoo.wow.spring.boot.store
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spring.boot.startHost
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Duration
@@ -69,5 +70,52 @@ class SnapshotPropertiesTest {
         none.message.assert().startsWith(
             "A log read's timeout of PT0S is not between zero and a command's default wait of PT10S.",
         )
+    }
+
+    @Test
+    fun `snapshot backfill throttling properties should map cleanly and refuse invalid values`() {
+        val defaults = SnapshotProperties().options()
+        defaults.backfillMaxConcurrentWrites.assert().isEqualTo(0)
+        defaults.backfillWriteRate.assert().isEqualTo(0)
+        defaults.backfillWriteShare.assert().isEqualTo(1.0)
+
+        val configured = SnapshotProperties().apply {
+            backfill.maxConcurrentWrites = 2
+            backfill.writeRate = 500
+            backfill.writeShare = 0.25
+        }.options()
+        configured.backfillMaxConcurrentWrites.assert().isEqualTo(2)
+        configured.backfillWriteRate.assert().isEqualTo(500)
+        configured.backfillWriteShare.assert().isEqualTo(0.25)
+
+        assertThrows<WowConfigurationException> {
+            SnapshotProperties().apply { backfill.maxConcurrentWrites = -1 }.options()
+        }.key.assert().isEqualTo("wow.snapshot.backfill.max-concurrent-writes")
+
+        assertThrows<WowConfigurationException> {
+            SnapshotProperties().apply { backfill.writeRate = -1 }.options()
+        }.key.assert().isEqualTo("wow.snapshot.backfill.write-rate")
+
+        listOf(0.0, -0.1, 0.0001, 1e-300, 1.1, Double.NaN, Double.MIN_VALUE).forEach { invalid ->
+            assertThrows<WowConfigurationException> {
+                SnapshotProperties().apply { backfill.writeShare = invalid }.options()
+            }.key.assert().isEqualTo("wow.snapshot.backfill.write-share")
+        }
+        SnapshotProperties().apply { backfill.writeShare = 0.001 }.options()
+            .backfillWriteShare.assert().isEqualTo(0.001)
+    }
+
+    @Test
+    fun `a host should bind wow-snapshot-backfill properties into node snapshot options`() {
+        startHost(
+            "wow.snapshot.backfill.max-concurrent-writes" to "2",
+            "wow.snapshot.backfill.write-rate" to "500",
+            "wow.snapshot.backfill.write-share" to "0.25",
+        ).use { host ->
+            val snapshots = host.node.options.snapshots
+            snapshots.backfillMaxConcurrentWrites.assert().isEqualTo(2)
+            snapshots.backfillWriteRate.assert().isEqualTo(500)
+            snapshots.backfillWriteShare.assert().isEqualTo(0.25)
+        }
     }
 }

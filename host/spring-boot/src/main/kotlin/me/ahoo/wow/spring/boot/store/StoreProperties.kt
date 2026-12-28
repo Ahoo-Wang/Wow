@@ -210,6 +210,9 @@ class SnapshotProperties {
     /** How an in-place rebuild rewrites the snapshots. */
     var rebuild: SnapshotRebuildProperties = SnapshotRebuildProperties()
 
+    /** How snapshot backfills throttle their writes to target stores. */
+    var backfill: SnapshotBackfillProperties = SnapshotBackfillProperties()
+
     /** How many snapshots of a partition the snapshot subscriptions write together at most. */
     var writeBatch: Int = SnapshotOptions.DEFAULT_WRITE_BATCH
 
@@ -233,6 +236,30 @@ class SnapshotProperties {
             "A snapshot load's timeout of $loadTimeout is not between zero and a command's default wait of " +
                 "$defaultWaitTimeout."
         }
+        configCheck(
+            backfill.maxConcurrentWrites >= 0,
+            "wow.snapshot.backfill.max-concurrent-writes",
+            backfill.maxConcurrentWrites,
+            "Set 0 for no bound, or 1 or more.",
+        ) {
+            "The concurrent backfill writes are never negative; 0 bounds none."
+        }
+        configCheck(
+            backfill.writeRate >= 0,
+            "wow.snapshot.backfill.write-rate",
+            backfill.writeRate,
+            "Set 0 for no bound, or 1 or more.",
+        ) {
+            "The backfill write rate is never negative; 0 bounds none."
+        }
+        configCheck(
+            SnapshotOptions.isValidBackfillWriteShare(backfill.writeShare),
+            "wow.snapshot.backfill.write-share",
+            backfill.writeShare,
+            "Set a value between ${SnapshotOptions.MIN_BACKFILL_WRITE_SHARE} and 1 (1.0 for unthrottled).",
+        ) {
+            "A backfill takes a share of the time between ${SnapshotOptions.MIN_BACKFILL_WRITE_SHARE} and 1."
+        }
         val every = maintenanceInterval.toKotlinDuration()
         val ttl = maxOf(SnapshotOptions.DEFAULT_TTL, every * TTL_INTERVALS)
         return SnapshotOptions(
@@ -242,7 +269,10 @@ class SnapshotProperties {
             ttl,
             ttl,
             writeBatch,
-            loadTimeout.toKotlinDuration()
+            loadTimeout.toKotlinDuration(),
+            backfillMaxConcurrentWrites = backfill.maxConcurrentWrites,
+            backfillWriteRate = backfill.writeRate,
+            backfillWriteShare = backfill.writeShare,
         )
     }
 
@@ -260,6 +290,36 @@ class SnapshotRebuildProperties {
 
     /** The most pages a rebuild rewrites in one maintenance run. */
     var maxPages: Int = SnapshotOptions.DEFAULT_REBUILD_MAX_PAGES
+}
+
+/** How snapshot backfills throttle their writes to target stores (`wow.snapshot.backfill.*`). */
+@InternalWowApi
+class SnapshotBackfillProperties {
+    /**
+     * The most backfill snapshot write requests run at once on each node, per bounded context, across all backfilling
+     * aggregate types and target stores (including initial backfills of new stores or query copies); 0 bounds none,
+     * leaving each backfill to its store's own concurrency. Divide your shared database target by the node count.
+     * Enabling any backfill throttle bounds in-flight backfill entries to slots times wow.snapshot.write-batch (2 slots
+     * when only write-rate is set, 1 when only write-share is set).
+     */
+    var maxConcurrentWrites: Int = SnapshotOptions.DEFAULT_BACKFILL_MAX_CONCURRENT_WRITES
+
+    /**
+     * The average snapshots a second written by backfills on each node, per bounded context, across all backfilling
+     * aggregate types and target stores (including initial backfills of new stores or query copies), with bursts up to
+     * slots times wow.snapshot.write-batch (2 slots when only write-rate is set, 1 when only write-share is set);
+     * 0 bounds none. Divide your shared database target by the node count and keep it above the live commit rate of
+     * backfilling types so the backfill can catch up.
+     */
+    var writeRate: Int = SnapshotOptions.DEFAULT_BACKFILL_WRITE_RATE
+
+    /**
+     * The wall-time share each active backfill write slot spends writing to its target store on each node, per bounded
+     * context, between 0.001 and 1: after each write it rests so writes take at most this share on average, backing
+     * off as the store slows under live traffic. 1.0 adds no rest. Below 1.0 without max-concurrent-writes, backfills
+     * share one slot per node and context.
+     */
+    var writeShare: Double = SnapshotOptions.DEFAULT_BACKFILL_WRITE_SHARE
 }
 
 /** The in-memory provider's settings, `wow.memory.*`, as each provider has its group (`wow.kafka.*`, `wow.mongo.*`). */

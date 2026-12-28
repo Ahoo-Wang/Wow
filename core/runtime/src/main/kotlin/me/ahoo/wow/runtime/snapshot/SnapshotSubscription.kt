@@ -28,6 +28,7 @@ import me.ahoo.wow.runtime.state.SerializedState
 import me.ahoo.wow.runtime.state.SharedStateOptions
 import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.runtime.state.SharedStates
+import me.ahoo.wow.runtime.subscription.EntryAdmission
 import me.ahoo.wow.runtime.subscription.EntryDecoder
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
@@ -128,6 +129,8 @@ class SnapshotSubscription(
     private val epochOf: ((AggregateType) -> Int)? = null,
     /** Whether this node's model membership is still live; false refuses saves and passing without retry. */
     private val membershipHeld: () -> Boolean = { true },
+    /** Optional pre-attempt admission gate (e.g. backfill pacing, outside handler timeout and abortable on stop). */
+    private val admission: EntryAdmission? = null,
 ) {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val written = LruMap<AggregateRef, Written>(capacity)
@@ -197,6 +200,7 @@ class SnapshotSubscription(
                 writes.resume(partitions)
             }
         },
+        admission = admission,
         handler = ::write,
     )
 

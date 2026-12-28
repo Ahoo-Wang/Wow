@@ -96,6 +96,8 @@ class SnapshotMaintenance(
     /** Shared monotonic claim epoch cache per `(store, type)`. */
     internal val epochs: ClaimEpochs<Pair<String, AggregateType>> = ClaimEpochs { membership.held },
     private val ownsMembership: Boolean = true,
+    internal val backfillThrottle: BackfillThrottle? = BackfillThrottle.of(options, time),
+    private val subscriptionBackfilling: MutableSet<Pair<String, AggregateType>> = ConcurrentHashMap.newKeySet(),
 ) : SnapshotStatus {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val accessSchemas: Map<AggregateType, String> = this.models.mapValues { AccessSchema.of(it.value) }
@@ -106,17 +108,12 @@ class SnapshotMaintenance(
     private val stored: Map<String, Set<AggregateType>> = targets.storesOf(this.models.keys)
     private val tables = ConcurrentHashMap<Pair<String, AggregateType>, SnapshotTable>()
     private val backfills = SnapshotBackfills(
-        context,
-        this.models,
-        targets,
-        kernel,
-        codec,
-        log,
-        progress,
-        options,
-        gate,
+        context, this.models, targets, kernel, codec, log, progress, options, gate,
         epochOf = { store, type -> epochs.get(store to type) },
         membershipHeld = { membership.held },
+        time = time,
+        throttle = backfillThrottle,
+        subscriptionBackfilling = subscriptionBackfilling,
     )
     private val generations = SnapshotGenerations(targets, backfills::freeGeneration)
 

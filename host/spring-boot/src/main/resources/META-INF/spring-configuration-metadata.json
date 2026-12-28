@@ -265,6 +265,11 @@
     "description" : "Where the snapshots are by default, and how the snapshot maintenance runs: `wow.snapshot.*`.",
     "sourceType" : "me.ahoo.wow.spring.boot.WowProperties"
   }, {
+    "name" : "wow.snapshot.backfill",
+    "type" : "me.ahoo.wow.spring.boot.store.SnapshotBackfillProperties",
+    "description" : "How snapshot backfills throttle their writes to target stores.",
+    "sourceType" : "me.ahoo.wow.spring.boot.store.SnapshotProperties"
+  }, {
     "name" : "wow.snapshot.rebuild",
     "type" : "me.ahoo.wow.spring.boot.store.SnapshotRebuildProperties",
     "description" : "How an in-place rebuild rewrites the snapshots.",
@@ -1448,6 +1453,24 @@
     "description" : "How long a shared state is kept at most. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SharedStatesProperties",
     "defaultValue" : "PT1M"
+  }, {
+    "name" : "wow.snapshot.backfill.max-concurrent-writes",
+    "type" : "java.lang.Integer",
+    "description" : "The most backfill snapshot write requests run at once on each node, per bounded context, across all backfilling aggregate types and target stores (including initial backfills of new stores or query copies); 0 bounds none, leaving each backfill to its store's own concurrency. Divide your shared database target by the node count. Enabling any backfill throttle bounds in-flight backfill entries to slots times wow.snapshot.write-batch (2 slots when only write-rate is set, 1 when only write-share is set). Tuning: may change or be removed in a 10.x minor release.",
+    "sourceType" : "me.ahoo.wow.spring.boot.store.SnapshotBackfillProperties",
+    "defaultValue" : 0
+  }, {
+    "name" : "wow.snapshot.backfill.write-rate",
+    "type" : "java.lang.Integer",
+    "description" : "The average snapshots a second written by backfills on each node, per bounded context, across all backfilling aggregate types and target stores (including initial backfills of new stores or query copies), with bursts up to slots times wow.snapshot.write-batch (2 slots when only write-rate is set, 1 when only write-share is set); 0 bounds none. Divide your shared database target by the node count and keep it above the live commit rate of backfilling types so the backfill can catch up. Tuning: may change or be removed in a 10.x minor release.",
+    "sourceType" : "me.ahoo.wow.spring.boot.store.SnapshotBackfillProperties",
+    "defaultValue" : 0
+  }, {
+    "name" : "wow.snapshot.backfill.write-share",
+    "type" : "java.lang.Double",
+    "description" : "The wall-time share each active backfill write slot spends writing to its target store on each node, per bounded context, between 0.001 and 1: after each write it rests so writes take at most this share on average, backing off as the store slows under live traffic. 1.0 adds no rest. Below 1.0 without max-concurrent-writes, backfills share one slot per node and context. Tuning: may change or be removed in a 10.x minor release.",
+    "sourceType" : "me.ahoo.wow.spring.boot.store.SnapshotBackfillProperties",
+    "defaultValue" : 1.0
   }, {
     "name" : "wow.snapshot.load-timeout",
     "type" : "java.time.Duration",

@@ -33,7 +33,9 @@ import kotlin.time.Duration.Companion.seconds
  * With [writesInFlight], the subscriptions run that many writes at once over the store's own
  * [me.ahoo.wow.spi.snapshot.SnapshotStore.writesInFlight]: a seam for measuring the count, bound to no configuration
  * and internal like the constructor; null, the store's. Once the writes follow their backlog it fixes the count,
- * steady and behind alike.
+ * steady and behind alike. Backfill writes across all aggregate types and target stores of a context can be bounded
+ * with [backfillMaxConcurrentWrites] (`0` bounds none), [backfillWriteRate] snapshots a second (`0` bounds none), and
+ * [backfillWriteShare] of wall time per active write slot (`1.0` adds no rest).
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
@@ -50,6 +52,9 @@ class SnapshotOptions @InternalWowApi constructor(
     val loadTimeout: Duration = KernelOptions.DEFAULT_SNAPSHOT_LOAD_TIMEOUT,
     @property:InternalWowApi
     val writesInFlight: Int? = null,
+    val backfillMaxConcurrentWrites: Int = DEFAULT_BACKFILL_MAX_CONCURRENT_WRITES,
+    val backfillWriteRate: Int = DEFAULT_BACKFILL_WRITE_RATE,
+    val backfillWriteShare: Double = DEFAULT_BACKFILL_WRITE_SHARE,
 ) {
     init {
         require(maintenanceInterval.isPositive()) { "The snapshot maintenance runs at a positive interval." }
@@ -60,7 +65,45 @@ class SnapshotOptions @InternalWowApi constructor(
         require(writeBatch >= 1) { "A snapshot write holds at least one snapshot." }
         require(loadTimeout.isPositive()) { "A snapshot load's timeout is positive." }
         require(writesInFlight == null || writesInFlight >= 1) { "The snapshot writes run at least one at a time." }
+        require(backfillMaxConcurrentWrites >= 0) {
+            "The concurrent backfill writes are never negative; 0 bounds none."
+        }
+        require(backfillWriteRate >= 0) {
+            "The backfill write rate is never negative; 0 bounds none."
+        }
+        require(isValidBackfillWriteShare(backfillWriteShare)) {
+            "A backfill takes a share of the time between $MIN_BACKFILL_WRITE_SHARE and 1."
+        }
     }
+
+    /** This [SnapshotOptions] with the given fields replaced: Wow's own copy, left out of the ABI. */
+    @InternalWowApi
+    @Suppress("LongParameterList")
+    fun copyWith(
+        maintenanceInterval: Duration = this.maintenanceInterval,
+        rebuildPageSize: Int = this.rebuildPageSize,
+        rebuildMaxPages: Int = this.rebuildMaxPages,
+        leaseTtl: Duration = this.leaseTtl,
+        memberTtl: Duration = this.memberTtl,
+        writeBatch: Int = this.writeBatch,
+        loadTimeout: Duration = this.loadTimeout,
+        writesInFlight: Int? = this.writesInFlight,
+        backfillMaxConcurrentWrites: Int = this.backfillMaxConcurrentWrites,
+        backfillWriteRate: Int = this.backfillWriteRate,
+        backfillWriteShare: Double = this.backfillWriteShare,
+    ): SnapshotOptions = SnapshotOptions(
+        maintenanceInterval = maintenanceInterval,
+        rebuildPageSize = rebuildPageSize,
+        rebuildMaxPages = rebuildMaxPages,
+        leaseTtl = leaseTtl,
+        memberTtl = memberTtl,
+        writeBatch = writeBatch,
+        loadTimeout = loadTimeout,
+        writesInFlight = writesInFlight,
+        backfillMaxConcurrentWrites = backfillMaxConcurrentWrites,
+        backfillWriteRate = backfillWriteRate,
+        backfillWriteShare = backfillWriteShare,
+    )
 
     @InternalWowApi
     companion object {
@@ -71,6 +114,22 @@ class SnapshotOptions @InternalWowApi constructor(
 
         /** How many snapshots one write of a partition holds at most, by default. */
         const val DEFAULT_WRITE_BATCH: Int = 256
+
+        /** No concurrency cap across backfill subscriptions by default. */
+        const val DEFAULT_BACKFILL_MAX_CONCURRENT_WRITES: Int = 0
+
+        /** No snapshot-per-second rate cap on backfill writes by default. */
+        const val DEFAULT_BACKFILL_WRITE_RATE: Int = 0
+
+        /** Full wall-time share on backfill writes by default (no pause between writes). */
+        const val DEFAULT_BACKFILL_WRITE_SHARE: Double = 1.0
+
+        /** Minimum valid wall-time share for backfill writes (`0.1%`, rest multiplier at most `999x`). */
+        const val MIN_BACKFILL_WRITE_SHARE: Double = 0.001
+
+        /** Whether [share] is in `[MIN_BACKFILL_WRITE_SHARE, 1.0]`. */
+        fun isValidBackfillWriteShare(share: Double): Boolean =
+            share >= MIN_BACKFILL_WRITE_SHARE && share <= 1.0
     }
 }
 
