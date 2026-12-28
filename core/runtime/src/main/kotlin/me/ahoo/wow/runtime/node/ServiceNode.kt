@@ -374,8 +374,8 @@ class ServiceNode @InternalWowApi constructor(
     @InternalWowApi
     val unmodelledLogTypes: List<AggregateType> get() = assembly.unmodelled.current
 
-    /** Whether the fatal step-out scope is still active; false once stopped. */
-    internal val isSteppingActive: Boolean get() = lifecycle.isSteppingActive
+    /** The node's own coroutine scopes still active, by name; none once stopped. */
+    internal val activeScopes: Set<String> get() = lifecycle.activeScopes
 
     /** The parts of [context]. */
     @InternalWowApi

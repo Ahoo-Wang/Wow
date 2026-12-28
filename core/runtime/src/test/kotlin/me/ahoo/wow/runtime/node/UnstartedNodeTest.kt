@@ -101,6 +101,8 @@ class UnstartedNodeTest : ServiceNodeFixtures() {
         assertThrows<IllegalStateException> { node.start() }
 
         node.state.assert().isEqualTo(ServiceNode.State.STOPPED)
+        // The scope that undid the start ended with it, as the others did (#11539).
+        node.activeScopes.assert().isEmpty()
         node.gateway.execute(deposit(id = "a-1")).error?.code.assert().isEqualTo(FrameworkCodes.NODE_CLOSING)
     }
 

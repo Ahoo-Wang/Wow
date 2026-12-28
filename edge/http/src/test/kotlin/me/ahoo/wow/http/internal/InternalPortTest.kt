@@ -70,6 +70,34 @@ class InternalPortTest {
     }
 
     @Test
+    fun `stopping a port not bound should do nothing, and say nothing (#11539)`() {
+        val port = InternalPort.of(
+            InternalPortSettings(port = 0, bindHost = "127.0.0.1"),
+            coRouter { GET("/ping") { ServerResponse.ok().buildAndAwait() } },
+        )
+        val logger = org.slf4j.LoggerFactory.getLogger("me.ahoo.wow.http.internal") as ch.qos.logback.classic.Logger
+        val previousLevel = logger.level
+        val appender = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>().apply { start() }
+        fun stops(): Int = appender.list.count { it.formattedMessage == "Wow internal port stopped." }
+        logger.level = ch.qos.logback.classic.Level.INFO
+        logger.addAppender(appender)
+        try {
+            // Never bound, as when the start failed before it: its bean is destroyed all the same.
+            port.stop()
+            stops().assert().isEqualTo(0)
+
+            port.start()
+            port.stop()
+            port.stop()
+            stops().assert().isEqualTo(1)
+            port.isRunning.assert().isFalse()
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = previousLevel
+        }
+    }
+
+    @Test
     fun `a request whose body stalls should not hold the port's stop, which closes it (#6958)`() {
         val port = InternalPort.of(
             InternalPortSettings(port = 0, bindHost = "127.0.0.1"),
