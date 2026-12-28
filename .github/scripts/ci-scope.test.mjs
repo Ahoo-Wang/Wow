@@ -1947,7 +1947,7 @@ test('every external fixture read by Kotlin tests is declared as a portable Grad
 
   // 4. :spring-boot KeyLevelTest walks all examples/ and platform/ configs (including non-subproject e2e configs and .tpl)
   {
-    const { buildPath, blocks } = readInputBlocks(':spring-boot', 'test');
+    const { buildPath, blocks } = readInputBlocks(':spring-boot', 'auditTest');
     const shippedBlock = blocks.find(block =>
       block.includes('"shippedConfigs"'),
     );
@@ -1974,7 +1974,7 @@ test('every external fixture read by Kotlin tests is declared as a portable Grad
       excludes.every(p => allowedShippedExcludes.has(p));
     if (!valid) {
       problems.push(
-        `${buildPath} (:spring-boot:test) shippedConfigs must cover all examples/ and platform/ yaml/yml/properties/tpl files with PathSensitivity.RELATIVE`,
+        `${buildPath} (:spring-boot:auditTest) shippedConfigs must cover all examples/ and platform/ yaml/yml/properties/tpl files with PathSensitivity.RELATIVE`,
       );
     }
   }
@@ -2045,6 +2045,48 @@ test('non-TypeScript external files read by Kotlin unit tests run their owning J
         { checkShards: ['host', 'apps', 'rest'], integrationShards: [] },
         paths.join(' + '),
       );
+    // The HTTP reference is read by audits alone: the standalone job runs them,
+    // and with the JVM jobs on, their shards do.
+    const http = `documentation/docs/${locale}/reference/http.md`;
+    const light = scopes([http]);
+    assert.equal(light.documentedQueries, true, http);
+    assert.equal(light.architecture, true, http);
+    assert.equal(light.jvm, false, http);
+    assert.deepEqual(
+      jvmShards([web, http]),
+      { checkShards: ['host', 'rest'], integrationShards: [] },
+      http,
+    );
+  }
+});
+
+test('the architecture job runs each scope it stands in for, in one Gradle run', () => {
+  const text = readFileSync(
+    new URL('../workflows/ci.yml', import.meta.url),
+    'utf8',
+  );
+  const job = text.slice(
+    text.indexOf('\n  architecture:\n'),
+    text.indexOf('\n  integration:\n'),
+  );
+  assert.equal(job.match(/\.\/gradlew /g).length, 1);
+  for (const [variable, output, tasks] of [
+    ['ARCHITECTURE', 'architecture', ':architecture:test'],
+    [
+      'DOCUMENTED_QUERIES',
+      'documented-queries',
+      ':http:auditTest :query-tck:auditTest',
+    ],
+    ['DEPLOY_KEYS', 'deploy-keys', ':spring-boot:auditTest'],
+  ]) {
+    assert.ok(
+      job.includes(`${variable}: \${{ needs.scope.outputs.${output} }}`),
+      variable,
+    );
+    assert.ok(
+      job.includes(`if [ "$${variable}" = true ]; then tasks+=(${tasks}); fi`),
+      variable,
+    );
   }
 });
 

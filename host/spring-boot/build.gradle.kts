@@ -95,9 +95,10 @@ configurations.matching { it.name.startsWith("integrationTest") }.configureEach 
     exclude(group = "org.springframework.boot", module = "spring-boot-mongodb")
 }
 
-// ConfigurationKeysTest and KeyLevelTest read shipped manifests and configs (#6983, #10497): a change of them alone
-// runs the tests again, rather than leaving the cached result of the files before it.
-tasks.named<Test>("test") {
+// ConfigurationKeysTest, KeyLevelTest and KeyNamingTest read shipped manifests, configs and configuration metadata
+// (#6983, #10497, #6984): a change of them alone runs the tests again, rather than leaving the cached result of the
+// files before it.
+tasks.named<Test>("auditTest") {
     inputs.files(rootProject.fileTree("deploy") { include("**/*.yaml", "**/*.yml", "**/*.tpl", "**/*.properties") })
         .withPropertyName("deployManifests").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
     inputs.files(

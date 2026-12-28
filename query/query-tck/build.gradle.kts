@@ -11,10 +11,18 @@ dependencies {
     implementation("me.ahoo.test:fluent-assert-core")
 }
 
+// The contract specs hold the in-memory backend's rounding to the reference page (ReferenceRoundingTable).
+tasks.named<Test>("test") {
+    inputs.files(rootProject.fileTree("documentation/docs") { include("*/reference/query-language.md") })
+        .withPropertyName("queryLanguageReference")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .ignoreEmptyDirectories()
+    systemProperty("wow-test.repository.root", projectDir.toPath().relativize(rootDir.toPath()).toString())
+}
+
 // BackendNumbersReferenceTest reads the query language reference and each query backend's contract subclass: declare
 // them as inputs, so a changed page or list runs it again instead of reusing a cached result.
-tasks.named<Test>("test") {
-    val root = rootDir
+tasks.named<Test>("auditTest") {
     val scannedModules = listOf(
         "query/query",
         "backends/postgres",
@@ -37,5 +45,5 @@ tasks.named<Test>("test") {
             )
         },
     ).withPropertyName("backendNumbers").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
-    systemProperty("wow-test.repository.root", projectDir.toPath().relativize(root.toPath()).toString())
+    systemProperty("wow-test.repository.root", projectDir.toPath().relativize(rootDir.toPath()).toString())
 }

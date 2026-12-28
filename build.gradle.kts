@@ -20,6 +20,7 @@ import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
+import org.gradle.api.tasks.TaskProvider
 import org.gradle.api.logging.Logger
 import org.gradle.api.tasks.testing.TestDescriptor
 import org.gradle.api.tasks.testing.TestListener
@@ -510,6 +511,24 @@ fun Project.readJackson(source: String, vararg declared: Dependency): String {
 val SPRINGDOC_JACKSON_CLASSPATH = "springdocJacksonTestRuntimeClasspath"
 val SPRINGDOC_JACKSON_TEST = "testOnSpringdocJackson"
 
+// The tests that hold files of the whole repository (documentation, shipped configurations, other modules' sources) to
+// the code run in a task of their own, so that a change of those files alone leaves the module's unit tests cached.
+val AUDIT_TEST = "auditTest"
+val AUDIT_SPRINGDOC_JACKSON_TEST = "auditTestOnSpringdocJackson"
+val UNIT_TEST_TASKS = setOf(JavaPlugin.TEST_TASK_NAME, SPRINGDOC_JACKSON_TEST)
+val AUDIT_TEST_TASKS = setOf(AUDIT_TEST, AUDIT_SPRINGDOC_JACKSON_TEST)
+val auditTests: Map<Project, List<String>> = listOf(
+    ":http" to listOf("me/ahoo/wow/http/HttpReferenceTest", "me/ahoo/wow/http/query/DocumentedQueriesTest"),
+    ":query" to listOf("me/ahoo/wow/query/BackendHelperGuardrailTest"),
+    ":query-tck" to listOf("me/ahoo/wow/query/tck/BackendNumbersReferenceTest"),
+    ":spring-boot" to listOf(
+        "me/ahoo/wow/spring/boot/KeyLevelTest",
+        "me/ahoo/wow/spring/boot/KeyNamingTest",
+        "me/ahoo/wow/spring/boot/config/ConfigurationKeysTest",
+    ),
+).mapNotNull { (path, classes) -> findProject(path)?.let { it to classes } }.toMap()
+ext.set("auditTestProjects", auditTests.keys)
+
 // The classpaths the build resolves for Wow's own code: every resolvable configuration (the source sets' compile and
 // runtime classpaths, KSP's, the fixtures', `wowTools`, detekt's plugins, ...) but the tools' own (the Kotlin
 // compiler's, Dokka's, JaCoCo's, the detekt CLI's, the TestKit's plugin classpath and the fixtures' external modules),
@@ -708,15 +727,16 @@ configure(libraryProjects) {
     apply<TestRetryPlugin>()
     tasks.withType<Test> {
         useJUnitPlatform()
-        if (name == JavaPlugin.TEST_TASK_NAME || name == SPRINGDOC_JACKSON_TEST) {
-            // Skip Reactor Netty's default 2s shutdown quiet period in unit tests; integrationTest keeps the default.
+        if (name in UNIT_TEST_TASKS + AUDIT_TEST_TASKS) {
+            // Skip Reactor Netty's default 2s shutdown quiet period in unit and audit tests; integrationTest keeps the
+            // default.
             systemProperty("reactor.netty.ioShutdownQuietPeriod", "0")
-            if (project !in gradlePluginProjects) {
-                val maxTestForks = providers.gradleProperty("wow.test.maxParallelForks").orNull?.toIntOrNull()
-                    ?: providers.environmentVariable("WOW_TEST_MAX_PARALLEL_FORKS").orNull?.toIntOrNull()
-                    ?: 4
-                maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, maxTestForks.coerceAtLeast(1))
-            }
+        }
+        if (project !in gradlePluginProjects && name in UNIT_TEST_TASKS) {
+            val maxTestForks = providers.gradleProperty("wow.test.maxParallelForks").orNull?.toIntOrNull()
+                ?: providers.environmentVariable("WOW_TEST_MAX_PARALLEL_FORKS").orNull?.toIntOrNull()
+                ?: 4
+            maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, maxTestForks.coerceAtLeast(1))
         }
         testLogging {
             exceptionFormat = TestExceptionFormat.FULL
@@ -804,6 +824,27 @@ configure(pokoProjects) {
     }
 }
 
+configure(auditTests.keys) {
+    val classes = auditTests.getValue(this)
+    // Without this, a renamed class would match nothing, and Gradle would skip the task without an error.
+    classes.forEach {
+        require(file("src/test/kotlin/$it.kt").isFile) { "$path has no audit test $it: update auditTests" }
+    }
+    // The class and its nested, companion and anonymous classes.
+    val classFiles = classes.flatMap { listOf("$it.class", "$it\$*.class") }
+    val testSources = extensions.getByType<SourceSetContainer>().named(SourceSet.TEST_SOURCE_SET_NAME)
+    val auditTest = tasks.register<Test>(AUDIT_TEST) {
+        description = "Runs the tests that hold the repository's files to this module's code."
+        group = LifecycleBasePlugin.VERIFICATION_GROUP
+        shouldRunAfter(tasks.named(JavaPlugin.TEST_TASK_NAME))
+        testClassesDirs = testSources.get().output.classesDirs
+        classpath = testSources.get().runtimeClasspath
+        include(classFiles)
+    }
+    tasks.named<Test>(JavaPlugin.TEST_TASK_NAME) { exclude(classFiles) }
+    tasks.named(LifecycleBasePlugin.CHECK_TASK_NAME) { dependsOn(auditTest) }
+}
+
 // The modules whose tests hold Wow's codecs run them twice in `check`: on Boot's Jackson (`test`), and on the one a
 // `platform(...)` application with springdoc resolves ([readSpringdocJackson]), as an application runs Wow's jars,
 // compiled against Boot's (#6657). The second suite is `test` with its classpath's Jackson moved, and nothing else;
@@ -840,23 +881,45 @@ configure(jacksonTestProjects) {
         val springdoc = provider { readSpringdocJackson() }
         onlyIf("springdoc's Jackson is another than Boot's") { springdoc.get() != boot.get() }
     }
-    // The module's own `test`, as its build script configured it, on the other classpath: copied once that script ran.
-    afterEvaluate {
-        val test = tasks.named<Test>(JavaPlugin.TEST_TASK_NAME).get()
-        springdocTest.configure {
-            testClassesDirs = test.testClassesDirs
-            classpath = test.classpath - testRuntime.get() + springdocRuntime.get()
-            systemProperties(test.systemProperties)
-            // JaCoCo's agent excepted, which JaCoCo gives every test task, writing its own task's coverage.
-            jvmArgumentProviders.addAll(
-                test.jvmArgumentProviders.filterNot { it.javaClass.name.startsWith("org.gradle.testing.jacoco.") },
-            )
-            inputs.files(test.inputs.files).withPropertyName("testInputs")
-                .withPathSensitivity(PathSensitivity.RELATIVE)
-                .ignoreEmptyDirectories()
+    // The audits as well, so that no test loses its second leg.
+    val springdocAudit = if (this in auditTests) {
+        tasks.register<Test>(AUDIT_SPRINGDOC_JACKSON_TEST) {
+            description = "Runs the audit tests on the Jackson springdoc lifts a platform(...) application to."
+            group = LifecycleBasePlugin.VERIFICATION_GROUP
+            shouldRunAfter(tasks.named(AUDIT_TEST))
+            extensions.configure<JacocoTaskExtension> {
+                isEnabled = false
+            }
+            val boot = provider { readBootJackson() }
+            val springdoc = provider { readSpringdocJackson() }
+            onlyIf("springdoc's Jackson is another than Boot's") { springdoc.get() != boot.get() }
         }
+    } else {
+        null
     }
-    tasks.named(LifecycleBasePlugin.CHECK_TASK_NAME) { dependsOn(springdocTest) }
+    // The module's own task, as its build script configured it, on the other classpath: copied once that script ran.
+    afterEvaluate {
+        fun TaskProvider<Test>.repeats(name: String) {
+            val source = tasks.named<Test>(name).get()
+            configure {
+                testClassesDirs = source.testClassesDirs
+                classpath = source.classpath - testRuntime.get() + springdocRuntime.get()
+                setIncludes(source.includes)
+                setExcludes(source.excludes)
+                systemProperties(source.systemProperties)
+                // JaCoCo's agent excepted, which JaCoCo gives every test task, writing its own task's coverage.
+                jvmArgumentProviders.addAll(
+                    source.jvmArgumentProviders.filterNot { it.javaClass.name.startsWith("org.gradle.testing.jacoco.") },
+                )
+                inputs.files(source.inputs.files).withPropertyName("testInputs")
+                    .withPathSensitivity(PathSensitivity.RELATIVE)
+                    .ignoreEmptyDirectories()
+            }
+        }
+        springdocTest.repeats(JavaPlugin.TEST_TASK_NAME)
+        springdocAudit?.repeats(AUDIT_TEST)
+    }
+    tasks.named(LifecycleBasePlugin.CHECK_TASK_NAME) { dependsOn(listOfNotNull(springdocTest, springdocAudit)) }
 }
 
 // A hung unit test in the `runtime` check shard (`:runtime`, `:observability`, `:cocache`, `:spring-cloud`,
@@ -936,6 +999,7 @@ tasks.register("allLocalTest") {
     description = "Runs all local-safe tests."
     group = LifecycleBasePlugin.VERIFICATION_GROUP
     dependsOn(localTestProjects.map { it.tasks.named("test") })
+    dependsOn(auditTests.keys.map { it.tasks.named(AUDIT_TEST) })
 }
 
 // The root `check` (`./gradlew :check`, CI's check job): `check` of every module compiles it and runs its unit tests

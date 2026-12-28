@@ -55,6 +55,18 @@ class PortableTestInputsTest {
             .describedAs(":compiler:test captured jvmArgs")
             .contains("--add-opens=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED")
 
+        // Unit and audit tests skip Reactor Netty's shutdown quiet period; the integration tests keep its default.
+        CONTROL_TASKS.filter { path -> UNIT_AND_AUDIT_TASKS.any { path.endsWith(it) } }.forEach { path ->
+            tasksByPath.getValue(path).systemProperties[QUIET_PERIOD].assert()
+                .describedAs("$path captured $QUIET_PERIOD")
+                .isEqualTo("0")
+        }
+        CONTROL_TASKS.filter { it.endsWith(":integrationTest") }.forEach { path ->
+            tasksByPath.getValue(path).systemProperties[QUIET_PERIOD].assert()
+                .describedAs("$path captured $QUIET_PERIOD")
+                .isNull()
+        }
+
         // Positive control: verify the real rootDir and gradleUserHomeDir canaries (systemProperties and jvmArg)
         // redacted by build.gradle.kts are caught by PortableTestInputsRules.
         PortableTestInputsRules.findViolations(listOf(parsed.canary)).assert()
@@ -189,6 +201,9 @@ class PortableTestInputsTest {
 
     private companion object {
         const val SNAPSHOT_PROPERTY = "wow-test.portable-inputs.snapshot"
+        const val QUIET_PERIOD = "reactor.netty.ioShutdownQuietPeriod"
+        val UNIT_AND_AUDIT_TASKS =
+            listOf(":test", ":testOnSpringdocJackson", ":auditTest", ":auditTestOnSpringdocJackson")
         val CONTROL_TASKS = listOf(
             ":architecture:test",
             ":architecture:signatureTest",
@@ -200,13 +215,19 @@ class PortableTestInputsTest {
             ":elasticsearch:integrationTest",
             ":eshop-basket-server:test",
             ":gradle-plugin:test",
+            ":http:auditTest",
+            ":http:auditTestOnSpringdocJackson",
             ":manifest-tools:test",
+            ":query:auditTest",
+            ":query:auditTestOnSpringdocJackson",
+            ":query-tck:auditTest",
             ":query-tck:test",
             ":runtime:test",
             ":runtime:testOnSpringdocJackson",
             ":simulation:test",
             ":spi:test",
             ":spi:testOnSpringdocJackson",
+            ":spring-boot:auditTest",
         )
     }
 }

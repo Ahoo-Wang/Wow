@@ -42,6 +42,8 @@ val libraryProjects = (rootProject.ext.get("libraryProjects") as Iterable<Projec
 val localTestProjects = (rootProject.ext.get("localTestProjects") as Iterable<Project>) - e2eBenchmarkProjects
 @Suppress("UNCHECKED_CAST")
 val integrationTestProjects = rootProject.ext.get("integrationTestProjects") as Iterable<Project>
+@Suppress("UNCHECKED_CAST")
+val auditTestProjects = (rootProject.ext.get("auditTestProjects") as Iterable<Project>).toSet()
 
 dependencies {
     libraryProjects.forEach {
@@ -57,9 +59,15 @@ reporting {
     }
 }
 
+// The unit layer is `test` and, in the modules that have one, `auditTest`.
 fun testTasks(projects: Iterable<Project>, taskName: String): List<TaskProvider<Test>> {
-    return projects.map { project ->
-        project.tasks.named<Test>(taskName)
+    return projects.flatMap { project ->
+        val names = if (taskName == "test" && project in auditTestProjects) {
+            listOf(taskName, "auditTest")
+        } else {
+            listOf(taskName)
+        }
+        names.map { project.tasks.named<Test>(it) }
     }
 }
 
