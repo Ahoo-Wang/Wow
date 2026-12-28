@@ -41,6 +41,7 @@ import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.runtime.health.HealthStatus
 import me.ahoo.wow.runtime.health.NodeHealth
 import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.spring.boot.store.HostBackends
 import me.ahoo.wow.test.answeringCommandClient
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -373,6 +374,8 @@ class CatalogWorkerLoopsTest {
                     catalog,
                     properties,
                     providerOf(node),
+                    // The node's own lease store: alone in its service, it owns the partition whose owner checks.
+                    providerOf(catalogNode.context.getBean(HostBackends::class.java)),
                 )
                 watcher.start()
                 try {

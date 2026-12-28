@@ -20,9 +20,11 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
@@ -44,6 +46,10 @@ import java.time.Duration
  * `SELECT` on those two tables it checks nothing, and says so once (once a `wow_catalog` table exists). It reads the
  * server the catalog is connected to, not a cluster's others; with no trusted writer no row is adopted, and there is
  * nothing to check.
+ *
+ * Of the nodes of the service one checks, the one [isLeader] says; the others ask the server nothing. A database without
+ * `wow_catalog` is asked about again after `metadataTtl` ([DEFAULT_METADATA_TTL]), or once `system.tables` lists the
+ * table.
  */
 @OptIn(InternalWowApi::class)
 class CatalogInserterWatcher internal constructor(
@@ -51,6 +57,12 @@ class CatalogInserterWatcher internal constructor(
     private val trusted: Set<String>,
     private val launch: (loop: String, round: suspend () -> Boolean) -> Job,
     private val interval: Duration,
+    /** Whether this node is the one that checks, asked at each look. */
+    private val isLeader: suspend () -> Boolean = { true },
+    /** Releases this node's watch lease on graceful stop so another node takes over promptly. */
+    private val releaseLeader: suspend () -> Unit = {},
+    metadataTtl: Duration = DEFAULT_METADATA_TTL,
+    clock: () -> Long = System::nanoTime,
     private val readRows: suspend (sql: String, parameters: Map<String, Any>) -> List<JsonNode>,
 ) : SmartLifecycle {
     constructor(
@@ -59,13 +71,23 @@ class CatalogInserterWatcher internal constructor(
         trusted: Set<String>,
         launch: (loop: String, round: suspend () -> Boolean) -> Job,
         interval: Duration = DEFAULT_INTERVAL,
+        isLeader: suspend () -> Boolean = { true },
+        releaseLeader: suspend () -> Unit = {},
     ) : this(
         databases = databases,
         trusted = trusted,
         launch = launch,
         interval = interval,
+        isLeader = isLeader,
+        releaseLeader = releaseLeader,
+        metadataTtl = DEFAULT_METADATA_TTL,
+        clock = System::nanoTime,
         readRows = { sql, params -> ClickHouseDatasetWarehouse.readJsonRows(client, sql, params) },
     )
+
+    init {
+        require(!metadataTtl.isNegative) { "The catalog metadata TTL is never negative." }
+    }
 
     /** Health state of the insert-grants watcher, read concurrently by Actuator without querying ClickHouse. */
     data class HealthSnapshot(
@@ -81,7 +103,8 @@ class CatalogInserterWatcher internal constructor(
         val failingCatalogDatabases: List<String> = emptyList(),
     )
 
-    private val presence = ClickHouseCatalogPresence(metadataTtl = Duration.ZERO) { sql, params -> rows(sql, params) }
+    private val presence =
+        ClickHouseCatalogPresence(metadataTtl = metadataTtl, clock = clock) { sql, params -> rows(sql, params) }
 
     /** What was last warned of each database, and why the grants could not be read at the last look, if they were not. */
     private val warned = HashMap<String, Map<String, InsertGrants.Access>>()
@@ -109,11 +132,18 @@ class CatalogInserterWatcher internal constructor(
     /** Returns the latest immutable health snapshot of this watcher. */
     fun healthSnapshot(): HealthSnapshot = health
 
-    /** Looks at the grants once, and answers what it warned of: nothing that it warned of before. */
+    /**
+     * Looks at the grants once, and answers what it warned of: nothing that it warned of before. A node that does not
+     * check ([isLeader]) looks at nothing.
+     */
     suspend fun look(): List<String> {
         if (trusted.isEmpty()) return emptyList()
         var prefixWarnings: List<String> = emptyList()
         val said = try {
+            if (!isLeader()) {
+                standBy()
+                return emptyList()
+            }
             val classification = classifyCatalogDatabases()
             prefixWarnings = collectVisibilityWarnings(classification)
             auditPresentDatabases(classification, prefixWarnings)
@@ -128,6 +158,19 @@ class CatalogInserterWatcher internal constructor(
         }
         said.forEach { logger.warn { it } }
         return said
+    }
+
+    /** Forgets what was found: another node checks and says it, and this one says it again if it takes over. */
+    private fun standBy() {
+        presence.invalidateAll()
+        warned.clear()
+        warnedHidden.clear()
+        warnedProbeErrors.clear()
+        activeWarnedDatabases = emptyList()
+        activeHiddenDatabases = emptyList()
+        activeFailingDatabases = emptyList()
+        unread = null
+        publishHealth(grantsReadable = null, grantsError = null)
     }
 
     private fun collectVisibilityWarnings(classification: CatalogDatabaseClassification): List<String> {
@@ -280,19 +323,46 @@ class CatalogInserterWatcher internal constructor(
     override fun start() {
         if (isRunning) return
         job = launch(WORKER) {
-            withContext(Dispatchers.IO) {
-                try {
-                    look()
-                } catch (cancelled: CancellationException) {
-                    currentCoroutineContext().ensureActive()
-                    logger.warn {
-                        "The catalog inserter check was cancelled before finishing " +
-                            "(${cancelled.javaClass.simpleName}); it looks again in $interval."
+            try {
+                withContext(Dispatchers.IO) {
+                    try {
+                        look()
+                    } catch (cancelled: CancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        // Not this loop's own cancellation: the grants were not read.
+                        unread = Unread.FAILED
+                        publishHealth(grantsReadable = false, grantsError = cancelled.javaClass.name)
+                        logger.warn {
+                            "The catalog inserter check was cancelled before finishing " +
+                                "(${cancelled.javaClass.simpleName}); it looks again in $interval."
+                        }
                     }
                 }
+                delay(interval.toMillis())
+                true
+            } catch (cancelled: CancellationException) {
+                if (!currentCoroutineContext().isActive) {
+                    releaseOnStop()
+                }
+                throw cancelled
             }
-            delay(interval.toMillis())
-            true
+        }
+    }
+
+    private suspend fun releaseOnStop() {
+        withContext(NonCancellable + Dispatchers.IO) {
+            try {
+                releaseLeader()
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Shutdown release is best-effort; lease expires on TTL.
+                failure: Exception,
+            ) {
+                Fatals.fatalIn(failure)?.let { throw it }
+                logger.warn {
+                    "Could not release the catalog inserters lease on stop (${failure.javaClass.simpleName}); " +
+                        "it expires on its TTL."
+                }
+            }
         }
     }
 
@@ -310,6 +380,14 @@ class CatalogInserterWatcher internal constructor(
         /** How often the grants are read. */
         @JvmField
         val DEFAULT_INTERVAL: Duration = Duration.ofMinutes(5)
+
+        /**
+         * How long a database is known to have no `wow_catalog` before the server is asked again. One that
+         * `system.tables` lists is seen at the next look whatever this is; a grant-hidden one created since is found
+         * within this window.
+         */
+        @JvmField
+        val DEFAULT_METADATA_TTL: Duration = Duration.ofMinutes(10)
         private const val ACCESS_DENIED_CODE = "ACCESS_DENIED"
         private const val TABLE = ClickHouseCatalog.TABLE
         private val logger = KotlinLogging.logger {}

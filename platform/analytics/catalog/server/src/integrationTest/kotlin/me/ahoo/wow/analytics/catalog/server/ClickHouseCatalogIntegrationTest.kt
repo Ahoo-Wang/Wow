@@ -17,18 +17,23 @@ import com.clickhouse.client.api.Client
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
+import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.SourceKind
 import me.ahoo.wow.analytics.catalog.api.source.SourceReference
+import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogTrust
 import me.ahoo.wow.analytics.catalog.domain.warehouse.TrustedWriters
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.tck.containers.WowContainers
+import me.ahoo.wow.test.answeringCommandClient
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.assertThrows
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 
 /**
@@ -188,11 +193,47 @@ class ClickHouseCatalogIntegrationTest {
                 execute("ALTER TABLE $dbB.plain ADD COLUMN note String DEFAULT ''")
                 val afterAlter = multi.okSnapshot(dbB).tables.single { it.name == "plain" }.columns
                 afterAlter.assert().isNotEqualTo(beforeColumns)
+
+                // UUID-only wow_catalog claim (different table name, same table_uuid) attaches uuid=... to the live
+                // table's change token for both an analyst table (no own row) and a default-access Wow table.
+                val partUuid = checkNotNull(multi.table(dbA, "part")).uuid
+                execute(
+                    "INSERT INTO $dbA.wow_catalog (format, `database`, `table`, table_uuid, fingerprint, access) " +
+                        "VALUES (1, '$dbA', 'part_former_name', '$partUuid', 'fp-uuid-claim', 'policy')",
+                )
+                val afterUuidClaim = multi.watchSnapshot().getValue(dbA)
+                afterUuidClaim.failure.assert().isNull()
+                afterUuidClaim.changes["part"].assert().isNotNull()
+                afterUuidClaim.changes.getValue("part").assert().contains("uuid=")
+
+                // Even when a table also has its own default-access row, a UUID-only claim under another name keeps uuid=.
+                execute(
+                    "INSERT INTO $dbA.wow_catalog (format, `database`, `table`, table_uuid, fingerprint, access) " +
+                        "VALUES (1, '$dbA', 'part', '$partUuid', 'fp-part-own', 'default')",
+                )
+                val afterOwnAndUuid = multi.watchSnapshot().getValue(dbA)
+                afterOwnAndUuid.failure.assert().isNull()
+                afterOwnAndUuid.changes.getValue("part").assert().contains("|uuid=")
             } finally {
                 execute("DROP DATABASE IF EXISTS $dbA")
                 execute("DROP DATABASE IF EXISTS $dbB")
             }
         }
+
+    @Test
+    fun `watchSnapshot clears columns fingerprint when a column name contains a newline`(): Unit = runBlocking {
+        val db = "watch_snap_weird_col"
+        execute("DROP DATABASE IF EXISTS $db")
+        execute("CREATE DATABASE $db")
+        try {
+            execute("CREATE TABLE $db.weird_col (`a String\nb` Int8) ENGINE = MergeTree ORDER BY tuple()")
+            val single = ClickHouseWarehouseCatalog(client, "warehouse", listOf(db))
+            val weirdInfo = single.okSnapshot(db).tables.single { it.name == "weird_col" }
+            weirdInfo.columns.assert().isEmpty()
+        } finally {
+            execute("DROP DATABASE IF EXISTS $db")
+        }
+    }
 
     @Test
     fun `the catalog should list the tables and views, read their columns and the Sink's rows`(): Unit = runBlocking {
@@ -253,6 +294,77 @@ class ClickHouseCatalogIntegrationTest {
         after.columns.assert().isNotEqualTo(before.columns).isNotEmpty()
         execute("DROP TABLE $DATABASE.altered")
     }
+
+    @Test
+    fun `the digests ClickHouse lists should be the catalog's own, so a restart syncs only what changed`(): Unit =
+        runBlocking {
+            val db = "held_sources"
+            execute("DROP DATABASE IF EXISTS $db")
+            execute("CREATE DATABASE $db")
+            execute("CREATE TABLE $db.wow_catalog AS $DATABASE.wow_catalog")
+            execute(
+                "CREATE TABLE $db.orders (id String, `net amount` Nullable(Decimal(18, 2)), " +
+                    "line Tuple(sku String, count UInt8)) ENGINE = ReplacingMergeTree ORDER BY id",
+            )
+            val watched = ClickHouseWarehouseCatalog(client, "warehouse", listOf(db))
+            val table = checkNotNull(watched.table(db, "orders"))
+            fun append(fingerprint: String) = execute(
+                "INSERT INTO $db.wow_catalog (format, `database`, `table`, table_uuid, context, fingerprint, access) " +
+                    "VALUES (1, '$db', 'orders', '${table.uuid}', 'shop', '$fingerprint', 'default')",
+            )
+            val held = HeldCatalogSource(
+                table = "orders",
+                tableUuid = table.uuid,
+                tableEngine = table.tableEngine,
+                readState = table.readMode.name,
+                columnsHash = CatalogTrust.columnsHash(table.columns),
+                kind = SourceKind.WOW,
+                enrichment = WowEnrichment(
+                    service = "shop-service",
+                    context = "shop",
+                    aggregate = "order",
+                    role = "state",
+                    ownership = "tenant",
+                    fingerprint = "fp-1",
+                    writer = container.username,
+                    writtenAt = "",
+                    access = "default",
+                ),
+            )
+            val commands = answeringCommandClient { call ->
+                val tenantId = call.caller!!.tenantId
+                call.committed(ref = AnalyticsCatalogContract.Source.ref(tenantId, call.request.aggregateId!!))
+            }
+            val sources = object : CatalogSources {
+                override suspend fun present(connection: String, database: String): Set<String> = setOf("orders")
+
+                override suspend fun held(connection: String, database: String): Map<String, HeldCatalogSource?> =
+                    mapOf("orders" to held)
+            }
+            suspend fun syncedAtStart(): Int = CatalogWatcher(
+                watched,
+                { commands },
+                Duration.ofSeconds(1),
+                sources,
+                testCatalogServerLaunch,
+                trustedWriters = TrustedWriters.of(mapOf(container.username to listOf("shop"))),
+            ).look()
+
+            append("fp-1")
+            watched.okSnapshot(db).tables.single().columns.assert().isEqualTo(held.columnsHash)
+            syncedAtStart().assert().isEqualTo(0)
+            // The Sink refreshes its row: the time it was written is another, what it says is not.
+            append("fp-1")
+            syncedAtStart().assert().isEqualTo(0)
+            // Another release's row beside it, or other columns, and the source has to be synced.
+            append("fp-2")
+            syncedAtStart().assert().isEqualTo(1)
+            execute("ALTER TABLE $db.wow_catalog DELETE WHERE fingerprint = 'fp-2' SETTINGS mutations_sync = 1")
+            syncedAtStart().assert().isEqualTo(0)
+            execute("ALTER TABLE $db.orders ADD COLUMN note String")
+            syncedAtStart().assert().isEqualTo(1)
+            execute("DROP DATABASE $db")
+        }
 
     @Test
     fun `a wow_catalog whose writer column is not the inserting account should be refused, naming it`(): Unit =

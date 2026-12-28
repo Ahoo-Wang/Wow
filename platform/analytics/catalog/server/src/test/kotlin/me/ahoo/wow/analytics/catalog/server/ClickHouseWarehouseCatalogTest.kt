@@ -154,6 +154,41 @@ class ClickHouseWarehouseCatalogTest {
     }
 
     @Test
+    fun `the change token of a table should end with the digest of its one row, and columns be told by their own digest`(): Unit =
+        runBlocking {
+            val watchSql = mutableListOf<String>()
+            val client = mockk<Client>()
+            every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+                val sql = firstArg<String>()
+                when {
+                    "LEFT JOIN" in sql -> {
+                        watchSql += sql
+                        responseOf(
+                            listOf("wow_catalog" to "ReplacingMergeTree", "one" to "MergeTree", "several" to "MergeTree")
+                                .joinToString("\n") { (name, engine) -> watchRow("a", name, engine) },
+                        )
+                    }
+                    "GROUP BY `table`" in sql -> responseOf(
+                        """{"table":"one","table_uuid":"","written_at":"t1","rows":"7","sole":"abc"}""" + "\n" +
+                            """{"table":"several","table_uuid":"","written_at":"t2","rows":"8","sole":""}""" + "\n" +
+                            """{"table":"","table_uuid":"u-one","written_at":"t1","rows":"7","sole":"one"}""" + "\n" +
+                            """{"table":"","table_uuid":"u-several","written_at":"t3","rows":"9","sole":"former_name"}""",
+                    )
+                    else -> error("Unexpected SQL: $sql")
+                }
+            }
+
+            ClickHouseWarehouseCatalog(client, "ch", listOf("a")).okSnapshot("a").changes.assert()
+                .isEqualTo(mapOf("one" to "t1|7|abc", "several" to "t2|8|uuid=t3|9"))
+            // As CatalogTrust.columnsHash: `<name> <type>` of each column in order, one per line, guarded against delimiters.
+            watchSql.single().assert().contains(
+                "if(max(position(name, '\\n') > 0 OR position(type, '\\n') > 0), '', " +
+                    "lower(hex(SHA256(arrayStringConcat(arrayMap(x -> concat(x.2, ' ', x.3), " +
+                    "arraySort(groupArray((position, name, type)))), '\\n'))))) AS fingerprint",
+            )
+        }
+
+    @Test
     fun `Distributed tables should be classified by local engine and sorting-key sharding alignment`(): Unit =
         runBlocking {
             val client = mockk<Client>()

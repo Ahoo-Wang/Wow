@@ -23,6 +23,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.recordOf
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.sink.SinkRefusedException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.milliseconds
@@ -178,8 +179,12 @@ class ClickHouseCatalogRefreshTest {
                 CatalogFixtures.MANIFEST,
                 ClickHouseSinkOptions(ddl = Ddl.AUTO),
             )
-            cancelling.sinkOf("crm", "member")
-            assertThrows<CancellationException> { cancelling.refreshOpenedSinks() }
+            val cancellingSink = cancelling.sinkOf("crm", "member")
+            // Foreign CancellationException (loop still active) records health issue without killing the loop.
+            cancelling.refreshOpenedSinks()
+            cancellingSink.healthIssues()[ClickHouseSink.CATALOG_REFRESH_ISSUE].assert().isEqualTo(
+                mapOf("database" to "default", "error" to CancellationException::class.java.name),
+            )
 
             val owned = sinks(ClickHouseSinkOptions(ddl = Ddl.NONE))
             owned.startCatalogRefresh(15.minutes)
@@ -235,5 +240,125 @@ class ClickHouseCatalogRefreshTest {
             now += 15.minutes.inWholeMilliseconds
             sink.prepare()
             statements.catalog.size.assert().isEqualTo(3)
+        }
+
+    @Test
+    fun `refreshOpenedSinks surfaces non-catalog prepare failures into sink healthIssues and clears on recovery`(): Unit =
+        runTest {
+            var failExecute = true
+            val dynamicStatements = object : ClickHouseStatements by statements {
+                override suspend fun execute(sql: String) {
+                    if (failExecute) {
+                        throw IllegalStateException("secret ddl failure detail")
+                    }
+                    statements.execute(sql)
+                }
+            }
+            val managed = ClickHouseSinks(
+                dynamicStatements,
+                CatalogFixtures.MANIFEST,
+                ClickHouseSinkOptions(ddl = Ddl.AUTO),
+            )
+            val sink = managed.sinkOf("crm", "member")
+            statements.create(sink.schema)
+            statements.tables["default.${ClickHouseCatalog.TABLE}"] = ClickHouseCatalog.COLUMNS
+
+            // Force DDL execute failure during periodic refresh.
+            statements.tables.remove("default.${sink.schema.state}")
+            managed.refreshOpenedSinks()
+            val issues = sink.healthIssues()
+            issues.isEmpty().assert().isFalse()
+            issues.toString().assert()
+                .contains(IllegalStateException::class.java.name)
+                .doesNotContain("secret ddl failure detail")
+
+            // Recovery clears the periodic refresh health issue.
+            failExecute = false
+            statements.create(sink.schema)
+            managed.refreshOpenedSinks()
+            sink.healthIssues().assert().isEmpty()
+        }
+
+    @Test
+    fun `a refresh failure clears once a write prepares the tables, and a wrapped fatal error escapes the refresh`(): Unit =
+        runTest {
+            var failure: Exception? = IllegalStateException("transient ddl failure")
+            val flaky = object : ClickHouseStatements by statements {
+                override suspend fun execute(sql: String) {
+                    failure?.let { throw it }
+                    statements.execute(sql)
+                }
+            }
+            var now = 0L
+            val managed = ClickHouseSinks(
+                flaky,
+                CatalogFixtures.MANIFEST,
+                ClickHouseSinkOptions(ddl = Ddl.AUTO),
+                clock = { now },
+            )
+            val sink = managed.sinkOf("crm", "member")
+            statements.create(sink.schema)
+            managed.refreshOpenedSinks()
+            sink.healthIssues()[ClickHouseSink.CATALOG_REFRESH_ISSUE].assert().isEqualTo(
+                mapOf("database" to "default", "error" to IllegalStateException::class.java.name),
+            )
+
+            // A write still waits out the refusal, and leaves the issue as it is; the next one that prepares ends it,
+            // without waiting for the next periodic refresh.
+            failure = null
+            assertThrows<SinkRefusedException> { sink.prepare() }
+            sink.healthIssues().assert().containsKey(ClickHouseSink.CATALOG_REFRESH_ISSUE)
+            now += RefusalBackoff.DEFAULT_INITIAL.inWholeMilliseconds
+            sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER, version = 1)))
+            sink.healthIssues().assert().doesNotContainKey(ClickHouseSink.CATALOG_REFRESH_ISSUE)
+
+            val dying = ClickHouseSinks(
+                object : ClickHouseStatements by statements {
+                    override suspend fun execute(sql: String): Unit =
+                        throw IllegalStateException("wrapped", OutOfMemoryError("refresh-oom"))
+                },
+                CatalogFixtures.MANIFEST,
+                ClickHouseSinkOptions(ddl = Ddl.AUTO),
+            )
+            val dyingSink = dying.sinkOf("crm", "member")
+            assertThrows<OutOfMemoryError> { dying.refreshOpenedSinks() }.message.assert().isEqualTo("refresh-oom")
+            dyingSink.healthIssues()[ClickHouseSink.CATALOG_REFRESH_ISSUE].assert().isEqualTo(
+                mapOf("database" to "default", "error" to IllegalStateException::class.java.name),
+            )
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `startCatalogRefresh survives foreign CancellationException, surfaces health issue, and recovers on next tick`(): Unit =
+        runTest {
+            var failCancel = true
+            val flaky = object : ClickHouseStatements by statements {
+                override suspend fun execute(sql: String) {
+                    if (failCancel) throw CancellationException("foreign client cancel")
+                    statements.execute(sql)
+                }
+            }
+            val managed = ClickHouseSinks(
+                flaky,
+                CatalogFixtures.MANIFEST,
+                ClickHouseSinkOptions(ddl = Ddl.AUTO),
+            )
+            val sink = managed.sinkOf("crm", "member")
+            managed.startCatalogRefresh(interval = 1.minutes, scope = backgroundScope)
+
+            // Tick 1: foreign CancellationException is recorded in healthIssues without terminating the loop.
+            advanceTimeBy(1.minutes.inWholeMilliseconds)
+            runCurrent()
+            sink.healthIssues()[ClickHouseSink.CATALOG_REFRESH_ISSUE].assert().isEqualTo(
+                mapOf("database" to "default", "error" to CancellationException::class.java.name),
+            )
+
+            // Tick 2: loop is still alive, prepares cleanly, and clears the health issue.
+            failCancel = false
+            statements.create(sink.schema)
+            advanceTimeBy(1.minutes.inWholeMilliseconds)
+            runCurrent()
+            sink.healthIssues().assert().doesNotContainKey(ClickHouseSink.CATALOG_REFRESH_ISSUE)
+            managed.close()
         }
 }

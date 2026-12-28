@@ -20,7 +20,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -30,6 +32,7 @@ import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.policy.GovernedAccessPolicy
 import me.ahoo.wow.query.policy.GovernedAggregates
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -115,16 +118,25 @@ class ClickHouseSinks internal constructor(
         }
     }
 
+    /** Prepares each opened Sink once; one that fails says so in its health issues until a preparation succeeds. */
     internal suspend fun refreshOpenedSinks() {
         for (sink in instances.values) {
             try {
-                sink.prepare()
+                sink.refresh()
+                sink.clearRefreshFailure()
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                currentCoroutineContext().ensureActive()
+                sink.recordRefreshFailure(cancelled)
+                logger.warn {
+                    "Periodic catalog refresh for ${sink.schema.type} in ${sink.schema.database} was cancelled " +
+                        "(${cancelled.javaClass.simpleName})."
+                }
             } catch (
                 @Suppress("TooGenericExceptionCaught") // A periodic refresh failure never stops other sinks.
                 failure: Exception,
             ) {
+                sink.recordRefreshFailure(failure)
+                Fatals.fatalIn(failure)?.let { throw it }
                 logger.warn(failure) {
                     "Periodic catalog refresh for ${sink.schema.type} in ${sink.schema.database} failed."
                 }

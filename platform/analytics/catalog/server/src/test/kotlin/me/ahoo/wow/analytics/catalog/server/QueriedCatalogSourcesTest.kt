@@ -19,6 +19,13 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
+import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
+import me.ahoo.wow.analytics.catalog.api.source.SourceKind
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
+import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
+import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
+import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.EqualFilter
@@ -30,6 +37,7 @@ import me.ahoo.wow.api.read.SnapshotQueries
 import me.ahoo.wow.query.read.QueryNotServedException
 import me.ahoo.wow.query.schema.QueryModelRef
 import org.junit.jupiter.api.Test
+import java.security.MessageDigest
 
 /** The sources the catalog holds, read from their snapshots as a job reading the whole model. */
 class QueriedCatalogSourcesTest {
@@ -65,5 +73,134 @@ class QueriedCatalogSourcesTest {
                 QueryNotServedException(QueryModelRef.Snapshot(source))
         }
         QueriedCatalogSources { api }.present("ch", "db").assert().isEmpty()
+        QueriedCatalogSources { api }.held("ch", "db").assert().isEmpty()
+    }
+
+    /** An analyst's source of a table no dataset can read. */
+    private val analyst = SourceState().apply {
+        onSourcing(
+            SourceDrafted(
+                connection = "ch",
+                engine = "clickhouse",
+                database = "db",
+                table = "orders",
+                tableUuid = "u-orders",
+                tableEngine = "Merge",
+                columns = listOf(SourceColumn("id", "String"), SourceColumn("n", "UInt32")),
+                tableReadMode = TableReadMode.UNSUPPORTED,
+                tableReadProblem = "is a Merge table",
+            ),
+        )
+    }
+
+    private val adoptedRow = WowEnrichment(
+        service = "shop-service",
+        context = "shop",
+        aggregate = "order",
+        role = "state",
+        ownership = "tenant",
+        fingerprint = "fp-1",
+        writer = "sink",
+        writtenAt = "2026-10-20 10:00:00.000",
+        access = "default",
+    )
+
+    /** A Wow source another row disputes. */
+    private val wow = SourceState().apply {
+        onSourcing(
+            WowEnrichmentAdopted(
+                connection = "ch",
+                engine = "clickhouse",
+                database = "db",
+                table = "shop__order__state",
+                tableUuid = "u-state",
+                tableEngine = "ReplacingMergeTree",
+                columns = emptyList(),
+                enrichment = adoptedRow,
+                tenantColumn = "tenant_id",
+                tableReadMode = TableReadMode.FINAL,
+            ),
+        )
+        onSourcing(WowEnrichmentRefused(listOf("another row"), listOf("a policy")))
+    }
+
+    @Test
+    fun `what is held of a source should be in the words a watch pass lists its table in`(): Unit = runBlocking {
+        fun snapshot(held: SourceState): Snapshot<SourceState> = mockk { every { state } returns held }
+        val rows = mockk<SnapshotQueries<SourceState>> {
+            every { list(any()) } answers { flowOf(snapshot(analyst), snapshot(wow)) }
+        }
+        val api = mockk<NodeQueryApi> {
+            every { trusted().unbounded().snapshots(SourceState::class.java) } returns rows
+        }
+        val held = QueriedCatalogSources { api }.held("ch", "db")
+        held.keys.assert().isEqualTo(QueriedCatalogSources { api }.present("ch", "db"))
+        held["orders"].assert().isEqualTo(
+            HeldCatalogSource(
+                table = "orders",
+                tableUuid = "u-orders",
+                tableEngine = "Merge",
+                readState = "UNSUPPORTED:is a Merge table",
+                columnsHash = MessageDigest.getInstance("SHA-256").digest("id String\nn UInt32".toByteArray())
+                    .joinToString("") { "%02x".format(it) },
+                kind = SourceKind.ANALYST,
+            ),
+        )
+        // Without columns there is no digest to compare, not the digest of nothing.
+        held["shop__order__state"].assert().isEqualTo(
+            HeldCatalogSource(
+                table = "shop__order__state",
+                tableUuid = "u-state",
+                tableEngine = "ReplacingMergeTree",
+                readState = "FINAL",
+                columnsHash = "",
+                kind = SourceKind.WOW,
+                enrichment = adoptedRow,
+                refusals = listOf("another row"),
+                governedBy = listOf("a policy"),
+            ),
+        )
+    }
+
+    @Test
+    fun `columns containing a newline leave columnsHash empty while spaces keep their digest`(): Unit = runBlocking {
+        fun snapshot(held: SourceState): Snapshot<SourceState> = mockk { every { state } returns held }
+        val newlineState = SourceState().apply {
+            onSourcing(
+                SourceDrafted(
+                    connection = "ch",
+                    engine = "clickhouse",
+                    database = "db",
+                    table = "weird_newline",
+                    tableUuid = "u-weird",
+                    tableEngine = "MergeTree",
+                    columns = listOf(SourceColumn("a String\nb", "Int8")),
+                    tableReadMode = TableReadMode.DIRECT,
+                ),
+            )
+        }
+        val spaceState = SourceState().apply {
+            onSourcing(
+                SourceDrafted(
+                    connection = "ch",
+                    engine = "clickhouse",
+                    database = "db",
+                    table = "spaced_col",
+                    tableUuid = "u-space",
+                    tableEngine = "MergeTree",
+                    columns = listOf(SourceColumn("net amount", "Int8")),
+                    tableReadMode = TableReadMode.DIRECT,
+                ),
+            )
+        }
+        val weirdRows = mockk<SnapshotQueries<SourceState>> {
+            every { list(any()) } returns flowOf(snapshot(newlineState), snapshot(spaceState))
+        }
+        val weirdApi = mockk<NodeQueryApi> {
+            every { trusted().unbounded().snapshots(SourceState::class.java) } returns weirdRows
+        }
+        val weirdHeld = QueriedCatalogSources { weirdApi }.held("ch", "db")
+        weirdHeld.getValue("weird_newline")!!.columnsHash.assert().isEmpty()
+        weirdHeld.getValue("spaced_col")!!.columnsHash.assert().isNotEmpty()
     }
 }

@@ -19,7 +19,6 @@ import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseClients
-import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -141,6 +140,10 @@ class ClickHouseSink internal constructor(
     @Volatile
     private var recheckOnWrite = false
 
+    /** Why the last periodic refresh could not prepare the tables; null once a preparation succeeds. */
+    @Volatile
+    private var refreshIssue: Map<String, Any?>? = null
+
     init {
         require(batchSize >= 1) { "A batch holds at least one record." }
         require(maxBatchBytes >= 1) { "A batch allows at least one byte." }
@@ -162,11 +165,26 @@ class ClickHouseSink internal constructor(
     override val stampsHistory: Boolean get() = false
 
     override val prepared: Boolean
-        get() = catalogWriter.issue == null && (if (ddl.checks) checkedAt != null else catalogTried && !recheckOnWrite)
+        get() = catalogWriter.issue == null && catalogWriter.migrationIssue == null &&
+            (if (ddl.checks) checkedAt != null else catalogTried && !recheckOnWrite)
 
     override fun preparationIssues(): Map<String, Any?> = catalogWriter.issues()
 
-    override fun healthIssues(): Map<String, Any?> = validator.healthIssues() + restoreCheck.healthIssues()
+    override fun healthIssues(): Map<String, Any?> = validator.healthIssues() + restoreCheck.healthIssues() +
+        refreshIssue?.let { mapOf(CATALOG_REFRESH_ISSUE to it) }.orEmpty()
+
+    /**
+     * Records that a periodic refresh could not prepare the tables: [failure]'s class, never its message. Of a refusal
+     * that wraps what the preparation failed with, it is that failure's.
+     */
+    internal fun recordRefreshFailure(failure: Exception) {
+        val reason = failure.takeIf { it is SinkRefusedException }?.cause ?: failure
+        refreshIssue = linkedMapOf("database" to schema.database, "error" to reason.javaClass.name)
+    }
+
+    internal fun clearRefreshFailure() {
+        refreshIssue = null
+    }
 
     override suspend fun write(records: List<StateEventRecord>) {
         if (records.isEmpty()) {
@@ -302,16 +320,25 @@ class ClickHouseSink internal constructor(
      * Creates or validates the tables as [ddl] says, before the first write and again once [recheckEvery] has passed
      * since the last time.
      */
-    override suspend fun prepare() {
+    override suspend fun prepare() = prepare(awaitBackoff = true)
+
+    /**
+     * Prepares as [prepare] does, and asks ClickHouse even while a refusal backs the writes off: the periodic refresh
+     * has a pace of its own, far slower than that backoff, and says whether the tables can be prepared now.
+     */
+    internal suspend fun refresh() = prepare(awaitBackoff = false)
+
+    private suspend fun prepare(awaitBackoff: Boolean) {
         checkServerVersion()
-        if (!ddl.checks) {
-            prepareUnchecked()
-            return
-        }
+        if (ddl.checks) prepareChecked(awaitBackoff) else prepareUnchecked()
+        clearRefreshFailure()
+    }
+
+    private suspend fun prepareChecked(awaitBackoff: Boolean) {
         if (due()) {
             preparation.withLock {
                 if (due()) {
-                    refusalBackoff.activeAt(clock())?.let { throw it }
+                    if (awaitBackoff) refusalBackoff.activeAt(clock())?.let { throw it }
                     val finalSnapshot = prepareTables()
                     refusalBackoff.clear()
                     catalogWriter.describe(snapshot = finalSnapshot)
@@ -465,6 +492,7 @@ class ClickHouseSink internal constructor(
     private suspend fun prepareAuto(initial: TableMetadataSnapshot, names: List<String>): TableMetadataSnapshot {
         val initialLineage = validator.lineage(initial)
         if (validator.isSteadyState(initial, initialLineage)) {
+            catalogWriter.settleMigration(initial)
             validator.checkSupersededFlatView(
                 initialLineage,
                 initialLineage.supersedes(schema.flatFingerprint),
@@ -500,10 +528,10 @@ class ClickHouseSink internal constructor(
         statements.execute(ClickHouseCatalog.ddl(schema.database))
         catalogWriter.addMissingColumns(snapshot = initial)
         // Before the views are created: a view selects the columns a table made before them lacks.
-        addStored(initial)
+        addStoredColumns(schema, statements, initial)
         schema.ddl.forEach { statements.execute(it) }
-        addComputed(initial)
-        changeTtl(initial)
+        addComputedColumns(schema, statements, initial)
+        applyHistoryTtl(schema, validator, statements, initial)
         // Re-read the flat view's comment right before replacing it so a concurrent newer writer's view is not overwritten.
         val flatComment = statements.snapshot(schema.database, listOf(schema.stateFlat)).comment(schema.stateFlat)
         val lineage = FlatLineage.of(flatComment)
@@ -512,53 +540,6 @@ class ClickHouseSink internal constructor(
             return lineage
         }
         return lineage.then(fingerprint).also { statements.execute(schema.flatView(it)) }
-    }
-
-    /**
-     * Adds the stored columns Wow added within the format ([ClickHouseColumn.added]) that a table lacks, each with its
-     * default; only to a table that is the Sink's, of its format and no other mismatch ([ClickHouseObject.mismatch]).
-     * Any other is left as it is, and [validate] refuses it.
-     */
-    private suspend fun addStored(snapshot: TableMetadataSnapshot) {
-        schema.expected.filter { it.columns != null }.forEach { expected ->
-            if (!ClickHouseSinkSchema.hasFormat(snapshot.comment(expected.name))) {
-                return@forEach
-            }
-            val actual = snapshot.columns(expected.name)
-            if (expected.mismatch(actual) == null) {
-                schema.addStoredColumns(expected.name, expected.lacking(actual)).forEach { statements.execute(it) }
-            }
-        }
-    }
-
-    /**
-     * Adds the computed columns `_state` lacks (a property, or an access attribute, declared since it was created),
-     * before the flat view selects them; only to a `_state` that is the Sink's, of its format, its stored columns and
-     * no computed column of another definition. Any other is left as it is, and [validate] refuses it.
-     */
-    private suspend fun addComputed(snapshot: TableMetadataSnapshot) {
-        val expected = schema.expected.first { it.name == schema.state }
-        if (!ClickHouseSinkSchema.hasFormat(snapshot.comment(schema.state))) {
-            return
-        }
-        val actual = snapshot.columns(schema.state)
-        if (expected.mismatch(actual) == null) {
-            schema.addColumns(expected.missing(actual)).forEach { statements.execute(it) }
-        }
-    }
-
-    /**
-     * Gives each history table the TTL `history.ttl` says, when it keeps its rows for another time
-     * ([ClickHouseSinkSchema.ttlStatement]); only to a table that is the Sink's, of its format, its columns and its
-     * engine. Any other is left as it is, and [validate] refuses it.
-     */
-    private suspend fun changeTtl(snapshot: TableMetadataSnapshot) {
-        schema.expected.filter { it.engine != null }.forEach { expected ->
-            val ttl = validator.ttlStatementOf(expected, snapshot) ?: return@forEach
-            if (validator.foreignProblemOf(expected, snapshot) == null) {
-                statements.execute(ttl)
-            }
-        }
     }
 
     override fun toString(): String =
@@ -576,6 +557,9 @@ class ClickHouseSink internal constructor(
         val DEFAULT_CATALOG_REFRESH: Duration = 15.minutes
 
         internal const val FLAT_VIEW_ISSUE: String = "flatView"
+
+        /** The health issue of a periodic refresh that could not prepare the tables. */
+        internal const val CATALOG_REFRESH_ISSUE: String = "catalogRefresh"
 
         private const val INSTANCE_ID_LENGTH = 8
 

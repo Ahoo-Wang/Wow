@@ -189,7 +189,15 @@ class ClickHouseCatalogVisibilityTest {
                     else -> responseOf("")
                 }
             }
-            val watcher = CatalogInserterWatcher(client, listOf("only_db"), setOf("sink"), testCatalogServerLaunch)
+            var nowNanos = 0L
+            val watcher = CatalogInserterWatcher(
+                databases = listOf("only_db"),
+                trusted = setOf("sink"),
+                launch = testCatalogServerLaunch,
+                interval = CatalogInserterWatcher.DEFAULT_INTERVAL,
+                clock = { nowNanos },
+                readRows = { sql, params -> ClickHouseDatasetWarehouse.readJsonRows(client, sql, params) },
+            )
             watcher.look().single().assert().contains("only_db.wow_catalog", "SELECT")
             watcher.healthSnapshot().hiddenCatalogDatabases.assert().containsExactly("only_db")
             AnalyticsCatalogConfiguration.catalogWatchHealth(
@@ -205,8 +213,9 @@ class ClickHouseCatalogVisibilityTest {
                 watcher.healthSnapshot(),
             ).status.assert().isEqualTo(org.springframework.boot.health.contributor.Status.UP)
 
-            // Hidden again re-emits the warning.
+            // Hidden again re-emits the warning, once the absence found before is asked about again.
             hidden = true
+            nowNanos += CatalogInserterWatcher.DEFAULT_METADATA_TTL.toNanos()
             watcher.look().single().assert().contains("only_db.wow_catalog")
         }
 
