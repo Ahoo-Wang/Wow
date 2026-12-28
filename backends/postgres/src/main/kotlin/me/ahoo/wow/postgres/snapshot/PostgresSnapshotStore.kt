@@ -28,15 +28,12 @@ import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNDEFINED_TABLE
 import me.ahoo.wow.postgres.PostgresStoreProvider
-import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.UnknownStoredValues
 import me.ahoo.wow.postgres.autoCommitted
-import me.ahoo.wow.postgres.inReadTransaction
 import me.ahoo.wow.postgres.inTransaction
 import me.ahoo.wow.postgres.jdbc
 import me.ahoo.wow.postgres.jdbcRead
 import me.ahoo.wow.postgres.query.maximumPoolSize
-import me.ahoo.wow.postgres.runCleanup
 import me.ahoo.wow.query.backend.compareCodePoints
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -122,6 +119,9 @@ class PostgresSnapshotStore(
     /** The aggregate types whose table was removed under its record: served no more ([SnapshotTable.removed]). */
     private val removed = PostgresRemovedTables(dataSource, context, ddl, store, ::tables)
 
+    /** The part of the rebuild control plane with statements of its own: [retract], [committedAfter] and [outdated]. */
+    private val control = PostgresSnapshotRebuilds(dataSource, context, dispatcher, removed)
+
     /**
      * Nothing to create up front: each aggregate type's table is created on its first use ([createTable]), since the
      * store does not know the context's aggregate types. Kept for the host, which calls it at startup.
@@ -179,31 +179,51 @@ class PostgresSnapshotStore(
 
     /**
      * The version-guarded save of [snapshot] on [connection]: fast-path upsert first; when not returned, settles
-     * lower-epoch writes (`WrittenPending`) and asymmetric stale marks (`RefusedPending`) under `FOR UPDATE`.
+     * lower-epoch writes (`WrittenPending`) and asymmetric stale marks (`RefusedPending`) under `FOR UPDATE`. Each is a
+     * statement of its own, so a [retract] may delete the row between the two: the settle then finds none, and both run
+     * again, the upsert to insert. A row that is there always answers, so [SnapshotSaveOutcome.Refused] never leaves
+     * the aggregate without one.
      */
     private fun saveIn(
         connection: Connection,
         tables: PostgresSnapshotTables,
         snapshot: SnapshotRecord,
     ): SnapshotSaveOutcome {
-        val fast = connection.prepareStatement(tables.save).use { save ->
-            PostgresSnapshotBindings.bind(save, 0, snapshot)
-            save.executeQuery().use { rows ->
-                if (rows.next()) {
-                    rows.getInt(1)
-                    if (rows.wasNull()) SnapshotSaveOutcome.Written else SnapshotSaveOutcome.WrittenPending
-                } else {
-                    null
-                }
+        repeat(MAX_SAVE_ATTEMPTS) {
+            upserted(connection, tables, snapshot)?.let { return it }
+            settled(connection, tables, snapshot)?.let { return it }
+        }
+        throw StorageUnavailableException(
+            "The snapshot save of ${snapshot.ref}@${snapshot.version} met a row that was gone again before it could " +
+                "settle over $MAX_SAVE_ATTEMPTS attempts; retry later.",
+        )
+    }
+
+    /** The fast-path upsert of [snapshot]; null when a row is stored and its guard refused it. */
+    private fun upserted(
+        connection: Connection,
+        tables: PostgresSnapshotTables,
+        snapshot: SnapshotRecord,
+    ): SnapshotSaveOutcome? = connection.prepareStatement(tables.save).use { save ->
+        PostgresSnapshotBindings.bind(save, 0, snapshot)
+        save.executeQuery().use { rows ->
+            if (rows.next()) {
+                rows.getInt(1)
+                if (rows.wasNull()) SnapshotSaveOutcome.Written else SnapshotSaveOutcome.WrittenPending
+            } else {
+                null
             }
         }
-        if (fast != null) return fast
-        return connection.prepareStatement(tables.settleUnwritten).use { settle ->
-            PostgresSnapshotBindings.bind(settle, 0, snapshot)
-            settle.executeQuery().use { rows ->
-                if (rows.next()) outcomeOf(rows.getInt(2)) else SnapshotSaveOutcome.Refused
-            }
-        }
+    }
+
+    /** The settle of [snapshot] over the row [upserted] met; null when that row was deleted since. */
+    private fun settled(
+        connection: Connection,
+        tables: PostgresSnapshotTables,
+        snapshot: SnapshotRecord,
+    ): SnapshotSaveOutcome? = connection.prepareStatement(tables.settleUnwritten).use { settle ->
+        PostgresSnapshotBindings.bind(settle, 0, snapshot)
+        settle.executeQuery().use { rows -> if (rows.next()) outcomeOf(rows.getInt(3)) else null }
     }
 
     override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean = dispatcher.jdbc {
@@ -455,14 +475,21 @@ class PostgresSnapshotStore(
             PostgresFailures.refusedOrThrow(failure)
             return snapshots.map { savedAlone(connection, tables, it) }
         }
-        return finishSaveRows(connection, tables, snapshots, written)
+        return finishSaveRows(connection, tables, snapshots, written, alone)
     }
 
+    /**
+     * The outcomes of [snapshots], those the upsert [written] left out settled with one statement. A row it met and the
+     * settle no longer finds was deleted in between ([retract]), which only an upsert committed on its own allows
+     * ([alone]): that snapshot is saved again alone. In the batch's transaction the upsert holds the lock of each row
+     * it met, one its guard refused too, so none is gone by the settle.
+     */
     private fun finishSaveRows(
         connection: Connection,
         tables: PostgresSnapshotTables,
         snapshots: List<SnapshotRecord>,
         written: WrittenRows,
+        alone: Boolean,
     ): List<SnapshotSaveOutcome> {
         if (written.map == null && written.matched == snapshots.size) {
             return List(snapshots.size) { SnapshotSaveOutcome.Written }
@@ -474,33 +501,42 @@ class PostgresSnapshotStore(
         } else {
             snapshots.filter { (it.ref.tenantId to it.ref.id) !in written.map }
         }
-        val settled = if (unwritten.isNotEmpty()) {
-            connection.prepareStatement(tables.settleUnwrittenRows).use { settle ->
-                PostgresSnapshotBindings.bindArrays(settle, connection, unwritten)
-                settle.executeQuery().use { rows ->
-                    HashMap<Pair<String, String>, SnapshotSaveOutcome>(unwritten.size).apply {
-                        while (rows.next()) {
-                            put(rows.getString(1) to rows.getString(2), outcomeOf(rows.getInt(3)))
-                        }
-                    }
-                }
-            }
-        } else {
-            emptyMap()
-        }
+        val settled = settleUnwritten(connection, tables, unwritten)
         return List(snapshots.size) { index ->
-            val ref = snapshots[index].ref
-            val key = ref.tenantId to ref.id
+            val snapshot = snapshots[index]
+            val key = snapshot.ref.tenantId to snapshot.ref.id
             val fast = if (written.map == null) {
                 if (index < written.matched) SnapshotSaveOutcome.Written else null
             } else {
                 written.map[key]
             }
-            fast ?: settled[key] ?: SnapshotSaveOutcome.Refused
+            fast ?: settled[key]
+                ?: if (alone) savedAlone(connection, tables, snapshot) else SnapshotSaveOutcome.Refused
         }
     }
 
-    /** [snapshot] saved alone, after a statement of several was refused for a value: refused alone, it failed. */
+    private fun settleUnwritten(
+        connection: Connection,
+        tables: PostgresSnapshotTables,
+        unwritten: List<SnapshotRecord>,
+    ): Map<Pair<String, String>, SnapshotSaveOutcome> {
+        if (unwritten.isEmpty()) return emptyMap()
+        return connection.prepareStatement(tables.settleUnwrittenRows).use { settle ->
+            PostgresSnapshotBindings.bindArrays(settle, connection, unwritten)
+            settle.executeQuery().use { rows ->
+                HashMap<Pair<String, String>, SnapshotSaveOutcome>(unwritten.size).apply {
+                    while (rows.next()) {
+                        put(rows.getString(1) to rows.getString(2), outcomeOf(rows.getInt(3)))
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * [snapshot] saved alone, after a statement of several was refused for a value or its row was deleted under one:
+     * refused alone, it failed.
+     */
     private fun savedAlone(
         connection: Connection,
         tables: PostgresSnapshotTables,
@@ -514,7 +550,9 @@ class PostgresSnapshotStore(
     private fun outcomeOf(code: Int): SnapshotSaveOutcome = when (code) {
         PostgresSnapshotTables.OUTCOME_WRITTEN -> SnapshotSaveOutcome.Written
         PostgresSnapshotTables.OUTCOME_WRITTEN_PENDING -> SnapshotSaveOutcome.WrittenPending
-        else -> SnapshotSaveOutcome.RefusedPending
+        PostgresSnapshotTables.OUTCOME_REFUSED_PENDING -> SnapshotSaveOutcome.RefusedPending
+        PostgresSnapshotTables.OUTCOME_REFUSED -> SnapshotSaveOutcome.Refused
+        else -> error("A settled snapshot has no outcome $code.")
     }
 
     override suspend fun markStale(ref: AggregateRef): Boolean = dispatcher.jdbc {
@@ -591,58 +629,18 @@ class PostgresSnapshotStore(
         return SnapshotNewest.Unsupported
     }
 
-    override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean = dispatcher.jdbcRead {
-        require(type.context == context) { "$type is not in context $context." }
-        require(fingerprint.isNotBlank() && SnapshotRecord.WITHOUT !in fingerprint) {
-            "A schema fingerprint is non-blank and carries no '${SnapshotRecord.WITHOUT}' suffix."
-        }
-        if (type.name in removed) {
-            return@jdbcRead false
-        }
-        dataSource.connection.use { connection ->
-            withOutdatedTimeout(connection) {
-                try {
-                    inReadTransaction(connection, statementMillis = OUTDATED_SERVER_TIMEOUT_MS) { bound ->
-                        val tables = PostgresSnapshotTables(context, type.name)
-                        if (PostgresFormat.finds(bound, PostgresSnapshotTables.TABLES) &&
-                            tables.recorded(bound)?.removed == true
-                        ) {
-                            removed.found(type.name)
-                            return@inReadTransaction false
-                        }
-                        if (!PostgresFormat.finds(bound, tables.snapshot)) {
-                            return@inReadTransaction false
-                        }
-                        bound.prepareStatement(tables.outdated).use { query ->
-                            query.setString(1, fingerprint)
-                            query.executeQuery().use { rows -> rows.next() }
-                        }
-                    }
-                } catch (failure: SQLException) {
-                    if (failure.sqlState == UNDEFINED_TABLE) false else throw failure
-                }
-            }
-        }
-    }
+    override suspend fun retract(ref: AggregateRef, before: SnapshotTag, snapshot: SnapshotRecord?): Boolean =
+        control.retract(ref, before, snapshot)
 
-    /**
-     * Gives [outdated] a bounded 2-minute client network timeout (matching `ReadFreshnessSampler.DEFAULT_SHAPE_READ_TIMEOUT`)
-     * so a large healthy table is not cut short by the 30 s `operation-timeout`, restoring the connection's original
-     * timeout on exit.
-     */
-    private inline fun <T> withOutdatedTimeout(connection: Connection, block: () -> T): T {
-        val original = connection.networkTimeout
-        connection.setNetworkTimeout(PostgresTimeouts.DIRECT, OUTDATED_CLIENT_TIMEOUT_MS)
-        var primary: Throwable? = null
-        try {
-            return block()
-        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-            primary = failure
-            throw failure
-        } finally {
-            runCleanup(primary) { connection.setNetworkTimeout(PostgresTimeouts.DIRECT, original) }
-        }
-    }
+    override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean =
+        control.outdated(type, fingerprint)
+
+    override suspend fun committedAfter(
+        type: AggregateType,
+        commitTime: Long,
+        after: AggregateRef?,
+        limit: Int,
+    ): List<AggregateRef> = control.committedAfter(type, commitTime, after, limit)
 
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = dispatcher.jdbcRead {
@@ -722,6 +720,9 @@ class PostgresSnapshotStore(
     }
 
     internal companion object {
+        /** How often a [save] starts over before it gives up: each time, another [retract] deleted the row it met. */
+        const val MAX_SAVE_ATTEMPTS = 128
+
         /** [catchUpWritesInFlight] with a pool of 32 connections or more. */
         const val CATCH_UP_WRITES_IN_FLIGHT = 8
 
@@ -782,9 +783,6 @@ class PostgresSnapshotStore(
                 put(key, reader.treeToValue(rule, ScheduleRule::class.java))
             }
         }
-
-        private const val OUTDATED_CLIENT_TIMEOUT_MS = 120_000
-        private const val OUTDATED_SERVER_TIMEOUT_MS = 115_000L
     }
 }
 

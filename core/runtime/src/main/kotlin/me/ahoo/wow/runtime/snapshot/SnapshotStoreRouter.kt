@@ -81,12 +81,22 @@ class SnapshotStoreRouter(
         override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean =
             of(snapshot.ref.type).rewrite(snapshot, before)
 
+        override suspend fun retract(ref: AggregateRef, before: SnapshotTag, snapshot: SnapshotRecord?): Boolean =
+            of(ref.type).retract(ref, before, snapshot)
+
         override suspend fun markStale(ref: AggregateRef): Boolean = of(ref.type).markStale(ref)
 
         override suspend fun newest(type: AggregateType): SnapshotNewest = of(type).newest(type)
 
         override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean =
             of(type).outdated(type, fingerprint)
+
+        override suspend fun committedAfter(
+            type: AggregateType,
+            commitTime: Long,
+            after: AggregateRef?,
+            limit: Int,
+        ): List<AggregateRef> = of(type).committedAfter(type, commitTime, after, limit)
     }
 
     @InternalWowApi

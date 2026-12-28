@@ -342,6 +342,8 @@ class PostgresEventLogAppendOnlyTest {
             "ledger/PostgresFailureLedgerTables.kt: UPDATE \$table",
             "reservation/PostgresReservationTables.kt: DELETE \$table",
             "reservation/PostgresReservationTables.kt: UPDATE \$table",
+            "snapshot/PostgresSnapshotRebuilds.kt: DELETE \$table",
+            "snapshot/PostgresSnapshotRebuilds.kt: UPDATE \$table",
             "snapshot/PostgresSnapshotTables.kt: UPDATE \$TABLES",
             "snapshot/PostgresSnapshotTables.kt: UPDATE \$snapshot",
             "snapshot/PostgresSnapshotTables.kt: UPSERT \$snapshot",

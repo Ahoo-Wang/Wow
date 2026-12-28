@@ -161,68 +161,58 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     /** [saveRows] by row count, built once each: a batch is at most the writer's batch. */
     private val saves = ConcurrentHashMap<Int, String>()
 
-    private fun settle(source: String, returning: String): String = """
-        UPDATE $snapshot AS stored SET
-            version = CASE WHEN $SETTLE_SAVE THEN m.version ELSE stored.version END,
-            schema_fingerprint = CASE WHEN $SETTLE_SAVE THEN m.schema_fingerprint ELSE stored.schema_fingerprint END,
-            state = CASE WHEN $SETTLE_SAVE THEN m.state ELSE stored.state END,
-            owner_id = CASE WHEN $SETTLE_SAVE THEN m.owner_id ELSE stored.owner_id END,
-            space_id = CASE WHEN $SETTLE_SAVE THEN m.space_id ELSE stored.space_id END,
-            deleted = CASE WHEN $SETTLE_SAVE THEN m.deleted ELSE stored.deleted END,
-            first_event_time = CASE WHEN $SETTLE_SAVE THEN m.first_event_time ELSE stored.first_event_time END,
-            last_event_time = CASE WHEN $SETTLE_SAVE THEN m.last_event_time ELSE stored.last_event_time END,
-            access = CASE WHEN $SETTLE_SAVE THEN m.access ELSE stored.access END,
-            operator = CASE WHEN $SETTLE_SAVE THEN m.operator ELSE stored.operator END,
-            first_operator = CASE WHEN $SETTLE_SAVE THEN m.first_operator ELSE stored.first_operator END,
-            schedules = CASE WHEN $SETTLE_SAVE THEN m.schedules ELSE stored.schedules END,
-            state_revision = CASE WHEN $SETTLE_SAVE THEN m.state_revision ELSE stored.state_revision END,
-            claim_epoch = CASE WHEN $SETTLE_SAVE THEN m.claim_epoch ELSE stored.claim_epoch END,
-            stale_version = CASE WHEN $SETTLE_SAVE THEN
-                CASE
-                    WHEN m.claim_epoch < m.old_claim_epoch
-                        THEN GREATEST(COALESCE(m.old_stale_version, 0), m.version)
-                    WHEN m.old_stale_version > m.version THEN m.old_stale_version
-                    ELSE m.stale_version
-                END
-                ELSE GREATEST(COALESCE(m.old_stale_version, 0), m.old_version, m.version)
-            END
-        FROM (
+    /**
+     * Settles the distinct snapshots of [source] an upsert before did not write: locks each one's row in key order
+     * (`FOR UPDATE`), then applies a lower-epoch write (`WrittenPending`), raises a stale mark (`RefusedPending`) or
+     * leaves the row as it is (`Refused`). It returns `(tenant_id, aggregate_id, outcome)` for every row there is, the
+     * ones left alone too: a snapshot it returns no row of has none stored, a retract having deleted it since the
+     * upsert, which has to run again.
+     */
+    private fun settle(source: String): String = """
+        WITH met AS (
             SELECT locked.version AS old_version, locked.state_revision AS old_state_revision,
                 locked.claim_epoch AS old_claim_epoch, locked.stale_version AS old_stale_version,
                 input.*
             FROM $snapshot AS locked
             JOIN $source AS input ($SAVED)
                 ON locked.tenant_id = input.tenant_id AND locked.aggregate_id = input.aggregate_id
-            WHERE input.version > locked.version
-                OR locked.stale_version IS NOT NULL
-                OR (input.claim_epoch > 0 AND locked.claim_epoch < input.claim_epoch)
             ORDER BY locked.tenant_id, locked.aggregate_id
             FOR UPDATE OF locked
-        ) AS m
-        WHERE stored.tenant_id = m.tenant_id AND stored.aggregate_id = m.aggregate_id
-        RETURNING $returning,
-            CASE
-                WHEN $SETTLE_SAVE AND m.claim_epoch >= m.old_claim_epoch
-                    AND (m.old_stale_version IS NULL OR m.old_stale_version <= m.version)
-                    AND m.stale_version IS NULL THEN $OUTCOME_WRITTEN
-                WHEN $SETTLE_SAVE THEN $OUTCOME_WRITTEN_PENDING
-                ELSE $OUTCOME_REFUSED_PENDING
-            END
+        ), applied AS (
+            UPDATE $snapshot AS stored SET
+                ${SETTLED.joinToString(" ") { "$it = CASE WHEN $SETTLE_SAVE THEN m.$it ELSE stored.$it END," }}
+                stale_version = CASE WHEN $SETTLE_SAVE THEN
+                    CASE
+                        WHEN m.claim_epoch < m.old_claim_epoch
+                            THEN GREATEST(COALESCE(m.old_stale_version, 0), m.version)
+                        WHEN m.old_stale_version > m.version THEN m.old_stale_version
+                        ELSE m.stale_version
+                    END
+                    ELSE GREATEST(COALESCE(m.old_stale_version, 0), m.old_version, m.version)
+                END
+            FROM met AS m
+            WHERE stored.tenant_id = m.tenant_id AND stored.aggregate_id = m.aggregate_id
+                AND (m.version > m.old_version OR m.old_stale_version IS NOT NULL
+                    OR (m.claim_epoch > 0 AND m.old_claim_epoch < m.claim_epoch))
+            RETURNING m.tenant_id, m.aggregate_id,
+                CASE
+                    WHEN $SETTLE_SAVE AND m.claim_epoch >= m.old_claim_epoch
+                        AND (m.old_stale_version IS NULL OR m.old_stale_version <= m.version)
+                        AND m.stale_version IS NULL THEN $OUTCOME_WRITTEN
+                    WHEN $SETTLE_SAVE THEN $OUTCOME_WRITTEN_PENDING
+                    ELSE $OUTCOME_REFUSED_PENDING
+                END AS outcome
+        )
+        SELECT met.tenant_id, met.aggregate_id, COALESCE(applied.outcome, $OUTCOME_REFUSED)
+        FROM met LEFT JOIN applied
+            ON applied.tenant_id = met.tenant_id AND applied.aggregate_id = met.aggregate_id
     """.trimIndent()
 
-    /**
-     * Settles one snapshot not returned by [save]: locks the stored row with `FOR UPDATE`, applies lower-epoch writes
-     * (`WrittenPending`) or asymmetric stale marks (`RefusedPending`), and returns the exact outcome code; no row means
-     * `Refused`.
-     */
-    val settleUnwritten: String = settle("(VALUES $TYPED_ROW)", "m.version")
+    /** Settles one snapshot not returned by [save]; no row when its own was deleted since. */
+    val settleUnwritten: String = settle("(VALUES $TYPED_ROW)")
 
-    /**
-     * Settles a batch of distinct snapshots not returned by [saveRows] / [saveRowsArrays], locking them in key order
-     * with `FOR UPDATE` and returning `(tenant_id, aggregate_id, outcome)` for every row updated; rows not returned are
-     * `Refused`.
-     */
-    val settleUnwrittenRows: String = settle("unnest($ARRAY_PARAMS)", "m.tenant_id, m.aggregate_id")
+    /** Settles those not returned by [saveRows] / [saveRowsArrays]; no row of one whose own was deleted since. */
+    val settleUnwrittenRows: String = settle("unnest($ARRAY_PARAMS)")
 
     /**
      * The update-only tag-CAS write of a rebuild: writes over the row matching all four fields of [SnapshotTag] at no
@@ -496,10 +486,11 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             marks = row.getLong("marks"),
         )
 
-        /** Outcome codes returned by [settleUnwritten] and [settleUnwrittenRows]. */
+        /** Outcome codes returned by [settleUnwritten] and [settleUnwrittenRows], the third column of each row. */
         const val OUTCOME_WRITTEN = 0
         const val OUTCOME_WRITTEN_PENDING = 1
         const val OUTCOME_REFUSED_PENDING = 2
+        const val OUTCOME_REFUSED = 3
 
         /** Has the transaction read in an index's order whatever the planner's costs ([pendingStep]). */
         const val KEY_ORDER_ONLY = "SET LOCAL enable_sort = off"
@@ -553,6 +544,9 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         private const val SAVED = "tenant_id, aggregate_id, version, schema_fingerprint, state, owner_id, space_id, " +
             "deleted, first_event_time, last_event_time, access, operator, first_operator, schedules, state_revision, " +
             "claim_epoch, stale_version"
+
+        /** The columns of [SAVED] a settle takes from the snapshot as they are: all but the key and the stale mark. */
+        private val SETTLED: List<String> = SAVED.split(", ") - KEY.toSet() - "stale_version"
 
         /** Fast-path save guard: higher version, same or higher state revision, and same or higher claim epoch. */
         private const val SAVE_GUARD =

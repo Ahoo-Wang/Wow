@@ -27,7 +27,8 @@ import kotlin.coroutines.cancellation.CancellationException
  * It keeps the rules every port of a [Store][me.ahoo.wow.spi.store.Store] keeps, and this contract, checked by the TCK:
  * - the key is the `ref`, which includes the tenant: two tenants may hold a snapshot of the same aggregate id;
  * - [save] is version-guarded: a snapshot replaces the stored one only when its version is higher, so writers that
- *   race or arrive out of order always leave the highest version;
+ *   race or arrive out of order always leave the highest version. The one exception is no save:
+ *   [SnapshotRebuildStore.retract] moves a stale row back to the lower version a restored log holds;
  * - a snapshot never replaces one of a higher state revision ([SnapshotRecord.stateRevision]): a node
  *   of the older code, during a rolling upgrade or after a rollback began, does not overwrite what the newer code
  *   wrote. The store marks the stored snapshot stale and answers [SnapshotSaveOutcome.RefusedPending];
@@ -40,7 +41,8 @@ import kotlin.coroutines.cancellation.CancellationException
  *   finds the one without the other;
  * - [saveAll] saves several, each as [save] would, and says how each ended;
  * - [loadAll] loads several, each as [load] would;
- * - there is no delete: a deleted aggregate keeps its snapshot with [SnapshotRecord.deleted] set.
+ * - there is no delete: a deleted aggregate keeps its snapshot with [SnapshotRecord.deleted] set. The one exception is
+ *   [SnapshotRebuildStore.retract] again: it removes the stale row of an aggregate a restored log does not hold.
  *
  * What a backend must implement are the abstract members ([save], [load], [rebuilds]); [saveAll] and [loadAll] are
  * optional optimizations whose defaults are correct.

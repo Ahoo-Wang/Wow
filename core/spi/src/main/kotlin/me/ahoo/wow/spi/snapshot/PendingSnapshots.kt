@@ -20,7 +20,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * [SnapshotRebuildStore.pending] of a store that has no index of the pending snapshots, so finds them by reading along
  * its key: in steps, each a bounded read of its own. One statement that looks for the next pending snapshot reads every
  * one already rewritten before it, the whole table once a rebuild is done, and past the store's operation timeout the
- * rebuild never ends (#10695).
+ * rebuild never ends (#10695). [SnapshotRebuildStore.committedAfter] of such a store takes the same steps ([scanRefs]).
  */
 @InternalWowApi
 object PendingSnapshots {
@@ -34,6 +34,10 @@ object PendingSnapshots {
     @InternalWowApi
     class Key(val ref: AggregateRef, val tag: SnapshotTag?)
 
+    /** A key a step of [scanRefs] read, and whether it is [listed]: one the scan looks for. */
+    @InternalWowApi
+    class RefKey(val ref: AggregateRef, val listed: Boolean)
+
     /**
      * At most [limit] pending snapshots after [after], in key order: [step] reads the next keys after the one given
      * (null: from the first), at most as many as it is told to, whether pending or not, and the next step goes on after
@@ -46,19 +50,37 @@ object PendingSnapshots {
         after: AggregateRef?,
         limit: Int,
         step: suspend (after: AggregateRef?, keys: Int) -> List<Key>?,
-    ): List<PendingSnapshot> {
+    ): List<PendingSnapshot> = steps(after, limit, step, { it.ref }) { key ->
+        key.tag?.let { PendingSnapshot(key.ref, it) }
+    }
+
+    /** At most [limit] refs after [after], in key order, of the keys [step] says are [RefKey.listed]: steps as [scan]. */
+    suspend fun scanRefs(
+        after: AggregateRef?,
+        limit: Int,
+        step: suspend (after: AggregateRef?, keys: Int) -> List<RefKey>?,
+    ): List<AggregateRef> = steps(after, limit, step, { it.ref }) { key -> key.ref.takeIf { key.listed } }
+
+    /** The steps of [scan] and [scanRefs]: [refOf] a key read, and what the scan [finds] at it, null for nothing. */
+    private suspend fun <K, T : Any> steps(
+        after: AggregateRef?,
+        limit: Int,
+        step: suspend (after: AggregateRef?, keys: Int) -> List<K>?,
+        refOf: (K) -> AggregateRef,
+        finds: (K) -> T?,
+    ): List<T> {
         require(limit >= 1) { "A page holds at least one ref." }
-        val found = ArrayList<PendingSnapshot>()
+        val found = ArrayList<T>()
         var last = after
         var keys = limit
         while (true) {
             val read = step(last, keys) ?: return emptyList()
             read.asSequence()
-                .mapNotNull { key -> key.tag?.let { PendingSnapshot(key.ref, it) } }
+                .mapNotNull(finds)
                 .take(limit - found.size)
                 .toCollection(found)
             if (found.size == limit || read.size < keys) return found
-            last = read.last().ref
+            last = refOf(read.last())
             keys = STEP
         }
     }

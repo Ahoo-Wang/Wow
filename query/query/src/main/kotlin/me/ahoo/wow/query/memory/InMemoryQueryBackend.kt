@@ -72,8 +72,9 @@ import java.util.concurrent.CopyOnWriteArrayList
  * The in-memory reference query storage: the snapshots of every aggregate type it holds, and the
  * [InMemoryQueryBackend] of each, which passes `QueryBackendSpec` (`:query-tck`). A snapshot replaces the
  * stored one of its ref only with a higher version, as a snapshot store does; a rebuilt one ([rewrite]) also replaces
- * one of the same version. The host serves the snapshot queries of a node on the memory backend from it when
- * `wow.query.memory.enabled` is on: for local runs, demos and tests, whose data does not outlive the node.
+ * one of the same version, and one moved back ([retract]) replaces any or removes it. The host serves the snapshot
+ * queries of a node on the memory backend from it when `wow.query.memory.enabled` is on: for local runs, demos and
+ * tests, whose data does not outlive the node.
  *
  * [delay] holds every primitive back that long before it answers, so tests can let a query outlive its timeout.
  */
@@ -93,6 +94,24 @@ class InMemoryQueryStorage(
      * a higher version is stored; returns whether it was.
      */
     fun rewrite(snapshot: SnapshotRecord): Boolean = put(snapshot) { current -> current.version <= snapshot.version }
+
+    /**
+     * Follows a snapshot store's `retract` of [ref] that changed its row: stores [snapshot] whatever version is stored,
+     * or removes the record of [ref] when [snapshot] is null. Fails when [snapshot] is of another aggregate.
+     */
+    fun retract(ref: AggregateRef, snapshot: SnapshotRecord?) {
+        if (snapshot != null) {
+            require(snapshot.ref == ref) { "A retract of $ref takes a snapshot of its own, not of ${snapshot.ref}." }
+            put(snapshot) { true }
+            return
+        }
+        // Left out of the order within the ref's own compute: a put after it registers the ref again, so no stored
+        // snapshot is ever missing from the order.
+        snapshots[ref.type]?.computeIfPresent(ref) { _, _ ->
+            order[ref.type]?.remove(ref)
+            null
+        }
+    }
 
     /** The records of [type], in the order their aggregates were first stored, each a fresh tree. */
     fun records(type: AggregateType): List<ObjectNode> {

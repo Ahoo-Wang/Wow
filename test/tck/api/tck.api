@@ -484,7 +484,10 @@ public abstract class me/ahoo/wow/tck/snapshot/SnapshotTableCases : me/ahoo/wow/
 	public final fun a table's first replace records it, and whole-record replace checks every field ()V
 	public final fun a table's record should keep a field a later version added through every write of it ()V
 	public final fun an incomplete snapshot is pending from its save on until a complete one follows ()V
+	public final fun committedAfter returns refs strictly after commitTime in key order, page by page, without creating missing tables ()V
 	public final fun concurrent first replaces leave one record, which every reader sees ()V
+	public final fun retract lowers version and keeps row stale at that version only when stale tag matches ()V
+	public final fun retract with null snapshot deletes row only when stale tag matches ()V
 	public final fun two nodes that find a table removed at once should both serve it no more, a node after them writing nothing ()V
 	public final fun two renewals at once should reset the record once, the later replace refused ()V
 }

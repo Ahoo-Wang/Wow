@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.postgres.snapshot
 
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -50,6 +51,18 @@ internal object PostgresSnapshotBindings {
 
     /** Sets the parameters of [PostgresSnapshotTables.rewrite] for [snapshot] against [before]. */
     fun bindRewrite(update: PreparedStatement, snapshot: SnapshotRecord, before: SnapshotTag) {
+        val columns = bindColumns(update, snapshot)
+        update.setInt(columns + 1, snapshot.version)
+        update.setNullableInt(columns + 2, snapshot.version.takeIf { snapshot.incomplete })
+        val tagged = bindTag(update, columns + 3, snapshot.ref, before)
+        update.setInt(tagged + 1, snapshot.version)
+    }
+
+    /**
+     * Sets the first parameters of an [update] of a row to [snapshot]: every column but its key and its stale mark, in
+     * the order [PostgresSnapshotTables.rewrite] sets them; answers the last it set.
+     */
+    fun bindColumns(update: PreparedStatement, snapshot: SnapshotRecord): Int {
         update.setInt(1, snapshot.version)
         update.setString(2, snapshot.schemaFingerprint)
         update.setString(3, snapshot.state)
@@ -67,15 +80,21 @@ internal object PostgresSnapshotBindings {
         )
         update.setInt(13, snapshot.stateRevision)
         update.setInt(14, snapshot.epoch)
-        update.setInt(15, snapshot.version)
-        update.setNullableInt(16, snapshot.version.takeIf { snapshot.incomplete })
-        update.setString(17, snapshot.ref.tenantId)
-        update.setString(18, snapshot.ref.id)
-        update.setInt(19, before.version)
-        update.setInt(20, before.epoch)
-        update.setString(21, before.schemaFingerprint)
-        update.setNullableInt(22, before.staleVersion)
-        update.setInt(23, snapshot.version)
+        return 14
+    }
+
+    /**
+     * Sets the parameters from [first] on of a guard on the row of [ref] that [before] names: its key, then the tag's
+     * version, claim epoch, fingerprint and stale mark; answers the last it set.
+     */
+    fun bindTag(statement: PreparedStatement, first: Int, ref: AggregateRef, before: SnapshotTag): Int {
+        statement.setString(first, ref.tenantId)
+        statement.setString(first + 1, ref.id)
+        statement.setInt(first + 2, before.version)
+        statement.setInt(first + 3, before.epoch)
+        statement.setString(first + 4, before.schemaFingerprint)
+        statement.setNullableInt(first + 5, before.staleVersion)
+        return first + 5
     }
 
     /** [snapshots] as one array per column, in their order ([PostgresSnapshotTables.saveRowsArrays]). */

@@ -819,6 +819,7 @@ public final class me/ahoo/wow/query/memory/InMemoryQueryStorage : me/ahoo/wow/q
 	public synthetic fun binding (Ljava/lang/Object;)Lme/ahoo/wow/query/backend/QueryBackendBinding;
 	public fun binding (Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/query/backend/QueryBackendBinding;
 	public final fun records (Lme/ahoo/wow/api/aggregate/AggregateType;)Ljava/util/List;
+	public final fun retract (Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/spi/snapshot/SnapshotRecord;)V
 	public final fun rewrite (Lme/ahoo/wow/spi/snapshot/SnapshotRecord;)Z
 	public final fun save (Lme/ahoo/wow/spi/snapshot/SnapshotRecord;)Z
 }

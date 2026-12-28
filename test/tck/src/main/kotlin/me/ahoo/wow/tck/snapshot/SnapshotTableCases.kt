@@ -19,6 +19,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.snapshot.SnapshotFill.BACKFILL
@@ -26,13 +28,14 @@ import me.ahoo.wow.spi.snapshot.SnapshotFill.SUBSCRIPTION
 import me.ahoo.wow.spi.snapshot.SnapshotNewest
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 
 /**
  * The records of a store's snapshot tables ([me.ahoo.wow.spi.snapshot.SnapshotRebuildStore]): `prepare`, whole-record
- * compare-and-set `replace`, a table removed under its record, and renewals. A family of the [SnapshotStoreSpec] chain
- * ([SnapshotStoreFixtures]).
+ * compare-and-set `replace`, a table removed under its record, and renewals; and the rows a rebuild visits: stale marks,
+ * and `committedAfter` with `retract`. A family of the [SnapshotStoreSpec] chain ([SnapshotStoreFixtures]).
  */
 @WowSpi
 abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures() {
@@ -166,6 +169,10 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
             restarted.load(ref).assert().isNull()
             restarted.rebuild.pending(type, 2, limit = 10).assert().isEmpty()
             restarted.rebuild.outdated(type, "0123456789abcdef").assert().isFalse()
+            val stale = snapshot("a", 3).copyWith(epoch = 1, staleVersion = 3).tag
+            restarted.rebuild.retract(ref, stale, snapshot("a", 2).copyWith(epoch = 1)).assert().isFalse()
+            restarted.rebuild.retract(ref, stale, null).assert().isFalse()
+            restarted.rebuild.committedAfter(type, 0L, limit = 10).assert().isEmpty()
             // Recorded, it stays removed for every store after, which does not create it again implicitly.
             val later = createStore()
             later.rebuild.table(type)!!.removed.assert().isTrue()
@@ -173,7 +180,10 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
             later.load(ref).assert().isNull()
             (later.rebuild.newest(type) is SnapshotNewest.Found).assert().isFalse()
             later.rebuild.outdated(type, "0123456789abcdef").assert().isFalse()
+            later.rebuild.committedAfter(type, 0L, limit = 10).assert().isEmpty()
             later.rebuild.table(claimedOnly)!!.removed.assert().isFalse()
+            // A store that asks it first reads the record too.
+            createStore().rebuild.committedAfter(type, 0L, limit = 10).assert().isEmpty()
         }
 
     @Test
@@ -325,5 +335,157 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
         store.save(snapshot("b", 2).lacking().copyWith(epoch = 1)).assert().isEqualTo(SnapshotSaveOutcome.Refused)
         store.load(complete.ref).assertSameAs(complete)
         store.rebuild.pending(type, 1, limit = 10).assert().isEmpty()
+    }
+
+    @Test
+    fun `retract lowers version and keeps row stale at that version only when stale tag matches`(): Unit = runBlocking {
+        val store = createStore()
+        val ahead = snapshot("a", 10).copyWith(epoch = 2)
+        val lower = snapshot("a", 5).copyWith(epoch = 2)
+        store.save(ahead).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        // A row nobody marked stale is left as it is, though its tag matches.
+        val clean = checkNotNull(store.load(ahead.ref)).tag
+        store.rebuild.retract(ahead.ref, clean, lower).assert().isFalse()
+        store.load(ahead.ref).assertSameAs(ahead)
+
+        store.rebuild.markStale(ahead.ref).assert().isTrue()
+        val stale = checkNotNull(store.load(ahead.ref)).tag
+        stale.staleVersion.assert().isEqualTo(10)
+        // Any mismatch in version, epoch, schemaFingerprint, or staleVersion refuses the retract, the tag read before
+        // the mark among them.
+        (mismatched(stale) + clean).forEach { tag ->
+            store.rebuild.retract(ahead.ref, tag, lower).assert().describedAs(tag.toString()).isFalse()
+        }
+        // So does a snapshot of no lower version, or of a lower epoch than the tag.
+        listOf(ahead, snapshot("a", 11).copyWith(epoch = 2), lower.copyWith(epoch = 1)).forEach { refused ->
+            store.rebuild.retract(ahead.ref, stale, refused).assert().describedAs(refused.toString()).isFalse()
+        }
+        assertThrownBy<IllegalArgumentException> {
+            runBlocking { store.rebuild.retract(ahead.ref, stale, snapshot("b", 5).copyWith(epoch = 2)) }
+        }
+        store.load(ahead.ref).assertSameAs(ahead.copyWith(staleVersion = 10))
+        // Retract never inserts a missing row.
+        val missing = type.ref("tenant", "missing")
+        store.rebuild.retract(missing, stale, snapshot("missing", 5).copyWith(epoch = 2)).assert().isFalse()
+        store.load(missing).assert().isNull()
+
+        // The exact tag matches: the older snapshot stays pending until a rewrite confirms it.
+        store.rebuild.retract(ahead.ref, stale, lower).assert().isTrue()
+        store.load(ahead.ref).assertSameAs(lower.copyWith(staleVersion = 5))
+        store.rebuild.retract(ahead.ref, stale, lower).assert().isFalse()
+        val pending = store.rebuild.pending(type, 2, limit = 10).single()
+        pending.ref.assert().isEqualTo(ahead.ref)
+        pending.tag.assert().isEqualTo(SnapshotTag(5, 2, lower.schemaFingerprint, 5))
+        store.rebuild.rewrite(lower, pending.tag).assert().isTrue()
+        store.load(ahead.ref).assertSameAs(lower)
+        store.rebuild.pending(type, 2, limit = 10).assert().isEmpty()
+
+        // A mark above the row's version comes down with it too.
+        val marked = snapshot("b", 3).copyWith(stateRevision = 2, epoch = 2)
+        store.save(marked).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        store.save(snapshot("b", 6).copyWith(epoch = 1)).assert().isEqualTo(SnapshotSaveOutcome.RefusedPending)
+        val above = checkNotNull(store.load(marked.ref)).tag
+        above.staleVersion.assert().isEqualTo(6)
+        val older = snapshot("b", 2).copyWith(epoch = 2)
+        store.rebuild.retract(marked.ref, above, older).assert().isTrue()
+        store.load(marked.ref).assertSameAs(older.copyWith(staleVersion = 2))
+    }
+
+    @Test
+    fun `retract with null snapshot deletes row only when stale tag matches`(): Unit = runBlocking {
+        val store = createStore()
+        val gone = snapshot("gone", 4).copyWith(epoch = 1)
+        val kept = snapshot("kept", 4).copyWith(epoch = 1)
+        store.saveAll(listOf(gone, kept)).assert().allMatch { it == SnapshotSaveOutcome.Written }
+        val clean = checkNotNull(store.load(gone.ref)).tag
+        store.rebuild.retract(gone.ref, clean, null).assert().isFalse()
+        store.rebuild.markStale(gone.ref).assert().isTrue()
+        store.rebuild.markStale(kept.ref).assert().isTrue()
+        val stale = checkNotNull(store.load(gone.ref)).tag
+        (mismatched(stale) + clean).forEach { tag ->
+            store.rebuild.retract(gone.ref, tag, null).assert().describedAs(tag.toString()).isFalse()
+        }
+        store.load(gone.ref).assertSameAs(gone.copyWith(staleVersion = 4))
+
+        store.rebuild.retract(gone.ref, stale, null).assert().isTrue()
+        store.load(gone.ref).assert().isNull()
+        store.rebuild.pending(type, 1, limit = 10).map { it.ref }.assert().containsExactly(kept.ref)
+        store.rebuild.retract(gone.ref, stale, null).assert().isFalse()
+        store.load(kept.ref).assertSameAs(kept.copyWith(staleVersion = 4))
+        // The aggregate starts again from its first version.
+        val again = snapshot("gone", 1).copyWith(epoch = 1)
+        store.save(again).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        store.load(gone.ref).assertSameAs(again)
+
+        // A save refused over the stale row, its mark not raised, or a second mark leaves the tag as it was: the
+        // retract still deletes the row, which is why its caller reads the log again and saves what it holds.
+        val ahead = snapshot("raced", 10).copyWith(epoch = 1)
+        val first = snapshot("raced", 1).copyWith(epoch = 1)
+        store.save(ahead).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        store.rebuild.markStale(ahead.ref).assert().isTrue()
+        val read = checkNotNull(store.load(ahead.ref)).tag
+        store.save(first).assert().isEqualTo(SnapshotSaveOutcome.RefusedPending)
+        store.rebuild.markStale(ahead.ref).assert().isTrue()
+        checkNotNull(store.load(ahead.ref)).tag.assert().isEqualTo(read)
+        store.rebuild.retract(ahead.ref, read, null).assert().isTrue()
+        store.load(ahead.ref).assert().isNull()
+        store.save(first).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        store.load(ahead.ref).assertSameAs(first)
+    }
+
+    @Test
+    fun `committedAfter returns refs strictly after commitTime in key order, page by page, without creating missing tables`():
+        Unit = runBlocking {
+        val store = createStore()
+        // Above 2^53, where a commit time compared as a double would equal the one after it.
+        val cutoff = 9_007_199_254_740_992L
+        suspend fun saved(id: String, time: Long, tenant: String = "tenant", of: AggregateType = type): AggregateRef {
+            val record = snapshot(id, 1, tenant, of).copyWith(lastEventTime = time)
+            store.save(record).assert().isEqualTo(SnapshotSaveOutcome.Written)
+            return record.ref
+        }
+        saved("before", cutoff - 1)
+        saved("at", cutoff)
+        saved("other", cutoff + 1, of = AggregateType(context, "other"))
+        // By code point: U+FF5E before U+1F600, whose UTF-16 form starts lower.
+        val expected = listOf(
+            saved("a", cutoff + 2),
+            saved("b", cutoff + 1),
+            saved("\uFF5E", cutoff + 1),
+            saved("\uD83D\uDE00", cutoff + 1),
+            saved("a", cutoff + 1, tenant = "tenant-2"),
+        )
+        store.rebuild.committedAfter(type, cutoff, limit = 10).assert().isEqualTo(expected)
+        val pages = mutableListOf(store.rebuild.committedAfter(type, cutoff, limit = 2))
+        while (pages.last().size == 2) {
+            pages.add(store.rebuild.committedAfter(type, cutoff, after = pages.last().last(), limit = 2))
+        }
+        pages.assert().isEqualTo(expected.chunked(2))
+        store.rebuild.committedAfter(type, cutoff, after = expected.last(), limit = 2).assert().isEmpty()
+        store.rebuild.committedAfter(type, Long.MAX_VALUE, limit = 10).assert().isEmpty()
+        assertThrownBy<IllegalArgumentException> {
+            runBlocking { store.rebuild.committedAfter(type, cutoff, limit = 0) }
+        }
+
+        // A type it asked of and one it did not, both recorded and neither prepared, are found the same: a store that
+        // finds a structure missing under its record finds both, so asking created none. A store in memory, whose
+        // next one shares nothing with it, finds neither record.
+        val asked = AggregateType(context, "asked")
+        val unasked = AggregateType(context, "unasked")
+        store.rebuild.committedAfter(asked, 0L, limit = 10).assert().isEmpty()
+        listOf(asked, unasked).forEach { store.rebuild.replace(it, null, firstTable()).assert().isTrue() }
+        val fresh = createStore()
+        fresh.rebuild.table(asked)?.removed.assert().isEqualTo(fresh.rebuild.table(unasked)?.removed)
+    }
+
+    /** [tag] with each of its four fields changed in turn. */
+    private fun mismatched(tag: SnapshotTag): List<SnapshotTag> {
+        val stale = checkNotNull(tag.staleVersion)
+        return listOf(
+            SnapshotTag(tag.version + 1, tag.epoch, tag.schemaFingerprint, stale),
+            SnapshotTag(tag.version, tag.epoch - 1, tag.schemaFingerprint, stale),
+            SnapshotTag(tag.version, tag.epoch, "other", stale),
+            SnapshotTag(tag.version, tag.epoch, tag.schemaFingerprint, stale + 1),
+        )
     }
 }

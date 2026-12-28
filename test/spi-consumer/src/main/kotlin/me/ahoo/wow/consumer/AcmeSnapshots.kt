@@ -215,6 +215,31 @@ class AcmeSnapshotStore(private val queries: InMemoryQueryStorage) : SnapshotSto
         return written
     }
 
+    override suspend fun retract(ref: AggregateRef, before: SnapshotTag, snapshot: SnapshotRecord?): Boolean {
+        require(snapshot == null || snapshot.ref == ref) { "A retract of $ref takes a snapshot of its own." }
+        val refused = snapshot != null && (snapshot.version >= before.version || before.epoch > snapshot.epoch)
+        if (refused || before.staleVersion == null || tables[ref.type]?.removed == true) {
+            return false
+        }
+        val clean = snapshot?.let { withStaleVersion(it, null) }
+        var retracted = false
+        snapshots.computeIfPresent(ref) { _, stored ->
+            if (stored.tag == before) {
+                retracted = true
+                // Null deletes the row.
+                clean?.let { Stored(it, it.version) }
+            } else {
+                stored
+            }
+        }
+        if (retracted) {
+            queries.retract(ref, clean)
+            // A save that landed between the two is out of the queries again: what is stored now goes back in.
+            snapshots[ref]?.snapshot?.let(queries::save)
+        }
+        return retracted
+    }
+
     override suspend fun markStale(ref: AggregateRef): Boolean {
         var marked = false
         snapshots.computeIfPresent(ref) { _, stored ->
@@ -263,6 +288,25 @@ class AcmeSnapshotStore(private val queries: InMemoryQueryStorage) : SnapshotSto
             stored.snapshot.ref.type == type &&
                 stored.snapshot.schemaFingerprint.substringBefore(" without ") != fingerprint
         }
+    }
+
+    override suspend fun committedAfter(
+        type: AggregateType,
+        commitTime: Long,
+        after: AggregateRef?,
+        limit: Int,
+    ): List<AggregateRef> {
+        require(limit >= 1) { "A page holds at least one ref." }
+        if (tables[type]?.removed == true) {
+            return emptyList()
+        }
+        return snapshots.values.asSequence()
+            .filter { it.snapshot.ref.type == type && it.snapshot.lastEventTime > commitTime }
+            .map { it.snapshot.ref }
+            .filter { after == null || KEY_ORDER.compare(it, after) > 0 }
+            .sortedWith(KEY_ORDER)
+            .take(limit)
+            .toList()
     }
 
     private companion object {
