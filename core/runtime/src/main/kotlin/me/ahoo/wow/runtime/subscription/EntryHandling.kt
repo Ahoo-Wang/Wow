@@ -15,11 +15,14 @@ package me.ahoo.wow.runtime.subscription
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.kernel.AttemptSlot
 import me.ahoo.wow.kernel.AttemptWatch
@@ -78,6 +81,9 @@ internal class EntryHandling(
 
     /** What bounds the bytes a sink's records hold, over all its partitions; null for any other subscription. */
     private val records: RecordBudget? = subscription.externalSink?.records
+
+    /** Optional pre-attempt admission gate (e.g. snapshot backfill throttling); null for most subscriptions. */
+    private val admission: EntryAdmission? = subscription.admission
 
     /**
      * Runs the handler with its subscription's retries ([retry]), each attempt recorded in [slot], its lane's; returns
@@ -156,7 +162,7 @@ internal class EntryHandling(
     @Suppress("TooGenericExceptionCaught") // A failure of the run is its result, whatever it is.
     suspend fun attemptRun(first: SourcedEntry, slot: AttemptSlot, block: suspend () -> RunHandled): RunHandled {
         val throttle = throttles.live
-        val entered = tryEnter(throttle) ?: enter(first.stream.ref, throttle)
+        val entered = tryEnter(first.stream.ref.type, throttle) ?: enter(first.stream.ref, throttle)
         val started = timeSource.markNow()
         val handled = try {
             timed(slot, entered.grant) { block() } ?: RunHandled(0, timeoutOf(first))
@@ -225,7 +231,7 @@ internal class EntryHandling(
         var pushedBack = 0
         var unasked = beforeFirstAttempt
         while (true) {
-            val entered = tryEnter(throttle, needsRoom) ?: enter(ref, throttle, needsRoom)
+            val entered = tryEnter(ref.type, throttle, needsRoom) ?: enter(ref, throttle, needsRoom)
             if (unasked != null) {
                 if (!mayStart(unasked, entered, throttle)) {
                     return Result.failure(LeaseLostException())
@@ -301,47 +307,51 @@ internal class EntryHandling(
     }
 
     /** Enters an attempt that has nothing to wait for; null when it has, holding nothing ([enter]). */
-    private fun tryEnter(throttle: PartitionThrottle, needsRoom: Boolean = true): Entered? {
+    private fun tryEnter(type: AggregateType, throttle: PartitionThrottle, needsRoom: Boolean = true): Entered? {
         if (!pause.tryAdmitFast() || !throttle.tryAcquireFast()) {
             return null
         }
-        if (records == null || !needsRoom) {
-            return PLAIN
+        val grant = if (records != null && needsRoom) {
+            records.tryEnter() ?: run {
+                throttle.release()
+                return null
+            }
+        } else {
+            null
         }
-        val grant = records.tryEnter()
-        if (grant == null) {
-            throttle.release()
-            return null
+        val permit = if (admission != null && needsRoom) {
+            admission.tryEnter(type) ?: run {
+                grant?.close()
+                throttle.release()
+                return null
+            }
+        } else {
+            null
         }
-        return Entered(probing = false, grant)
+        return if (grant == null && permit == null) PLAIN else Entered(probing = false, grant, permit)
     }
 
     /**
      * Passes what an attempt for [ref] waits for, in this order: [throttle] and the partition's pause ([admitted]),
-     * then, for a sink's that builds records ([needsRoom]), the room they take. A wait there is an attempt not started:
-     * its handler's timeout does not run, it holds no room, and a stop gives it up at once ([giveUp]), holding nothing.
+     * then, for a sink's that builds records ([needsRoom]), the room they take, and any pre-attempt [admission]. A
+     * wait there is an attempt not started: its handler's timeout does not run, it holds no room, and a stop gives it
+     * up at once ([giveUp]), holding nothing.
      *
-     * A partition that paused while the attempt waited for room lets no attempt through but its probe: any other gives
+     * A partition that paused while the attempt waited lets no attempt through but its probe: any other gives
      * everything back and starts over, behind the pause.
      */
-    @Suppress("TooGenericExceptionCaught") // Releases what it passed on cancellation or any failure before rethrowing.
     private suspend fun enter(ref: AggregateRef, throttle: PartitionThrottle, needsRoom: Boolean = true): Entered {
         while (!running.stop.isCompleted) {
             val admitted = if (admitted(ref, throttle)) PROBE else PLAIN
-            if (records == null || !needsRoom) {
+            if (!needsRoom || (records == null && admission == null)) {
                 return admitted
             }
-            val grant = try {
-                records.enter(running.stop)
-            } catch (failure: Throwable) {
-                leave(admitted, throttle)
-                throw failure
-            }
-            if (grant == null) {
-                leave(admitted, throttle)
-                giveUp(ref)
-            }
-            val entered = Entered(admitted.probing, grant)
+            val grant = records?.let { enterGate(ref, admitted, throttle) { it.enter(running.stop) } }
+            val withGrant = if (grant == null) admitted else Entered(admitted.probing, grant)
+            // A paused partition's recovery probe bypasses pre-attempt pacing so outages recover promptly.
+            val gate = admission?.takeIf { !admitted.probing }
+            val permit = gate?.let { enterGate(ref, withGrant, throttle) { it.enter(ref.type, running.stop) } }
+            val entered = if (permit == null) withGrant else Entered(withGrant.probing, withGrant.grant, permit)
             if (entered.probing || !paused) {
                 return entered
             }
@@ -350,8 +360,29 @@ internal class EntryHandling(
         giveUp(ref)
     }
 
+    @Suppress("TooGenericExceptionCaught") // Releases what was already acquired on cancellation or failure.
+    private suspend fun <T : Any> enterGate(
+        ref: AggregateRef,
+        held: Entered,
+        throttle: PartitionThrottle,
+        acquire: suspend () -> T?,
+    ): T {
+        val acquired = try {
+            acquire()
+        } catch (failure: Throwable) {
+            leave(held, throttle)
+            throw failure
+        }
+        if (acquired == null) {
+            leave(held, throttle)
+            giveUp(ref)
+        }
+        return acquired
+    }
+
     /** Gives back what an attempt [entered] with, in the reverse order, the longest waiters of each let in. */
     private fun leave(entered: Entered, throttle: PartitionThrottle) {
+        entered.permit?.close()
         entered.grant?.close()
         pause.release(entered.probing)
         throttle.release()
@@ -526,7 +557,14 @@ internal class EntryHandling(
  * What an attempt entered with, and gives back as it ends: a place under the partition's throttle, the pause's probe
  * when [probing], and what its records may take ([grant]), for a sink's.
  */
-private class Entered(val probing: Boolean, val grant: RecordBudget.Grant?)
+private class Entered(val probing: Boolean, val grant: RecordBudget.Grant?, val permit: AutoCloseable? = null)
+
+/** Pre-attempt admission gate for a subscription: waits outside handler timeouts and gives up immediately on [stop]. */
+@InternalWowApi
+interface EntryAdmission {
+    fun tryEnter(type: AggregateType): AutoCloseable?
+    suspend fun enter(type: AggregateType, stop: Deferred<Unit>): AutoCloseable?
+}
 
 /** What an attempt that takes no record room enters with, as the pause's probe or not: shared, it allocates nothing. */
 private val PLAIN = Entered(probing = false, grant = null)

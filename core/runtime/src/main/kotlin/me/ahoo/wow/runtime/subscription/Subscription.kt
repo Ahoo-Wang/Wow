@@ -109,6 +109,8 @@ class Subscription private constructor(
     private val answers: ((AggregateType) -> Set<String>)? = null,
     /** What the subscription does as the runtime stops some of its partitions; nothing when not given. */
     internal val stops: SubscriptionStops? = null,
+    /** Pre-attempt admission gate (runs outside handler timeouts and aborts on partition stop); null when absent. */
+    internal val admission: EntryAdmission? = null,
     /**
      * What the subscription does once it parked an entry's aggregate, after its retries, the ledger holding it: the
      * command intake answers the wait of the command it gave up on. Quick, and never throwing; nothing when not given.
@@ -281,6 +283,7 @@ class Subscription private constructor(
             decoder: EntryDecoder = EntryDecoder.RECORDS,
             answers: ((AggregateType) -> Set<String>)? = null,
             stops: SubscriptionStops? = null,
+            admission: EntryAdmission? = null,
             handler: suspend (SubscribedEntry) -> Unit,
         ): Subscription = Subscription(
             name,
@@ -295,6 +298,7 @@ class Subscription private constructor(
             takesEventless = true,
             answers = answers,
             stops = stops,
+            admission = admission,
         )
 
         /**

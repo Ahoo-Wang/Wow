@@ -25,6 +25,7 @@ import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The snapshot parts of one bounded [context] on a node, as the node assembles them: the [snapshotted]
@@ -55,18 +56,33 @@ internal class SnapshotAssembly(
     val readers: Map<String, Set<AggregateType>> =
         stores.entries.associate { (store, types) -> targets!!.subscriptionOf(store) to types }
 
+    /** `(store, type)` tables currently backfilling via their store's own subscription (`SnapshotFill.SUBSCRIPTION`). */
+    private val subscriptionBackfilling: MutableSet<Pair<String, AggregateType>> = ConcurrentHashMap.newKeySet()
+
+    @Volatile
+    private var sharedThrottle: BackfillThrottle? = null
+
+    private fun throttleOf(options: SnapshotOptions): BackfillThrottle? =
+        sharedThrottle ?: BackfillThrottle.of(options)?.also { sharedThrottle = it }
+
     /**
      * The subscription of each target store, reading [views], writing at most [options]' write batch of snapshots at a
      * time and its writes in flight at once over the store's own count when given, and remembering what it wrote of at
      * most [capacity] aggregates, the shared states' own capacity. It answers the `snapshot` hop of the types it is the
      * own store of, and the `queryable` hop of those whose queries read it.
      */
-    fun subscriptions(views: SharedStates, options: SnapshotOptions, capacity: Int): List<SnapshotSubscription> =
-        stores.map { (store, types) ->
+    fun subscriptions(views: SharedStates, options: SnapshotOptions, capacity: Int): List<SnapshotSubscription> {
+        val throttle = throttleOf(options)
+        return stores.map { (store, types) ->
+            val raw = targets!!.stores.getValue(store)
+            val backfilling: (AggregateType) -> Boolean = { type -> (store to type) in subscriptionBackfilling }
+            val storeTarget = throttle?.let {
+                ThrottledBackfillStore(raw, it, capInFlight = false, active = backfilling, membershipHeld = membershipHeld)
+            } ?: raw
             SnapshotSubscription(
                 context,
                 snapshotted.filter { it.type in types },
-                targets!!.stores.getValue(store),
+                storeTarget,
                 kernel,
                 log,
                 codec,
@@ -80,8 +96,10 @@ internal class SnapshotAssembly(
                 writesInFlight = options.writesInFlight,
                 epochOf = { type -> epochs.get(store to type) },
                 membershipHeld = membershipHeld,
+                admission = throttle?.admission(backfilling),
             )
         }
+    }
 
     /**
      * The context's maintenance, in the lease [group] of the context, when it keeps snapshots; each target store's
@@ -103,6 +121,7 @@ internal class SnapshotAssembly(
         SnapshotMaintenance(
             context, group, node, snapshotted, it, kernel, codec, log, leases, progress, options, address,
             gate, skips, refreshes = refreshes, membership = membership, epochs = epochs, ownsMembership = false,
+            backfillThrottle = throttleOf(options), subscriptionBackfilling = subscriptionBackfilling,
         )
     }
 }

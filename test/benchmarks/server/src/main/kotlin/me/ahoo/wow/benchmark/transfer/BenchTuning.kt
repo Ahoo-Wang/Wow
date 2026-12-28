@@ -16,7 +16,6 @@ package me.ahoo.wow.benchmark.transfer
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.log.AppendQueueOptions
 import me.ahoo.wow.runtime.node.ServiceNodeOptions
-import me.ahoo.wow.runtime.snapshot.SnapshotOptions
 import me.ahoo.wow.spring.boot.node.NodeOptionsCustomizer
 import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Bean
@@ -50,16 +49,7 @@ class BenchTuning(
                 mergers = committers ?: queue.mergers,
                 mergeMax = callCap ?: queue.mergeMax,
             ),
-            snapshots = SnapshotOptions(
-                maintenanceInterval = snapshots.maintenanceInterval,
-                rebuildPageSize = snapshots.rebuildPageSize,
-                rebuildMaxPages = snapshots.rebuildMaxPages,
-                leaseTtl = snapshots.leaseTtl,
-                memberTtl = snapshots.memberTtl,
-                writeBatch = snapshots.writeBatch,
-                loadTimeout = snapshots.loadTimeout,
-                writesInFlight = snapshotWrites ?: snapshots.writesInFlight,
-            ),
+            snapshots = snapshots.copyWith(writesInFlight = snapshotWrites ?: snapshots.writesInFlight),
         )
         log.warn("bench-tuning {}", lineOf(tuned))
         return tuned

@@ -21,9 +21,11 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.TimeSource
 
 /**
  * Who fills each target table of a [SnapshotMaintenance] from the log's beginning, and the backfills of this node
@@ -46,6 +48,12 @@ internal class SnapshotBackfills(
     private val epochOf: (String, AggregateType) -> Int = { _, _ -> 0 },
     /** Whether this node's model membership is held. */
     private val membershipHeld: () -> Boolean = { true },
+    /** Clock used by backfill pacing; defaults to the monotonic clock. */
+    private val time: TimeSource = TimeSource.Monotonic,
+    /** Shared backfill throttle (also used by `SnapshotAssembly` for initial `SUBSCRIPTION` fills); null when off. */
+    private val throttle: BackfillThrottle? = BackfillThrottle.of(options, time),
+    /** `(store, type)` pairs currently backfilling through their store's own subscription (`SnapshotFill.SUBSCRIPTION`). */
+    private val subscriptionBackfilling: MutableSet<Pair<String, AggregateType>> = ConcurrentHashMap.newKeySet(),
 ) {
     /** The subscription that fills each table not caught up when this node met it. */
     private val tracked = ConcurrentHashMap<Pair<String, AggregateType>, String>()
@@ -105,27 +113,32 @@ internal class SnapshotBackfills(
         mark: suspend () -> SnapshotTable?,
     ): SnapshotSubscription? {
         val subscription = targets.subscriptionOf(store)
+        val key = store to type
         // A node activated from standby or returning to a store may have met the table backfilled before it refilled.
-        caughtUp -= store to type
-        heldBack -= store to type
+        caughtUp -= key
+        heldBack -= key
         if (table.fill == SnapshotFill.BACKFILL) {
+            subscriptionBackfilling -= key
             val backfill = backfillOf(store, type, table.generation)
-            tracked[store to type] = backfill.name
+            tracked[key] = backfill.name
             logger.info {
                 "Backfilling the snapshots of $type in $store with ${backfill.name}: the table does not hold yet all " +
                     "that $subscription passed."
             }
             return backfill
         }
-        tracked[store to type] = subscription
+        tracked[key] = subscription
         // Read before this node's runtime starts (the node prepares first): whatever commits afterwards, the
         // subscription the record names writes it from the beginning.
         if (empty() && mark() != null) {
-            caughtUp += store to type
+            caughtUp += key
+            subscriptionBackfilling -= key
             logger.info {
                 "The snapshots of $type in $store need no backfill: $subscription writes them from the log's " +
                     "beginning, which holds nothing yet."
             }
+        } else {
+            subscriptionBackfilling += key
         }
         return null
     }
@@ -164,7 +177,9 @@ internal class SnapshotBackfills(
         }
         if (!reached) return
         if (mark() != null) {
-            caughtUp += store to type
+            val key = store to type
+            caughtUp += key
+            subscriptionBackfilling -= key
             logger.info { "The snapshots of $type in $store caught up with the log." }
         }
     }
@@ -186,10 +201,12 @@ internal class SnapshotBackfills(
 
     /** [type]'s table in [store] is read marked backfilled, by this node or another: its backfill here, if any, stops. */
     fun marked(store: String, type: AggregateType) {
-        if (!caughtUp.add(store to type)) {
+        val key = store to type
+        subscriptionBackfilling -= key
+        if (!caughtUp.add(key)) {
             return
         }
-        val backfill = tracked[store to type]?.takeIf { it != targets.subscriptionOf(store) } ?: return
+        val backfill = tracked[key]?.takeIf { it != targets.subscriptionOf(store) } ?: return
         logger.info { "The backfill $backfill of $type in $store stops: its table is marked backfilled." }
     }
 
@@ -206,22 +223,51 @@ internal class SnapshotBackfills(
     /** The subscription that backfills [type]'s target [store] alone, until it caught up. */
     private fun backfillOf(store: String, type: AggregateType, generation: Int): SnapshotSubscription {
         val backfillName = nameOf(store, type, generation)
+        val isActive: (AggregateType) -> Boolean = {
+            tracked[store to it] == backfillName && (store to it) !in caughtUp
+        }
         return SnapshotSubscription(
             context,
             listOf(models.getValue(type)),
-            targets.stores.getValue(store),
+            backfillStore(store, isActive),
             kernel,
             log,
             codec,
             name = backfillName,
             answers = { emptySet() },
-            active = { tracked[store to it] == backfillName && (store to it) !in caughtUp },
+            active = isActive,
             writeBatch = options.writeBatch,
-            writesInFlight = options.writesInFlight,
+            writesInFlight = backfillWritesInFlight(),
             gate = gate,
-            epochOf = { type -> epochOf(store, type) },
+            epochOf = { targetType -> epochOf(store, targetType) },
+            membershipHeld = membershipHeld,
+            admission = throttle?.admission(isActive),
+        )
+    }
+
+    private fun backfillStore(
+        store: String,
+        active: (AggregateType) -> Boolean,
+    ): SnapshotStore {
+        val target = targets.stores.getValue(store)
+        val limiter = throttle ?: return target
+        return ThrottledBackfillStore(
+            target,
+            limiter,
+            capInFlight = true,
+            active = active,
             membershipHeld = membershipHeld,
         )
+    }
+
+    private fun backfillWritesInFlight(): Int? {
+        val configured = options.writesInFlight
+        val limit = throttle?.slotLimit
+        return when {
+            configured == null -> null
+            limit == null -> configured
+            else -> minOf(configured, limit)
+        }
     }
 
     private companion object {

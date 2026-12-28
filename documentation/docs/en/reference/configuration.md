@@ -650,6 +650,16 @@ Where the snapshots are by default, and how the snapshot maintenance runs: `wow.
 | `wow.snapshot.store` | Promised | `String` |  | The store of `wow.stores` every aggregate's snapshots are kept on, unless its `wow.aggregates.[<context>.<aggregate>].snapshot.store` names another; `wow.log.store` when not set. Its built-in subscription is `wow.snapshot`. The write side, the state reads and the snapshot queries read it, unless an aggregate's `query.snapshot.store` names another, which then keeps a copy for its queries. |
 | `wow.snapshot.write-batch` | Tuning | `Integer` | `256` | How many snapshots of a partition the snapshot subscriptions write together at most. |
 
+## `wow.snapshot.backfill`
+
+How snapshot backfills throttle their writes to target stores.
+
+| Key | Level | Type | Default | Description |
+| --- | --- | --- | --- | --- |
+| `wow.snapshot.backfill.max-concurrent-writes` | Tuning | `Integer` | `0` | The most backfill snapshot write requests run at once on each node, per bounded context, across all backfilling aggregate types and target stores (including initial backfills of new stores or query copies); 0 bounds none, leaving each backfill to its store's own concurrency. Divide your shared database target by the node count. Enabling any backfill throttle bounds in-flight backfill entries to slots times wow.snapshot.write-batch (2 slots when only write-rate is set, 1 when only write-share is set). |
+| `wow.snapshot.backfill.write-rate` | Tuning | `Integer` | `0` | The average snapshots a second written by backfills on each node, per bounded context, across all backfilling aggregate types and target stores (including initial backfills of new stores or query copies), with bursts up to slots times wow.snapshot.write-batch (2 slots when only write-rate is set, 1 when only write-share is set); 0 bounds none. Divide your shared database target by the node count and keep it above the live commit rate of backfilling types so the backfill can catch up. |
+| `wow.snapshot.backfill.write-share` | Tuning | `Double` | `1` | The wall-time share each active backfill write slot spends writing to its target store on each node, per bounded context, between 0.001 and 1: after each write it rests so writes take at most this share on average, backing off as the store slows under live traffic. 1.0 adds no rest. Below 1.0 without max-concurrent-writes, backfills share one slot per node and context. |
+
 ## `wow.snapshot.rebuild`
 
 How an in-place rebuild rewrites the snapshots.
