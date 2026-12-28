@@ -58,17 +58,89 @@ const PACKAGE = 'package';
 // Wow modules, their tests and spikes, the examples (the eShop and
 // the quickstart), the end-to-end benchmark (test/benchmarks, D224; not its README or
 // reports), the migration rehearsal's host and scripts (test/migration-rehearsal), the platform
-// they import, the coverage reports ci.yml uploads (test/code-coverage-report:
+// JVM modules they import (excluding the frontend consoles and console-kit, which are not
+// Gradle projects and have their own console jobs; their READMEs run the lightweight
+// `architecture` job instead), the coverage reports ci.yml uploads (test/code-coverage-report:
 // coverageReport), and the root build and Gradle configuration every module
-// reads. Also every packaged file of the wow-service chart (Chart.yaml,
-// values.yaml, values.schema.json, .helmignore, README.md, templates/** — zipped
-// into the Gradle plugin by compiler/gradle-plugin/wow-service-chart.gradle.kts
+// reads. `examples/eshop/web/` stays in JVM_PATH only so ci.yml's `web` output
+// (`jvm || sdk`) runs eshop-web and eshop-web-e2e without changing ci.yml;
+// `jvmShards()` skips JVM shards for it (except READMEs). Also every packaged file of the
+// wow-service chart (Chart.yaml, values.yaml, values.schema.json, .helmignore, README.md,
+// templates/** — zipped into the Gradle plugin by compiler/gradle-plugin/wow-service-chart.gradle.kts
 // and checked by KubernetesChartTest and KubernetesManifestsFunctionalTest),
 // plus tests/deployment_test.yaml (read by core/runtime's ChartGracePeriodTest),
 // so a change to any of them runs the JVM checks before merge, not in the nightly.
 const JVM = 'jvm';
 const JVM_PATH =
-  /^(?:deploy\/helm\/wow-service\/(?:(?!(?:tests|ci)\/).+|tests\/deployment_test\.yaml)$|(?:api|bom|build-logic|compiler|core|query|backends|edge|host|extensions|migration|platform|test\/(?:architecture|code-coverage-report|routing-spike|lease-spike|test-dsl|test-query|test-spring-boot|tck|tck-containers|matrix|simulation|benchmarks\/(?:server|search-server|subscriptions-server|load|harness)|migration-rehearsal|spi-consumer|publication-consumer)|examples\/(?:eshop|quickstart)|gradle|config|\.github\/gradle)\/|(?:build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew|test\/benchmarks\/build-stamp\.gradle\.kts)$|\.github\/workflows\/ci\.yml$)/;
+  /^(?:deploy\/helm\/wow-service\/(?:(?!(?:tests|ci)\/).+|tests\/deployment_test\.yaml)$|platform\/(?!(?:ops\/console|analytics\/(?:catalog|insights)\/console|console-kit)\/)|(?:api|bom|build-logic|compiler|core|query|backends|edge|host|extensions|migration|test\/(?:architecture|code-coverage-report|routing-spike|lease-spike|test-dsl|test-query|test-spring-boot|tck|tck-containers|matrix|simulation|benchmarks\/(?:server|search-server|subscriptions-server|load|harness)|migration-rehearsal|spi-consumer|publication-consumer)|examples\/(?:eshop|quickstart)|gradle|config|\.github\/gradle)\/|(?:build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew|test\/benchmarks\/build-stamp\.gradle\.kts)$|\.github\/workflows\/ci\.yml$)/;
+// Non-test `.github/scripts/*.mjs` files that no conditional `ci.yml` job
+// (other than `quality` and `docs`, which their rules keep on), `scope` job,
+// TypeScript package, or VitePress docs build reaches: they are covered by
+// always-on `ci-scripts` (unit tests), always-on `docs-layout` (docs/hygiene
+// checks), `quality` (ESLint + Prettier via TYPESCRIPT), and `docs`
+// (`documentation/test/source-links.test.mjs` scans every tracked file for
+// `main` links). Any script not listed here (and every `.sh` or new script)
+// fails safe to every scope.
+export const EXEMPT_CI_SCRIPTS = new Set([
+  // Benchmark analysis/orchestration scripts (manual bench.yml, local pnpm
+  // bench:*, or always-on docs-layout via docs-performance.mjs).
+  '.github/scripts/bench.mjs',
+  '.github/scripts/bench-abba.mjs',
+  '.github/scripts/bench-calibration.mjs',
+  '.github/scripts/bench-common.mjs',
+  '.github/scripts/bench-compare.mjs',
+  '.github/scripts/bench-curves.mjs',
+  '.github/scripts/bench-headline.mjs',
+  '.github/scripts/bench-idle.mjs',
+  '.github/scripts/bench-idle-suites.mjs',
+  '.github/scripts/bench-measure.mjs',
+  '.github/scripts/bench-measure-suites.mjs',
+  '.github/scripts/bench-noise.mjs',
+  '.github/scripts/bench-raw.mjs',
+  '.github/scripts/bench-sink.mjs',
+  '.github/scripts/bench-walk.mjs',
+  // Docs/hygiene scripts run only by always-on docs-layout (not imported by
+  // documentation/docs/.vitepress/) or documentation-deploy.yml.
+  '.github/scripts/docs-capacity.mjs',
+  '.github/scripts/docs-consistency.mjs',
+  '.github/scripts/docs-hand-writes.mjs',
+  '.github/scripts/docs-performance.mjs',
+  '.github/scripts/docs-recovery.mjs',
+  '.github/scripts/docs-reference.mjs',
+  '.github/scripts/docs-reference-kotlin.mjs',
+  '.github/scripts/docs-reference-typescript.mjs',
+  '.github/scripts/dokka-reuse.mjs',
+  '.github/scripts/file-size-ratchet.mjs',
+  '.github/scripts/repo-hygiene.mjs',
+  // PR-labeler, PR-safety, and nightly-triage scripts (not run by ci.yml).
+  '.github/scripts/breaking-label.mjs',
+  '.github/scripts/nightly-issues.mjs',
+  '.github/scripts/patrol.mjs',
+  '.github/scripts/pr-guards.mjs',
+  '.github/scripts/pr-rules.mjs',
+  '.github/scripts/title-label.mjs',
+]);
+// Top-level `.github/scripts/*.test.mjs` files (except workflow-images.test.mjs,
+// which workflow-lint runs directly) and test fixtures: covered by always-on
+// `ci-scripts` (`node --test .github/scripts/*.test.mjs scripts/*.test.mjs`,
+// plus `quality` for `.mjs` linting/formatting). Nested `*.test.mjs` files are
+// not run by `test:ci-scripts` and fall back to every scope.
+const EXEMPT_CI_SCRIPT_TEST_PATH =
+  /^\.github\/scripts\/(?!workflow-images\.test\.mjs$)[^/]+\.test\.mjs$/;
+const EXEMPT_CI_SCRIPT_FIXTURE_PATH = /^\.github\/scripts\/fixtures\//;
+const EXEMPT_CI_SCRIPT_PATH = new RegExp(
+  `^(?:${[...EXEMPT_CI_SCRIPTS]
+    .map(file => file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|')})$`,
+);
+
+export function isExemptCiScript(path) {
+  return (
+    EXEMPT_CI_SCRIPTS.has(path) ||
+    EXEMPT_CI_SCRIPT_TEST_PATH.test(path) ||
+    EXEMPT_CI_SCRIPT_FIXTURE_PATH.test(path)
+  );
+}
 // TypeScript fixtures read directly by Kotlin unit tests and Gradle test inputs:
 // a change to any of them must run the JVM check shard(s) of every reading module.
 export const KOTLIN_TS_FIXTURES = new Map([
@@ -119,7 +191,7 @@ export const CROSS_MODULE_TEST_INPUT_PREFIXES = [
 // reference pages its TSDoc writes. Decided apart from RULES, by
 // readsDesignIds; off when the JVM jobs run, since `:check` runs it there.
 const ARCHITECTURE = 'architecture';
-const readsDesignIds = path =>
+export const readsDesignIds = path =>
   !/^(?:documentation\/designs|skills\/wow-migrate\/evals)\//.test(path) &&
   (/^documentation\/docs\/.+\.md$/.test(path) ||
     (/(?:^|\/)README\.md$/.test(path) &&
@@ -133,7 +205,7 @@ const readsDesignIds = path =>
 // would otherwise wait for the next JVM change. Decided apart from RULES, by
 // readsQueryExamples; off when the JVM jobs run, since `:check` runs it there.
 const DOCUMENTED_QUERIES = 'documentedQueries';
-const readsQueryExamples = path =>
+export const readsQueryExamples = path =>
   !/(?:^|\/)(?:wow-)?migrate\//.test(path) &&
   (/^(?:documentation\/docs|skills)\/.+\.md$/.test(path) ||
     /^(?:examples|platform|typescript)\/(?:.+\/)?README\.md$/.test(path));
@@ -159,11 +231,14 @@ const HELM = 'helm';
 const HELM_PATH =
   /^(?:deploy\/helm\/|\.github\/helm\/|\.github\/workflows\/ci\.yml$|deploy\/[^/]+\/values[^/]*\.yaml$)/;
 // The WOW_ variables and configuration keys of deploy/ (the chart's templates,
-// the services' values, helper templates, properties) are checked by
-// ConfigurationKeysTest and KeyLevelTest, which the JVM jobs run, and the
-// architecture job runs on their behalf otherwise.
+// the services' values, helper templates, properties) and shipped application
+// configs under examples/ and platform/ are checked by ConfigurationKeysTest
+// and KeyLevelTest, which the JVM jobs run, and the architecture job runs on
+// their behalf otherwise.
 const DEPLOY_KEYS = 'deployKeys';
 const DEPLOY_KEYS_PATH = /^deploy\/.+\.(?:ya?ml|tpl|properties)$/;
+const APP_CONFIG_KEYS_PATH =
+  /^(?:examples|platform)\/.+\.(?:ya?ml|properties|tpl)$/;
 // OPS_CONSOLE_PATH: the console, the ops service (its Manifest the console's
 // client is generated from, its routes the suite runs against), the workspace
 // packages and files the console builds with, and the workflow itself.
@@ -447,10 +522,9 @@ const RULES = [
     /^skills\/wow-(?:view-definition|view-host|client)\/(?!evals\/).+\.md$/,
     [DOCS],
   ],
-  // The ops console, a pnpm workspace member under the
-  // platform: no package, story or site builds on it; the ops-console jobs
-  // check it (OPS_CONSOLE_PATH), and the JVM jobs run with the ops server that
-  // serves it (JVM_PATH).
+  // The ops console, a pnpm workspace member under the platform: no package,
+  // story, site or Gradle module builds on it; the ops-console jobs check it
+  // (OPS_CONSOLE_PATH), and its README runs `architecture` / `documentedQueries`.
   [/^platform\/ops\/console\//, []],
   // The analytics catalog console, the same way: the
   // catalog-console jobs check it (CATALOG_CONSOLE_PATH).
@@ -483,6 +557,14 @@ const RULES = [
     /^(?:test|config|deploy|docs|skills|scripts|\.(?:agents|claude)\/skills)\//,
     [],
   ],
+  // CI script tests (other than workflow-images.test.mjs, run by workflow-lint),
+  // test fixtures, and allowlisted non-JVM CI scripts: covered by always-on
+  // `ci-scripts` / `docs-layout`, `quality` (ESLint + Prettier over
+  // `.github/scripts/**/*.mjs`), and `docs` (`source-links.test.mjs` greps all
+  // tracked files for `main` links).
+  [EXEMPT_CI_SCRIPT_TEST_PATH, [TYPESCRIPT, DOCS]],
+  [EXEMPT_CI_SCRIPT_FIXTURE_PATH, [DOCS]],
+  [EXEMPT_CI_SCRIPT_PATH, [TYPESCRIPT, DOCS]],
   [/^\.github\/(?!scripts\/|workflows\/(?:ci|typescript[^/]*)\.yml$)/, []],
   [/^[^/]+\.(?:kts|md|properties)$/, []],
   [
@@ -660,9 +742,12 @@ export function scopes(paths) {
   result[IMAGE_PINS] = paths.some(path => IMAGE_PINS_PATH.test(path));
   // And the chart's.
   result[HELM] = paths.some(path => HELM_PATH.test(path));
-  // And the deployment keys', unless the JVM jobs already run them.
+  // And the deployment/config keys', unless the JVM jobs already run them.
   result[DEPLOY_KEYS] =
-    !result[JVM] && paths.some(path => DEPLOY_KEYS_PATH.test(path));
+    !result[JVM] &&
+    paths.some(
+      path => DEPLOY_KEYS_PATH.test(path) || APP_CONFIG_KEYS_PATH.test(path),
+    );
   // And the skills validator's, gated by ci-gate (#8444).
   result[SKILLS] = paths.some(path => SKILLS_PATH.test(path));
   return result;
@@ -821,6 +906,10 @@ export function jvmShards(paths, { fullShards = false } = {}) {
 
   const selectedCheck = new Set();
   const selectedInteg = new Set();
+  const addCheckShard = proj => {
+    const shard = graph.checkShardOf.get(proj);
+    if (shard) selectedCheck.add(shard);
+  };
 
   const addMainImpact = startProj => {
     const mainAffected = new Set([startProj]);
@@ -842,10 +931,7 @@ export function jvmShards(paths, { fullShards = false } = {}) {
     for (const mod of mainAffected) {
       for (const i of graph.integRev.get(mod) || []) integAffected.add(i);
     }
-    for (const mod of checkAffected) {
-      const shard = graph.checkShardOf.get(mod);
-      if (shard) selectedCheck.add(shard);
-    }
+    for (const mod of checkAffected) addCheckShard(mod);
     for (const mod of integAffected) {
       const shard = graph.integShardOf.get(mod);
       if (shard) selectedInteg.add(shard);
@@ -853,38 +939,37 @@ export function jvmShards(paths, { fullShards = false } = {}) {
   };
 
   for (const path of paths) {
-    if (!scopes([path])[JVM]) {
-      // When JVM jobs run alongside a non-JVM deploy/ file, deployKeys is off
-      // because the JVM jobs own ConfigurationKeysTest and KeyLevelTest; ensure
-      // `:spring-boot`'s check shard runs them.
-      if (DEPLOY_KEYS_PATH.test(path)) {
-        const hostShard = graph.checkShardOf.get(':spring-boot');
-        if (hostShard) selectedCheck.add(hostShard);
-      }
-      continue;
-    }
+    // The standalone `architecture` job is off while `jvm` is true, so the
+    // check shards of the tests it stands in for (DesignIdRule,
+    // DocumentedQueriesTest, the deploy/ keys) run instead. Added before every
+    // branch below: the Gradle module graph a README's own path is looked up
+    // in does not know which test reads the page.
+    if (readsDesignIds(path)) addCheckShard(':architecture');
+    if (readsQueryExamples(path)) addCheckShard(':http');
+    if (DEPLOY_KEYS_PATH.test(path) || APP_CONFIG_KEYS_PATH.test(path))
+      addCheckShard(':spring-boot');
+    if (!scopes([path])[JVM]) continue;
     const tsFixtureProjects = KOTLIN_TS_FIXTURES.get(path);
     if (tsFixtureProjects) {
-      for (const proj of tsFixtureProjects) {
-        const checkShard = graph.checkShardOf.get(proj);
-        if (checkShard) selectedCheck.add(checkShard);
-      }
+      for (const proj of tsFixtureProjects) addCheckShard(proj);
       continue;
     }
     const crossModuleProjects = CROSS_MODULE_TEST_INPUT_PREFIXES.find(
       ([prefix]) => path.startsWith(prefix),
     )?.[1];
     if (crossModuleProjects) {
-      for (const proj of crossModuleProjects) {
-        const checkShard = graph.checkShardOf.get(proj);
-        if (checkShard) selectedCheck.add(checkShard);
-      }
+      for (const proj of crossModuleProjects) addCheckShard(proj);
       continue;
     }
     const matched = graph.dirEntries.find(
       ([, dir]) => path === dir || path.startsWith(`${dir}/`),
     );
     if (!matched) {
+      // examples/eshop/web/ stays in JVM_PATH only so ci.yml's `web` output
+      // (`jvm || sdk`) runs eshop-web and eshop-web-e2e without changing ci.yml.
+      // It is not a Gradle module, so avoid falling back to all 12 JVM shards
+      // when no Gradle module matches; a README there got its shards above.
+      if (path.startsWith('examples/eshop/web/')) continue;
       // Root build files, gradle/, build-logic/, config/, .github/, deploy/, etc.
       return all();
     }
@@ -900,23 +985,19 @@ export function jvmShards(paths, { fullShards = false } = {}) {
       return all();
     }
     if (isTestOnly && !SHARED_TEST_MODULES.has(proj)) {
-      const checkShard = graph.checkShardOf.get(proj);
-      if (checkShard) selectedCheck.add(checkShard);
+      addCheckShard(proj);
       const integShard = graph.integShardOf.get(proj);
       if (integShard) selectedInteg.add(integShard);
       continue;
     }
     addMainImpact(proj);
     // `:spring-boot`'s KeyLevelTest audits every module's configuration metadata
-    // and every shipped application config under examples/ and platform/.
+    // (shipped YAML/properties/tpl files under examples/ and platform/ already
+    // added `:spring-boot` via APP_CONFIG_KEYS_PATH above).
     if (
-      rel ===
-        'src/main/resources/META-INF/spring-configuration-metadata.json' ||
-      ((path.startsWith('examples/') || path.startsWith('platform/')) &&
-        /^src\/main\/resources\/.+\.(?:ya?ml|properties)$/.test(rel))
+      rel === 'src/main/resources/META-INF/spring-configuration-metadata.json'
     ) {
-      const hostShard = graph.checkShardOf.get(':spring-boot');
-      if (hostShard) selectedCheck.add(hostShard);
+      addCheckShard(':spring-boot');
     }
     // Module build script or ABI dump changes must always run `:architecture:test` and `publicationCheck` (in `rest`).
     if (rel === 'build.gradle.kts' || rel.startsWith('api/')) {
