@@ -23,18 +23,21 @@ tasks.test {
     // ScaleCheckDdlTest holds the access scale check's hand-made `_state` (bench.sh measure) to the Sink's.
     val scaleCheck = rootProject.file("test/benchmarks/harness/measure/dataset-access.sql")
     inputs.file(scaleCheck).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("scaleCheckSql")
-    systemProperty("wow-test.clickhouse.scale-check-sql", scaleCheck.absolutePath)
+    systemProperty("wow-test.clickhouse.scale-check-sql", projectDir.toPath().relativize(scaleCheck.toPath()).toString())
     // And the codec check's `_state_events` (bench.sh measure --program=clickhouse-insert) to the Sink's.
     val codecCheck = rootProject.file("test/benchmarks/harness/measure/clickhouse-codecs.sql")
     inputs.file(codecCheck).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("codecCheckSql")
-    systemProperty("wow-test.clickhouse.codec-check-sql", codecCheck.absolutePath)
+    systemProperty("wow-test.clickhouse.codec-check-sql", projectDir.toPath().relativize(codecCheck.toPath()).toString())
     // ScaleCheckDatasetTest holds the scale check's dataset file to the dataset checks (#7424).
     val scaleCheckDataset = rootProject.file("test/benchmarks/harness/measure/transfer.account_rows.json")
     inputs.file(scaleCheckDataset).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("scaleCheckDataset")
-    systemProperty("wow-test.clickhouse.scale-check-dataset", scaleCheckDataset.absolutePath)
+    systemProperty(
+        "wow-test.clickhouse.scale-check-dataset",
+        projectDir.toPath().relativize(scaleCheckDataset.toPath()).toString(),
+    )
     // ClickHouseDatasetSettingsTest holds the operations pages' dataset settings to the ones accepted.
     val docs = rootProject.file("documentation/docs")
     inputs.files(rootProject.fileTree(docs) { include("*/operate/clickhouse.md") })
         .withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("operationsPages")
-    systemProperty("wow-test.clickhouse.docs", docs.absolutePath)
+    systemProperty("wow-test.clickhouse.docs", projectDir.toPath().relativize(docs.toPath()).toString())
 }

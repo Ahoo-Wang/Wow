@@ -38,7 +38,8 @@ wow {
 tasks.test {
     val manifests = tasks.named("generateWowKubernetes")
     inputs.files(manifests).withPropertyName("manifests").withPathSensitivity(PathSensitivity.RELATIVE)
-    systemProperty("eshop.manifests", layout.buildDirectory.dir("wow/k8s").get().asFile.path)
+    val manifestsDir = layout.buildDirectory.dir("wow/k8s").get().asFile
+    systemProperty("eshop.manifests", projectDir.toPath().relativize(manifestsDir.toPath()).toString())
 }
 
 // The service module: `me.ahoo.wow.service` merges the service's Manifest from its class path,

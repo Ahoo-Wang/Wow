@@ -25,5 +25,5 @@ tasks.named<Test>("test") {
             exclude("**/build/**", "**/node_modules/**", ".claude/**", ".git/**", "**/.gradle/**", "**/.kotlin/**")
         },
     ).withPropertyName("serviceManifests").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
-    systemProperty("wow-test.repository.root", root.path)
+    systemProperty("wow-test.repository.root", projectDir.toPath().relativize(root.toPath()).toString())
 }

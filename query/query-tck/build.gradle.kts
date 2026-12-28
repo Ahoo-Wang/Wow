@@ -15,17 +15,25 @@ dependencies {
 // them as inputs, so a changed page or list runs it again instead of reusing a cached result.
 tasks.named<Test>("test") {
     val root = rootDir
+    val scannedModules = listOf(
+        "query/query",
+        "backends/postgres",
+        "backends/mongo",
+        "backends/elasticsearch",
+        "backends/clickhouse",
+    )
     inputs.files(
         rootProject.fileTree("documentation/docs") { include("*/reference/query-language.md") },
-        rootProject.fileTree("query/query/src/test/kotlin") { include("**/*QueryBackendTest.kt") },
+        scannedModules.map { module ->
+            rootProject.fileTree(module) { include("src/test/**/*.kt", "src/integrationTest/**/*.kt") }
+        },
         rootProject.fileTree("backends") {
             include(
-                "*/src/integrationTest/kotlin/**/*QueryBackendTest.kt",
                 "mongo/src/main/kotlin/**/MongoQuerySchemaAdapter.kt",
                 "elasticsearch/src/main/kotlin/**/ElasticsearchValueFacts.kt",
                 "clickhouse/src/main/kotlin/**/ClickHouseQuerySchemaAdapter.kt",
             )
         },
     ).withPropertyName("backendNumbers").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
-    systemProperty("wow-test.repository.root", root.path)
+    systemProperty("wow-test.repository.root", projectDir.toPath().relativize(root.toPath()).toString())
 }

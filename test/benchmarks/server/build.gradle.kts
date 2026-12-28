@@ -62,6 +62,8 @@ tasks.test {
         "examples/eshop/e2e/src/soakTest/kotlin/me/ahoo/wow/example/eshop/e2e/soak/SoakSignals.kt",
     )
     inputs.file(soakSignals).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("soakSignals")
-    systemProperty("wow-test.benchmark.soak-signals", soakSignals.absolutePath)
-    systemProperty("wow-test.benchmark.bench-signals", file("src/main/kotlin/me/ahoo/wow/benchmark/transfer/BenchSignals.kt").absolutePath)
+    systemProperty("wow-test.benchmark.soak-signals", projectDir.toPath().relativize(soakSignals.toPath()).toString())
+    val benchSignals = file("src/main/kotlin/me/ahoo/wow/benchmark/transfer/BenchSignals.kt")
+    inputs.file(benchSignals).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("benchSignals")
+    systemProperty("wow-test.benchmark.bench-signals", projectDir.toPath().relativize(benchSignals.toPath()).toString())
 }

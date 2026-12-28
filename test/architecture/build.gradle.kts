@@ -69,9 +69,123 @@ tasks.named<Test>("test") {
             exclude("**/build/**", "**/node_modules/**", "**/.*/**")
         },
     ).withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories().withPropertyName("configurationFiles")
-    inputs.files(rootProject.file("settings.gradle.kts"), rootProject.subprojects.map { it.buildFile })
+    inputs.files(
+        rootProject.file("settings.gradle.kts"),
+        rootProject.buildFile,
+        rootProject.subprojects.map { it.buildFile },
+    )
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("buildScripts")
+}
+
+// PortableTestInputsTest checks that no Test task embeds an absolute or machine-specific path in its configured
+// systemProperties or jvmArgs (which Gradle hashes into the build cache key). Capture a raw snapshot once every
+// project and afterEvaluate block (including testOnSpringdocJackson) has configured its tasks, redacting only
+// machine-specific directory prefixes so the snapshot stays identical across checkouts and runners. All violation
+// detection lives in PortableTestInputsRules (exercised on both real tasks and canary entries).
+val architectureTest = tasks.named<Test>("test")
+val portableTestInputsSnapshotFile = layout.buildDirectory.file("portable-test-inputs/snapshot.tsv")
+val portableTestInputsSnapshotContent = objects.property<String>()
+val writePortableTestInputsSnapshot = tasks.register("writePortableTestInputsSnapshot") {
+    inputs.property("snapshot", portableTestInputsSnapshotContent)
+    outputs.file(portableTestInputsSnapshotFile)
+    doLast {
+        portableTestInputsSnapshotFile.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(portableTestInputsSnapshotContent.get())
+        }
+    }
+}
+architectureTest.configure {
+    dependsOn(writePortableTestInputsSnapshot)
+    inputs.file(portableTestInputsSnapshotFile)
+        .withPathSensitivity(PathSensitivity.NONE)
+        .withPropertyName("portableTestInputsSnapshot")
+    systemProperty(
+        "wow-test.portable-inputs.snapshot",
+        projectDir.toPath().relativize(portableTestInputsSnapshotFile.get().asFile.toPath()).toString(),
+    )
+}
+gradle.projectsEvaluated {
+    fun pathPrefixes(label: String, rawPath: String?): List<Pair<String, String>> =
+        rawPath?.takeIf { it.isNotBlank() }?.let { raw ->
+            val file = File(raw)
+            listOf(label to file.absolutePath, label to file.canonicalPath)
+        }.orEmpty()
+
+    val machinePrefixes = buildList {
+        add("<rootDir>" to rootDir.absolutePath)
+        add("<rootDir>" to rootDir.canonicalPath)
+        add("<gradleUserHome>" to gradle.gradleUserHomeDir.absolutePath)
+        add("<gradleUserHome>" to gradle.gradleUserHomeDir.canonicalPath)
+        gradle.gradleHomeDir?.let {
+            add("<gradleHome>" to it.absolutePath)
+            add("<gradleHome>" to it.canonicalPath)
+        }
+        addAll(pathPrefixes("<javaHome>", System.getProperty("java.home")))
+        addAll(pathPrefixes("<userHome>", System.getProperty("user.home")))
+        addAll(pathPrefixes("<tmpDir>", System.getProperty("java.io.tmpdir")))
+    }.filter { (_, prefix) -> prefix.length > 1 && File(prefix).parentFile != null }
+        .distinctBy { it.second }
+        .sortedByDescending { it.second.length }
+
+    val boundaryBefore = charArrayOf('=', ':', ';', ',', '@', ' ', '\t', '\n', '\r', '"', '\'', '[', '(', '/')
+    val boundaryAfter = charArrayOf('/', '\\', ':', ';', ',', ' ', '\t', '\n', '\r', '"', '\'', ']', ')')
+    fun redact(value: String): String = machinePrefixes.fold(value) { text, (label, prefix) ->
+        var result = text
+        var searchFrom = 0
+        while (true) {
+            val index = result.indexOf(prefix, searchFrom)
+            if (index < 0) break
+            val end = index + prefix.length
+            val beforeOk = index == 0 || result[index - 1] in boundaryBefore
+            val afterOk = end == result.length || result[end] in boundaryAfter
+            if (beforeOk && afterOk) {
+                result = result.substring(0, index) + label + result.substring(end)
+                searchFrom = index + label.length
+            } else {
+                searchFrom = index + 1
+            }
+        }
+        result
+    }
+
+    fun escape(value: String): String =
+        value.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
+
+    val rows = mutableListOf<String>()
+    fun record(taskPath: String, kind: String, key: String, rawValue: String) {
+        rows += listOf(taskPath, kind, escape(key), escape(redact(rawValue))).joinToString("\t")
+    }
+
+    fun recordTask(taskPath: String, systemProperties: Map<String, Any?>, jvmArgs: List<String>) {
+        rows += listOf(taskPath, "task", "", "").joinToString("\t")
+        systemProperties.toSortedMap().forEach { (key, rawValue) ->
+            record(taskPath, "systemProperty", key, rawValue?.toString().orEmpty())
+        }
+        jvmArgs.forEachIndexed { index, arg ->
+            record(taskPath, "jvmArg", index.toString(), arg)
+        }
+    }
+
+    // Positive control canaries built from this checkout's real rootDir and gradleUserHomeDir, passed through the
+    // same per-task recorder used for real Test tasks: PortableTestInputsTest requires PortableTestInputsRules to
+    // catch all three.
+    recordTask(
+        taskPath = "<canary>",
+        systemProperties = mapOf(
+            "canary.rootDir" to rootDir.absolutePath,
+            "canary.gradleUserHome" to gradle.gradleUserHomeDir.absolutePath,
+        ),
+        jvmArgs = listOf("-Dcanary.logback=${rootDir.absolutePath}/config/logback.xml"),
+    )
+
+    rootProject.allprojects.sortedBy { it.path }.forEach { sub ->
+        sub.tasks.withType<Test>().sortedBy { it.name }.forEach { testTask ->
+            recordTask(testTask.path, testTask.systemProperties, testTask.jvmArgs.orEmpty())
+        }
+    }
+    portableTestInputsSnapshotContent.set(rows.joinToString("\n", postfix = "\n"))
 }
 
 // The Kotlin-signature closure rule (#7030) reads the compiled classes of every project with an ABI dump: the Kotlin
