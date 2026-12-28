@@ -24,11 +24,16 @@ import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.ORDER
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.recordOf
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessStamp
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.IOException
+import java.io.OutputStream
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
@@ -118,6 +123,87 @@ class ClickHouseSinkTest {
         statements.failInsert = null
         sink.write(listOf(recordOf(version = 4)))
         statements.inserts.size.assert().isEqualTo(1)
+    }
+
+    /** A server that takes each insert of records once [gate] opens, and counts those it has in hand. */
+    private class GatedStatements(private val server: RecordingStatements = RecordingStatements()) :
+        ClickHouseStatements by server {
+        val gate = CompletableDeferred<Unit>()
+        var active = 0
+        var most = 0
+        val inserted: List<String> get() = server.inserts.map { it.first }
+
+        fun failWith(failure: Throwable?) {
+            server.failInsert = failure
+        }
+
+        override suspend fun insert(table: String, token: String, write: (OutputStream) -> Unit) {
+            if (table.endsWith("`${ClickHouseCatalog.TABLE}`")) return server.insert(table, token, write)
+            most = maxOf(most, ++active)
+            try {
+                gate.await()
+                server.insert(table, token, write)
+            } finally {
+                active--
+            }
+        }
+    }
+
+    /** The Sinks of two aggregate types over [server], at most [maxConcurrentInserts] inserting at once. */
+    private fun twoSinks(server: GatedStatements, maxConcurrentInserts: Int): List<ClickHouseSink> {
+        val names = listOf("order", "refund")
+        val aggregates = names.map { AggregateManifest(it, state = StateManifest("#/\$defs/OrderState")) }
+        val manifest = Manifest(
+            contexts = listOf(ContextManifest("shop", aggregates = aggregates)),
+            defs = SinkFixtures.MANIFEST.defs,
+        )
+        val options = ClickHouseSinkOptions(ddl = Ddl.NONE, maxConcurrentInserts = maxConcurrentInserts)
+        val sinks = ClickHouseSinks(server, manifest, options)
+        return names.map { sinks.sinkOf("shop", it) }
+    }
+
+    @Test
+    fun `without a bound the Sinks of two aggregate types should insert at once`(): Unit = runTest {
+        val server = GatedStatements()
+        val writes = twoSinks(server, ClickHouseSinkOptions.DEFAULT_MAX_CONCURRENT_INSERTS).map {
+            async { it.write(listOf(recordOf(type = it.schema.type))) }
+        }
+        testScheduler.runCurrent()
+        server.active.assert().isEqualTo(2)
+        server.gate.complete(Unit)
+        writes.awaitAll()
+        server.inserted.assert().hasSize(2)
+    }
+
+    @Test
+    fun `a bound of one should have the Sinks of two aggregate types insert in turn`(): Unit = runTest {
+        val server = GatedStatements()
+        val writes = twoSinks(server, maxConcurrentInserts = 1).map {
+            async { it.write((1..2).map { version -> recordOf(version = version, type = it.schema.type) }) }
+        }
+        testScheduler.runCurrent()
+        server.active.assert().isEqualTo(1)
+        server.inserted.assert().isEmpty()
+        server.gate.complete(Unit)
+        writes.awaitAll()
+        server.most.assert().isEqualTo(1)
+        server.inserted.assert().containsExactlyInAnyOrder(
+            "`default`.`shop__order__state_events`",
+            "`default`.`shop__refund__state_events`",
+        )
+    }
+
+    @Test
+    fun `a failed insert should give its turn to the next`(): Unit = runTest {
+        val server = GatedStatements().also { it.gate.complete(Unit) }
+        val (orders, refunds) = twoSinks(server, maxConcurrentInserts = 1)
+        server.failWith(IllegalStateException("down"))
+        runCatching { orders.write(listOf(recordOf())) }.exceptionOrNull()?.message.assert().isEqualTo("down")
+        server.failWith(null)
+        refunds.write(listOf(recordOf(type = refunds.schema.type)))
+        orders.write(listOf(recordOf()))
+        server.inserted.assert().hasSize(2)
+        server.most.assert().isEqualTo(1)
     }
 
     @Test

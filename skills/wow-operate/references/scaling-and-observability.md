@@ -16,7 +16,7 @@
 | Store concurrent queries (`wow.query.max-concurrent`) | Adaptive: 25%–50% of shared append pool (min 2), 100% of dedicated query pool, or 16 | `429 wow.query.busy`; adaptive bound halves automatically under write pressure |
 | `wow.query.dataset.max-concurrent` | `8` (fixed) | Short queue, then `429 wow.query.busy` |
 | `wow.subscription.max-in-flight` | `1024` | That subscription takes no more entries of the partition until its oldest unfinished one is done |
-| `wow.subscription.max-catch-ups` | `2` | Partitions >512 entries behind wait their turn so live commands keep DB connections (set higher only if DB has spare connections) |
+| `wow.subscription.max-catch-ups` | `4` | Lagging subscriptions >512 entries behind wait their turn (separate pools for local logs and topics; already-caught-up live subscriptions read immediately) so live commands keep DB connections (`catchUpWaitingPartitions` shows queued partitions) |
 
 `429` with `Retry-After` is intentional backpressure, not an error. Sagas throttle live handlings and parked retries separately on backpressure and park an aggregate once `wow.subscription.backpressure.max-attempts` (20) refusals or `wow.subscription.retry.max-in-place-duration` (5 m) are spent on one entry.
 
@@ -35,6 +35,7 @@ Endpoints (with Spring Boot Actuator): `/actuator/health/readiness`, `/actuator/
 | `schedules` | Never fails readiness | Undeclared `SYSTEM`/`TENANT` job ticks retrying on this node (`unknownJobs`: `<context>.<job>`); clears on hand-off or `disable-job` |
 | `loops` | Never fails readiness | A background loop whose rounds have kept failing for `wow.health.stores.down-after` (15 s), even while the store's probe answers: timers, subscription `checkpoints` and `parked scan`, lease and membership upkeep, snapshot maintenance, access walks, ledger publishing, job starts, command topic `partition check of <topic>` (broker could not be read; last known topic state stands meanwhile), sampler. Listed as `<component>/<name>/<loop>` with `failingMillis`, `failures`, `lastError`; its WARN line has the trace |
 | `sinks` | Never fails readiness | Present when the node runs sinks: failed startup preparation, unwritten `wow_catalog` rows (names tables + missing columns or exception class; absent `wow_catalog` stays `UP`), or superseded `_state_flat` view lacking expected columns (not part of readiness) |
+| `queries` | Never fails readiness | Present when the node queries stores or serves datasets: failed adaptive query limit evaluation (`evaluationFailures` / `lastEvaluationFailure`) or failed `QueryDatasets` listener commit (`datasetCommitFailures` / `failedDatasetCommits`); recovers to `UP` on next clean evaluation/commit |
 | `executor` | — | Running at >= 90% of `max-in-flight` |
 | `liveness` | **Fails liveness alone:** stuck for `wow.health.liveness.stall-timeout` (3 m), fatal JVM error, or an ended internal loop. Never fails for a store outage or drain | — |
 

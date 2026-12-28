@@ -52,5 +52,7 @@
   { "name": "wow.query.dataset.duration", "type": "timer", "unit": null, "tags": ["wow.context", "wow.dataset", "wow.query.type", "wow.outcome"], "values": {"wow.query.type": ["single", "list", "paged", "cursor", "count", "aggregation", "state", "trace"], "wow.outcome": ["ok", "cached", "error", "cancelled"]}, "description": "A query of a dataset, from its admission to its end." },
   { "name": "wow.query.limit.current", "type": "gauge", "unit": null, "tags": ["wow.store"], "values": {}, "description": "How many queries a store runs at once now, its query bulkhead's limit." },
   { "name": "wow.query.pressure", "type": "gauge", "unit": null, "tags": ["wow.store"], "values": {}, "description": "Whether a store's writes pressed in the last period, 1 or 0." },
-  { "name": "wow.query.limit.decreases", "type": "counter", "unit": null, "tags": ["wow.store"], "values": {}, "description": "How many times a store's query limit was halved for its writes." }
+  { "name": "wow.query.limit.decreases", "type": "counter", "unit": null, "tags": ["wow.store"], "values": {}, "description": "How many times a store's query limit was halved for its writes." },
+  { "name": "wow.query.limit.evaluation_failures", "type": "counter", "unit": null, "tags": ["wow.store"], "values": {}, "description": "How many periodic evaluations of a store's adaptive query limit failed." },
+  { "name": "wow.query.dataset.commit_failures", "type": "counter", "unit": null, "tags": [], "values": {}, "description": "How many QueryDatasetListener commit-phase invocations failed." }
 ]

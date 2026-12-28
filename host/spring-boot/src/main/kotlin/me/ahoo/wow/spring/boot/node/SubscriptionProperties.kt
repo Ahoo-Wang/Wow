@@ -81,11 +81,12 @@ class SubscriptionProperties {
     var backpressure: BackpressureProperties = BackpressureProperties()
 
     /**
-     * The partitions the node catches up at once, all its subscriptions together; 0 for no bound. A partition whose
-     * subscriptions start behind the head by more than 512 entries (a history migrate-data imported, a long stop) waits
-     * for one before it reads, so the node keeps its store for its commands while it catches up; one behind by less,
-     * as a hand-over leaves it, reads at once. More do not catch up sooner on one store, and raise the latency of the
-     * commands meanwhile.
+     * The partitions the node catches up at once, all its subscriptions together: this many of its own logs, and apart
+     * from them this many of the topics it reads, so neither waits for the other's backlog; 0 for no bound. In a
+     * partition, the subscriptions that start behind the head by more than 512 entries (a history migrate-data
+     * imported, a long stop) wait for its turn before they read, so the node keeps its store for its commands while it
+     * catches up; those behind by less, as a hand-over leaves them, read at once. More do not catch up sooner on one
+     * store, and raise the latency of the commands meanwhile.
      */
     var maxCatchUps: Int = DEFAULT_SUBSCRIPTION.maxCatchUps
 

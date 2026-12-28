@@ -19,6 +19,7 @@ import me.ahoo.wow.runtime.subscription.FailingPartition
 import me.ahoo.wow.runtime.subscription.PausedPartition
 import me.ahoo.wow.runtime.subscription.StalledPartition
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.catchUpWaitingPartitions
 import java.time.Clock
 import kotlin.time.Duration.Companion.nanoseconds
 
@@ -32,6 +33,10 @@ import kotlin.time.Duration.Companion.nanoseconds
  * under `waiting`, with how long, #10643). Each of them degrades it. So does a log or a topic whose heads the sample
  * could not read: the subscription is marked `unread`, without a lag. Where it read some of a topic's partitions, those
  * it could not are listed under `unreadPartitions` instead, and the lag is that of the others.
+ *
+ * The partitions where it waits for one of the node's catch-up permits are counted under `catchUpWaitingPartitions`,
+ * and those of all runtimes on the component itself, while there are any (#11569). A wait for its turn degrades nothing:
+ * the lag says how far behind it is.
  */
 internal class SubscriptionsHealth(
     private val options: HealthOptions,
@@ -66,10 +71,14 @@ internal class SubscriptionsHealth(
                 },
             )
         },
-        if (sample.at == StoreActivity.NONE) {
-            emptyMap()
-        } else {
-            mapOf("sampledMillis" to (nanos() - sample.at).nanoseconds.inWholeMilliseconds)
+        buildMap {
+            if (sample.at != StoreActivity.NONE) {
+                put("sampledMillis", (nanos() - sample.at).nanoseconds.inWholeMilliseconds)
+            }
+            val waiting = runtimes.sumOf { it.catchUpWaitingPartitions().size }
+            if (waiting > 0) {
+                put(CATCH_UP_WAITING, waiting)
+            }
         },
     )
 
@@ -127,6 +136,10 @@ internal class SubscriptionsHealth(
             details["parkedGrowing"] = growing
         }
         details.putAll(heldDetails(held))
+        val waiting = runtime.catchUpWaitingPartitions(subscription).size
+        if (waiting > 0) {
+            details[CATCH_UP_WAITING] = waiting
+        }
         return ComponentHealth(subscription, status, details)
     }
 
@@ -190,5 +203,10 @@ internal class SubscriptionsHealth(
             sample.remaining(runtime.shown(), position)?.let { it.end - it.start }
         }
         return if (behind.isEmpty()) null else behind.sum()
+    }
+
+    private companion object {
+        /** The detail that counts the partitions waiting for one of the node's catch-up permits. */
+        const val CATCH_UP_WAITING = "catchUpWaitingPartitions"
     }
 }

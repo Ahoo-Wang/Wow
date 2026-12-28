@@ -106,6 +106,11 @@ class HostObservabilityTest {
         beans.meters.find(
             WowMetrics.QUERY_LIMIT_DECREASES.name
         ).tags(store).functionCounter()!!.count().assert().isZero()
+        // What fails in the background: the evaluations of that limit, and the datasets' commits.
+        beans.meters.find(WowMetrics.QUERY_LIMIT_EVALUATION_FAILURES.name).tags(store).functionCounter()!!.count()
+            .assert().isZero()
+        beans.meters.find(WowMetrics.QUERY_DATASET_COMMIT_FAILURES.name).functionCounter()!!.count()
+            .assert().isZero()
     }
 
     @Test

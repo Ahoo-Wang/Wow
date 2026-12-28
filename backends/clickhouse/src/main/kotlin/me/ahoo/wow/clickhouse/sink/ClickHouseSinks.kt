@@ -25,6 +25,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
@@ -66,6 +67,9 @@ class ClickHouseSinks internal constructor(
     private val tables = SinkTables(manifest, options)
     private val versionChecked = AtomicBoolean(false)
     private val instances = ConcurrentHashMap<AggregateType, ClickHouseSink>()
+
+    /** What the inserts of every Sink take turns by ([ClickHouseSinkOptions.maxConcurrentInserts]); null for no bound. */
+    private val insertPermits: Semaphore? = options.maxConcurrentInserts.takeIf { it > 0 }?.let { Semaphore(it) }
     private val refreshLock = Any()
     private var ownedRefreshScope: CoroutineScope? = null
     private var refreshJob: Job? = null
@@ -91,6 +95,7 @@ class ClickHouseSinks internal constructor(
                 catalogRefreshEvery = catalogRefreshEvery,
                 processor = processor,
                 sinkCheckpoints = sinkCheckpoints,
+                insertPermits = insertPermits,
             )
         }
     }

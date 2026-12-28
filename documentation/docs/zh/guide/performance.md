@@ -321,7 +321,7 @@ Xeon 8481C，JDK 25.0.5.1+2，GCP 独立虚拟机，VPC 下 3 个节点，每轮
 | 构建 `fdbd9dd709` | MongoDB | 0、0 | 85–180 ms |
 <!-- performance:end -->
 
-**追赶大的积压。** 节点追赶大的积压时（例如导入的历史，或一次长时间的停机），同一时间只读取有限个分区，好让实时命令保有存储。这个上限是 `wow.subscription.max-catch-ups`，默认两个许可：落后其头部超过一页的分区要先等到许可才读取；不超过一页的立即读取。分区持有许可，直到它上面受存储所限的订阅（快照、内置订阅、投影、反应器与 Saga）追到头部、暂停，或 30 秒内毫无进展；外部 Sink 订阅（例如传输、ClickHouse 或 Elasticsearch Sink）在受存储所限的订阅追到头部后即释放许可并继续自行追赶，不会挡住其他分区上受存储所限的订阅。当分区只运行外部 Sink，或某个应用处理函数自身被缓慢的外部下游拖慢时，请在存储承受范围内调高 `wow.subscription.max-catch-ups`，并按订阅观察 `wow.subscription.backlog`（[扩缩容与限制](../operate/scaling#subscriptions)）。
+**追赶大的积压。** 节点追赶大的积压时（例如导入的历史，或一次长时间的停机），会对落后的追赶并发设限，好让实时命令保有存储。这个上限是 `wow.subscription.max-catch-ups`，默认四个许可，本地日志与跨服务主题各自独立分池：已跟上进度（落后不超过一页）的订阅立即打开并处理实时事件，而落后超过一页的订阅先等待许可再开始读取（同分区内落后的外部 Sink 订阅随追赶队列一起等许可，在受存储所限的订阅追到头部、暂停或 30 秒内毫无进展后许可即归还，外部 Sink 继续自行追赶，不会挡住其他分区上受存储所限的订阅）。当分区只运行外部 Sink，或某个应用处理函数自身被缓慢的外部下游拖慢时，请在存储承受范围内调高 `wow.subscription.max-catch-ups`，并按订阅观察 `wow.subscription.backlog`（[扩缩容与限制](../operate/scaling#subscriptions)）。
 
 ## 与 Axon Framework 4 对比 {#against-axon-framework-4}
 

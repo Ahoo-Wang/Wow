@@ -238,6 +238,10 @@
               "type": "integer",
               "minimum": 1
             },
+            "timeoutSeconds": {
+              "type": "integer",
+              "minimum": 1
+            },
             "failureThreshold": {
               "type": "integer",
               "minimum": 1
@@ -252,6 +256,10 @@
               "type": "integer",
               "minimum": 1
             },
+            "timeoutSeconds": {
+              "type": "integer",
+              "minimum": 1
+            },
             "failureThreshold": {
               "type": "integer",
               "minimum": 1
@@ -263,6 +271,10 @@
           "additionalProperties": false,
           "properties": {
             "periodSeconds": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "timeoutSeconds": {
               "type": "integer",
               "minimum": 1
             },

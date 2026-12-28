@@ -258,7 +258,7 @@ MISSING view-store.view t0/0VZwlu3X00016xF v4: 9.x stream 0VZwlu3X00016xG (comma
 1. **排空全部 9.x 消费者组后，停止 9.x 写入与补偿服务**（步骤 3）。
 2. **终轮增量导入：** 先停 `tail`，再执行 `import --final`（跑完最后一轮追尾并重扫预留键与补偿执行）。若 `tail` 未能连续运行，`import --final` 会拒绝写入，此时改跑 `import --restart`。
 3. **增量 `compare` 与 `snapshot`**（步骤 5、6），仅覆盖双跑之后的变更。
-4. **激活全部 V10 节点：** 在内部端口调用 `POST /wow/node/activate`（头 `Wow-Service: <服务名>`，体 `{"by": "...", "reason": "..."}`；通过 `GET /wow/node/standby` 查询状态）。节点加入租约组即开始受理命令；投影随后按每节点最多 [`wow.subscription.max-catch-ups`](../reference/configuration)（2）个分区限速追赶，确保线上命令保有存储余量。
+4. **激活全部 V10 节点：** 在内部端口调用 `POST /wow/node/activate`（头 `Wow-Service: <服务名>`，体 `{"by": "...", "reason": "..."}`；通过 `GET /wow/node/standby` 查询状态）。节点加入租约组即开始受理命令；投影随后按每节点最多 [`wow.subscription.max-catch-ups`](../reference/configuration)（4）个分区限速追赶，确保线上命令保有存储余量。
 5. **切换流量并迁移外部消费者**，并在扩容或下一次发布之前从配置中移除 `wow.node.standby`（[迁移切换时的待机](../operate/topology#standby-for-a-migrations-cut-over)；[在线切换](./cutover#the-online-switch)）。
 
 ## 回滚 {#roll-back}

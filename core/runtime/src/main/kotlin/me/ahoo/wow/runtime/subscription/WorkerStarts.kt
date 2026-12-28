@@ -295,7 +295,8 @@ internal class WorkerStarts(
      * Opening hooks for [part] of [run] before its [workers] start reading ([PartitionRunner.start]):
      * - `place` / `workerPlaces`: place untold workers all or none (non-preparable ones together before the partition
      *   reads; unprepared [me.ahoo.wow.spi.sink.PreparableSink] ones individually after their own `prepare()` succeeds).
-     * - `searches`: one for each instant workers without a checkpoint start at, run once the partition reads.
+     * - `searches`: one for each instant workers without a checkpoint start at, run once the partition opened.
+     * - `syncFirstReads`: re-checks the first checkpoints of the workers it is given, right before these read.
      */
     fun opening(
         run: Running,
@@ -325,7 +326,7 @@ internal class WorkerStarts(
             workerPlaces = workerPlaces,
             searches = searching.groupBy { checkNotNull(starts.getValue(it.subscription.name).search) }
                 .map { (at, workers) -> searches.of(run, partition, at, workers) },
-            syncFirstReads = suspend { syncFirstReads(group, checkpoints, run, partition, known) },
+            syncFirstReads = { waited -> syncFirstReads(group, checkpoints, run, partition, waited) },
         )
     }
 

@@ -123,14 +123,16 @@ class RetryPolicy @InternalWowApi constructor(
  *   parking the aggregates.
  * - [backpressure]: how a subscription retries an entry whose downstream asked it to come back later, and throttles
  *   its partition meanwhile.
- * - [maxCatchUps]: the partitions a node catches up at once, all its subscription runtimes together; 0 for no bound.
- *   A partition whose subscriptions start behind the head of its source by more than 512 entries (a history
- *   migrate-data imported, a long stop, a node that died with its subscriptions lagging) waits for a permit before it
- *   reads, in the order the partitions asked, and gives it back once each of its subscriptions has taken every entry
- *   up to that head, paused on a systemic failure, or taken nothing for 30 seconds. So a node catching up on a large
- *   backlog keeps its store for its commands. One behind by 512 or less is not catching up and reads at once: the gap
- *   a hand-over or a fail-over leaves fits, so such a partition never waits for another's catch-up. The searches for
- *   an instant subscriptions start at ([SubscriptionStart.At]) are bounded by it too, node-wide across all
+ * - [maxCatchUps]: the partitions a node catches up at once, 4 by default; 0 for no bound. It bounds the partitions of
+ *   the node's own logs, and apart from them, with as many permits of their own, those of the topics it reads (other
+ *   contexts' streams, receipts and commands), so neither waits for the other's backlog. The subscriptions of a
+ *   partition that start behind the head of its source by more than 512 entries (a history migrate-data imported, a
+ *   long stop, a node that died with its subscriptions lagging) wait together for one permit before they read, in the
+ *   order the partitions asked, and give it back once each of them has taken every entry up to that head, paused on a
+ *   systemic failure, or taken nothing for 30 seconds. So a node catching up on a large backlog keeps its store for its
+ *   commands. A subscription behind by 512 or less is not catching up and reads at once, also in a partition where
+ *   others wait: the gap a hand-over or a fail-over leaves fits, so it never waits for another's catch-up. The searches
+ *   for an instant subscriptions start at ([SubscriptionStart.At]) are bounded by it too, node-wide across all
  *   subscription runtimes, with permits of their own: one may take long, and no catch-up is to wait for it.
  * - [stalledAfter]: how long one attempt of a handler runs before its partition is reported stalled
  *   ([StalledPartition]): its age in `wow.subscription.stalled`, a `stalled` detail in the health, one log line as it
@@ -225,8 +227,8 @@ class SubscriptionOptions @InternalWowApi constructor(
     )
 }
 
-/** The partitions a node catches up at once by default ([SubscriptionOptions.maxCatchUps]). */
-private const val DEFAULT_MAX_CATCH_UPS = 2
+/** The partitions a node catches up at once by default, of its logs and of its topics ([SubscriptionOptions.maxCatchUps]). */
+private const val DEFAULT_MAX_CATCH_UPS = 4
 
 /**
  * How long an attempt runs before its partition is reported stalled by default ([SubscriptionOptions.stalledAfter]):

@@ -67,6 +67,9 @@ import java.time.Duration
  *   watermark and [lastSuccess] advance. [synced] says whether one read ever succeeded (the node's readiness),
  *   [lastSuccess] when the last one did, [lastError] why none has since, [lag] how long the newest applied publication
  *   took to be applied.
+ * - A change that a listener of [datasets] failed to commit ([QueryDatasets.failedCommits]) is no change applied: the
+ *   dataset is recorded in [refused], and put again at each read that lists it, at the latest the next reconcile, until
+ *   every listener follows it. A removal cannot be made again, so its failure stands until the name is served anew.
  *
  * A node-local subscription of the datasets' state stream would do this without reading the snapshots: 10.x.
  */
@@ -79,10 +82,12 @@ class DatasetPublicationWatcher(
     private val launch: (loop: String, round: suspend () -> Boolean) -> Job,
     private val clock: Clock = Clock.systemUTC(),
 ) : SmartLifecycle {
+    /** What this node put: never equal to a publication's target while a listener has not [committed] it, so put again. */
     private data class AppliedPublication(
         val version: Int,
         val tags: Set<String>,
         val withheld: Boolean = false,
+        val committed: Boolean = true,
     )
 
     private val applied = HashMap<DatasetName, AppliedPublication>()
@@ -114,6 +119,12 @@ class DatasetPublicationWatcher(
     @Volatile
     var refused: Map<DatasetName, String> = emptyMap()
         private set
+
+    /** Datasets whose last change a listener failed to commit, by name with the failure's class, never its message. */
+    val failedCommits: Map<DatasetName, String> get() = datasets.failedCommits
+
+    /** How many commits of a dataset's change by a listener have failed on this node. */
+    val commitFailures: Long get() = datasets.commitFailures
 
     val synced: Boolean get() = lastSuccess > 0
 
@@ -156,8 +167,9 @@ class DatasetPublicationWatcher(
             applied.keys.filter { it !in listed }.forEach { name ->
                 if (remove(name)) changes++
             }
-            // Keep any refused removal of a still-applied dataset; clear refused entries no longer listed or applied.
-            if (refusedVersions.keys.retainAll(listed + applied.keys)) {
+            // Keep any refused removal of a still-applied dataset, and one a listener did not follow; clear refused
+            // entries no longer listed or applied.
+            if (refusedVersions.keys.retainAll(listed + applied.keys + datasets.failedCommits.keys)) {
                 publishRefused()
             }
             lastFull = now
@@ -272,6 +284,11 @@ class DatasetPublicationWatcher(
         }
         return try {
             datasets.put(dataset)
+            datasets.failedCommits[name]?.let { commitFailure ->
+                applied[name] = target.copy(committed = false)
+                recordRefused(name, target.version, commitFailure, null)
+                return false
+            }
             applied[name] = target
             clearRefused(name)
             if (revision) {
@@ -314,8 +331,10 @@ class DatasetPublicationWatcher(
             ?: PublicationCodec.unavailable(name, publication?.storage ?: PublicationStorage(), unavailableReason)
         return try {
             datasets.put(placeholder)
-            applied[name] = target.copy(withheld = true)
-            true
+            // Refused already, for what cannot be read of it: a listener's failure to follow only has it put again.
+            val committed = name !in datasets.failedCommits
+            applied[name] = target.copy(withheld = true, committed = committed)
+            committed
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (
@@ -324,7 +343,7 @@ class DatasetPublicationWatcher(
         ) {
             rethrowIfFatal(failure)
             val removed = try {
-                datasets.remove(name).also { applied.remove(name) }
+                withdraw(name)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (
@@ -340,10 +359,17 @@ class DatasetPublicationWatcher(
         }
     }
 
-    private fun remove(name: DatasetName): Boolean = try {
+    /** Takes [name] off this node's datasets; whether it was there and every listener followed. */
+    private fun withdraw(name: DatasetName): Boolean {
         val removed = datasets.remove(name)
         applied.remove(name)
-        clearRefused(name)
+        return removed && name !in datasets.failedCommits
+    }
+
+    private fun remove(name: DatasetName): Boolean = try {
+        val removed = withdraw(name)
+        val commitFailure = datasets.failedCommits[name]
+        if (commitFailure == null) clearRefused(name) else recordRefused(name, 0, commitFailure, null)
         removed
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -375,8 +401,9 @@ class DatasetPublicationWatcher(
         }
     }
 
+    /** Forgets why [name] was refused, unless a listener has yet to follow its last change. */
     private fun clearRefused(name: DatasetName) {
-        if (refusedVersions.remove(name) != null) {
+        if (name !in datasets.failedCommits && refusedVersions.remove(name) != null) {
             publishRefused()
         }
     }

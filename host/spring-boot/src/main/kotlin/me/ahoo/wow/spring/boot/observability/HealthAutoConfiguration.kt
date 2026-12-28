@@ -14,6 +14,8 @@
 package me.ahoo.wow.spring.boot.observability
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.query.admission.AdaptiveQueryLimits
+import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.store.QueryStores
 import me.ahoo.wow.runtime.health.ComponentHealth
 import me.ahoo.wow.runtime.health.HealthStatus
@@ -57,7 +59,8 @@ import kotlin.time.toKotlinDuration
  *   `loops`, `executor`, `liveness`, plus `sinks` when the node runs sinks), each `UP`, `DEGRADED` (Spring Boot's
  *   status aggregation leaves it out, so it does not change a group's status) or `DOWN`, the parts of each in its
  *   details;
- *   and `queries`, always `UP`, each store's query bulkhead (its limit and write pressure), which no probe group reads;
+ *   and `queries`, each store's query bulkhead (its limit and write pressure), `DEGRADED` while an adaptive limit cannot
+ *   be evaluated or a dataset's last change failed to commit, never `DOWN`, which no probe group reads;
  * - `wowReadiness`, [NodeHealth.readiness], and `wowLiveness`, [NodeHealth.liveness], which
  *   [HealthGroupsEnvironmentPostProcessor] adds to Actuator's availability probe groups: `/actuator/health/readiness`
  *   is `readinessState` and `wowReadiness`, `/actuator/health/liveness` is `livenessState` and `wowLiveness`;
@@ -110,21 +113,26 @@ class HealthAutoConfiguration {
     }
 
     /**
-     * `wow`: every component of the node's health, and `queries`, the stores' query bulkheads, when
-     * the node queries its stores: always `UP`, its details each store's limit and write pressure.
+     * `wow`: every component of the node's health, and `queries`, the stores' query bulkheads and the datasets' failed
+     * changes, when the node queries its stores or serves datasets ([queriesHealth]).
      */
     @Bean(WOW_CONTRIBUTOR)
     @InternalWowApi
     fun wowHealthContributor(
         health: NodeHealth,
         queries: ObjectProvider<QueryStores>,
+        limits: ObjectProvider<AdaptiveQueryLimits>,
+        datasets: ObjectProvider<QueryDatasets>,
         sinks: ObjectProvider<SinkPreparationLifecycle>,
     ): HealthContributor {
         val components: MutableMap<String, HealthContributor> = COMPONENTS.associateWithTo(LinkedHashMap()) { name ->
             HealthIndicator { toHealth(health.health().components.first { it.name == name }) }
         }
-        queries.ifAvailable?.takeIf { it.all.isNotEmpty() }?.let { stores ->
-            components[QUERIES] = HealthIndicator { queriesHealth(stores) }
+        val stores = queries.ifAvailable ?: QueryStores()
+        val served = datasets.ifAvailable
+        if (stores.all.isNotEmpty() || served != null) {
+            val adaptive = limits.orderedStream().toList()
+            components[QUERIES] = HealthIndicator { queriesHealth(stores, adaptive, served) }
         }
         sinks.ifAvailable?.takeIf { it.hasTargets }?.let { lifecycle ->
             components[SINKS] = HealthIndicator { toHealth(lifecycle.health()) }
@@ -172,10 +180,45 @@ class HealthAutoConfiguration {
         /** The `sinks` component of `wow` when the node configures sinks. */
         internal const val SINKS: String = SinkPreparationLifecycle.SINKS
 
-        /** Each store's query bulkhead: its limit, what runs and waits, and, when it adapts, its write pressure. */
-        fun queriesHealth(stores: QueryStores): Health {
+        /**
+         * Each store's query bulkhead: its limit, what runs and waits, and, when it adapts, its write pressure and its
+         * failed evaluations; and the changes of [datasets] a listener failed to commit. `DEGRADED` while the last
+         * evaluation of a limit ([limits] runs them) or the last change of a dataset failed, each named with the
+         * failure's class, never its message; `UP` otherwise.
+         */
+        fun queriesHealth(
+            stores: QueryStores,
+            limits: AdaptiveQueryLimits? = null,
+            datasets: QueryDatasets? = null,
+        ): Health = queriesHealth(stores, listOfNotNull(limits), datasets)
+
+        fun queriesHealth(
+            stores: QueryStores,
+            limits: Collection<AdaptiveQueryLimits>,
+            datasets: QueryDatasets? = null,
+        ): Health {
+            val failing = linkedMapOf<String, String>()
+            limits.forEach { failing.putAll(it.failingStores) }
+            stores.limits.forEach { limit ->
+                limit.lastEvaluationFailure?.let { failing[limit.bulkhead.store] = it }
+            }
+            val details = LinkedHashMap<String, Any>(storeDetails(stores, failing))
+            val failedCommits = datasets?.failedCommits.orEmpty()
+            val commitFailures = datasets?.commitFailures ?: 0L
+            if (commitFailures > 0 || failedCommits.isNotEmpty()) {
+                details["datasetCommitFailures"] = commitFailures
+            }
+            if (failedCommits.isNotEmpty()) {
+                details["failedDatasetCommits"] = failedCommits.mapKeys { it.key.toString() }.toSortedMap()
+            }
+            val status = if (failing.isEmpty() && failedCommits.isEmpty()) Status.UP else DEGRADED
+            return Health.status(status).withDetails(details).build()
+        }
+
+        /** What [queriesHealth] says of each store, by its name; [failing] gives the class of its limit's failure. */
+        private fun storeDetails(stores: QueryStores, failing: Map<String, String>): Map<String, Any> {
             val limits = stores.limits.associateBy { it.bulkhead.store }
-            val details = stores.all.associateBy { it.store }.toSortedMap().mapValues { (name, bulkhead) ->
+            return stores.all.associateBy { it.store }.toSortedMap().mapValues { (name, bulkhead) ->
                 val details = linkedMapOf<String, Any>(
                     "limit" to bulkhead.limit,
                     "ceiling" to bulkhead.ceiling,
@@ -190,10 +233,11 @@ class HealthAutoConfiguration {
                     limit.lastSample.appendP90?.let { details["appendP90Millis"] = it.inWholeMilliseconds }
                     limit.lastSample.baseline?.let { details["appendBaselineMillis"] = it.inWholeMilliseconds }
                     details["waitingForConnection"] = limit.lastSample.waitingForConnection
+                    details["evaluationFailures"] = limit.evaluationFailures
+                    failing[name]?.let { details["lastEvaluationFailure"] = it }
                 }
                 details
             }
-            return Health.up().withDetails(details).build()
         }
 
         /** [component] as Actuator's health: its status, its details, and each part's status and details under its name. */

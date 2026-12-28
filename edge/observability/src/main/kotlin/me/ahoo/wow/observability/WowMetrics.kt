@@ -514,6 +514,18 @@ object WowMetrics {
         tags = listOf(STORE),
     )
 
+    val QUERY_LIMIT_EVALUATION_FAILURES: MetricSpec = MetricSpec.counter(
+        "wow.query.limit.evaluation_failures",
+        "How many periodic evaluations of a store's adaptive query limit failed.",
+        tags = listOf(STORE),
+    )
+
+    val QUERY_DATASET_COMMIT_FAILURES: MetricSpec = MetricSpec.counter(
+        "wow.query.dataset.commit_failures",
+        "How many QueryDatasetListener commit-phase invocations failed.",
+        tags = emptyList(),
+    )
+
     /** Every metric above. */
     val ALL: List<MetricSpec> = listOf(
         COMMAND_DURATION, COMMAND_REFUSALS, COMMAND_REJECTIONS, COMMAND_HOOK_FAILURES, FORWARD_FAILURES, ROUTE_LOOKUPS,
@@ -528,6 +540,7 @@ object WowMetrics {
         BACKPRESSURE_REFUSALS, UNDECODABLE_MESSAGES, OFFSET_GAPS, TRIMMED_STARTS, FATAL_ERRORS, TIMER_DELAY,
         TIMER_OVERDUE, QUERY_DURATION, DATASET_QUERY_DURATION,
         QUERY_LIMIT_CURRENT, QUERY_PRESSURE, QUERY_LIMIT_DECREASES,
+        QUERY_LIMIT_EVALUATION_FAILURES, QUERY_DATASET_COMMIT_FAILURES,
     )
 
     /** The attributes of a span no metric carries: one value per aggregate, command, request or timer. */

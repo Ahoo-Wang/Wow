@@ -169,10 +169,7 @@ test('the bound table names the runner image whose CPU was not recorded, each ar
     /GitHub Actions ubuntu-26\.04, CPU model not recorded, JDK 25\.0\.5/,
   );
   assert.match(block, /\(101 and 100\)/);
-  assert.match(
-    block,
-    /\| 2 \(the default\), `c2` \| runner \| 0 \| 2,000 ms \| 50 s \|/,
-  );
+  assert.match(block, /\| 2, `c2` \| runner \| 0 \| 2,000 ms \| 50 s \|/);
   assert.match(block, /\| no bound, `c0` \| kind \| 7 \|/);
   assert.match(
     block,

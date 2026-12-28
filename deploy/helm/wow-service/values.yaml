@@ -92,15 +92,19 @@ shutdown:
   marginSeconds: 15
 
 # endregion
+# timeoutSeconds is over Kubernetes' default of 1: a pause of a busy node is no reason to take it out or restart it.
 probes:
   startup:
     periodSeconds: 5
+    timeoutSeconds: 3
     failureThreshold: 36
   readiness:
     periodSeconds: 5
+    timeoutSeconds: 3
     failureThreshold: 2
   liveness:
     periodSeconds: 10
+    timeoutSeconds: 3
     failureThreshold: 3
 
 resources:

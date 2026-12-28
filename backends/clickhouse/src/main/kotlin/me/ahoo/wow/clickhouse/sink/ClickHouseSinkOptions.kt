@@ -58,6 +58,9 @@ class AggregateSinkOptions @InternalWowApi constructor(
  * - [aggregates]: per aggregate type, how its commits are kept; [AggregateSinkOptions] defaults else.
  * - [includeClientFacts]: whether the client's address and `User-Agent` (`remote_ip`, `user_agent`) are written into
  *   the history table's `headers`; false by default so personal data stays in the service's own event log.
+ * - [maxConcurrentInserts]: the most `INSERT`s a node runs at once across the Sinks of all aggregate types; 0, the
+ *   default, bounds none, so each aggregate type's Sink runs one of its own. What waits for its turn counts in the
+ *   attempt of the subscription that writes it, so its handler timeout bounds the wait.
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal to Wow.
  */
@@ -72,6 +75,7 @@ class ClickHouseSinkOptions @InternalWowApi constructor(
     val insertInterval: Duration = DEFAULT_INSERT_INTERVAL,
     val maxBatchBytes: Int = DEFAULT_MAX_BATCH_BYTES,
     val includeClientFacts: Boolean = false,
+    val maxConcurrentInserts: Int = DEFAULT_MAX_CONCURRENT_INSERTS,
 ) {
     init {
         require(database.isNotBlank()) { "The Sink names its database." }
@@ -79,6 +83,7 @@ class ClickHouseSinkOptions @InternalWowApi constructor(
         require(maxBatchBytes >= 1) { "A batch allows at least one byte." }
         require(!insertInterval.isNegative()) { "The interval between two inserts is never negative." }
         require(deduplicationWindow >= 1) { "The deduplication window holds at least one block." }
+        require(maxConcurrentInserts >= 0) { "The concurrent inserts per node are never negative; 0 bounds none." }
     }
 
     /** How the commits of [type] are kept. */
@@ -89,6 +94,9 @@ class ClickHouseSinkOptions @InternalWowApi constructor(
         const val DEFAULT_BATCH_SIZE: Int = 1000
         const val DEFAULT_MAX_BATCH_BYTES: Int = 16 * 1024 * 1024
         const val DEFAULT_DEDUPLICATION_WINDOW: Int = 1000
+
+        /** No bound over the aggregate types: each one's Sink runs one insert at a time. */
+        const val DEFAULT_MAX_CONCURRENT_INSERTS: Int = 0
 
         /** One insert a second at most under load, as ClickHouse asks of a writer of small batches. */
         val DEFAULT_INSERT_INTERVAL: Duration = 1.seconds

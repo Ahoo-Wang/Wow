@@ -20,6 +20,13 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.query.admission.AdaptiveQueryLimit
+import me.ahoo.wow.query.admission.AdaptiveQueryLimits
+import me.ahoo.wow.query.admission.QueryBulkhead
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetChange
+import me.ahoo.wow.query.dataset.QueryDatasetListener
+import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.runtime.subscription.ParkedNotice
@@ -30,6 +37,8 @@ import me.ahoo.wow.spi.observation.CommandTopicMismatch
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.observe
+import me.ahoo.wow.spi.store.WritePressure
+import me.ahoo.wow.spi.store.WritePressureSample
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -174,5 +183,54 @@ class MetricsTest {
             .tags("messaging.destination.name", topic).counter()!!.count()
         count("wow.sales.commands").assert().isEqualTo(2.0)
         count("wow.stock.commands").assert().isEqualTo(1.0)
+    }
+
+    @Test
+    fun `each failed evaluation of an adaptive query limit should be counted by its store`() {
+        var failing = true
+        fun limitOf(store: String) = AdaptiveQueryLimit(
+            QueryBulkhead(store, maxConcurrent = 4),
+            WritePressure {
+                check(!failing || store != "primary") { "The pressure cannot be read." }
+                WritePressureSample.NONE
+            },
+        )
+        val limits = listOf(limitOf("primary"), limitOf("side"))
+        QueryLimitMetrics.register(limits.map { it.bulkhead }, limits, telemetry.meters)
+        fun count(store: String) = telemetry.meters.find("wow.query.limit.evaluation_failures")
+            .tags("wow.store", store).functionCounter()!!.count()
+        count("primary").assert().isZero()
+        AdaptiveQueryLimits(limits).use {
+            it.evaluate()
+            it.evaluate()
+            failing = false
+            it.evaluate()
+        }
+        // An evaluation that succeeds takes no failure back.
+        count("primary").assert().isEqualTo(2.0)
+        count("side").assert().isZero()
+    }
+
+    @Test
+    fun `each commit of a dataset's change a listener fails should be counted`() {
+        var failing = true
+        val datasets = QueryDatasets()
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun apply(change: QueryDatasetChange) = check(!failing) { "The gateway cannot follow." }
+            },
+        )
+        QueryLimitMetrics.registerDatasets(datasets, telemetry.meters)
+        fun count() = telemetry.meters.find("wow.query.dataset.commit_failures").functionCounter()!!.count()
+        count().assert().isZero()
+        val sales = QueryDataset.of(DatasetName.of(SALES, "revenue")) {
+            tenant("tenant_id")
+            field("tenant_id") {}
+        }
+        datasets.put(sales)
+        datasets.put(sales)
+        failing = false
+        datasets.put(sales)
+        count().assert().isEqualTo(2.0)
     }
 }

@@ -22,6 +22,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
@@ -54,10 +55,13 @@ import me.ahoo.wow.test.answeringCommandClient
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.boot.health.contributor.Health
 import org.springframework.boot.health.contributor.Status
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.http.client.ReactorResourceFactory
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 import java.io.ByteArrayInputStream
 import java.time.Clock
 import java.time.Duration
@@ -532,6 +536,135 @@ class AnalyticsCatalogConfigurationTest {
         startCatalog("wow.analytics.catalog.watch.enabled" to true).use { node ->
             node.context.containsBean("catalogWatcher").assert().isTrue()
             node.context.containsBean("catalogWatchHealthIndicator").assert().isTrue()
+        }
+    }
+
+    @Test
+    fun `catalogInserters health indicator is present when ClickHouse endpoint is configured even if watch is disabled`() {
+        startCatalog(
+            "wow.analytics.catalog.watch.enabled" to false,
+            "wow.clickhouse.endpoint" to "http://127.0.0.1:1",
+        ).use { node ->
+            node.context.containsBean("catalogWatcher").assert().isFalse()
+            node.context.containsBean("catalogWatchHealthIndicator").assert().isFalse()
+            node.context.containsBean("catalogInserterWatcher").assert().isTrue()
+            node.context.containsBean("catalogInsertersHealthIndicator").assert().isTrue()
+        }
+    }
+
+    @Test
+    fun `catalogInserters health indicator is absent without a ClickHouse endpoint, as the watcher is`() {
+        startCatalog("wow.analytics.catalog.watch.enabled" to false).use { node ->
+            node.context.containsBean("catalogInserterWatcher").assert().isFalse()
+            node.context.containsBean("catalogInsertersHealthIndicator").assert().isFalse()
+        }
+    }
+
+    /** What a server answers of the insert grants: the rows of its tables, or a failure of all of them or of a probe. */
+    private class InsertersServer {
+        private val json = JsonMapper.builder().build()
+        var databases = listOf("db_a")
+        var accounts = listOf("sink")
+
+        @Volatile
+        var failure: Exception? = null
+        var probeFailure: Exception? = null
+
+        fun rows(sql: String): List<JsonNode> {
+            failure?.let { throw it }
+            return when {
+                "EXISTS TABLE" in sql -> {
+                    probeFailure?.let { throw it }
+                    listOf("""{"result":0}""")
+                }
+                "system.grants" in sql -> accounts.map {
+                    """{"user_name":"$it","role_name":null,"database":"db_a","table":null,"column":null,""" +
+                        """"is_partial_revoke":0}"""
+                }
+                "system.role_grants" in sql -> emptyList()
+                else -> databases.map { """{"database":"$it"}""" }
+            }.map { json.readTree(it) }
+        }
+    }
+
+    private fun insertersOf(server: InsertersServer, interval: Duration = Duration.ofMinutes(5)) =
+        CatalogInserterWatcher(
+            databases = listOf("db_a"),
+            trusted = setOf("sink"),
+            launch = testCatalogServerLaunch,
+            interval = interval,
+            metadataTtl = Duration.ZERO,
+            readRows = { sql, _ -> server.rows(sql) },
+        )
+
+    @Test
+    fun `catalogInserters health indicator reports DEGRADED for what the inserters' watcher finds and recovers to UP`():
+        Unit = runBlocking {
+        val server = InsertersServer()
+        val watcher = insertersOf(server)
+        val indicator = configuration.catalogInsertersHealthIndicator(watcher)
+        suspend fun looked(): Health {
+            watcher.look()
+            return indicator.health(true)!!.also { it.details.toString().assert().doesNotContain("secret") }
+        }
+        // Nothing read yet, and then nobody but the Sink.
+        indicator.health(true)!!.let {
+            it.status.assert().isEqualTo(Status.UP)
+            it.details.assert().isEmpty()
+        }
+        looked().status.assert().isEqualTo(Status.UP)
+
+        val denied = ServerException(497, "secret privilege", 403, "q")
+        server.failure = IllegalStateException("secret grants", denied)
+        looked().let {
+            it.status.assert().isEqualTo(AnalyticsCatalogConfiguration.DEGRADED)
+            it.details.assert().isEqualTo(mapOf("grantsReadable" to false, "grantsError" to "ACCESS_DENIED"))
+        }
+        server.failure = null
+        server.accounts = listOf("sink", "etl")
+        looked().let {
+            it.status.assert().isEqualTo(AnalyticsCatalogConfiguration.DEGRADED)
+            it.details.assert()
+                .isEqualTo(mapOf("grantsReadable" to true, "untrustedInserterDatabases" to listOf("db_a")))
+        }
+        server.accounts = listOf("sink")
+        looked().status.assert().isEqualTo(Status.UP)
+
+        // The table is not listed any more: a probe says whether it is hidden, or fails.
+        server.databases = emptyList()
+        server.probeFailure = denied
+        looked().let {
+            it.status.assert().isEqualTo(AnalyticsCatalogConfiguration.DEGRADED)
+            it.details["hiddenCatalogDatabases"].assert().isEqualTo(listOf("db_a"))
+        }
+        server.probeFailure = IllegalStateException("secret probe")
+        looked().let {
+            it.status.assert().isEqualTo(AnalyticsCatalogConfiguration.DEGRADED)
+            it.details["failingCatalogDatabases"].assert().isEqualTo(listOf("db_a"))
+        }
+        server.probeFailure = null
+        looked().status.assert().isEqualTo(Status.UP)
+    }
+
+    @Test
+    fun `catalogInserters health indicator reports a look cancelled by another as DEGRADED and recovers to UP`() {
+        val server = InsertersServer().also { it.failure = CancellationException("secret cancel") }
+        val watcher = insertersOf(server, Duration.ofMillis(10))
+        val indicator = configuration.catalogInsertersHealthIndicator(watcher)
+        watcher.start()
+        try {
+            eventually("catalogInserters reports the cancelled look", Duration.ofSeconds(2)) {
+                indicator.health(true)!!.status == AnalyticsCatalogConfiguration.DEGRADED
+            }
+            indicator.health(true)!!.details.assert().isEqualTo(
+                mapOf("grantsReadable" to false, "grantsError" to CancellationException::class.java.name),
+            )
+            server.failure = null
+            eventually("catalogInserters recovers to UP", Duration.ofSeconds(2)) {
+                indicator.health(true)!!.status == Status.UP
+            }
+        } finally {
+            watcher.stop()
         }
     }
 }
