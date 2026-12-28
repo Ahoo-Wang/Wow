@@ -237,6 +237,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          gradle-home-cache-excludes: |
+            caches/build-cache-1
       - name: Install CI Maven Central mirror init script
         run: |
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
@@ -502,6 +504,14 @@ jobs:
           if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
           fi
+      - name: Restore the build outputs
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-v1-${{ runner.os }}-check-host-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            gradle-build-v1-${{ runner.os }}-check-host-
       - name: Check the architecture rules
         if: needs.scope.outputs.architecture == 'true'
         run: ./gradlew :architecture:test "-Pwow.test.java=25" "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64" --stacktrace
@@ -554,6 +564,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          gradle-home-cache-excludes: |
+            caches/build-cache-1
       - name: Install CI Maven Central mirror init script
         run: |
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
@@ -1278,6 +1290,14 @@ jobs:
           if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
           fi
+      - name: Restore the build outputs
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-v1-${{ runner.os }}-check-apps-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            gradle-build-v1-${{ runner.os }}-check-apps-
       - name: Build the catalog's image
         run: |
           ./gradlew --stacktrace :eshop-catalog-server:installDist
@@ -1331,6 +1351,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          gradle-home-cache-excludes: |
+            caches/build-cache-1
       - name: Install CI Maven Central mirror init script
         run: |
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
@@ -1347,6 +1369,14 @@ jobs:
           if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
           fi
+      - name: Restore the build outputs
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-v1-${{ runner.os }}-check-apps-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            gradle-build-v1-${{ runner.os }}-check-apps-
       # The service with the in-memory query backend of its own tests (its test
       # classes and the query backend specs, :query-tck, once :query's test
       # fixtures), as the global setup (test/view-store/globalSetup.ts) loads it.
@@ -1424,6 +1454,14 @@ jobs:
           if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
           fi
+      - name: Restore the build outputs
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-v1-${{ runner.os }}-check-apps-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            gradle-build-v1-${{ runner.os }}-check-apps-
       - name: Build the distribution and the image
         run: |
           ./gradlew :migrate-data:installDist --stacktrace
@@ -1504,6 +1542,14 @@ jobs:
           if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
           fi
+      - name: Restore the build outputs
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-v1-${{ runner.os }}-check-apps-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            gradle-build-v1-${{ runner.os }}-check-apps-
       - name: Run hostile migration checks
         env:
           V10_JAVA_HOME: ${{ env.JAVA_HOME_25_X64 }}
@@ -1750,6 +1796,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          gradle-home-cache-excludes: |
+            caches/build-cache-1
       - name: Install CI Maven Central mirror init script
         run: |
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
@@ -1766,6 +1814,14 @@ jobs:
           if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
           fi
+      - name: Restore the build outputs
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-v1-${{ runner.os }}-check-apps-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            gradle-build-v1-${{ runner.os }}-check-apps-
       - name: Build the eShop services
         run: ./gradlew :eshop-e2e:eshopLocalClasspath --stacktrace
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -1890,6 +1946,14 @@ jobs:
           if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
           fi
+      - name: Restore the build outputs
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-v1-${{ runner.os }}-check-apps-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            gradle-build-v1-${{ runner.os }}-check-apps-
       # The server's distribution and test classes: the suite starts it with
       # its ledger simulator (e2e/start-ops-server.mjs).
       - name: Build the ops server
@@ -2044,6 +2108,14 @@ jobs:
           if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
           fi
+      - name: Restore the build outputs
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-v1-${{ runner.os }}-check-apps-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            gradle-build-v1-${{ runner.os }}-check-apps-
       # The server's distribution and test classes: the suite starts it with
       # its warehouse simulator (e2e/start-catalog-server.mjs).
       - name: Build the catalog server

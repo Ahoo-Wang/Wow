@@ -850,3 +850,123 @@ test('a newer push does not cancel the run that saves the caches', () => {
     'ci.yml must cancel only the older runs of a pull request',
   );
 });
+
+/** The jobs that only read the build outputs, each with the check shard whose outputs it takes. */
+const BUILD_OUTPUT_READERS = {
+  architecture: 'host',
+  'view-store-contract': 'apps',
+  'eshop-web-e2e': 'apps',
+  'ops-console-e2e': 'apps',
+  'catalog-console-e2e': 'apps',
+  'migrate-data-image': 'apps',
+  'helm-kind': 'apps',
+  'migration-hostile': 'apps',
+};
+
+test('the jobs that save the Gradle home leave the build outputs out of it', () => {
+  const ci = workflowJobs('ci.yml');
+  const setupGradle = name =>
+    ci[name].steps.find(step =>
+      step.startsWith('uses: gradle/actions/setup-gradle@'),
+    );
+  const writer =
+    /^ {10}cache-read-only: \$\{\{ github\.ref != 'refs\/heads\/main' \}\}$/m;
+  for (const name of [
+    'check',
+    'integration',
+    'view-store-contract',
+    'eshop-web-e2e',
+  ]) {
+    assert.match(
+      setupGradle(name),
+      writer,
+      `ci.yml:${name} must save the Gradle home on main`,
+    );
+    assert.match(
+      setupGradle(name),
+      /^ {10}gradle-home-cache-excludes: \|\n {12}caches\/build-cache-1$/m,
+      `ci.yml:${name} must leave caches/build-cache-1 out of the Gradle home`,
+    );
+  }
+
+  // A Gradle build of its own: no gradle-build-v1 cache holds its outputs, so its Gradle home keeps them.
+  assert.match(setupGradle('axon-server'), writer);
+  assert.doesNotMatch(
+    setupGradle('axon-server'),
+    /gradle-home-cache-excludes/,
+    'ci.yml:axon-server must keep its build outputs in its Gradle home',
+  );
+  assert.doesNotMatch(
+    ci['axon-server'].body,
+    /Restore the build outputs|gradle-build-outputs\.sh/,
+    "ci.yml:axon-server must not take the repository build's outputs",
+  );
+});
+
+test("each secondary Gradle job reads a check shard's build outputs, but in a dispatch, and saves none", () => {
+  const ci = workflowJobs('ci.yml');
+  for (const [name, shard] of Object.entries(BUILD_OUTPUT_READERS)) {
+    const { body, steps } = ci[name];
+    const at = text => steps.findIndex(step => step.includes(text));
+    const enable = at(
+      'name: Enable shared Gradle read-only dependency cache\n',
+    );
+    const restore = at('name: Restore the build outputs\n');
+    const firstBuild = steps.findIndex(step =>
+      /\.\/gradlew |test\/migration-rehearsal\/rehearsal\/hostile\.sh/.test(
+        step,
+      ),
+    );
+    const order = { enable, restore, firstBuild };
+    assert.ok(
+      enable >= 0 && enable < restore && restore < firstBuild,
+      `ci.yml:${name} steps are out of order: ${JSON.stringify(order)}`,
+    );
+
+    const prefix = `gradle-build-v1-\${{ runner.os }}-check-${shard}-`;
+    for (const line of [
+      // As in the jobs that save them: a pass restored in a dispatch would hide a flaky test.
+      "        if: github.event_name != 'workflow_dispatch'",
+      '          path: ~/.gradle/caches/build-cache-1',
+      `          key: ${prefix}\${{ github.sha }}-\${{ github.run_attempt }}`,
+    ])
+      assert.ok(
+        steps[restore].includes(`\n${line}\n`),
+        `ci.yml:${name} build outputs step lacks "${line.trim()}"`,
+      );
+    const restoreKeys = /^ {10}restore-keys: \|\n((?: {12}.*\n)+)/m.exec(
+      steps[restore],
+    )?.[1];
+    assert.deepEqual(
+      restoreKeys?.trim().split(/\n\s*/),
+      [prefix],
+      `ci.yml:${name} build outputs restore-keys`,
+    );
+
+    assert.doesNotMatch(
+      body,
+      /gradle-build-outputs\.sh|name: Save the build outputs/,
+      `ci.yml:${name} must only read the build outputs`,
+    );
+  }
+});
+
+test('the build outputs are restored with the same pinned action as the dependency cache', () => {
+  const dependencyPins = new Set();
+  const outputPins = {};
+  for (const [name, { steps }] of Object.entries(workflowJobs('ci.yml')))
+    for (const step of steps) {
+      const title = /^name: (.*)$/m.exec(step)?.[1];
+      const pin = /^ {8}uses: actions\/cache\/restore@(\S+)/m.exec(step)?.[1];
+      if (title === 'Restore shared Gradle read-only dependency cache')
+        dependencyPins.add(pin);
+      if (title === 'Restore the build outputs') outputPins[name] = pin;
+    }
+  assert.equal(dependencyPins.size, 1, 'one commit restores the dependencies');
+  const [sha] = dependencyPins;
+  assert.match(sha, /^[0-9a-f]{40}$/);
+  const jobs = { ...BUILD_OUTPUTS, ...BUILD_OUTPUT_READERS };
+  assert.deepEqual(Object.keys(outputPins).sort(), Object.keys(jobs).sort());
+  for (const [name, pin] of Object.entries(outputPins))
+    assert.equal(pin, sha, `ci.yml:${name} build outputs restore commit`);
+});
