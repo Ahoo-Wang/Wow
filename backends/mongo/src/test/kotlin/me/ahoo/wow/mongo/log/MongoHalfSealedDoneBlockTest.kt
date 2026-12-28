@@ -16,10 +16,8 @@ package me.ahoo.wow.mongo.log
 import com.mongodb.MongoException
 import com.mongodb.ReadConcern
 import com.mongodb.WriteConcern
-import com.mongodb.client.AggregateIterable
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
-import com.mongodb.client.MongoCursor
 import com.mongodb.client.MongoDatabase
 import io.mockk.every
 import io.mockk.mockk
@@ -27,7 +25,6 @@ import io.mockk.verify
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoNames
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.BRANCH
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_SEALED
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
@@ -143,7 +140,6 @@ class MongoHalfSealedDoneBlockTest {
             .append(PARTITION, 0)
             .append(SEQUENCE, sequence)
             .append(GAP, GAP_SEALED)
-            .append(BRANCH, 0)
 
     private inner class Harness(
         allListed: Boolean = true,
@@ -152,25 +148,27 @@ class MongoHalfSealedDoneBlockTest {
         sealFailure: MongoException? = null,
     ) {
         val time = TestTimeSource()
+
+        /** What the readThrough finds: the counter, then what the order collection holds. The refund collection is empty. */
         var readThroughDocs: List<Document> = emptyList()
         private var calls = 0
         private val mainDocs = listOf(counter(reserved = 5, blocks = listOf(block)))
+        private var docs = mainDocs
 
         private val client: MongoClient = mockk(relaxed = true)
         private val committedCounters: MongoCollection<Document> = mockk {
-            every { aggregate(any<List<Bson>>()) } answers {
-                // First call is initial tail read; second call is tail read after grace; third call is readThrough.
-                val docs = if (++calls >= 3 && calls % 2 == 1) readThroughDocs else mainDocs
-                iterableOf(docs)
+            every { find(any<Bson>()) } answers {
+                // A read's counter comes first and says which read the collections' finds after it belong to: the first
+                // is the initial tail read; the second the tail read after the grace; the third its readThrough.
+                docs = if (++calls >= 3 && calls % 2 == 1) readThroughDocs else mainDocs
+                foundOf(docs.take(1))
             }
         }
-        private val raw: MongoCollection<Document> = mockk(relaxed = true) {
-            every { withReadConcern(ReadConcern.MAJORITY) } returns this
-            every { withWriteConcern(WriteConcern.MAJORITY) } returns this
-            every { withTimeout(any(), any()) } returns this
-        }
+        private val orderRaw = raw { docs.drop(1) }
+        private val otherRaw = raw { emptyList() }
         private val database: MongoDatabase = mockk {
-            every { getCollection(any()) } returns raw
+            every { getCollection(any()) } returns otherRaw
+            every { getCollection(orderName) } returns orderRaw
         }
         private val known = listOf(
             AggregateCollection(order.name, orderName, database, 5_000L, context),
@@ -209,6 +207,7 @@ class MongoHalfSealedDoneBlockTest {
             doneBlocks = DoneBlocks(GRACE, time),
             mongos = false,
             placeholders = placeholders,
+            primary = { FIXED_PRIMARY },
         )
 
         fun triggerReadThrough(): TailBatch {
@@ -217,19 +216,12 @@ class MongoHalfSealedDoneBlockTest {
             time += GRACE
             return reads.read(0, 3)
         }
-    }
 
-    private fun iterableOf(docs: List<Document>): AggregateIterable<Document> {
-        fun cursor(): MongoCursor<Document> {
-            val inner = docs.iterator()
-            return mockk(relaxed = true) {
-                every { hasNext() } answers { inner.hasNext() }
-                every { next() } answers { inner.next() }
-            }
-        }
-        return mockk {
-            every { iterator() } answers { cursor() }
-            every { (this@mockk as Iterable<Document>).iterator() } answers { cursor() }
+        private fun raw(held: () -> List<Document>): MongoCollection<Document> = mockk(relaxed = true) {
+            every { withReadConcern(ReadConcern.MAJORITY) } returns this
+            every { withWriteConcern(WriteConcern.MAJORITY) } returns this
+            every { withTimeout(any(), any()) } returns this
+            every { find(any<Bson>()) } answers { foundOf(held()) }
         }
     }
 

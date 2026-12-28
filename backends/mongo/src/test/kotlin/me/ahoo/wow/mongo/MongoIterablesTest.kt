@@ -91,7 +91,7 @@ class MongoIterablesTest {
     }
 
     @Test
-    fun `anyClosing and hasMoreThan short-circuit and close cursor`() {
+    fun `anyClosing short-circuits and closes cursor`() {
         val (matched, matchedCursor) = iterableOf(listOf("a", "b", "c"))
         matched.anyClosing { it == "a" }.assert().isTrue()
         verify(exactly = 1) { matchedCursor.close() }
@@ -100,15 +100,6 @@ class MongoIterablesTest {
         val (unmatched, unmatchedCursor) = iterableOf(listOf("a", "b"))
         unmatched.anyClosing { it == "z" }.assert().isFalse()
         verify(exactly = 1) { unmatchedCursor.close() }
-
-        val (many, manyCursor) = iterableOf(listOf(1, 2, 3, 4))
-        many.hasMoreThan(1).assert().isTrue()
-        verify(exactly = 1) { manyCursor.close() }
-        verify(exactly = 2) { manyCursor.next() }
-
-        val (few, fewCursor) = iterableOf(listOf(1))
-        few.hasMoreThan(1).assert().isFalse()
-        verify(exactly = 1) { fewCursor.close() }
     }
 
     @Test

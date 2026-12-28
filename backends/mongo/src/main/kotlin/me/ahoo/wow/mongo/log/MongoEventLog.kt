@@ -84,8 +84,8 @@ import kotlin.time.Duration.Companion.seconds
  * written, and [tail] reads the context's collections from it. Beside each, the claims of its creations
  * ([MongoCreationClaims]) keep one request to one aggregate, which the request key, unique per partition, does not.
  *
- * **Tail.** [tail] reads a partition in one aggregation: the partition's counter first, then, through `$unionWith`,
- * each aggregate collection's first entries and placeholders after the last sequence; it merges them by sequence and
+ * **Tail.** [tail] reads a partition's counter first, then each aggregate collection's first entries and placeholders
+ * after the last sequence, a `find` by `_id` in one collection after another; it merges them by sequence and
  * emits the entries of the run from the last sequence that is final, stepping over placeholders. It never steps over
  * a missing sequence: an append of some node may still land there. A sequence this node never gave out of its
  * current block cannot fill, and is closed at once with the rest of the block. Any other missing for [STALL_GRACE] is
@@ -218,6 +218,7 @@ class MongoEventLog(
         DoneBlocks(options.doneGrace),
         mongos,
         placeholders,
+        client::electedPrimary,
     )
 
     /** The frontiers of the partitions: the head, or the point below it nothing commits under any more. */

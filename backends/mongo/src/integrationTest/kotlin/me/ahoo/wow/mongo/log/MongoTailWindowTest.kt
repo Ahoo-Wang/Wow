@@ -31,17 +31,21 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.mongo.MongoNames
+import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.tck.containers.WowContainers
+import org.bson.BsonArray
+import org.bson.BsonDocument
+import org.bson.BsonInt32
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The tail of a partition read in windows of `tailBatch` sequences: one read returns at most that many entries and
- * placeholders, however many aggregate collections the context has; a hole as long as the window, with streams past
- * it, is found by one probe past the window.
+ * placeholders from each aggregate collection, by one `find` in each (#11591); a hole as long as the window, with
+ * streams past it, is found by a probe past the window.
  */
 class MongoTailWindowTest {
     private fun stream(type: AggregateType, id: String) = EventStreamRecord(
@@ -58,13 +62,18 @@ class MongoTailWindowTest {
     @Test
     fun `a tail read returns at most a window of entries, and reads on until it delivered every one`(): Unit =
         runBlocking {
-            // The documents each tail read (an aggregation over the counters) returns, the counter among them.
+            // The commands the tail sends, and the documents each of its finds in a log collection returns.
+            val sent = CopyOnWriteArrayList<String>()
             val replies = CopyOnWriteArrayList<Int>()
             val listener = object : CommandListener {
+                override fun commandStarted(event: CommandStartedEvent) {
+                    sent += event.commandName
+                }
+
                 override fun commandSucceeded(event: CommandSucceededEvent) {
                     val cursor = event.response.getDocument("cursor", null) ?: return
-                    if (event.commandName == "aggregate" &&
-                        cursor.getString("ns").value.substringAfter('.').startsWith("wow_log_partition__")
+                    if (event.commandName == "find" &&
+                        cursor.getString("ns").value.substringAfter('.').startsWith("wow_log__")
                     ) {
                         replies += cursor.getArray("firstBatch").size
                     }
@@ -79,11 +88,49 @@ class MongoTailWindowTest {
                 // Three collections, their streams interleaved, each collection's in a block of sequences of its own.
                 val appended = (1..3).flatMap { n -> types.map { stream(it, "s$n") } }
                 appended.forEach { log.append(it) }
+                sent.clear()
                 replies.clear()
                 val tailed = withTimeout(TAIL_TIMEOUT_MS) { log.tail(0).take(appended.size).toList() }
                 tailed.map { it.stream.ref }.assert().containsExactlyElementsOf(appended.map { it.ref })
-                // A window of entries and the counter per read, never a window per collection.
-                replies.assert().isNotEmpty().allMatch { it <= WINDOW + 1 }
+                // At most a window of entries from a collection, whole in its first batch, and no aggregation.
+                replies.assert().isNotEmpty().allMatch { it <= WINDOW }
+                sent.assert().contains("find").doesNotContain("aggregate", "getMore")
+            }
+        }
+
+    @Test
+    fun `a window larger than MongoDB's default 101-document firstBatch reads in one find with zero getMore`(): Unit =
+        runBlocking {
+            val sent = CopyOnWriteArrayList<String>()
+            val replies = CopyOnWriteArrayList<Int>()
+            val listener = object : CommandListener {
+                override fun commandStarted(event: CommandStartedEvent) {
+                    sent += event.commandName
+                }
+
+                override fun commandSucceeded(event: CommandSucceededEvent) {
+                    val cursor = event.response.getDocument("cursor", null) ?: return
+                    if (event.commandName == "find" &&
+                        cursor.getString("ns").value.substringAfter('.').startsWith("wow_log__")
+                    ) {
+                        replies += cursor.getArray("firstBatch").size
+                    }
+                }
+            }
+            listened(listener).use { client ->
+                val context = MongoLogFixture.newContext()
+                val options = MongoEventLogOptions(tailBatch = LARGE_WINDOW)
+                val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1, options = options)
+                    .also { it.createSchema() }
+                val type = AggregateType(context, "order")
+                val appended = (1..LARGE_WINDOW).map { n -> stream(type, "s$n") }
+                log.appendAll(appended.map { Append.of(it) })
+                sent.clear()
+                replies.clear()
+                val tailed = withTimeout(TAIL_TIMEOUT_MS) { log.tail(0).take(LARGE_WINDOW).toList() }
+                tailed.map { it.stream.ref.id }.assert().containsExactlyElementsOf(appended.map { it.ref.id })
+                replies.assert().contains(LARGE_WINDOW)
+                sent.assert().contains("find").doesNotContain("aggregate", "getMore")
             }
         }
 
@@ -152,21 +199,28 @@ class MongoTailWindowTest {
             .build(),
     )
 
-    /** Counts in [count] the probes past a tail's window: the aggregations over the counters that limit a branch. */
+    /** Counts in [count] the probes past a tail's window: finds of one document of a log collection, by `_id`, past it. */
     private fun probes(count: AtomicInteger) = object : CommandListener {
         override fun commandStarted(event: CommandStartedEvent) {
             val command = event.command
-            if (event.commandName == "aggregate" &&
-                command.getString("aggregate").value.startsWith("wow_log_partition__") &&
-                command.getArray("pipeline").toString().contains("\$limit")
-            ) {
+            if (event.commandName != "find" || !command.getString("find").value.startsWith("wow_log__")) {
+                return
+            }
+            val after = command.getDocument("filter", BsonDocument()).after() ?: return
+            if (after >= WINDOW && command.getNumber("limit", BsonInt32(0)).intValue() == 1) {
                 count.incrementAndGet()
             }
         }
     }
 
+    /** The `_id` this filter asks the documents after, which in partition 0 is their sequence; null when it asks none. */
+    private fun BsonDocument.after(): Long? = getArray("\$and", BsonArray()).firstNotNullOfOrNull { condition ->
+        condition.asDocument()["_id"]?.takeIf { it.isDocument }?.asDocument()?.get("\$gt")?.asNumber()?.longValue()
+    }
+
     private companion object {
         const val WINDOW = 2
+        const val LARGE_WINDOW = 120
         const val TAIL_TIMEOUT_MS = 10_000L
         const val IDLE_MS = 1_000L
         val STALL_MS = MongoEventLog.STALL_GRACE.inWholeMilliseconds * 2

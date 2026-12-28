@@ -18,13 +18,13 @@ import com.mongodb.MongoClientSettings
 import com.mongodb.ReadConcern
 import com.mongodb.ReadPreference
 import com.mongodb.WriteConcern
-import com.mongodb.client.AggregateIterable
 import com.mongodb.client.ClientSession
+import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
 import com.mongodb.client.MongoCollection
-import com.mongodb.client.MongoCursor
 import com.mongodb.client.MongoDatabase
+import com.mongodb.client.model.Filters
 import com.mongodb.event.CommandListener
 import com.mongodb.event.CommandStartedEvent
 import kotlinx.coroutines.flow.take
@@ -53,17 +53,19 @@ import java.util.concurrent.TimeUnit
  * Sharded-cluster causal confirmation before stepping over a final seal placeholder (#7619).
  *
  * What this suite proves on the sharded cluster (`test/mongo-cluster/cluster.sh test sharded`):
- * 1. On a `mongos`, a tail read stepping over a final seal placeholder whose block is off the counter's list sends
- *    exactly one confirming `aggregate` over the log collections in the same causal session (`lsid`) with
- *    `readConcern: majority` and `afterClusterTime`, and zero confirming reads when no such placeholder is stepped
- *    over — under `ddl: auto`, `ddl: validate`, `ddl: none`, and `sharding: none`.
- * 2. When a seam drops a committed stream from the main read's cursor (simulating a log shard whose new primary after
- *    failover serves a majority snapshot older than the counter shard's), the confirming read finds and delivers the
- *    committed stream instead of stepping over it.
+ * 1. On a `mongos`, a tail read is one `find` of the counter (in a causal session to record its operation time), then
+ *    one session-free `find` of each log collection (so idle polls carry no `afterClusterTime`), and no aggregation
+ *    (#11591). One stepping over a final seal placeholder whose block is off the counter's list then sends exactly one
+ *    confirming `find` to each log collection in that same causal session (`lsid`) with `readConcern: majority` and
+ *    `afterClusterTime`, and zero when no such placeholder is stepped over — under `ddl: auto`, `ddl: validate`,
+ *    `ddl: none`, and `sharding: none`.
+ * 2. When a seam hides a committed stream from the main read's `find` of its collection (simulating a log shard whose
+ *    new primary after failover serves a majority snapshot older than the counter shard's), the confirming read finds
+ *    and delivers the committed stream instead of stepping over it.
  * 3. On a replica set, stepping over a final seal placeholder sends no confirming read.
  *
  * What it does not reproduce directly: a real shard failover lag window between two shards in `cluster.sh` is timing
- * dependent and cannot be triggered deterministically; the lagging shard snapshot is simulated by the cursor seam on
+ * dependent and cannot be triggered deterministically; the lagging shard snapshot is simulated by the filter seam on
  * the main read while the causal session, `afterClusterTime`, and confirming read run against the live `mongos`.
  */
 class MongoShardedSealTailTest : MongoLogFixtures() {
@@ -74,7 +76,7 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
             val context = MongoLogFixture.newContext("sharded-seal")
             val order = AggregateType(context, ORDER)
             val counters = MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, context)
-            val orders = MongoNames.of(MongoEventLog.PREFIX, context, ORDER)
+            val logs = logsOf(context)
 
             val writer = MongoLogFixture.log(1, context, listOf(ORDER, REFUND))
             val first = writer.sequenceOf(stream("o-1", 1, aggregate = order))
@@ -97,37 +99,50 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
                 recorded.clear()
                 tailReadsOf(recorded.client, context, counters, tailBatch = 1)
                     .read(0, 0).entries.map { it.stream.ref.id }.assert().containsExactly("o-1")
-                recorded.aggregates().map { it.collection }.assert().containsExactly(counters)
+                recorded.finds().first().collection.assert().isEqualTo(counters)
+                recorded.confirmations().assert().isEmpty()
 
                 // 2. Reading past sequence 1 steps over the final sealed block 2..block.to -> exactly one confirmation.
                 recorded.clear()
                 val stepped = reader.reads.read(0, first)
                 stepped.entries.map { it.stream.ref.id }.assert().containsExactly("o-2")
-                val reads = recorded.aggregates()
-                reads.assert().hasSize(2)
-                val (main, confirm) = reads
+                val main = recorded.finds().first()
                 main.collection.assert().isEqualTo(counters)
                 main.readConcernLevel.assert().isEqualTo("majority")
                 main.afterClusterTime.assert().isNull()
-                confirm.collection.assert().isEqualTo(orders)
-                confirm.readConcernLevel.assert().isEqualTo("majority")
-                confirm.afterClusterTime.assert().isNotNull()
-                confirm.sessionId.assert().isNotNull().isEqualTo(main.sessionId)
+                main.sessionId.assert().isNotNull()
+                recorded.windows().map { it.collection }.assert().containsExactlyInAnyOrderElementsOf(logs)
+                recorded.confirmations().map { it.collection }.assert().containsExactlyInAnyOrderElementsOf(logs)
+                // The counter (in session, no afterClusterTime), each collection's window (outside session, no
+                // afterClusterTime), then each one's confirmation (same session, with afterClusterTime).
+                recorded.finds().drop(1).assert()
+                    .containsExactlyElementsOf(recorded.windows() + recorded.confirmations())
+                recorded.windows().forEach { find ->
+                    find.readConcernLevel.assert().isEqualTo("majority")
+                    find.afterClusterTime.assert().isNull()
+                }
+                recorded.confirmations().forEach { find ->
+                    find.readConcernLevel.assert().isEqualTo("majority")
+                    find.afterClusterTime.assert().isNotNull()
+                    find.sessionId.assert().isEqualTo(main.sessionId)
+                }
+                recorded.aggregates().assert().isEmpty()
 
                 // 3. Reading past afterBlock (caught up, no sealed placeholders) -> zero confirmations.
                 recorded.clear()
                 reader.reads.read(0, afterBlock).entries.assert().isEmpty()
-                recorded.aggregates().map { it.collection }.assert().containsExactly(counters)
+                recorded.finds().map { it.collection }.assert().containsExactlyInAnyOrderElementsOf(logs + counters)
+                recorded.confirmations().assert().isEmpty()
 
                 // 4. MongoEventLog built under ddl: validate / ddl: none / sharding: none still detects mongos.
-                assertConfirmsUnderNonAutoOptions(recorded, context, orders, first)
+                assertConfirmsUnderNonAutoOptions(recorded, context, logs, first)
             }
         }
 
     private suspend fun assertConfirmsUnderNonAutoOptions(
         recorded: RecordedClient,
         context: String,
-        orders: String,
+        logs: List<String>,
         first: Long,
     ) {
         listOf(
@@ -138,11 +153,19 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
             recorded.clear()
             val delivered = withTimeout(TAIL_TIMEOUT_MS) { log.tail(0, first).take(1).toList() }
             delivered.map { it.stream.ref.id }.assert().containsExactly("o-2")
-            val confirmed = recorded.aggregates().filter { it.collection == orders }
-            confirmed.assert().hasSize(1)
-            confirmed.single().readConcernLevel.assert().isEqualTo("majority")
-            confirmed.single().afterClusterTime.assert().isNotNull()
+            assertConfirmed(recorded, logs)
         }
+    }
+
+    /** Each of [logs] was asked to confirm once, with majority and causally after the main read. */
+    private fun assertConfirmed(recorded: RecordedClient, logs: List<String>) {
+        val confirmations = recorded.confirmations()
+        confirmations.map { it.collection }.assert().containsExactlyInAnyOrderElementsOf(logs)
+        confirmations.forEach { confirm ->
+            confirm.readConcernLevel.assert().isEqualTo("majority")
+            confirm.afterClusterTime.assert().isNotNull()
+        }
+        recorded.aggregates().assert().isEmpty()
     }
 
     private fun tailReadsOf(
@@ -176,6 +199,7 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
             context,
             DoneBlocks(),
             mongos = true,
+            primary = client::electedPrimary,
         )
     }
 
@@ -186,7 +210,6 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
             val context = MongoLogFixture.newContext("sharded-seam")
             val order = AggregateType(context, ORDER)
             val refund = AggregateType(context, REFUND)
-            val orders = MongoNames.of(MongoEventLog.PREFIX, context, ORDER)
 
             // Write o-1 in order (seq 1) and r-1 in refund (seq 2), then seal the block so order holds GAP_SEALED at
             // seq 2 while refund keeps r-1 at seq 2, and the block leaves the counter's list.
@@ -199,9 +222,7 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
             sealer.blocks().assert().isEmpty()
 
             recordedClient().use { recorded ->
-                val laggingClient = hidingFromMainRead(recorded.client) { doc ->
-                    doc.getString(MongoEventLog.AGGREGATE_ID) == "r-1"
-                }
+                val laggingClient = hidingFromMainRead(recorded.client, aggregateId = "r-1")
 
                 // Control check: without sharded confirmation (mongos = false), the seam hides r-1 and steps over it.
                 val unconfirmed = SealNode(laggingClient, context, "unconfirmed", mongos = false)
@@ -215,9 +236,7 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
                 val recovered = reader.reads.read(0, first)
                 recovered.entries.map { it.position.sequence to it.stream.ref.id }.assert()
                     .containsExactly(hidden to "r-1")
-                val confirm = recorded.aggregates().single { it.collection == orders }
-                confirm.readConcernLevel.assert().isEqualTo("majority")
-                confirm.afterClusterTime.assert().isNotNull()
+                assertConfirmed(recorded, logsOf(context))
 
                 // End-to-end through MongoEventLog.tail under ddl: none (no sharding DDL, still detects mongos).
                 val tailLog = MongoEventLog(
@@ -254,15 +273,29 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
             recorded.clear()
             val stepped = reader.reads.read(0, first)
             stepped.through.assert().isEqualTo(block.to)
-            recorded.aggregates().map { it.collection }.assert().containsExactly(counters)
+            recorded.finds().first().collection.assert().isEqualTo(counters)
+            recorded.finds().drop(1).assert().isEqualTo(recorded.windows())
+            recorded.windows().map { it.collection }.assert().containsExactlyInAnyOrderElementsOf(logsOf(context))
+            recorded.finds().forEach { find ->
+                find.readConcernLevel.assert().isEqualTo("majority")
+                find.afterClusterTime.assert().isNull()
+            }
+            recorded.aggregates().assert().isEmpty()
         }
     }
+
+    /** The log collections of [context]'s two types. */
+    private fun logsOf(context: String): List<String> =
+        listOf(ORDER, REFUND).map { MongoNames.of(MongoEventLog.PREFIX, context, it) }
 
     private suspend fun MongoEventLog.sequenceOf(stream: EventStreamRecord): Long =
         (append(stream) as AppendOutcome.Committed).position.sequence
 
-    private data class RecordedAggregate(
+    /** A read of the counters or of a log collection, [confirming] when it asks for streams alone, by their `version`. */
+    private data class RecordedRead(
+        val name: String,
         val collection: String,
+        val confirming: Boolean,
         val readConcernLevel: String?,
         val afterClusterTime: BsonTimestamp?,
         val sessionId: String?,
@@ -270,30 +303,41 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
 
     private class RecordedClient(
         val client: MongoClient,
-        private val commands: ConcurrentLinkedQueue<RecordedAggregate>,
+        private val commands: ConcurrentLinkedQueue<RecordedRead>,
     ) : AutoCloseable {
         fun clear() = commands.clear()
 
-        fun aggregates(): List<RecordedAggregate> = commands.toList()
+        fun aggregates(): List<RecordedRead> = commands.filter { it.name == "aggregate" }
+
+        /** The finds sent, in order: the counters', then the log collections'. */
+        fun finds(): List<RecordedRead> = commands.filter { it.name == "find" }
+
+        /** The main reads' finds of the log collections. */
+        fun windows(): List<RecordedRead> = finds().filter { !it.confirming && it.collection.startsWith(LOGS) }
+
+        /** The confirming reads' finds of the log collections. */
+        fun confirmations(): List<RecordedRead> = finds().filter { it.confirming }
 
         override fun close() = client.close()
     }
 
     private fun recordedClient(): RecordedClient {
-        val recorded = ConcurrentLinkedQueue<RecordedAggregate>()
+        val recorded = ConcurrentLinkedQueue<RecordedRead>()
         val listener = object : CommandListener {
             override fun commandStarted(event: CommandStartedEvent) {
-                if (event.commandName != "aggregate") {
+                val target = event.command[event.commandName]?.takeIf { it.isString }?.asString()?.value ?: return
+                if (event.commandName !in READS || !(target.startsWith(COUNTERS) || target.startsWith(LOGS))) {
                     return
                 }
-                val target = event.command["aggregate"]?.takeIf { it.isString }?.asString()?.value
-                if (target != null) {
-                    val rc = event.command["readConcern"]?.takeIf { it.isDocument }?.asDocument()
-                    val level = rc?.get("level")?.takeIf { it.isString }?.asString()?.value
-                    val afterClusterTime = rc?.get("afterClusterTime")?.takeIf { it.isTimestamp }?.asTimestamp()
-                    val lsid = event.command["lsid"]?.takeIf { it.isDocument }?.asDocument()?.toJson()
-                    recorded += RecordedAggregate(target, level, afterClusterTime, lsid)
-                }
+                val rc = event.command["readConcern"]?.takeIf { it.isDocument }?.asDocument()
+                recorded += RecordedRead(
+                    name = event.commandName,
+                    collection = target,
+                    confirming = event.command["filter"]?.asDocument()?.let { confirms(it) } ?: false,
+                    readConcernLevel = rc?.get("level")?.takeIf { it.isString }?.asString()?.value,
+                    afterClusterTime = rc?.get("afterClusterTime")?.takeIf { it.isTimestamp }?.asTimestamp(),
+                    sessionId = event.command["lsid"]?.takeIf { it.isDocument }?.asDocument()?.toJson(),
+                )
             }
         }
         val client = MongoClients.create(
@@ -306,90 +350,70 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
     }
 
     /**
-     * Wraps [real] so the main tail read (`aggregate` on `wow_log_partition__*`) executes on the real server inside
-     * its real session (advancing cluster and operation time) and then drops documents matching [hide] from the
-     * cursor, leaving confirming reads on aggregate log collections untouched.
+     * Wraps [real] so that the main tail read's `find` of a log collection runs on the real server inside its real
+     * session (advancing cluster and operation time) without the stream of [aggregateId], as a shard whose majority
+     * does not hold it yet would answer; the confirming `find`, which asks for a `version`, is left untouched.
      */
-    private fun hidingFromMainRead(real: MongoClient, hide: (Document) -> Boolean): MongoClient =
-        object : MongoClient by real {
+    private fun hidingFromMainRead(real: MongoClient, aggregateId: String): MongoClient {
+        val visible = Filters.ne(MongoEventLog.AGGREGATE_ID, aggregateId)
+        return object : MongoClient by real {
             override fun getDatabase(databaseName: String): MongoDatabase =
-                HidingDatabase(real.getDatabase(databaseName), hide)
+                HidingDatabase(real.getDatabase(databaseName), visible)
         }
+    }
 
     private class HidingDatabase(
         private val real: MongoDatabase,
-        private val hide: (Document) -> Boolean,
+        private val visible: Bson,
     ) : MongoDatabase by real {
         override fun withCodecRegistry(codecRegistry: CodecRegistry): MongoDatabase =
-            HidingDatabase(real.withCodecRegistry(codecRegistry), hide)
+            HidingDatabase(real.withCodecRegistry(codecRegistry), visible)
 
         override fun withTimeout(timeout: Long, timeUnit: TimeUnit): MongoDatabase =
-            HidingDatabase(real.withTimeout(timeout, timeUnit), hide)
+            HidingDatabase(real.withTimeout(timeout, timeUnit), visible)
 
         override fun withWriteConcern(writeConcern: WriteConcern): MongoDatabase =
-            HidingDatabase(real.withWriteConcern(writeConcern), hide)
+            HidingDatabase(real.withWriteConcern(writeConcern), visible)
 
         override fun withReadPreference(readPreference: ReadPreference): MongoDatabase =
-            HidingDatabase(real.withReadPreference(readPreference), hide)
+            HidingDatabase(real.withReadPreference(readPreference), visible)
 
         override fun getCollection(collectionName: String): MongoCollection<Document> {
             val collection = real.getCollection(collectionName)
-            return if (collectionName.startsWith("wow_log_partition__")) {
-                HidingCounters(collection, hide)
-            } else {
-                collection
-            }
+            return if (collectionName.startsWith(LOGS)) HidingLog(collection, visible) else collection
         }
     }
 
-    private class HidingCounters(
+    private class HidingLog(
         private val real: MongoCollection<Document>,
-        private val hide: (Document) -> Boolean,
+        private val visible: Bson,
     ) : MongoCollection<Document> by real {
         override fun withReadConcern(readConcern: ReadConcern): MongoCollection<Document> =
-            HidingCounters(real.withReadConcern(readConcern), hide)
+            HidingLog(real.withReadConcern(readConcern), visible)
 
         override fun withWriteConcern(writeConcern: WriteConcern): MongoCollection<Document> =
-            HidingCounters(real.withWriteConcern(writeConcern), hide)
+            HidingLog(real.withWriteConcern(writeConcern), visible)
 
         override fun withTimeout(timeout: Long, timeUnit: TimeUnit): MongoCollection<Document> =
-            HidingCounters(real.withTimeout(timeout, timeUnit), hide)
+            HidingLog(real.withTimeout(timeout, timeUnit), visible)
 
-        override fun aggregate(pipeline: List<Bson>): AggregateIterable<Document> =
-            HidingAggregateIterable(real.aggregate(pipeline), hide)
+        override fun find(filter: Bson): FindIterable<Document> = real.find(seen(filter))
 
-        override fun aggregate(clientSession: ClientSession, pipeline: List<Bson>): AggregateIterable<Document> =
-            HidingAggregateIterable(real.aggregate(clientSession, pipeline), hide)
-    }
+        override fun find(clientSession: ClientSession, filter: Bson): FindIterable<Document> =
+            real.find(clientSession, seen(filter))
 
-    private class HidingAggregateIterable(
-        private val real: AggregateIterable<Document>,
-        private val hide: (Document) -> Boolean,
-    ) : AggregateIterable<Document> by real {
-        override fun iterator(): MongoCursor<Document> {
-            val filtered = real.into(ArrayList()).filterNot(hide).iterator()
-            return object : MongoCursor<Document> {
-                override fun close() = Unit
-
-                override fun hasNext(): Boolean = filtered.hasNext()
-
-                override fun next(): Document = filtered.next()
-
-                override fun remove() = throw UnsupportedOperationException()
-
-                override fun available(): Int = 0
-
-                override fun tryNext(): Document? = if (filtered.hasNext()) filtered.next() else null
-
-                override fun getServerCursor() = null
-
-                override fun getServerAddress() = error("unused")
-            }
-        }
+        private fun seen(filter: Bson): Bson = if (confirms(filter)) filter else Filters.and(filter, visible)
     }
 
     private companion object {
         const val ORDER = "order"
         const val REFUND = "refund"
+        const val COUNTERS = "wow_log_partition__"
+        const val LOGS = "wow_log__"
+        val READS = setOf("find", "aggregate")
+
+        /** Whether [filter] is a confirming read's: it asks for streams alone, `{version: {$exists: true}}`. */
+        fun confirms(filter: Bson): Boolean =
+            "\"${MongoEventLog.VERSION}\": {\"\$exists\"" in filter.toBsonDocument().toJson()
     }
 }

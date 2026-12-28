@@ -19,6 +19,7 @@ import com.mongodb.client.model.Filters
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.CountedMongo
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.positionId
@@ -29,47 +30,56 @@ import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Test
 
 /**
- * Integration tests against real MongoDB verifying batched `$unionWith` reads across multiple aggregate collections
- * (#8872): tail window merge, `tailBatch` limit, `beyond` detection, `headOf`, `headsOf`, and `frontierOf`.
+ * Integration tests against real MongoDB verifying the reads across multiple aggregate collections (#8872), each by
+ * direct finds with zero aggregations (#11591): tail window merge, `tailBatch` limit, `beyond` detection, `headOf`,
+ * `headsOf`, and `frontierOf`.
  */
 class MongoLogBatchUnionTest : MongoLogFixtures() {
     @Test
-    fun `batched unionWith reads merge interleaved collections across tail, beyond, head, heads, and frontier`(): Unit =
+    fun `direct finds merge interleaved collections across tail, beyond, head, heads, and frontier`(): Unit =
         runBlocking {
             val context = MongoLogFixture.newContext("union")
             val names = (0 until 6).map { "agg$it" }
             val types = names.map { AggregateType(context, it) }
             val writer = MongoLogFixture.log(PARTITIONS, context, names)
             val (p0Expected, p1Expected) = appendInterleaved(writer, types)
-            val (batchedReads, batchedFrontier) = batchedReaders(context)
+            val (reads, frontier) = readers(context)
+            val mark = CountedMongo.begin()
 
             // 1. Tail reads with tailBatch = 3 deliver all 7 entries on partition 0 in strict sequence order.
             val readP0 = ArrayList<Pair<Long, String>>()
             var last = 0L
             while (readP0.size < p0Expected.size) {
-                val batch = batchedReads.read(0, last)
+                val batch = reads.read(0, last)
                 batch.entries.size.assert().isLessThanOrEqualTo(3)
                 batch.entries.forEach { readP0 += it.position.sequence to it.stream.ref.id }
                 last = batch.through
             }
             readP0.assert().containsExactlyElementsOf(p0Expected.sortedBy { it.first })
 
-            // 2. headOf and headsOf return the exact maximum sequence across all 3 collection batches.
+            // 2. headOf and headsOf return the exact maximum sequence across all 6 collections.
             val expectedP0Head = p0Expected.maxOf { it.first }
             val expectedP1Head = p1Expected.maxOf { it.first }
-            batchedReads.headOf(0).assert().isEqualTo(expectedP0Head)
-            batchedReads.headOf(1).assert().isEqualTo(expectedP1Head)
-            batchedReads.headsOf(listOf(0, 1)).assert().isEqualTo(mapOf(0 to expectedP0Head, 1 to expectedP1Head))
+            reads.headOf(0).assert().isEqualTo(expectedP0Head)
+            reads.headOf(1).assert().isEqualTo(expectedP1Head)
+            reads.headsOf(listOf(0, 1)).assert().isEqualTo(mapOf(0 to expectedP0Head, 1 to expectedP1Head))
 
-            // 3. frontierOf settles all entries across all 3 batches while the writer's block is still open.
-            batchedFrontier.frontierOf(0).assert().isEqualTo(expectedP0Head)
-            batchedFrontier.frontierOf(1).assert().isEqualTo(expectedP1Head)
+            // 3. frontierOf settles all entries across all 6 collections while the writer's block is still open.
+            frontier.frontierOf(0).assert().isEqualTo(expectedP0Head)
+            frontier.frontierOf(1).assert().isEqualTo(expectedP1Head)
 
-            // 4. Delete sequences 1..3 on partition 0 so a hole spans tailBatch = 3; beyond() finds later batches.
+            // 4. Delete sequences 1..3 on partition 0 so a hole spans tailBatch = 3; beyond() finds a later collection.
             deleteSequences(context, names, p0Expected.sortedBy { it.first }.take(3).map { it.first })
-            val gapBatch = batchedReads.read(0, 0)
+            val gapBatch = reads.read(0, 0)
             gapBatch.entries.assert().isEmpty()
             gapBatch.missing.assert().isEqualTo(1L)
+
+            // 5. All of it read the counters and every log collection by finds, never by an aggregation.
+            val collections = names.map { collection(context, it) } + countersCollection(context)
+            val sent = CountedMongo.since(mark).filter { it.collection in collections }
+            sent.filter { it.name == "aggregate" }.assert().isEmpty()
+            sent.filter { it.name == "find" }.map { it.collection }.distinct().assert()
+                .containsExactlyInAnyOrderElementsOf(collections)
         }
 
     private suspend fun appendInterleaved(
@@ -89,14 +99,15 @@ class MongoLogBatchUnionTest : MongoLogFixtures() {
         return p0 to p1
     }
 
-    private fun batchedReaders(context: String): Pair<MongoTailReads, MongoFrontier> {
-        val database = MongoDatabases.of(MongoLogFixture.client, MongoLogFixture.DATABASE)
+    /** The tail and frontier reads of [context], over the client that records the commands it sends. */
+    private fun readers(context: String): Pair<MongoTailReads, MongoFrontier> {
+        val database = MongoDatabases.of(CountedMongo.client, MongoLogFixture.DATABASE)
         val countersName = MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, context)
         val counters = database.getCollection(countersName)
         val committedCounters = counters.withReadConcern(ReadConcern.MAJORITY)
         val registry = database.getCollection(MongoEventLog.REGISTRY)
         val collections = MongoLogCollections(
-            MongoLogFixture.client,
+            CountedMongo.client,
             database,
             registry,
             context,
@@ -109,12 +120,12 @@ class MongoLogBatchUnionTest : MongoLogFixtures() {
         collections.register()
         val sequencer = MongoSequencer(
             counters.withWriteConcern(WriteConcern.MAJORITY),
-            "batched-reader",
+            "reader",
             MongoEventLog.BLOCK,
             PARTITIONS,
         )
         val reads = MongoTailReads(
-            client = MongoLogFixture.client,
+            client = CountedMongo.client,
             committedCounters = committedCounters,
             collections = collections,
             sequencer = sequencer,
@@ -122,7 +133,7 @@ class MongoLogBatchUnionTest : MongoLogFixtures() {
             tailBatch = 3,
             committedRegistry = registry.withReadConcern(ReadConcern.MAJORITY),
             context = context,
-            maxUnions = 2,
+            primary = CountedMongo.client::electedPrimary,
         )
         val frontier = MongoFrontier(
             committedCounters = committedCounters,
@@ -130,7 +141,6 @@ class MongoLogBatchUnionTest : MongoLogFixtures() {
             sequencer = sequencer,
             window = 4,
             headOf = reads::headOf,
-            maxUnions = 2,
         )
         return reads to frontier
     }
