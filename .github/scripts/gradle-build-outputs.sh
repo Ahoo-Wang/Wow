@@ -16,7 +16,8 @@
 #   mark   after the restore, before the first build: records the entries and the time.
 #   stage  after the last build: prunes, and writes `changed=true|false` to $GITHUB_OUTPUT.
 # Neither fails a build: on any trouble it warns and keeps more, or saves nothing.
-# Until setup-gradle excludes build-cache-1, `before` includes its restored entries, which `stage` still prunes.
+# The setup-gradle steps that save this build's Gradle home in ci.yml exclude caches/build-cache-1, so the
+# gradle-build-v1 caches alone hold its entries.
 set -uo pipefail
 
 home="${GRADLE_USER_HOME:-$HOME/.gradle}"
