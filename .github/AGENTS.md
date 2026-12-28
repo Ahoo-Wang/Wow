@@ -15,7 +15,7 @@ Codecov (`coverage` and `coverage-trend`), the dependency graph and the stories 
 
 | Event | What runs |
 | --- | --- |
-| A pull request into `main` or `release-x.y`, or a push to one | `ci.yml`: the jobs the changed paths need, on JDK 25 and Node 24. In a pull request the next push cancels it; on a branch it finishes, so that its jobs save their caches, and only the newest push waits |
+| A pull request into `main` or `release-x.y`, or a push to one | `ci.yml`: the jobs the changed paths need, on JDK 25 and Node 24. In a pull request the next push cancels it; on a branch it finishes, and only the newest push waits |
 | `ci.yml` dispatched, by the nightly, a release or by hand | Every job, and also JDK 21 and Node 22, the lowest versions Wow supports, which would cost every pull request too many runners. Nothing cancels it |
 | A night after `main` moved | `nightly.yml` dispatches `soak.yml`, `mongo-cluster.yml`, `ga-e2e.yml`, `typescript-storybook-browsers.yml` and a full `ci.yml` |
 | Every Saturday night | `nightly.yml` dispatches `migration-rehearsal.yml` |

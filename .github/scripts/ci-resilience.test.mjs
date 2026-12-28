@@ -798,7 +798,7 @@ test('each Gradle job of main saves its build outputs, and every run but a dispa
     // Without a checkout there is no script to run.
     assert.ok(
       steps[stage].includes(
-        ` if: \${{ !cancelled() && ${onMain} && hashFiles('.github/scripts/gradle-build-outputs.sh') != '' }}\n`,
+        ` if: \${{ !cancelled() && ${onMain} && hashFiles('gradlew') != '' }}\n`,
       ),
       `ci.yml:${name} stage guard`,
     );

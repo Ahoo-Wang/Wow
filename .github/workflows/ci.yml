@@ -354,7 +354,7 @@ jobs:
           key: ${{ steps.gradle-ro-cache.outputs.cache-primary-key }}
       - name: Stage the build outputs
         id: staged-outputs
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('.github/scripts/gradle-build-outputs.sh') != '' }}
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('gradlew') != '' }}
         env:
           JOB_STATUS: ${{ job.status }}
           RESTORED_KEY: ${{ steps.build-outputs.outputs.cache-matched-key }}
@@ -439,7 +439,7 @@ jobs:
           "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64" --stacktrace
       - name: Stage the build outputs
         id: staged-outputs
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('.github/scripts/gradle-build-outputs.sh') != '' }}
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('gradlew') != '' }}
         env:
           JOB_STATUS: ${{ job.status }}
           RESTORED_KEY: ${{ steps.build-outputs.outputs.cache-matched-key }}
@@ -647,7 +647,7 @@ jobs:
           key: ${{ steps.gradle-ro-cache.outputs.cache-primary-key }}
       - name: Stage the build outputs
         id: staged-outputs
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('.github/scripts/gradle-build-outputs.sh') != '' }}
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('gradlew') != '' }}
         env:
           JOB_STATUS: ${{ job.status }}
           RESTORED_KEY: ${{ steps.build-outputs.outputs.cache-matched-key }}
