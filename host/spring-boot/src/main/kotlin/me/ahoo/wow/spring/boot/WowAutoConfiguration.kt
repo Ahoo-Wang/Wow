@@ -214,7 +214,7 @@ class WowAutoConfiguration {
         NodeIdentity.of(properties, environment)
 
     /** The scope the routes stream their answers in, cancelled once the node and the internal port have stopped. */
-    @Bean
+    @Bean(destroyMethod = "stop")
     @InternalWowApi
     fun wowRoutesScope(node: ServiceNode): RoutesScope = RoutesScope(node.fatals)
 

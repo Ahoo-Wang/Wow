@@ -232,7 +232,8 @@ internal class NodeService {
         return ContextQueries { tenantId -> resolved.of(tenantId) }
     }
 
-    @Bean
+    /** Destroyed before the node and its backends, which it depends on: a node that never started is stopped then. */
+    @Bean(destroyMethod = "stop")
     @InternalWowApi
     fun wowServiceNodeLifecycle(
         node: ServiceNode,

@@ -599,7 +599,7 @@ class QueryAutoConfiguration {
         fun wowContextQueries(api: NodeQueryApi): ContextQueries = ContextQueries.of(api)
 
         /** Ends the open query streams before the public server's graceful shutdown waits for them. */
-        @Bean
+        @Bean(destroyMethod = "stop")
         @InternalWowApi
         fun wowQueryStreamsLifecycle(queries: HttpQueries): QueryStreamsLifecycle = QueryStreamsLifecycle(
             queries.streams

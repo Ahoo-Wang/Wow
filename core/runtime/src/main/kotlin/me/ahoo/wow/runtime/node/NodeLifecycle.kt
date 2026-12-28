@@ -363,7 +363,10 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
     private val stepping =
         CoroutineScope(SupervisorJob() + Dispatchers.Default + assembly.fatals.contextOf(Component.NODE, "step-out"))
 
-    internal val isSteppingActive: Boolean get() = stepping.isActive
+    /** The scopes still active, by name: none once the node stopped. Used in tests to verify cleanup on stop. */
+    internal val activeScopes: Set<String>
+        get() = mapOf("undo" to undoing, "decisions" to watching, "background" to background, "step-out" to stepping)
+            .filterValues { it.isActive }.keys
 
     private val fatalListener: (NodeFatal) -> Unit = { fatal -> stepping.launch { stepOut(fatal) } }
 
@@ -429,6 +432,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
      */
     private suspend fun undo(failure: Throwable, what: String) {
         val stopping = undoing.async { shutdown(joined = true) }
+        stopping.invokeOnCompletion { undoing.cancel() } // Cancel past the bound too.
         // The wait and the stop's outcome apart: only what the stop threw is its failure, never the bound's timeout.
         val ended = withContext(NonCancellable) { withTimeoutOrNull(options.stopBound) { stopping.join() } } != null
         if (ended) {
@@ -460,6 +464,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
      */
     suspend fun stop(): Unit = lock.withLock {
         if (state != ServiceNode.State.STOPPED) {
+            undoing.cancel() // An undo holds the lock until STOPPED, so none is under way or follows.
             shutdown(joined = state != ServiceNode.State.NEW)
         }
     }

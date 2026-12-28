@@ -89,8 +89,11 @@ internal class NodePeers {
         { peer -> serviceOf(contracts, peer) },
     )
 
-    /** The one HTTP client the node calls its peers with, the sagas' calls and the typed clients alike. */
-    @Bean(PEER_HTTP_CLIENT, defaultCandidate = false)
+    /**
+     * The one HTTP client the node calls its peers with, the sagas' calls and the typed clients alike. Shut down at
+     * once with the context: `HttpClient.close`, which Spring infers, waits for every open exchange.
+     */
+    @Bean(PEER_HTTP_CLIENT, defaultCandidate = false, destroyMethod = "shutdownNow")
     @ConditionalOnMissingBean(name = [PEER_HTTP_CLIENT])
     @InternalWowApi
     fun wowPeerHttpClient(properties: WowProperties): HttpClient =

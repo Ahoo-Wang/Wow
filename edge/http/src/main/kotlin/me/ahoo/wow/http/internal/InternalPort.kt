@@ -104,10 +104,13 @@ class InternalPort private constructor(
         server = configured.bindNow().also { logger.info { "Wow internal port bound at ${it.address()}." } }
     }
 
-    /** Unbinds the server. */
+    /** Unbinds the server; does nothing when it is not bound and holds no connection. */
     @InternalWowApi
     @Synchronized
     fun stop() {
+        if (server == null && connections.isEmpty()) {
+            return
+        }
         server?.disposeNow()
         server = null
         // Disposing the server closes its own socket alone: the connections it accepted stay open until closed.

@@ -38,6 +38,7 @@ import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.SmartLifecycle
 import org.springframework.context.support.DefaultLifecycleProcessor
 import org.springframework.core.env.Environment
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -56,6 +57,11 @@ import kotlin.time.toKotlinDuration
  *   shutdown → [NODE_PHASE] ([ServiceNode.stop]: hand-off, drain, waits, close) → [INTERNAL_SERVER_PHASE], which
  *   serves the other nodes' forwards and signals until then → [ROUTES_SCOPE_PHASE], which cancels what the routes
  *   still stream → the backends, closed with their beans.
+ *
+ * When a phase fails to start, Spring stops the lifecycles already running and destroys the beans: the others are never
+ * asked to stop, though the node and the routes hold what they were built with. So each lifecycle that holds something
+ * is stopped as its bean is destroyed too (`destroyMethod = "stop"`), started or not, and stopping twice does nothing
+ * (#11539).
  *
  * Spring Boot bounds each phase's stop by `spring.lifecycle.timeout-per-shutdown-phase`, which the host raises to the
  * node's stop bound ([me.ahoo.wow.runtime.node.ServiceNodeOptions.stopBound], [ShutdownTimeoutEnvironmentPostProcessor]);
@@ -237,7 +243,11 @@ class InternalServerLifecycle(
 /**
  * Starts the [node] once its backends and internal port are up, and stops it once the public server has stopped:
  * a stop reports the application not ready first, when nothing did (a host without a public server), then runs
- * [ServiceNode.stop] apart from the thread that closes the context, which waits for it at most the phase's timeout.
+ * [ServiceNode.stop] apart from the thread that closes the context, which waits for it at most the phase's timeout:
+ * on a daemon thread, so a stop that hangs past it does not keep the process alive.
+ *
+ * Destroying the bean stops it too ([stop]): a node that never started closes what it was built with, and reports
+ * nothing, as the application was never ready; a stop already begun is left alone, not waited for past its phase.
  */
 @InternalWowApi
 class ServiceNodeLifecycle(
@@ -249,21 +259,29 @@ class ServiceNodeLifecycle(
     @Volatile
     private var running = false
 
+    /** Whether a stop has begun: a node stops once. */
+    private val stopping = AtomicBoolean()
+
     override fun start() {
         runBlocking { node.start(standby) }
         running = true
     }
 
     override fun stop() {
+        // Waiting for a stop under way would hang the context's close on the very stop Spring gave up waiting for.
+        if (!stopping.compareAndSet(false, true)) {
+            return
+        }
         refuseTraffic()
         running = false
         runBlocking { node.stop() }
     }
 
     override fun stop(callback: Runnable) {
+        stopping.set(true)
         refuseTraffic()
         running = false
-        thread(name = "wow-node-stop-${node.node}") {
+        thread(isDaemon = true, name = "wow-node-stop-${node.node}") {
             try {
                 runBlocking { node.stop() }
             } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
@@ -278,8 +296,9 @@ class ServiceNodeLifecycle(
 
     override fun getPhase(): Int = WowLifecycles.NODE_PHASE
 
+    /** Reports the application not ready, unless something did or the node never ran. */
     private fun refuseTraffic() {
-        if (availability()?.readinessState != ReadinessState.REFUSING_TRAFFIC) {
+        if (running && availability()?.readinessState != ReadinessState.REFUSING_TRAFFIC) {
             AvailabilityChangeEvent.publish(events, this, ReadinessState.REFUSING_TRAFFIC)
         }
     }

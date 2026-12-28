@@ -75,7 +75,8 @@ import kotlin.time.toKotlinDuration
  */
 @Configuration(proxyBeanMethods = false)
 internal class NodeInternalPort {
-    @Bean(defaultCandidate = false)
+    /** Shut down at once with the context: `HttpClient.close`, which Spring infers, waits for every open exchange. */
+    @Bean(defaultCandidate = false, destroyMethod = "shutdownNow")
     @ConditionalOnMissingBean(name = [INTERNAL_HTTP_CLIENT])
     @InternalWowApi
     fun wowInternalHttpClient(properties: WowProperties): HttpClient =
@@ -157,7 +158,7 @@ internal class NodeInternalPort {
     @InternalWowApi
     fun wowCallPermits(properties: WowProperties): CallPermits = callPermits(properties)
 
-    @Bean
+    @Bean(destroyMethod = "stop")
     @ConditionalOnMissingBean
     @InternalWowApi
     fun wowInternalServer(

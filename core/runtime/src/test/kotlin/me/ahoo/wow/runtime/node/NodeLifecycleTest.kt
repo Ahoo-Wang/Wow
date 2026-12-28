@@ -180,17 +180,29 @@ class NodeLifecycleTest {
     }
 
     @Test
-    fun `stop unregisters the fatal listener and cancels the stepping scope (#8336)`(): Unit = runBlocking {
+    fun `stop unregisters the fatal listener and cancels every scope of a new node (#8336, #11539)`(): Unit =
+        runBlocking {
+            val node = node()
+            // NodeLifecycle registers its fatal listener and opens its scopes on construction, until stop().
+            node.fatals.listenerCount.assert().isEqualTo(1)
+            node.activeScopes.assert().containsExactlyInAnyOrder("undo", "decisions", "background", "step-out")
+
+            node.stop()
+
+            node.fatals.listenerCount.assert().isEqualTo(0)
+            node.activeScopes.assert().isEmpty()
+            node.state.assert().isEqualTo(ServiceNode.State.STOPPED)
+        }
+
+    @Test
+    fun `stop cancels every scope of a node that ran (#11539)`(): Unit = runBlocking {
         val node = node()
-        // NodeLifecycle registers its fatal listener on construction and keeps stepping active until stop().
-        node.fatals.listenerCount.assert().isEqualTo(1)
-        node.isSteppingActive.assert().isTrue()
+        node.start()
 
         node.stop()
 
         node.fatals.listenerCount.assert().isEqualTo(0)
-        node.isSteppingActive.assert().isFalse()
-        node.state.assert().isEqualTo(ServiceNode.State.STOPPED)
+        node.activeScopes.assert().isEmpty()
     }
 
     @Test
