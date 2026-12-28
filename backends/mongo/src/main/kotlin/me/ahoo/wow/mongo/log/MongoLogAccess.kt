@@ -48,6 +48,8 @@ import org.bson.BsonDocument
 import org.bson.BsonInt32
 import org.bson.Document
 import org.bson.conversions.Bson
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The access attributes of a context's log on MongoDB and the walks that stamp them ([AccessWalks]): the guarded
@@ -67,7 +69,14 @@ internal class MongoLogAccess(
     /** The registry the access walks are replaced in and read from: majority writes and linearizable reads. */
     private val walks: MongoCollection<Document>,
     private val partitions: Int,
+    /** How many times [verifyWalkGrant] sends each of its updates at most, while MongoDB fails transiently. */
+    grantProbeAttempts: Int = DEFAULT_GRANT_PROBE_ATTEMPTS,
+    /** How long it waits before it sends an update again: twice as long each time, up to a second. */
+    grantProbeInitialBackoff: Duration = DEFAULT_GRANT_PROBE_INITIAL_BACKOFF,
+    sleep: (Duration) -> Unit = { Thread.sleep(it.inWholeMilliseconds) },
 ) {
+    private val probes = MongoGrantProbes(grantProbeAttempts, grantProbeInitialBackoff, sleep)
+
     /**
      * One update of the range by the version key, on the streams whose stored `(access_version, access_as_of_epoch)`
      * is absent or lexicographically `<= (asOf, epoch)` (treating missing `access_as_of_epoch` as 0). Always writes
@@ -184,11 +193,7 @@ internal class MongoLogAccess(
      */
     suspend fun walk(type: AggregateType): AccessWalk? = dispatcher.mongo {
         val source = if (standalone) walks else walks.withReadConcern(ReadConcern.LINEARIZABLE)
-        source.find(collections.registryOf(type))
-            .projection(WALK_PROJECTION)
-            .first()
-            ?.get(ACCESS_WALK, Document::class.java)
-            ?.let(::walkOf)
+        readWalk(source.find(collections.registryOf(type)).projection(WALK_PROJECTION).first(), type)
     }
 
     /**
@@ -197,21 +202,15 @@ internal class MongoLogAccess(
      */
     suspend fun claimPoint(type: AggregateType): Pair<AccessWalk?, MongoReadPoint?> = dispatcher.mongo {
         if (standalone) {
-            val walk = walks.find(collections.registryOf(type))
-                .projection(WALK_PROJECTION)
-                .first()
-                ?.get(ACCESS_WALK, Document::class.java)
-                ?.let(::walkOf)
-            return@mongo walk to null
+            val registered = walks.find(collections.registryOf(type)).projection(WALK_PROJECTION).first()
+            return@mongo readWalk(registered, type) to null
         }
         val linearizable = walks.withReadConcern(ReadConcern.LINEARIZABLE)
         client.startSession(MongoReadPoint.CAUSAL_SESSION).use { session ->
-            val walk = linearizable.find(session, collections.registryOf(type))
+            val registered = linearizable.find(session, collections.registryOf(type))
                 .projection(WALK_PROJECTION)
                 .first()
-                ?.get(ACCESS_WALK, Document::class.java)
-                ?.let(::walkOf)
-            walk to MongoReadPoint(session.clusterTime, session.operationTime)
+            readWalk(registered, type) to MongoReadPoint(session.clusterTime, session.operationTime)
         }
     }
 
@@ -220,17 +219,21 @@ internal class MongoLogAccess(
      * [context] the node walks: one update of the registry, then one of each type's log collection, each with a filter
      * that matches no document, which MongoDB authorizes as any update and refuses as `Unauthorized` when the account
      * lacks `update` there. An update that matches nothing creates no collection, so a type before its first append is
-     * checked too (#7474).
+     * checked too (#7474). An update MongoDB fails transiently is sent again, a few times ([MongoGrantProbes]).
      */
     fun verifyWalkGrant(context: String, aggregates: Collection<String>) {
         if (aggregates.isEmpty()) return
         granted(aggregates.map { AggregateType(context, it) }) {
-            walks.updateOne(Filters.eq(ID, GRANT_PROBE), Updates.set(ACCESS_WALK, null))
+            probes.probe({ REGISTRY }) {
+                walks.updateOne(Filters.eq(ID, GRANT_PROBE), Updates.set(ACCESS_WALK, null))
+            }
         }
         aggregates.forEach { aggregate ->
             try {
-                collections.unensuredLogOf(aggregate)
-                    .updateOne(Filters.eq(ID, GRANT_PROBE), Updates.set(ACCESS_VERSION, null))
+                probes.probe({ collections.logNameOf(aggregate) }) {
+                    collections.unensuredLogOf(aggregate)
+                        .updateOne(Filters.eq(ID, GRANT_PROBE), Updates.set(ACCESS_VERSION, null))
+                }
             } catch (failure: MongoException) {
                 if (failure.code != MongoFailures.UNAUTHORIZED) throw failure
                 throw logRefusal(AggregateType(context, aggregate), collections.logNameOf(aggregate), failure)
@@ -289,6 +292,15 @@ internal class MongoLogAccess(
          */
         private const val GRANT_PROBE = "#access-walk-grant"
 
+        /**
+         * The attempts of each update of [verifyWalkGrant]: the first and three more, after up to 700 ms of waits in
+         * all (worst case: up to 4 × `operation-timeout` per probe plus waits if each attempt times out).
+         */
+        const val DEFAULT_GRANT_PROBE_ATTEMPTS: Int = 4
+
+        /** The wait before the second attempt of an update of [verifyWalkGrant]. */
+        val DEFAULT_GRANT_PROBE_INITIAL_BACKOFF: Duration = 100.milliseconds
+
         /** The refusal of an update of the walks of [types] the store's account is not granted. */
         fun refusal(types: List<AggregateType>, cause: MongoException): IllegalStateException = IllegalStateException(
             "This store's account may not update the registry $REGISTRY (${MongoFailures.summaryOf(cause)}), where " +
@@ -331,15 +343,33 @@ internal class MongoLogAccess(
             .append(COMPLETED, walk.completed)
             .append(CROSSINGS, walk.crossings)
 
-        fun walkOf(document: Document): AccessWalk = AccessWalk(
-            schema = document.getString(SCHEMA),
-            epoch = (document[EPOCH] as Number).toInt(),
-            heads = document.get(HEADS, Document::class.java).entries
-                .associate { (partition, head) -> partition.toInt() to (head as Number).toLong() },
-            cursor = document.getString(CURSOR),
-            walked = (document[WALKED] as Number).toLong(),
-            completed = document.getBoolean(COMPLETED),
-            crossings = (document[CROSSINGS] as Number).toInt(),
-        )
+        /**
+         * The walk [document] holds, the `access_walk` of [type]'s registry document: refused by the first field that
+         * is missing or malformed, naming [type] ([MongoAccessWalkFields]).
+         */
+        fun walkOf(document: Document, type: AggregateType): AccessWalk {
+            val fields = MongoAccessWalkFields(document, type)
+            return AccessWalk(
+                schema = fields.string(SCHEMA),
+                epoch = fields.integer(EPOCH, 1L..Int.MAX_VALUE).toInt(),
+                heads = fields.heads(HEADS),
+                cursor = fields.optionalString(CURSOR),
+                walked = fields.integer(WALKED, 0L..Long.MAX_VALUE),
+                completed = fields.boolean(COMPLETED),
+                crossings = fields.integer(CROSSINGS, 0L..Int.MAX_VALUE).toInt(),
+            )
+        }
+
+        /** The walk that [registered], [type]'s registry document, holds; null without one, as before a first claim. */
+        private fun readWalk(registered: Document?, type: AggregateType): AccessWalk? =
+            when (val walk = registered?.get(ACCESS_WALK)) {
+                null -> null
+                is Document -> walkOf(walk, type)
+                else -> throw MongoAccessWalkFields.malformed(
+                    type,
+                    ACCESS_WALK,
+                    MongoAccessWalkFields.problemOf(walk, "a document"),
+                )
+            }
     }
 }

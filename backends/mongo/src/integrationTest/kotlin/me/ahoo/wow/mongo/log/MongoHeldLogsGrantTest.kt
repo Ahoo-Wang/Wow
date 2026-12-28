@@ -14,26 +14,22 @@
 package me.ahoo.wow.mongo.log
 
 import com.mongodb.client.MongoClient
-import com.mongodb.client.MongoClients
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.MongoAuthContainer
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.MongoStore
 import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.StoreConfig
-import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
-import org.testcontainers.containers.GenericContainer
-import org.testcontainers.containers.wait.strategy.Wait
-import org.testcontainers.utility.DockerImageName
 
 /**
  * What a MongoDB store's account needs to say which logs the store holds ([HeldLogs], #10783): `find` on the registry,
@@ -45,21 +41,15 @@ import org.testcontainers.utility.DockerImageName
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class MongoHeldLogsGrantTest : MongoLogFixtures() {
-    private val mongo = GenericContainer(DockerImageName.parse(WowContainers.MONGO_IMAGE))
-        .withEnv("MONGO_INITDB_ROOT_USERNAME", ROOT)
-        .withEnv("MONGO_INITDB_ROOT_PASSWORD", PASSWORD)
-        .withExposedPorts(PORT)
-        .waitingFor(Wait.forLogMessage("(?i).*waiting for connections.*", 2))
-        .also { it.start() }
-    private val address = "${mongo.host}:${mongo.getMappedPort(PORT)}"
-    private val admin = MongoClients.create("mongodb://$ROOT:$PASSWORD@$address/?authSource=admin")
+    private val mongo = MongoAuthContainer().start()
+    private val admin = mongo.adminClient()
     private val order = AggregateType(CONTEXT, "order")
     private val collection = MongoNames.of(MongoEventLog.PREFIX, CONTEXT, "order")
 
     @AfterAll
     fun close() {
         admin.close()
-        mongo.stop()
+        mongo.close()
     }
 
     @Test
@@ -74,7 +64,7 @@ class MongoHeldLogsGrantTest : MongoLogFixtures() {
             Document("createUser", ACCOUNT).append("pwd", PASSWORD)
                 .append("roles", listOf(Document("role", ROLE).append("db", DATABASE))),
         )
-        MongoClients.create("mongodb://$ACCOUNT:$PASSWORD@$address/?authSource=$DATABASE").use { client ->
+        mongo.client(ACCOUNT, PASSWORD, authSource = DATABASE).use { client ->
             admin.getDatabase(DATABASE).listCollectionNames().toList().assert().doesNotContain(registry)
             assertThrownBy<IllegalStateException> { placeOf(client) }
                 .hasMessageContaining("This store's account may not read the registry $registry")
@@ -140,8 +130,6 @@ class MongoHeldLogsGrantTest : MongoLogFixtures() {
     }
 
     private companion object {
-        const val PORT = 27017
-        const val ROOT = "root"
         const val ACCOUNT = "snapshots"
         const val PASSWORD = "grant-test-only"
         const val ROLE = "snapshot_writer"

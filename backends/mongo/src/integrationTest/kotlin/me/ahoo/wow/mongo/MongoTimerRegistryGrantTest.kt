@@ -14,7 +14,6 @@
 package me.ahoo.wow.mongo
 
 import com.mongodb.MongoException
-import com.mongodb.client.MongoClients
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -24,13 +23,9 @@ import me.ahoo.wow.mongo.timer.MongoTimerStore
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.timer.Timer
-import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import org.testcontainers.containers.GenericContainer
-import org.testcontainers.containers.wait.strategy.Wait
-import org.testcontainers.utility.DockerImageName
 
 /**
  * A MongoDB timer store records each timer collection in `wow_timer_aggregate` under every `ddl` (#6792), reading the
@@ -39,64 +34,56 @@ import org.testcontainers.utility.DockerImageName
  * `Unauthorized` (13), not answered as a duplicate: a store that inserted first refused such an account's first timer
  * of the collection although the record was there (#7069).
  *
- * A standalone `mongod` with authorization on: the shared replica-set container runs without it, and a role is
- * enforced only with it.
+ * A standalone `mongod` with authorization on ([MongoAuthContainer]).
  */
 class MongoTimerRegistryGrantTest {
     @Test
     fun `a timer collection already recorded serves an account that may only read the registry, under validate`(): Unit =
-        GenericContainer(DockerImageName.parse(WowContainers.MONGO_IMAGE))
-            .withEnv("MONGO_INITDB_ROOT_USERNAME", ROOT)
-            .withEnv("MONGO_INITDB_ROOT_PASSWORD", PASSWORD)
-            .withExposedPorts(PORT)
-            .waitingFor(Wait.forLogMessage("(?i).*waiting for connections.*", 2))
-            .use { mongo ->
-                mongo.start()
-                val address = "${mongo.host}:${mongo.getMappedPort(PORT)}"
-                val order = AggregateType(CONTEXT, ORDER)
-                MongoClients.create("mongodb://$ROOT:$PASSWORD@$address/?authSource=admin").use { admin ->
-                    // The schema's owner made the collection and its record (ddl auto).
-                    val auto = MongoTimerStore(admin, DATABASE, CONTEXT, PARTITIONS).also { it.createSchema() }
-                    runBlocking { auto.put(timer(order.ref("t", "o-1"))) }.assert().isTrue()
-                    val database = admin.getDatabase(DATABASE)
-                    database.runCommand(
-                        Document("createRole", WRITER)
-                            .append(
-                                "privileges",
-                                listOf(
-                                    Document(
-                                        "resource",
-                                        Document("db", DATABASE).append("collection", auto.collectionName(ORDER)),
-                                    ).append("actions", listOf("insert", "update", "remove")),
-                                ),
-                            )
-                            .append("roles", emptyList<Document>()),
-                    )
-                    // The service's account: it reads the database, and writes its timers' collection only.
-                    database.runCommand(
-                        Document("createUser", ACCOUNT).append("pwd", PASSWORD).append(
-                            "roles",
+        MongoAuthContainer().start().use { mongo ->
+            val order = AggregateType(CONTEXT, ORDER)
+            mongo.adminClient().use { admin ->
+                // The schema's owner made the collection and its record (ddl auto).
+                val auto = MongoTimerStore(admin, DATABASE, CONTEXT, PARTITIONS).also { it.createSchema() }
+                runBlocking { auto.put(timer(order.ref("t", "o-1"))) }.assert().isTrue()
+                val database = admin.getDatabase(DATABASE)
+                database.runCommand(
+                    Document("createRole", WRITER)
+                        .append(
+                            "privileges",
                             listOf(
-                                Document("role", "read").append("db", DATABASE),
-                                Document("role", WRITER).append("db", DATABASE),
+                                Document(
+                                    "resource",
+                                    Document("db", DATABASE).append("collection", auto.collectionName(ORDER)),
+                                ).append("actions", listOf("insert", "update", "remove")),
                             ),
+                        )
+                        .append("roles", emptyList<Document>()),
+                )
+                // The service's account: it reads the database, and writes its timers' collection only.
+                database.runCommand(
+                    Document("createUser", ACCOUNT).append("pwd", PASSWORD).append(
+                        "roles",
+                        listOf(
+                            Document("role", "read").append("db", DATABASE),
+                            Document("role", WRITER).append("db", DATABASE),
                         ),
-                    )
-                }
-                MongoClients.create("mongodb://$ACCOUNT:$PASSWORD@$address/?authSource=$DATABASE").use { account ->
-                    // The account may not insert into the registry: the control that the role holds.
-                    assertThrows<MongoException> {
-                        account.getDatabase(DATABASE).getCollection(REGISTRY).insertOne(Document("_id", "probe"))
-                    }.code.assert().isEqualTo(UNAUTHORIZED)
-                    account.getDatabase(DATABASE).getCollection(REGISTRY).countDocuments().assert().isEqualTo(1L)
-
-                    val validating = MongoTimerStore(account, DATABASE, CONTEXT, PARTITIONS, ddl = Ddl.VALIDATE)
-                        .also { it.createSchema() }
-                    runBlocking { validating.put(timer(order.ref("t", "o-2"))) }.assert().isTrue()
-                    runBlocking { validating.due((0 until PARTITIONS).toSet(), Long.MAX_VALUE, 10) }.map { it.owner }
-                        .assert().containsExactlyInAnyOrder(order.ref("t", "o-1"), order.ref("t", "o-2"))
-                }
+                    ),
+                )
             }
+            mongo.client(ACCOUNT, PASSWORD, authSource = DATABASE).use { account ->
+                // The account may not insert into the registry: the control that the role holds.
+                assertThrows<MongoException> {
+                    account.getDatabase(DATABASE).getCollection(REGISTRY).insertOne(Document("_id", "probe"))
+                }.code.assert().isEqualTo(UNAUTHORIZED)
+                account.getDatabase(DATABASE).getCollection(REGISTRY).countDocuments().assert().isEqualTo(1L)
+
+                val validating = MongoTimerStore(account, DATABASE, CONTEXT, PARTITIONS, ddl = Ddl.VALIDATE)
+                    .also { it.createSchema() }
+                runBlocking { validating.put(timer(order.ref("t", "o-2"))) }.assert().isTrue()
+                runBlocking { validating.due((0 until PARTITIONS).toSet(), Long.MAX_VALUE, 10) }.map { it.owner }
+                    .assert().containsExactlyInAnyOrder(order.ref("t", "o-1"), order.ref("t", "o-2"))
+            }
+        }
 
     private fun timer(ref: AggregateRef) = Timer(
         id = "$ref#k@1",
@@ -112,8 +99,6 @@ class MongoTimerRegistryGrantTest {
     )
 
     private companion object {
-        const val PORT = 27017
-        const val ROOT = "root"
         const val ACCOUNT = "timers"
         const val PASSWORD = "r2-test-only"
         const val WRITER = "r2_timer_writer"

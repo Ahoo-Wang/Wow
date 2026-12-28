@@ -130,6 +130,65 @@ class MongoFormatTest {
         verify(exactly = 0) { formats.insertOne(any()) }
     }
 
+    @Test
+    fun `holds keeps strict name matching for unique event-log indexes (#11545)`() {
+        val collection = mockk<MongoCollection<Document>> {
+            every { namespace } returns com.mongodb.MongoNamespace("wow.wow_log__shop__order")
+        }
+        val uniqueIndex = MongoIndexDefinition(
+            Indexes.ascending("partition", "aggregate_id", "tenant_id", "version"),
+            IndexOptions().name("version_key").unique(true),
+        )
+        val differentlyNamed = listOf(
+            Document("name", "partition_1_aggregate_id_1_tenant_id_1_version_1")
+                .append(
+                    "key",
+                    Document("partition", 1).append("aggregate_id", 1).append("tenant_id", 1).append("version", 1),
+                )
+                .append("unique", true),
+        )
+        assertThrows<IllegalStateException> {
+            MongoFormat.holds(collection, differentlyNamed, uniqueIndex)
+        }.message.assert().contains("The index version_key of wow_log__shop__order is missing")
+    }
+
+    @Test
+    fun `holds by key takes an index of the same keys and options under any name, and names one that differs`() {
+        val collection = mockk<MongoCollection<Document>> {
+            every { namespace } returns com.mongodb.MongoNamespace("wow.wow_log__shop__order")
+        }
+        val definition = MongoIndexDefinition(Indexes.ascending("partition", "_id"), IndexOptions().name("shard_key"))
+        fun index(name: String) =
+            Document("name", name).append("key", Document("partition", 1).append("_id", 1))
+
+        fun holds(vararg indexes: Document) =
+            MongoFormat.holds(collection, indexes.toList(), definition, matchByKey = true)
+
+        holds(Document("name", "_id_").append("key", Document("_id", 1))).assert().isFalse()
+        holds(index("shard_key")).assert().isTrue()
+        holds(index("partition_1__id_1")).assert().isTrue()
+        holds(index("ops_shard").append("unique", false)).assert().isTrue()
+        // MongoDB keeps indexes of the same keys and other options side by side: one that fits is enough.
+        holds(index("sparse_one").append("sparse", true), index("partition_1__id_1")).assert().isTrue()
+
+        mapOf(
+            "it is unique, and Wow's is not" to index("ops_shard").append("unique", true),
+            "it is sparse, and Wow's is not" to index("ops_shard").append("sparse", true),
+            "its partial filter is" to
+                index("ops_shard").append("partialFilterExpression", Document("partition", Document("\$gt", 0))),
+            "it has the collation" to index("ops_shard").append("collation", Document("locale", "en")),
+        ).forEach { (difference, existing) ->
+            assertThrows<IllegalStateException> { holds(existing) }.message.assert()
+                .contains("The index ops_shard of wow_log__shop__order")
+                .contains(difference)
+                .contains("Drop it and start once with ddl auto")
+        }
+        // An index of the definition's own name is compared first, even beside one that fits.
+        assertThrows<IllegalStateException> {
+            holds(index("partition_1__id_1"), index("shard_key").append("unique", true))
+        }.message.assert().contains("The index shard_key of wow_log__shop__order is not the one")
+    }
+
     private companion object {
         const val STRUCTURE = "wow_log__shop"
         const val UNAUTHORIZED = 13

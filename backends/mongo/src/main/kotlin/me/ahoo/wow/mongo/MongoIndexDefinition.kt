@@ -61,8 +61,9 @@ class MongoIndexDefinition(private val keys: Bson, private val options: IndexOpt
     fun hasKeys(existing: Document): Boolean = sameKey(existing.toBsonDocument().getDocument(KEY, BsonDocument()))
 
     /**
-     * How [existing], as `listIndexes` reports the index of this one's name, differs from it, each named; empty when it
-     * is this index. Directions compare as numbers (`1` and `1.0` alike), a partial filter as its BSON.
+     * How [existing], as `listIndexes` reports the index of this one's name or keys, differs from it, each named; empty
+     * when it is this index. Directions compare as numbers (`1` and `1.0` alike), a partial filter as its BSON; the
+     * name is the caller's to compare.
      */
     fun differences(existing: Document): List<String> = buildList {
         val stored = existing.toBsonDocument()

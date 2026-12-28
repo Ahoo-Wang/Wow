@@ -572,7 +572,6 @@ class MongoEventLog(
 
         const val AGGREGATE = "aggregate"
         const val BRANCH = "branch"
-        const val HEAD = "head"
 
         /** The sequences one reservation of a partition's counter gives a node. */
         const val BLOCK = 256L

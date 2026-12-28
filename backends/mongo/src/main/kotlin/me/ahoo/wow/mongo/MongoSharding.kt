@@ -51,7 +51,10 @@ enum class MongoSharding {
 internal object MongoShards {
     private val log = LoggerFactory.getLogger(MongoShards::class.java)
 
-    /** The index each sharded collection keeps for its shard key. */
+    /**
+     * The name of the index Wow creates for a sharded collection's shard key. Nothing reads it, so an index of the same
+     * keys and options that an operator made under another name serves as well ([MongoFormat.holds]).
+     */
     const val SHARD_KEY = "shard_key"
 
     /** Whether [client] talks to a mongos: the server a sharded cluster's clients connect to. */
@@ -85,12 +88,16 @@ internal object MongoShards {
         return List(chunkCount) { chunk -> chunk * base + minOf(chunk, remainder) }
     }
 
-    /** Checks the `shard_key` index of a log collection when present (under `validate`, or `auto` without sharding). */
-    fun checkLog(collection: MongoCollection<Document>) = MongoFormat.indexIfPresent(collection, LOG_INDEX)
+    /**
+     * Checks the shard key's index of a log collection when present, whatever its name (under `validate`, or `auto`
+     * without sharding).
+     */
+    fun checkLog(collection: MongoCollection<Document>) =
+        MongoFormat.indexIfPresent(collection, LOG_INDEX, matchByKey = true)
 
     /**
-     * Checks the `shard_key` index of a timer collection when present, the same as a log collection's: a store shards no
-     * timer collection, but operators or an earlier version may have, by partition as the log is.
+     * Checks the shard key's index of a timer collection when present, the same as a log collection's: a store shards
+     * no timer collection, but operators or an earlier version may have, by partition as the log is.
      */
     fun checkTimers(collection: MongoCollection<Document>) = checkLog(collection)
 
@@ -101,8 +108,9 @@ internal object MongoShards {
     fun shardSnapshots(client: MongoClient, database: MongoDatabase, collection: MongoCollection<Document>) =
         shard(client, database, collection, Document(TENANT_ID, 1).append(AGGREGATE_ID, HASHED), SNAPSHOT_INDEX)
 
-    /** Checks the `shard_key` index of a snapshot collection when present. */
-    fun checkSnapshots(collection: MongoCollection<Document>) = MongoFormat.indexIfPresent(collection, SNAPSHOT_INDEX)
+    /** Checks the shard key's index of a snapshot collection when present, whatever its name. */
+    fun checkSnapshots(collection: MongoCollection<Document>) =
+        MongoFormat.indexIfPresent(collection, SNAPSHOT_INDEX, matchByKey = true)
 
     /**
      * Shards the reservation collection [collection] by tenant, then the hash of the key's digest, as the snapshots
@@ -111,9 +119,9 @@ internal object MongoShards {
     fun shardReservations(client: MongoClient, database: MongoDatabase, collection: MongoCollection<Document>) =
         shard(client, database, collection, Document(TENANT_ID, 1).append(KEY_DIGEST, HASHED), RESERVATION_INDEX)
 
-    /** Checks the `shard_key` index of a reservation collection when the collection and index exist. */
+    /** Checks the shard key's index of a reservation collection, whatever its name, when collection and index exist. */
     fun checkReservations(database: MongoDatabase, collection: MongoCollection<Document>) =
-        MongoFormat.indexIfPresent(collection, RESERVATION_INDEX, database)
+        MongoFormat.indexIfPresent(collection, RESERVATION_INDEX, database, matchByKey = true)
 
     /**
      * Shards the creation claims of one aggregate type's log, [collection], by tenant, then the request id's hash: a
@@ -123,9 +131,9 @@ internal object MongoShards {
     fun shardClaims(client: MongoClient, database: MongoDatabase, collection: MongoCollection<Document>) =
         shard(client, database, collection, Document(TENANT_ID, 1).append(REQUEST_ID, HASHED), CLAIM_INDEX)
 
-    /** Checks the `shard_key` index of a creation-claims collection when the collection and index exist. */
+    /** Checks the shard key's index of a claims collection, whatever its name, when collection and index exist. */
     fun checkClaims(database: MongoDatabase, collection: MongoCollection<Document>) =
-        MongoFormat.indexIfPresent(collection, CLAIM_INDEX, database)
+        MongoFormat.indexIfPresent(collection, CLAIM_INDEX, database, matchByKey = true)
 
     /**
      * Shards [collection] by [key], whose index [index] it creates and compares first ([MongoFormat.createIndex]). One
@@ -140,7 +148,7 @@ internal object MongoShards {
         index: MongoIndexDefinition,
         partitions: Int = 1,
     ) {
-        MongoFormat.createIndex(collection, index)
+        MongoFormat.createIndex(collection, index, matchByKey = true)
         val namespace = collection.namespace.fullName
         val admin = MongoTimeouts.ddl(client.getDatabase(ADMIN))
         try {
