@@ -24,8 +24,11 @@ import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
 import me.ahoo.wow.query.schema.QuerySchemaSource
 import me.ahoo.wow.query.schema.QuerySchemaSourcePriority
+import me.ahoo.wow.spi.Fatals
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * One change to the [QueryDatasets]: a dataset joined, was replaced by a new declaration, or left.
@@ -116,6 +119,8 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
     private var lineage: (QueryDataset) -> QueryDataset = IDENTITY
 
     private val lineageResolved = AtomicBoolean(false)
+    private val commitFailuresTotal = AtomicLong(0)
+    private val failedCommitsByDataset = ConcurrentHashMap<DatasetName, String>()
 
     init {
         require(byName.size == datasets.size) { "Datasets must have unique names: ${datasets.map { it.name }}." }
@@ -123,6 +128,23 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
 
     val all: Collection<QueryDataset>
         get() = byName.values
+
+    /**
+     * Total number of non-fatal [QueryDatasetListener] commit-phase failures observed on this registry.
+     * Commit failures are isolated so remaining listeners still commit, and recorded here and in [failedCommits]
+     * so health checks and metrics can inspect them rather than relying on logs alone.
+     */
+    @InternalWowApi
+    val commitFailures: Long
+        get() = commitFailuresTotal.get()
+
+    /**
+     * Datasets whose most recent mutation suffered a non-fatal [QueryDatasetListener] commit-phase failure, mapped to
+     * the value-free failure class name. Cleared for a dataset once a subsequent mutation of it commits cleanly.
+     */
+    @InternalWowApi
+    val failedCommits: Map<DatasetName, String>
+        get() = failedCommitsByDataset.toMap()
 
     operator fun get(name: DatasetName): QueryDataset? = byName[name]
 
@@ -245,12 +267,22 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
         val commits = snapshot.map { it.prepare(change) }
         byName = nextByName
         declared = nextDeclared
+        var failed: String? = null
         commits.forEach { commit ->
             try {
                 commit()
-            } catch (failure: Exception) {
+            } catch (failure: Throwable) {
+                Fatals.fatalIn(failure)?.let { throw it }
+                commitFailuresTotal.incrementAndGet()
+                if (failed == null) failed = failure.javaClass.name
                 logger.error(failure) { "A QueryDatasetListener failed during commit for ${change.dataset.name}." }
             }
+        }
+        val name = change.dataset.name
+        if (failed != null) {
+            failedCommitsByDataset[name] = failed
+        } else {
+            failedCommitsByDataset.remove(name)
         }
     }
 

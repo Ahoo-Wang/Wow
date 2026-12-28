@@ -25,6 +25,8 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.store.WritePressure
 import me.ahoo.wow.spi.store.WritePressureSample
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
@@ -119,6 +121,7 @@ class AdaptiveQueryLimit(
     val floor: Int = minOf(options.floor, bulkhead.ceiling)
 
     private var streak = 0
+    private val evaluationFailureCount = AtomicLong(0)
 
     /** Whether the last period pressed. */
     @Volatile
@@ -135,6 +138,15 @@ class AdaptiveQueryLimit(
     var lastSample: WritePressureSample = WritePressureSample.NONE
         private set
 
+    /** How many periodic evaluations of this limit failed with a non-fatal error. */
+    val evaluationFailures: Long
+        get() = evaluationFailureCount.get()
+
+    /** Value-free failure class name of the most recent failed evaluation, or null when the last evaluation succeeded. */
+    @Volatile
+    var lastEvaluationFailure: String? = null
+        private set
+
     /** Ends one period: reads the pressure and the bulkhead's contention, and moves the limit. */
     @Synchronized
     fun evaluate() {
@@ -149,21 +161,26 @@ class AdaptiveQueryLimit(
             if (limit < top) {
                 bulkhead.limit(limit + 1)
             }
-            return
-        }
-        if (!contended) {
+        } else if (!contended) {
             streak = 0
-            return
+        } else if (++streak >= options.periods) {
+            streak = 0
+            val lowered = maxOf(floor, limit / 2)
+            if (lowered < limit) {
+                bulkhead.limit(lowered)
+                decreases++
+                logger.info {
+                    "The queries of store ${bulkhead.store} give way to its writes: $limit at once, now $lowered."
+                }
+            }
         }
-        streak++
-        if (streak < options.periods) return
-        streak = 0
-        val lowered = maxOf(floor, limit / 2)
-        if (lowered < limit) {
-            bulkhead.limit(lowered)
-            decreases++
-            logger.info { "The queries of store ${bulkhead.store} give way to its writes: $limit at once, now $lowered." }
-        }
+        lastEvaluationFailure = null
+    }
+
+    @Synchronized
+    internal fun recordEvaluationFailure(failureType: String) {
+        evaluationFailureCount.incrementAndGet()
+        lastEvaluationFailure = failureType
     }
 
     private fun presses(sample: WritePressureSample): Boolean {
@@ -184,8 +201,8 @@ class AdaptiveQueryLimit(
 
 /**
  * Evaluates every one of [limits] each [interval], from [start] to [close]. An evaluation that fails is
- * logged; the next one runs all the same. A fatal error ([Fatals.fatalIn]) is not: it is thrown on, and ends the
- * evaluations.
+ * recorded in [evaluationFailures] / [failingStores] (and on the failing [AdaptiveQueryLimit]) and logged; the next
+ * one runs all the same. A fatal error ([Fatals.fatalIn]) is not: it is thrown on, and ends the evaluations.
  */
 @InternalWowApi
 class AdaptiveQueryLimits(
@@ -194,9 +211,19 @@ class AdaptiveQueryLimits(
     context: CoroutineContext = Dispatchers.Default,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + context)
+    private val evaluationFailureCount = AtomicLong(0)
+    private val failingByStore = ConcurrentHashMap<String, String>()
 
     @Volatile
     private var evaluating: Job? = null
+
+    /** Total number of non-fatal evaluation failures observed across all managed [limits]. */
+    val evaluationFailures: Long
+        get() = evaluationFailureCount.get()
+
+    /** Stores whose most recent evaluation failed, mapped to the value-free failure class name. */
+    val failingStores: Map<String, String>
+        get() = failingByStore.toMap()
 
     init {
         require(interval.isPositive()) { "The evaluation interval is positive, not $interval." }
@@ -219,13 +246,18 @@ class AdaptiveQueryLimits(
     }
 
     /** Evaluates every limit once. */
-    @Suppress("TooGenericExceptionCaught") // A failed evaluation is logged; the next one runs all the same.
+    @Suppress("TooGenericExceptionCaught") // A failed evaluation is recorded and logged; later periods still run.
     fun evaluate() {
         limits.forEach { limit ->
             try {
                 limit.evaluate()
+                failingByStore.remove(limit.bulkhead.store)
             } catch (failure: Throwable) {
                 Fatals.fatalIn(failure)?.let { throw it }
+                val failureType = failure.javaClass.name
+                evaluationFailureCount.incrementAndGet()
+                failingByStore[limit.bulkhead.store] = failureType
+                limit.recordEvaluationFailure(failureType)
                 logger.warn(failure) { "Failed to evaluate $limit; evaluating again in $interval." }
             }
         }

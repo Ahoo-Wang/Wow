@@ -14,7 +14,9 @@
 package me.ahoo.wow.analytics.catalog.client
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.query.policy.AccessRuleJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
@@ -140,19 +142,8 @@ internal const val STATUS_NEEDS_REVISION: String = "NEEDS_REVISION"
 internal const val STATUS_RETIRED: String = "RETIRED"
 
 /**
- * Value-free parse failure diagnostic: names only the exception class and, when a [JacksonException] carries a known
- * token stream location, the line/column or offset — never raw parser messages or payload snippets.
+ * Value-free parse failure diagnostic: delegates to [AccessRuleJson.parseFailureReason] so feed, LKG and policy rule
+ * parsing share one value-free format.
  */
-internal fun parseFailureReason(failure: Throwable): String {
-    val name = failure.javaClass.name
-    val location = (failure as? JacksonException)?.location ?: return name
-    val position = when {
-        location.lineNr > 0 && location.columnNr > 0 -> "line ${location.lineNr}, column ${location.columnNr}"
-        location.lineNr > 0 -> "line ${location.lineNr}"
-        location.columnNr > 0 -> "column ${location.columnNr}"
-        location.byteOffset >= 0L -> "byte offset ${location.byteOffset}"
-        location.charOffset >= 0L -> "char offset ${location.charOffset}"
-        else -> return name
-    }
-    return "$name at $position"
-}
+@OptIn(WowSpi::class)
+internal fun parseFailureReason(failure: Throwable): String = AccessRuleJson.parseFailureReason(failure)
