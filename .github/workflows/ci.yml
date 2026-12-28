@@ -15,7 +15,8 @@
 # scope job (.github/scripts/ci-scope.mjs) decides from the changed paths which
 # areas run (the JVM build, the TypeScript packages, the site, the stories, the
 # view store contract, the eShop web UI, the ops and catalog consoles, the
-# benchmark's Axon server, the migrate-data image, the workflows), and `ci-gate`
+# benchmark's Axon server, the migrate-data image, the hostile migration check,
+# the workflows), and `ci-gate`
 # is the merge signal: it passes when every gating job that ran passed (leaving
 # the informational Codecov jobs `coverage` and `coverage-trend` outside). A manual
 # dispatch runs everything. The JVM tests run on Temurin 25, as Wow runs. The
@@ -69,7 +70,7 @@ env:
 jobs:
   scope:
     name: Scope
-    timeout-minutes: 5
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     outputs:
       jvm: ${{ steps.scope.outputs.jvm }}
@@ -95,6 +96,7 @@ jobs:
       helm: ${{ steps.scope.outputs.helm }}
       deploy-keys: ${{ steps.scope.outputs.deployKeys }}
       migrate-data-image: ${{ steps.scope.outputs.migrateDataImage }}
+      migration-hostile: ${{ steps.scope.outputs.migrationHostile }}
       image-platforms: ${{ steps.scope.outputs.imagePlatforms }}
       image-pins: ${{ steps.scope.outputs.imagePins }}
       skills: ${{ steps.scope.outputs.skills }}
@@ -110,8 +112,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 1
+          fetch-tags: false
           persist-credentials: false
+      - name: Fetch base and head history for scope diff
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: .github/scripts/scope-fetch.sh
       - name: Check the shards of the check and integration matrices
         run: node .github/scripts/integration-shards.mjs
       # A pull request is scoped by the rules its base commit has, beside its
@@ -1359,6 +1370,58 @@ jobs:
             wow-migrate-data:ci check --config /config/migrate-data.json | tee check.txt
           grep -q 'Mapping check passed.' check.txt
 
+  # Runs test/migration-rehearsal/rehearsal/hostile.sh (the rehearsal's hostile
+  # rows without 9.x: check, import, compare, snapshot and V10 view-store reads
+  # on both MongoDB and PostgreSQL) whenever a pull request touches any path
+  # selected by MIGRATION_HOSTILE_PATH in .github/scripts/ci-scope.mjs
+  # (principles.md, article 10, complete migration). Gradle builds on JDK 21
+  # while the V10 hosts, migrate-data and driver run on JDK 25 (V10_JAVA_HOME).
+  migration-hostile:
+    name: Migration hostile
+    needs: scope
+    if: needs.scope.outputs.migration-hostile == 'true'
+    timeout-minutes: 30
+    runs-on: ${{ needs.scope.outputs.e2e-runner }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # JDK 25 first, so 21 stays the default, Gradle's own and the toolchain's;
+      # V10_JAVA_HOME points the V10 hosts, migrate-data and driver at JDK 25.
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+      - name: Restore shared Gradle read-only dependency cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-ro-dep-cache/modules-2
+          key: gradle-ro-dep-v1-${{ runner.os }}-check-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'build.gradle.kts', 'settings.gradle.kts', 'build-logic/**/build.gradle.kts', 'build-logic/**/settings.gradle.kts') }}
+          restore-keys: |
+            gradle-ro-dep-v1-${{ runner.os }}-check-
+      - name: Enable shared Gradle read-only dependency cache
+        run: |
+          if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
+            echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
+          fi
+      - name: Run hostile migration checks
+        env:
+          V10_JAVA_HOME: ${{ env.JAVA_HOME_25_X64 }}
+        run: test/migration-rehearsal/rehearsal/hostile.sh
+
   # The proof that the binfmt and BuildKit images image-deploy.yml's push job names build both platforms the release
   # pushes (#8474): the same two pinned references, set up as that job sets them up, build .github/image-platforms for
   # linux/amd64 and linux/arm64, the arm64 RUN through the emulator binfmt installed, into the builder's cache, never
@@ -2339,6 +2402,7 @@ jobs:
         insights-console,
         axon-server,
         migrate-data-image,
+        migration-hostile,
         image-platforms,
         patch-coverage,
       ]

@@ -272,6 +272,17 @@ const AXON_SERVER_PATH =
 const MIGRATE_DATA_IMAGE = 'migrateDataImage';
 const MIGRATE_DATA_IMAGE_PATH =
   /^(?:migration\/migrate-data\/|deploy\/migrate-data\/|\.github\/workflows\/ci\.yml$)/;
+// ci.yml's migration-hostile job: runs test/migration-rehearsal/rehearsal/hostile.sh
+// (the rehearsal's hostile rows without 9.x: check, import, compare, snapshot and
+// V10 view-store reads on both MongoDB and PostgreSQL) whenever a pull request
+// touches import or MongoDB/PostgreSQL storage code, the rehearsal itself, the
+// view-store service it runs against, the kernel/SPI/runtime codec and storage
+// layers, the version catalog/BOM/root build, or the workflow (principles.md,
+// article 10, complete migration). Markdown and unit/integration test sources
+// outside the rehearsal are left out: nothing hostile.sh runs reads them.
+const MIGRATION_HOSTILE = 'migrationHostile';
+const MIGRATION_HOSTILE_PATH =
+  /^(?:(?:migration|backends\/(?:mongo|postgres)|platform\/view-store)\/(?!.*\/src\/(?:test|integrationTest)\/)(?!src\/(?:test|integrationTest)\/)|test\/migration-rehearsal\/|core\/kernel\/(?:src\/main\/|build\.gradle\.kts$)|core\/spi\/(?:src\/main\/.+\/(?:(?:Ddl|Storage\w+Exception)\.kt$|(?:access|json|ledger|log|reservation|snapshot|state|store)\/)|build\.gradle\.kts$)|core\/runtime\/(?:src\/main\/.+\/(?:access|log|snapshot|store)\/|build\.gradle\.kts$)|(?:bom\/dependencies|gradle)\/|(?:build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew)$|\.github\/workflows\/ci\.yml$)/;
 // ci.yml's skills job: validates the repository-owned Wow Skills under
 // skills/ (structure, plugin manifest, eval suites) and runs the validator's
 // regression tests, gated by ci-gate (#8444).
@@ -684,6 +695,7 @@ export function scopes(paths) {
     INSIGHTS_CONSOLE,
     AXON_SERVER,
     MIGRATE_DATA_IMAGE,
+    MIGRATION_HOSTILE,
     IMAGE_PLATFORMS,
     IMAGE_PINS,
     HELM,
@@ -735,6 +747,10 @@ export function scopes(paths) {
   // And the migrate-data image's.
   result[MIGRATE_DATA_IMAGE] = paths.some(path =>
     MIGRATE_DATA_IMAGE_PATH.test(path),
+  );
+  // And the hostile migration check's.
+  result[MIGRATION_HOSTILE] = paths.some(
+    path => MIGRATION_HOSTILE_PATH.test(path) && !path.endsWith('.md'),
   );
   // And the image platforms' proof.
   result[IMAGE_PLATFORMS] = paths.some(path => IMAGE_PLATFORMS_PATH.test(path));
