@@ -40,6 +40,10 @@ const NPM =
 const holders = Object.keys(jobs).filter(name =>
   /secrets\.|id-token: write/.test(jobs[name].body),
 );
+/** A job's steps by name, in order: `[name, text]`. */
+const namedSteps = steps =>
+  steps.map(step => [/^(?:- )?name: (.*)$/m.exec(step)?.[1], step]);
+
 /** The commands of a job's `run:` steps, one per line. */
 function commands(body) {
   return [
@@ -180,6 +184,72 @@ test('the tarballs get their SHA-256 as they are packed, before any registry ins
     assert.match(args[1], /--only static$/);
   assert.doesNotMatch(pack.body, /\bnpm (?:install|i|ci)\b/);
 
+  // Console UIs are built strictly after the npm tarballs are packed, uploaded,
+  // checked and dry-run verified, in one single pnpm invocation (reusing the
+  // already-built TypeScript packages), and uploaded with default retention
+  // (no retention-days: 1 that would expire before a 30-day re-run).
+  const packNamed = namedSteps(pack.steps);
+  const packNames = packNamed.map(([name]) => name);
+  const uploadNpm = packNames.indexOf('Upload npm packages');
+  const verifyNpm = packNames.indexOf('Verify npm publish');
+  const buildConsolesAt = packNames.indexOf('Build consoles');
+  const packConsolesAt = packNames.indexOf('Pack console UIs');
+  assert.ok(uploadNpm > packing, 'npm-pack uploads tarballs after packing');
+  assert.ok(verifyNpm > uploadNpm, 'npm-pack verifies dry-run after upload');
+  assert.ok(
+    buildConsolesAt > verifyNpm,
+    'consoles must build strictly after npm tarballs are packed, uploaded and checked',
+  );
+  assert.equal(
+    packConsolesAt,
+    buildConsolesAt + 1,
+    'console UIs are packed immediately after building',
+  );
+  const consoleBuildSteps = pack.steps
+    .slice(packing + 1)
+    .filter(step => /\bpnpm\b[^\n]*\bbuild\b/.test(step));
+  assert.equal(
+    consoleBuildSteps.length,
+    1,
+    'consoles must build in a single pnpm invocation',
+  );
+  assert.match(
+    packNamed[buildConsolesAt][1],
+    /^ {8}run: pnpm -r --filter "@ahoo-wang\/wow-console-kit" --filter "wow-ops-console" --filter "wow-analytics-catalog-console" --filter "wow-analytics-insights-console" build$/m,
+  );
+  assert.match(packNamed[packConsolesAt][1], /^ {8}id: pack-consoles$/m);
+  for (const project of [
+    'ops-server',
+    'analytics-catalog-server',
+    'analytics-insights-server',
+  ]) {
+    const uploadAt = packNames.indexOf(`Upload ${project} console UI`);
+    assert.ok(
+      uploadAt > packConsolesAt,
+      `npm-pack uploads ${project} console UI after packing`,
+    );
+    const uploadStep = packNamed[uploadAt][1];
+    assert.doesNotMatch(
+      uploadStep,
+      /retention-days:/,
+      `${project} console UI upload must keep default retention (no retention-days: 1)`,
+    );
+    assert.match(
+      pack.body,
+      new RegExp(
+        `^ {6}${project}-ui-artifact-id: \\$\\{\\{ steps\\.upload-${project}-ui\\.outputs\\.artifact-id \\}\\}$`,
+        'm',
+      ),
+    );
+    assert.match(
+      pack.body,
+      new RegExp(
+        `^ {6}${project}-ui-sha256: \\$\\{\\{ steps\\.pack-consoles\\.outputs\\.${project}-ui-sha256 \\}\\}$`,
+        'm',
+      ),
+    );
+  }
+
   // The consumer install runs in a job of its own, on a copy fetched by ID,
   // holding no secret and uploading nothing.
   const consumers = Object.entries(jobs).filter(([, { body }]) =>
@@ -248,11 +318,24 @@ test('every check of the release gates every publish', () => {
         upstream(publish).has(gate),
         `${publish} does not wait for ${gate}`,
       );
-  // The Maven publications gate npm, and every read-back gates the release page.
-  for (const gate of ['github-deploy', 'central-deploy'])
-    assert.ok(upstream('npm-deploy').has(gate));
+  // Maven Central gates npm (GitHub Packages runs in parallel and gates
+  // release-notes directly), and every read-back gates the release page.
+  assert.ok(
+    upstream('npm-deploy').has('central-deploy'),
+    'npm-deploy must wait for central-deploy',
+  );
+  assert.ok(
+    !upstream('npm-deploy').has('github-deploy'),
+    'npm-deploy must not wait for github-deploy',
+  );
+  assert.ok(
+    jobs['release-notes'].needs.includes('github-deploy'),
+    'release-notes must depend directly on github-deploy',
+  );
   for (const gate of [
     ...checks,
+    'github-deploy',
+    'central-deploy',
     'npm-deploy',
     'npm-smoke',
     'maven-check',
@@ -264,7 +347,9 @@ test('every check of the release gates every publish', () => {
       `release-notes does not wait for ${gate}`,
     );
   // The Maven deploy jobs upload preflight's files by ID, and preflight +
-  // deploy jobs run Gradle with --no-build-cache (#8444).
+  // deploy jobs run Gradle with --no-build-cache (#8444). central-deploy uses
+  // --max-workers=12 after -Pwow.publication.prebuilt=true; github-deploy does
+  // not raise workers (GitHub Packages 409 partial-upload risk).
   for (const publish of ['github-deploy', 'central-deploy']) {
     assert.match(
       jobs[publish].body,
@@ -276,12 +361,52 @@ test('every check of the release gates every publish', () => {
       `${publish} must disable the Gradle build cache`,
     );
   }
+  assert.match(
+    jobs['central-deploy'].body,
+    /\.\/gradlew --no-build-cache -Pwow\.publication\.prebuilt=true --max-workers=12\b/,
+    'central-deploy must pass --max-workers=12 after -Pwow.publication.prebuilt=true',
+  );
+  assert.doesNotMatch(
+    jobs['github-deploy'].body,
+    /--max-workers/,
+    'github-deploy must not raise --max-workers',
+  );
   const preflight = jobs['preflight'];
+  assert.match(
+    preflight.body,
+    /^ {6}GRADLE_OPTS: -Dorg\.gradle\.jvmargs="-Xmx5g -Dfile\.encoding=UTF-8"$/m,
+    'preflight must set the 5g Gradle heap matching ci.yml',
+  );
   assert.match(
     preflight.body,
     /\.\/gradlew --no-build-cache [^\n]*publicationCheck [^\n]*:ops-server:installDist [^\n]*:view-store-server:installDist [^\n]*:analytics-catalog-server:installDist [^\n]*:analytics-insights-server:installDist [^\n]*:migrate-data:installDist/,
     'preflight must build publicationCheck and all five server distributions in one --no-build-cache Gradle invocation (#8444)',
   );
+  for (const field of [
+    'version',
+    'major',
+    'line',
+    'line-tag',
+    'prerelease',
+    'latest',
+  ]) {
+    assert.match(
+      jobs['admission'].body,
+      new RegExp(
+        `^ {6}${field}: \\$\\{\\{ steps\\.plan\\.outputs\\.${field} \\}\\}$`,
+        'm',
+      ),
+      `admission output ${field}`,
+    );
+    assert.match(
+      jobs['images'].body,
+      new RegExp(
+        `^ {6}${field}: \\$\\{\\{ needs\\.admission\\.outputs\\.${field} \\}\\}$`,
+        'm',
+      ),
+      `images passes ${field} from admission`,
+    );
+  }
   for (const project of [
     'ops-server',
     'view-store-server',
@@ -318,28 +443,63 @@ test('every check of the release gates every publish', () => {
       ),
     );
   }
-  assert.ok(
-    jobs['images'].needs.includes('preflight'),
-    'images must wait for preflight to pass its server distributions',
+  for (const project of [
+    'ops-server',
+    'analytics-catalog-server',
+    'analytics-insights-server',
+  ]) {
+    assert.match(
+      jobs['images'].body,
+      new RegExp(
+        `^ {6}${project}-ui-artifact-id: \\$\\{\\{ needs\\.npm-pack\\.outputs\\.${project}-ui-artifact-id \\}\\}$`,
+        'm',
+      ),
+    );
+    assert.match(
+      jobs['images'].body,
+      new RegExp(
+        `^ {6}${project}-ui-sha256: \\$\\{\\{ needs\\.npm-pack\\.outputs\\.${project}-ui-sha256 \\}\\}$`,
+        'm',
+      ),
+    );
+  }
+  assert.deepEqual(
+    jobs['images'].needs,
+    ['admission', 'preflight', 'npm-pack', 'npm-deploy'],
+    'images must wait for admission, preflight, npm-pack and npm-deploy',
   );
 });
 
-/** A job's steps by name, in order: `[name, text]`. */
-const namedSteps = steps =>
-  steps.map(step => [/^(?:- )?name: (.*)$/m.exec(step)?.[1], step]);
-
-test('the image push reads the registries first, reuses preflight distributions, and builds consoles only when missing', () => {
+test('the image push reads the registries first, reuses preflight distributions and npm-pack console UIs, and runs no pnpm or duplicate plan', () => {
   const imageText = readFileSync(
     join(ROOT, '.github/workflows/image-deploy.yml'),
     'utf8',
   );
-  // image-deploy.yml runs no JDK or Gradle anywhere: JVM distributions come
-  // from package-deploy.yml's single --no-build-cache preflight build (#8444).
+  // image-deploy.yml runs no JDK, Gradle or pnpm anywhere: JVM distributions
+  // come from preflight (#8444), console UIs from npm-pack, and the plan from
+  // admission.
   assert.doesNotMatch(
-    imageText,
-    /actions\/setup-java|gradle\/actions\/setup-gradle|\.\/gradlew/,
-    'image-deploy.yml must not run a second Gradle build',
+    imageText.replace(/^ *#.*\n/gm, ''),
+    /actions\/setup-java|gradle\/actions\/setup-gradle|\.\/gradlew|pnpm\/action-setup|\bpnpm\b/,
+    'image-deploy.yml must not run Gradle or pnpm',
   );
+  for (const field of [
+    'version',
+    'major',
+    'line',
+    'line-tag',
+    'prerelease',
+    'latest',
+  ]) {
+    assert.match(
+      imageText,
+      new RegExp(
+        `^ {6}${field}:\\n {8}type: string\\n {8}required: true$`,
+        'm',
+      ),
+      `image-deploy.yml input ${field}`,
+    );
+  }
   for (const project of [
     'ops-server',
     'view-store-server',
@@ -358,119 +518,85 @@ test('the image push reads the registries first, reuses preflight distributions,
       );
     }
   }
-
-  const imageWorkflow = workflowJobs('image-deploy.yml');
-  const buildConsoles = imageWorkflow['build-consoles'];
-  assert.ok(buildConsoles, 'image-deploy.yml has no build-consoles job');
-  assert.deepEqual(buildConsoles.needs, ['plan', 'console-registries']);
-  // build-consoles holds no deploy secret and only reads contents.
-  assert.doesNotMatch(buildConsoles.body, /secrets\.|packages:\s*write/);
-  // The registries are read with Docker Hub's credentials in a job of their own that runs no pnpm (#9988).
-  const consoleRegistries = imageWorkflow['console-registries'];
-  assert.deepEqual(consoleRegistries.needs, ['plan']);
-  assert.match(
-    consoleRegistries.body,
-    /DOCKERHUB_TOKEN: \$\{\{ secrets\.DOCKERHUB_TOKEN \}\}/,
-  );
-  assert.doesNotMatch(
-    consoleRegistries.body,
-    /pnpm|packages:\s*write|actions\/cache@/,
-  );
-  const readSteps = namedSteps(consoleRegistries.steps);
-  const consoleRead = readSteps.find(
-    ([name]) => name === 'Read what the registries hold',
-  )?.[1];
-  assert.ok(consoleRead, 'console-registries does not read the registries');
-  assert.match(consoleRead, /^ {8}id: registries$/m);
-  // Both: with one of them alone the read goes back to anonymous.
-  for (const secret of ['DOCKERHUB_USERNAME', 'DOCKERHUB_TOKEN'])
-    assert.match(
-      consoleRead,
-      new RegExp(`^ {10}${secret}: \\$\\{\\{ secrets\\.${secret} \\}\\}$`, 'm'),
-      secret,
-    );
-  assert.match(
-    consoleRead,
-    /node \.github\/scripts\/registry-push\.mjs image "\$image" --version "\$VERSION"/,
-  );
-  for (const output of [
-    'consoles',
-    'ops-server',
-    'analytics-catalog-server',
-    'analytics-insights-server',
-  ])
-    assert.match(
-      consoleRegistries.body,
-      new RegExp(
-        `^ {6}${output}: \\$\\{\\{ steps\\.registries\\.outputs\\.${output} \\}\\}$`,
-        'm',
-      ),
-      `console-registries output ${output}`,
-    );
-  const buildSteps = namedSteps(buildConsoles.steps);
-  const buildNames = buildSteps.map(([name]) => name);
-  // Console installs, builds and packing run only when at least one console
-  // image needs building, as the registries read before this job said.
-  for (const name of [
-    'Set up pnpm',
-    'Build the consoles',
-    'Pack console UIs',
-  ]) {
-    const at = buildNames.indexOf(name);
-    assert.ok(at >= 0, `build-consoles: no ${name}`);
-    assert.match(
-      buildSteps[at][1],
-      /^ {8}if: needs\.console-registries\.outputs\.consoles == 'true'$/m,
-      `build-consoles: ${name}`,
-    );
-  }
   for (const project of [
     'ops-server',
     'analytics-catalog-server',
     'analytics-insights-server',
   ]) {
-    const upload = buildSteps.find(
-      ([name]) => name === `Upload ${project} console UI`,
-    )?.[1];
-    assert.ok(upload, `build-consoles does not upload ${project} console UI`);
-    assert.match(
-      upload,
-      new RegExp(
-        `^ {8}if: needs\\.console-registries\\.outputs\\.${project} == 'true'$`,
-        'm',
-      ),
-    );
-    assert.match(
-      buildConsoles.body,
-      new RegExp(
-        `^ {6}${project}-ui-artifact-id: \\$\\{\\{ steps\\.upload-${project}-ui\\.outputs\\.artifact-id \\}\\}$`,
-        'm',
-      ),
-    );
-    assert.match(
-      buildConsoles.body,
-      new RegExp(
-        `^ {6}${project}-ui-sha256: \\$\\{\\{ steps\\.pack\\.outputs\\.${project}-ui-sha256 \\}\\}$`,
-        'm',
-      ),
-    );
+    for (const suffix of ['ui-artifact-id', 'ui-sha256']) {
+      assert.match(
+        imageText,
+        new RegExp(
+          `^ {6}${project}-${suffix}:\\n {8}type: string\\n {8}required: true$`,
+          'm',
+        ),
+        `image-deploy.yml input ${project}-${suffix}`,
+      );
+    }
   }
 
-  const image = imageWorkflow['image-deploy'];
-  assert.deepEqual(image.needs, ['plan', 'build-consoles']);
-  // image-deploy runs no pnpm, JDK or Gradle; it only downloads and verifies
-  // preflight's distribution tarball and (for console servers) build-consoles's
-  // UI tarball by artifact ID and SHA-256 before Docker buildx.
-  assert.doesNotMatch(
-    image.body,
-    /pnpm\/action-setup|actions\/setup-java|gradle\/actions\/setup-gradle|\.\/gradlew/,
+  const imageWorkflow = workflowJobs('image-deploy.yml');
+  assert.deepEqual(
+    Object.keys(imageWorkflow),
+    ['image-deploy', 'image-check'],
+    'image-deploy.yml must not keep duplicate plan, console-registries, or build-consoles jobs',
   );
+
+  const image = imageWorkflow['image-deploy'];
+  assert.deepEqual(image.needs, []);
+  for (const project of [
+    'ops-server',
+    'analytics-catalog-server',
+    'analytics-insights-server',
+  ]) {
+    assert.match(
+      image.body,
+      new RegExp(
+        `^ {12}ui-artifact-id: \\$\\{\\{ inputs\\.${project}-ui-artifact-id \\}\\}$`,
+        'm',
+      ),
+      `${project} matrix ui-artifact-id bound to inputs`,
+    );
+    assert.match(
+      image.body,
+      new RegExp(
+        `^ {12}ui-sha256: \\$\\{\\{ inputs\\.${project}-ui-sha256 \\}\\}$`,
+        'm',
+      ),
+      `${project} matrix ui-sha256 bound to inputs`,
+    );
+  }
   const steps = namedSteps(image.steps);
   const names = steps.map(([name]) => name);
+  const requireTag = names.indexOf('Require a release tag');
+  assert.ok(requireTag >= 0, 'image-deploy must guard release tag');
+  assert.match(steps[requireTag][1], /refs\/tags\/v\*/);
+  assert.match(steps[requireTag][1], /VERSION: \$\{\{ inputs\.version \}\}/);
+  const checkout = names.indexOf('Checkout');
+  assert.ok(checkout > requireTag, 'image-deploy checks out after tag guard');
+  assert.match(
+    steps[checkout][1],
+    /^ {10}fetch-depth: 0$/m,
+    'image-deploy must fetch all v* tags for fresh floating-tag planning',
+  );
+  const refreshPlan = names.indexOf('Refresh release plan');
+  assert.ok(
+    refreshPlan > checkout,
+    'image-deploy must refresh release plan after checkout',
+  );
+  assert.match(steps[refreshPlan][1], /^ {8}id: plan$/m);
+  assert.match(
+    steps[refreshPlan][1],
+    /node \.github\/scripts\/release-plan\.mjs/,
+  );
   const read = names.indexOf('Read what the registries hold');
-  assert.ok(read >= 0, 'image-deploy does not read the registries');
+  assert.ok(
+    read > refreshPlan,
+    'image-deploy reads registries after refreshing release plan',
+  );
   const [, readStep] = steps[read];
   assert.match(readStep, /^ {8}id: registries$/m);
+  assert.match(readStep, /VERSION: \$\{\{ inputs\.version \}\}/);
   assert.match(
     readStep,
     /DOCKERHUB_USERNAME: \$\{\{ secrets\.DOCKERHUB_USERNAME \}\}/,
@@ -583,6 +709,11 @@ test('the image push reads the registries first, reuses preflight distributions,
   assert.ok(
     jobTimeout > buildTimeout + 10 + 25 + signTimeout,
     `image-deploy timeout-minutes (${jobTimeout}) must exceed build (${buildTimeout}) + Docker Hub (10) + Aliyun (25) + signing (${signTimeout})`,
+  );
+  assert.deepEqual(imageWorkflow['image-check'].needs, ['image-deploy']);
+  assert.match(
+    imageWorkflow['image-check'].body,
+    /VERSION: \$\{\{ inputs\.version \}\}/,
   );
   assert.doesNotMatch(imageWorkflow['image-check'].body, /secrets\./);
 });

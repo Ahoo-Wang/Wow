@@ -78,7 +78,7 @@ On the very commit that is released:
    gh run list --commit <sha> --event workflow_dispatch
    ```
 
-   `--ref main` runs the head of `main`. If that has moved on, push a branch at the release commit and name it instead.
+   `--ref main` runs `main`'s head and shares a concurrency group with nightly dispatch. If `main` moved on, push a side branch (not `release-x.y`) at the release commit and name it.
 
 3. **Ask admission, then the owner.** A dry run on that commit, in a clone with the whole history, names all that would refuse the version, and starts nothing. For an `x.Y.0`, `--dry-run` also checks live `draft` and `triage` security advisories under an admin `gh` login (counts and severities only); the tag run checks #9899 alone. Only two reasons may be left, and both go with step 4: the GitHub release is missing, and so an `x.Y.0` names none of its breaks. Compare that list with the notes:
 
@@ -107,11 +107,11 @@ On the very commit that is released:
 
 `package-deploy.yml` starts nothing before the step in front of it is green:
 
-1. `admission`: the tag, the versions, and what the table above asks.
-2. `npm-pack`, `npm-check` and `preflight` build, sign and check everything. Until all three are green, nothing has left.
-3. `github-deploy` and `central-deploy` upload to GitHub Packages and Maven Central what `preflight` signed, byte for byte.
-4. `npm-deploy`, then `images` and `chart`. The images go to GHCR, Docker Hub and Aliyun, the chart to GHCR and Docker Hub; both are signed on GHCR and Docker Hub.
-5. `maven-check`, `npm-smoke`, `image-check` and `chart-check` read everything back as a user would. Then `release-notes`.
+1. `admission`: the tag, versions, and table checks above.
+2. `npm-pack` (including console UIs), `npm-check` and `preflight` build, sign and check everything. Until all three pass, nothing leaves.
+3. `central-deploy` and `github-deploy` upload what `preflight` signed to Maven Central and GitHub Packages in parallel.
+4. Once `central-deploy` passes, `npm-deploy` runs, then `images` and `chart` (without waiting on `github-deploy`). Images go to GHCR, Docker Hub and Aliyun; the chart to GHCR and Docker Hub; both sign on GHCR and Docker Hub.
+5. `release-notes` waits for `github-deploy` and all read-back checks (`maven-check`, `npm-smoke`, `image-check`, `chart-check`).
 
 `release-plan.mjs` decides from all `v*` tags where the version goes:
 
@@ -134,22 +134,23 @@ A re-run uses the code and the workflows of the tag. When those are at fault, or
 
 | What failed | What to do |
 | --- | --- |
-| `admission`: a run | Wait for it, or re-run its failed jobs; then re-run `admission`, which takes the runs there are. A test that failed once is a defect: see [CONTRIBUTING.md](CONTRIBUTING.md#when-ci-fails) |
-| `admission`: "breaking changes … ship only in x.Y.0" | Take a wrong label off, or release the `x.Y.0` |
-| `admission`: the notes are missing, empty or do not name a pull request | Create or edit the draft, then re-run |
-| `admission`: anything else | Each reason says what to do. If that takes a commit, this tag is spent: release the next version |
-| `npm-pack`, `npm-check`, `preflight` | Nothing is out yet. Re-run if the network failed |
-| `central-deploy` | Look at the staging repository on Sonatype first. If it was released, do not publish again. If not, close and release it by hand, or drop it and re-run |
-| `maven-check` | It waits an hour for Maven Central. Once `curl -sI` on the address it names answers 200, re-run it. If the upload was green and nothing ever appears, find out why before anything else |
-| `npm-deploy`, `npm-smoke` | `npm-deploy` skips what npm already has, so re-run it. For the rest see [typescript/RELEASING.md](typescript/RELEASING.md#when-npm-deploy-or-npm-smoke-fails) |
-| Pushing an image or the chart | Re-run: it copies what is missing from GHCR |
-| The push: "could not be read", 401 or 403 | The repository does not exist or is private: see below. If it was there before, find out why it refuses before you re-run |
-| Signing | Re-run: it signs only what does not verify yet |
-| `image-check`, `chart-check`: "is missing" | Re-run the push. If that was green, find out why first |
-| "differs between the registries" | A re-run cannot mend it. Find out who moved the tag, copy GHCR's digest over it (below), re-run the check |
-| "should point at", "was moved to" | Point the floating tag at the version it names, re-run the check |
-| "is a single-platform", "has no linux/arm64" | The image itself is wrong. Leave it and release the next version |
-| `release-notes`: "gave no digest", "is not signed" | If the pushes are green, re-run this job alone |
+| `admission`: a run | Wait or re-run its failed jobs, then re-run `admission`. A once-failed test is a defect ([CONTRIBUTING.md](CONTRIBUTING.md#when-ci-fails)) |
+| `admission`: "breaking changes … ship only in x.Y.0" | Remove a wrong label, or release `x.Y.0` |
+| `admission`: notes missing, empty or omit a PR | Create or edit the draft, then re-run |
+| `admission`: anything else | Follow the reason; if it needs a commit, this tag is spent—release the next version |
+| `npm-pack`, `npm-check`, `preflight` | Nothing is out yet; re-run if the network failed |
+| `central-deploy` | Check Sonatype staging first: if released, do not re-publish; else close/release by hand, or drop and re-run |
+| `github-deploy` | GitHub Packages returns 409 for existing files, so a partial re-run stops at the first uploaded module: delete partial pre-release packages and re-run, or release the next version |
+| `maven-check` | Waits 1h for Central; once `curl -sI` returns 200, re-run. If upload passed and nothing appears, investigate first |
+| `npm-deploy`, `npm-smoke` | `npm-deploy` skips published versions, so re-run. See [typescript/RELEASING.md](typescript/RELEASING.md#when-npm-deploy-or-npm-smoke-fails) |
+| Pushing an image or chart | Re-run: copies what is missing from GHCR |
+| Push: "could not be read", 401/403 | Repository missing or private (below); if it existed, investigate first |
+| Signing | Re-run: signs only what does not verify yet |
+| `image-check`, `chart-check`: "is missing" | Re-run the push; if it passed, investigate first |
+| "differs between the registries" | Find who moved the tag, copy GHCR's digest over it (below), re-run the check |
+| "should point at", "was moved to" | Point the floating tag at the named version, re-run the check |
+| "is a single-platform", "has no linux/arm64" | Image is wrong; leave it and release the next version |
+| `release-notes`: "gave no digest", "is not signed" | If pushes passed, re-run this job alone |
 
 ```bash
 # What anyone reads from the registries and Maven Central; changes nothing

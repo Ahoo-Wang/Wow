@@ -56,9 +56,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 100
     outputs:
+      version: ${{ steps.plan.outputs.version }}
+      major: ${{ steps.plan.outputs.major }}
       prerelease: ${{ steps.plan.outputs.prerelease }}
       latest: ${{ steps.plan.outputs.latest }}
       line: ${{ steps.plan.outputs.line }}
+      line-tag: ${{ steps.plan.outputs.line-tag }}
       npm-dist-tag: ${{ steps.plan.outputs.npm-dist-tag }}
       notes: ${{ steps.plan.outputs.notes }}
     permissions:
@@ -129,8 +132,12 @@ jobs:
   # SHA-256 of each in the step that packs them, as this job's output: an
   # output no later job can change, which npm-check and npm-deploy check their
   # copies against. Then the checks that install nothing (the manifests and
-  # publint) and the publish dry run. Everything it runs is pinned by the
-  # lockfile (--frozen-lockfile, no restored cache), and it holds no secret.
+  # publint) and the publish dry run. Strictly after those pass, it reuses the
+  # same lockfile install and built TypeScript packages to build and pack the
+  # three console UIs for image-deploy.yml in one pnpm call, recording each
+  # SHA-256 output and uploading with default retention. Everything it runs is
+  # pinned by the lockfile (--frozen-lockfile, no restored cache), and it holds
+  # no secret.
   npm-pack:
     needs: admission
     runs-on: ubuntu-latest
@@ -140,6 +147,12 @@ jobs:
     outputs:
       sha256: ${{ steps.pack.outputs.sha256 }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      ops-server-ui-artifact-id: ${{ steps.upload-ops-server-ui.outputs.artifact-id }}
+      analytics-catalog-server-ui-artifact-id: ${{ steps.upload-analytics-catalog-server-ui.outputs.artifact-id }}
+      analytics-insights-server-ui-artifact-id: ${{ steps.upload-analytics-insights-server-ui.outputs.artifact-id }}
+      ops-server-ui-sha256: ${{ steps.pack-consoles.outputs.ops-server-ui-sha256 }}
+      analytics-catalog-server-ui-sha256: ${{ steps.pack-consoles.outputs.analytics-catalog-server-ui-sha256 }}
+      analytics-insights-server-ui-sha256: ${{ steps.pack-consoles.outputs.analytics-insights-server-ui-sha256 }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -197,6 +210,59 @@ jobs:
         env:
           NPM_TARBALL_SHA256: ${{ steps.pack.outputs.sha256 }}
         run: node .github/scripts/publish-npm.mjs --dry-run --tarballs "$RUNNER_TEMP/npm-tarballs"
+
+      # The consoles the ops, analytics catalog and analytics insights servers
+      # serve from their distributions' ui/. Built once in a single pnpm call,
+      # strictly after the npm tarballs are packed, uploaded and checked,
+      # reusing the workspace install and TypeScript packages already built.
+      - name: Build consoles
+        run: pnpm -r --filter "@ahoo-wang/wow-console-kit" --filter "wow-ops-console" --filter "wow-analytics-catalog-console" --filter "wow-analytics-insights-console" build
+
+      # Pack each console UI as a tarball and record its SHA-256 in an
+      # immutable job output that image-deploy.yml checks before unpacking into
+      # the preflight distribution's ui/ directory.
+      - name: Pack console UIs
+        id: pack-consoles
+        run: |
+          mkdir -p "${RUNNER_TEMP}/consoles"
+          pack_ui() {
+            local project=$1 dist_dir=$2
+            local tarball="${RUNNER_TEMP}/consoles/${project}-ui.tar"
+            tar -C "$dist_dir" -cf "$tarball" .
+            local digest
+            digest=$(sha256sum "$tarball" | awk '{print $1}')
+            echo "${project}-ui-sha256=${digest}" >> "$GITHUB_OUTPUT"
+          }
+          pack_ui ops-server platform/ops/console/dist
+          pack_ui analytics-catalog-server platform/analytics/catalog/console/dist
+          pack_ui analytics-insights-server platform/analytics/insights/console/dist
+
+      - name: Upload ops-server console UI
+        id: upload-ops-server-ui
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-ops-server
+          path: ${{ runner.temp }}/consoles/ops-server-ui.tar
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload analytics-catalog-server console UI
+        id: upload-analytics-catalog-server-ui
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-analytics-catalog-server
+          path: ${{ runner.temp }}/consoles/analytics-catalog-server-ui.tar
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload analytics-insights-server console UI
+        id: upload-analytics-insights-server-ui
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-analytics-insights-server
+          path: ${{ runner.temp }}/consoles/analytics-insights-server-ui.tar
+          if-no-files-found: error
+          overwrite: true
 
   # A fresh npm project installs npm-pack's tarballs, their peers and
   # TypeScript from the registry, with no lockfile, as a user does at release
@@ -262,6 +328,9 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+    env:
+      # CI runners have 16 GiB RAM; give the Gradle daemon more headroom than local -Xmx2g.
+      GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8"
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       ops-server-artifact-id: ${{ steps.upload-ops-server.outputs.artifact-id }}
@@ -333,7 +402,7 @@ jobs:
       # executable mode across upload-artifact/download-artifact, and record its
       # SHA-256 in an immutable job output that image-deploy.yml checks before
       # unpacking (#8444). Console static assets are built separately in
-      # image-deploy.yml so this signing job runs no npm tooling (#8452).
+      # npm-pack so this signing job runs no npm tooling (#8452).
       - name: Pack server distributions
         id: pack-dists
         run: |
@@ -507,7 +576,7 @@ jobs:
       # publicationCheck ran this publish and checked what it uploads.
       - name: Publish package
         run: |
-          ./gradlew --no-build-cache -Pwow.publication.prebuilt=true \
+          ./gradlew --no-build-cache -Pwow.publication.prebuilt=true --max-workers=12 \
             publishToSonatype closeAndReleaseSonatypeStagingRepository
         env:
           SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
@@ -545,12 +614,14 @@ jobs:
 
   # Publishes the tarballs npm-pack packed and npm-check checked, once each
   # has the SHA-256 npm-pack recorded (publish-npm.mjs refuses any other);
-  # nothing is installed or built here. It starts once both Maven
-  # publications have succeeded, so a release never reaches npm without its
-  # JVM artifacts. The npm-publish environment (v* tags only, no reviewer) is
-  # what npm's trusted publisher is bound to.
+  # nothing is installed or built here. It starts once Maven Central
+  # (central-deploy) has succeeded, without waiting on GitHub Packages
+  # (release-notes still waits on github-deploy directly), so a release never
+  # reaches npm without its Maven Central artifacts. The npm-publish
+  # environment (v* tags only, no reviewer) is what npm's trusted publisher is
+  # bound to.
   npm-deploy:
-    needs: [npm-pack, npm-check, preflight, github-deploy, central-deploy]
+    needs: [npm-pack, npm-check, preflight, central-deploy]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: npm-publish
@@ -633,11 +704,12 @@ jobs:
       - name: Smoke-test the published packages
         run: node .github/scripts/package-check.mjs --registry
 
-  # The server images, built from preflight's server distributions under the
-  # tags release-plan.mjs gives them, once the release is on Maven Central and
-  # npm; its image-check reads them back (#8444).
+  # The server images, built from preflight's server distributions and
+  # npm-pack's console UIs under the tags admission's release-plan.mjs gave
+  # them, once the release is on Maven Central and npm; its image-check reads
+  # them back (#8444).
   images:
-    needs: [preflight, npm-deploy]
+    needs: [admission, preflight, npm-pack, npm-deploy]
     # A called workflow's jobs get no more than this grants: id-token for
     # image-deploy's push job, which signs the images keyless.
     permissions:
@@ -646,14 +718,26 @@ jobs:
       id-token: write
     uses: ./.github/workflows/image-deploy.yml
     with:
+      version: ${{ needs.admission.outputs.version }}
+      major: ${{ needs.admission.outputs.major }}
+      line: ${{ needs.admission.outputs.line }}
+      line-tag: ${{ needs.admission.outputs.line-tag }}
+      prerelease: ${{ needs.admission.outputs.prerelease }}
+      latest: ${{ needs.admission.outputs.latest }}
       ops-server-artifact-id: ${{ needs.preflight.outputs.ops-server-artifact-id }}
       ops-server-sha256: ${{ needs.preflight.outputs.ops-server-sha256 }}
+      ops-server-ui-artifact-id: ${{ needs.npm-pack.outputs.ops-server-ui-artifact-id }}
+      ops-server-ui-sha256: ${{ needs.npm-pack.outputs.ops-server-ui-sha256 }}
       view-store-server-artifact-id: ${{ needs.preflight.outputs.view-store-server-artifact-id }}
       view-store-server-sha256: ${{ needs.preflight.outputs.view-store-server-sha256 }}
       analytics-catalog-server-artifact-id: ${{ needs.preflight.outputs.analytics-catalog-server-artifact-id }}
       analytics-catalog-server-sha256: ${{ needs.preflight.outputs.analytics-catalog-server-sha256 }}
+      analytics-catalog-server-ui-artifact-id: ${{ needs.npm-pack.outputs.analytics-catalog-server-ui-artifact-id }}
+      analytics-catalog-server-ui-sha256: ${{ needs.npm-pack.outputs.analytics-catalog-server-ui-sha256 }}
       analytics-insights-server-artifact-id: ${{ needs.preflight.outputs.analytics-insights-server-artifact-id }}
       analytics-insights-server-sha256: ${{ needs.preflight.outputs.analytics-insights-server-sha256 }}
+      analytics-insights-server-ui-artifact-id: ${{ needs.npm-pack.outputs.analytics-insights-server-ui-artifact-id }}
+      analytics-insights-server-ui-sha256: ${{ needs.npm-pack.outputs.analytics-insights-server-ui-sha256 }}
       migrate-data-artifact-id: ${{ needs.preflight.outputs.migrate-data-artifact-id }}
       migrate-data-sha256: ${{ needs.preflight.outputs.migrate-data-sha256 }}
     # Only the registries' credentials, each by name: not the signing key, Sonatype's
@@ -685,14 +769,15 @@ jobs:
   # dispatched on the tag (a release created by hand started it otherwise).
   # Either way a pre-release is marked a pre-release and never the latest
   # release; a stable release is not a pre-release, and is the latest release
-  # when it is the latest line. It waits for every check of what was
-  # published (npm-smoke, maven-check, and the image-check and chart-check
-  # inside images and chart): no release page for a release missing a part.
+  # when it is the latest line. It waits for github-deploy directly and for
+  # every check of what was published (npm-smoke, maven-check, and the
+  # image-check and chart-check inside images and chart): no release page for a
+  # release missing a part.
   # Its notes end with the digest of each image and of the chart, signed
   # keyless, and the `cosign verify` line that checks them
   # (release-signatures.mjs), added once to a release created by hand.
   release-notes:
-    needs: [admission, npm-smoke, images, chart, maven-check]
+    needs: [admission, github-deploy, npm-smoke, images, chart, maven-check]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
