@@ -45,9 +45,19 @@ class IncludedGradlePluginTest {
     }
 
     @Test
-    fun `the build should include the plugin's build for its plugins`() {
+    fun `the build should include the plugin's build for its plugins unless it publishes prebuilt files`() {
+        // The whole block: no other condition may leave the included build out, and nothing else is included.
         File(repositoryRoot, "settings.gradle.kts").readText().assert()
-            .contains("pluginManagement {\n    includeBuild(\"$INCLUDED\")\n}")
+            .contains(
+                """
+                |pluginManagement {
+                |    if (!providers.gradleProperty("$PREBUILT").orNull.toBoolean()) {
+                |        includeBuild("$INCLUDED")
+                |    }
+                |}
+                """.trimMargin(),
+            )
+            .containsOnlyOnce("includeBuild(")
     }
 
     /** Each plugin a build script declares, its id to its implementation class. */
@@ -58,6 +68,7 @@ class IncludedGradlePluginTest {
         const val REPOSITORY_ROOT = "wow-test.repository.root"
         const val INCLUDED = "build-logic/wow-gradle-plugin"
         const val PLUGIN = "compiler/gradle-plugin"
+        const val PREBUILT = "wow.publication.prebuilt"
         val SOURCE_DIR = Regex("""(kotlin|resources)\.srcDir\(plugin\.resolve\("([^"]+)"\)\)""")
         val PLUGIN_DECLARATION = Regex("""id = "([\w.]+)"\s+implementationClass = "([\w.]+)"""")
     }
