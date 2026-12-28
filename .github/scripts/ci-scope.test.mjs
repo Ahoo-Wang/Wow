@@ -2010,6 +2010,28 @@ test('frontend console and eShop web directories never fall back to all 12 JVM s
     integrationShards: [],
   });
 
+  // A YAML/properties/tpl config file under a console or eShop web directory is
+  // audited by KeyLevelTest (`host` shard when JVM runs, or `deployKeys` alone).
+  assert.equal(
+    scopes(['platform/ops/console/e2e/ops-server.yaml']).deployKeys,
+    true,
+  );
+  assert.equal(scopes(['platform/ops/console/e2e/ops-server.yaml']).jvm, false);
+  assert.deepEqual(
+    jvmShards([
+      'platform/ops/console/e2e/ops-server.yaml',
+      'platform/analytics/catalog/server/src/main/kotlin/Foo.kt',
+    ]),
+    {
+      checkShards: ['host', 'apps'],
+      integrationShards: ['platform'],
+    },
+  );
+  assert.deepEqual(jvmShards(['examples/eshop/web/e2e/eshop.yaml']), {
+    checkShards: ['host'],
+    integrationShards: [],
+  });
+
   // If a Gradle module is ever placed under examples/eshop/web/, module lookup
   // must take precedence over the frontend shortcut so its check shards still run.
   const probeRoot = mkdtempSync(join(tmpdir(), 'ci-scope-eshop-web-mod-'));
@@ -2070,7 +2092,7 @@ test('exempt non-JVM .github/scripts files skip JVM shards while critical script
     assert.equal(result.typescript, true, path);
     assert.equal(result.jvm, false, path);
     assert.equal(result.sdk, false, path);
-    assert.equal(result.docs, false, path);
+    assert.equal(result.docs, true, path);
     assert.equal(result.workflows, false, path);
     assert.equal(result.imagePins, false, path);
     assert.deepEqual(
@@ -2082,6 +2104,7 @@ test('exempt non-JVM .github/scripts files skip JVM shards while critical script
   const fixture = scopes(['.github/scripts/fixtures/l3-equal-rounds.json']);
   assert.equal(fixture.jvm, false);
   assert.equal(fixture.typescript, false);
+  assert.equal(fixture.docs, true);
   assert.deepEqual(
     jvmShards(['.github/scripts/fixtures/l3-equal-rounds.json']),
     {

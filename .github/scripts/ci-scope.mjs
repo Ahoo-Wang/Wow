@@ -73,11 +73,13 @@ const PACKAGE = 'package';
 const JVM = 'jvm';
 const JVM_PATH =
   /^(?:deploy\/helm\/wow-service\/(?:(?!(?:tests|ci)\/).+|tests\/deployment_test\.yaml)$|platform\/(?!(?:ops\/console|analytics\/(?:catalog|insights)\/console|console-kit)\/)|(?:api|bom|build-logic|compiler|core|query|backends|edge|host|extensions|migration|test\/(?:architecture|code-coverage-report|routing-spike|lease-spike|test-dsl|test-query|test-spring-boot|tck|tck-containers|matrix|simulation|benchmarks\/(?:server|search-server|subscriptions-server|load|harness)|migration-rehearsal|spi-consumer|publication-consumer)|examples\/(?:eshop|quickstart)|gradle|config|\.github\/gradle)\/|(?:build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew|test\/benchmarks\/build-stamp\.gradle\.kts)$|\.github\/workflows\/ci\.yml$)/;
-// Non-test `.github/scripts/*.mjs` files that no conditional `ci.yml` job,
-// `scope` job, TypeScript package, or VitePress docs build reaches: they are
-// already covered by always-on `ci-scripts` (unit tests), always-on
-// `docs-layout` (docs/hygiene checks), and `quality` (ESLint + Prettier via
-// TYPESCRIPT). Any script not listed here (and every `.sh` or new script)
+// Non-test `.github/scripts/*.mjs` files that no conditional `ci.yml` job
+// (other than `quality` and `docs`, which their rules keep on), `scope` job,
+// TypeScript package, or VitePress docs build reaches: they are covered by
+// always-on `ci-scripts` (unit tests), always-on `docs-layout` (docs/hygiene
+// checks), `quality` (ESLint + Prettier via TYPESCRIPT), and `docs`
+// (`documentation/test/source-links.test.mjs` scans every tracked file for
+// `main` links). Any script not listed here (and every `.sh` or new script)
 // fails safe to every scope.
 export const EXEMPT_CI_SCRIPTS = new Set([
   // Benchmark analysis/orchestration scripts (manual bench.yml, local pnpm
@@ -229,11 +231,14 @@ const HELM = 'helm';
 const HELM_PATH =
   /^(?:deploy\/helm\/|\.github\/helm\/|\.github\/workflows\/ci\.yml$|deploy\/[^/]+\/values[^/]*\.yaml$)/;
 // The WOW_ variables and configuration keys of deploy/ (the chart's templates,
-// the services' values, helper templates, properties) are checked by
-// ConfigurationKeysTest and KeyLevelTest, which the JVM jobs run, and the
-// architecture job runs on their behalf otherwise.
+// the services' values, helper templates, properties) and shipped application
+// configs under examples/ and platform/ are checked by ConfigurationKeysTest
+// and KeyLevelTest, which the JVM jobs run, and the architecture job runs on
+// their behalf otherwise.
 const DEPLOY_KEYS = 'deployKeys';
 const DEPLOY_KEYS_PATH = /^deploy\/.+\.(?:ya?ml|tpl|properties)$/;
+const APP_CONFIG_KEYS_PATH =
+  /^(?:examples|platform)\/.+\.(?:ya?ml|properties|tpl)$/;
 // OPS_CONSOLE_PATH: the console, the ops service (its Manifest the console's
 // client is generated from, its routes the suite runs against), the workspace
 // packages and files the console builds with, and the workflow itself.
@@ -554,11 +559,12 @@ const RULES = [
   ],
   // CI script tests (other than workflow-images.test.mjs, run by workflow-lint),
   // test fixtures, and allowlisted non-JVM CI scripts: covered by always-on
-  // `ci-scripts` / `docs-layout` plus `quality` (ESLint + Prettier over
-  // `.github/scripts/**/*.mjs`).
-  [EXEMPT_CI_SCRIPT_TEST_PATH, [TYPESCRIPT]],
-  [EXEMPT_CI_SCRIPT_FIXTURE_PATH, []],
-  [EXEMPT_CI_SCRIPT_PATH, [TYPESCRIPT]],
+  // `ci-scripts` / `docs-layout`, `quality` (ESLint + Prettier over
+  // `.github/scripts/**/*.mjs`), and `docs` (`source-links.test.mjs` greps all
+  // tracked files for `main` links).
+  [EXEMPT_CI_SCRIPT_TEST_PATH, [TYPESCRIPT, DOCS]],
+  [EXEMPT_CI_SCRIPT_FIXTURE_PATH, [DOCS]],
+  [EXEMPT_CI_SCRIPT_PATH, [TYPESCRIPT, DOCS]],
   [/^\.github\/(?!scripts\/|workflows\/(?:ci|typescript[^/]*)\.yml$)/, []],
   [/^[^/]+\.(?:kts|md|properties)$/, []],
   [
@@ -736,9 +742,12 @@ export function scopes(paths) {
   result[IMAGE_PINS] = paths.some(path => IMAGE_PINS_PATH.test(path));
   // And the chart's.
   result[HELM] = paths.some(path => HELM_PATH.test(path));
-  // And the deployment keys', unless the JVM jobs already run them.
+  // And the deployment/config keys', unless the JVM jobs already run them.
   result[DEPLOY_KEYS] =
-    !result[JVM] && paths.some(path => DEPLOY_KEYS_PATH.test(path));
+    !result[JVM] &&
+    paths.some(
+      path => DEPLOY_KEYS_PATH.test(path) || APP_CONFIG_KEYS_PATH.test(path),
+    );
   // And the skills validator's, gated by ci-gate (#8444).
   result[SKILLS] = paths.some(path => SKILLS_PATH.test(path));
   return result;
@@ -937,7 +946,8 @@ export function jvmShards(paths, { fullShards = false } = {}) {
     // in does not know which test reads the page.
     if (readsDesignIds(path)) addCheckShard(':architecture');
     if (readsQueryExamples(path)) addCheckShard(':http');
-    if (DEPLOY_KEYS_PATH.test(path)) addCheckShard(':spring-boot');
+    if (DEPLOY_KEYS_PATH.test(path) || APP_CONFIG_KEYS_PATH.test(path))
+      addCheckShard(':spring-boot');
     if (!scopes([path])[JVM]) continue;
     const tsFixtureProjects = KOTLIN_TS_FIXTURES.get(path);
     if (tsFixtureProjects) {
@@ -982,12 +992,10 @@ export function jvmShards(paths, { fullShards = false } = {}) {
     }
     addMainImpact(proj);
     // `:spring-boot`'s KeyLevelTest audits every module's configuration metadata
-    // and every shipped application config under examples/ and platform/.
+    // (shipped YAML/properties/tpl files under examples/ and platform/ already
+    // added `:spring-boot` via APP_CONFIG_KEYS_PATH above).
     if (
-      rel ===
-        'src/main/resources/META-INF/spring-configuration-metadata.json' ||
-      ((path.startsWith('examples/') || path.startsWith('platform/')) &&
-        /^src\/main\/resources\/.+\.(?:ya?ml|properties)$/.test(rel))
+      rel === 'src/main/resources/META-INF/spring-configuration-metadata.json'
     ) {
       addCheckShard(':spring-boot');
     }

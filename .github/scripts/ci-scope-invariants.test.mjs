@@ -227,6 +227,11 @@ test('every tracked file under .github/scripts/ either fails safe to every scope
         file.endsWith('.mjs'),
         `exempt script ${file} typescript scope mismatch`,
       );
+      assert.equal(
+        result.docs,
+        true,
+        `exempt script ${file} must turn on docs for source-links.test.mjs`,
+      );
       assert.deepEqual(
         jvmShards([file]),
         { checkShards: [], integrationShards: [] },
@@ -277,79 +282,48 @@ function canStartRegex(out) {
 }
 
 /**
- * Strip `#` comments outside quoted strings (and Python triple-quoted strings).
- * `#` starts a comment only at the start of a line or after whitespace, as in
- * YAML, and in shell scripts also after a command separator, so `${x#*:}`,
- * `${#var}` and `$#` remain intact.
+ * Strip `#` comments line-by-line, erring on the side of keeping text when a
+ * line could contain quotes. Whole-line comments are removed; a trailing `#`
+ * after whitespace (or a shell separator) is stripped only when no `'` or `"`
+ * precedes it on that line, so unpaired apostrophes in YAML step names, `\'`
+ * in shell, and `#` inside quoted strings never hide real commands.
  */
 function stripHashComments(text, isShell) {
-  let out = '';
-  let i = 0;
-  let quote = null;
-  while (i < text.length) {
-    const ch = text[i];
-    if (quote) {
-      if (quote.length === 3) {
-        if (text.startsWith(quote, i)) {
-          out += quote;
-          i += 3;
-          quote = null;
-          continue;
+  return text
+    .split('\n')
+    .map(line => {
+      if (/^\s*#/.test(line)) return '';
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === "'" || ch === '"') return line;
+        if (
+          ch === '#' &&
+          (i === 0 || (isShell ? /[\s;&|()]/ : /\s/).test(line[i - 1]))
+        ) {
+          return line.slice(0, i);
         }
-        if (ch === '\\' && i + 1 < text.length) {
-          out += text.slice(i, i + 2);
-          i += 2;
-          continue;
-        }
-        out += ch;
-        i++;
-        continue;
       }
-      if (ch === '\\' && !(isShell && quote === "'") && i + 1 < text.length) {
-        out += text.slice(i, i + 2);
-        i += 2;
-        continue;
-      }
-      out += ch;
-      if (ch === quote) quote = null;
-      i++;
-      continue;
-    }
-    if (!isShell && (text.startsWith('"""', i) || text.startsWith("'''", i))) {
-      quote = text.slice(i, i + 3);
-      out += quote;
-      i += 3;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      out += ch;
-      i++;
-      continue;
-    }
-    if (
-      ch === '#' &&
-      (i === 0 || (isShell ? /[\s;&|()]/ : /\s/).test(text[i - 1]))
-    ) {
-      while (i < text.length && text[i] !== '\n') i++;
-      continue;
-    }
-    out += ch;
-    i++;
-  }
-  return out;
+      return line;
+    })
+    .join('\n');
 }
 
 /**
  * Strip `//` and `/* ... *\/` comments while preserving strings, template
- * literals (with nested `${...}` expressions), Kotlin raw strings, and JS/TS
- * regex literals so comment-like tokens inside strings/regexes or `/**` inside
- * line comments never eat real code.
+ * literals (with nested `${...}` expressions), Kotlin raw strings and nested
+ * `${...}` string templates, Terraform heredocs, and JS/TS regex literals.
+ * Never strips `//` preceded by `\` or `:` so regexes after `)` and URLs in
+ * JSX text or heredocs stay intact.
  */
-function stripCComments(text, { isKotlin = false, allowRegex = true } = {}) {
+function stripCComments(
+  text,
+  { isKotlin = false, allowRegex = true, allowHeredoc = false } = {},
+) {
   let out = '';
   let i = 0;
-  const tplBraceStack = [];
+  // Stack entries track active `${...}` expressions inside JS template
+  // literals (`kind: 'tpl'`) or Kotlin double-quoted strings (`kind: 'kt'`).
+  const exprStack = [];
   const consumeTemplateBody = () => {
     while (i < text.length) {
       if (text[i] === '\\' && i + 1 < text.length) {
@@ -358,7 +332,7 @@ function stripCComments(text, { isKotlin = false, allowRegex = true } = {}) {
       } else if (text[i] === '$' && text[i + 1] === '{') {
         out += '${';
         i += 2;
-        tplBraceStack.push(0);
+        exprStack.push({ kind: 'tpl', depth: 0 });
         break;
       } else if (text[i] === '`') {
         out += '`';
@@ -369,10 +343,50 @@ function stripCComments(text, { isKotlin = false, allowRegex = true } = {}) {
       }
     }
   };
+  const consumeKotlinStringBody = () => {
+    while (i < text.length && text[i] !== '\n') {
+      if (text[i] === '\\' && i + 1 < text.length) {
+        out += text.slice(i, i + 2);
+        i += 2;
+      } else if (text[i] === '$' && text[i + 1] === '{') {
+        out += '${';
+        i += 2;
+        exprStack.push({ kind: 'kt', depth: 0 });
+        break;
+      } else if (text[i] === '"') {
+        out += '"';
+        i++;
+        break;
+      } else {
+        out += text[i++];
+      }
+    }
+  };
   while (i < text.length) {
     const ch = text[i];
     const next = text[i + 1];
-    if (ch === '/' && next === '/') {
+    if (allowHeredoc && ch === '<' && next === '<') {
+      const m = /^<<-?([A-Za-z_]\w*)\n/.exec(text.slice(i));
+      if (m) {
+        out += m[0];
+        i += m[0].length;
+        const endRe = new RegExp(`^[ \\t]*${m[1]}[ \\t]*(?:\\n|$)`);
+        while (i < text.length) {
+          const nl = text.indexOf('\n', i);
+          const end = nl === -1 ? text.length : nl + 1;
+          const line = text.slice(i, end);
+          out += line;
+          i = end;
+          if (endRe.test(line)) break;
+        }
+        continue;
+      }
+    }
+    if (
+      ch === '/' &&
+      next === '/' &&
+      (i === 0 || (text[i - 1] !== '\\' && text[i - 1] !== ':'))
+    ) {
       i += 2;
       while (i < text.length && text[i] !== '\n') i++;
       continue;
@@ -404,6 +418,12 @@ function stripCComments(text, { isKotlin = false, allowRegex = true } = {}) {
       }
       continue;
     }
+    if (isKotlin && ch === '"') {
+      out += ch;
+      i++;
+      consumeKotlinStringBody();
+      continue;
+    }
     if (ch === '"' || ch === "'") {
       const q = ch;
       out += q;
@@ -425,22 +445,24 @@ function stripCComments(text, { isKotlin = false, allowRegex = true } = {}) {
       consumeTemplateBody();
       continue;
     }
-    if (tplBraceStack.length > 0) {
+    if (exprStack.length > 0) {
+      const top = exprStack[exprStack.length - 1];
       if (ch === '{') {
-        tplBraceStack[tplBraceStack.length - 1]++;
+        top.depth++;
         out += ch;
         i++;
         continue;
       }
       if (ch === '}') {
-        if (tplBraceStack[tplBraceStack.length - 1] === 0) {
-          tplBraceStack.pop();
+        if (top.depth === 0) {
+          exprStack.pop();
           out += '}';
           i++;
-          consumeTemplateBody();
+          if (top.kind === 'tpl') consumeTemplateBody();
+          else consumeKotlinStringBody();
           continue;
         }
-        tplBraceStack[tplBraceStack.length - 1]--;
+        top.depth--;
         out += ch;
         i++;
         continue;
@@ -496,6 +518,7 @@ function stripComments(text, file) {
   if (ext === '.tf') {
     return stripCComments(stripHashComments(text, false), {
       allowRegex: false,
+      allowHeredoc: true,
     });
   }
   if (ext === '.kt' || ext === '.kts' || ext === '.java') {
@@ -525,6 +548,57 @@ function stripComments(text, file) {
   return text;
 }
 
+/**
+ * Unfold YAML folded block scalars (`>`, `>-`, `>+`) so commands split across
+ * lines (e.g. `run: >-\n  pnpm --silent\n  check:docs-reference`) are scanned
+ * as one command line.
+ */
+function foldYamlBlockScalars(text) {
+  const lines = text.split('\n');
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const header = /^([ \t]*)(?:-[ \t]+)?[\w-]+:[ \t]*>[+-]?\d*[ \t]*$/.exec(
+      line,
+    );
+    if (!header) {
+      out.push(line);
+      i++;
+      continue;
+    }
+    const headerIndent = header[1].length;
+    let j = i + 1;
+    while (j < lines.length && lines[j].trim() === '') j++;
+    if (j >= lines.length) {
+      out.push(line);
+      i++;
+      continue;
+    }
+    const blockIndent = /^([ \t]*)/.exec(lines[j])[1].length;
+    if (blockIndent <= headerIndent) {
+      out.push(line);
+      i++;
+      continue;
+    }
+    const prefix = line.replace(/>[+-]?\d*[ \t]*$/, '');
+    const folded = [];
+    while (j < lines.length) {
+      if (lines[j].trim() === '') {
+        j++;
+        continue;
+      }
+      const ind = /^([ \t]*)/.exec(lines[j])[1].length;
+      if (ind < blockIndent) break;
+      folded.push(lines[j].trim());
+      j++;
+    }
+    out.push(`${prefix}${folded.join(' ')}`);
+    i = j;
+  }
+  return out.join('\n');
+}
+
 // Explicit, reasoned allowlist for basename-only mentions outside `.github/scripts/`:
 // - `test/benchmarks/harness/*.sh`: manual benchmark harness run by `bench.yml`,
 //   never invoked by any gated `ci.yml` job (asserted below).
@@ -549,10 +623,33 @@ const OUTSIDE_BASENAME_ALLOWLIST = new Map([
 // - `scripts/pre-push.sh`: a developer's git hook, never invoked by any gated
 //   `ci.yml` job (asserted below).
 const OUTSIDE_COMPUTED_ALLOWLIST = new Map([
-  ['.prettierignore', new Set(['.github/scripts/*', '.github/scripts/*.mjs'])],
+  [
+    '.prettierignore',
+    new Set(['.github/scripts/*', '.github/scripts/*.mjs', '.github/scripts/']),
+  ],
   ['eslint.config.js', new Set(['.github/scripts/**/*.mjs'])],
   ['scripts/pre-push.sh', new Set(['.github/scripts/$check.mjs'])],
 ]);
+
+// Root package.json lifecycle scripts run automatically by `pnpm install` /
+// `npm ci` in gated jobs even without naming them explicitly.
+const ROOT_INSTALL_LIFECYCLE_SCRIPTS = [
+  'pnpm:devPreinstall',
+  'preinstall',
+  'install',
+  'postinstall',
+  'prepublish',
+  'preprepare',
+  'prepare',
+  'postprepare',
+];
+
+// Bare `.github/scripts` or `.github/scripts/` directory reference (not a
+// specific file under it), e.g. `node --test .github/scripts/` or
+// `cd .github/scripts && ...`. Checked in gated text and outside files,
+// ignoring `sparse-checkout: .github/scripts` and `eslint ... .github/scripts`.
+const BARE_SCRIPTS_DIR =
+  /(?:^|[^\w./-])(\.github\/scripts\/?)(?=$|[\s"'`,;)])/g;
 
 // The root `package.json` scripts a file outside `.github/scripts/` may name
 // without running them: a failed assertion tells the developer what to run.
@@ -605,11 +702,14 @@ function outsideFiles() {
  * each of these also through the root `package.json` scripts it runs.
  *
  * It errs towards too much: a mention outside a comment counts as a call, and
- * a wildcard or variable in a script's path is a violation by itself. It is
- * still a static scan of text and proves nothing about a name that exists only
- * at run time: a whole path or pnpm script held in a variable, joined from
- * parts (`join(dir, name)`, `'check:' + topic`) or read from elsewhere. Those
- * stay with whoever reviews the change.
+ * a wildcard, variable, or bare `.github/scripts` directory reference is a
+ * violation by itself. It is still a static scan of text and proves nothing
+ * about (1) a name that exists only at run time (held in a variable, joined
+ * from parts like `join(dir, name)` or `'check:' + topic`, or read from
+ * elsewhere), or (2) whole-tree readers (`git grep`, `git ls-files`) that
+ * scan tracked files without naming them (for example `source-links.test.mjs`,
+ * which exempt scripts cover by turning on the `docs` scope). Those stay with
+ * whoever reviews the change.
  *
  * Accepts optional per-file text overrides so negative controls can inject
  * real edge forms in memory without mutating the repository.
@@ -686,7 +786,13 @@ function scanCiScriptReachability(overrides = new Map()) {
     const texts = [text];
     // The loop also reads the scripts it adds.
     for (const chunk of texts) {
-      const joined = chunk.replace(/\\\n/g, ' ');
+      // Join line continuations and multi-line call/array arguments (e.g.
+      // Prettier-formatted `execFileSync(\n  'pnpm',\n  ['run', 'check:...']\n)`)
+      // so runner + script name sit on one command line.
+      const joined = chunk
+        .replace(/\\\n/g, ' ')
+        .replace(/([([,])[ \t]*\n[ \t]*/g, '$1 ')
+        .replace(/[ \t]*\n[ \t]*([)\]])/g, ' $1');
       for (const [, command] of joined.matchAll(SCRIPT_RUNNER)) {
         for (const { 1: called, index } of command.matchAll(rootScriptRe)) {
           const flags = command.slice(0, index);
@@ -697,9 +803,46 @@ function scanCiScriptReachability(overrides = new Map()) {
             texts.push(rootScripts[script]);
           }
         }
+        // Evaluate pnpm regex script selectors such as `pnpm run "/^check:.*/"`.
+        for (const { 1: pattern, index } of command.matchAll(
+          /(?:^|[\s"'([,])\/([^/\n]+)\/(?=$|[\s"')\].,;])/g,
+        )) {
+          const flags = command.slice(0, index);
+          if (runsElsewhere(flags)) continue;
+          let re;
+          try {
+            re = new RegExp(pattern);
+          } catch {
+            continue;
+          }
+          for (const called of Object.keys(rootScripts)) {
+            if (allow?.has(called) || !re.test(called)) continue;
+            for (const script of [`pre${called}`, called, `post${called}`]) {
+              if (!(script in rootScripts) || seen.has(script)) continue;
+              seen.add(script);
+              texts.push(rootScripts[script]);
+            }
+          }
+        }
       }
     }
     return texts.join('\n');
+  };
+
+  // Detect bare `.github/scripts` directory uses (not checkout/lint configs).
+  const collectBareDirs = (text, allow = null) => {
+    const hits = [];
+    for (const line of text.split('\n')) {
+      if (
+        /^\s*sparse-checkout:\s*\.github\/scripts\/?\s*$/.test(line) ||
+        /\beslint\b[^\n;&|]*\.github\/scripts(?:\/|\s|$)/.test(line)
+      )
+        continue;
+      for (const [, spelling] of line.matchAll(BARE_SCRIPTS_DIR)) {
+        if (!allow?.has(spelling)) hits.push(spelling);
+      }
+    }
+    return hits;
   };
 
   // What a comment-free text reaches: the scripts it names, itself or through
@@ -710,12 +853,13 @@ function scanCiScriptReachability(overrides = new Map()) {
     const targets = new Set();
     collectExplicitPaths(expanded, targets, self);
     collectBasenames(expanded, targets, self, allow.basenames);
-    const open = new Set(
-      patterns
+    const open = new Set([
+      ...patterns
         .flatMap(pattern => [...expanded.matchAll(pattern)])
         .map(([spelling]) => spelling)
         .filter(spelling => !allow.computed?.has(spelling)),
-    );
+      ...collectBareDirs(expanded, allow.computed),
+    ]);
     return { expanded, targets, open: [...open] };
   };
   const findInFile = (file, patterns, options, prepare = source => source) => {
@@ -756,39 +900,88 @@ function scanCiScriptReachability(overrides = new Map()) {
     ]),
   );
 
-  // Seeds from every conditional `ci.yml` job (`if:`) plus `scope`.
+  // Seeds from every conditional `ci.yml` job (either having an `if:` or
+  // depending transitively via `needs:` on a conditional job), `scope`, the
+  // workflow header (workflow-level `env:`), and root install lifecycle hooks.
   // Always-on jobs (`ci-scripts`, `docs-layout`) run on every PR regardless of scope.
-  const ciJobs = overrides.has('.github/workflows/ci.yml')
-    ? Object.fromEntries(
-        [
-          ...overrides
-            .get('.github/workflows/ci.yml')
-            .slice(
-              overrides.get('.github/workflows/ci.yml').indexOf('\njobs:\n'),
-            )
-            .matchAll(
-              /^ {2}([\w-]+):[ \t]*(?:#.*)?\n((?:(?: {4}.*| *#.*)?\n)+)/gm,
-            ),
-        ].map(([, name, lines]) => [
+  const parseJobs = text =>
+    Object.fromEntries(
+      [
+        ...text
+          .slice(text.indexOf('\njobs:\n'))
+          .matchAll(
+            /^ {2}([\w-]+):[ \t]*(?:#.*)?\n((?:(?: {4}.*| *#.*)?\n)+)/gm,
+          ),
+      ].map(([, name, lines]) => {
+        const body = lines.replace(/^ *#.*\n/gm, '');
+        const needs =
+          /^ {4}needs:(?:\s*\[([^\]]*)\]|[ \t]*([\w-]+)[ \t]*$|[ \t]*\n((?: {6}- .*\n)+))/m.exec(
+            body,
+          );
+        return [
           name,
-          { body: lines.replace(/^ *#.*\n/gm, '') },
-        ]),
-      )
+          {
+            body,
+            needs: needs
+              ? (needs[1] ?? needs[2] ?? needs[3].replace(/^ {6}- /gm, ','))
+                  .split(/[,\n]/)
+                  .map(need => need.trim())
+                  .filter(Boolean)
+              : [],
+          },
+        ];
+      }),
+    );
+  const ciRaw = readText('.github/workflows/ci.yml');
+  const ciJobs = overrides.has('.github/workflows/ci.yml')
+    ? parseJobs(ciRaw)
     : workflowJobs('ci.yml');
+
+  // A job without `if:` is always-on only if every job it transitively `needs`
+  // is also always-on (GitHub Actions skips jobs whose `needs` were skipped).
+  const alwaysOn = new Set();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [name, { body, needs }] of Object.entries(ciJobs)) {
+      if (alwaysOn.has(name) || /^ {4}if:/m.test(body)) continue;
+      if (needs.every(need => alwaysOn.has(need))) {
+        alwaysOn.add(name);
+        changed = true;
+      }
+    }
+  }
+
   const seeds = new Set();
   const openNames = [];
   const addSeeds = (where, { targets, open }) => {
     for (const target of targets) seeds.add(target);
     openNames.push(...open.map(spelling => `${where}: ${spelling}`));
   };
-  // By job name, then by file for the workflows those jobs call.
+  // By job name, workflow header, lifecycle hooks, then by called workflow file.
   const gatedTexts = new Map();
+  const ciHeaderIndex = ciRaw.indexOf('\njobs:\n');
+  if (ciHeaderIndex > 0) {
+    gatedTexts.set(
+      'ci.yml workflow header',
+      foldYamlBlockScalars(
+        stripComments(
+          ciRaw.slice(0, ciHeaderIndex),
+          '.github/workflows/ci.yml',
+        ),
+      ),
+    );
+  }
+  for (const hook of ROOT_INSTALL_LIFECYCLE_SCRIPTS) {
+    if (hook in rootScripts) {
+      gatedTexts.set(`package.json ${hook}`, rootScripts[hook]);
+    }
+  }
   for (const [name, { body }] of Object.entries(ciJobs)) {
-    const hasIf = /^ {4}if:/m.test(body);
-    if (!hasIf && name !== 'scope') continue;
+    if (alwaysOn.has(name) && name !== 'scope') continue;
     gatedTexts.set(
       `ci.yml job ${name}`,
-      stripComments(body, '.github/workflows/ci.yml'),
+      foldYamlBlockScalars(stripComments(body, '.github/workflows/ci.yml')),
     );
   }
   const gatedJobTexts = [];
@@ -801,7 +994,10 @@ function scanCiScriptReachability(overrides = new Map()) {
       /\buses:\s*["']?\.\/(\.github\/workflows\/[\w.-]+)/g,
     ))
       if (!gatedTexts.has(file))
-        gatedTexts.set(file, stripComments(readText(file), file));
+        gatedTexts.set(
+          file,
+          foldYamlBlockScalars(stripComments(readText(file), file)),
+        );
   }
 
   // Seeds from every non-Markdown, non-binary tracked file outside
@@ -1187,6 +1383,114 @@ test('reachability guard negative controls catch root scripts run from anywhere,
     'called workflow running a computed name',
     through('steps: [{ run: node .github/scripts/$c.mjs }]'),
     `${between}: .github/scripts/$c.mjs`,
+  );
+
+  // (8) Root package.json lifecycle hooks (`postinstall`, `prepare`) run by `pnpm install`
+  for (const hook of ['postinstall', 'prepare'])
+    expectCaught(
+      `root package.json ${hook} lifecycle hook`,
+      new Map([
+        [
+          'package.json',
+          read('package.json').replace(
+            '"scripts": {',
+            `"scripts": { "${hook}": "node .github/scripts/docs-reference.mjs",`,
+          ),
+        ],
+      ]),
+      REFERENCE,
+    );
+
+  // (9) Multiline JS/TS call, YAML folded scalar (`>-`), and pnpm regex selector
+  expectCaught(
+    'Prettier multiline execFileSync pnpm call',
+    appended(
+      '.github/scripts/package-check.mjs',
+      "execFileSync(\n  'pnpm',\n  ['run', 'check:docs-reference'],\n  { stdio: 'inherit' },\n);",
+    ),
+    REFERENCE,
+  );
+  expectCaught(
+    'YAML folded block scalar run: >-',
+    docsJob('>-\n          pnpm --silent\n          check:docs-reference'),
+    REFERENCE,
+  );
+  expectCaught(
+    'pnpm regex script selector',
+    docsJob('pnpm run "/^check:docs-ref.*/"'),
+    REFERENCE,
+  );
+
+  // (10) Job gated solely through `needs:` (no `if:` of its own)
+  expectCaught(
+    'job gated only through needs',
+    new Map([
+      [
+        CI,
+        read(CI).replace(
+          '\njobs:\n',
+          '\njobs:\n  probe:\n    needs: quality\n    runs-on: ubuntu-latest\n    steps:\n      - run: node .github/scripts/docs-reference.mjs\n',
+        ),
+      ],
+    ]),
+    REFERENCE,
+  );
+
+  // (11) Unpaired apostrophe in YAML step name, shell `\'`, and JS regex after `)`
+  const ciHelmPatched = read(CI).replace(
+    'run: .github/helm/chart.sh smoke',
+    "run: |\n          grep -c 'x # y' f && node .github/scripts/docs-reference.mjs",
+  );
+  assert.notEqual(
+    ciHelmPatched,
+    read(CI),
+    'failed to patch helm-kind step in ci.yml',
+  );
+  expectCaught(
+    'command after apostrophe in helm-kind step name',
+    new Map([[CI, ciHelmPatched]]),
+    REFERENCE,
+  );
+  expectCaught(
+    "shell escaped quote \\' before quoted hash and script call",
+    appended(
+      '.github/helm/chart.sh',
+      "echo it\\'s\ngrep -c 'x # y' f && node .github/scripts/docs-reference.mjs",
+    ),
+    REFERENCE,
+  );
+  expectCaught(
+    'JS regex literal after closing parenthesis',
+    appended(
+      '.github/scripts/package-check.mjs',
+      "if (ok) /https?:\\/\\//.test(u) && run('docs-reference.mjs');",
+    ),
+    REFERENCE,
+  );
+
+  // (12) Bare `.github/scripts` directory uses and workflow-level `env:`
+  expectCaught(
+    'bare .github/scripts/ directory in node --test',
+    docsJob('node --test .github/scripts/'),
+    'ci.yml job docs: .github/scripts/',
+  );
+  expectCaught(
+    'bare .github/scripts directory with cd',
+    docsJob('cd .github/scripts && node --test *.test.mjs'),
+    'ci.yml job docs: .github/scripts',
+  );
+  expectCaught(
+    'workflow-level env before jobs:',
+    new Map([
+      [
+        CI,
+        read(CI).replace(
+          '\njobs:\n',
+          '\nenv:\n  NODE_OPTIONS: --import ./.github/scripts/docs-reference.mjs\njobs:\n',
+        ),
+      ],
+    ]),
+    REFERENCE,
   );
 
   // Positive controls: another package's script of the same name, a comment,
