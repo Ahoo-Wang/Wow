@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.config.DevelopmentMode
 import me.ahoo.wow.spring.boot.query.QueryProperties
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -88,10 +89,10 @@ class HttpPropertiesTest {
         defaults.http.routeHint.enabled.assert().isFalse()
         val port = NodePublicPort()
         val contracts = StaticListableBeanFactory().getBeanProvider(ContractDirectory::class.java)
-        port.wowHttpOptions(defaults, MockEnvironment(), contracts).routeHint.assert().isFalse()
+        port.wowHttpOptions(defaults, DevelopmentMode.OFF, MockEnvironment(), contracts).routeHint.assert().isFalse()
 
         val enabled = WowProperties().apply { http.routeHint.enabled = true }
-        port.wowHttpOptions(enabled, MockEnvironment(), contracts).routeHint.assert().isTrue()
+        port.wowHttpOptions(enabled, DevelopmentMode.OFF, MockEnvironment(), contracts).routeHint.assert().isTrue()
     }
 
     @Test

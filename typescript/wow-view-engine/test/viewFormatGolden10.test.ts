@@ -815,7 +815,7 @@ describe('the format of 10.0.0', () => {
 
   const text = (file: File) =>
     readFileSync(
-      join(import.meta.dirname, 'fixtures/golden-10.0.0', file),
+      join(import.meta.dirname, 'fixtures/frozen/10.0.0', file),
       'utf8',
     );
   const golden = <T>(file: File) => JSON.parse(text(file)) as T;

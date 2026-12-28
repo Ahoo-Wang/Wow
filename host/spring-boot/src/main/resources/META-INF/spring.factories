@@ -10,4 +10,5 @@ me.ahoo.wow.spring.boot.config.WowBindFailureAnalyzer,\
 me.ahoo.wow.spring.boot.config.JacksonVersionFailureAnalyzer,\
 me.ahoo.wow.spring.boot.config.UnadoptedCheckpointsFailureAnalyzer
 org.springframework.context.ApplicationContextInitializer=\
-me.ahoo.wow.spring.boot.config.JacksonVersionsInitializer
+me.ahoo.wow.spring.boot.config.JacksonVersionsInitializer,\
+me.ahoo.wow.spring.boot.http.ForwardHeadersDefaultInitializer

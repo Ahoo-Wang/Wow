@@ -13,9 +13,17 @@
 
 package me.ahoo.wow.spring.boot
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spring.boot.http.ForwardHeadersEnvironmentPostProcessor
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
+import org.springframework.boot.builder.SpringApplicationBuilder
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.PropertySource
 
 /**
  * The default request facts of the public port as a host serves them: `remote_ip` is the connection's
@@ -87,6 +95,150 @@ class HostRequestFactsTest {
             headers.containsKey("user_agent").assert().isFalse()
             headers.containsKey("remote_ip").assert().isFalse()
         }
+    }
+
+    private fun clientAddressLog(
+        vararg properties: Pair<String, Any>,
+        sources: List<Class<*>> = listOf(HostTestApp::class.java, AnonymousCallers::class.java),
+        onHost: (Host) -> Unit = {},
+    ): ILoggingEvent {
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        var logger: Logger? = null
+        try {
+            val context = SpringApplicationBuilder(*sources.toTypedArray())
+                .properties(hostProperties + properties.toMap())
+                .initializers({
+                    logger = (LoggerFactory.getLogger(WowAutoConfiguration::class.java) as Logger).also {
+                        it.addAppender(appender)
+                    }
+                })
+                .run()
+            Host(context).use(onHost)
+        } finally {
+            logger?.detachAppender(appender)
+            appender.stop()
+        }
+        return appender.list.single { it.formattedMessage.startsWith("The public port reads the client's address") }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @PropertySource("classpath:forward-headers-web-server.properties")
+    class WebServerPropertySource
+
+    @Configuration(proxyBeanMethods = false)
+    @PropertySource("classpath:forward-headers-none.properties")
+    class NonePropertySource
+
+    @Configuration(proxyBeanMethods = false)
+    @PropertySource("classpath:forward-headers-deprecated.properties")
+    class DeprecatedPropertySource
+
+    /**
+     * The startup line of a deployed host whose strategy [source]'s `@PropertySource` alone sets, once the host has
+     * been seen to run by [strategy] and to record [remoteIp].
+     */
+    private fun propertySourceLog(source: Class<*>, strategy: String, remoteIp: String): ILoggingEvent =
+        clientAddressLog(
+            NO_DEVELOPMENT,
+            "wow.backend" to "memory",
+            sources = listOf(HostTestApp::class.java, AnonymousCallers::class.java, source),
+        ) { host ->
+            ForwardHeadersEnvironmentPostProcessor.inEffect(host.context.environment).assert().startsWith(strategy)
+            host.opened()["remote_ip"].assert().isEqualTo(remoteIp)
+        }
+
+    @Test
+    fun `outside development, the host's default forwarded-header strategy logs a WARN (#10494)`() {
+        val event = clientAddressLog(NO_DEVELOPMENT, "wow.backend" to "memory")
+        event.level.assert().isEqualTo(Level.WARN)
+        event.formattedMessage.assert().contains(
+            "host's default",
+            "server.request.header.forwarded.strategy=none",
+            "server.request.header.forwarded.strategy=web-server",
+            "server.request.header.forwarded.strategy=none explicitly",
+        )
+    }
+
+    @Test
+    fun `a PropertySource that says web-server wins over the host's default (#10494)`() {
+        val event = propertySourceLog(
+            WebServerPropertySource::class.java,
+            strategy = "server.request.header.forwarded.strategy=web-server",
+            remoteIp = "203.0.113.9",
+        )
+        event.level.assert().isEqualTo(Level.INFO)
+        event.formattedMessage.assert().contains("must overwrite X-Forwarded-For")
+    }
+
+    @Test
+    fun `a PropertySource that says none is explicit, and logs INFO (#10494)`() {
+        val event = propertySourceLog(
+            NonePropertySource::class.java,
+            strategy = "server.request.header.forwarded.strategy=none",
+            remoteIp = "127.0.0.1",
+        )
+        event.level.assert().isEqualTo(Level.INFO)
+        event.formattedMessage.contains("host's default").assert().isFalse()
+    }
+
+    @Test
+    fun `a PropertySource that sets the deprecated key starts, and wins over the host's default (#10494)`() {
+        // Spring Boot reads both keys while it processes the configuration classes, and refuses to start with both.
+        val event = propertySourceLog(
+            DeprecatedPropertySource::class.java,
+            strategy = "server.forward-headers-strategy=native (deprecated",
+            remoteIp = "203.0.113.9",
+        )
+        event.level.assert().isEqualTo(Level.INFO)
+        event.formattedMessage.assert().contains("must overwrite X-Forwarded-For")
+    }
+
+    @Test
+    fun `with client facts off, web-server still says the gateway must overwrite the header (#10494)`() {
+        val event = clientAddressLog(
+            NO_DEVELOPMENT,
+            "wow.backend" to "memory",
+            "wow.http.client-facts.enabled" to false,
+            "server.request.header.forwarded.strategy" to "web-server",
+        )
+        event.level.assert().isEqualTo(Level.INFO)
+        event.formattedMessage.assert().contains("must overwrite X-Forwarded-For")
+    }
+
+    @Test
+    fun `explicit strategy, client facts off, or development profile logs INFO instead of WARN (#10494)`() {
+        clientAddressLog(
+            NO_DEVELOPMENT,
+            "wow.backend" to "memory",
+            "server.request.header.forwarded.strategy" to "web-server",
+        ).level.assert().isEqualTo(Level.INFO)
+
+        clientAddressLog(
+            NO_DEVELOPMENT,
+            "wow.backend" to "memory",
+            "server.request.header.forwarded.strategy" to "none",
+        ).level.assert().isEqualTo(Level.INFO)
+
+        clientAddressLog(
+            NO_DEVELOPMENT,
+            "wow.backend" to "memory",
+            "server.forward-headers-strategy" to "none",
+        ).level.assert().isEqualTo(Level.INFO)
+
+        clientAddressLog(
+            NO_DEVELOPMENT,
+            "wow.backend" to "memory",
+            "wow.http.client-facts.enabled" to false,
+        ).also { event ->
+            event.level.assert().isEqualTo(Level.INFO)
+            event.formattedMessage.assert().contains(
+                "connection peer address; client facts disabled by wow.http.client-facts.enabled=false",
+            )
+            event.formattedMessage.contains("permanently records").assert().isFalse()
+        }
+
+        clientAddressLog(sources = listOf(HostTestApp::class.java))
+            .level.assert().isEqualTo(Level.INFO)
     }
 }
 
