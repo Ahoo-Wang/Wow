@@ -25,14 +25,23 @@ import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.log.HandoffOptions
 import me.ahoo.wow.runtime.node.BackendFactory
+import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.LogGroupBackends
 import me.ahoo.wow.runtime.node.NODE_SERVICE
 import me.ahoo.wow.runtime.node.PlacedStores
+import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.node.accountsManifest
 import me.ahoo.wow.runtime.node.fastNodeOptions
+import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
@@ -309,8 +318,101 @@ class NodeHealthTest : NodeHealthFixtures() {
         val ownership = health.readiness().component(NodeHealth.OWNERSHIP)!!
         ownership.status.assert().isEqualTo(HealthStatus.DOWN)
         ownership.components.single().details["handover"].assert().isEqualTo(true)
+        ownership.components.single().details["missing"].assert().isEqualTo((0 until PARTITIONS).toList())
         leases.down = false
         eventually { health.readiness().status == HealthStatus.UP }
+    }
+
+    private fun startClusterOn(sharedLeases: LeaseStore): Pair<List<ServiceNode>, Map<ServiceNode, NodeHealth>> {
+        val sharedLog = InMemoryEventLog(PARTITIONS)
+        val sharedBackends = BackendFactory {
+            ContextBackends(
+                log = sharedLog,
+                checkpoints = InMemoryCheckpointStore(),
+                leases = sharedLeases,
+                ledger = InMemoryFailureLedger(),
+                snapshots = SnapshotTargets.single(InMemorySnapshotStore()),
+            )
+        }
+        val clusterNodes = listOf("node-1", "node-2").map { id ->
+            ServiceNode(
+                NODE_SERVICE,
+                id,
+                "$id.internal:9090",
+                listOf(account()),
+                accountsManifest(BANK),
+                sharedBackends,
+                channel,
+                options = fastNodeOptions(),
+            ).also {
+                nodes += it
+                channel.bind(it.address, it.forwardHandler)
+            }
+        }
+        val clusterHealths = clusterNodes.associateWith {
+            health(it, HealthOptions(handoverGrace = Duration.ZERO, storeDownAfter = 1.minutes))
+        }
+        return clusterNodes to clusterHealths
+    }
+
+    @Test
+    fun `an unassignable partition that no node can acquire should degrade ownership health and name the missing partition`():
+        Unit = runBlocking {
+        val unassignable = 2
+        val blocked = AtomicInteger(unassignable)
+        val rawLeases = InMemoryLeaseStore()
+        val blockingLeases = object : LeaseStore by rawLeases {
+            override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
+                if (partition == blocked.get()) null else rawLeases.acquire(group, partition, owner, ttl)
+        }
+        val (clusterNodes, clusterHealths) = startClusterOn(blockingLeases)
+        clusterNodes.forEach { it.start() }
+
+        eventually {
+            val ownerships = clusterNodes.map { it.context(BANK).ownership }
+            ownerships.sumOf { it.target.size } == PARTITIONS &&
+                ownerships.flatMap { it.target }.toSet() == (0 until PARTITIONS).toSet() &&
+                ownerships.all {
+                    it.target.isNotEmpty() &&
+                        it.owned == it.target - unassignable &&
+                        it.routes.members.size == 2
+                }
+        }
+        val assigned = clusterNodes.single { unassignable in it.context(BANK).ownership.target }
+        val other = clusterNodes.single { it !== assigned }
+        blockingLeases.owners(assigned.context(BANK).group).map { it.partition }.assert().doesNotContain(unassignable)
+        clusterHealths.values.forEach { it.sample() }
+
+        assertMissingPartition(assigned, clusterHealths.getValue(assigned), unassignable)
+        val otherOwnership = clusterHealths.getValue(other).health().component(NodeHealth.OWNERSHIP)!!
+        otherOwnership.status.assert().isEqualTo(HealthStatus.UP)
+        otherOwnership.components.single().details.containsKey("missing").assert().isFalse()
+
+        blocked.set(-1)
+        eventually { clusterNodes.all { it.context(BANK).ownership.let { o -> o.owned == o.target } } }
+        clusterHealths.values.forEach { h ->
+            val ownership = h.health().component(NodeHealth.OWNERSHIP)!!
+            ownership.status.assert().isEqualTo(HealthStatus.UP)
+            ownership.components.single().details["handover"].assert().isEqualTo(false)
+            ownership.components.single().details.containsKey("missing").assert().isFalse()
+        }
+    }
+
+    private fun assertMissingPartition(assigned: ServiceNode, health: NodeHealth, unassignable: Int) {
+        val ownership = assigned.context(BANK).ownership
+        val expectedStatus = if (ownership.owned.isEmpty()) HealthStatus.DOWN else HealthStatus.DEGRADED
+        val component = health.health().component(NodeHealth.OWNERSHIP)!!
+        val group = component.components.single()
+        component.status.assert().isEqualTo(expectedStatus)
+        group.name.assert().isEqualTo("$NODE_SERVICE/$BANK")
+        group.status.assert().isEqualTo(expectedStatus)
+        group.details["handover"].assert().isEqualTo(true)
+        group.details["missing"].assert().isEqualTo(listOf(unassignable))
+        group.details["share"].assert().isEqualTo(ownership.target.size)
+        group.details["owned"].assert().isEqualTo(ownership.target.size - 1)
+        @Suppress("UNCHECKED_CAST")
+        val leaseStore = group.details[NodeHealth.LEASE_STORE] as Map<String, Any?>
+        leaseStore["status"].assert().isEqualTo("UP")
     }
 
     @Test

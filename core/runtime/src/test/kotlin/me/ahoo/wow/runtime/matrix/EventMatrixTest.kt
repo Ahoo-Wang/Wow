@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.matrix
 
 import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.ManifestCompatibility
 import me.ahoo.wow.runtime.boundedTest
 import me.ahoo.wow.test.matrix.Cell
@@ -62,6 +63,22 @@ class EventMatrixTest {
     @Test
     fun `the known differences name existing cells, each once, each a difference`() = matrix.checkKnown()
 
+    @Test
+    fun `only retired events and new defaulted event fields on an older consumer may answer ValueSkipped`() {
+        val skipping = EventRow.entries.flatMap { row ->
+            EventColumn.entries
+                .filter { expected(row, it) is EventAnswer.ValueSkipped }
+                .map { row to it }
+        }
+        skipping.assert().containsExactlyInAnyOrder(
+            EventRow.OPTIONAL_PROPERTY to EventColumn.PRODUCER_FIRST,
+            EventRow.OPTIONAL_PROPERTY to EventColumn.ROLLING_CONSUMER_N,
+            EventRow.RETIRED to EventColumn.CONSUMER_FIRST,
+            EventRow.RETIRED to EventColumn.ROLLING_CONSUMER_N1,
+            EventRow.RETIRED to EventColumn.FROM_BEGINNING,
+        )
+    }
+
     companion object {
         private val DELIVERED = EventAnswer.Delivered
         private val AFTER_RETRY = EventAnswer.FailedVisibly(Retried.DELIVERED)
@@ -78,16 +95,47 @@ class EventMatrixTest {
          * The answer the contract promises a cell; null for one out of contract. A raised revision parks a consumer
          * whose contract declares an earlier one (#7604): after a retry on N+1 it is delivered (producer first, a
          * consumer on N mid-upgrade). A record older than the consumer's contract is delivered, through the upgrade its
-         * event class carries (#7644).
+         * event class carries (#7644). Explicitly retired events and new defaulted event fields on an older consumer on
+         * N answer [EventAnswer.ValueSkipped] (Art. 10).
          */
         private fun expected(row: EventRow, column: EventColumn): EventAnswer? = when {
             outOfContract(row, column) != null -> null
             column == EventColumn.SAME_N || column == EventColumn.SAME_N1 -> DELIVERED
-            row == EventRow.REVISION || row == EventRow.RENAME_AND_REVISION || row == EventRow.SENSITIVE_ADDED ->
-                when (column) {
-                    EventColumn.PRODUCER_FIRST, EventColumn.ROLLING_CONSUMER_N -> AFTER_RETRY
-                    else -> DELIVERED
-                }
+            row in REVISION_ROWS -> expectedRevision(column)
+            row == EventRow.OPTIONAL_PROPERTY -> expectedOptionalProperty(column)
+            row == EventRow.RETIRED -> expectedRetired(column)
+            else -> DELIVERED
+        }
+
+        private val REVISION_ROWS = setOf(
+            EventRow.REVISION,
+            EventRow.RENAME_AND_REVISION,
+            EventRow.SENSITIVE_ADDED,
+        )
+
+        private fun expectedRevision(column: EventColumn): EventAnswer = when (column) {
+            EventColumn.PRODUCER_FIRST, EventColumn.ROLLING_CONSUMER_N -> AFTER_RETRY
+            else -> DELIVERED
+        }
+
+        private fun expectedOptionalProperty(column: EventColumn): EventAnswer = when (column) {
+            EventColumn.PRODUCER_FIRST -> EventAnswer.ValueSkipped(listOf("n1→n1: field note"))
+            EventColumn.ROLLING_CONSUMER_N ->
+                EventAnswer.ValueSkipped(listOf("n1→n: field note", "n1→n1: field note"))
+
+            else -> DELIVERED
+        }
+
+        private fun expectedRetired(column: EventColumn): EventAnswer = when (column) {
+            EventColumn.CONSUMER_FIRST, EventColumn.FROM_BEGINNING ->
+                EventAnswer.ValueSkipped(listOf("n→n: retired ${EventVersions.ITEM_ADDED}"))
+
+            EventColumn.ROLLING_CONSUMER_N1 -> EventAnswer.ValueSkipped(
+                listOf(
+                    "n→n: retired ${EventVersions.ITEM_ADDED}",
+                    "n→n1: retired ${EventVersions.ITEM_ADDED}",
+                ),
+            )
 
             else -> DELIVERED
         }

@@ -324,8 +324,6 @@ object LogOnlyCatchRules {
     val TRACKED_DEFECTS: Map<Pair<String, String>, TrackedDefect> = mapOf(
         ("$RUNTIME_MAIN/source/TopicSubscriptions.kt" to "tellEarlier") to
             TrackedDefect(1, "tracked by #10347: topic subscription loops do not yet report round failures to health"),
-        ("$RUNTIME_MAIN/source/TopicSubscriptions.kt" to "refresh") to
-            TrackedDefect(1, "tracked by #10347: topic partition refresh loop does not yet report failures to health"),
 
         // One-time or advisory checks whose own failure only logs: nothing asks again, so nobody learns of it.
         ("$CLICKHOUSE_MAIN/ClickHouseServerVersion.kt" to "check") to

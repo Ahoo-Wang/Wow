@@ -128,7 +128,11 @@ class TimerLoopsHealthTest : TimerRunnerFixtures() {
             runner.stopPartition(1)
 
             fatals.failing().assert().isEmpty()
-            advanceRounds(3)
+            // Idle loop suspends without polling while no runner owns a partition (#11354).
+            val polled = loops.single().rounds
+            testScheduler.advanceTimeBy(loops.single().options.pollInterval * 3)
+            testScheduler.runCurrent()
+            loops.single().rounds.assert().isEqualTo(polled)
             fatals.failingLoops.assert().isEmpty()
         }
 

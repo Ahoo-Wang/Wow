@@ -20,15 +20,33 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.ledger.Ledger
+import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.ManifestFragment
+import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.runtime.access.ModelMembership
+import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.ledger.LedgerPublisher
 import me.ahoo.wow.runtime.ledger.LedgerPublishing
+import me.ahoo.wow.runtime.node.ContextNode
 import me.ahoo.wow.runtime.node.NODE_SERVICE
 import me.ahoo.wow.runtime.node.ParkedOps
+import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.node.SourcedSubscription
+import me.ahoo.wow.runtime.node.SubscriptionFactory
+import me.ahoo.wow.runtime.node.accountsManifest
+import me.ahoo.wow.runtime.node.fastNodeOptions
+import me.ahoo.wow.runtime.source.ORDER
+import me.ahoo.wow.runtime.source.ORDER_TOPIC
+import me.ahoo.wow.runtime.subscription.Subscription
+import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.transport.PartitionedSource
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -198,5 +216,78 @@ class FailingLoopsTest : NodeHealthFixtures() {
                 publisher.stop()
             }
             eventually { fatals.failingLoops.isEmpty() }
+        }
+
+    @Test
+    fun `partition refreshes of a topic that keep failing should be named in loops health, until one works`(): Unit =
+        runBlocking {
+            val topics = InMemoryTopics(PARTITIONS).also { it.create(ORDER_TOPIC, PARTITIONS) }
+            val failRefresh = AtomicBoolean(false)
+            val flakySource = object : PartitionedSource by topics {
+                override suspend fun partitions(topic: String): List<Int> {
+                    if (failRefresh.get()) {
+                        throw StorageUnavailableException("The topic metadata cannot be read.")
+                    }
+                    return topics.partitions(topic)
+                }
+            }
+            val manifest = accountsManifest(BANK)
+            val sales = ManifestFragment(
+                "sales",
+                Manifest(
+                    contexts = listOf(
+                        ContextManifest("sales", published = listOf(PublishedManifest("order", ORDER_TOPIC))),
+                    ),
+                ),
+            )
+            val node = ServiceNode(
+                NODE_SERVICE,
+                "node-1",
+                "node-1.internal:9090",
+                listOf(account()),
+                manifest,
+                backends,
+                channel,
+                options = fastNodeOptions(),
+                subscriptions = object : SubscriptionFactory {
+                    override fun subscriptions(context: ContextNode): List<Subscription> = emptyList()
+
+                    override fun sourced(context: ContextNode): List<SourcedSubscription> = listOf(
+                        SourcedSubscription(
+                            Subscription(
+                                "Board.onOrder",
+                                SubscriptionFilter(ORDER.context, setOf(ORDER.name)),
+                                context = BANK,
+                            ) {},
+                            setOf(ORDER),
+                        ),
+                    )
+                },
+                contracts = ContractDirectory(manifest, listOf(sales)),
+                topics = SourceTopics(flakySource, producer = topics, partitionRefreshInterval = 10.milliseconds),
+            ).also {
+                nodes += it
+                channel.bind(it.address, it.forwardHandler)
+            }
+            val health = health(node)
+            node.start()
+            val topicSubs = node.topicSubscriptions.getValue(ORDER_TOPIC)
+            topicSubs.awaitStarted()
+            health.health().status(NodeHealth.LOOPS).assert().isEqualTo(HealthStatus.UP)
+
+            val expectedLoop = "ownership/${topicSubs.group.display}/partition refresh of $ORDER_TOPIC"
+            failRefresh.set(true)
+            eventually {
+                val loops = health.health().component(NodeHealth.LOOPS)!!
+                loops.status == HealthStatus.DEGRADED && loops.components.any { it.name == expectedLoop }
+            }
+            val entry = health.health().component(NodeHealth.LOOPS)!!.components.single { it.name == expectedLoop }
+            entry.status.assert().isEqualTo(HealthStatus.DEGRADED)
+            entry.details["lastError"].assert().isEqualTo(StorageUnavailableException::class.java.name)
+            health.readiness().status.assert().isEqualTo(HealthStatus.UP)
+            health.liveness().status.assert().isEqualTo(HealthStatus.UP)
+
+            failRefresh.set(false)
+            eventually { health.health().component(NodeHealth.LOOPS)!!.status == HealthStatus.UP }
         }
 }

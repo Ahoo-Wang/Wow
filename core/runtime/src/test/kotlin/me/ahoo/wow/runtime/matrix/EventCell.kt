@@ -51,12 +51,14 @@ import me.ahoo.wow.runtime.sink.TopicSink
 import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
+import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -101,8 +103,19 @@ internal class EventCell(private val row: EventRow, private val column: EventCol
     /** What the typed handler received, with the aggregate each came from. */
     private val received = CopyOnWriteArrayList<Pair<AggregateRef, CartEvent>>()
 
-    /** A commit of the row's event: its number, its writer, and what was published of it, as an answer names it. */
-    private class Committed(val n: Int, val writer: Version, val publisher: Version, val published: String)
+    /**
+     * A commit of the row's event: its number, commit pair, writer/publisher, what was published of it, its event name,
+     * and the non-null field names written in its stored body.
+     */
+    private class Committed(
+        val n: Int,
+        val commit: Commit,
+        val writer: Version,
+        val publisher: Version,
+        val published: String,
+        val eventName: String,
+        val writtenFields: Set<String>,
+    )
 
     /** One stream the producer committed: its aggregate, and each commit of the row's event. */
     private class Stream(val ref: AggregateRef) {
@@ -112,6 +125,9 @@ internal class EventCell(private val row: EventRow, private val column: EventCol
     /** What the consumer made of one stream. */
     private sealed interface Outcome {
         data object Delivered : Outcome
+
+        /** The consumer succeeded while skipping [skipped] values (retired events or unmapped defaulted fields). */
+        data class Skipped(val skipped: List<String>) : Outcome
 
         data object Parked : Outcome
 
@@ -137,13 +153,31 @@ internal class EventCell(private val row: EventRow, private val column: EventCol
         for (commit in commits) {
             val n = commands.incrementAndGet()
             val written = producers.getValue(commit.writer).commit(stream.ref, Add(n)) ?: continue
+            val storedEvent = written.events.single()
+            val writtenFields = nonNullFields(WowJson.mapper.readTree(storedEvent.body) as ObjectNode)
             val (record, by) = publish(written, commit, publisher, rowEvent = true)
             val events = record.events.joinToString { "${it.name}@${it.revision}" }.ifEmpty { "nothing" }
             if (by == commit.publisher) {
-                stream.commits += Committed(n, commit.writer, by, "$commit: $events")
+                stream.commits += Committed(
+                    n,
+                    commit,
+                    commit.writer,
+                    by,
+                    "$commit: $events",
+                    storedEvent.name,
+                    writtenFields,
+                )
             } else {
                 publisher = by
-                stream.commits += Committed(n, commit.writer, by, "$commit, published by ${by.key}: $events")
+                stream.commits += Committed(
+                    n,
+                    commit,
+                    commit.writer,
+                    by,
+                    "$commit, published by ${by.key}: $events",
+                    storedEvent.name,
+                    writtenFields,
+                )
             }
         }
         val last = commits.last()
@@ -207,9 +241,14 @@ internal class EventCell(private val row: EventRow, private val column: EventCol
         val broken = outcomes.filterIsInstance<Outcome.Broken>()
         val lost = broken.flatMap { it.lost }
         val altered = broken.flatMap { it.altered }
+        val skipped = outcomes.filterIsInstance<Outcome.Skipped>().flatMap { it.skipped }
         return when {
             lost.isNotEmpty() -> EventAnswer.Lost(lost)
             altered.isNotEmpty() -> EventAnswer.Altered(altered)
+            skipped.isNotEmpty() && retried != null ->
+                EventAnswer.Altered(skipped.map { "skipped alongside parked retry: $it" })
+
+            skipped.isNotEmpty() -> EventAnswer.ValueSkipped(skipped)
             retried == null -> EventAnswer.Delivered
             Outcome.Parked in retried -> EventAnswer.FailedVisibly(Retried.PARKED_AGAIN)
             else -> EventAnswer.FailedVisibly(Retried.DELIVERED)
@@ -218,32 +257,65 @@ internal class EventCell(private val row: EventRow, private val column: EventCol
 
     /**
      * What [consumer], holding contract [version], made of [stream] once its sentinel was handled or the aggregate
-     * parked: delivered when the handler took, once and in order, each event its contract is promised for the stream's
-     * commits ([EventVersions.promised]), its class and its values.
+     * parked: delivered when the handler took, once and in order, each event and written field its contract is
+     * promised for the stream's commits ([EventVersions.promised]), or [Outcome.Skipped] when a retired event or
+     * written field was skipped.
      */
     private suspend fun outcomeOf(consumer: ServiceNode, stream: Stream, version: Version): Outcome {
         eventually { sentinelOf(stream.ref) || consumer.parked.get(SUBSCRIPTION, stream.ref) != null }
         if (consumer.parked.get(SUBSCRIPTION, stream.ref) != null) return Outcome.Parked
-        val promised = stream.commits.mapNotNull { commit ->
-            EventVersions.promised(row, version, commit.writer, commit.publisher, commit.n)?.let { commit to it }
-        }
         val taken = received.filter { it.first == stream.ref && it.second !is CartEvent.Marked }.map { it.second }
-        if (taken == promised.map { it.second }) return Outcome.Delivered
+        val check = StreamCheck()
+        stream.commits.forEach { commit -> checkCommit(stream.ref, version, commit, taken, check) }
+        if (check.lost.isNotEmpty() || check.altered.isNotEmpty()) return Outcome.Broken(check.lost, check.altered)
+        if (taken != check.promised) {
+            throw AssertionError("$row × $column: ${stream.ref} took $taken, promised ${check.promised}")
+        }
+        return if (check.skipped.isNotEmpty()) Outcome.Skipped(check.skipped) else Outcome.Delivered
+    }
+
+    private class StreamCheck {
         val lost = ArrayList<String>()
         val altered = ArrayList<String>()
-        promised.forEach { (commit, event) ->
-            val got = taken.filter { it.n == commit.n }
-            when {
-                got.isEmpty() -> lost += commit.published
-                got.size > 1 -> throw AssertionError("$row × $column: ${stream.ref} took $got for ${commit.published}")
-                got.single() != event -> altered += "${commit.published}: received ${got.single()}, promised $event"
-            }
-        }
-        if (lost.isEmpty() && altered.isEmpty()) {
-            throw AssertionError("$row × $column: ${stream.ref} took $taken, promised ${promised.map { it.second }}")
-        }
-        return Outcome.Broken(lost, altered)
+        val skipped = ArrayList<String>()
+        val promised = ArrayList<CartEvent>()
     }
+
+    private fun checkCommit(
+        ref: AggregateRef,
+        version: Version,
+        commit: Committed,
+        taken: List<CartEvent>,
+        check: StreamCheck,
+    ) {
+        val event = EventVersions.promised(row, version, commit.writer, commit.publisher, commit.n)
+        val got = taken.filter { it.n == commit.n }
+        if (event == null) {
+            if (got.isEmpty()) {
+                check.skipped += "${commit.commit}: retired ${commit.eventName}"
+            } else {
+                check.altered += "${commit.published}: received $got, promised retired"
+            }
+            return
+        }
+        check.promised += event
+        when {
+            got.isEmpty() -> check.lost += commit.published
+            got.size > 1 -> throw AssertionError("$row × $column: $ref took $got for ${commit.published}")
+            got.single() != event -> check.altered += "${commit.published}: received ${got.single()}, promised $event"
+            else -> collectSkippedFields(commit, got.single(), check.skipped)
+        }
+    }
+
+    private fun collectSkippedFields(commit: Committed, receivedEvent: CartEvent, skipped: MutableList<String>) {
+        val receivedTree = WowJson.mapper.valueToTree<ObjectNode>(receivedEvent)
+        commit.writtenFields.filter { !receivedTree.has(it) }.sorted().forEach { field ->
+            skipped += "${commit.commit}: field $field"
+        }
+    }
+
+    private fun nonNullFields(tree: ObjectNode): Set<String> =
+        tree.properties().filter { !it.value.isNull }.map { it.key }.toSet()
 
     private fun sentinelOf(ref: AggregateRef): Boolean =
         received.any { it.first == ref && it.second == CartEvent.Marked(SENTINEL) }

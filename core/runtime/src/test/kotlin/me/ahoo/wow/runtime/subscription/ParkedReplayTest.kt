@@ -135,7 +135,8 @@ class ParkedReplayTest {
                 inner.replace(null, after).also { if (after.ref == cart("x")) xParks.incrementAndGet() }
             }
 
-            before != null && after != null -> {
+            before != null && after != null && before.parkingId != after.parkingId -> {
+                // Only actual reparks change parkingId; background due-scan schedule updates keep the same parkingId (#11308).
                 beforeRepark?.let { racing ->
                     beforeRepark = null
                     racing()
@@ -408,14 +409,16 @@ class ParkedReplayTest {
     @Test
     fun `a replay that fails on an aggregate another writer parked anew meanwhile tells nothing`(): Unit =
         runBlocking {
-            parked(runtime())
+            val runtime = runtime()
+            parked(runtime)
+            passed(runtime)
             val raced = CompletableDeferred<Unit>()
             beforeRepark = {
                 val standing = checkNotNull(inner.parked(ID, cart("x")))
                 ParkedAggregates(inner).repark(standing.token, elsewhere()).changed
                     .assert().isTrue()
-                raced.complete(Unit)
             }
+            afterRepark = { raced.complete(Unit) }
             resolve()
             appender.append("x")
 

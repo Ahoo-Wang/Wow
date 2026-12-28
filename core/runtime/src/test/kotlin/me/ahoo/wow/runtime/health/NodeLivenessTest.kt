@@ -215,6 +215,21 @@ class NodeLivenessTest : NodeHealthFixtures() {
         }.assert().containsExactly(NodeHealth.STALLED_DISPATCHER, NodeHealth.STALLED_DRIVERS)
     }
 
+    /** Only the renewal round's wake starts a reconcile, once every lost gate is marked (#8475, #11340). */
+    private fun reconcileOnWakeOptions() = fastNodeOptions().copyWith(
+        cluster = ClusterOptions(
+            leaseTtl = 10.seconds,
+            renewInterval = 50.milliseconds,
+            memberTtl = 10.seconds,
+            heartbeatInterval = 100.milliseconds,
+            reconcileInterval = 1.minutes,
+            routeRefreshInterval = 100.milliseconds,
+            forwardTimeout = 1.seconds,
+            drainTimeout = 5.seconds,
+            leaseParallelism = PARTITIONS,
+        ),
+    )
+
     @Test
     fun `a reconcile that does not end should fail the liveness, naming its group, until it ends`(): Unit =
         runBlocking {
@@ -223,6 +238,7 @@ class NodeLivenessTest : NodeHealthFixtures() {
             val gate = CompletableDeferred<Unit>()
             val gating = AtomicBoolean()
             val node = node(
+                options = reconcileOnWakeOptions(),
                 backends = backendsOn(steppedLeases(gating, asked, List(PARTITIONS) { gate })),
                 timeSource = time,
             )
@@ -230,7 +246,7 @@ class NodeLivenessTest : NodeHealthFixtures() {
             node.start()
             start(health)
             val ownership = node.context(BANK).ownership
-            eventually { ownership.owned.size == PARTITIONS }
+            eventually { ownership.owned.size == PARTITIONS && ownership.reconcilingFor == null }
             try {
                 // The partitions are lost, and acquiring them again never returns: a store call on wedged drivers.
                 gating.set(true)
@@ -289,22 +305,8 @@ class NodeLivenessTest : NodeHealthFixtures() {
             val asked = List(PARTITIONS) { CompletableDeferred<Unit>() }
             val release = List(PARTITIONS) { CompletableDeferred<Unit>() }
             val gating = AtomicBoolean()
-            val options = fastNodeOptions().copyWith(
-                cluster = ClusterOptions(
-                    leaseTtl = 10.seconds,
-                    renewInterval = 50.milliseconds,
-                    memberTtl = 10.seconds,
-                    heartbeatInterval = 100.milliseconds,
-                    // Only the renewal round's wake starts the reconcile, once every lost gate is marked (#8475).
-                    reconcileInterval = 1.minutes,
-                    routeRefreshInterval = 100.milliseconds,
-                    forwardTimeout = 1.seconds,
-                    drainTimeout = 5.seconds,
-                    leaseParallelism = PARTITIONS,
-                ),
-            )
             val node = node(
-                options = options,
+                options = reconcileOnWakeOptions(),
                 backends = backendsOn(steppedLeases(gating, asked, release)),
                 timeSource = time,
             )

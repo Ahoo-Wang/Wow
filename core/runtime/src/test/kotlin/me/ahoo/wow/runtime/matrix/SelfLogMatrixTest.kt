@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.matrix
 
 import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.boundedTest
 import me.ahoo.wow.test.matrix.Cell
 import me.ahoo.wow.test.matrix.KnownDifference
@@ -38,9 +39,8 @@ import org.junit.jupiter.api.TestFactory
  *   replayed from the log; fitting snapshots preserve every committed value.
  * - A snapshot N wrote of N+1's commit without a property of its event names the property, and N+1 replays the log
  *   instead (#10399).
- * - A retired event committed by a node of N while a node of N+1 already retired it is skipped by N+1's replay and
- *   own-context subscription: held out of contract by #7616 (retire a release after the last producer), and each such
- *   cell asserts that the runtime still answers what that rule accounts for.
+ * - Explicitly retired events on N+1 and new defaulted event fields read by an older node of N answer
+ *   [SelfLogAnswer.ValueSkipped], and ONLY those permitted cells may use that answer (Art. 10).
  */
 class SelfLogMatrixTest {
     private val matrix = Matrix(
@@ -49,12 +49,11 @@ class SelfLogMatrixTest {
         known = KNOWN,
         rule = { row, column, answer ->
             val expected = expected(row, column)
-                ?: throw AssertionError("${row.key} × ${column.key} is out of contract: it answers nothing")
             if (answer != expected) {
                 throw AssertionError("${row.key} × ${column.key}: expected $expected, was $answer")
             }
         },
-        answer = { row, column -> outOfContract(row, column) ?: Cell.Answered(run(row, column)) },
+        answer = { row, column -> Cell.Answered(run(row, column)) },
     )
 
     @TestFactory
@@ -64,6 +63,25 @@ class SelfLogMatrixTest {
     @Test
     fun `the known differences name existing cells, each once, each a difference`() = matrix.checkKnown()
 
+    @Test
+    fun `only retired events and new defaulted event fields on an older node may answer ValueSkipped`() {
+        val skipping = SelfLogRow.entries.flatMap { row ->
+            SelfLogColumn.entries
+                .filter { expected(row, it) is SelfLogAnswer.ValueSkipped }
+                .map { row to it }
+        }
+        skipping.assert().containsExactlyInAnyOrder(
+            SelfLogRow.OPTIONAL_PROPERTY to SelfLogColumn.N_DECIDES_ON_N1,
+            SelfLogRow.OPTIONAL_PROPERTY to SelfLogColumn.N_CACHED_ON_N1,
+            SelfLogRow.OPTIONAL_PROPERTY to SelfLogColumn.N_HANDLES_N1,
+            SelfLogRow.OPTIONAL_PROPERTY_SOURCED to SelfLogColumn.N_DECIDES_ON_N1,
+            SelfLogRow.OPTIONAL_PROPERTY_SOURCED to SelfLogColumn.N_CACHED_ON_N1,
+            SelfLogRow.OPTIONAL_PROPERTY_SOURCED to SelfLogColumn.N_HANDLES_N1,
+            SelfLogRow.RETIRED to SelfLogColumn.N1_DECIDES_ON_N,
+            SelfLogRow.RETIRED to SelfLogColumn.N1_HANDLES_N,
+        )
+    }
+
     companion object {
         /** The cells that answer otherwise on `main`, each with the issue that holds it: none. */
         val KNOWN: List<KnownDifference<SelfLogAnswer>> = emptyList()
@@ -71,40 +89,30 @@ class SelfLogMatrixTest {
         private fun run(row: SelfLogRow, column: SelfLogColumn): SelfLogAnswer =
             runBlocking { SelfLogCell(row, column).answer() }
 
-        private fun expected(row: SelfLogRow, column: SelfLogColumn): SelfLogAnswer? = when {
-            outOfContract(row, column) != null -> null
-            column == SelfLogColumn.N_DECIDES_ON_N1 ||
-                column == SelfLogColumn.N_CACHED_ON_N1 ||
-                column == SelfLogColumn.N_HANDLES_N1 ->
-                if (row.unreadByN) SelfLogAnswer.FailedVisibly else SelfLogAnswer.Delivered
+        private fun expected(row: SelfLogRow, column: SelfLogColumn): SelfLogAnswer = when (column) {
+            SelfLogColumn.N_DECIDES_ON_N1, SelfLogColumn.N_CACHED_ON_N1 -> expectedOnN(row, "n")
+            SelfLogColumn.N_HANDLES_N1 -> expectedOnN(row, "n subscription")
+            SelfLogColumn.N1_DECIDES_ON_N ->
+                if (row == SelfLogRow.RETIRED) {
+                    SelfLogAnswer.ValueSkipped("n1 skipped retired ${SelfLogVersions.ITEM_ADDED}@1")
+                } else {
+                    SelfLogAnswer.Delivered
+                }
+
+            SelfLogColumn.N1_HANDLES_N ->
+                if (row == SelfLogRow.RETIRED) {
+                    SelfLogAnswer.ValueSkipped("n1 subscription skipped retired ${SelfLogVersions.ITEM_ADDED}@1")
+                } else {
+                    SelfLogAnswer.Delivered
+                }
 
             else -> SelfLogAnswer.Delivered
         }
 
-        private fun outOfContract(row: SelfLogRow, column: SelfLogColumn): Cell.OutOfContract? = when {
-            row == SelfLogRow.RETIRED && column == SelfLogColumn.N1_DECIDES_ON_N ->
-                Cell.OutOfContract("an event is retired a release after its last producer: #7616") {
-                    val answer = run(row, column)
-                    val expected = SelfLogAnswer.Lost("n1 skipped retired ${SelfLogVersions.ITEM_ADDED}@1")
-                    if (answer != expected) {
-                        throw AssertionError(
-                            "${row.key} × ${column.key} answers $answer, not $expected, which #7616 accounts for",
-                        )
-                    }
-                }
-
-            row == SelfLogRow.RETIRED && column == SelfLogColumn.N1_HANDLES_N ->
-                Cell.OutOfContract("an event is retired a release after its last producer: #7616") {
-                    val answer = run(row, column)
-                    val expected = SelfLogAnswer.Lost("n1 subscription skipped retired ${SelfLogVersions.ITEM_ADDED}@1")
-                    if (answer != expected) {
-                        throw AssertionError(
-                            "${row.key} × ${column.key} answers $answer, not $expected, which #7616 accounts for",
-                        )
-                    }
-                }
-
-            else -> null
+        private fun expectedOnN(row: SelfLogRow, who: String): SelfLogAnswer = when {
+            row.unreadByN -> SelfLogAnswer.FailedVisibly
+            row.leftOutByN -> SelfLogAnswer.ValueSkipped("$who skipped field note of ${SelfLogVersions.ITEM_ADDED}@1")
+            else -> SelfLogAnswer.Delivered
         }
     }
 }

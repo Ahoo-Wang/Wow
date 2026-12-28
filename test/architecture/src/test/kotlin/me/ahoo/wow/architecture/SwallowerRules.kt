@@ -36,9 +36,6 @@ object SwallowerRules {
     private const val SOURCES = "core/runtime/src/main/kotlin"
     private const val RUNTIME = "$SOURCES/me/ahoo/wow/runtime"
 
-    /** The loops of the subscriptions and the topics, whose rounds are to report as the others' do (#10347). */
-    private const val LATER = "until the loops of the subscriptions and topics report theirs (#10347)"
-
     /** The functions named so, by repository-relative path and name, each with its reason. */
     val QUIETLY: Map<Pair<String, String>, String> = mapOf(
         ("$RUNTIME/health/NodeFatals.kt" to "quietly") to
@@ -58,7 +55,8 @@ object SwallowerRules {
         ("$RUNTIME/node/ServiceNode.kt" to "loop") to "passes on a round of the host's, which handles its failures",
         ("$RUNTIME/snapshot/SnapshotRefreshes.kt" to "snapshot refreshes of \$context") to
             "tells its report itself: a log that does not replay is no failure of the loop",
-        ("$RUNTIME/source/TopicSubscriptions.kt" to "partition refresh of \$topic") to LATER,
+        ("$RUNTIME/source/TopicSubscriptions.kt" to "partition refresh of \$topic") to
+            "reports refresh failures to LoopReport (currentReport.noted/succeeded) inside refresh()",
         ("$RUNTIME/subscription/AggregateLanes.kt" to "attempt watch of \$name") to
             "sweeps the attempts in memory; what fails there ends the loop, the node's liveness",
         ("$RUNTIME/subscription/AggregateLanes.kt" to "loop") to

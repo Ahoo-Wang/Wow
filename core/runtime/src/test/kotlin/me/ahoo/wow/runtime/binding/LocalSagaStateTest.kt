@@ -63,6 +63,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Decision D261 (B.G-5): a saga chain on one node, as the E3 benchmark runs it. The log hands each commit to the
@@ -170,7 +171,7 @@ class LocalSagaStateTest {
         handoffs.assert().isNotEmpty()
         val storeReads = handoffs.sumOf { it.storeReads }
         // Every view of the carts is older than the views' maximum age now.
-        delay(TTL * 2)
+        delay(TTL + 200.milliseconds)
         log.reset()
         snapshots.reset()
 
@@ -198,7 +199,9 @@ class LocalSagaStateTest {
     private companion object {
         const val PARTITIONS = 4
         const val CARTS = 8
-        val TTL = 300.milliseconds
+
+        // Headroom well above CARTS * SlowReturns.HOLD_MILLIS (400 ms) so age eviction never races SlowReturns (#11343).
+        val TTL = 3.seconds
         val CHAIN: WaitPlan = WaitPlan.of(Hop.committed(), Hop.handled("CartSaga.onOrderPlaced"), Hop.committed())
     }
 }

@@ -52,12 +52,12 @@ import kotlin.time.Duration.Companion.seconds
  *   ([NodeFatals]), with the fatal error under `fatal`. Lists any aggregate types recorded in the log stores that the
  *   service's model does not know under [UNMODELLED_LOG_TYPES] without changing its status (#10331).
  * - `ownership`: each lease group the node takes part in (each context's; each topic's it reads):
- * the partitions it owns against its share by HRW, the members, whether a hand-over is in progress,
- *   and the context's lease store. `DOWN` when the lease store is down, when the ownership does not run, or when the
- *   node has owned none of a share that is not empty for [HealthOptions.handoverGrace]; `DEGRADED` when it owns
- *   another set than its share for that long, the lease store failed lately, or the node stepped out of the group for
- *   good (`steppedOut`: after its fatal error, or once its lease renewals ended), forwarding its commands to the
- *   group's other nodes. On a node on standby
+ *   the partitions it owns against its share by HRW, the members, whether a hand-over is in progress, any `missing`
+ *   partitions of its share it does not own, and the context's lease store. `DOWN` when the lease store is down, when
+ *   the ownership does not run, or when the node has owned none of a share that is not empty for
+ *   [HealthOptions.handoverGrace]; `DEGRADED` when it owns another set than its share for that long, the lease store
+ *   failed lately, or the node stepped out of the group for good (`steppedOut`: after its fatal error, or once its
+ *   lease renewals ended), forwarding its commands to the group's other nodes. On a node on standby
  *   ([ServiceNode.standby]), which joins no lease group until it is activated, a group that does not run
  *   is `UP`, marked `standby`: the node serves reads.
  * - `stores`: each event log (one per log group), from the node's own calls, [NodeSampler]'s reads of its heads, and a
@@ -418,28 +418,42 @@ class NodeHealth(
             "members" to ownership.routes.members.size,
             "handover" to (owned != target),
         )
+        missingPartitions(ownership, target, owned)?.let { details["missing"] = it }
         leaseStore?.let { details[LEASE_STORE] = mapOf("status" to it.status.name) + it.details }
         val handover = handoverStatus(name, owned, target)
         val standby = !ownership.isRunning && node.standby
         val steppedOut = ownership.isSteppedOut
-        val status = when {
-            standby -> HealthStatus.UP
-            !ownership.isRunning -> HealthStatus.DOWN
-            // Out of the group for good: the node forwards its commands, its share the other nodes'.
-            steppedOut -> HealthStatus.worst(listOfNotNull(leaseStore?.status, HealthStatus.DEGRADED))
-            else -> HealthStatus.worst(listOfNotNull(leaseStore?.status, handover))
-        }
+        val status = ownershipStatus(ownership.isRunning, standby, steppedOut, leaseStore?.status, handover)
         if (!ownership.isRunning) {
             details["running"] = false
         }
         if (standby) {
             details[STANDBY] = true
         }
-        ownership.fenced.takeIf { it }?.let { details["fenced"] = true }
+        if (ownership.fenced) {
+            details["fenced"] = true
+        }
         if (steppedOut) {
             details["steppedOut"] = true
         }
         return ComponentHealth(name, status, details)
+    }
+
+    private fun missingPartitions(ownership: PartitionOwnership, target: Set<Int>, owned: Set<Int>): List<Int>? =
+        if (ownership.isRunning && !ownership.isSteppedOut) (target - owned).sorted().ifEmpty { null } else null
+
+    private fun ownershipStatus(
+        running: Boolean,
+        standby: Boolean,
+        steppedOut: Boolean,
+        leaseStatus: HealthStatus?,
+        handover: HealthStatus,
+    ): HealthStatus = when {
+        standby -> HealthStatus.UP
+        !running -> HealthStatus.DOWN
+        // Out of the group for good: the node forwards its commands, its share the other nodes'.
+        steppedOut -> HealthStatus.worst(listOfNotNull(leaseStatus, HealthStatus.DEGRADED))
+        else -> HealthStatus.worst(listOfNotNull(leaseStatus, handover))
     }
 
     /** `UP` while [owned] is the [target] or a hand-over is within its grace; see the class description after it. */

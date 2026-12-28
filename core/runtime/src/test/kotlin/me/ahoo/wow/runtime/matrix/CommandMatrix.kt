@@ -117,10 +117,11 @@ sealed interface CommandAnswer {
     data object Parked : CommandAnswer
 
     /**
-     * The receiver committed the command without [property], a value its sender gave: the rule only for a timer a node
-     * of N fires, its stored command read leniently (#7722); anywhere else, what the matrix finds.
+     * The receiver committed the command while skipping [property], a value its sender gave: permitted ONLY for a
+     * timer a node of N fires, its stored command read leniently (#7722, Art. 10 解); anywhere else, what the matrix
+     * finds.
      */
-    data class CommittedWithout(val property: String) : CommandAnswer
+    data class ValueSkipped(val property: String) : CommandAnswer
 
     /** Nothing answered: the receiver decided nothing and refused nothing, a command lost without a word. */
     data object Unanswered : CommandAnswer
