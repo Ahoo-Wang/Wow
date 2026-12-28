@@ -709,7 +709,7 @@ const BUILD_OUTPUTS = {
   'check-runtime-springdoc': 'gradle-build-v1-${{ runner.os }}-springdoc-',
 };
 
-test('each Gradle job of main saves its build outputs, and every run restores them', () => {
+test('each Gradle job of main saves its build outputs, and every run but a dispatch restores them', () => {
   const ci = workflowJobs('ci.yml');
   const onMain =
     "github.event_name == 'push' && github.ref == 'refs/heads/main'";
@@ -739,11 +739,27 @@ test('each Gradle job of main saves its build outputs, and every run restores th
         stage < save,
       `ci.yml:${name} steps are out of order: ${JSON.stringify(order)}`,
     );
+    // The dependency cache is staged from the same Gradle home, before the outputs are pruned.
+    if (name !== 'check-runtime-springdoc') {
+      const roSave = at(
+        'name: Save shared Gradle read-only dependency cache\n',
+      );
+      assert.ok(
+        roSave >= 0 && roSave < stage,
+        `ci.yml:${name} must save the dependency cache (${roSave}) before it stages the build outputs (${stage})`,
+      );
+    }
 
-    assert.doesNotMatch(
-      steps[restore],
-      /^ {8}if:/m,
-      `ci.yml:${name} must restore the build outputs in every run`,
+    // A dispatch retries no test, which is no input of a test task: a pass restored there would hide a flaky test.
+    assert.ok(
+      steps[restore].includes(
+        "\n        if: github.event_name != 'workflow_dispatch'\n",
+      ),
+      `ci.yml:${name} must restore the build outputs in every run but a dispatch`,
+    );
+    assert.ok(
+      steps[restore].includes('\n        id: build-outputs\n'),
+      `ci.yml:${name} build outputs id`,
     );
     assert.ok(
       steps[restore].includes(
@@ -779,10 +795,23 @@ test('each Gradle job of main saves its build outputs, and every run restores th
       steps[mark].includes(` if: ${onMain}\n`),
       `ci.yml:${name} mark guard`,
     );
+    // Without a checkout there is no script to run.
     assert.ok(
-      steps[stage].includes(` if: \${{ !cancelled() && ${onMain} }}\n`),
+      steps[stage].includes(
+        ` if: \${{ !cancelled() && ${onMain} && hashFiles('.github/scripts/gradle-build-outputs.sh') != '' }}\n`,
+      ),
       `ci.yml:${name} stage guard`,
     );
+    for (const line of [
+      '        id: staged-outputs',
+      '        env:',
+      '          JOB_STATUS: ${{ job.status }}',
+      '          RESTORED_KEY: ${{ steps.build-outputs.outputs.cache-matched-key }}',
+    ])
+      assert.ok(
+        steps[stage].includes(`\n${line}\n`),
+        `ci.yml:${name} stage step lacks "${line.trim()}"`,
+      );
     assert.ok(
       steps[save].includes(
         " if: ${{ !cancelled() && steps.staged-outputs.outputs.changed == 'true' }}\n",

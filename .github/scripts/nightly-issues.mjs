@@ -112,7 +112,10 @@ const NEXT =
   'What failed once without a known cause fails again. Find it (CONTRIBUTING.md, "When CI fails") and name it here, in a comment that starts with `Cause:`; ' +
   'the pull request that mends it will do. Green closes this only then, and red opens it again. `Fixes #…` in that pull request closes it at once.';
 
-/** Whether a job was stopped at its time limit. GitHub calls that cancelled, as it does what a newer push stopped. */
+/**
+ * Whether a job was stopped at its time limit. GitHub calls that cancelled, as
+ * it does what a person or a pull request's newer push stopped.
+ */
 const hung = async ({ id, conclusion }, { first }) =>
   conclusion === 'cancelled' &&
   (await first(`check-runs/${id}/annotations`)).some(({ message }) =>
@@ -122,9 +125,9 @@ const hung = async ({ id, conclusion }, { first }) =>
 /**
  * What speaks against a run: each job that failed, in any attempt, as
  * `{ job, attempt, key, began, line }`. `key` is how a report names the run,
- * `line` what it says. `next` is when a newer run began that cancelled this one.
+ * `line` what it says.
  */
-async function failuresOf(run, github, next) {
+async function failuresOf(run, github) {
   const pull = run.event === 'pull_request';
   if (run.run_attempt === 1 && (pull || run.conclusion === 'success'))
     return [];
@@ -157,7 +160,7 @@ async function failuresOf(run, github, next) {
         );
       // What a pull request breaks and mends itself is its own business.
       if (pull && !passed) continue;
-      const stopped = !(job.completed_at >= next) && (await hung(job, github));
+      const stopped = await hung(job, github);
       if (!FAILED.has(job.conclusion) && !stopped) continue;
       const what = `${stopped ? ', stopped at its time limit' : ''}${passed ? ', passed on a re-run' : ''}`;
       const line = `[${plain(job.name)}](${job.html_url}), attempt ${at + 1} of ${key}${what}`;
@@ -271,11 +274,9 @@ async function sweepTests(github) {
       `actions/workflows/ci.yml/runs?event=${event}&created=${encodeURIComponent(`>=${since}`)}&per_page=100`,
       'workflow_runs',
     );
-    for (const [at, run] of runs.entries()) {
+    for (const run of runs) {
       if (run.status !== 'completed') continue;
-      // The newest comes first, and a push to main cancels the one before it.
-      const next = run.event === 'push' ? runs[at - 1]?.created_at : undefined;
-      for (const failure of await failuresOf(run, github, next)) {
+      for (const failure of await failuresOf(run, github)) {
         const { job } = failure;
         if (!job) continue;
         const stopped = job.conclusion === 'cancelled';

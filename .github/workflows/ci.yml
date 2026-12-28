@@ -264,9 +264,12 @@ jobs:
           if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
           fi
-      # What this job's last main run built and tested, pruned to what it used.
+      # What this job's last main run built and tested, pruned to what it used. Not for a dispatch (nightly, release
+      # admission): it turns test retries off, which Gradle does not count as a test's input, so its tests must run
+      # and not be taken from these outputs.
       - name: Restore the build outputs
         id: build-outputs
+        if: github.event_name != 'workflow_dispatch'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.gradle/caches/build-cache-1
@@ -351,7 +354,7 @@ jobs:
           key: ${{ steps.gradle-ro-cache.outputs.cache-primary-key }}
       - name: Stage the build outputs
         id: staged-outputs
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('.github/scripts/gradle-build-outputs.sh') != '' }}
         env:
           JOB_STATUS: ${{ job.status }}
           RESTORED_KEY: ${{ steps.build-outputs.outputs.cache-matched-key }}
@@ -413,9 +416,12 @@ jobs:
           if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
           fi
-      # What this job's last main run built and tested, pruned to what it used.
+      # What this job's last main run built and tested, pruned to what it used. Not for a dispatch (nightly, release
+      # admission): it turns test retries off, which Gradle does not count as a test's input, so its tests must run
+      # and not be taken from these outputs.
       - name: Restore the build outputs
         id: build-outputs
+        if: github.event_name != 'workflow_dispatch'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.gradle/caches/build-cache-1
@@ -433,7 +439,7 @@ jobs:
           "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64" --stacktrace
       - name: Stage the build outputs
         id: staged-outputs
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('.github/scripts/gradle-build-outputs.sh') != '' }}
         env:
           JOB_STATUS: ${{ job.status }}
           RESTORED_KEY: ${{ steps.build-outputs.outputs.cache-matched-key }}
@@ -569,9 +575,12 @@ jobs:
           if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
           fi
-      # What this job's last main run built and tested, pruned to what it used.
+      # What this job's last main run built and tested, pruned to what it used. Not for a dispatch (nightly, release
+      # admission): it turns test retries off, which Gradle does not count as a test's input, so its tests must run
+      # and not be taken from these outputs.
       - name: Restore the build outputs
         id: build-outputs
+        if: github.event_name != 'workflow_dispatch'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.gradle/caches/build-cache-1
@@ -638,7 +647,7 @@ jobs:
           key: ${{ steps.gradle-ro-cache.outputs.cache-primary-key }}
       - name: Stage the build outputs
         id: staged-outputs
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('.github/scripts/gradle-build-outputs.sh') != '' }}
         env:
           JOB_STATUS: ${{ job.status }}
           RESTORED_KEY: ${{ steps.build-outputs.outputs.cache-matched-key }}

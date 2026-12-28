@@ -230,7 +230,8 @@ function copyDistribution(home) {
   );
   const url = /^distributionUrl=(.+)$/m.exec(wrapper)[1].trim();
   const dist = join('wrapper/dists', basename(url, '.zip'));
-  const user = process.env.GRADLE_USER_HOME ?? join(homedir(), '.gradle');
+  // Empty counts as unset, as in the script.
+  const user = process.env.GRADLE_USER_HOME || join(homedir(), '.gradle');
   if (existsSync(join(user, dist)))
     cpSync(join(user, dist), join(home, dist), {
       recursive: true,
@@ -264,8 +265,15 @@ tasks.register('gen', Gen) {
 const java = spawnSync('java', ['-version']).status === 0;
 test(
   'Gradle prunes the entries the last build did not use, and keeps the one it did',
-  { skip: !java && 'no java on the PATH to run Gradle with', timeout: 600_000 },
+  {
+    skip: !java && !process.env.CI && 'no java on the PATH to run Gradle with',
+    timeout: 600_000,
+  },
   () => {
+    assert.ok(
+      java,
+      'java is required on the PATH in CI to run the real-Gradle prune test',
+    );
     withHome({ files: [C], journal: false, real: true }, f => {
       utimesSync(join(f.cache, C), 1, 1);
       copyDistribution(f.home);

@@ -572,7 +572,7 @@ test('a test opens an issue when it was red on main, or passed only on a re-run'
   for (const [what, runs, jobs, expected] of [
     ['a push to main', [ci()], [[HOST]], opened],
     [
-      'one the next push cancelled',
+      'one that was stopped by hand',
       [ci({ conclusion: 'cancelled' })],
       [[HOST, job('Lint', 'cancelled')]],
       opened,
@@ -673,29 +673,38 @@ test('the sweep finds the issue that CONTRIBUTING.md has a person file', async (
   assert.deepEqual(await done(about), ['reopen 5', 'comment 5']);
 });
 
-test('a push to main is asked for a job that hung, but not for those the next push cancelled', async () => {
+test('a push to main reports each job that hung, before or after the next push, but none stopped by hand', async () => {
   const at = time => ({ completed_at: `2026-12-28T${time}Z` });
-  const hung = job('Check (host)', 'cancelled', at('18:55:00'));
   const github = world({
     runs: [
-      ci({ id: 2, status: 'in_progress', created_at: '2026-12-28T18:55:01Z' }),
+      // It waits for the run before it, and cancels none of its jobs.
+      ci({ id: 2, status: 'queued', created_at: '2026-12-28T18:55:01Z' }),
       ci({ conclusion: 'cancelled' }),
     ],
     jobs: {
       1: [
-        [hung, job('Lint', 'cancelled', at('18:55:03')), job(GATE, 'failure')],
+        [
+          job('Check (host)', 'cancelled', at('18:55:00')),
+          job('Check (runtime)', 'cancelled', at('19:14:00')),
+          job('Lint', 'cancelled', at('19:14:01')),
+          job(GATE, 'failure'),
+        ],
       ],
     },
-    hung: ['Check (host)', 'Lint'],
+    hung: ['Check (host)', 'Check (runtime)'],
   });
   await sweep({ ...github, now: NOW, log: () => {} });
   assert.deepEqual(
     github.writes.map(([verb, , , , title]) => [verb, title]),
-    [['create', 'Failing test: the job Check (host)']],
+    [
+      ['create', 'Failing test: the job Check (host)'],
+      ['create', 'Failing test: the job Check (runtime)'],
+    ],
   );
+  // Each of the three is asked for: only the annotation tells which hung.
   assert.equal(
     github.asked.filter(path => path.endsWith('/annotations')).length,
-    1,
+    3,
   );
 });
 
