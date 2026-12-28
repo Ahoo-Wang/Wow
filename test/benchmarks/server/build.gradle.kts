@@ -64,5 +64,6 @@ tasks.test {
     inputs.file(soakSignals).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("soakSignals")
     systemProperty("wow-test.benchmark.soak-signals", projectDir.toPath().relativize(soakSignals.toPath()).toString())
     val benchSignals = file("src/main/kotlin/me/ahoo/wow/benchmark/transfer/BenchSignals.kt")
+    inputs.file(benchSignals).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("benchSignals")
     systemProperty("wow-test.benchmark.bench-signals", projectDir.toPath().relativize(benchSignals.toPath()).toString())
 }

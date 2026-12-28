@@ -107,20 +107,30 @@ architectureTest.configure {
     )
 }
 gradle.projectsEvaluated {
-    val machinePrefixes = listOfNotNull(
-        "<rootDir>" to rootDir.absolutePath,
-        "<rootDir>" to rootDir.canonicalPath,
-        "<gradleUserHome>" to gradle.gradleUserHomeDir.absolutePath,
-        "<gradleUserHome>" to gradle.gradleUserHomeDir.canonicalPath,
-        gradle.gradleHomeDir?.let { "<gradleHome>" to it.absolutePath },
-        gradle.gradleHomeDir?.let { "<gradleHome>" to it.canonicalPath },
-        System.getProperty("java.home")?.takeIf { it.isNotBlank() }?.let { "<javaHome>" to it },
-        System.getProperty("user.home")?.takeIf { it.isNotBlank() }?.let { "<userHome>" to it },
-    ).filter { (_, prefix) -> prefix.length > 1 && File(prefix).parentFile != null }
+    fun pathPrefixes(label: String, rawPath: String?): List<Pair<String, String>> =
+        rawPath?.takeIf { it.isNotBlank() }?.let { raw ->
+            val file = File(raw)
+            listOf(label to file.absolutePath, label to file.canonicalPath)
+        }.orEmpty()
+
+    val machinePrefixes = buildList {
+        add("<rootDir>" to rootDir.absolutePath)
+        add("<rootDir>" to rootDir.canonicalPath)
+        add("<gradleUserHome>" to gradle.gradleUserHomeDir.absolutePath)
+        add("<gradleUserHome>" to gradle.gradleUserHomeDir.canonicalPath)
+        gradle.gradleHomeDir?.let {
+            add("<gradleHome>" to it.absolutePath)
+            add("<gradleHome>" to it.canonicalPath)
+        }
+        addAll(pathPrefixes("<javaHome>", System.getProperty("java.home")))
+        addAll(pathPrefixes("<userHome>", System.getProperty("user.home")))
+        addAll(pathPrefixes("<tmpDir>", System.getProperty("java.io.tmpdir")))
+    }.filter { (_, prefix) -> prefix.length > 1 && File(prefix).parentFile != null }
         .distinctBy { it.second }
         .sortedByDescending { it.second.length }
 
-    val boundaryAfter = charArrayOf('/', '\\', ':', ';', ' ', '"', '\'')
+    val boundaryBefore = charArrayOf('=', ':', ';', ',', '@', ' ', '\t', '\n', '\r', '"', '\'', '[', '(', '/')
+    val boundaryAfter = charArrayOf('/', '\\', ':', ';', ',', ' ', '\t', '\n', '\r', '"', '\'', ']', ')')
     fun redact(value: String): String = machinePrefixes.fold(value) { text, (label, prefix) ->
         var result = text
         var searchFrom = 0
@@ -128,7 +138,7 @@ gradle.projectsEvaluated {
             val index = result.indexOf(prefix, searchFrom)
             if (index < 0) break
             val end = index + prefix.length
-            val beforeOk = index == 0 || !result[index - 1].isLetterOrDigit()
+            val beforeOk = index == 0 || result[index - 1] in boundaryBefore
             val afterOk = end == result.length || result[end] in boundaryAfter
             if (beforeOk && afterOk) {
                 result = result.substring(0, index) + label + result.substring(end)
@@ -148,20 +158,31 @@ gradle.projectsEvaluated {
         rows += listOf(taskPath, kind, escape(key), escape(redact(rawValue))).joinToString("\t")
     }
 
-    // Positive control canaries built from this checkout's real rootDir and gradleUserHomeDir: PortableTestInputsTest
-    // requires PortableTestInputsRules to catch both.
-    record("<canary>", "systemProperty", "canary.rootDir", rootDir.absolutePath)
-    record("<canary>", "systemProperty", "canary.gradleUserHome", gradle.gradleUserHomeDir.absolutePath)
+    fun recordTask(taskPath: String, systemProperties: Map<String, Any?>, jvmArgs: List<String>) {
+        rows += listOf(taskPath, "task", "", "").joinToString("\t")
+        systemProperties.toSortedMap().forEach { (key, rawValue) ->
+            record(taskPath, "systemProperty", key, rawValue?.toString().orEmpty())
+        }
+        jvmArgs.forEachIndexed { index, arg ->
+            record(taskPath, "jvmArg", index.toString(), arg)
+        }
+    }
+
+    // Positive control canaries built from this checkout's real rootDir and gradleUserHomeDir, passed through the
+    // same per-task recorder used for real Test tasks: PortableTestInputsTest requires PortableTestInputsRules to
+    // catch all three.
+    recordTask(
+        taskPath = "<canary>",
+        systemProperties = mapOf(
+            "canary.rootDir" to rootDir.absolutePath,
+            "canary.gradleUserHome" to gradle.gradleUserHomeDir.absolutePath,
+        ),
+        jvmArgs = listOf("-Dcanary.logback=${rootDir.absolutePath}/config/logback.xml"),
+    )
 
     rootProject.allprojects.sortedBy { it.path }.forEach { sub ->
         sub.tasks.withType<Test>().sortedBy { it.name }.forEach { testTask ->
-            rows += listOf(testTask.path, "task", "", "").joinToString("\t")
-            testTask.systemProperties.toSortedMap().forEach { (key, rawValue) ->
-                record(testTask.path, "systemProperty", key, rawValue?.toString().orEmpty())
-            }
-            testTask.jvmArgs.orEmpty().forEachIndexed { index, arg ->
-                record(testTask.path, "jvmArg", index.toString(), arg)
-            }
+            recordTask(testTask.path, testTask.systemProperties, testTask.jvmArgs.orEmpty())
         }
     }
     portableTestInputsSnapshotContent.set(rows.joinToString("\n", postfix = "\n"))
