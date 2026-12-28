@@ -200,11 +200,19 @@ class MongoQueryPartsTest {
         }
         val own = sort("tenant_id" to desc, "state.name" to desc, "aggregate_id" to asc, "version" to desc)
         val keyed = MongoSnapshotDocuments.keyed(own, pinnedTenant = "t")
-        keyed.sort.assert().isEqualTo(sort("state.name" to desc, "_id" to asc, "version" to desc))
+        // Output sort stops at unique `_id`; keyset `afterSort` keeps trailing fields so predicates stay exact.
+        keyed.sort.assert().isEqualTo(sort("state.name" to desc, "_id" to asc))
+        keyed.afterSort.assert().isEqualTo(sort("state.name" to desc, "_id" to asc, "version" to desc))
         // Another field's null is a position like any other.
         keyed.values(listOf("t", null, "a", 1)).assert().isEqualTo(listOf(null, key("a"), 1))
-        // Another tenant's position has no key within this one: the cursor's own sort compares it.
+        // Another tenant's position has no key within this one when sort does not end in (tenant_id, aggregate_id).
         keyed.values(listOf("u", "n", "a", 1)).assert().isNull()
+        // When the own sort ends in (tenant_id, aggregate_id) in one direction, a foreign position keeps its `_id` key
+        // so MongoDB intersects the pinned tenant's `_id` range directly (zero docs scanned when out of range).
+        val defaultSort = sort("tenant_id" to asc, "aggregate_id" to asc)
+        val defaultKeyed = MongoSnapshotDocuments.keyed(defaultSort, pinnedTenant = "t")
+        defaultKeyed.values(listOf("u", "a")).assert()
+            .isEqualTo(listOf(BsonDocument("t", BsonString("u")).append("a", BsonString("a"))))
         // A tenant or an aggregate value that is not a string is an invalid cursor, whichever tenant it names.
         listOf(listOf(1, "n", "a", 1), listOf(null, "n", "a", 1), listOf("t", "n", 2L, 1), listOf("u", "n", null, 1))
             .forEach { values ->

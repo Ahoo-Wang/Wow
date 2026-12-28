@@ -142,6 +142,47 @@ class MongoSnapshotKeysetTest {
     }
 
     @Test
+    fun `trailing sort after aggregateId uses _id without SORT and foreign default cursor scans zero docs`(): Unit =
+        runBlocking {
+            assumeFalse(MongoLogFixture.sharded, "The profiler is not on a mongos.")
+            val type = seededWithHashedShardKey()
+            val storage = MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
+            val binding = checkNotNull(storage.binding(type))
+            val schema = QueryFixtures.schema(type, binding.storage)
+            val namespace = "${MongoLogFixture.DATABASE}.${storage.collection(type.name)}"
+            val expectedAsc = (0 until PER_TENANT).map { "t0/id-%04d".format(it) }
+
+            val withTrailing = listOf(
+                Sort(QueryField("aggregateId"), Sort.Direction.ASC),
+                Sort(QueryField("state.status"), Sort.Direction.DESC),
+            )
+            val (trailingIds, trailingFinds) = profiled(namespace) {
+                walkCursor(binding.backend, schema, TenantIdFilter("t0"), withTrailing)
+            }
+            trailingIds.assert().isEqualTo(expectedAsc)
+            trailingFinds.forEach { find ->
+                find.getString("planSummary").assert().isIn("IXSCAN { _id: 1 }", "IXSCAN { _id: 1 }, IXSCAN { _id: 1 }")
+                find.getBoolean("hasSortStage", false).assert().isFalse()
+                find.get("docsExamined", Number::class.java).toLong().assert().isLessThanOrEqualTo(2L * PAGE + 2L)
+            }
+
+            // Foreign cursor in default order intersects t0's _id range to empty: zero documents scanned.
+            val t1Default = binding.backend.cursor(
+                QueryAdmission.Trusted.cursor(CursorQuery(TenantIdFilter("t1"), size = PAGE), schema),
+            )
+            val (emptyPage, foreignFinds) = profiled(namespace) {
+                binding.backend.cursor(
+                    QueryAdmission.Trusted.cursor(
+                        CursorQuery(TenantIdFilter("t0"), size = PAGE, cursor = t1Default.nextCursor),
+                        schema,
+                    ),
+                )
+            }
+            emptyPage.list.assert().isEmpty()
+            foreignFinds.single().get("docsExamined", Number::class.java).toLong().assert().isEqualTo(0L)
+        }
+
+    @Test
     fun `pinned-tenant list uses _id while unpinned and cross-tenant cursors preserve aggregateId-tenantId order`(): Unit =
         runBlocking {
             assumeFalse(MongoLogFixture.sharded, "The profiler is not on a mongos.")
@@ -236,6 +277,65 @@ class MongoSnapshotKeysetTest {
                 find.getString("planSummary").assert().isIn(scan, "$scan, $scan")
                 find.getBoolean("hasSortStage", false).assert().isFalse()
                 find.get("docsExamined", Number::class.java).toLong().assert().isLessThan(PER_TENANT.toLong() / 3)
+            }
+        }
+
+    @Test
+    fun `declared index naming aggregateId serves pinned-tenant list and cursor in both directions with zero SORT`(): Unit =
+        runBlocking {
+            assumeFalse(MongoLogFixture.sharded, "The profiler is not on a mongos.")
+            val status = QueryField("state.status")
+            val aggId = QueryField("aggregateId")
+            val filter = AndFilter(listOf(TenantIdFilter("t0"), DeletionFilter(DeletionState.ACTIVE)))
+
+            val suites = listOf(
+                Triple(
+                    QueryIndexDeclaration("ix_status_id_asc", listOf("state.status", "aggregateId")),
+                    "IXSCAN { tenant_id: 1, state.status: 1, _id: 1 }",
+                    listOf(listOf(Sort(status, Sort.Direction.ASC), Sort(aggId, Sort.Direction.ASC))),
+                ),
+                Triple(
+                    QueryIndexDeclaration(
+                        "ix_status_id_desc",
+                        listOf("state.status", "aggregateId"),
+                        setOf("aggregateId"),
+                    ),
+                    "IXSCAN { tenant_id: 1, state.status: 1, _id: -1 }",
+                    listOf(
+                        listOf(Sort(status, Sort.Direction.ASC), Sort(aggId, Sort.Direction.DESC)),
+                        listOf(Sort(status, Sort.Direction.DESC), Sort(aggId, Sort.Direction.ASC)),
+                    ),
+                ),
+            )
+            suites.forEach { (declaration, scan, sorts) ->
+                val type = seeded()
+                val storage = MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
+                val binding = checkNotNull(storage.binding(type))
+                val schema = QueryFixtures.schema(type, binding.storage)
+                storage.manageIndexes(
+                    type.name,
+                    MongoQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, listOf(declaration))),
+                )
+                val namespace = "${MongoLogFixture.DATABASE}.${storage.collection(type.name)}"
+                sorts.forEach { sort ->
+                    val (_, listFinds) = profiled(namespace) {
+                        binding.backend.list(
+                            QueryAdmission.Trusted.list(ListQuery(filter, sort = sort, limit = PAGE), schema),
+                        ).toList()
+                    }
+                    listFinds.single().getString("planSummary").assert().isEqualTo(scan)
+                    listFinds.single().getBoolean("hasSortStage", false).assert().isFalse()
+
+                    val (seen, cursorFinds) = profiled(namespace) {
+                        walkCursor(binding.backend, schema, filter, sort)
+                    }
+                    seen.distinct().size.assert().isEqualTo(PER_TENANT)
+                    cursorFinds.forEach { find ->
+                        // Page 1 is 1 IXSCAN; ASC cursor `$or` has 2 branches and nullable DESC `$or` has 3 branches.
+                        find.getString("planSummary").assert().isIn(scan, "$scan, $scan", "$scan, $scan, $scan")
+                        find.getBoolean("hasSortStage", false).assert().isFalse()
+                    }
+                }
             }
         }
 

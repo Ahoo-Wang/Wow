@@ -214,5 +214,24 @@ class MongoPinnedTenantCursorSortTest {
         captured.filterJson.assert()
             .contains("""{"aggregate_id": {"${'$'}gt": "id-0010"}}""")
             .contains("""{"tenant_id": {"${'$'}gt": "t1"}}""")
+
+        // Default order [tenantId ASC, aggregateId ASC] keeps the foreign `_id` key so MongoDB intersects to empty.
+        val defaultForeign = captureKeyset(pinned, emptyList(), after = listOf("t1", "id-0010"))
+        defaultForeign.sortJson.assert().isEqualTo("""{"_id": 1}""")
+        defaultForeign.filterJson.assert().contains("""{"_id": {"${'$'}gt": {"t": "t1", "a": "id-0010"}}}""")
+    }
+
+    @Test
+    fun `pinned-tenant sort drops fields after unique aggregateId from sort while keeping exact keyset filter`() {
+        val pinned = TenantIdFilter("t0")
+        val withTrailing = sort("aggregateId" to Sort.Direction.ASC, "state.status" to Sort.Direction.DESC)
+        val page1 = captureKeyset(pinned, withTrailing, after = null)
+        page1.sortJson.assert().isEqualTo("""{"_id": 1}""")
+
+        val page2 = captureKeyset(pinned, withTrailing, after = listOf("id-0010", "S1", "t0"))
+        page2.sortJson.assert().isEqualTo("""{"_id": 1}""")
+        page2.filterJson.assert()
+            .contains("""{"_id": {"${'$'}gt": {"t": "t0", "a": "id-0010"}}}""")
+            .contains("""{"state.status": {"${'$'}lt": "S1"}}""")
     }
 }

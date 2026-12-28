@@ -152,7 +152,7 @@ class MongoSnapshotQueryBackend internal constructor(
         val match = match(query.query.filter, query)
         val filter = window.after?.let {
             val position = MongoKeyset.checked(sort, it.values)
-            val after = keyed.values(position)?.let { values -> MongoKeyset.after(keyed.sort, values) }
+            val after = keyed.values(position)?.let { values -> MongoKeyset.after(keyed.afterSort, values) }
                 ?: MongoKeyset.after(sort, position)
             Filters.and(match, after)
         } ?: match

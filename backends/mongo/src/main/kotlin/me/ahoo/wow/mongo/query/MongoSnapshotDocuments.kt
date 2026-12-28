@@ -109,24 +109,36 @@ internal object MongoSnapshotDocuments : MongoQueryDocuments {
 
     /**
      * Within [tenantId] the tenant is a constant that orders nothing, so it leaves [sort], and the aggregate ID,
-     * wherever it stands, orders as `_id` does. A position of another tenant has no such key, and so no values: it may
-     * share its aggregate ID with a row of [tenantId], and which of the two comes first only [sort] says.
+     * wherever it stands, orders as `_id` does. Because `_id` is unique within [tenantId], any sort field after it
+     * breaks no ties and leaves [MongoKeyedSort.sort] so `_id` or a declared index ending in `_id` gives the order;
+     * [MongoKeyedSort.afterSort] keeps those trailing fields so keyset comparisons stay exact even if a document's
+     * trailing field changed between pages. A position of another tenant keeps the across-tenants `_id` key when
+     * [sort] ends with `(tenant_id, aggregate_id)` in one direction (so an empty `_id` range scans nothing), and falls
+     * back to [sort] otherwise.
      */
     private fun keyedWithin(tenantId: String, sort: List<Sort>): MongoKeyedSort {
         val tenant = sort.indexOfFirst { it.field.path == TENANT_ID }
         val aggregate = sort.indexOfFirst { it.field.path == AGGREGATE_ID }
         val identity = listOf(tenant, aggregate).filter { it >= 0 }
+        val acrossTenantTail = tenant >= 0 && tenant == sort.size - 2 && aggregate == sort.size - 1 &&
+            sort[tenant].direction == sort[aggregate].direction
 
-        // The sort and its position values change alike, so they stay aligned.
+        // The keyset sort and its position values change alike, so they stay aligned.
         fun <T> List<T>.onKey(key: (T) -> T): List<T> =
             mapIndexed { index, item -> if (index == aggregate) key(item) else item }
                 .filterIndexed { index, _ -> index != tenant }
-        return MongoKeyedSort(sort.onKey { it.copy(field = QueryField(ID)) }) { values ->
+
+        val afterSort = sort.onKey { it.copy(field = QueryField(ID)) }
+        val idIndex = afterSort.indexOfFirst { it.field.path == ID }
+        val orderSort = if (idIndex >= 0) afterSort.take(idIndex + 1) else afterSort
+        return MongoKeyedSort(orderSort, afterSort) { values ->
             if (identity.any { values[it] !is String }) throw QueryViolation.InvalidCursor.rejection()
-            if (tenant >= 0 && values[tenant] != tenantId) {
-                null
-            } else {
-                values.onKey { MongoSnapshotStore.keyOf(tenantId, it as String) }
+            when {
+                tenant < 0 || values[tenant] == tenantId ->
+                    values.onKey { MongoSnapshotStore.keyOf(tenantId, it as String) }
+                acrossTenantTail ->
+                    values.onKey { MongoSnapshotStore.keyOf(values[tenant] as String, it as String) }
+                else -> null
             }
         }
     }
@@ -229,10 +241,16 @@ internal interface MongoQueryDocuments {
 }
 
 /**
- * A query's sort as MongoDB sorts by it ([sort]), and the position values of a cursor's own sort as that sort's
- * ([values]): null for a position [sort] cannot compare, which the cursor's own sort then does.
+ * A query's sort as MongoDB sorts by it ([sort]), the keyset sort its position values align to ([afterSort], which may
+ * retain fields after a unique `_id` so keyset predicates remain exact), and the position values of a cursor's own
+ * sort as [afterSort]'s ([values]): null for a position [afterSort] cannot compare, which the cursor's own sort then
+ * does.
  */
-internal class MongoKeyedSort(val sort: List<Sort>, val values: (List<Any?>) -> List<Any?>?)
+internal class MongoKeyedSort(
+    val sort: List<Sort>,
+    val afterSort: List<Sort> = sort,
+    val values: (List<Any?>) -> List<Any?>?,
+)
 
 /** [filter] within [scope], when there is one. */
 internal fun scoped(filter: Bson, scope: Bson?): Bson = scope?.let { Filters.and(it, filter) } ?: filter
