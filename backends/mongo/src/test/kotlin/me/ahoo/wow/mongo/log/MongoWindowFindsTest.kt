@@ -39,6 +39,16 @@ class MongoWindowFindsTest {
     }
 
     @Test
+    fun `a window's cursor batchSize defaults to its full size and honors explicit maxBatchSize bounds`() {
+        MongoWindow(partition = 0, last = 0, end = 32).batchSize.assert().isEqualTo(32)
+        MongoWindow(partition = 0, last = 0, end = 120).batchSize.assert().isEqualTo(120)
+        MongoWindow(partition = 0, last = 0, end = 500).batchSize.assert().isEqualTo(500)
+        MongoWindow(partition = 0, last = 0, end = 500, maxBatchSize = 16).batchSize.assert().isEqualTo(16)
+        MongoWindow(partition = 0, last = 0, end = 500, maxBatchSize = 64).batchSize.assert().isEqualTo(64)
+        MongoWindow(partition = 0, last = 0, end = 500, maxBatchSize = 0).batchSize.assert().isEqualTo(1)
+    }
+
+    @Test
     fun `the elected primary is the member and the election that made it one, and none while none is known`() {
         val first = ObjectId()
         val second = ObjectId()

@@ -123,11 +123,21 @@ class MongoTailWindowTest {
                 val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1, options = options)
                     .also { it.createSchema() }
                 val type = AggregateType(context, "order")
+                // Warm cursor batchSize past cold-start slow-start (16 -> 32 -> 64 -> 120) with three single-stream reads.
+                var after = 0L
+                for (w in 1..3) {
+                    log.append(stream(type, "w$w"))
+                    after = withTimeout(TAIL_TIMEOUT_MS) {
+                        log.tail(0, after = after).take(1).toList()
+                    }.single().position.sequence
+                }
                 val appended = (1..LARGE_WINDOW).map { n -> stream(type, "s$n") }
                 log.appendAll(appended.map { Append.of(it) })
                 sent.clear()
                 replies.clear()
-                val tailed = withTimeout(TAIL_TIMEOUT_MS) { log.tail(0).take(LARGE_WINDOW).toList() }
+                val tailed = withTimeout(TAIL_TIMEOUT_MS) {
+                    log.tail(0, after = after).take(LARGE_WINDOW).toList()
+                }
                 tailed.map { it.stream.ref.id }.assert().containsExactlyElementsOf(appended.map { it.ref.id })
                 replies.assert().contains(LARGE_WINDOW)
                 sent.assert().contains("find").doesNotContain("aggregate", "getMore")
