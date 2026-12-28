@@ -120,7 +120,7 @@ internal object WrittenModelWalkHelpers {
         return Node.Enum(
             type,
             constants.map { constant ->
-                val key = attempt { writer.valueToTree<JsonNode>(mapOf(constant to 0)).propertyNames().single() }
+                val key = attempt { writer.valueToTree<JsonNode>(mapOf(constant to 0)).propertyNames().singleOrNull() }
                     ?: return Node.Scalar(type, writing.findKeySerializer(type, null).javaClass.name)
                 Node.EnumValue(constant.name, key, Node.JsonKind.STRING)
             },

@@ -274,12 +274,12 @@ internal object DeclaredTypeVariants {
             }?.let { Sample(it, inner.trusted) }
             Collection::class.java.isAssignableFrom(raw) || raw == Iterable::class.java -> {
                 val list = DeclaredTypeSamples.emptyContainer(containerType) as? MutableCollection<Any?> ?: return null
-                attempt { list.add(inner.value) }?.let { Sample(list, inner.trusted) }
+                ProbeContainers.tryMutate { list.add(inner.value) }?.let { Sample(list, inner.trusted) }
             }
             Map::class.java.isAssignableFrom(raw) -> {
                 val map = DeclaredTypeSamples.emptyContainer(containerType) as? MutableMap<Any?, Any?> ?: return null
                 val key = StateSnapshotProbe.mapKeyFor(containerType.keyType)
-                attempt { map[key] = inner.value }?.let { Sample(map, inner.trusted) }
+                ProbeContainers.tryMutate { map[key] = inner.value }?.let { Sample(map, inner.trusted) }
             }
             else -> null
         }
@@ -374,8 +374,12 @@ internal object DeclaredTypeVariants {
             }
             is AnnotatedField -> attempt {
                 setter.annotated.isAccessible = true
-                (setter.annotated.get(owner.value) as MutableMap<Any?, Any?>)[key] = entry.value
-                true
+                setter.annotated.get(owner.value) as? MutableMap<Any?, Any?>
+            }?.let { map ->
+                ProbeContainers.tryMutate {
+                    map[key] = entry.value
+                    true
+                }
             }
             else -> null
         } ?: return null

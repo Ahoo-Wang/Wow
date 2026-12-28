@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonSetter
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.Nulls
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
@@ -31,6 +32,14 @@ import me.ahoo.wow.manifest.tools.probe.StateRoundTripProbe
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DatabindException
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.node.ObjectNode
+import java.lang.reflect.InvocationTargetException
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.time.Duration
@@ -615,6 +624,95 @@ class StateRoundTripProbeTest {
         var labels: TreeMap<Mode, String?> = TreeMap()
     }
 
+    /** Fails with a non-MismatchedInput DatabindException when `note` was omitted by `@JsonInclude`. */
+    class DatabindFailingDeserializer : ValueDeserializer<DatabindFailingState>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): DatabindFailingState {
+            val tree = p.readValueAsTree<ObjectNode>()
+            if (!tree.has("note")) {
+                throw DatabindException.from(p, "note was omitted by @JsonInclude")
+            }
+            return DatabindFailingState().apply { note = tree.get("note").asString() }
+        }
+    }
+
+    @JsonDeserialize(using = DatabindFailingDeserializer::class)
+    class DatabindFailingState {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var note: String = "init"
+    }
+
+    /** Throws a non-Jackson RuntimeException during readValue when `note` was omitted. */
+    class UnexpectedFailureDeserializer : ValueDeserializer<UnexpectedFailureState>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UnexpectedFailureState {
+            val tree = p.readValueAsTree<ObjectNode>()
+            if (!tree.has("note")) {
+                error("unexpected non-Jackson read failure")
+            }
+            return UnexpectedFailureState().apply { note = tree.get("note").asString() }
+        }
+    }
+
+    @JsonDeserialize(using = UnexpectedFailureDeserializer::class)
+    class UnexpectedFailureState {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var note: String = "init"
+    }
+
+    /** Fails with a non-MismatchedInput DatabindException wrapping another JacksonException when `note` was omitted. */
+    class NestedJacksonFailureDeserializer : ValueDeserializer<NestedJacksonFailureState>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): NestedJacksonFailureState {
+            val tree = p.readValueAsTree<ObjectNode>()
+            if (!tree.has("note")) {
+                throw DatabindException.from(p, "outer", DatabindException.from(p, "inner"))
+            }
+            return NestedJacksonFailureState().apply { note = tree.get("note").asString() }
+        }
+    }
+
+    @JsonDeserialize(using = NestedJacksonFailureDeserializer::class)
+    class NestedJacksonFailureState {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var note: String = "init"
+    }
+
+    class NullableParamNonEmptyState(val id: String, note: String?) {
+        @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var note: String = requireNotNull(note)
+    }
+
+    class GuardedMapContentState(val id: String = "i", labels: Map<String, String> = mapOf("k" to "v")) {
+        init {
+            require(labels.isNotEmpty())
+        }
+
+        @get:JsonInclude(content = JsonInclude.Include.NON_EMPTY)
+        var labels: Map<String, String> = labels
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_ARRAY)
+    sealed interface WrapperArrayProbeShape {
+        class OmittedNote(val id: String, note: String?) : WrapperArrayProbeShape {
+            @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+            var note: String = requireNotNull(note)
+        }
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    sealed interface WrapperObjectProbeShape {
+        class OmittedNote(val id: String, note: String?) : WrapperObjectProbeShape {
+            @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+            var note: String = requireNotNull(note)
+        }
+    }
+
+    class GuardedCreatorCandidateState(val id: String = "i", status: String = "OPEN") {
+        init {
+            require(status.isNotEmpty())
+        }
+
+        var status: String = status
+    }
+
     private inline fun <reified T : Any> slot(property: KMutableProperty1<T, *>): StateRoundTripProbe.Slot {
         val owner = T::class.java
         val declaring = property.javaField!!.declaringClass
@@ -1046,5 +1144,72 @@ class StateRoundTripProbeTest {
         }
         completeState(EnumMapContentNullsSkipState::class.java).exceptionOrNull().assert().isNotNull()
         completeState(TreeMapContentNullsSkipState::class.java).exceptionOrNull().assert().isNotNull()
+    }
+
+    @Test
+    fun `lostInRoundTrip treats non-MismatchedInput JacksonException as loss, preserves ValueInstantiationException, and surfaces unexpected errors (#11565)`() {
+        StateRoundTripProbe.losesSuppressed(slot(DatabindFailingState::note), Suppressed.EMPTY).assert().isTrue()
+        StateRoundTripProbe.losesSuppressed(slot(NestedJacksonFailureState::note), Suppressed.EMPTY).assert().isTrue()
+        StateRoundTripProbe.losesSuppressed(slot(NullableParamNonEmptyState::note), Suppressed.EMPTY).assert().isTrue()
+        StateRoundTripProbe.losesContentSuppressed(slot(GuardedMapContentState::labels), Suppressed.EMPTY)
+            .assert().isTrue()
+        StateRoundTripProbe.losesSuppressed(slot(WrapperArrayProbeShape.OmittedNote::note), Suppressed.EMPTY)
+            .assert().isTrue()
+        StateRoundTripProbe.losesSuppressed(slot(WrapperObjectProbeShape.OmittedNote::note), Suppressed.EMPTY)
+            .assert().isTrue()
+
+        val failingBaselineSlot = StateRoundTripProbe.Slot(
+            ownerType = StateJson.mapper.constructType(DatabindFailingState::class.java),
+            valueType = StateJson.mapper.constructType(String::class.java),
+            kotlinType = null,
+            nullable = false,
+            read = { (it as DatabindFailingState).note },
+            make = { value -> DatabindFailingState().apply { note = value as String } },
+            baseline = { DatabindFailingState().apply { note = "" } },
+        )
+        StateRoundTripProbe.losesSuppressed(failingBaselineSlot, Suppressed.EMPTY).assert().isFalse()
+
+        StateRoundTripProbe.losesSuppressed(slot(GuardedCreatorCandidateState::status), Suppressed.EMPTY)
+            .assert().isFalse()
+
+        assertThrows<IllegalStateException> {
+            StateRoundTripProbe.losesSuppressed(slot(UnexpectedFailureState::note), Suppressed.EMPTY)
+        }
+
+        val stringType = StateJson.mapper.constructType(String::class.java)
+        val uninitReadSlot = StateRoundTripProbe.Slot(
+            ownerType = StateJson.mapper.constructType(LateinitNonEmpty::class.java),
+            valueType = stringType,
+            kotlinType = null,
+            nullable = false,
+            read = { (it as LateinitNonEmpty).note },
+            make = { value -> LateinitNonEmpty().apply { note = value as String } },
+            baseline = { LateinitNonEmpty().apply { note = "init" } },
+        )
+        StateRoundTripProbe.losesSuppressed(uninitReadSlot, Suppressed.EMPTY).assert().isTrue()
+
+        val directThrowReadSlot = StateRoundTripProbe.Slot(
+            ownerType = StateJson.mapper.constructType(AbsentCandidates::class.java),
+            valueType = stringType,
+            kotlinType = null,
+            nullable = true,
+            read = { error("unexpected read-back failure") },
+            make = { value -> AbsentCandidates().apply { plainNullable = value as String? } },
+        )
+        assertThrows<IllegalStateException> {
+            StateRoundTripProbe.losesSuppressed(directThrowReadSlot, Suppressed.NULL)
+        }
+
+        val wrappedThrowReadSlot = StateRoundTripProbe.Slot(
+            ownerType = StateJson.mapper.constructType(AbsentCandidates::class.java),
+            valueType = stringType,
+            kotlinType = null,
+            nullable = true,
+            read = { throw InvocationTargetException(IllegalStateException("wrapped read-back failure")) },
+            make = { value -> AbsentCandidates().apply { plainNullable = value as String? } },
+        )
+        assertThrows<InvocationTargetException> {
+            StateRoundTripProbe.losesSuppressed(wrappedThrowReadSlot, Suppressed.NULL)
+        }
     }
 }

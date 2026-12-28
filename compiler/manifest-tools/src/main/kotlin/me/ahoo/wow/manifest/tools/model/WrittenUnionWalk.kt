@@ -16,7 +16,11 @@ package me.ahoo.wow.manifest.tools.model
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.jsontype.TypeIdResolver
 import tools.jackson.databind.jsontype.TypeSerializer
+import tools.jackson.databind.jsontype.impl.ClassNameIdResolver
+import tools.jackson.databind.jsontype.impl.SimpleNameIdResolver
+import tools.jackson.databind.jsontype.impl.TypeNameIdResolver
 import tools.jackson.databind.ser.bean.UnwrappingBeanSerializer
 import tools.jackson.databind.util.NameTransformer
 import kotlin.reflect.KType
@@ -98,7 +102,7 @@ internal class WrittenUnionWalk(private val scope: WalkScope, private val walk: 
         val readTypeDeser = typeDeserializerOf(type, readProperty, owner)
         val resolvedBranches = branches.map { branch ->
             val target = branch.name?.let { name ->
-                attempt { readTypeDeser?.typeIdResolver?.typeFromId(scope.reading, name)?.rawClass }
+                askResolver(readTypeDeser?.typeIdResolver) { it.typeFromId(scope.reading, name)?.rawClass }
             }
             val branchReader = customReaderOf(branch.node.type)
             val sameCustomReader = branchReader != null && target != null &&
@@ -165,7 +169,7 @@ internal class WrittenUnionWalk(private val scope: WalkScope, private val walk: 
         // With the type's arguments bound, as a value of `Result<Money>` is an `Ok<Money>`.
         val specialized = attempt { writing.typeFactory.constructSpecializedType(type, leaf) }
             ?: writing.constructType(leaf)
-        val name = typed?.typeIdResolver?.let { attempt { it.idFromValueAndType(writing, null, leaf) } }
+        val name = idOf(typed?.typeIdResolver, leaf)
         if (leaf in scope.unwrappedClasses) {
             return@map Node.Branch(name, Node.Unknown(specialized, "", "a value that unwraps a value of its own class"))
         }
@@ -178,6 +182,27 @@ internal class WrittenUnionWalk(private val scope: WalkScope, private val walk: 
             branchOf(specialized, property, serializer, readProperty, kotlin)
         }
         Node.Branch(name, node)
+    }
+
+    /** The id [leaf] is written with; null when only a value would tell it to a custom resolver. */
+    private fun idOf(resolver: TypeIdResolver?, leaf: Class<*>): String? =
+        askResolver(resolver) { it.idFromValueAndType(writing, null, leaf) }
+
+    /**
+     * What [block] learns from [resolver]. A custom one may throw [NullPointerException] or [IllegalStateException]
+     * when asked for an id without a value, or for a class where it only writes ids (`TypeIdResolverBase.typeFromId`):
+     * null then. From one of Jackson's own, either is a defect and propagates.
+     */
+    private fun <T> askResolver(resolver: TypeIdResolver?, block: (TypeIdResolver) -> T?): T? = when (resolver) {
+        null -> null
+        is TypeNameIdResolver, is SimpleNameIdResolver, is ClassNameIdResolver -> attempt { block(resolver) }
+        else -> try {
+            attempt { block(resolver) }
+        } catch (_: NullPointerException) {
+            null
+        } catch (_: IllegalStateException) {
+            null
+        }
     }
 
     /** The runtime class's serializer as the writer finds it for [property], unwrapped where the walk is in such a value. */

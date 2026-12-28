@@ -183,7 +183,7 @@ internal object DeclaredTypeLeafVariants {
     @Suppress("UNCHECKED_CAST")
     private fun buildSingleEntryMap(type: JavaType, key: Any?, value: Any?): Any? {
         val map = DeclaredTypeSamples.emptyContainer(type) as? MutableMap<Any?, Any?> ?: return null
-        return attempt {
+        return ProbeContainers.tryMutate {
             map[key] = value
             map
         }

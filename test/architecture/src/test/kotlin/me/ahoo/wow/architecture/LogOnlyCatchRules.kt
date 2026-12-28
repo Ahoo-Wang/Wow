@@ -437,12 +437,6 @@ object LogOnlyCatchRules {
             TrackedDefect(1, "tracked by #11565: observer start failure only logs and returns Observation.NONE"),
         ("$QUERY_MAIN/observe/QueryObserver.kt" to "isolated") to
             TrackedDefect(1, "tracked by #11565: observer callback failure (incl. audit/metrics) only logs"),
-
-        // Build tooling: the build is not told what it could not look at.
-        ("$TOOLS_MAIN/model/PropertyWriting.kt" to "attempt") to
-            TrackedDefect(1, "tracked by #11565: any exception reads as Jackson's refusal; the build does not name it"),
-        ("$TOOLS_MAIN/probe/StateRoundTripProbe.kt" to "lostInRoundTrip") to
-            TrackedDefect(1, "tracked by #11565: a state whose reading throws is judged as losing nothing, untold"),
     )
 
     private val FUNCTION = Regex(

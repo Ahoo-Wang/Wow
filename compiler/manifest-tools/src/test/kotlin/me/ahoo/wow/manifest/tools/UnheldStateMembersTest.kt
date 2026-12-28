@@ -988,6 +988,52 @@ class UnheldStateMembersTest {
         var tags: List<String> = emptyList()
     }
 
+    class GuardedSetterBesideNonEmpty(val id: String = "i") {
+        private var _status: String = "OPEN"
+        var status: String
+            get() = _status
+            set(value) {
+                require(value.isNotEmpty())
+                _status = value
+            }
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var tags: List<String> = emptyList()
+    }
+
+    class GuardedInitMapBesideNonEmpty(
+        val id: String = "i",
+        lines: Map<String, String> = mapOf("a" to "b"),
+    ) {
+        init {
+            require(lines.isNotEmpty())
+        }
+
+        private var _lines: Map<String, String> = lines
+        val lines: Map<String, String> get() = _lines
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var tags: List<String> = emptyList()
+    }
+
+    class GuardedSetterMapBesideNonEmpty(val id: String = "i") {
+        private var _lines: Map<String, String> = mapOf("a" to "b")
+        var lines: Map<String, String>
+            get() = _lines
+            set(value) {
+                require(value.isNotEmpty())
+                _lines = value
+            }
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var tags: List<String> = emptyList()
+    }
+
+    class NullableParamNonEmpty(val id: String, note: String?) {
+        @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var note: String = requireNotNull(note)
+    }
+
     // --- #9291 fixtures ---
 
     class CreatorBackedNonNull(val id: String = "i", banner: String? = "WELCOME") {
@@ -1425,6 +1471,14 @@ class UnheldStateMembersTest {
 
         complete(ClassLevelNonEmptyHarmlessTags::class.java).exceptionOrNull().assert().isNull()
         complete(GuardedInitBesideNonEmpty::class.java).exceptionOrNull().assert().isNull()
+        complete(GuardedSetterBesideNonEmpty::class.java).exceptionOrNull().assert().isNull()
+        complete(GuardedInitMapBesideNonEmpty::class.java).exceptionOrNull().assert().isNull()
+        complete(GuardedSetterMapBesideNonEmpty::class.java).exceptionOrNull().assert().isNull()
+        UnheldStateMembers.problems("s", NullableParamNonEmpty::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("note" to Why.PARTIAL_INCLUDE))
+        complete(NullableParamNonEmpty::class.java).exceptionOrNull()
+            .assert().isInstanceOf(IllegalStateException::class.java)
     }
 
     @Test
