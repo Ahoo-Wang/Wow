@@ -187,13 +187,21 @@ export interface KeyedActionRunner extends ActionRunner {
 }
 
 /**
- * Where a failure the runner reports happened.
+ * Where a failure the runner reports happened. Also used when an action form
+ * field's `optionsFor` resolver fails (`operation`:
+ * `<action id>.optionsFor.<field>`, `key`: the first target record).
  * @experimental
  */
 export interface ActionFailureContext {
-  /** The record the command failed, or went unanswered, for. */
+  /**
+   * The record the command failed, or went unanswered, for. For `optionsFor`
+   * failures over a bulk selection, the first target record.
+   */
   key: RecordKey;
-  /** `BulkRun.operation`, else its title. */
+  /**
+   * `BulkRun.operation`, else its title. For `optionsFor` failures,
+   * `<action id>.optionsFor.<field>`.
+   */
   operation: string;
 }
 

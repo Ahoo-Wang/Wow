@@ -109,6 +109,8 @@ export interface RecordActionsOptions {
   /**
    * Told of what a command threw on a record, as it was thrown — not of an
    * action's own refusal, nor of an abort (`ActionRunnerOptions.onError`).
+   * Also told when an `ActionFormField.optionsFor` resolver fails (`operation`:
+   * `<action id>.optionsFor.<field>`, `key`: the first target record).
    */
   onError?(error: unknown, context: ActionFailureContext): void;
   /**

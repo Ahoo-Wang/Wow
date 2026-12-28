@@ -733,7 +733,9 @@ type DateCapableChartType = {
 const NAMING = CHART_TYPES.filter(
   (type): type is DateCapableChartType => CUT_PERIOD[type],
 );
-const NON_DATE_TYPES = CHART_TYPES.filter(type => !CUT_PERIOD[type]);
+const NON_DATE_TYPES = CHART_TYPES.filter(
+  (type): type is Exclude<ChartType, DateCapableChartType> => !CUT_PERIOD[type],
+);
 
 const monthRows = (
   extra: Record<string, unknown> = {},
