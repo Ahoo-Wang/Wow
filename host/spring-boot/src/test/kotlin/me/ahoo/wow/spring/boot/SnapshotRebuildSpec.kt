@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.spring.boot
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -24,29 +25,39 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
+import me.ahoo.wow.manifest.FunctionManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.SnapshotManifest
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.SubscriptionKind
+import me.ahoo.wow.manifest.SubscriptionManifest
+import me.ahoo.wow.manifest.SubscriptionSource
 import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.runtime.access.ModelMembership
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
+import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.cluster.ClusterOptions
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.node.BackendFactory
+import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.Routing
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.ServiceNodeOptions
 import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
 import me.ahoo.wow.runtime.snapshot.SnapshotOptions
+import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.store.StoreLayout
 import me.ahoo.wow.runtime.store.StoreTypes
 import me.ahoo.wow.runtime.subscription.RetryPolicy
@@ -67,6 +78,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
@@ -94,6 +106,9 @@ abstract class SnapshotRebuildSpec {
     private val channel = LoopbackClusterChannel()
     private val nodes = ConcurrentHashMap<String, ServiceNode>()
 
+    /** Invocations of the counting saga registered on every node: rebuilds, switches and copy backfills never replay it. */
+    private val sagaInvocations = AtomicInteger()
+
     @AfterEach
     fun stopNodes(): Unit = runBlocking {
         nodes.values.forEach { it.stop() }
@@ -104,7 +119,7 @@ abstract class SnapshotRebuildSpec {
     fun `a raised state revision rebuilds the snapshots in place`(): Unit = runBlocking {
         val first = start("node-1", revision = 1)
         IDS.forEach { id -> repeat(2) { add(first, id, 2) } }
-        eventually { IDS.all { snapshot(A, it)?.version == 2 } }
+        eventually { IDS.all { snapshot(A, it)?.version == 2 } && sagaInvocations.get() == IDS.size * 2 }
         IDS.forEach { snapshot(A, it)!!.assertCounter(revision = 1, version = 2, total = 4, adds = 0) }
         first.stop()
 
@@ -147,6 +162,9 @@ abstract class SnapshotRebuildSpec {
         IDS.drop(1).forEach { snapshot(A, it)!!.assertCounter(revision = 2, version = 2, total = 4, adds = 2) }
         second.snapshotStatus.rebuilding(type).assert().isFalse()
         second.snapshotStatus.rebuilding(AggregateType(context, "unknown")).assert().isFalse()
+        // The counting saga saw only the one new commit, never replaying the ten events from before the rebuild.
+        eventually { sagaInvocations.get() == IDS.size * 2 + 1 }
+        sagaInvocations.get().assert().isEqualTo(IDS.size * 2 + 1)
     }
 
     @Test
@@ -207,7 +225,7 @@ abstract class SnapshotRebuildSpec {
         runBlocking {
             val first = start("node-1", revision = 1)
             IDS.forEach { add(first, it, 3) }
-            eventually { IDS.all { snapshot(A, it)?.version == 1 } }
+            eventually { IDS.all { snapshot(A, it)?.version == 1 } && sagaInvocations.get() == IDS.size }
             first.stop()
 
             // `b` replaces `a` as the default store: `wow.snapshot`, `b`'s now, is at the log's head, so it has not
@@ -222,8 +240,12 @@ abstract class SnapshotRebuildSpec {
             }
             IDS.forEach { snapshot(B, it)!!.assertCounter(revision = 1, version = 1, total = 3, adds = 0) }
             moved.snapshotStatus.rebuilding(type).assert().isFalse()
+            // Backfilling store `b` from the log does not replay old history into the counting saga.
+            sagaInvocations.get().assert().isEqualTo(IDS.size)
             add(moved, IDS.first(), 1, wait = null).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             snapshot(B, IDS.first())!!.version.assert().isEqualTo(2)
+            eventually { sagaInvocations.get() == IDS.size + 1 }
+            sagaInvocations.get().assert().isEqualTo(IDS.size + 1)
         }
 
     @Test
@@ -260,27 +282,53 @@ abstract class SnapshotRebuildSpec {
         IDS.forEach { add(first, it, 3) }
         eventually {
             maintain(first)
-            IDS.all { snapshot(A, it)?.version == 1 } && table(A).backfilled
+            IDS.all { snapshot(A, it)?.version == 1 } && table(A).backfilled && sagaInvocations.get() == IDS.size
         }
         first.stop()
 
-        val copied = start("node-2", revision = 1, copy = B)
-        copied.context(context).snapshotSubscriptions.map { it.name }.assert()
-            .containsExactly("wow.snapshot", "wow.snapshot:$B")
-        // The type's own store is caught up; its queries read the copy, which is not yet (MS-1).
-        copied.snapshotStatus.rebuilding(type).assert().isTrue()
+        // Hold store `b`'s snapshot saves while it fills as a query copy so commands with the default wait (`wait =
+        // null`) are exercised mid-backfill: they must commit and return without blocking on the copy's fill.
+        val copyGate = CompletableDeferred<Unit>()
+        val copyEntered = CompletableDeferred<Unit>()
+        val copied = start("node-2", revision = 1, copy = B, gatedCopy = copyEntered to copyGate)
+        try {
+            copied.context(context).snapshotSubscriptions.map { it.name }.assert()
+                .containsExactly("wow.snapshot", "wow.snapshot:$B")
+            // The type's own store is caught up; its queries read the copy, which is actively filling (MS-1).
+            copied.snapshotStatus.rebuilding(type).assert().isTrue()
+            withTimeout(20.seconds) { copyEntered.await() }
+            table(B).backfilled.assert().isFalse()
+
+            // Mid-fill: default wait (`wait = null`) commits and returns immediately once the type's own store writes.
+            add(copied, IDS.first(), 1, wait = null).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            snapshot(A, IDS.first())!!.version.assert().isEqualTo(2)
+            copied.context(context).backends.primarySnapshots!!.load(type.ref(TENANT, IDS.first()))!!.version
+                .assert().isEqualTo(2)
+            copied.snapshotStatus.rebuilding(type).assert().isTrue()
+            eventually { sagaInvocations.get() == IDS.size + 1 }
+        } finally {
+            copyGate.complete(Unit)
+        }
+
         eventually {
             maintain(copied)
-            table(B).backfilled
+            table(B).backfilled && snapshot(B, IDS.first())?.version == 2
         }
-        IDS.forEach { snapshot(B, it)!!.assertCounter(revision = 1, version = 1, total = 3, adds = 0) }
+        snapshot(B, IDS.first())!!.assertCounter(revision = 1, version = 2, total = 4, adds = 0)
+        IDS.drop(1).forEach { snapshot(B, it)!!.assertCounter(revision = 1, version = 1, total = 3, adds = 0) }
         copied.snapshotStatus.rebuilding(type).assert().isFalse()
-        // The default wait is answered by the type's own store's subscription; the copy follows on its own.
+        // Query-copy backfill never re-triggered the counting saga for historical commits.
+        sagaInvocations.get().assert().isEqualTo(IDS.size + 1)
+
+        // Post-backfill: the default wait continues to be answered by the type's own store, and the copy keeps
+        // following subsequent commits on its own subscription.
         add(copied, IDS.first(), 1, wait = null).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-        snapshot(A, IDS.first())!!.version.assert().isEqualTo(2)
+        snapshot(A, IDS.first())!!.version.assert().isEqualTo(3)
         copied.context(context).backends.primarySnapshots!!.load(type.ref(TENANT, IDS.first()))!!.version
-            .assert().isEqualTo(2)
-        eventually { snapshot(B, IDS.first())?.version == 2 }
+            .assert().isEqualTo(3)
+        eventually { snapshot(B, IDS.first())?.version == 3 }
+        eventually { sagaInvocations.get() == IDS.size + 2 }
+        sagaInvocations.get().assert().isEqualTo(IDS.size + 2)
     }
 
     @Test
@@ -412,6 +460,7 @@ abstract class SnapshotRebuildSpec {
         snapshot: String = A,
         own: String? = null,
         copy: String? = null,
+        gatedCopy: Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>>? = null,
     ): ServiceNode {
         val layout = StoreLayout(
             A,
@@ -420,22 +469,84 @@ abstract class SnapshotRebuildSpec {
             copies = copy?.let { mapOf(type to it) }.orEmpty(),
         )
         val backends = HostBackends.of(stores, layout, PARTITIONS)
+        val factory = if (gatedCopy != null && copy != null) {
+            gatedFactory(backends.factory, copy, gatedCopy)
+        } else {
+            backends.factory
+        }
+        val countingSaga = ProcessorBinding.saga(
+            SAGA_NAME,
+            SAGA_FUNCTION,
+            Counter::class.java,
+            aggregates = listOf("$context.$COUNTER"),
+        ) { _, _ ->
+            sagaInvocations.incrementAndGet()
+            emptyList()
+        }
         val node = ServiceNode(
             SERVICE,
             name,
             "$name.internal:9090",
             listOf(counterModel(context, revision)),
             manifest(context, revision),
-            backends.factory,
+            factory,
             channel,
             remoteSignals = { origin, signal, _ -> nodes[origin.node]?.waits?.signal(signal) },
             options = OPTIONS,
+            subscriptions = SubscriptionBindings(mapOf(context to listOf(countingSaga))),
         )
         nodes[name] = node
         channel.bind(node.address, node.forwardHandler)
         backends.createSchemas()
         node.start()
         return node
+    }
+
+    private fun gatedFactory(
+        delegate: BackendFactory,
+        copy: String,
+        gate: Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>>,
+    ): BackendFactory {
+        val (entered, release) = gate
+        return BackendFactory { ctx ->
+            val base = delegate.backends(ctx)
+            val targets = checkNotNull(base.snapshots)
+            val inner = targets.stores.getValue(copy)
+            val gated = object : SnapshotStore by inner {
+                override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
+                    entered.complete(Unit)
+                    release.await()
+                    return inner.save(snapshot)
+                }
+
+                override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
+                    entered.complete(Unit)
+                    release.await()
+                    return inner.saveAll(snapshots)
+                }
+            }
+            val gatedTargets = SnapshotTargets(
+                default = targets.default,
+                stores = targets.stores + (copy to gated),
+                placements = mapOf(type to targets.placementOf(type)),
+                fallback = targets.fallback,
+            )
+            ContextBackends(
+                log = base.log,
+                checkpoints = base.checkpoints,
+                leases = base.leases,
+                ledger = base.ledger,
+                snapshots = gatedTargets,
+                reservations = base.reservations,
+                timers = base.timers,
+                store = base.store,
+                groups = base.groups,
+                stores = base.stores,
+                snapshotTails = base.snapshotTails,
+                covering = base.covering,
+                placements = base.placements,
+            )
+        }
     }
 
     private suspend fun add(node: ServiceNode, id: String, amount: Int, wait: WaitPlan? = WaitPlan.COMMITTED) =
@@ -486,6 +597,8 @@ abstract class SnapshotRebuildSpec {
         const val A = "a"
         const val B = "b"
         const val COUNTER = "counter"
+        const val SAGA_NAME = "CounterSaga"
+        const val SAGA_FUNCTION = "onAdded"
         const val SERVICE = "rebuild-service"
         const val TENANT = "tenant"
         const val PARTITIONS = 4
@@ -527,6 +640,14 @@ abstract class SnapshotRebuildSpec {
                             events = listOf(
                                 EventManifest("Added", schema = Manifest.schemaRef(Added::class.java.name))
                             ),
+                        ),
+                    ),
+                    subscriptions = listOf(
+                        SubscriptionManifest(
+                            name = "$SAGA_NAME.$SAGA_FUNCTION",
+                            kind = SubscriptionKind.SAGA,
+                            source = SubscriptionSource(context, listOf(COUNTER)),
+                            function = FunctionManifest(FunctionKind.SAGA, context, SAGA_NAME, SAGA_FUNCTION),
                         ),
                     ),
                 ),
