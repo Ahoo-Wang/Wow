@@ -194,17 +194,17 @@ class KafkaPositionAndTruncationTest {
             val epochSeeks = CopyOnWriteArrayList<Triple<Int, Long, Int?>>()
             val consumer = object : MockConsumer<String, ByteArray>("none") {
                 override fun seek(partition: TopicPartition, offset: Long) {
-                    bareSeeks += partition.partition() to offset
                     super.seek(partition, offset)
+                    bareSeeks += partition.partition() to offset
                 }
 
                 override fun seek(partition: TopicPartition, offsetAndMetadata: OffsetAndMetadata) {
+                    super.seek(partition, offsetAndMetadata)
                     epochSeeks += Triple(
                         partition.partition(),
                         offsetAndMetadata.offset(),
                         offsetAndMetadata.leaderEpoch().orElse(null),
                     )
-                    super.seek(partition, offsetAndMetadata)
                 }
             }.apply {
                 updateBeginningOffsets(mapOf(zero to 0L, one to 0L))
@@ -219,7 +219,13 @@ class KafkaPositionAndTruncationTest {
                 source.read(topic, 1, ReadPosition.First.of(2L))
                     .filterIsInstance<SourceMessage>().take(1).toList()
             }
-            eventually { consumer.assignment() == setOf(zero, one) }
+            // SharedTopicConsumer assigns partitions before seeking them in place(), so wait for both seeks to settle.
+            eventually {
+                consumer.assignment() == setOf(zero, one) &&
+                    setOf(0, 1).all { partition ->
+                        epochSeeks.any { it.first == partition } || bareSeeks.any { it.first == partition }
+                    }
+            }
             epochSeeks.assert().containsExactly(Triple(0, 4L, 3))
             bareSeeks.assert().containsExactly(1 to 2L)
             consumer.addRecord(record(0, 4L, 3))
