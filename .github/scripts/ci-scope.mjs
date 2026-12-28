@@ -174,6 +174,26 @@ export const KOTLIN_TS_FIXTURES = new Map([
     [':http'],
   ],
 ]);
+// Non-TypeScript external files read directly by Kotlin unit tests: a change to
+// any of them must run the JVM check shard of every reading module.
+export const KOTLIN_EXTERNAL_INPUTS = new Map([
+  ['deploy/migrate-data/migrate-data.json', [':migrate-data']],
+  ['deploy/migrate-data/migration-map.json', [':migrate-data']],
+  ['deploy/migrate-data/job/job.yaml', [':migrate-data']],
+  ['documentation/docs/en/start/quickstart.md', [':quickstart']],
+  ['documentation/docs/zh/start/quickstart.md', [':quickstart']],
+  // Their rounding table is held to the code (ReferenceRoundingTable) by
+  // `:query-tck`'s audit and by the contract specs that `:query` and
+  // `:spi-consumer` run.
+  [
+    'documentation/docs/en/reference/query-language.md',
+    [':query', ':query-tck', ':spi-consumer'],
+  ],
+  [
+    'documentation/docs/zh/reference/query-language.md',
+    [':query', ':query-tck', ':spi-consumer'],
+  ],
+]);
 // Cross-module JVM test resource directories whose consumers do not depend on
 // the owning module in Gradle's project graph: changing any file under a prefix
 // must run every reading module's JVM check shard.
@@ -724,7 +744,10 @@ export function scopes(paths) {
   // Also apart from RULES: a JVM path keeps its scopes, and an unknown path
   // has already returned every scope above.
   result[JVM] = paths.some(
-    path => JVM_PATH.test(path) || KOTLIN_TS_FIXTURES.has(path),
+    path =>
+      JVM_PATH.test(path) ||
+      KOTLIN_TS_FIXTURES.has(path) ||
+      KOTLIN_EXTERNAL_INPUTS.has(path),
   );
   // And the design-ID rule's, unless the JVM jobs already run it.
   result[ARCHITECTURE] = !result[JVM] && paths.some(readsDesignIds);
@@ -968,6 +991,11 @@ export function jvmShards(paths, { fullShards = false } = {}) {
     const tsFixtureProjects = KOTLIN_TS_FIXTURES.get(path);
     if (tsFixtureProjects) {
       for (const proj of tsFixtureProjects) addCheckShard(proj);
+      continue;
+    }
+    const externalInputProjects = KOTLIN_EXTERNAL_INPUTS.get(path);
+    if (externalInputProjects) {
+      for (const proj of externalInputProjects) addCheckShard(proj);
       continue;
     }
     const crossModuleProjects = CROSS_MODULE_TEST_INPUT_PREFIXES.find(

@@ -41,3 +41,11 @@ tasks.test {
         .withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("operationsPages")
     systemProperty("wow-test.clickhouse.docs", projectDir.toPath().relativize(docs.toPath()).toString())
 }
+
+// ClickHouseDatasetQueryBackendTest holds rounding declarations to the reference page (ReferenceRoundingTable).
+tasks.named<Test>("integrationTest") {
+    inputs.files(rootProject.fileTree("documentation/docs") { include("*/reference/query-language.md") })
+        .withPropertyName("queryLanguageReference")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .ignoreEmptyDirectories()
+}

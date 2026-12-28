@@ -16,13 +16,16 @@ dependencies {
     api("tools.jackson.core:jackson-databind")
 }
 
-// TypeScriptWireNamesTest holds the TypeScript client's wire-names fixture to the Kotlin wire names (#6984), and
-// NameRulesTest holds the naming rules to the table of cases the TypeScript generator's copy reads too: declared, so
-// a changed fixture runs them instead of reusing a cached result.
+// TypeScriptWireNamesTest, TypeScriptScopeSpellingsTest (#7498) and NameRulesTest hold the TypeScript client's and
+// generator's fixtures to the Kotlin wire names, scope spellings and naming rules (#6984): declared, so a changed
+// fixture runs them instead of reusing a cached result.
 tasks.named<Test>("test") {
     inputs.file(rootProject.file("typescript/wow-client/test/fixtures/wire-names.json"))
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("typeScriptWireNames")
+    inputs.file(rootProject.file("typescript/wow-client/test/fixtures/scope-spellings.json"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("typeScriptScopeSpellings")
     inputs.file(rootProject.file("typescript/wow-generator/test/fixtures/name-rules.json"))
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("typeScriptNameRules")

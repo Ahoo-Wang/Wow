@@ -16,6 +16,13 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test")
 }
 
+// A service's updateWowManifestBaseline writes the baseline.json CoSecServiceRouteMapsTest reads (serviceManifests,
+// below): order test after any baseline update named in the same invocation without triggering updates from test runs.
+val baselineUpdates = provider {
+    rootProject.subprojects.filter { "updateWowManifestBaseline" in it.tasks.names }
+        .map { it.tasks.named("updateWowManifestBaseline") }
+}
+
 // CoSecServiceRouteMapsTest reads the route map of every service of the repository from its Manifest baseline.
 tasks.named<Test>("test") {
     val root = rootDir
@@ -26,4 +33,5 @@ tasks.named<Test>("test") {
         },
     ).withPropertyName("serviceManifests").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
     systemProperty("wow-test.repository.root", projectDir.toPath().relativize(root.toPath()).toString())
+    mustRunAfter(baselineUpdates)
 }

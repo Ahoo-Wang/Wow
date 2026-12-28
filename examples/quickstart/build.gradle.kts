@@ -44,3 +44,13 @@ dependencies {
     testImplementation("me.ahoo.wow:wow-test")
     testImplementation("me.ahoo.wow:wow-test-spring-boot")
 }
+
+// ServiceNameTest holds the quickstart pages' build service name to their application.yaml: declared, so a changed
+// page runs it instead of reusing a cached result.
+tasks.named<Test>("test") {
+    inputs.files(
+        rootProject.fileTree("documentation/docs") {
+            include("en/start/quickstart.md", "zh/start/quickstart.md")
+        },
+    ).withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories().withPropertyName("quickstartPages")
+}
