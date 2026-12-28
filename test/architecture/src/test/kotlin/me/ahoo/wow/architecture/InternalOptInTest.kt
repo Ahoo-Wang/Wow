@@ -194,6 +194,21 @@ class InternalOptInTest {
             "$CATALOG_ACTIONS#inputsOf" to "lists a command body's properties through wow-manifest's SchemaProperties",
         )
 
+        private const val CATALOG_RECOMPILER =
+            "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
+                "DatasetUpgradeRecompiler.kt"
+
+        /**
+         * The analytics catalog server reports the failures it survives as the node's own steps and loops do, so that
+         * they reach the runtime observers and the `loops` health rather than the log alone (#11565).
+         */
+        val CATALOG_FAILURE_REPORTING: Map<String, String> = mapOf(
+            "$CATALOG_ACTIONS#manifestOf" to
+                "emits NodeStepFailed(PEER_MANIFEST) through wow-spi's NodeStepFailed.of (#11565)",
+            "$CATALOG_RECOMPILER#round" to
+                "reports post-start recompilation failures to loops health through wow-runtime's reportRound (#11565)",
+        )
+
         private const val CATALOG_COLUMNS =
             "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
                 "ClickHouseDatasetColumns.kt"
@@ -250,6 +265,7 @@ class InternalOptInTest {
         )
 
         val ALLOWED: Map<String, String> = BENCHMARK_INSTRUMENTS + CATALOG_PROTOCOL_READERS +
-            CATALOG_SCHEMA_READERS + CATALOG_PUBLICATION_WIRE + OPS_TOPOLOGY_LOOP + VIEW_STORE_LIMITS
+            CATALOG_SCHEMA_READERS + CATALOG_FAILURE_REPORTING + CATALOG_PUBLICATION_WIRE + OPS_TOPOLOGY_LOOP +
+            VIEW_STORE_LIMITS
     }
 }

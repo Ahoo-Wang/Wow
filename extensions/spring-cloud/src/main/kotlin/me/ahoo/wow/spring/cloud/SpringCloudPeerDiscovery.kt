@@ -20,8 +20,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.config.configNotNull
 import me.ahoo.wow.spi.config.peerContextKey
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.peer.PeerDiscovery
 import me.ahoo.wow.spi.peer.PeerDiscoveryConfig
 import me.ahoo.wow.spi.peer.PeerTargets
@@ -30,6 +34,7 @@ import org.springframework.cloud.client.discovery.ReactiveDiscoveryClient
 import java.net.URI
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -63,7 +68,7 @@ class SpringCloudPeerDiscovery(
             TYPE,
         ) { "wow.peer.discovery is $TYPE, and the application has no ReactiveDiscoveryClient." }
         opened.set(true)
-        return SpringCloudPeerTargets(client)
+        return SpringCloudPeerTargets(client, observer = config.observer)
     }
 
     /** Whether a node opened it: whether it finds its peers through the registry. */
@@ -86,6 +91,7 @@ class SpringCloudPeerDiscovery(
 internal class SpringCloudPeerTargets(
     private val client: ReactiveDiscoveryClient,
     private val clock: TimeSource = TimeSource.Monotonic,
+    private val observer: Observer = Observer.NONE,
 ) : PeerTargets {
     private val peers = ConcurrentHashMap<String, Peer>()
 
@@ -155,16 +161,26 @@ internal class SpringCloudPeerTargets(
     }
 
     /** The instances of [service] in the registry; null when the read failed or timed out. */
+    @OptIn(InternalWowApi::class)
     @Suppress("TooGenericExceptionCaught") // Whatever the registry's client fails with keeps the last targets.
     private suspend fun instancesOf(peer: Peer, service: String): List<ServiceInstance>? = try {
         withTimeoutOrNull(READ_TIMEOUT) { client.getInstances(service).asFlow().toList() }
             ?: null.also {
+                observer.observed(
+                    NodeStepFailed(
+                        NodeStepFailed.Step.PEER_DISCOVERY,
+                        service,
+                        TimeoutException::class.java.name,
+                    ),
+                )
                 val message = "Reading the instances of $service from ${client.description()} timed out."
                 if (peer.warned.add(Warning.READ_FAILED)) logger.warn { message } else logger.debug { message }
             }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
+        Fatals.fatalIn(failure)?.let { throw it }
+        observer.observed(NodeStepFailed.of(NodeStepFailed.Step.PEER_DISCOVERY, service, failure))
         val message = "Reading the instances of $service from ${client.description()} failed."
         if (peer.warned.add(Warning.READ_FAILED)) {
             logger.warn(failure) { message }

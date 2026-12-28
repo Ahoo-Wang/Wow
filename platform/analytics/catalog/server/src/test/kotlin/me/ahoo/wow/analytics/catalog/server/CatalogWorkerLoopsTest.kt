@@ -581,4 +581,53 @@ class CatalogWorkerLoopsTest {
                 }
             }
         }
+
+    @Test
+    fun `foreign CancellationException in DatasetUpgradeRecompiler retries without marking liveness DOWN`(): Unit =
+        runBlocking {
+            startQuietCatalog().use { catalogNode ->
+                val node = catalogNode.context.getBean(ServiceNode::class.java)
+                val health = catalogNode.context.getBean(NodeHealth::class.java)
+                val listingAttempts = AtomicInteger(0)
+                val commandAttempts = AtomicInteger(0)
+                val loops = listOf(
+                    DatasetUpgradeRecompiler(
+                        PublishedDatasets {
+                            if (listingAttempts.incrementAndGet() == 1) throw CancellationException("foreign listing")
+                            emptySet()
+                        },
+                        { answeringCommandClient { it.committed() } },
+                        node::launchWorker,
+                        retry = Duration.ofMillis(10),
+                        settle = Duration.ofMinutes(5),
+                    ),
+                    DatasetUpgradeRecompiler(
+                        PublishedDatasets { setOf("shop.orders") },
+                        {
+                            answeringCommandClient {
+                                if (commandAttempts.incrementAndGet() == 1) throw CancellationException("foreign cmd")
+                                it.committed()
+                            }
+                        },
+                        node::launchWorker,
+                        retry = Duration.ofMillis(10),
+                        settle = Duration.ofMinutes(5),
+                    ),
+                )
+                loops.forEach { it.start() }
+                try {
+                    val deadline = System.currentTimeMillis() + 5_000L
+                    while ((listingAttempts.get() < 2 || commandAttempts.get() < 2) &&
+                        System.currentTimeMillis() < deadline
+                    ) {
+                        delay(10)
+                    }
+                    listingAttempts.get().assert().isGreaterThanOrEqualTo(2)
+                    commandAttempts.get().assert().isGreaterThanOrEqualTo(2)
+                    health.liveness().status.assert().isEqualTo(HealthStatus.UP)
+                } finally {
+                    loops.forEach { it.stop() }
+                }
+            }
+        }
 }

@@ -27,6 +27,8 @@ import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
+import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
+import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ListQuery
@@ -37,7 +39,9 @@ import me.ahoo.wow.api.read.SnapshotQueries
 import me.ahoo.wow.query.read.QueryNotServedException
 import me.ahoo.wow.query.schema.QueryModelRef
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.security.MessageDigest
+import java.time.Duration
 
 /** The sources the catalog holds, read from their snapshots as a job reading the whole model. */
 class QueriedCatalogSourcesTest {
@@ -66,14 +70,26 @@ class QueriedCatalogSourcesTest {
     }
 
     @Test
-    fun `a node that serves no snapshot query should hold no source it can read`(): Unit = runBlocking {
+    fun `a node that serves no snapshot query should propagate QueryNotServedException into catalog watch health`() {
         val source = AnalyticsCatalogContract.Source.TYPE
         val api = mockk<NodeQueryApi> {
             every { trusted().unbounded().snapshots(SourceState::class.java) } throws
                 QueryNotServedException(QueryModelRef.Snapshot(source))
         }
-        QueriedCatalogSources { api }.present("ch", "db").assert().isEmpty()
-        QueriedCatalogSources { api }.held("ch", "db").assert().isEmpty()
+        val sources = QueriedCatalogSources { api }
+        assertThrows<QueryNotServedException> { runBlocking { sources.present("ch", "db") } }
+        assertThrows<QueryNotServedException> { runBlocking { sources.held("ch", "db") } }
+
+        val warehouse = object : WarehouseCatalog by WarehouseCatalog.NONE {
+            override val connection: String = "ch"
+            override val databases: List<String> = listOf("db")
+            override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> =
+                mapOf("db" to DatabaseWatchSnapshot(emptyList(), emptyMap()))
+        }
+        val watcher = CatalogWatcher(warehouse, { mockk() }, Duration.ofSeconds(1), sources, testCatalogServerLaunch)
+        assertThrows<QueryNotServedException> { runBlocking { watcher.look() } }
+        watcher.healthSnapshot().failingDatabases.assert()
+            .isEqualTo(mapOf("db" to QueryNotServedException::class.java.name))
     }
 
     /** An analyst's source of a table no dataset can read. */

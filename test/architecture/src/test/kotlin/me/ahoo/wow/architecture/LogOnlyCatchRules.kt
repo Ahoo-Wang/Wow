@@ -421,22 +421,6 @@ object LogOnlyCatchRules {
             TrackedDefect(1, "tracked by #11565: a timer partition's stop ended by its own cancellation only logs"),
         ("$HOST_MAIN/node/WowLifecycles.kt" to "stop") to
             TrackedDefect(1, "tracked by #11565: node stop failure in async callback only logs"),
-
-        // Query & Platform: peer discovery, analytics catalog, and query observation.
-        ("$SPRING_CLOUD_MAIN/SpringCloudPeerDiscovery.kt" to "instancesOf") to
-            TrackedDefect(1, "tracked by #11565: a failed registry read keeps the last targets, stale, and only logs"),
-        ("$CATALOG_SERVER_MAIN/DatasetReferenceActions.kt" to "manifestOf") to
-            TrackedDefect(1, "tracked by #11565: a peer's unread Manifest lists no actions, as if it offered none"),
-        ("$CATALOG_SERVER_MAIN/DatasetUpgradeRecompiler.kt" to "attempt") to
-            TrackedDefect(1, "tracked by #11565: returns null on post-start recompile error without health/metric"),
-        ("$CATALOG_SERVER_MAIN/DatasetUpgradeRecompiler.kt" to "published") to
-            TrackedDefect(1, "tracked by #11565: returns emptySet() on QueryNotServedException without health/metric"),
-        ("$CATALOG_SERVER_MAIN/QueriedCatalogSources.kt" to "statesOf") to
-            TrackedDefect(1, "tracked by #11565: returns emptyFlow() on QueryNotServedException without health/metric"),
-        ("$QUERY_MAIN/observe/QueryObserver.kt" to "started") to
-            TrackedDefect(1, "tracked by #11565: observer start failure only logs and returns Observation.NONE"),
-        ("$QUERY_MAIN/observe/QueryObserver.kt" to "isolated") to
-            TrackedDefect(1, "tracked by #11565: observer callback failure (incl. audit/metrics) only logs"),
     )
 
     private val FUNCTION = Regex(

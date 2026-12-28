@@ -20,6 +20,7 @@ import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CancellationException
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.list
@@ -35,9 +36,11 @@ import me.ahoo.wow.query.observe.QueryAudit
 import me.ahoo.wow.query.observe.QueryAuditTrail
 import me.ahoo.wow.query.observe.QueryLogObserver
 import me.ahoo.wow.query.observe.QueryObserver
+import me.ahoo.wow.query.observe.QueryObserverFailures
 import me.ahoo.wow.query.observe.audits
 import me.ahoo.wow.query.observe.isolated
 import me.ahoo.wow.query.observe.started
+import me.ahoo.wow.query.observe.trackedQueryObserver
 import me.ahoo.wow.query.policy.ReadDeniedException
 import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -45,6 +48,7 @@ import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.state.InvalidStateReadException
 import me.ahoo.wow.query.state.StateNotFoundException
 import me.ahoo.wow.spi.observation.Observation
+import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.redacted
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -148,6 +152,90 @@ class QueryObserversTest {
         }
         overflowing.started(ref, QueryType.LIST).assert().isSameAs(Observation.NONE)
         overflowing.isolated { onComplete(ref, QueryType.LIST) }
+    }
+
+    @Test
+    @OptIn(InternalWowApi::class)
+    fun `trackedQueryObserver records start, observation, and callback failures including nested composites`() {
+        val failures = QueryObserverFailures()
+        failures.failures.assert().isEqualTo(0L)
+        failures.lastFailure.assert().isNull()
+
+        val failingStart = object : QueryObserver {
+            override fun start(ref: QueryModelRef, queryType: QueryType): Observation =
+                throw IllegalStateException("secret start boom")
+        }
+        val failingObservation = object : QueryObserver {
+            override fun start(ref: QueryModelRef, queryType: QueryType): Observation = object : Observation {
+                override fun outcome(outcome: ObservedOutcome) = throw IllegalArgumentException("secret outcome")
+                override fun failed(error: Throwable) = throw UnsupportedOperationException("secret failed")
+                override fun end() = throw ArithmeticException("secret end")
+            }
+        }
+        val failingCallbacks = object : QueryObserver {
+            override val audits: Boolean = true
+            override fun onComplete(ref: QueryModelRef, queryType: QueryType) =
+                throw IllegalStateException("secret complete")
+
+            override fun onAudit(audit: QueryAudit) = throw IndexOutOfBoundsException("secret audit")
+        }
+        // Nested QueryObserver.of(...) and QueryObserver.NONE are flattened into the same failure counter.
+        val nested = QueryObserver.of(listOf(failingStart, failingObservation))
+        val tracked = trackedQueryObserver(listOf(QueryObserver.NONE, nested, failingCallbacks), failures)
+
+        val observation = tracked.started(ref, QueryType.LIST)
+        failures.failures.assert().isEqualTo(1L)
+        failures.lastFailure.assert().isEqualTo(IllegalStateException::class.java.name)
+
+        observation.outcome(ObservedOutcome.OK)
+        observation.failed(RuntimeException("query failed"))
+        observation.end()
+        failures.failures.assert().isEqualTo(4L)
+        failures.lastFailure.assert().isEqualTo(ArithmeticException::class.java.name)
+
+        tracked.onComplete(ref, QueryType.LIST)
+        tracked.onAudit(
+            QueryAuditTrail(ref, QueryType.LIST, Unit, QueryCaller.IN_PROCESS).audit(QueryAudit.Outcome.COMPLETE),
+        )
+        failures.failures.assert().isEqualTo(6L)
+        failures.lastFailure.assert().isEqualTo(IndexOutOfBoundsException::class.java.name)
+    }
+
+    @Test
+    @OptIn(InternalWowApi::class)
+    fun `trackedQueryObserver records failures from observers wrapped inside a delegated QueryObserver of composite`() {
+        class Wrapped(delegate: QueryObserver) : QueryObserver by delegate
+
+        val failures = QueryObserverFailures()
+        val failingStart = object : QueryObserver {
+            override fun start(ref: QueryModelRef, queryType: QueryType): Observation =
+                throw IllegalStateException("wrapped start")
+        }
+        val failingEndAndAudit = object : QueryObserver {
+            override val audits: Boolean = true
+            override fun start(ref: QueryModelRef, queryType: QueryType): Observation = object : Observation {
+                override fun end() = throw ArithmeticException("wrapped end")
+            }
+
+            override fun onAudit(audit: QueryAudit) = throw IndexOutOfBoundsException("wrapped audit")
+        }
+        val wrapped = Wrapped(QueryObserver.of(listOf(failingStart, failingEndAndAudit)))
+        val tracked = trackedQueryObserver(listOf(wrapped), failures)
+
+        val observation = tracked.started(ref, QueryType.LIST)
+        failures.failures.assert().isEqualTo(1L)
+        failures.lastFailure.assert().isEqualTo(IllegalStateException::class.java.name)
+
+        // End runs outside start(), verifying GuardedObservation captured the engine's counter directly.
+        observation.end()
+        failures.failures.assert().isEqualTo(2L)
+        failures.lastFailure.assert().isEqualTo(ArithmeticException::class.java.name)
+
+        tracked.onAudit(
+            QueryAuditTrail(ref, QueryType.LIST, Unit, QueryCaller.IN_PROCESS).audit(QueryAudit.Outcome.COMPLETE),
+        )
+        failures.failures.assert().isEqualTo(3L)
+        failures.lastFailure.assert().isEqualTo(IndexOutOfBoundsException::class.java.name)
     }
 
     @Test

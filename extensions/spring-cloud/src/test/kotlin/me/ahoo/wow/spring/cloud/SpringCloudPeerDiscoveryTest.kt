@@ -40,6 +40,9 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.spi.call.OutgoingCall
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.peer.PeerDiscoveryConfig
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -339,6 +342,40 @@ class SpringCloudPeerDiscoveryTest {
             } finally {
                 logger.detachAppender(appender)
             }
+        }
+
+    @Test
+    fun `registry read failures and timeouts should emit NodeStepFailed PEER_DISCOVERY via config observer`() = runTest {
+        val seen = mutableListOf<NodeStepFailed>()
+        val recording = object : Observer {
+            override fun observed(event: ObservedEvent) {
+                if (event is NodeStepFailed) seen += event
+            }
+        }
+        val opened = SpringCloudPeerDiscovery { registry }
+            .open(PeerDiscoveryConfig.of(SpringCloudPeerDiscovery.TYPE, observer = recording))
+
+        registry.failure = IOException("secret-registry-host:8848 refused")
+        opened.targetsOf("bank-service", "bank").assert().isEmpty()
+        seen.assert().containsExactly(
+            NodeStepFailed(NodeStepFailed.Step.PEER_DISCOVERY, "bank-service", IOException::class.java.name),
+        )
+        seen.single().toString().assert().doesNotContain("secret-registry-host")
+
+        val timedTargets = SpringCloudPeerTargets(registry, clock, recording)
+        registry.failure = null
+        registry.answers = false
+        timedTargets.targetsOf("billing-service", "billing").assert().isEmpty()
+        seen.last().assert().isEqualTo(
+            NodeStepFailed(NodeStepFailed.Step.PEER_DISCOVERY, "billing-service", TimeoutException::class.java.name),
+        )
+    }
+
+    @Test
+    fun `a fatal error wrapped in an exception from the registry should propagate instead of being swallowed`(): Unit =
+        runBlocking {
+            registry.failure = IllegalStateException("wrapped", OutOfMemoryError("heap"))
+            assertThrows<OutOfMemoryError> { targets.targetsOf("bank-service", "bank") }
         }
 
     private fun node(id: String, address: String) = instance(id, WowInstanceMetadata.of("bank-service", address, id))

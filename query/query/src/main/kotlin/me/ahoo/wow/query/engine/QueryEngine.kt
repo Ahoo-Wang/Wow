@@ -45,6 +45,9 @@ import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.mask.StartRefusals
 import me.ahoo.wow.query.observe.QueryLogObserver
 import me.ahoo.wow.query.observe.QueryObserver
+import me.ahoo.wow.query.observe.QueryObserverFailures
+import me.ahoo.wow.query.observe.observerFailuresOf
+import me.ahoo.wow.query.observe.trackedQueryObserver
 import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.AccessQueryPolicy
 import me.ahoo.wow.query.policy.DatasetAccessSourceResolver
@@ -144,6 +147,9 @@ class QueryEngine private constructor(
 
     /** Every entry's state reads: read, check against [visibility], mask, observed as the queries are. */
     val reads: ReadFacade = ReadFacade(::visibility, masks, observer, targets, readAuthorizer)
+
+    /** Counts failures of query observer callbacks for the `queries` health component (#11565). */
+    val observerFailures: QueryObserverFailures = observerFailuresOf(observer)
 
     /** The HTTP status the Manifest's tables declare for [code] in [context], or null when undeclared. */
     internal fun errorStatus(code: String, context: String? = null): Int? =
@@ -364,7 +370,7 @@ class QueryEngine private constructor(
             )
             resolveLineage(access)
             val catalog = catalog()
-            val observer = QueryObserver.of(listOf(QueryLogObserver()) + observers)
+            val observer = trackedQueryObserver(listOf(QueryLogObserver()) + observers)
             val ownerships = QueryOwnership.of(manifest)
             val scope = scopePolicies(ownerships, access.ownerRestrictions(datasets::get), access)
             val gatewayPolicies = scope + accessPolicy(access) + policies
