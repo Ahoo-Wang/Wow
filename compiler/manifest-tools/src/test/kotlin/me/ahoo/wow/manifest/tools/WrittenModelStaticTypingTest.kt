@@ -75,8 +75,9 @@ class WoDynamicClassHolders(val held: List<WoHeld>)
 
 /** A serializer that writes nothing: a Jackson that does not answer the static-typing probe. */
 class WoRefusingProbe : ValueSerializer<Any>() {
-    override fun serialize(value: Any, gen: JsonGenerator, ctxt: SerializationContext): Unit =
-        error("refused")
+    override fun serialize(value: Any, gen: JsonGenerator, ctxt: SerializationContext) {
+        ctxt.reportMappingProblem("refused")
+    }
 }
 
 /**

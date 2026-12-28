@@ -70,18 +70,18 @@ internal class WrittenHierarchies(
             val byProperty = when {
                 member == null -> type
                 holder == null && type == own -> {
-                    if (introspector.findDeserializer(reads, member) != null) return emptyList()
+                    if (introspector.findDeserializer(reads, member) != null) return@attempt null
                     introspector.refineDeserializationType(reads, member, type)
                 }
                 holder != null && holder == own -> {
-                    if (introspector.findContentDeserializer(reads, member) != null) return emptyList()
-                    introspector.refineDeserializationType(reads, member, holder).contentType
+                    if (introspector.findContentDeserializer(reads, member) != null) return@attempt null
+                    introspector.refineDeserializationType(reads, member, holder).contentType ?: return@attempt null
                 }
                 else -> type
             }
             val mapped = if (byProperty.isAbstract) reads.mapAbstractType(byProperty) else byProperty
             val annotated = reads.classIntrospectorInstance().introspectClassAnnotations(mapped)
-            if (introspector.findDeserializer(reads, annotated) != null) return emptyList()
+            if (introspector.findDeserializer(reads, annotated) != null) return@attempt null
             introspector.refineDeserializationType(reads, annotated, mapped)
         } ?: return emptyList()
         return listOf(refined.rawClass).filter { it != type.rawClass && !isAbstract(it) }

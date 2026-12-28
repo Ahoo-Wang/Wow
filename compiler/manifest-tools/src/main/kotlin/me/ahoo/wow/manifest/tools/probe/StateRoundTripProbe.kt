@@ -13,12 +13,16 @@
 
 package me.ahoo.wow.manifest.tools.probe
 
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.wow.manifest.tools.model.attempt
 import me.ahoo.wow.spi.json.StateJson
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.type.TypeBindings
 import java.lang.reflect.Field
+import java.lang.reflect.InvocationTargetException
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.time.Duration
@@ -124,7 +128,7 @@ internal object StateRoundTripProbe {
         if (!slot.nullable || nullHandling == Node.NullHandling.SET) return false
         val baseline = slot.baseline()
         if (baseline == null) return fallbackWhenUninstantiable && nullHandling == Node.NullHandling.AS_EMPTY
-        return lostInRoundTrip(slot, null, baselineRoundTrips(slot.ownerType, baseline))
+        return lostInRoundTrip(slot, null, baselineRoundTripsJson(slot.ownerType, baseline))
     }
 
     /**
@@ -148,7 +152,7 @@ internal object StateRoundTripProbe {
         }
         val baseline = slot.baseline()
         if (baseline == null) return fallbackWhenUninstantiable && contentNullHandling == Node.NullHandling.AS_EMPTY
-        return lostInRoundTrip(slot, container, baselineRoundTrips(slot.ownerType, baseline))
+        return lostInRoundTrip(slot, container, baselineRoundTripsJson(slot.ownerType, baseline))
     }
 
     private fun suppressedValuesOf(
@@ -277,7 +281,7 @@ internal object StateRoundTripProbe {
                 val map = StateSnapshotProbe.newEmptyContainer(containerType) as? MutableMap<Any?, Any?>
                     ?: return Wrapped.Unconstructible
                 val key = StateSnapshotProbe.mapKeyFor(containerType.keyType)
-                attempt {
+                ProbeContainers.tryMutate {
                     map[key] = elem
                     map
                 }?.let(Wrapped::Ready) ?: Wrapped.Rejected
@@ -285,7 +289,7 @@ internal object StateRoundTripProbe {
             ContentKind.COLLECTION -> {
                 val collection = StateSnapshotProbe.newEmptyContainer(containerType) as? MutableCollection<Any?>
                     ?: return Wrapped.Unconstructible
-                attempt {
+                ProbeContainers.tryMutate {
                     collection.add(elem)
                     collection
                 }?.let(Wrapped::Ready) ?: Wrapped.Rejected
@@ -298,39 +302,88 @@ internal object StateRoundTripProbe {
         }
 
     private fun anyLostInRoundTrip(slot: Slot, candidates: List<Any?>): Boolean {
-        var baselineOk: Boolean? = null
+        var baselineJson: String? = null
+        var baselineResolved = false
         return candidates.any { candidate ->
-            val baseline = baselineOk ?: run {
+            if (!baselineResolved) {
                 val instance = slot.baseline() ?: return false
-                baselineRoundTrips(slot.ownerType, instance).also { baselineOk = it }
+                baselineJson = baselineRoundTripsJson(slot.ownerType, instance)
+                baselineResolved = true
             }
-            lostInRoundTrip(slot, candidate, baseline)
+            lostInRoundTrip(slot, candidate, baselineJson)
         }
     }
 
-    private fun baselineRoundTrips(ownerType: JavaType, instance: Any): Boolean = attempt {
+    private fun baselineRoundTripsJson(ownerType: JavaType, instance: Any): String? = attempt {
         val json = StateJson.mapper.writerFor(ownerType).writeValueAsString(instance)
         StateJson.mapper.readerFor(ownerType).readValue<Any>(json)
-        true
-    } == true
+        json
+    }
 
-    @Suppress("TooGenericExceptionCaught")
-    private fun lostInRoundTrip(slot: Slot, candidate: Any?, baselineOk: Boolean): Boolean {
+    private fun lostInRoundTrip(slot: Slot, candidate: Any?, baselineJson: String?): Boolean {
         val instance = attempt { slot.make(candidate) } ?: return false
         val json = attempt { StateJson.mapper.writerFor(slot.ownerType).writeValueAsString(instance) } ?: return false
         val back = try {
             StateJson.mapper.readerFor(slot.ownerType).readValue<Any>(json)
-        } catch (_: MismatchedInputException) {
-            return baselineOk
-        } catch (_: Exception) {
-            return false
+        } catch (failure: JacksonException) {
+            return baselineJson != null &&
+                !domainRejectedWrittenCandidate(slot.ownerType, failure, baselineJson, json, candidate)
         }
         return try {
             // What the instance holds once built/assigned: a setter or init may store another value than given.
             !StateSnapshotProbe.valuesEqual(slot.read(back), slot.read(instance))
-        } catch (error: Exception) {
-            StateSnapshotProbe.isUninitializedProperty(error)
+        } catch (_: UninitializedPropertyAccessException) {
+            true
+        } catch (error: InvocationTargetException) {
+            if (StateSnapshotProbe.isUninitializedProperty(error)) true else throw error
         }
+    }
+
+    /**
+     * Whether [failure] came from domain code (a creator's `init`, a guarded setter, or a converter) rejecting a
+     * reflection-forced candidate that [candidateJson] actually carried, rather than a property or container entry
+     * omitted from [baselineJson] or a Jackson binding/input error (#9290, #11565).
+     */
+    private fun domainRejectedWrittenCandidate(
+        ownerType: JavaType,
+        failure: JacksonException,
+        baselineJson: String,
+        candidateJson: String,
+        candidate: Any?,
+    ): Boolean {
+        if (failure is MismatchedInputException) return false
+        val cause = failure.cause ?: return false
+        if (cause is JacksonException) return false
+        return !omittedFrom(ownerType, baselineJson, candidateJson, candidate)
+    }
+
+    private fun omittedFrom(
+        ownerType: JavaType,
+        baselineJson: String,
+        candidateJson: String,
+        candidate: Any?,
+    ): Boolean {
+        val base = objectNodeOf(ownerType, StateJson.mapper.readTree(baselineJson)) ?: return false
+        val cand = objectNodeOf(ownerType, StateJson.mapper.readTree(candidateJson)) ?: return false
+        if (base.propertyNames().any { !cand.has(it) }) return true
+        val expectedEntries = (candidate as? Map<*, *>)?.size?.takeIf { it > 0 } ?: return false
+        return cand.propertyNames().any { name ->
+            val node = cand.get(name)
+            node.isObject && node != base.get(name) && node.size() < expectedEntries
+        }
+    }
+
+    /**
+     * The object that holds the members of an [ownerType] written as [root], out of the wrapper its type id may put
+     * around it. Only the type tells a wrapper object from an owner with a single member.
+     */
+    private fun objectNodeOf(ownerType: JavaType, root: JsonNode): JsonNode? {
+        val typed = attempt { StateJson.mapper._serializationContext().findTypeSerializer(ownerType) }
+        return when {
+            typed?.typeInclusion == JsonTypeInfo.As.WRAPPER_OBJECT -> root.values().singleOrNull()
+            root.isArray && root.size() == 2 -> root.get(1)
+            else -> root
+        }?.takeIf { it.isObject }
     }
 
     private fun absentValueOf(type: Class<*>): Any? = when (type) {

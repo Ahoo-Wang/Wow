@@ -393,13 +393,13 @@ internal object StateSnapshotProbe {
     @Suppress("UNCHECKED_CAST")
     private fun populateCollection(containerType: JavaType, elem: Any): Any? {
         val container = newEmptyContainer(containerType) as? MutableCollection<Any?> ?: return null
-        return container.takeIf { attempt { it.add(elem) } != null }
+        return container.takeIf { ProbeContainers.tryMutate { it.add(elem) } != null }
     }
 
     @Suppress("UNCHECKED_CAST")
     private fun populateMap(containerType: JavaType, key: Any, value: Any): Any? {
         val container = newEmptyContainer(containerType) as? MutableMap<Any?, Any?> ?: return null
-        return container.takeIf { attempt { it[key] = value } != null }
+        return container.takeIf { ProbeContainers.tryMutate { it[key] = value } != null }
     }
 
     /**
@@ -465,7 +465,7 @@ internal object StateSnapshotProbe {
                 }
                 distinctForKType(param.type, currentParam, depth + 1, bindings)
                     ?: currentParam
-                    ?: if (param.type.isMarkedNullable) null else return null
+                    ?: if (param.type.isMarkedNullable) null else return@attempt null
             }
             ctor.call(*args.toTypedArray())
         }
@@ -513,7 +513,7 @@ internal object StateSnapshotProbe {
                 val resolved = resolveKType(param.type, type.bindings)
                 val value = distinctForKType(param.type, null, depth + 1, type.bindings)
                     ?: resolved?.let { instantiate(it, depth + 1) }
-                    ?: if (param.type.isMarkedNullable) null else return null
+                    ?: if (param.type.isMarkedNullable) null else return@attempt null
                 args[param] = value
             }
             ctor.callBy(args)

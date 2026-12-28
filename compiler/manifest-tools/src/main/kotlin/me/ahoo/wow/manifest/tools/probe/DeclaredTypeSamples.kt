@@ -285,7 +285,7 @@ internal object DeclaredTypeSamples {
         val elemType = type.contentType ?: type.findTypeParameters(Iterable::class.java).firstOrNull()
         val elem = elemType?.takeIf { !it.rawClass.isAssignableFrom(type.rawClass) }
             ?.let { sample(it, depth + 1, propertyMember, extraSubTypes = extraSubTypes) }
-        if (elem != null && attempt { container.add(elem.value) } != null) {
+        if (elem != null && ProbeContainers.tryMutate { container.add(elem.value) } != null) {
             return Sample(container, elem.trusted)
         }
         return if (requireNonEmpty) null else Sample(container, trusted = true)
@@ -304,7 +304,7 @@ internal object DeclaredTypeSamples {
         val valType = type.contentType
         val value = valType?.takeIf { !it.rawClass.isAssignableFrom(type.rawClass) }
             ?.let { sample(it, depth + 1, propertyMember, extraSubTypes = extraSubTypes) }
-        if (value != null && attempt { container[key] = value.value } != null) {
+        if (value != null && ProbeContainers.tryMutate { container[key] = value.value } != null) {
             return Sample(container, value.trusted)
         }
         return if (requireNonEmpty) null else Sample(container, trusted = true)

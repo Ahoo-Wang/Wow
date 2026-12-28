@@ -27,6 +27,7 @@ import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers.Why
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.type.TypeBindings
+import java.lang.reflect.InvocationTargetException
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.time.Duration
@@ -871,7 +872,10 @@ class StateSnapshotProbeTest {
             nullable = false,
             read = { target ->
                 reads++
-                if (reads > 1) error("synthetic getter failure on reloaded instance")
+                if (reads > 1) {
+                    val cause = IllegalStateException("synthetic getter failure on reloaded instance")
+                    throw InvocationTargetException(cause)
+                }
                 (target as NonEmptyReadableState).tag
             },
             write = { target, value -> (target as NonEmptyReadableState).tag = value as String },

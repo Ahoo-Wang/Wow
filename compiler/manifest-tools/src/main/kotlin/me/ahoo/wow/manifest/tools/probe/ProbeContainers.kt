@@ -79,4 +79,19 @@ internal object ProbeContainers {
         }
         return fallbacks.firstNotNullOfOrNull { create -> create().takeIf(type::isInstance) }
     }
+
+    /** Runs a container probe operation, returning null when the container itself rejects the key or element. */
+    fun <T> tryMutate(block: () -> T): T? = try {
+        block()
+    } catch (_: UnsupportedOperationException) {
+        null
+    } catch (_: ClassCastException) {
+        null
+    } catch (_: NullPointerException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: IllegalStateException) {
+        null
+    }
 }

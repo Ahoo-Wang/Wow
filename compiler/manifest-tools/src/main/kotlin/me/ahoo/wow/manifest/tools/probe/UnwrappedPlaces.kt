@@ -154,7 +154,7 @@ internal class UnwrappedPlaces(val reader: JsonMapper, private val command: Bool
             .any { !Modifier.isStatic(it.modifiers) && it.name !in places.set }
         if (holdsMore) return false
         return attempt {
-            val instance = giving(type, member.name, held)
+            val instance = giving(type, member.name, held) ?: return@attempt false
             val text = if (command) {
                 CommandBodyJson.text(instance)
             } else {
@@ -165,12 +165,14 @@ internal class UnwrappedPlaces(val reader: JsonMapper, private val command: Bool
     }
 
     /** An instance of [type] whose constructor is given another value of [name] than the build's own instance holds. */
-    private fun giving(type: JavaType, name: String, held: BeanPropertyWriter): Any {
-        val parameter = checkNotNull(type.rawClass.kotlin.primaryConstructor).parameters.first { it.name == name }
-        val current = held.get(checkNotNull(StateSnapshotProbe.instantiateKotlin(type, 0)))
-        val given = checkNotNull(StateSnapshotProbe.distinctForKType(parameter.type, current, 0, type.bindings))
-        return checkNotNull(StateSnapshotProbe.instantiateKotlin(type, 0, mapOf(name to given)))
-            .also { StateSnapshotProbe.initializeLateinitVars(it, type, 0) }
+    private fun giving(type: JavaType, name: String, held: BeanPropertyWriter): Any? {
+        val parameter = type.rawClass.kotlin.primaryConstructor?.parameters?.firstOrNull { it.name == name }
+            ?: return null
+        val baseline = StateSnapshotProbe.instantiateKotlin(type, 0) ?: return null
+        val current = held.get(baseline)
+        val given = StateSnapshotProbe.distinctForKType(parameter.type, current, 0, type.bindings) ?: return null
+        return StateSnapshotProbe.instantiateKotlin(type, 0, mapOf(name to given))
+            ?.also { StateSnapshotProbe.initializeLateinitVars(it, type, 0) }
     }
 
     /** Where a member's value is written: as Jackson writes [property], and in a command as a node writes it on. */

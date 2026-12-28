@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools.model
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.query.annotation.Sensitive
+import tools.jackson.core.JacksonException
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.BeanProperty
@@ -38,9 +39,11 @@ import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.jsontype.TypeDeserializer
 import tools.jackson.databind.ser.BeanPropertyWriter
 import tools.jackson.databind.ser.std.StdConvertingSerializer
+import java.lang.reflect.InaccessibleObjectException
 import java.lang.reflect.Member
 import java.lang.reflect.Method
 import kotlin.reflect.KMutableProperty
+import kotlin.reflect.full.IllegalCallableAccessException
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.javaSetter
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
@@ -351,13 +354,28 @@ internal fun isSensitiveClass(rawClass: Class<*>): Boolean =
     rawClass.isAnnotationPresent(Sensitive::class.java) ||
         rawClass.annotations.any { it.annotationClass.java.isAnnotationPresent(Sensitive::class.java) }
 
-/** [block]'s answer, or null where Jackson refuses to build what it asks. */
-// An exception only: an error fails loudly. Jackson's stack ending as it builds is caught where it builds
-// (WrittenLookups.built), and nowhere else.
-@Suppress("TooGenericExceptionCaught", "SwallowedException")
-internal inline fun <T> attempt(block: () -> T): T? = try {
+/**
+ * [block]'s answer, or null where Jackson or reflection refuses what it asks. Unexpected failures propagate so the
+ * build surfaces them rather than quietly treating them as a refusal.
+ */
+// Jackson's stack ending as it builds is caught where it builds (WrittenLookups.built), and nowhere else.
+internal fun <T> attempt(block: () -> T): T? = try {
     block()
-} catch (refused: Exception) {
+} catch (_: JacksonException) {
+    null
+} catch (_: ReflectiveOperationException) {
+    null
+} catch (_: InaccessibleObjectException) {
+    null
+} catch (_: IllegalCallableAccessException) {
+    null
+} catch (_: IllegalArgumentException) {
+    null
+} catch (_: UnsupportedOperationException) {
+    null
+} catch (_: SecurityException) {
+    null
+} catch (_: UninitializedPropertyAccessException) {
     null
 }
 
