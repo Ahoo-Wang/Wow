@@ -89,6 +89,10 @@ class CoSecCallerOptions @InternalWowApi constructor(
  */
 @ExperimentalWowApi
 class CoSecCallerResolver(private val options: CoSecCallerOptions = CoSecCallerOptions()) : CallerResolver {
+    init {
+        CoSecVersionGuard.verifyDefault()
+    }
+
     override suspend fun resolve(request: ServerRequest): Caller? =
         (request.attributes()[PRE_RESOLVED_CALLER_ATTRIBUTE] as? Caller)
             ?: request.exchange().securityContextOrNull()?.let(::callerOf)
