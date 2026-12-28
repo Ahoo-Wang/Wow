@@ -31,6 +31,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.mongo.MongoNames
+import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.tck.containers.WowContainers
@@ -93,6 +94,42 @@ class MongoTailWindowTest {
                 tailed.map { it.stream.ref }.assert().containsExactlyElementsOf(appended.map { it.ref })
                 // At most a window of entries from a collection, whole in its first batch, and no aggregation.
                 replies.assert().isNotEmpty().allMatch { it <= WINDOW }
+                sent.assert().contains("find").doesNotContain("aggregate", "getMore")
+            }
+        }
+
+    @Test
+    fun `a window larger than MongoDB's default 101-document firstBatch reads in one find with zero getMore`(): Unit =
+        runBlocking {
+            val sent = CopyOnWriteArrayList<String>()
+            val replies = CopyOnWriteArrayList<Int>()
+            val listener = object : CommandListener {
+                override fun commandStarted(event: CommandStartedEvent) {
+                    sent += event.commandName
+                }
+
+                override fun commandSucceeded(event: CommandSucceededEvent) {
+                    val cursor = event.response.getDocument("cursor", null) ?: return
+                    if (event.commandName == "find" &&
+                        cursor.getString("ns").value.substringAfter('.').startsWith("wow_log__")
+                    ) {
+                        replies += cursor.getArray("firstBatch").size
+                    }
+                }
+            }
+            listened(listener).use { client ->
+                val context = MongoLogFixture.newContext()
+                val options = MongoEventLogOptions(tailBatch = LARGE_WINDOW)
+                val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1, options = options)
+                    .also { it.createSchema() }
+                val type = AggregateType(context, "order")
+                val appended = (1..LARGE_WINDOW).map { n -> stream(type, "s$n") }
+                log.appendAll(appended.map { Append.of(it) })
+                sent.clear()
+                replies.clear()
+                val tailed = withTimeout(TAIL_TIMEOUT_MS) { log.tail(0).take(LARGE_WINDOW).toList() }
+                tailed.map { it.stream.ref.id }.assert().containsExactlyElementsOf(appended.map { it.ref.id })
+                replies.assert().contains(LARGE_WINDOW)
                 sent.assert().contains("find").doesNotContain("aggregate", "getMore")
             }
         }
@@ -183,6 +220,7 @@ class MongoTailWindowTest {
 
     private companion object {
         const val WINDOW = 2
+        const val LARGE_WINDOW = 120
         const val TAIL_TIMEOUT_MS = 10_000L
         const val IDLE_MS = 1_000L
         val STALL_MS = MongoEventLog.STALL_GRACE.inWholeMilliseconds * 2

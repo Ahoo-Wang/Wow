@@ -13,12 +13,16 @@
 
 package me.ahoo.wow.mongo.log
 
+import com.mongodb.ServerAddress
 import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoCursor
 import io.mockk.every
 import io.mockk.mockk
 import org.bson.Document
 import org.bson.conversions.Bson
+
+/** A fixed primary for unit tests that do not exercise replica-set failover. */
+internal val FIXED_PRIMARY = ElectedPrimary(ServerAddress(), election = null)
 
 /** What a mocked `find` answers: [docs], whatever its projection, order, limit, hint and batch size. */
 internal fun foundOf(docs: List<Document>): FindIterable<Document> {

@@ -495,6 +495,7 @@ class MongoTailReadsHeadsTest {
             committedRegistry = committedRegistry,
             context = context,
             mongos = mongos,
+            primary = { FIXED_PRIMARY },
         )
     }
 

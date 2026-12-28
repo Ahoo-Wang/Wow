@@ -15,7 +15,6 @@ package me.ahoo.wow.mongo.log
 
 import com.mongodb.ClientSessionOptions
 import com.mongodb.MongoException
-import com.mongodb.ServerAddress
 import com.mongodb.client.ClientSession
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
@@ -59,8 +58,8 @@ internal class MongoTailReads(
     private val mongos: Boolean = false,
     /** Finishes a half-sealed done block that every tail began past (#7650). */
     private val placeholders: MongoLogPlaceholders = MongoLogPlaceholders(sequencer, collections),
-    /** The replica set's primary as [client] knows it now ([electedPrimary]); unless given, one that never changes. */
-    private val primary: () -> ElectedPrimary? = { SOLE_PRIMARY },
+    /** The replica set's primary as [client] knows it now ([electedPrimary]); required so no caller forgets the guard. */
+    private val primary: () -> ElectedPrimary?,
 ) {
     /** When this log last warned of each collection an open block names that the registry does not list. */
     private val unlistedWarned = ConcurrentHashMap<String, TimeMark>()
@@ -102,12 +101,14 @@ internal class MongoTailReads(
      * new primary may, right after a failover, serve a majority read at an older commit point (#7619): a read during
      * which the primary changed ([primary]) therefore takes no seal's placeholder as final, and the next read decides.
      * On a sharded cluster (`mongos`) the counter and a log collection may live on different shards, each with a commit
-     * point of its own: the main read therefore runs in a causally consistent session, and when the run would step over
-     * a final seal placeholder that has no entry, a confirming read of the collections runs in the same session (at
-     * `afterClusterTime` with majority), so any committed stream a lagging shard missed is delivered instead of stepped
-     * over. A closing's placeholder and a fill's are final as they are: their node wrote them for sequences none of its
-     * appends can still take. On a replica set, or when no final seal placeholder is stepped over, the check costs no
-     * round trip: the counter is this read's own, and the driver knows the primary.
+     * point of its own: the counter read therefore runs in a causally consistent session to record its operation time,
+     * while the window's collection `find`s stay outside the session so normal and idle polls carry no
+     * `afterClusterTime` (avoiding cross-shard no-op oplog writes and majority waits on idle log shards). When the run
+     * would step over a final seal placeholder that has no entry, a confirming read of the collections runs in the same
+     * session (at `afterClusterTime` with majority), so any committed stream a lagging shard missed is delivered
+     * instead of stepped over. A closing's placeholder and a fill's are final as they are: their node wrote them for
+     * sequences none of its appends can still take. On a replica set, or when no final seal placeholder is stepped
+     * over, the check costs no round trip: the counter is this read's own, and the driver knows the primary.
      */
     fun read(partition: Int, last: Long): TailBatch {
         val known = collections.known()
@@ -220,12 +221,13 @@ internal class MongoTailReads(
     }
 
     /**
-     * The counter of [partition], then each of [known]'s entries and placeholders of `last + 1 .. end`, a `find` each
-     * ([MongoWindow]), one after another as [session], when given, needs (no two threads may use it): the placeholders
-     * final by [read]'s rule are among its gaps (and the seals' among [Window.finalSealed]), the seals' others apart
-     * ([Window.notFinal]). A partition without its counter document is refused, as [headOf] refuses it, before any
-     * collection is read. Once each sequence of the window has its entry, no other collection is read; a placeholder
-     * does not count, as another collection may hold a stream at a sealed sequence.
+     * The counter of [partition] (in [session] when given, so a confirming read after it carries `afterClusterTime`),
+     * then each of [known]'s entries and placeholders of `last + 1 .. end`, a `find` each ([MongoWindow]) outside the
+     * session so idle polls carry no `afterClusterTime`: the placeholders final by [read]'s rule are among its gaps
+     * (and the seals' among [Window.finalSealed]), the seals' others apart ([Window.notFinal]). A partition without its
+     * counter document is refused, as [headOf] refuses it, before any collection is read. Once each sequence of the
+     * window has its entry, no other collection is read; a placeholder does not count, as another collection may hold a
+     * stream at a sealed sequence.
      */
     private fun window(
         partition: Int,
@@ -243,7 +245,7 @@ internal class MongoTailReads(
         val gaps = HashMap<Long, Long>()
         val sealed = HashSet<Long>()
         for (collection in known) {
-            positions.of(collection, session).forEachClosing { document ->
+            positions.of(collection).forEachClosing { document ->
                 val sequence = document.getLong(SEQUENCE)
                 when {
                     document.getString(GAP) == GAP_SEALED -> sealed += sequence
@@ -502,9 +504,6 @@ internal class TailBatch(
 
 // The log's category, which the tail's warning on an unlisted collection keeps.
 private val logger = KotlinLogging.logger(MongoEventLog::class.java.name)
-
-/** The primary of a store that never fails over: what [MongoTailReads] goes by when it is given none to watch. */
-private val SOLE_PRIMARY = ElectedPrimary(ServerAddress(), election = null)
 
 /** How often a log warns again of one collection an open block names that the registry does not list. */
 private val UNLISTED_REPEAT = 1.minutes

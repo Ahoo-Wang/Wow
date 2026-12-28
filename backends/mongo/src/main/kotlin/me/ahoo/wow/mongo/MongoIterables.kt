@@ -50,12 +50,3 @@ internal fun <T> MongoIterable<T>.anyClosing(predicate: (T) -> Boolean): Boolean
     }
     false
 }
-
-internal fun MongoIterable<*>.hasMoreThan(limit: Int): Boolean = iterator().use { cursor ->
-    var seen = 0
-    while (cursor.hasNext()) {
-        cursor.next()
-        if (++seen > limit) return true
-    }
-    false
-}

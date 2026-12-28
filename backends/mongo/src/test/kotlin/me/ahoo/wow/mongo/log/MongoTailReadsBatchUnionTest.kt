@@ -163,9 +163,9 @@ class MongoTailReadsBatchUnionTest {
         batch.entries.map { it.position.sequence to it.stream.ref.id }.assert()
             .containsExactly(1L to "a4-recovered")
         batch.through.assert().isEqualTo(1)
-        // Its window, then its confirmation.
+        // Its window (session-free), then its confirmation (1 counter + 5 confirms in the causal session).
         harness.findsOfEach().assert().containsExactly(2, 2, 2, 2, 2)
-        harness.sessions.assert().hasSize(11).allMatch { it === harness.session }
+        harness.sessions.assert().hasSize(6).allMatch { it === harness.session }
     }
 
     @Test
@@ -322,6 +322,7 @@ class MongoTailReadsBatchUnionTest {
             context = context,
             doneBlocks = DoneBlocks(),
             mongos = mongos,
+            primary = { FIXED_PRIMARY },
         )
 
         /** The [index]-th collection answers its next finds with [answers], one each, and those after them with nothing. */

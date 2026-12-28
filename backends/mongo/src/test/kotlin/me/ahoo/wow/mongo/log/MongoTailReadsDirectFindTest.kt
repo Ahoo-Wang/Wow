@@ -113,6 +113,8 @@ class MongoTailReadsDirectFindTest {
             toBson(finds!!.single().filter).assert().isEqualTo(toBson(expectedRange))
             finds.single().session.assert().isNull()
             toBson(finds.single().hint!!).assert().isEqualTo(toBson(Document(ID, 1)))
+            finds.single().limit.assert().isEqualTo(10)
+            finds.single().batchSize.assert().isEqualTo(10)
         }
     }
 
@@ -151,6 +153,8 @@ class MongoTailReadsDirectFindTest {
         harness.collectionFinds.values.flatten().forEach { recorded ->
             toBson(recorded.filter).assert().isEqualTo(toBson(expectedRange))
             toBson(recorded.hint!!).assert().isEqualTo(toBson(Document(ID, 1)))
+            recorded.limit.assert().isEqualTo(3)
+            recorded.batchSize.assert().isEqualTo(3)
         }
     }
 
@@ -195,6 +199,7 @@ class MongoTailReadsDirectFindTest {
             val finds = harness.collectionFinds[harness.names[index]]!!
             finds.assert().hasSize(2)
             toBson(finds[1].filter).assert().isEqualTo(toBson(expectedBeyond))
+            toBson(finds[1].projection!!).assert().isEqualTo(toBson(ID_ONLY))
             finds[1].limit.assert().isEqualTo(1)
             toBson(finds[1].hint!!).assert().isEqualTo(toBson(Document(ID, 1)))
         }
@@ -236,11 +241,21 @@ class MongoTailReadsDirectFindTest {
             harness.client.startSession(match<ClientSessionOptions> { it.isCausallyConsistent == true })
         }
         verify(exactly = 1) { harness.session.close() }
-        // Every counter and collection find ran inside the same causal session.
+        // Counter read and confirming finds share the causal session; window finds stay session-free (no afterClusterTime).
         harness.counterFinds.single().session.assert().isSameAs(harness.session)
-        harness.collectionFinds.values.flatten().forEach { recorded ->
-            recorded.session.assert().isSameAs(harness.session)
-            toBson(recorded.hint!!).assert().isEqualTo(toBson(Document(ID, 1)))
+        harness.names.forEach { name ->
+            val finds = harness.collectionFinds[name]!!
+            finds.assert().hasSize(2)
+            val (windowFind, confirmFind) = finds
+            windowFind.session.assert().isNull()
+            toBson(windowFind.hint!!).assert().isEqualTo(toBson(Document(ID, 1)))
+            windowFind.limit.assert().isEqualTo(10)
+            windowFind.batchSize.assert().isEqualTo(10)
+
+            confirmFind.session.assert().isSameAs(harness.session)
+            toBson(confirmFind.hint!!).assert().isEqualTo(toBson(Document(ID, 1)))
+            confirmFind.limit.assert().isEqualTo(1)
+            confirmFind.batchSize.assert().isEqualTo(1)
         }
         val expectedConfirm = Filters.and(
             Filters.eq(PARTITION, 0),
@@ -251,6 +266,45 @@ class MongoTailReadsDirectFindTest {
             Filters.exists(VERSION),
         )
         toBson(harness.collectionFinds[harness.names[23]]!![1].filter).assert().isEqualTo(toBson(expectedConfirm))
+    }
+
+    @Test
+    fun `mongos confirm recovers multiple hidden streams from one collection with limit and batchSize matching sequences`() {
+        val harness = Harness(count = COLLECTIONS, tailBatch = 10, mongos = true)
+        harness.counterFindResponses += listOf(counter(reserved = 10))
+        // Sealed span 2..4 in coll 0 hides two committed streams (2 and 4) in coll 23; seq 3 is genuinely empty.
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
+            listOf(
+                streamDoc(partition = 0, sequence = 1, id = "a0-1", type = harness.types[0]),
+                sealedDoc(partition = 0, sequence = 2),
+                sealedDoc(partition = 0, sequence = 3),
+                sealedDoc(partition = 0, sequence = 4),
+            ),
+            emptyList(),
+        )
+        harness.collectionFindResponses[harness.names[23]] = mutableListOf(
+            emptyList(),
+            listOf(
+                streamDoc(partition = 0, sequence = 2, id = "a23-2", type = harness.types[23]),
+                streamDoc(partition = 0, sequence = 4, id = "a23-4", type = harness.types[23]),
+            ),
+        )
+
+        val batch = harness.reads.read(partition = 0, last = 0)
+
+        batch.entries.map { it.position.sequence to it.stream.ref.id }.assert().containsExactly(
+            1L to "a0-1",
+            2L to "a23-2",
+            4L to "a23-4",
+        )
+        batch.through.assert().isEqualTo(4L)
+        batch.missing.assert().isNull()
+        harness.names.forEach { name ->
+            val confirmFind = harness.collectionFinds[name]!![1]
+            confirmFind.session.assert().isSameAs(harness.session)
+            confirmFind.limit.assert().isEqualTo(3)
+            confirmFind.batchSize.assert().isEqualTo(3)
+        }
     }
 
     @Test
@@ -318,6 +372,8 @@ class MongoTailReadsDirectFindTest {
             finds.assert().isNotNull().hasSize(1)
             toBson(finds!!.single().filter).assert().isEqualTo(toBson(expectedRange))
             toBson(finds.single().hint!!).assert().isEqualTo(toBson(Document(ID, 1)))
+            finds.single().limit.assert().isEqualTo(4)
+            finds.single().batchSize.assert().isEqualTo(4)
         }
     }
 
@@ -365,6 +421,7 @@ class MongoTailReadsDirectFindTest {
     private data class RecordedFind(
         val filter: Bson,
         val session: ClientSession?,
+        var projection: Bson? = null,
         var hint: Bson? = null,
         var limit: Int? = null,
         var batchSize: Int? = null,
@@ -465,6 +522,7 @@ class MongoTailReadsDirectFindTest {
             context = context,
             doneBlocks = DoneBlocks(),
             mongos = mongos,
+            primary = { FIXED_PRIMARY },
         )
     }
 
@@ -477,7 +535,10 @@ class MongoTailReadsDirectFindTest {
             }
         }
         return mockk(relaxed = true) {
-            every { projection(any()) } returns this
+            every { projection(any()) } answers {
+                recorded.projection = firstArg()
+                this@mockk
+            }
             every { sort(any()) } returns this
             every { limit(any()) } answers {
                 recorded.limit = firstArg()

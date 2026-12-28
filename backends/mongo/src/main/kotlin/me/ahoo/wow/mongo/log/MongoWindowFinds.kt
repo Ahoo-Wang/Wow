@@ -43,12 +43,9 @@ internal class MongoWindow(partition: Int, last: Long, end: Long) {
         Filters.lte(ID, positionId(partition, end)),
     )
 
-    /** The window's streams and placeholders in [collection], within [session] when given: by `_id`, in one batch. */
-    fun of(collection: AggregateCollection, session: ClientSession? = null): FindIterable<Document> {
-        val committed = collection.committed
-        val found = if (session == null) committed.find(range) else committed.find(session, range)
-        return found.hint(ID_HINT).limit(size).batchSize(size)
-    }
+    /** The window's streams and placeholders in [collection]: by `_id`, in one batch. */
+    fun of(collection: AggregateCollection): FindIterable<Document> =
+        collection.committed.find(range).hint(ID_HINT).limit(size).batchSize(size)
 }
 
 /** The open blocks and the sequence of [partition]'s counter, read in [session] when given; null without a counter. */

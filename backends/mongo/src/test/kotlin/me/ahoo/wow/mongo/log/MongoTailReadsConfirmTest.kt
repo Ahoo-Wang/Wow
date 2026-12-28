@@ -14,6 +14,7 @@
 package me.ahoo.wow.mongo.log
 
 import com.mongodb.ClientSessionOptions
+import com.mongodb.MongoNamespace
 import com.mongodb.ReadConcern
 import com.mongodb.ServerAddress
 import com.mongodb.WriteConcern
@@ -21,13 +22,23 @@ import com.mongodb.client.ClientSession
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
+import com.mongodb.connection.ClusterConnectionMode
+import com.mongodb.connection.ClusterDescription
+import com.mongodb.connection.ClusterType
+import com.mongodb.connection.ServerConnectionState
+import com.mongodb.connection.ServerDescription
+import com.mongodb.connection.ServerType
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_SEALED
@@ -36,12 +47,14 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.positionId
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Unit tests for what a read asks before it steps over a final seal placeholder (#7619): a mongos confirms, in the
@@ -145,13 +158,13 @@ class MongoTailReadsConfirmTest {
             harness.client.startSession(match<ClientSessionOptions> { it.isCausallyConsistent == true })
         }
         verify(exactly = 1) { harness.session.close() }
-        // The counter once, then each collection's window and its confirmation, all in the one session.
+        // The counter and each confirmation share the causal session; window finds stay session-free (no afterClusterTime).
         verify(exactly = 1) { harness.committedCounters.find(harness.session, any<Bson>()) }
-        verify(exactly = 2) { harness.committedOrder.find(harness.session, any<Bson>()) }
-        verify(exactly = 2) { harness.committedRefund.find(harness.session, any<Bson>()) }
+        verify(exactly = 1) { harness.committedOrder.find(any<Bson>()) }
+        verify(exactly = 1) { harness.committedRefund.find(any<Bson>()) }
+        verify(exactly = 1) { harness.committedOrder.find(harness.session, any<Bson>()) }
+        verify(exactly = 1) { harness.committedRefund.find(harness.session, any<Bson>()) }
         verify(exactly = 0) { harness.committedCounters.find(any<Bson>()) }
-        verify(exactly = 0) { harness.committedOrder.find(any<Bson>()) }
-        verify(exactly = 0) { harness.committedRefund.find(any<Bson>()) }
     }
 
     @Test
@@ -242,6 +255,131 @@ class MongoTailReadsConfirmTest {
         beyond.through.assert().isEqualTo(0)
         beyond.missing.assert().isNull()
     }
+
+    @Test
+    fun `MongoEventLog wires electedPrimary so a primary failover mid-window does not step over a seal placeholder`(): Unit =
+        runBlocking {
+            val primaryA = replicaPrimary("a", ObjectId())
+            val primaryB = replicaPrimary("b", ObjectId())
+            var cluster = primaryA
+            var orderReads = 0
+            var refundReads = 0
+            val client = failoverClient(
+                cluster = { cluster },
+                onOrderFind = {
+                    if (++orderReads == 1) cluster = primaryB
+                    listOf(sealedDoc(sequence = 2), streamDoc(3, "o-3", order))
+                },
+                onRefundFind = {
+                    if (++refundReads == 1) emptyList() else listOf(streamDoc(2, "r-2", refund))
+                },
+            )
+            val log = MongoEventLog(
+                client = client,
+                databaseName = "wow",
+                context = context,
+                partitions = 1,
+                options = MongoEventLogOptions(
+                    pollInterval = 1.milliseconds,
+                    maxPollInterval = 1.milliseconds,
+                    ddl = Ddl.NONE,
+                ),
+            )
+
+            // If MongoEventLog did not wire client::electedPrimary, poll 1 would step over seq 2 and emit o-3 first.
+            val delivered = log.tail(0, after = 1L).take(2).toList()
+            delivered.map { it.position.sequence to it.stream.ref.id }.assert()
+                .containsExactly(2L to "r-2", 3L to "o-3")
+            orderReads.assert().isEqualTo(2)
+            refundReads.assert().isEqualTo(2)
+        }
+
+    private fun failoverClient(
+        cluster: () -> ClusterDescription,
+        onOrderFind: () -> List<Document>,
+        onRefundFind: () -> List<Document>,
+    ): MongoClient {
+        val orderName = MongoNames.of(MongoEventLog.PREFIX, context, order.name)
+        val refundName = MongoNames.of(MongoEventLog.PREFIX, context, refund.name)
+        val countersName = MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, context)
+        val committedCounters = mockk<MongoCollection<Document>>(relaxed = true) {
+            every { find(any<Bson>()) } answers { foundOf(listOf(counter(reserved = 5))) }
+        }
+        val registryCol = mockk<MongoCollection<Document>>(relaxed = true) {
+            every { namespace } returns MongoNamespace("wow", MongoEventLog.REGISTRY)
+            every { withReadConcern(any()) } returns this
+            every { withWriteConcern(any()) } returns this
+            every { find(any<Bson>()) } answers {
+                foundOf(
+                    listOf(
+                        Document(ID, orderName).append(MongoEventLog.CONTEXT, context)
+                            .append(MongoEventLog.AGGREGATE, order.name),
+                        Document(ID, refundName).append(MongoEventLog.CONTEXT, context)
+                            .append(MongoEventLog.AGGREGATE, refund.name),
+                    ),
+                )
+            }
+        }
+        val formatCol = mockk<MongoCollection<Document>>(relaxed = true) {
+            every { find(any<Bson>()) } answers {
+                foundOf(
+                    listOf(
+                        Document(ID, orderName).append(VERSION, MongoEventLog.FORMAT),
+                        Document(ID, refundName).append(VERSION, MongoEventLog.FORMAT),
+                    ),
+                )
+            }
+        }
+        val countersRaw = mockk<MongoCollection<Document>>(relaxed = true) {
+            every { withReadConcern(ReadConcern.MAJORITY) } returns committedCounters
+            every { withWriteConcern(WriteConcern.MAJORITY) } returns this
+        }
+        val database = mockk<MongoDatabase>(relaxed = true) {
+            every { withTimeout(any(), any()) } returns this
+            every { withReadPreference(any()) } returns this
+            every { withWriteConcern(any()) } returns this
+            every { withCodecRegistry(any()) } returns this
+            every { getCollection(countersName) } returns countersRaw
+            every { getCollection(MongoEventLog.REGISTRY) } returns registryCol
+            every { getCollection(MongoFormat.COLLECTION) } returns formatCol
+            every { getCollection(orderName) } returns majorityCollection(onOrderFind)
+            every { getCollection(refundName) } returns majorityCollection(onRefundFind)
+        }
+        val adminDb = mockk<MongoDatabase>(relaxed = true) {
+            every { withTimeout(any(), any()) } returns this
+            every { runCommand(any<Bson>()) } returns Document("ok", 1.0).append("setName", "rs0")
+        }
+        return mockk {
+            every { getDatabase("admin") } returns adminDb
+            every { getDatabase("wow") } returns database
+            every { clusterDescription } answers { cluster() }
+        }
+    }
+
+    private fun majorityCollection(onFind: () -> List<Document>): MongoCollection<Document> {
+        val committed = mockk<MongoCollection<Document>>(relaxed = true) {
+            every { find(any<Bson>()) } answers { foundOf(onFind()) }
+        }
+        return mockk(relaxed = true) {
+            every { withReadConcern(ReadConcern.MAJORITY) } returns committed
+            every { withWriteConcern(WriteConcern.MAJORITY) } returns this
+            every { withTimeout(any(), any()) } returns this
+        }
+    }
+
+    private fun replicaPrimary(host: String, election: ObjectId): ClusterDescription = ClusterDescription(
+        ClusterConnectionMode.MULTIPLE,
+        ClusterType.REPLICA_SET,
+        listOf(
+            ServerDescription.builder()
+                .address(ServerAddress(host))
+                .ok(true)
+                .state(ServerConnectionState.CONNECTED)
+                .type(ServerType.REPLICA_SET_PRIMARY)
+                .electionId(election)
+                .build(),
+        ),
+    )
 
     private fun counter(reserved: Long, blocks: List<MongoSequencer.OpenBlock> = emptyList()): Document {
         val encoded = blocks.map { block ->

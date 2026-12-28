@@ -207,6 +207,7 @@ class MongoHalfSealedDoneBlockTest {
             doneBlocks = DoneBlocks(GRACE, time),
             mongos = false,
             placeholders = placeholders,
+            primary = { FIXED_PRIMARY },
         )
 
         fun triggerReadThrough(): TailBatch {

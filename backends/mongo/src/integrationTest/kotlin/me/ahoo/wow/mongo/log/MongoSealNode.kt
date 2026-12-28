@@ -67,6 +67,7 @@ internal class SealNode(
         context,
         DoneBlocks(doneGrace, time),
         mongos,
+        primary = client::electedPrimary,
     )
     val placeholders = MongoLogPlaceholders(sequencer, collections)
 

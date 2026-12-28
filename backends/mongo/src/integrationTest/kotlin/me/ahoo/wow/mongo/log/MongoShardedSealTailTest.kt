@@ -53,11 +53,12 @@ import java.util.concurrent.TimeUnit
  * Sharded-cluster causal confirmation before stepping over a final seal placeholder (#7619).
  *
  * What this suite proves on the sharded cluster (`test/mongo-cluster/cluster.sh test sharded`):
- * 1. On a `mongos`, a tail read is one `find` of the counter, then one of each log collection, and no aggregation
+ * 1. On a `mongos`, a tail read is one `find` of the counter (in a causal session to record its operation time), then
+ *    one session-free `find` of each log collection (so idle polls carry no `afterClusterTime`), and no aggregation
  *    (#11591). One stepping over a final seal placeholder whose block is off the counter's list then sends exactly one
- *    confirming `find` to each log collection, and zero when no such placeholder is stepped over. All run in the same
- *    causal session (`lsid`) with `readConcern: majority`, those after the counter's with `afterClusterTime` — under
- *    `ddl: auto`, `ddl: validate`, `ddl: none`, and `sharding: none`.
+ *    confirming `find` to each log collection in that same causal session (`lsid`) with `readConcern: majority` and
+ *    `afterClusterTime`, and zero when no such placeholder is stepped over — under `ddl: auto`, `ddl: validate`,
+ *    `ddl: none`, and `sharding: none`.
  * 2. When a seam hides a committed stream from the main read's `find` of its collection (simulating a log shard whose
  *    new primary after failover serves a majority snapshot older than the counter shard's), the confirming read finds
  *    and delivers the committed stream instead of stepping over it.
@@ -112,10 +113,15 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
                 main.sessionId.assert().isNotNull()
                 recorded.windows().map { it.collection }.assert().containsExactlyInAnyOrderElementsOf(logs)
                 recorded.confirmations().map { it.collection }.assert().containsExactlyInAnyOrderElementsOf(logs)
-                // The counter, each collection's window, then each one's confirmation: nothing else, in that order.
+                // The counter (in session, no afterClusterTime), each collection's window (outside session, no
+                // afterClusterTime), then each one's confirmation (same session, with afterClusterTime).
                 recorded.finds().drop(1).assert()
                     .containsExactlyElementsOf(recorded.windows() + recorded.confirmations())
-                recorded.finds().drop(1).forEach { find ->
+                recorded.windows().forEach { find ->
+                    find.readConcernLevel.assert().isEqualTo("majority")
+                    find.afterClusterTime.assert().isNull()
+                }
+                recorded.confirmations().forEach { find ->
                     find.readConcernLevel.assert().isEqualTo("majority")
                     find.afterClusterTime.assert().isNotNull()
                     find.sessionId.assert().isEqualTo(main.sessionId)
@@ -193,6 +199,7 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
             context,
             DoneBlocks(),
             mongos = true,
+            primary = client::electedPrimary,
         )
     }
 

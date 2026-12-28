@@ -133,6 +133,7 @@ class MongoLogBatchUnionTest : MongoLogFixtures() {
             tailBatch = 3,
             committedRegistry = registry.withReadConcern(ReadConcern.MAJORITY),
             context = context,
+            primary = CountedMongo.client::electedPrimary,
         )
         val frontier = MongoFrontier(
             committedCounters = committedCounters,
