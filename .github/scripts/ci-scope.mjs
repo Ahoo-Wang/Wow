@@ -189,7 +189,7 @@ export const CROSS_MODULE_TEST_INPUT_PREFIXES = [
 // reference pages its TSDoc writes. Decided apart from RULES, by
 // readsDesignIds; off when the JVM jobs run, since `:check` runs it there.
 const ARCHITECTURE = 'architecture';
-const readsDesignIds = path =>
+export const readsDesignIds = path =>
   !/^(?:documentation\/designs|skills\/wow-migrate\/evals)\//.test(path) &&
   (/^documentation\/docs\/.+\.md$/.test(path) ||
     (/(?:^|\/)README\.md$/.test(path) &&
@@ -203,7 +203,7 @@ const readsDesignIds = path =>
 // would otherwise wait for the next JVM change. Decided apart from RULES, by
 // readsQueryExamples; off when the JVM jobs run, since `:check` runs it there.
 const DOCUMENTED_QUERIES = 'documentedQueries';
-const readsQueryExamples = path =>
+export const readsQueryExamples = path =>
   !/(?:^|\/)(?:wow-)?migrate\//.test(path) &&
   (/^(?:documentation\/docs|skills)\/.+\.md$/.test(path) ||
     /^(?:examples|platform|typescript)\/(?:.+\/)?README\.md$/.test(path));
@@ -897,6 +897,10 @@ export function jvmShards(paths, { fullShards = false } = {}) {
 
   const selectedCheck = new Set();
   const selectedInteg = new Set();
+  const addCheckShard = proj => {
+    const shard = graph.checkShardOf.get(proj);
+    if (shard) selectedCheck.add(shard);
+  };
 
   const addMainImpact = startProj => {
     const mainAffected = new Set([startProj]);
@@ -918,10 +922,7 @@ export function jvmShards(paths, { fullShards = false } = {}) {
     for (const mod of mainAffected) {
       for (const i of graph.integRev.get(mod) || []) integAffected.add(i);
     }
-    for (const mod of checkAffected) {
-      const shard = graph.checkShardOf.get(mod);
-      if (shard) selectedCheck.add(shard);
-    }
+    for (const mod of checkAffected) addCheckShard(mod);
     for (const mod of integAffected) {
       const shard = graph.integShardOf.get(mod);
       if (shard) selectedInteg.add(shard);
@@ -929,41 +930,25 @@ export function jvmShards(paths, { fullShards = false } = {}) {
   };
 
   for (const path of paths) {
-    if (!scopes([path])[JVM]) {
-      // When JVM jobs run alongside a non-JVM file that the standalone
-      // `architecture` job would otherwise check (deploy/ keys, READMEs or
-      // user docs read by DesignIdRule / DocumentedQueriesTest), that job is
-      // turned off because `jvm` is true; ensure the owning check shards run.
-      if (DEPLOY_KEYS_PATH.test(path)) {
-        const hostShard = graph.checkShardOf.get(':spring-boot');
-        if (hostShard) selectedCheck.add(hostShard);
-      }
-      if (readsDesignIds(path)) {
-        const archShard = graph.checkShardOf.get(':architecture');
-        if (archShard) selectedCheck.add(archShard);
-      }
-      if (readsQueryExamples(path)) {
-        const httpShard = graph.checkShardOf.get(':http');
-        if (httpShard) selectedCheck.add(httpShard);
-      }
-      continue;
-    }
+    // The standalone `architecture` job is off while `jvm` is true, so the
+    // check shards of the tests it stands in for (DesignIdRule,
+    // DocumentedQueriesTest, the deploy/ keys) run instead. Added before every
+    // branch below: the Gradle module graph a README's own path is looked up
+    // in does not know which test reads the page.
+    if (readsDesignIds(path)) addCheckShard(':architecture');
+    if (readsQueryExamples(path)) addCheckShard(':http');
+    if (DEPLOY_KEYS_PATH.test(path)) addCheckShard(':spring-boot');
+    if (!scopes([path])[JVM]) continue;
     const tsFixtureProjects = KOTLIN_TS_FIXTURES.get(path);
     if (tsFixtureProjects) {
-      for (const proj of tsFixtureProjects) {
-        const checkShard = graph.checkShardOf.get(proj);
-        if (checkShard) selectedCheck.add(checkShard);
-      }
+      for (const proj of tsFixtureProjects) addCheckShard(proj);
       continue;
     }
     const crossModuleProjects = CROSS_MODULE_TEST_INPUT_PREFIXES.find(
       ([prefix]) => path.startsWith(prefix),
     )?.[1];
     if (crossModuleProjects) {
-      for (const proj of crossModuleProjects) {
-        const checkShard = graph.checkShardOf.get(proj);
-        if (checkShard) selectedCheck.add(checkShard);
-      }
+      for (const proj of crossModuleProjects) addCheckShard(proj);
       continue;
     }
     const matched = graph.dirEntries.find(
@@ -973,20 +958,8 @@ export function jvmShards(paths, { fullShards = false } = {}) {
       // examples/eshop/web/ stays in JVM_PATH only so ci.yml's `web` output
       // (`jvm || sdk`) runs eshop-web and eshop-web-e2e without changing ci.yml.
       // It is not a Gradle module, so avoid falling back to all 12 JVM shards
-      // when no Gradle module matches; only a README there needs `:architecture`
-      // / `:http` check shards because the standalone `architecture` job stays
-      // off while `jvm` is true.
-      if (path.startsWith('examples/eshop/web/')) {
-        if (readsDesignIds(path)) {
-          const archShard = graph.checkShardOf.get(':architecture');
-          if (archShard) selectedCheck.add(archShard);
-        }
-        if (readsQueryExamples(path)) {
-          const httpShard = graph.checkShardOf.get(':http');
-          if (httpShard) selectedCheck.add(httpShard);
-        }
-        continue;
-      }
+      // when no Gradle module matches; a README there got its shards above.
+      if (path.startsWith('examples/eshop/web/')) continue;
       // Root build files, gradle/, build-logic/, config/, .github/, deploy/, etc.
       return all();
     }
@@ -1002,8 +975,7 @@ export function jvmShards(paths, { fullShards = false } = {}) {
       return all();
     }
     if (isTestOnly && !SHARED_TEST_MODULES.has(proj)) {
-      const checkShard = graph.checkShardOf.get(proj);
-      if (checkShard) selectedCheck.add(checkShard);
+      addCheckShard(proj);
       const integShard = graph.integShardOf.get(proj);
       if (integShard) selectedInteg.add(integShard);
       continue;
@@ -1017,8 +989,7 @@ export function jvmShards(paths, { fullShards = false } = {}) {
       ((path.startsWith('examples/') || path.startsWith('platform/')) &&
         /^src\/main\/resources\/.+\.(?:ya?ml|properties)$/.test(rel))
     ) {
-      const hostShard = graph.checkShardOf.get(':spring-boot');
-      if (hostShard) selectedCheck.add(hostShard);
+      addCheckShard(':spring-boot');
     }
     // Module build script or ABI dump changes must always run `:architecture:test` and `publicationCheck` (in `rest`).
     if (rel === 'build.gradle.kts' || rel.startsWith('api/')) {

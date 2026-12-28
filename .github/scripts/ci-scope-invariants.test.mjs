@@ -13,6 +13,8 @@ import {
   EXEMPT_CI_SCRIPTS,
   isExemptCiScript,
   jvmShards,
+  readsDesignIds,
+  readsQueryExamples,
   scopes,
   unitPackages,
 } from './ci-scope.mjs';
@@ -27,6 +29,8 @@ const tracked = (...patterns) =>
   })
     .split('\n')
     .filter(Boolean);
+
+const read = file => readFileSync(join(ROOT, file), 'utf8');
 
 const everyScopeOn = path =>
   Object.values(scopes([path])).every(value => value === true);
@@ -274,8 +278,9 @@ function canStartRegex(out) {
 
 /**
  * Strip `#` comments outside quoted strings (and Python triple-quoted strings).
- * In shell scripts, `#` starts a comment only after start-of-line, whitespace,
- * or shell command separators so `${#var}` and `$#` remain intact.
+ * `#` starts a comment only at the start of a line or after whitespace, as in
+ * YAML, and in shell scripts also after a command separator, so `${x#*:}`,
+ * `${#var}` and `$#` remain intact.
  */
 function stripHashComments(text, isShell) {
   let out = '';
@@ -322,7 +327,10 @@ function stripHashComments(text, isShell) {
       i++;
       continue;
     }
-    if (ch === '#' && (!isShell || i === 0 || /[\s;&|()]/.test(text[i - 1]))) {
+    if (
+      ch === '#' &&
+      (i === 0 || (isShell ? /[\s;&|()]/ : /\s/).test(text[i - 1]))
+    ) {
       while (i < text.length && text[i] !== '\n') i++;
       continue;
     }
@@ -534,33 +542,75 @@ const OUTSIDE_BASENAME_ALLOWLIST = new Map([
   ],
 ]);
 
+// The paths with a wildcard or a variable after `.github/scripts/` that a file
+// outside it may hold, listed one by one, so that a new one is still caught:
+// - `.prettierignore`, `eslint.config.js`: patterns of files to format and
+//   lint, which run none of them (`quality` runs on every exempt `.mjs`).
+// - `scripts/pre-push.sh`: a developer's git hook, never invoked by any gated
+//   `ci.yml` job (asserted below).
+const OUTSIDE_COMPUTED_ALLOWLIST = new Map([
+  ['.prettierignore', new Set(['.github/scripts/*', '.github/scripts/*.mjs'])],
+  ['eslint.config.js', new Set(['.github/scripts/**/*.mjs'])],
+  ['scripts/pre-push.sh', new Set(['.github/scripts/$check.mjs'])],
+]);
+
+// The root `package.json` scripts a file outside `.github/scripts/` may name
+// without running them: a failed assertion tells the developer what to run.
+const OUTSIDE_ROOT_SCRIPT_ALLOWLIST = new Map([
+  [
+    'api/manifest/src/test/kotlin/me/ahoo/wow/manifest/FrameworkErrorsTest.kt',
+    new Set(['docs:reference']),
+  ],
+]);
+
 const SKIPPED_OUTSIDE_EXTENSIONS =
   /\.(?:md|txt|png|jpe?g|webp|ico|woff2?|ttf|jar|zip|gz|pdf|svg|lock)$/i;
 
-let cachedOutsideStripped = null;
+// A path under `.github/scripts/` that goes on with a wildcard or a variable:
+// the scan cannot tell which files it stands for.
+const COMPUTED_SCRIPT_PATH =
+  /\.github\/scripts\/[\w./-]*["'`]?[*?[{$][^\s"'`,;)]*/g;
+// A script's file name that ends a variable (`./${name}.mjs`, `$dir/$name.sh`).
+// Read only in gated jobs and in `.github/scripts/`, whose neighbours it names.
+const COMPUTED_SCRIPT_NAME =
+  /\$(?:\w+|\{[^}\n]*\})[\w.-]*\.(?:mjs|cjs|js|sh)\b/g;
 
-function baselineOutsideStripped() {
-  if (cachedOutsideStripped) return cachedOutsideStripped;
-  const map = new Map();
-  for (const file of tracked()) {
-    if (
-      file.startsWith('.github/scripts/') ||
-      file.startsWith('.github/workflows/') ||
-      file === 'package.json' ||
-      SKIPPED_OUTSIDE_EXTENSIONS.test(file)
-    )
-      continue;
-    if (!statSync(join(ROOT, file)).isFile()) continue;
-    map.set(file, stripComments(readFileSync(join(ROOT, file), 'utf8'), file));
-  }
-  cachedOutsideStripped = map;
-  return map;
+// What may run a root `package.json` script (`--run` is Node's), and the rest
+// of its command, looked at but not consumed: a command can hold a second one.
+const SCRIPT_RUNNER =
+  /(?<![\w.@-])(?:pnpm|npm|--run)(?![\w./-])(?=((?:[^\n;&|]|&(?!&))*))/g;
+
+let cachedScriptFiles = null;
+let cachedOutsideFiles = null;
+// What the scan finds in each file as committed, so that a scan with overrides
+// reads again only the files it overrides.
+const committedFindings = new Map();
+
+function outsideFiles() {
+  cachedOutsideFiles ??= tracked().filter(
+    file =>
+      !file.startsWith('.github/scripts/') &&
+      !file.startsWith('.github/workflows/') &&
+      file !== 'package.json' &&
+      !SKIPPED_OUTSIDE_EXTENSIONS.test(file) &&
+      statSync(join(ROOT, file)).isFile(),
+  );
+  return cachedOutsideFiles;
 }
 
 /**
- * Fail-closed reachability scan: finds every `.github/scripts/*` file reachable
- * from gated `ci.yml` jobs (including transitive root `package.json` scripts),
- * `scope`, or any non-Markdown tracked file outside `.github/scripts/`.
+ * Finds the `.github/scripts/*` files that the text of the repository reaches
+ * from gated `ci.yml` jobs and the workflows of this repository they call,
+ * `scope`, or any non-Markdown tracked file outside `.github/scripts/`; from
+ * each of these also through the root `package.json` scripts it runs.
+ *
+ * It errs towards too much: a mention outside a comment counts as a call, and
+ * a wildcard or variable in a script's path is a violation by itself. It is
+ * still a static scan of text and proves nothing about a name that exists only
+ * at run time: a whole path or pnpm script held in a variable, joined from
+ * parts (`join(dir, name)`, `'check:' + topic`) or read from elsewhere. Those
+ * stay with whoever reviews the change.
+ *
  * Accepts optional per-file text overrides so negative controls can inject
  * real edge forms in memory without mutating the repository.
  */
@@ -570,7 +620,8 @@ function scanCiScriptReachability(overrides = new Map()) {
       ? overrides.get(file)
       : readFileSync(join(ROOT, file), 'utf8');
 
-  const files = tracked('.github/scripts');
+  cachedScriptFiles ??= tracked('.github/scripts');
+  const files = cachedScriptFiles;
   const fileSet = new Set(files);
   const byBase = new Map();
   for (const file of files) {
@@ -600,56 +651,110 @@ function scanCiScriptReachability(overrides = new Map()) {
     }
   };
 
-  // Internal graph inside `.github/scripts/`: fail closed by treating any
-  // non-comment path or basename mention of another script/fixture as an edge.
-  const deps = new Map();
-  let strippedCiScope = '';
-  for (const file of files) {
-    let source = stripComments(readText(file), file);
-    if (file === '.github/scripts/ci-scope.mjs') {
-      strippedCiScope = source;
-      const before = source;
-      source = source.replace(
-        /export const EXEMPT_CI_SCRIPTS = new Set\(\[[\s\S]*?\]\);/,
-        'export const EXEMPT_CI_SCRIPTS = new Set();',
-      );
-      assert.notEqual(
-        source,
-        before,
-        'failed to isolate EXEMPT_CI_SCRIPTS in ci-scope.mjs',
-      );
-    }
-    const next = new Set();
-    collectExplicitPaths(source, next, file);
-    collectBasenames(source, next, file);
-    deps.set(file, [...next]);
-  }
-
-  // Resolve `pnpm [run] <script>` / `npm run <script>` invocations through root
-  // `package.json` transitively so gated jobs cannot reach exempt scripts via npm scripts.
-  const rootScripts = JSON.parse(readText('package.json')).scripts ?? {};
-  const expandRootScripts = text => {
+  // The root `package.json` scripts a text runs, whatever flags and quotes are
+  // between the runner and the name, each with its `pre` and `post` scripts.
+  // Where the command runs is not known, so a package's own script of the same
+  // name counts as the root's.
+  const { name: rootName, scripts: rootScripts } = JSON.parse(
+    readText('package.json'),
+  );
+  const rootScriptRe = new RegExp(
+    `(?<![\\w:./@-])(${Object.keys(rootScripts).map(escapeRe).join('|')})(?![\\w:-])`,
+    'g',
+  );
+  // Whether the flags before a script's name keep it to packages other than the
+  // root: every `--filter` names one (no path, wildcard, `!` or variable, which
+  // may select the root too), and none asks for the root as well.
+  const runsElsewhere = flags => {
+    const filters = [
+      ...flags.matchAll(
+        /(?<!\S)(?:--filter(?:-prod)?|-F)[\s=]+\\?["']?([^\s"'\\]+)/g,
+      ),
+    ].map(([, filter]) => filter);
+    return (
+      filters.length > 0 &&
+      !/(?<!\S)(?:-w|--(?:include-)?workspace-root)(?!\S)/.test(flags) &&
+      filters.every(
+        filter =>
+          /^@?\w[\w./-]*(?:\^?\.{3})?$/.test(filter) &&
+          !filter.startsWith(rootName),
+      )
+    );
+  };
+  const expandRootScripts = (text, allow = null) => {
     const seen = new Set();
-    const queue = [];
-    const collect = chunk => {
-      for (const [, scriptName] of chunk.matchAll(
-        /\b(?:pnpm|npm)(?:\s+(?:run|--silent|-s|--if-present|-w|--workspace-root))*\s+([\w:-]+)/g,
-      )) {
-        if (scriptName in rootScripts && !seen.has(scriptName)) {
-          seen.add(scriptName);
-          queue.push(rootScripts[scriptName]);
+    const texts = [text];
+    // The loop also reads the scripts it adds.
+    for (const chunk of texts) {
+      const joined = chunk.replace(/\\\n/g, ' ');
+      for (const [, command] of joined.matchAll(SCRIPT_RUNNER)) {
+        for (const { 1: called, index } of command.matchAll(rootScriptRe)) {
+          const flags = command.slice(0, index);
+          if (allow?.has(called) || runsElsewhere(flags)) continue;
+          for (const script of [`pre${called}`, called, `post${called}`]) {
+            if (!(script in rootScripts) || seen.has(script)) continue;
+            seen.add(script);
+            texts.push(rootScripts[script]);
+          }
         }
       }
-    };
-    collect(text);
-    const expanded = [text];
-    while (queue.length > 0) {
-      const cmd = queue.shift();
-      expanded.push(cmd);
-      collect(cmd);
     }
-    return expanded.join('\n');
+    return texts.join('\n');
   };
+
+  // What a comment-free text reaches: the scripts it names, itself or through
+  // the root scripts it runs, and the spellings that leave the name open. The
+  // allowlists hold what a file may name.
+  const find = (text, patterns, { self = null, allow = {} } = {}) => {
+    const expanded = expandRootScripts(text, allow.rootScripts);
+    const targets = new Set();
+    collectExplicitPaths(expanded, targets, self);
+    collectBasenames(expanded, targets, self, allow.basenames);
+    const open = new Set(
+      patterns
+        .flatMap(pattern => [...expanded.matchAll(pattern)])
+        .map(([spelling]) => spelling)
+        .filter(spelling => !allow.computed?.has(spelling)),
+    );
+    return { expanded, targets, open: [...open] };
+  };
+  const findInFile = (file, patterns, options, prepare = source => source) => {
+    const run = () => {
+      const source = prepare(stripComments(readText(file), file));
+      const { targets, open } = find(source, patterns, options);
+      return { targets, open };
+    };
+    if (overrides.has(file) || overrides.has('package.json')) return run();
+    if (!committedFindings.has(file)) committedFindings.set(file, run());
+    return committedFindings.get(file);
+  };
+  const gatedPatterns = [COMPUTED_SCRIPT_PATH, COMPUTED_SCRIPT_NAME];
+
+  // Internal graph inside `.github/scripts/`: any non-comment path or basename
+  // mention of another script/fixture is an edge, and so is a root script.
+  const withoutExemptList = source => {
+    const isolated = source.replace(
+      /export const EXEMPT_CI_SCRIPTS = new Set\(\[[\s\S]*?\]\);/,
+      'export const EXEMPT_CI_SCRIPTS = new Set();',
+    );
+    assert.notEqual(
+      isolated,
+      source,
+      'failed to isolate EXEMPT_CI_SCRIPTS in ci-scope.mjs',
+    );
+    return isolated;
+  };
+  const deps = new Map(
+    files.map(file => [
+      file,
+      findInFile(
+        file,
+        gatedPatterns,
+        { self: file },
+        file === '.github/scripts/ci-scope.mjs' ? withoutExemptList : undefined,
+      ),
+    ]),
+  );
 
   // Seeds from every conditional `ci.yml` job (`if:`) plus `scope`.
   // Always-on jobs (`ci-scripts`, `docs-layout`) run on every PR regardless of scope.
@@ -671,28 +776,49 @@ function scanCiScriptReachability(overrides = new Map()) {
       )
     : workflowJobs('ci.yml');
   const seeds = new Set();
-  const gatedJobTexts = [];
+  const openNames = [];
+  const addSeeds = (where, { targets, open }) => {
+    for (const target of targets) seeds.add(target);
+    openNames.push(...open.map(spelling => `${where}: ${spelling}`));
+  };
+  // By job name, then by file for the workflows those jobs call.
+  const gatedTexts = new Map();
   for (const [name, { body }] of Object.entries(ciJobs)) {
     const hasIf = /^ {4}if:/m.test(body);
     if (!hasIf && name !== 'scope') continue;
-    const expanded = expandRootScripts(
+    gatedTexts.set(
+      `ci.yml job ${name}`,
       stripComments(body, '.github/workflows/ci.yml'),
     );
-    gatedJobTexts.push(expanded);
-    collectExplicitPaths(expanded, seeds);
-    collectBasenames(expanded, seeds);
+  }
+  const gatedJobTexts = [];
+  // The loop also reads the workflows it adds.
+  for (const [where, text] of gatedTexts) {
+    const found = find(text, gatedPatterns);
+    gatedJobTexts.push(found.expanded);
+    addSeeds(where, found);
+    for (const [, file] of text.matchAll(
+      /\buses:\s*["']?\.\/(\.github\/workflows\/[\w.-]+)/g,
+    ))
+      if (!gatedTexts.has(file))
+        gatedTexts.set(file, stripComments(readText(file), file));
   }
 
-  // Seeds from every non-Markdown, non-binary tracked file outside `.github/scripts/`
-  // (excluding `.github/workflows/` which are non-ci.yml workflows or handled above,
-  // and root `package.json` which is resolved per gated job above).
-  for (const [file, baseClean] of baselineOutsideStripped()) {
-    const clean = overrides.has(file)
-      ? stripComments(overrides.get(file), file)
-      : baseClean;
-    collectExplicitPaths(clean, seeds);
-    collectBasenames(clean, seeds, null, OUTSIDE_BASENAME_ALLOWLIST.get(file));
-  }
+  // Seeds from every non-Markdown, non-binary tracked file outside
+  // `.github/scripts/` (excluding `.github/workflows/`, whose files count where
+  // a gated job calls them, and root `package.json`, whose scripts count where
+  // a text runs them).
+  for (const file of outsideFiles())
+    addSeeds(
+      file,
+      findInFile(file, [COMPUTED_SCRIPT_PATH], {
+        allow: {
+          basenames: OUTSIDE_BASENAME_ALLOWLIST.get(file),
+          computed: OUTSIDE_COMPUTED_ALLOWLIST.get(file),
+          rootScripts: OUTSIDE_ROOT_SCRIPT_ALLOWLIST.get(file),
+        },
+      }),
+    );
 
   const reachable = new Set();
   const queue = [...seeds];
@@ -700,31 +826,37 @@ function scanCiScriptReachability(overrides = new Map()) {
     const cur = queue.shift();
     if (reachable.has(cur)) continue;
     reachable.add(cur);
-    for (const dep of deps.get(cur) ?? []) {
-      if (!reachable.has(dep)) queue.push(dep);
-    }
+    const { targets, open } = deps.get(cur);
+    openNames.push(...open.map(spelling => `${cur}: ${spelling}`));
+    queue.push(...targets);
   }
 
-  const violations = files.filter(
-    file => isExemptCiScript(file) && reachable.has(file),
-  );
-  return { files, reachable, violations, strippedCiScope, gatedJobTexts };
+  const violations = [
+    ...files.filter(file => isExemptCiScript(file) && reachable.has(file)),
+    ...openNames,
+  ];
+  return { files, reachable, violations, gatedJobTexts };
 }
 
 test('no exempt .github/scripts file is reachable from a gated ci.yml job, scope, or repo code', () => {
-  const { reachable, violations, strippedCiScope, gatedJobTexts } =
-    scanCiScriptReachability();
+  const { reachable, violations, gatedJobTexts } = scanCiScriptReachability();
 
   // Prove the comment stripper preserved ci-scope.mjs code across `// templates/**`.
+  const strippedCiScope = stripComments(
+    read('.github/scripts/ci-scope.mjs'),
+    '.github/scripts/ci-scope.mjs',
+  );
   assert.match(strippedCiScope, /export const EXEMPT_CI_SCRIPTS = new Set\(/);
   assert.match(strippedCiScope, /export function jvmShards\(/);
 
-  // Back up the benchmark-harness allowlist: no gated ci.yml job invokes it.
-  assert.equal(
-    gatedJobTexts.some(text => text.includes('test/benchmarks/harness/')),
-    false,
-    'gated ci.yml job unexpectedly references test/benchmarks/harness/',
-  );
+  // Back up the allowlists of the benchmark harness and the git hook: no gated
+  // ci.yml job invokes them.
+  for (const manual of ['test/benchmarks/harness/', 'scripts/pre-push.sh'])
+    assert.equal(
+      gatedJobTexts.some(text => text.includes(manual)),
+      false,
+      `gated ci.yml job unexpectedly references ${manual}`,
+    );
 
   // Controls: confirm the reachability scan catches real gated dependencies.
   for (const control of [
@@ -750,16 +882,16 @@ test('no exempt .github/scripts file is reachable from a gated ci.yml job, scope
   );
 });
 
-test('reachability guard negative controls catch dynamic imports, multi-line URLs, shell calls, npm scripts, and outside files', () => {
-  const read = file => readFileSync(join(ROOT, file), 'utf8');
-  const expectCaught = (label, overrides, expectedExempt) => {
-    const { violations } = scanCiScriptReachability(overrides);
-    assert.ok(
-      violations.includes(expectedExempt),
-      `${label}: expected ${expectedExempt} in violations, got ${JSON.stringify(violations)}`,
-    );
-  };
+/** Holds that the scan reports `expected` once `overrides` are in place. */
+function expectCaught(label, overrides, expected) {
+  const { violations } = scanCiScriptReachability(overrides);
+  assert.ok(
+    violations.includes(expected),
+    `${label}: expected ${expected} in violations, got ${JSON.stringify(violations)}`,
+  );
+}
 
+test('reachability guard negative controls catch dynamic imports, multi-line URLs, shell calls, npm scripts, and outside files', () => {
   // (1) Static import in a gated script
   expectCaught(
     'static import',
@@ -909,4 +1041,211 @@ test('reachability guard negative controls catch dynamic imports, multi-line URL
     ]),
   );
   assert.deepEqual(commentOnly.violations, []);
+});
+
+test('reachability guard negative controls catch root scripts run from anywhere, computed names, YAML hashes, and called workflows', () => {
+  const CI = '.github/workflows/ci.yml';
+  const REFERENCE = '.github/scripts/docs-reference.mjs';
+  const appended = (file, text) =>
+    new Map([[file, `${read(file)}\n${text}\n`]]);
+  // The gated docs job of ci.yml with `command` in place of one of its own.
+  const docsJob = command => {
+    const ciYml = read(CI);
+    const patched = ciYml.replace(
+      'run: pnpm --filter documentation docs:build',
+      () => `run: ${command}`,
+    );
+    assert.notEqual(patched, ciYml, 'failed to patch gated docs job in ci.yml');
+    return new Map([[CI, patched]]);
+  };
+  // ci.yml with one more gated job, which calls a workflow of this repository.
+  const callingJob = file =>
+    new Map([
+      [
+        CI,
+        read(CI).replace(
+          '\njobs:\n',
+          `\njobs:\n  probe:\n    if: needs.scope.outputs.docs == 'true'\n    uses: ./.github/workflows/${file}\n`,
+        ),
+      ],
+    ]);
+
+  // (1) A root script run by a gated script, also over a continued line
+  for (const command of [
+    'pnpm check:docs-consistency',
+    'pnpm --silent \\\n  check:docs-consistency',
+  ])
+    expectCaught(
+      `gated script running ${command}`,
+      appended('.github/scripts/fetcher-floor-check.sh', command),
+      '.github/scripts/docs-consistency.mjs',
+    );
+
+  // (2) A root script run by a package's own script
+  expectCaught(
+    'nested package.json running a root script',
+    new Map([
+      [
+        'typescript/wow-client/package.json',
+        read('typescript/wow-client/package.json').replace(
+          '"scripts": {',
+          '"scripts": { "prebuild": "pnpm -w run check:docs-reference",',
+        ),
+      ],
+    ]),
+    REFERENCE,
+  );
+
+  // (3) Flags and quotes between the runner and the name of the root script
+  for (const command of [
+    'pnpm --dir . check:docs-reference',
+    'pnpm run "check:docs-reference"',
+    'pnpm -w run check:docs-reference',
+    'pnpm --filter wow-workspace check:docs-reference',
+    'pnpm --filter documentation -w check:docs-reference',
+    'pnpm --filter documentation build & pnpm check:docs-reference',
+    'npm run --silent check:docs-reference',
+    'node --run check:docs-reference',
+    'node --run=check:docs-reference',
+  ])
+    expectCaught(`gated job running ${command}`, docsJob(command), REFERENCE);
+  // Also as the `pre` script of one that a gated job runs.
+  expectCaught(
+    'pre script of a root script a gated job runs',
+    new Map([
+      [
+        'package.json',
+        read('package.json').replace(
+          '"scripts": {',
+          '"scripts": { "prelint": "pnpm check:docs-reference",',
+        ),
+      ],
+    ]),
+    REFERENCE,
+  );
+
+  // (4) A root script that hands Node a glob
+  expectCaught(
+    'gated job running a root script with a glob',
+    docsJob('pnpm test:ci-scripts'),
+    'ci.yml job docs: .github/scripts/*.test.mjs',
+  );
+
+  // (5) A script's name that a variable holds, in a job, a file and an import
+  const loop =
+    'for c in docs-reference; do node ".github/scripts/$c.mjs"; done';
+  expectCaught(
+    'gated job looping over script names',
+    docsJob(loop),
+    'ci.yml job docs: .github/scripts/$c.mjs',
+  );
+  expectCaught(
+    'outside file looping over script names',
+    appended('.github/helm/chart.sh', loop),
+    '.github/helm/chart.sh: .github/scripts/$c.mjs',
+  );
+  expectCaught(
+    'template literal in a dynamic import',
+    appended(
+      '.github/scripts/package-check.mjs',
+      "for (const n of ['bench-common']) await import(`./${n}.mjs`);",
+    ),
+    '.github/scripts/package-check.mjs: ${n}.mjs',
+  );
+
+  // (6) A `#` that starts no YAML comment
+  expectCaught(
+    'command after ${E#*:} in ci.yml',
+    docsJob('app=${E#*:} && node .github/scripts/docs-reference.mjs'),
+    REFERENCE,
+  );
+
+  // (7) A workflow a gated job calls, itself or through another one
+  const NIGHTLY = '.github/scripts/nightly-issues.mjs';
+  expectCaught(
+    'gated job calling a workflow',
+    callingJob('nightly-issues.yml'),
+    NIGHTLY,
+  );
+  const between = '.github/workflows/chart-deploy.yml';
+  const through = job =>
+    new Map([
+      ...callingJob('chart-deploy.yml'),
+      [between, `on: workflow_call\njobs:\n  probe:\n    ${job}\n`],
+    ]);
+  expectCaught(
+    'gated job calling a workflow through another',
+    through("uses: './.github/workflows/nightly-issues.yml'"),
+    NIGHTLY,
+  );
+  expectCaught(
+    'called workflow running a root script',
+    through('steps: [{ run: pnpm check:hygiene }]'),
+    '.github/scripts/repo-hygiene.mjs',
+  );
+  expectCaught(
+    'called workflow running a computed name',
+    through('steps: [{ run: node .github/scripts/$c.mjs }]'),
+    `${between}: .github/scripts/$c.mjs`,
+  );
+
+  // Positive controls: another package's script of the same name, a comment,
+  // and a workflow that reaches no exempt script.
+  for (const [label, overrides] of [
+    [
+      'filtered package script',
+      docsJob('pnpm --filter documentation check:docs-reference'),
+    ],
+    [
+      'filtered package script with its dependencies',
+      docsJob('pnpm --filter "@ahoo-wang/wow-client..." check:docs-reference'),
+    ],
+    ['YAML comment', docsJob('pnpm lint # not pnpm check:docs-reference')],
+    ['called workflow', through('steps: [{ run: pnpm lint }]')],
+  ])
+    assert.deepEqual(scanCiScriptReachability(overrides).violations, [], label);
+});
+
+// The standalone architecture job is off while the JVM jobs run, so whatever
+// it would read must select the check shard of the test that reads it.
+test('every README and user page selects the shards of the tests that read it when the JVM jobs run', () => {
+  // A module's own test source selects that module's check shard alone.
+  const shardOf = dir => {
+    const { checkShards } = jvmShards([`${dir}/src/test/kotlin/A.kt`]);
+    assert.equal(checkShards.length, 1, dir);
+    return checkShards[0];
+  };
+  const architecture = shardOf('test/architecture');
+  const http = shardOf('edge/http');
+  // A JVM change that selects neither shard by itself.
+  const service = 'platform/analytics/catalog/server';
+  assert.ok(![architecture, http].includes(shardOf(service)));
+  const other = `${service}/src/test/kotlin/A.kt`;
+
+  const pages = tracked().filter(
+    path =>
+      /(?:^|\/)README\.md$/.test(path) ||
+      /^(?:documentation\/docs|skills)\/.+\.md$/.test(path),
+  );
+  const missed = [];
+  const checked = { alone: 0, paired: 0 };
+  for (const path of pages) {
+    const expected = [
+      ...(readsDesignIds(path) ? [architecture] : []),
+      ...(readsQueryExamples(path) ? [http] : []),
+    ];
+    if (expected.length === 0) continue;
+    const alone = scopes([path]).jvm;
+    checked[alone ? 'alone' : 'paired']++;
+    for (const paths of alone ? [[path], [path, other]] : [[path, other]]) {
+      const { checkShards } = jvmShards(paths);
+      if (!expected.every(shard => checkShards.includes(shard)))
+        missed.push(`${paths.join(' + ')}: ${checkShards.join(', ')}`);
+    }
+  }
+  assert.ok(
+    checked.alone >= 10 && checked.paired >= 100,
+    `only ${JSON.stringify(checked)} pages checked; the scan broke`,
+  );
+  assert.deepEqual(missed, []);
 });

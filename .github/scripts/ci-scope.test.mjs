@@ -1862,6 +1862,22 @@ test('jvmShards narrows check and integration shards by the Gradle module depend
   );
 });
 
+test('a README inside a Gradle module also runs the shards of the tests that read it', () => {
+  // `rest` has :architecture, whose design-ID rule reads every README; `host`
+  // has :http, whose DocumentedQueriesTest reads those under examples/. The
+  // module graph leads from none of these modules to both.
+  for (const [path, checkShards] of [
+    ['extensions/models/README.md', ['compiler', 'rest']],
+    ['extensions/spring-cloud/README.md', ['runtime', 'rest']],
+    ['migration/migrate-data/README.md', ['apps', 'rest']],
+    ['examples/quickstart/README.md', ['host', 'apps', 'rest']],
+    ['examples/eshop/e2e/README.md', ['host', 'rest']],
+  ]) {
+    assert.equal(scopes([path]).jvm, true, path);
+    assert.deepEqual(jvmShards([path]).checkShards, checkShards, path);
+  }
+});
+
 test('skills and validator changes turn on the skills scope, gated by ci-gate (#8444)', () => {
   for (const path of [
     'skills/plugins.json',
