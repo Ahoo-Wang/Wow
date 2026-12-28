@@ -72,11 +72,12 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * The Manifest and the state classes come from the modules' binding index ([ModelProvider]) and the peer contracts on
  * the class path ([ClassPathContracts], [PeerContracts.RESOURCE]): each local module's fragment and each
- * non-colliding peer contract, merged, and each state class the Manifest names by its binary name (`#/$defs/<binary
- * name>`, as the compiler writes it), so a state is read by its class whatever the model takes, the node's `QueryApi`
- * or any other service. Peer aggregates whose domain state classes are absent can be seeded and queried through their
- * `@StateView` classes. A state a hand-written fragment names otherwise comes from the module's models, built with the
- * dependencies given, else from the states given to it ([snapshot]).
+ * non-colliding peer contract, merged with each peer contract's `$defs` isolated from local fragments and other peers,
+ * and each state class its definition names by `x-wow-class` (as the compiler writes it), so a state is read by its
+ * class whatever the model takes, the node's `QueryApi` or any other service. Peer aggregates whose domain state
+ * classes are absent can be seeded and queried through their `@StateView` classes. A state a hand-written fragment
+ * names otherwise comes from the module's models, built with the dependencies given, else from the states given to it
+ * ([snapshot]).
  *
  * ```kotlin
  * sagaSpec(handlers) {
@@ -319,6 +320,7 @@ class MemoryQueries @InternalWowApi constructor(
 
     companion object {
         private const val NO_FINGERPRINT = "memory"
+        private const val PEER_DEFS_NAMESPACE = "\$peer"
 
         /** The way out a refusal of an aggregate without its access policy names, where a spec reads it. */
         internal const val MISSING_ACCESS_POLICY =
@@ -368,18 +370,21 @@ class MemoryQueries @InternalWowApi constructor(
         /**
          * Peer contract fragments on [classLoader] trimmed to contexts not already declared by local fragments (or an
          * earlier peer contract) and to the snapshot-read surface [MemoryQueries] serves. Stripping peer commands,
-         * events, subscriptions, published streams, service routes, query routes and top-level `errors`, and
-         * deduplicating `$defs` keys against [localDefs] and earlier peers, prevents cross-version framework schemas
-         * (such as `wow.schedule.*`) or shared value-object `$defs` from colliding in [ManifestMerger.merge] while
-         * keeping each peer aggregate's state schema, ownership, access attributes and context domain errors.
+         * events, subscriptions, published streams, service routes, query routes and top-level `errors`, and scoping
+         * each peer's reachable `$defs` and `#/$defs/` references into its own disjoint namespace, prevents
+         * cross-version framework schemas (such as `wow.schedule.*`) or colliding shared value-object / mixed
+         * schema-generator revision `$defs` from colliding in [ManifestMerger.merge] or silently resolving against
+         * another fragment's definition while keeping each peer aggregate's state schema, ownership, access attributes
+         * and context domain errors intact.
          */
         private fun peerFragments(
             classLoader: ClassLoader,
             localContexts: Set<String>,
             localDefs: Set<String>,
         ): List<ManifestFragment> {
+            val peerNamespace = peerNamespaceFor(localDefs)
             val seenContexts = localContexts.toMutableSet()
-            val seenDefs = localDefs.toMutableSet()
+            var peerIndex = 0
             return ClassPathContracts.load(
                 classLoader,
                 {},
@@ -388,14 +393,46 @@ class MemoryQueries @InternalWowApi constructor(
                     .filter { seenContexts.add(it.name) }
                     .map(::peerContextForQueries)
                 if (kept.isEmpty()) return@mapNotNull null
-                val trimmed = fragment.manifest.copyWith(contexts = kept, errors = emptyList())
-                val reachable = SchemaWalk.reachable(
-                    trimmed.schemaRefs.filter(Manifest::isSchemaRef).map(Manifest::schemaKey),
-                    fragment.manifest.defs,
-                )
-                val defs = reachable.filterKeys { seenDefs.add(it) }
-                ManifestFragment(fragment.source, trimmed.copyWith(defs = defs))
+                scopePeerFragment(fragment, kept, "$peerNamespace.${peerIndex++}.")
             }
+        }
+
+        private fun scopePeerFragment(
+            fragment: ManifestFragment,
+            kept: List<ContextManifest>,
+            prefix: String,
+        ): ManifestFragment {
+            val trimmed = fragment.manifest.copyWith(contexts = kept, errors = emptyList())
+            val rootKeys = trimmed.schemaRefs.filter(Manifest::isSchemaRef).map(Manifest::schemaKey)
+            val reachable = SchemaWalk.reachable(rootKeys, fragment.manifest.defs)
+            val referencedKeys = LinkedHashSet<String>(reachable.size + rootKeys.size).apply {
+                addAll(rootKeys)
+                reachable.values.forEach { addAll(SchemaWalk.refKeys(it)) }
+            }
+            val renamedKeys = referencedKeys.associateWith { key -> prefix + key }
+            val scopedContexts = kept.map { context ->
+                context.copyWith(
+                    aggregates = context.aggregates.map { aggregate ->
+                        aggregate.copyWith(
+                            state = aggregate.state.copyWith(
+                                schema = SchemaWalk.renamedRef(aggregate.state.schema, renamedKeys),
+                            ),
+                        )
+                    },
+                )
+            }
+            val defs = reachable.entries.associate { (key, schema) ->
+                renamedKeys.getValue(key) to SchemaWalk.renamed(schema, renamedKeys)
+            }
+            return ManifestFragment(fragment.source, trimmed.copyWith(contexts = scopedContexts, defs = defs))
+        }
+
+        private fun peerNamespaceFor(localDefs: Set<String>): String {
+            var namespace = PEER_DEFS_NAMESPACE
+            while (localDefs.any { it.startsWith(namespace) }) {
+                namespace += "_"
+            }
+            return namespace
         }
 
         private fun peerContextForQueries(context: ContextManifest): ContextManifest = context.copyWith(
