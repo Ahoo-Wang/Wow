@@ -54,6 +54,7 @@ import {
   type RecordActionTable,
   type RecordActionsController,
 } from '../src/react/index.js';
+import { useActionFieldOptions } from '../src/react/actionFieldOptions.js';
 import {
   ActionRefusedError,
   actionHarness,
@@ -1121,5 +1122,49 @@ describe('list view version selection via ActionFormField.optionsFor (UI-38 / #9
     );
     expect(reported).toHaveLength(3);
     expect(reported[2]!.error).toBeInstanceOf(TypeError);
+  });
+
+  it('settles an already-resolved optionsFor promise in a single microtask hop', async () => {
+    const row: RecordRow = { key: 'ds-sales', data: DATASET_DOCS[0] };
+    const [action] = actions([
+      {
+        id: 'rollback',
+        label: 'Roll back',
+        form: {
+          version: {
+            label: 'Version',
+            optionsFor: () => Promise.resolve([{ value: 2, label: 'v2' }]),
+          },
+        },
+        run: vi.fn().mockResolvedValue(undefined),
+      },
+    ]);
+    const opening = {
+      action: action!,
+      place: 'row' as const,
+      keys: [row.key],
+      input: {},
+    };
+    const onResolved = vi.fn();
+    let settledInFirstMicrotask = false;
+
+    const { result } = renderHook(() =>
+      useActionFieldOptions(opening, [row], new Date(0), onResolved),
+    );
+    // Scheduled immediately after the effect's single `.then(...)`: runs on the
+    // same microtask turn only if `useActionFieldOptions` does not add extra
+    // `.then()` hops on the happy path.
+    const check = Promise.resolve().then(() => {
+      settledInFirstMicrotask = onResolved.mock.calls.length === 1;
+    });
+    await act(async () => {
+      await check;
+    });
+
+    expect(settledInFirstMicrotask).toBe(true);
+    expect(result.current.fieldOptions?.version).toEqual({
+      status: 'ready',
+      options: [{ value: 2, label: 'v2' }],
+    });
   });
 });

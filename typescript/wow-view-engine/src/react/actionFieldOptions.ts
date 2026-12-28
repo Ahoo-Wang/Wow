@@ -269,30 +269,33 @@ export function useActionFieldOptions(
         });
         if (isPromiseLike(result)) {
           immediate[name] = { status: 'loading' };
-          void Promise.resolve(result)
-            .then(options => (options === undefined ? undefined : [...options]))
-            .then(
-              list => {
-                if (controller.signal.aborted) return;
-                if (list === undefined) {
-                  finish({ status: 'fallback' });
-                } else {
-                  latest.current.onResolved(name, list);
-                  finish({ status: 'ready', options: list });
-                }
-              },
-              (error: unknown) => {
-                if (controller.signal.aborted) return;
-                report(error);
-                void safeAsyncErrorReason(error).then(reason => {
-                  if (controller.signal.aborted) return;
-                  finish({
-                    status: 'error',
-                    reason,
-                  });
-                });
-              },
-            );
+          const onFailure = (error: unknown) => {
+            if (controller.signal.aborted) return;
+            report(error);
+            void safeAsyncErrorReason(error).then(reason => {
+              if (controller.signal.aborted) return;
+              finish({
+                status: 'error',
+                reason,
+              });
+            });
+          };
+          void Promise.resolve(result).then(options => {
+            if (controller.signal.aborted) return;
+            if (options === undefined) {
+              finish({ status: 'fallback' });
+              return;
+            }
+            let list: FieldOption[];
+            try {
+              list = [...options];
+            } catch (error: unknown) {
+              onFailure(error);
+              return;
+            }
+            latest.current.onResolved(name, list);
+            finish({ status: 'ready', options: list });
+          }, onFailure);
         } else if (result === undefined) {
           immediate[name] = { status: 'fallback' };
         } else {
