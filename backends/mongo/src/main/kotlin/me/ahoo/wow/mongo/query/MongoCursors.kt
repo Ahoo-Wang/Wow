@@ -78,11 +78,13 @@ private fun Any?.toCursorKeyValue(): Any? = when (this) {
 internal object MongoKeyset {
     /**
      * The documents strictly after [values] in [sort], printed from [KeysetPlan] honoring each field's direction and
-     * nulls: a missing field and `null` sort first ascending and last descending, as MongoDB sorts.
+     * nulls: a missing field and `null` sort first ascending and last descending, as MongoDB sorts. A document's `_id`
+     * is never null, so descending it is one range of its index, with no branch for null.
      */
     fun after(sort: List<Sort>, values: List<Any?>): Bson {
         require(sort.size == values.size) { "Cursor values must match effective sort fields." }
-        val plan = KeysetPlan.of(sort.map { KeysetPlan.Key(it.direction, mayHoldNull = true) }, values)
+        val keys = sort.map { KeysetPlan.Key(it.direction, mayHoldNull = it.field.path != MongoSnapshotDocuments.ID) }
+        val plan = KeysetPlan.of(keys, values)
         if (plan.branches.isEmpty()) return MATCH_NONE_FILTER
         val branches = plan.branches.map { branch ->
             val terms = buildList {
@@ -93,11 +95,12 @@ internal object MongoKeyset {
                         is KeysetPlan.Step.After -> {
                             val path = sort[step.key].field.path
                             val value = checkNotNull(values[step.key])
-                            if (step.orNull) {
-                                Filters.or(Filters.lt(path, value), Filters.eq(path, null))
-                            } else {
+                            val comparison = if (sort[step.key].direction == Sort.Direction.ASC) {
                                 Filters.gt(path, value)
+                            } else {
+                                Filters.lt(path, value)
                             }
+                            if (step.orNull) Filters.or(comparison, Filters.eq(path, null)) else comparison
                         }
                     },
                 )

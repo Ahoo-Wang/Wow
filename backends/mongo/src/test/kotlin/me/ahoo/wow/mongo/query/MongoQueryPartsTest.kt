@@ -182,6 +182,55 @@ class MongoQueryPartsTest {
     }
 
     @Test
+    fun `within a pinned tenant the aggregate ID reads the snapshot key wherever a sort names it`() {
+        fun sort(vararg fields: Pair<String, Sort.Direction>) =
+            fields.map { (path, direction) -> Sort(QueryField(path), direction) }
+        fun key(aggregateId: String) = BsonDocument("t", BsonString("t")).append("a", BsonString(aggregateId))
+        val asc = Sort.Direction.ASC
+        val desc = Sort.Direction.DESC
+        // The tenant leaves the sort, and the aggregate ID keeps its place and direction as the key.
+        listOf(
+            Triple(sort("aggregate_id" to asc, "tenant_id" to desc), sort("_id" to asc), listOf("a", "t")),
+            Triple(sort("tenant_id" to asc, "aggregate_id" to desc), sort("_id" to desc), listOf("t", "a")),
+            Triple(sort("aggregate_id" to desc), sort("_id" to desc), listOf("a")),
+        ).forEach { (own, expected, values) ->
+            val keyed = MongoSnapshotDocuments.keyed(own, pinnedTenant = "t")
+            keyed.sort.assert().isEqualTo(expected)
+            keyed.values(values).assert().isEqualTo(listOf(key("a")))
+        }
+        val own = sort("tenant_id" to desc, "state.name" to desc, "aggregate_id" to asc, "version" to desc)
+        val keyed = MongoSnapshotDocuments.keyed(own, pinnedTenant = "t")
+        keyed.sort.assert().isEqualTo(sort("state.name" to desc, "_id" to asc, "version" to desc))
+        // Another field's null is a position like any other.
+        keyed.values(listOf("t", null, "a", 1)).assert().isEqualTo(listOf(null, key("a"), 1))
+        // Another tenant's position has no key within this one: the cursor's own sort compares it.
+        keyed.values(listOf("u", "n", "a", 1)).assert().isNull()
+        // A tenant or an aggregate value that is not a string is an invalid cursor, whichever tenant it names.
+        listOf(listOf(1, "n", "a", 1), listOf(null, "n", "a", 1), listOf("t", "n", 2L, 1), listOf("u", "n", null, 1))
+            .forEach { values ->
+                val refused = runCatching { keyed.values(values) }.exceptionOrNull()
+                (refused as QueryRequestException).violation.assert().isEqualTo(QueryViolation.InvalidCursor)
+            }
+        val unnamed = sort("state.name" to asc)
+        MongoSnapshotDocuments.keyed(unnamed, pinnedTenant = "t").sort.assert().isEqualTo(unnamed)
+        // A stream's `_id` is not the tenant and the aggregate ID.
+        val stream = MongoEventDocuments.keyed(sort("aggregate_id" to asc, "tenant_id" to asc), pinnedTenant = "t")
+        stream.sort.assert().isEqualTo(sort("aggregate_id" to asc, "tenant_id" to asc))
+        stream.values(listOf("a", "t")).assert().isEqualTo(listOf("a", "t"))
+    }
+
+    @Test
+    fun `the rows after a descending key are one range, with no branch for a null key`() {
+        val key = BsonDocument("t", BsonString("t")).append("a", BsonString("a"))
+        val byKey = Sort(QueryField("_id"), Sort.Direction.DESC)
+        MongoKeyset.after(listOf(byKey), listOf(key)).toBsonDocument().toJson().assert()
+            .isEqualTo("""{"_id": {"${'$'}lt": {"t": "t", "a": "a"}}}""")
+        val byName = Sort(QueryField("state.name"), Sort.Direction.DESC)
+        MongoKeyset.after(listOf(byName, byKey), listOf(null, key)).toBsonDocument().toJson().assert()
+            .isEqualTo("""{"${'$'}and": [{"state.name": null}, {"_id": {"${'$'}lt": {"t": "t", "a": "a"}}}]}""")
+    }
+
+    @Test
     fun `a stream query leaves out the log's own fields and is given the partitions of the aggregates it pins`() {
         val unread = MongoEventDocuments.unread
         MongoProjections.native(admitted(Projection.ALL), unread = unread).toBsonDocument().toJson().assert().isEqualTo(
