@@ -1,6 +1,6 @@
 # 06 模块
 
-有哪些模块、为什么这样分、谁能依赖谁、公开的签名怎么改。Gradle 插件、契约的发布、部署清单与配置键在[构建与配置](06-build-and-configuration.md)。
+有哪些模块、为什么这样分、谁能依赖谁、公开的签名怎么改。Gradle 插件、契约的发布与生成、部署清单、配置键与平台基线在[构建与配置](06-build-and-configuration.md)。
 
 ## 1. 什么时候才拆出一个模块
 
@@ -26,14 +26,6 @@
 - 没取：按角色拆（`wow-log-mongo` 与 `wow-query-mongo`），选 MongoDB 的两个都要，连接也被拆开；让 starter 用 Gradle 的特性变体带上后端：自动配置本就按类路径生效，白多一层
 - 守住：`ArchitectureTest`
 - 来历：D42、D44
-
-### AI 工具单独成一个 npm 包 `@ahoo-wang/wow-ai-tools`
-
-它原先分在 `wow-client` 与 `wow-view-engine` 里，占到前者四成代码；脱敏、预算与确认快照两边各写一份，视图引擎还多带一个 Markdown 解析器。拆开后，不用助手的应用不为它付出；只在 Node 里用协议工具的，也不必装 React 与视图引擎。视图引擎为它留两样：不提 AI 的端口 `ViewSurfaceHost`，与实验性的入口 `@ahoo-wang/wow-view-engine/spi`，里面是不带 React 的零件。
-
-- 没取：继续作那两个包的子入口；拆走后在原处留转发
-- 守住：`typescript/wow-ai-tools/test/architecture.test.ts`（每个入口不得引入什么）
-- 来历：D644
 
 ## 2. 有哪些模块
 
@@ -114,25 +106,14 @@ flowchart BT
 - 各入口读状态只经 `query` 的 `ReadFacade`；宿主能用 `query` 的哪些类型，有一张名单。少了这两条，早晚有一个入口绕过可见性或遮罩。
 - 只有 `spring-boot`、`test-spring-boot` 与分析目录的订阅端依赖 Spring Boot。扩展自己接上，宿主不导入它：配置只用 Spring 的类型，列在自己的 `AutoConfiguration.imports` 里；先后与类条件的注解属于 Spring Boot，所以改写在 `spring-autoconfigure-metadata.properties`。
 - OpenTelemetry 与 Micrometer 只在 `observability` 与 `spring-boot`。核心只留接缝（`Observer`）：观测的人只看，不改变处理的结果。
-- 迁移工具之外不出现 9.x 的类型名，见 [07](07-migration.md)。
 
 Reactor 只在 `reactor`、`http`、`cosec`、`spring-boot` 与 Spring Cloud 的两个扩展里。契约、核心、查询与 `client` 有测试守着；后端与别的扩展由审查的人看。
 
 ## 4. 命名与目录
 
 - 项目名就是目录名，不带 `wow-`；发布的构件由根构建加上前缀，用户看到 `wow-kernel`。例外写在 `settings.gradle.kts` 与根构建的 `artifactIds`：测试 DSL 叫 `:test-dsl`，因为 `:test` 会与任务重名，构件是 `wow-test`。
-- `platform/` 按上下文分 `api`、`domain`、`server`，只发布订阅端 `catalog/client`（`ops-api` 与 `view-store-api` 不发布），见 [11](11-datasets-and-platform.md)。
+- `platform/` 按上下文分 `api`、`domain`、`server`，只发布订阅端 `catalog/client`（`ops-api` 与 `view-store-api` 不发布），见 [11](11-platform.md)。
 - `typescript/` 是 npm 包；`deploy/` 是各服务的部署值与 chart。
-
-## 5. 平台基线
-
-### 最低 JDK 21，生产用 JDK 25
-
-阻塞的驱动调用都放在虚拟线程上，为什么见 [03](03-stores.md)。JDK 24 之前，虚拟线程在 `synchronized` 里阻塞会钉住载体线程，几个就能让节点的存储与主题调用全都不再返回。最低仍是 21，有虚拟线程就够；CI 的测试、镜像与生产用 25，在 24 以下启动时告警一次。
-
-- 没取：为 JDK 21 把 Kafka 等调用挪到平台线程池。只治一处，还多出第二套执行方式
-- 守住：`JdkCheckTest`（只管告警）
-- 来历：D29、D368
 
 ## 6. 发布
 

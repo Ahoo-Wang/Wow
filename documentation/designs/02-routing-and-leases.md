@@ -1,6 +1,6 @@
 # 02 路由与租约
 
-接着[写平面](02-write-path.md)写：一条命令在哪个节点执行（§2），节点之间怎样互通，分区归谁（§3）。准入、内核与请求去重在那一页（§1）；命令主题上收下的怎样答复，在 [04](04-contexts-and-waits.md)。
+接着[写平面](02-write-path.md)写：一条命令在哪个节点执行（§2），新 ID 怎么取、对端节点怎么找、节点之间怎样互通，分区归谁（§3）。准入、内核与请求去重在那一页（§1）；命令主题上收下的怎样答复，在 [04](04-contexts-and-waits.md)。
 
 ## 2. 路由
 
@@ -60,6 +60,22 @@
 - 没取：网关照实例列表重算 `Hrw`，备用节点也报就绪，会算错，算法还从此不能改；轮询分区表，要公开一条露出拓扑的路由，换主后还有几秒盲区
 - 守住：`RoutingHintSlotTest` `RouteHintRoutesTest` `WowPartitionAffinityLoadBalancerTest`
 - 来历：D654
+
+### 新 ID 默认用 UUIDv7，请求 ID 从不用 CosId
+
+请求 ID 是幂等键：几个服务各自生成，在同一份日志里相遇。CosId 的 ID 只在自己的命名空间（默认是服务名）里唯一，撞上了，后一条命令就被当成重试，悄悄不提交。所以新取的请求、命令与等待 ID 默认用 Wow 自己的 UUIDv7；它按时间有序，不用先分机器号。`wow-cosid` 只给聚合 ID：聚合只由拥有它的上下文创建，在命名空间里唯一就够。Saga 与补偿派生的命令不取新号：命令 ID 与请求 ID 都由来源算出，重投时才不变。
+
+- 没取：让 CosId 接管全部 ID；比较命令的内容来认出撞号，不值得为它多一套机制
+- 守住：`IdGeneratorsTest` `WowCosIdAutoConfigurationTest` `CosIdMetadataTest` `ProcessorBindingTest`
+- 来历：D171、D369
+
+### 对方服务的节点默认由 DNS SRV 找，来源可以换
+
+Kubernetes 为无头 Service 的每个 Pod 发布 SRV 记录，带着地址和端口，服务名取自对方的契约，所以默认不用配。客户端在各节点间轮换，连不上，或对方在启动、关闭或待命，就在同一次尝试里换下一个。别的来源实现 `PeerDiscovery`；写了 `wow.peers.<ctx>.url` 的只用那一个地址，不换节点；`static` 一律不找。
+
+- 没取：按模板拼一个 URL：只有一个地址，端口要另外约定，不能换节点；要求有注册中心：多一个要运维的系统，已经有的用 `wow-spring-cloud` 接
+- 守住：`DnsPeerDiscoveryTest` `PeerFailoverTest`
+- 来历：D305、D325
 
 ## 3. 集群通道与租约
 

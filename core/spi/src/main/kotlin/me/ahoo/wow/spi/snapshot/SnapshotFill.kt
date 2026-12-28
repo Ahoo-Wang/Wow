@@ -18,7 +18,8 @@ import me.ahoo.wow.api.annotation.WowSpi
 /**
  * Who fills a snapshot table from the log's beginning ([SnapshotTable.fill]): decided once, by the claim that first
  * records the table ([SnapshotRebuildStore.claim]), from whether the store's snapshot subscription had a checkpoint
- * then, and read the same by every node.
+ * then, and read the same by every node. `migrate-data snapshot` may also make this first [SUBSCRIPTION] claim when
+ * the log holds nothing committed past [me.ahoo.wow.spi.subscription.ImportCutover].
  *
  * No case is added within 10.x, so a `when` over it may name every case.
  */

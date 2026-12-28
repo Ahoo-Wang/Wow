@@ -1,6 +1,6 @@
 # 05 查询与客户端
 
-查询引擎怎样在几种存储上给出同一个答案，又不拖住写入；TypeScript 怎样读它。路由与 Manifest 见[契约](05-read-and-contract.md)，谁看得见什么见[数据权限与敏感值](10-data-access.md)，快照怎么写见[日志与快照](03-log-and-snapshot.md)。
+查询引擎怎样在几种存储上给出同一个答案，又不拖住写入；TypeScript 怎样读它。路由与 Manifest 见[契约](05-read-and-contract.md)，谁看得见什么见[数据权限与敏感值](10-data-access.md)，快照怎么写见[快照与历史状态](03-snapshots.md)。
 
 ## 1. 查询引擎
 
@@ -106,7 +106,7 @@ HTTP 与 TypeScript 答 `{"rows": […]}`，Kotlin 的 `aggregate` 答 `Flow<G>`
 
 ## 2. TypeScript
 
-- `wow-generator` 从 Manifest 写出类型化的命令、查询与状态客户端；也读任意 OpenAPI 3 文档，写普通的模型与接口，不带 Wow 的语义。`wow-client` 发命令照 Manifest 里的路由，不自己拼路径；实验性的 `@ahoo-wang/wow-client/spi` 入口提供共享的 Manifest Schema 遍历（`schemaPartsOf`、`isComputed`、`requiredInputNames` 等）以及单一的描述符字段与敏感性解析入口（`fieldLookupOf`、`resolveModelField`），统一处理别名、动态 `{key}` 模式（含 `dynamic[].sensitivity`）、`sensitivity.aggregationFilterable`、精确元素作用域匹配与列遮罩，供 `wow-generator`、视图引擎与助手工具共用。
+- `wow-generator` 从 Manifest 写出类型化的命令、查询与状态客户端；也读任意 OpenAPI 3 文档，写普通的模型与接口，不带 Wow 的语义。`wow-client` 发命令照 Manifest 里的路由，不自己拼路径。Schema 怎么遍历、描述符的字段与敏感性怎么解析，只写在它的实验性入口 `@ahoo-wang/wow-client/spi`（`schemaPartsOf`、`fieldLookupOf` 等），`wow-generator`、视图引擎与助手工具都从那里取。
 - 视图引擎不读 Manifest，它可以架在任意数据源上。聚合的定义由宿主用 `defineView` 写：字段与类型取自随定义提交的描述符，能力以服务当下答的为准。数据集在运行时发布，没有随代码交付的定义，由 `defineDataset` 从描述符得出。
 
 ### 64 位整数与小数在 TypeScript 里是文本，线上仍是数字
@@ -116,11 +116,3 @@ HTTP 与 TypeScript 答 `{"rows": […]}`，Kotlin 的 `aggregate` 答 `Flow<G>`
 - 没取：生成 `number`（9.x）；为它依赖一个 JSON 库，自己写的小解析器够用；数据集的整数一律读成文本，把数当数用的图表、筛选与单元格会坏；服务端改答文本，要改冻结的答复
 - 守住：`exactJson.test.ts` `datasetNumbers.test.ts` `datasetDecimals.test.ts` `metricNumbers.test.ts` `commandResults.test.ts` `wideNumbers.test.ts`
 - 来历：D254、D601、D605、#8975、#9021、#9023
-
-### 助手工具不绑任何 AI、聊天或 MCP 的 SDK
-
-`@ahoo-wang/wow-ai-tools` 只给协议中立的 `WowTool`：名字、JSON Schema 入参、风险、预检、确认、执行。接到哪个助手，由宿主写一小段映射。用它的有浏览器、Node 与 MCP 服务，公开接口或依赖里有了一家的 SDK，用别家的也得带上它，跟着它升级。工具怎样运转，见 [AI 助手的工具](11-ai-tools.md)。
-
-- 没取：直接依赖某家的 SDK，接它的宿主省下那段映射
-- 守住：`architecture.test.ts`（wow-ai-tools 的，只管 `src/core` 不引外部的包，别处靠评审）
-- 来历：D653、#9643

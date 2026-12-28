@@ -1,6 +1,6 @@
 # 08 数据协议
 
-存下、发出与节点间传的结构及其缘由和规矩。JSON（§6）见 [JSON 与数字](08-json.md)，数仓表见 [ClickHouse 的表](08-clickhouse-tables.md)，字段与 JSON 样例见[线上协议](../docs/zh/reference/protocols.md)（`ProtocolSamplesTest` 守）；日志存储栏目见[日志的存储格式](../docs/zh/reference/protocols.md#日志的存储格式-stored-log-format)（存法见 [03](03-log-and-snapshot.md)）。
+存下、发出与节点间传的结构及其缘由和规矩。JSON（§6）与命令结果（§7）见 [JSON 与数字](08-json.md)，数仓表见 [ClickHouse 的表](08-clickhouse-tables.md)，字段与 JSON 样例见[线上协议](../docs/zh/reference/protocols.md)（`ProtocolSamplesTest` 守）；日志存储栏目见[日志的存储格式](../docs/zh/reference/protocols.md#日志的存储格式-stored-log-format)（存法见 [03](03-log-and-snapshot.md)）。
 
 | 结构 | 走哪里 | 格式号记在 |
 |---|---|---|
@@ -26,7 +26,7 @@
 
 存下与发出皆用模型名，不用类名：改名换包仍可读历史，模型改名用 `@Alias` 留旧名。
 
-- **命令与事件的类型名**是 `上下文.聚合.名字`，Manifest 里只写最后一段；Wow 自己的以 `wow.` 开头。Saga 与自定义路由的派生请求 ID 同样用命令的稳定名（首个 `@Alias`，无则当前名，或系统名），Saga 另带事件在存下流里的位置，不用 JVM 类名。
+- **命令与事件的类型名**是 `上下文.聚合.名字`，Manifest 里只写最后一段；Wow 自己的以 `wow.` 开头。Saga 与自定义路由的派生请求 ID 同样用命令的稳定名，不用 JVM 类名（Saga 规则见 [01](01-programming-model.md)；[自定义路由](../docs/zh/guide/service-routes.md)只给没带请求 ID 的命令派生，同目标同类命令按发送顺序区分）。
 - **聚合引用**写成文本是 `上下文.聚合/租户/ID`，各段里的分隔符与 `%` 转义，两个引用不会是同一段文本。算分区用的键不转义，是另一段文本，不能互相代替。
 - **提交**的标识是 `引用@版本`，下游按它去重。一次提交里的事件没有自己的 ID；要指到某一个，用提交加它的序号：进程内从 0 数，ClickHouse 的 `event_index` 从 1 数。
 - **表、集合与 Elasticsearch 索引**名为 `<种类>__<上下文>__<聚合>`，超 63 字符截短加哈希。折名唯一入口是 `NameRules.storagePart`（小写，余换 `_`）；拒绝相邻分隔符与折叠重名，使 `__` 仅为连接符且不撞表。PostgreSQL 索引与约束也用 `__` 接后缀，截短保后缀完整。守 `StorageNamesTest`。
@@ -76,18 +76,6 @@
 - 守住：`EnvelopeCodecTest` `PublishedSinksTest`
 - 来历：D58、D140、D156
 
-## 7. 命令结果
-
-内核的结局只在进程内用。对外只有一个结构 `CommandResult`，说的是等待链上的一跳；两种客户端也用它。哪种结局对应哪个状态，见[线上协议](../docs/zh/reference/protocols.md)。
-
-### 拒绝与失败答 problem+json，整个结果嵌在 `result` 下
-
-通用的 HTTP 工具认得 RFC 9457；Wow 的客户端从 `result` 读出与成功时相同的结构。拒绝要带给程序看的数据，放在 `extensions`，写成同名的扩展成员，客户端不必去拆 `detail` 里的文字；与 problem 自己的成员重名的不写，并告警一次。
-
-- 没取：把结果的字段摊平在 problem 里，`status` 与 RFC 9457 的整数状态码撞名
-- 守住：`ProblemTest` `TypeScriptProblemMembersTest`
-- 来历：D60、D101、D211
-
 ## 8. 信封与节点间的消息
 
 **Kafka 信封** `Envelope` 包着三种消息：状态事件、命令、回执。下游按 `id` 去重，至少收到一次。格式、种类与类型在头里再写一遍，不解析值就能筛。Wow 写的每条都带这些头，并以聚合引用为键：以后的版本写的、这个节点读不懂的，凭它们只停放那一个聚合，不停整个分区。
@@ -110,7 +98,7 @@
 
 读到不认识的格式号就拒绝，绝不当成自己的去读；哪种 `ddl` 都一样，别的节点后来才登记的表，也先核对再读。守 `StoreTck`。领域事件的演进是用户的事，用修订号与升级函数（[01](01-events-and-schedules.md)）；这里说的是 Wow 自己的结构：
 
-- **同一格式只加可省成员**：旧读者忽略、新读者定缺省义；有默认值不写 `null`。删改分两小版本：先会读、后才写。命令体（含 `DeleteAggregate`、`SetSchedule` 等系统命令）旧节点拒绝未知成员（[§6](08-json.md#6-json)），新成员须可空默认 `null`、标 `@JsonInclude(NON_NULL)`，全量升级后才写值（同步端口连 `null` 也拒）。
+- **同一格式只加可省成员**：旧读者忽略、新读者定缺省义；有默认值不写 `null`。删改分两小版本：先会读、后才写。命令体（含 `DeleteAggregate`、`SetSchedule` 等系统命令）旧节点拒绝未知成员（[§6](08-json.md#6-json)），新成员须可空默认 `null`、标 `@JsonInclude(NON_NULL)`，全量升级后才写值。
 - **枚举加新值，看是哪一类**。结果的状态、阶段与函数种类，不认识的读作 `UNKNOWN`，绝不当成功或业务拒绝：状态不认识，Saga、定时器、作业与命令主题的接收端按“结果不明”带原请求 ID 重试，答给调用方的（HTTP、进程内与两种客户端）也是 `wow.command.unknown`；阶段不认识，就丢掉这一跳，等的人超时。没有 `UNKNOWN` 可退的（定时规则的种类、`Misfire`、`TimerStatus`），先读后写。`Recoverable` 与 `SnapshotFill` 在 10.x 里不加值。
 - **契约是 JSON，不是 Kotlin 的构造函数**：公开的线上与存储类型是普通类，构造函数标 `@InternalWowApi`，经工厂创建，加字段才不改公开的签名。`data class` 的 `copy` 与 `componentN` 会变，只留给字段就是身份的几个，如 `AggregateRef`、`Scope`。守 `SurfaceRulesTest`。只在节点间用、标了 `@InternalWowApi` 的（`ForwardCommand`、`ClusterMembers`、`CallWire` 等）没有公开的签名，可以是 `data class`。
 - **启动与激活核对版本**：先查租约活成员、加入后再核：跨主版本或次版本差过一即拒绝并点名，预发布按自身次版本算，缺或不可读仅告警。版本取 `META-INF/wow/version.properties`，运行中不停。守 `VersionSkewTest`。

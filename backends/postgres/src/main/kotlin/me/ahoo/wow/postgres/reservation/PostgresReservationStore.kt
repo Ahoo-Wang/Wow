@@ -31,7 +31,7 @@ import java.sql.SQLException
 import javax.sql.DataSource
 
 /**
- * The [ReservationStore] on PostgreSQL (documentation/designs/01-programming-model.md §7), in the
+ * The [ReservationStore] on PostgreSQL (documentation/designs/01-reservations.md §7), in the
  * same database as the log: one table per aggregate type, `wow_reservation__<context>__<aggregate>`,
  * created with its format record on the type's first use, as the log's and the snapshots' tables are; in it one row per
  * reserved key, keyed by `(tenant_id, namespace, key_digest)`, its text in a column of its own

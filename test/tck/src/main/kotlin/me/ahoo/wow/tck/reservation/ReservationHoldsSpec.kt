@@ -43,7 +43,7 @@ import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Wow's one rule of the reserved keys (documentation/designs/01-programming-model.md §7), run over a backend's
+ * Wow's one rule of the reserved keys (documentation/designs/01-reservations.md §7), run over a backend's
  * [ReservationStore] and its [EventLog], both of one store: what the log says a hold came to is what decides who has a
  * key, so a store passes with its own log or not at all. [ReservationStoreSpec] holds what the store itself promises.
  *

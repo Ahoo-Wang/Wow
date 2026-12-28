@@ -37,7 +37,7 @@
 
 ### schema 由映射器造出的模型直接生成并核对
 
-标注只是 Jackson 的输入，照着标注再推一遍等于重写 Jackson，总有对不上的。所以构建时把 Wow 的映射器为每个类造出的序列化器与反序列化器走一遍（`WrittenModel`），直接由这份模型写出 JSON Schema，并与写出的结果逐路径核对，对不上就停止构建，不改写；状态指纹仍由类算出（见 [03](03-log-and-snapshot.md)），不跟着变。
+标注只是 Jackson 的输入，照着标注再推一遍等于重写 Jackson，总有对不上的。所以构建时把 Wow 的映射器为每个类造出的序列化器与反序列化器走一遍（`WrittenModel`），直接由这份模型写出 JSON Schema，并与写出的结果逐路径核对，对不上就停止构建，不改写；状态指纹仍由类算出（见 [03](03-snapshots.md)），不跟着变。
 
 - 没取：借第三方反射生成器（如 victools）再猜一遍，六天里每天新出 4 到 9 处不符，修不完；走 Jackson 的格式访问者，遇到类型 ID、对象标识、视图与值类不出声或答错
 - 守住：`WrittenSchemaParityTest` `WrittenModelTest` `WrittenModelFactsTest`
@@ -45,11 +45,11 @@
 
 ### 没归类的 JSON 形状在构建时拒绝
 
-描述错了，敏感值就落在没有标记的路径上，读的人也跟着读错；拒绝只让作者多写一段 schema。所以形状列成一张封闭的表（`ContractShapes`），每条归类都落在其中。对象标识、视图、写成数组的 bean 列为拒绝，没归类的序列化器也一样；出路是由模块声明 schema（`wow { schemaOverrides }`），或换一种写法。声明只解决描述不出：状态、事件与命令里，写出的样子自己读不回来的（如写成对象的枚举）或 Jackson 没有读法的值（如函数类型），声明了也拒绝，仅服务路由载荷豁免（#10389）。
+描述错了，敏感值就落在没有标记的路径上，读的人也跟着读错；拒绝只让作者多写一段 schema。所以形状列成一张封闭的表（`ContractShapes`），每条归类都落在其中。对象标识、视图、写成数组的 bean 列为拒绝，没归类的序列化器也一样；出路是声明 schema（`wow { schemaOverrides }`）或改写法。声明只解决描述不出：状态、事件与命令里，写出的样子自己读不回来的（如写成对象的枚举）或 Jackson 没有读法的值（如函数类型），声明了也拒绝，服务路由载荷豁免，`@JsonValue` 除外（[08](08-json.md)）。
 
 - 没取：照反射猜测描述，错了再补规则；只按标注列白名单，漏掉不靠标注的，如模块注册的序列化器
 - 守住：`ContractShapesStep4Test` `UnrowedTypeRefusalsTest` `ContractShapesTableTest` `ContractShapesInventoryTest`
-- 来历：D504、#7959
+- 来历：D504、#7959、#10389
 
 ### 查询常量由编译器按源码生成，拿不准就不生成
 
@@ -67,27 +67,11 @@
 - 守住：`SchemaCompatibilityTest` `ManifestCompatibilityTest` `ManifestCompatibilityFunctionalTest` `EventUpgradeFloorsTest`
 - 来历：D76、D349、D363、#7644
 
-### 服务名写在提供方的契约里，调用方不配
-
-调用方只依赖对方的 api 模块，要凭它找到对方的节点。所以由领域模块声明一次 `wow { service }`，契约带着它：调用方的 DNS 发现由它推出地址，服务自己的 Manifest 也以它为名，用别的名字运行就拒绝启动。契约没写服务名的，只能经 `wow.peers.<context>.url` 访问。
-
-- 没取：让每个调用方配置对方的服务名，同一件事写多处；写在 `@BoundedContext` 上，一个服务可以托管多个上下文
-- 守住：`ContractDirectoryTest` `WowContractFunctionalTest` `DnsPeerDiscoveryTest`
-- 来历：D330、D335
-
-### 别的上下文读到的状态类，由契约生成
-
-每个发布的状态，在 api 模块里由 `contract.json` 生成一个 `<State>View`：类型不可空，又必有或默认值写得进代码的字段，非空；其余可空，不认识的忽略，所以拥有者加字段不破坏读者。兼容检查守的是同一份 schema，正好是拥有者承诺的样子。它只供整条读取；带 projection 的查询走 `dynamic()`，不为它把字段都放宽成可空。schema 定不出类型的字段，生成就失败，不猜。
-
-- 没取：直接用领域里的状态类，读者就得依赖 domain；用 KSP 生成，它跑在 domain 里，而读者只依赖 api
-- 守住：`StateViewSourcesTest` `WowContractSourcesFunctionalTest`
-- 来历：D362
-
 ## 2. REST
 
 - 路径里只有上下文、聚合与 ID。租户、归属与空间取自认定的调用方；能跨作用域的，用 `Wow-Scope` 说在哪里行事，见[安全](10-security.md)。
 - 命令是 `POST /{context}/{aggregate}/{id}/{command}`，创建可以不带 ID。每个查询模型一条路径 `…/{model}/query`：`POST` 查询，做什么写在请求体的 `kind` 里，`GET` 答它的能力。
-- `GET …/{id}/state` 读一个聚合，可以指定版本、时刻，或至少到哪一版（`minVersion`，用来读到自己刚写的）；`…/state/trace` 逐次提交追溯。历史怎么重放，见[日志与快照](03-log-and-snapshot.md)。
+- `GET …/{id}/state` 读一个聚合，可以指定版本、时刻，或至少到哪一版（`minVersion`，用来读到自己刚写的）；`…/state/trace` 逐次提交追溯。历史怎么重放，见[快照与历史状态](03-snapshots.md)。
 - 错误一律是 `application/problem+json`。框架的码只在 `FrameworkErrors` 里定义一次，每个写明状态与能不能重试；两种客户端都照它，不各写一张重试表。
 - OpenAPI 是 Manifest 的投影，只含公开端口的路由。宿主有 springdoc，就并进它的默认文档，路径或组件冲突则不启动。
 

@@ -1,6 +1,6 @@
 # 11 AI 助手的工具
 
-`@ahoo-wang/wow-ai-tools` 让宿主应用里的 AI 助手读写视图、表单与命令。这里写它怎样运转，哪些地方不要改回去。为什么不绑任何一家的 SDK，见[查询与客户端](05-queries.md)；为什么自成一包，见[模块](06-modules.md)；隐去的值怎么守，见[数据权限与敏感值](10-data-access.md)；各入口不许引入什么，见包里的 [AGENTS.md](../../typescript/wow-ai-tools/AGENTS.md)。
+`@ahoo-wang/wow-ai-tools` 让宿主应用里的 AI 助手读写视图、表单与命令。这里写它怎样运转，哪些地方不要改回去。隐去的值怎么守，见[数据权限与敏感值](10-data-access.md)；各入口不许引入什么，见包里的 [AGENTS.md](../../typescript/wow-ai-tools/AGENTS.md)。
 
 ## 怎样运转
 
@@ -27,7 +27,7 @@
 
 - 模型读过的备注与工单里可能藏着指令，所以协议工具的入参不收请求头、租户、作用域与空间；写进仪表盘的链接只许指向应用内的路径，外部来源要宿主在 `allowedContentOrigins` 里列出。
 - 视图工具按声明的敏感级别隐去哪些字段，由视图引擎的 `isWithheldField` 判。引擎自己也用它，隐去的字段不能当看板的泳道：改它，两边一起变。判的是生效的定义（`definitionInForce`），定义没标、只有描述符标了的也算；没有视图开着时先读一次描述符，读不到才照定义判；看板的筛选与面板、跨数据集的下钻不等，按已经读到的判。数据源给一个字段的每个名字都照此判，描述符改名之前的、指标旁边一起问来的列都算。`open_ad_hoc`、`field_lookup_values` 与 `add_panel` 问字段时两种名字都收：定义写的，和描述符改成的。隐去哪些，按页面读到的描述符判：视图或仪表盘打开以后描述符才读到，或者换了字段的名字或标记，重新载入页面以后，工具才保证按新的判。一个名字算现在用它的那个字段的，存下来的仪表盘也一样：数据源把一个字段改名两次，又把它从前的名字给了定义声明的另一个字段，仪表盘自有面板上填了值的筛选就不再跟着原来的字段，重新载入也一样；引用视图的面板，重新载入以后也是这样。只因名字像凭据而隐去的字段，按它现在的名字判。所以受保护的字段改了名，旧名不要再给别的字段。定义里没有的名字也隐去；字段没列出自己的部分时，那些部分随它显示，描述符标了的除外，要逐个判就在定义里列出来；预定义指标的条件，只有定义列出的路径才显示值。
-- 视图工具不说出隐去的值，但不拦着按它筛，防猜靠数据源，见[数据权限与敏感值](10-data-access.md)。`wow_query` 与 `wow_aggregate` 由模型直接写查询，经实验性的 `@ahoo-wang/wow-client/spi` 的 `fieldLookupOf` 统一解析静态与动态敏感字段：声明为不可比较、不可聚合（以及聚合过滤里 `aggregationFilterable` 不为真）的字段，发出前就拒绝；Manifest 命令与路由 Schema 的只读/必填遍历同样复用 `@ahoo-wang/wow-client/spi` 的 `manifestSchema` 辅助函数。
+- 视图工具不说出隐去的值，但不拦着按它筛，防猜靠数据源，见[数据权限与敏感值](10-data-access.md)。`wow_query` 与 `wow_aggregate` 由模型直接写查询，敏感字段解析与 Manifest Schema 遍历共用 `@ahoo-wang/wow-client/spi`（[05](05-queries.md)）：声明为不可比较、不可聚合（以及聚合过滤里 `aggregationFilterable` 不为真）的字段，发出前就拒绝。
 - 数据源不给出记录太少的分组时（`analysis.hidesGroups`），给出汇总答复的每个工具都用同一句话（`core/groupsHidden.ts`）告诉助手：缺的分组不确知，合计可能含它，不能说成 0 或没有。
 
 ## 为什么这样
@@ -45,3 +45,19 @@
 
 - 没取：让视图工具直接用协议客户端，省去两个端口
 - 来历：D653
+
+### AI 工具单独成一个 npm 包 `@ahoo-wang/wow-ai-tools`
+
+它原先分在 `wow-client` 与 `wow-view-engine` 里，占到前者四成代码；脱敏、预算与确认快照两边各写一份，视图引擎还多带一个 Markdown 解析器。拆开后，不用助手的应用不为它付出；只在 Node 里用协议工具的，也不必装 React 与视图引擎。视图引擎为它留三样：不提 AI 的端口 `ViewSurfaceHost`；只带 React、不带引擎的入口 `@ahoo-wang/wow-view-engine/react/surface-host`，登记表只从它引入；实验性的入口 `@ahoo-wang/wow-view-engine/spi`，里面是不带 React 的零件。
+
+- 没取：继续作那两个包的子入口；拆走后在原处留转发
+- 守住：`typescript/wow-ai-tools/test/architecture.test.ts`（每个入口不得引入什么）
+- 来历：D644
+
+### 助手工具不绑任何 AI、聊天或 MCP 的 SDK
+
+`@ahoo-wang/wow-ai-tools` 只给协议中立的 `WowTool`：名字、JSON Schema 入参、风险、预检、确认、执行。接到哪个助手，由宿主写一小段映射。用它的有浏览器、Node 与 MCP 服务，公开接口或依赖里有了一家的 SDK，用别家的也得带上它，跟着它升级。
+
+- 没取：直接依赖某家的 SDK，接它的宿主省下那段映射
+- 守住：`architecture.test.ts`（wow-ai-tools 的，只管 `src/core` 不引外部的包，别处靠评审）
+- 来历：D653、#9643

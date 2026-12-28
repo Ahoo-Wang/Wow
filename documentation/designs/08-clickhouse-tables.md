@@ -1,6 +1,6 @@
 # 08 ClickHouse 的表
 
-ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样分。每张表的列、怎么部署与重建，写在文档站的 [ClickHouse](../docs/zh/operate/clickhouse.md)，那里的 DDL 由 `PublishedDdlTest` 对着代码守。Sink 作为订阅怎么跑见 [04](04-subscriptions.md)，这些表怎么被查见 [11](11-datasets-and-platform.md)，查的时候收哪些 ClickHouse 设置在本页末尾。
+ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样分。每张表的列、怎么部署与重建，写在文档站的 [ClickHouse](../docs/zh/operate/clickhouse.md)，那里的 DDL 由 `PublishedDdlTest` 对着代码守。Sink 怎么跑见 [04](04-sinks.md)，这些表怎么被查见 [11](11-datasets-and-platform.md)，查的时候收哪些 ClickHouse 设置在本页末尾。
 
 ## 怎么填
 
@@ -94,7 +94,7 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 
 ### 数据集查询共用按 TTL 缓存的不可变 `ClickHouseDatasetRelation`
 
-查询后端与 schema 适配器共用一份不可变关系快照（含主表、访问 `_state` 与视图底层 `_state` 的 `StateRead`；`Hidden` 一并缓存，新授权在 `metadataTtl` 内生效）：主表无列或 `Hidden`（含非 Sink 表）与不内联访问的不可读 `_state` 均在编译期答 409；查询期 497 直接答 409（日志记服务端指出的内层表名，公开消息不露库表名），60/81 刷新后若 `View`/`MaterializedView`/`Distributed` 本身仍在或底层 `_state`/`_state_local` 缺失则答 409，普通表仍抛原错。
+查询后端与 schema 适配器共用一份不可变关系快照（含主表、访问 `_state` 与视图底层 `_state` 的 `StateRead`；`Hidden` 一并缓存，新授权在 `metadataTtl` 内生效；表不存在的只记 5 秒，`metadataTtl` 更短就按它，建好的很快看得见）：主表无列或 `Hidden`（含非 Sink 表）与不内联访问的不可读 `_state` 均在编译期答 409；查询期 497 直接答 409（日志记服务端指出的内层表名，公开消息不露库表名），60/81 刷新后若 `View`/`MaterializedView`/`Distributed` 本身仍在或底层 `_state`/`_state_local` 缺失则答 409，普通表仍抛原错。
 
 - 没取：后端与适配器各自缓存表元数据并靠可变标记传递隐藏状态，既重复探测又易把内层来源缺失当成 500
 - 守住：`ClickHouseDatasetRelationsTest` `ClickHouseDatasetVisibilityIntegrationTest`

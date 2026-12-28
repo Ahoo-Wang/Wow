@@ -431,7 +431,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     /**
      * Identifies the schema of [model]'s state as this codec's mapper serializes it ([StateJson.fingerprint]): a
      * snapshot written under another fingerprint is not read back; the state is replayed from the log instead
-     * (03-log-and-snapshot.md §3). Computed once per state class.
+     * (03-snapshots.md §3). Computed once per state class.
      */
     fun stateSchemaFingerprint(model: AggregateModel<*>): String =
         stateFingerprints[model.stateType]

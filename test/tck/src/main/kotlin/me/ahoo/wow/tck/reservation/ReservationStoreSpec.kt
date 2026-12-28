@@ -30,7 +30,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * The [ReservationStore] contract (documentation/designs/01-programming-model.md §7) every backend passes: a row is a
+ * The [ReservationStore] contract (documentation/designs/01-reservations.md §7) every backend passes: a row is a
  * text, read as it was written and replaced only while it is still that text. What the texts say is Wow's own, and
  * [ReservationHoldsSpec] runs its rule over the store and its log. A backend's test extends it and supplies a store
  * from [createStore].

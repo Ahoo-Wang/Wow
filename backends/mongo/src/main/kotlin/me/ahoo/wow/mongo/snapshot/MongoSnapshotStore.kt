@@ -74,7 +74,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 
 /**
- * The [SnapshotStore] of one bounded context on MongoDB (documentation/designs/03-log-and-snapshot.md §3).
+ * The [SnapshotStore] of one bounded context on MongoDB (documentation/designs/03-snapshots.md §3).
  *
  * Each aggregate type has its own collection, `wow_snapshot__<context>__<aggregate>`, holding one
  * document per aggregate, whose `_id` is its key `{t: tenant, a: aggregate id}`: no index besides

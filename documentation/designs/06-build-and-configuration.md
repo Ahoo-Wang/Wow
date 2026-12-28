@@ -1,6 +1,6 @@
 # 06 构建与配置
 
-一个服务怎么构建出来、部署清单从哪来、配置键怎么加。有哪些模块、谁能依赖谁，见[模块](06-modules.md)；Manifest 与兼容检查见 [05](05-read-and-contract.md)。怎么用写在文档站的[Kubernetes](../docs/zh/operate/kubernetes.md)与[配置参考](../docs/zh/reference/configuration.md)。
+一个服务怎么构建出来、契约怎样生成、部署清单从哪来、配置键怎么加，以及平台基线（最低 JDK，§4）。有哪些模块、谁能依赖谁，见[模块](06-modules.md)；Manifest 与兼容检查见 [05](05-read-and-contract.md)。怎么用写在文档站的[Kubernetes](../docs/zh/operate/kubernetes.md)与[配置参考](../docs/zh/reference/configuration.md)。
 
 ## 1. Gradle 插件
 
@@ -25,6 +25,22 @@
 - 没取：装进类型 jar；另立坐标：Gradle 的公开 API 做不到一个项目发两个坐标而不破坏依赖它的项目；每个 api 另设契约项目：使用者永远多一个模块
 - 守住：`ContractSplitFunctionalTest` `CrossRepositoryFunctionalTest`
 - 来历：D435、D436
+
+### 服务名写在提供方的契约里，调用方不配
+
+调用方只依赖对方的 api 模块，要凭它找到对方的节点。所以由领域模块声明一次 `wow { service }`，契约带着它：调用方的 DNS 发现由它推出地址，服务自己的 Manifest 也以它为名，用别的名字运行就拒绝启动。契约没写服务名的，只能经 `wow.peers.<context>.url` 访问。
+
+- 没取：让每个调用方配置对方的服务名，同一件事写多处；写在 `@BoundedContext` 上，一个服务可以托管多个上下文
+- 守住：`ContractDirectoryTest` `WowContractFunctionalTest` `DnsPeerDiscoveryTest`
+- 来历：D330、D335
+
+### 别的上下文读到的状态类，由契约生成
+
+每个发布的状态，在 api 模块里由 `contract.json` 生成一个 `<State>View`：类型不可空，又必有或默认值写得进代码的字段，非空；其余可空，不认识的忽略，所以拥有者加字段不破坏读者。兼容检查守的是同一份 schema，正好是拥有者承诺的样子。它只供整条读取；带 projection 的查询走 `dynamic()`，不为它把字段都放宽成可空。schema 定不出类型的字段，生成就失败，不猜。
+
+- 没取：直接用领域里的状态类，读者就得依赖 domain；用 KSP 生成，它跑在 domain 里，而读者只依赖 api
+- 守住：`StateViewSourcesTest` `WowContractSourcesFunctionalTest`
+- 来历：D362
 
 ### 服务的 Kubernetes 清单只有 `wow-service` chart 一个来源
 
@@ -75,3 +91,13 @@
 - 没取：留在宿主里，每个服务都带着一个平台服务的线上契约；像 `cosid` 只用 Spring 类型，订阅要排在节点、查询与健康之后装配，这类条件与顺序注解属于 Spring Boot；再分纯库与 starter，没有不用 Spring Boot 的使用者
 - 守住：`CatalogDecouplingRulesTest` `DatasetCatalogAutoConfigurationTest` `DatasetCatalogMetadataTest`
 - 来历：#10485
+
+## 4. 平台基线
+
+### 最低 JDK 21，生产用 JDK 25
+
+阻塞的驱动调用都放在虚拟线程上，为什么见 [03](03-stores.md)。JDK 24 之前，虚拟线程在 `synchronized` 里阻塞会钉住载体线程，几个就能让节点的存储与主题调用全都不再返回。最低仍是 21，有虚拟线程就够；CI 的测试、镜像与生产用 25，在 24 以下启动时告警一次。
+
+- 没取：为 JDK 21 把 Kafka 等调用挪到平台线程池。只治一处，还多出第二套执行方式
+- 守住：`JdkCheckTest`（只管告警）
+- 来历：D29、D368

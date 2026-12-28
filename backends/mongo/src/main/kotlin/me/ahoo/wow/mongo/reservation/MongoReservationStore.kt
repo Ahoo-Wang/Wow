@@ -43,7 +43,7 @@ import org.bson.conversions.Bson
 import kotlin.time.Duration
 
 /**
- * The [ReservationStore] on MongoDB (documentation/designs/01-programming-model.md §7): one collection
+ * The [ReservationStore] on MongoDB (documentation/designs/01-reservations.md §7): one collection
  * per aggregate type, `wow_reservation__<context>__<aggregate>` (the type is the unit of placement, so
  * its reservations follow its log's store), created with its format record on the type's first use. One
  * document per reserved key, `{_id: {t: tenant_id, n: namespace, k: key_digest}, tenant_id, key_digest, reservation}`:

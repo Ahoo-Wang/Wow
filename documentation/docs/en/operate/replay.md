@@ -82,7 +82,7 @@ Whenever an aggregate type first writes to a snapshot store — whether switchin
 - **Rolling back to a release older than this record is not recorded.** Older releases do not update the writer rows, so their rows stay marked written; after rolling forward again, raise `snapshot.generation` (or `query.snapshot.generation` for a copy) to refill ([Fill it again: raise its generation](#fill-it-again-raise-its-generation)).
 - **Do not run two store configurations side by side** beyond a rolling restart: each writes only its own stores, and each start of the other one fills its tables again.
 - **Renaming the default snapshot store counts as moving to another store**, so its tables are filled again.
-- **The first start that keeps this record takes the tables as they are.** A gap from before it still needs its generation raised ([Fill it again: raise its generation](#fill-it-again-raise-its-generation)).
+- **The first start that keeps this record takes already-backfilled tables as they are,** while an unbackfilled `SUBSCRIPTION`-filled table beside a live member lacking the writer switches to a new-generation backfill. A gap from before this record still needs its generation raised ([Fill it again: raise its generation](#fill-it-again-raise-its-generation)).
 
 ## A snapshot table removed under its record {#a-snapshot-table-removed-under-its-record}
 

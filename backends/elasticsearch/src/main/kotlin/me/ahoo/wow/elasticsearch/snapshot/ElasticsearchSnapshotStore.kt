@@ -56,7 +56,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * The [SnapshotStore] of one bounded context on Elasticsearch (documentation/designs/03-log-and-snapshot.md §3).
+ * The [SnapshotStore] of one bounded context on Elasticsearch (documentation/designs/03-snapshots.md §3).
  *
  * Each aggregate type has its own index, `wow_snapshot__<context>__<aggregate>` ([ElasticsearchNames]),
  * holding one document per aggregate, its id the tenant and the aggregate id ([ElasticsearchNames.documentId]), laid

@@ -93,7 +93,7 @@ class DecidedAtTest {
         ScheduleSlots.timerOf(committed.stream, scheduleSet, 4).dueAt
             .assert().isEqualTo(realClock.get() + 30.minutes.inWholeMilliseconds)
 
-        // Subsequent normal command still sees the untouched kernel clock and preserves firstEventTime <= lastEventTime.
+        // Subsequent normal command still sees the untouched kernel clock so commitTime stays on physical wall time.
         val next = kernel.execute(model, Command("c-2", "req-2", ref, Stamp("real")))
         val nextCommitted = next as CommandOutcome.Committed
         nextCommitted.stream.commitTime.assert().isEqualTo(realClock.get())

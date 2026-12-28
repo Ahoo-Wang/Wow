@@ -44,7 +44,7 @@ flowchart TB
 |---|---|---|
 | 契约 | 从领域模型生成绑定与 Manifest | [01](01-programming-model.md) [05](05-read-and-contract.md) |
 | 写 | 准入、路由、执行、追加 | [写平面](02-write-path.md) [路由与租约](02-routing-and-leases.md) |
-| 日志与快照 | 事实与最新状态 | [03](03-log-and-snapshot.md) |
+| 日志与快照 | 事实与最新状态 | [日志](03-log-and-snapshot.md) [快照](03-snapshots.md) |
 | 订阅 | 一切由事实派生的事 | [04](04-subscriptions.md) |
 | 读 | 查询、HTTP、客户端、视图 | [05](05-read-and-contract.md) |
 | 模块与依赖方向 | 谁能依赖谁 | [06](06-modules.md) |

@@ -17,7 +17,7 @@ import me.ahoo.wow.api.annotation.WowSpi
 
 /**
  * Where the reserved keys are kept: uniqueness across aggregate instances, such as a user name unique within a tenant
- * (documentation/designs/01-programming-model.md §7; 9.x `PrepareKey`).
+ * (documentation/designs/01-reservations.md §7; 9.x `PrepareKey`).
  *
  * A key has one row, a text, under its [ReservationScope] and its digest ([ReservationScope.digestOf]). A store never
  * sees the key itself, an email or a user name: both members refuse a text that is no digest before they read or write

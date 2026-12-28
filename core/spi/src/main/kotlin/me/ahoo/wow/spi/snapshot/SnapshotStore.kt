@@ -20,7 +20,7 @@ import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * The snapshots of one bounded context: each aggregate's latest committed state, the default read model (axiom
- * A11, documentation/designs/03-log-and-snapshot.md §3). A snapshot is derived from the log and can be rebuilt
+ * A11, documentation/designs/03-snapshots.md §3). A snapshot is derived from the log and can be rebuilt
  * from it, so it is written outside the append. One lost once its subscription's checkpoint passed its entry is not
  * written again by itself: it stays behind until its aggregate's next event, or until it is rebuilt.
  *
