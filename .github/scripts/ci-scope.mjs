@@ -79,8 +79,8 @@ const JVM_PATH =
 // always-on `ci-scripts` (unit tests), always-on `docs-layout` (docs/hygiene
 // checks), `quality` (ESLint + Prettier via TYPESCRIPT), and `docs`
 // (`documentation/test/source-links.test.mjs` scans every tracked file for
-// `main` links). Any script not listed here (and every `.sh` or new script)
-// fails safe to every scope.
+// `main` links). Any script not listed here or in `SCOPED_CI_SCRIPTS` (and
+// every `.sh` or new script) fails safe to every scope.
 export const EXEMPT_CI_SCRIPTS = new Set([
   // Benchmark analysis/orchestration scripts (manual bench.yml, local pnpm
   // bench:*, or always-on docs-layout via docs-performance.mjs).
@@ -141,6 +141,20 @@ export function isExemptCiScript(path) {
     EXEMPT_CI_SCRIPT_FIXTURE_PATH.test(path)
   );
 }
+
+// Non-test `.github/scripts/*.mjs` files invoked only by specific conditional
+// `ci.yml` jobs (never by JVM, Helm, image, console, or `scope` jobs): changing
+// one turns on `typescript` (`quality`), `docs` (`source-links.test.mjs`), and
+// the exact scopes whose `ci.yml` jobs invoke it (cross-checked against
+// `ci.yml` by `ci-scope-invariants.test.mjs`). Any other `.github/scripts/`
+// file fails safe to every scope.
+export const SCOPED_CI_SCRIPTS = new Map([
+  // Invoked by `package` and `fetcher-floor` (via `fetcher-floor-check.sh`),
+  // both gated by `needs.scope.outputs.package == 'true'`, plus always-on
+  // `ci-scripts` and release-time `package-deploy.yml` (`package` stands in
+  // for it on PRs).
+  ['.github/scripts/package-check.mjs', [TYPESCRIPT, DOCS, PACKAGE]],
+]);
 // TypeScript fixtures read directly by Kotlin unit tests and Gradle test inputs:
 // a change to any of them must run the JVM check shard(s) of every reading module.
 export const KOTLIN_TS_FIXTURES = new Map([
@@ -589,13 +603,18 @@ const RULES = [
     [],
   ],
   // CI script tests (other than workflow-images.test.mjs, run by workflow-lint),
-  // test fixtures, and allowlisted non-JVM CI scripts: covered by always-on
-  // `ci-scripts` / `docs-layout`, `quality` (ESLint + Prettier over
-  // `.github/scripts/**/*.mjs`), and `docs` (`source-links.test.mjs` greps all
-  // tracked files for `main` links).
+  // test fixtures, allowlisted non-JVM CI scripts, and explicitly scoped CI
+  // scripts: covered by always-on `ci-scripts` / `docs-layout`, `quality`
+  // (ESLint + Prettier over `.github/scripts/**/*.mjs`), `docs`
+  // (`source-links.test.mjs` greps all tracked files for `main` links), and
+  // for `SCOPED_CI_SCRIPTS` the exact conditional `ci.yml` jobs that invoke them.
   [EXEMPT_CI_SCRIPT_TEST_PATH, [TYPESCRIPT, DOCS]],
   [EXEMPT_CI_SCRIPT_FIXTURE_PATH, [DOCS]],
   [EXEMPT_CI_SCRIPT_PATH, [TYPESCRIPT, DOCS]],
+  ...[...SCOPED_CI_SCRIPTS].map(([file, scriptScopes]) => [
+    new RegExp(`^${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
+    scriptScopes,
+  ]),
   [/^\.github\/(?!scripts\/|workflows\/(?:ci|typescript[^/]*)\.yml$)/, []],
   [/^[^/]+\.(?:kts|md|properties)$/, []],
   [
@@ -737,8 +756,10 @@ export function scopes(paths) {
   for (const [light, full] of Object.entries(FULL))
     if (result[full] && !kept.has(light)) result[light] = false;
   // Decided apart from RULES, whose first match wins: a published package's
-  // path keeps its scopes.
+  // path keeps its scopes, and an explicitly scoped CI script can request
+  // PACKAGE directly without running the unit matrix.
   result[PACKAGE] =
+    result[PACKAGE] ||
     result[SDK] ||
     paths.some(path => PUBLISHED.some(dir => path.startsWith(`${dir}/`)));
   // Also apart from RULES: a JVM path keeps its scopes, and an unknown path
