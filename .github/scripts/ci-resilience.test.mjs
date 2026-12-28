@@ -638,7 +638,7 @@ test('ci.yml runs :runtime:testOnSpringdocJackson in parallel on JDK 25 without 
   assert.ok(jdk25Step && jdk21Step);
   assert.match(
     jdk25Step,
-    /if \[ "\$SHARD" = runtime \]; then\n\s+extra\+\=\(-x :runtime:testOnSpringdocJackson\)\n\s+fi/,
+    /if \[ "\$SHARD" = runtime \]; then\n\s+extra\+=\(-x :runtime:testOnSpringdocJackson\)\n\s+fi/,
     'JDK 25 check step must exclude :runtime:testOnSpringdocJackson only when SHARD is runtime',
   );
   assert.doesNotMatch(

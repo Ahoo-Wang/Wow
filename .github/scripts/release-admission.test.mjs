@@ -289,7 +289,7 @@ test('a JVM test job a run skipped, or failed, fails admission whatever ci-gate 
     'Integration Test (eshop) / JDK 21',
     'Check (runtime-springdoc)',
   ]) {
-    const escaped = target.replace(/[()\/]/g, '\\$&');
+    const escaped = target.replace(/[()/]/g, '\\$&');
     for (const conclusion of ['skipped', 'failure', 'cancelled']) {
       const jobs = passed.map(job =>
         job.name === target ? { ...job, conclusion } : job,
