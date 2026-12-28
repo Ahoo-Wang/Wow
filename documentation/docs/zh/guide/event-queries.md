@@ -58,7 +58,7 @@ perEvent.values().map { it["event"].asString() to it["n"].asLong() }.assert().co
 
 事件演进、开放对象与脱敏在事件查询中的规则（另见[Schema 与序列化](../reference/schema-and-serialization)与[脱敏与可见性](../reference/masking-and-visibility)）：
 
-- **升级读取与原始体过滤限制：** 返回的事件会自动升级到当前修订号；但日志中存储的是写入时的原始事件体，因此只要声明某事件体字段的事件里存在修订号大于 `1` 的事件，该字段就不支持过滤、排序、分组和指标计算（`UNSUPPORTED_CAPABILITY`），对声明同名字段的其他事件同样适用。
+- **升级读取与原始体过滤限制：** 返回的事件会自动升级到当前修订号；但日志中存储的是写入时的原始事件体，因此只要声明某事件体字段的事件里存在修订号大于 `1` 的事件，该字段就不支持过滤、排序、分组和指标计算（`UNSUPPORTED_CAPABILITY`），对声明同名字段的其他事件同样适用。已在使用这些字段的客户端和已保存视图会在提升修订号的该版本起被拒绝；`checkWowManifest` 保持该变更为兼容并在首次提升时告警，列出受影响的字段及共享这些字段的其他事件（[提升修订版](./event-evolution#raise-the-revision)）。若需继续对这些字段执行过滤、排序或统计分析，请改用[投影](./projections)或[数据集](./datasets)。
 - **按事件限定字段与开放结构：** 对事件体字段执行过滤、分组、聚合或数组展开时，仅作用于本节点 Manifest 已知修订号下声明了该字段的事件。Map、未知形态值或自由对象（`{"type": "object"}`，即 `ObjectNode`）下的路径视为已声明（整个事件体本身为自由对象的未描述事件则不声明任何字段），但开放路径类型未封闭，即使其他事件声明了该路径类型，所有存储均拒绝在其上执行比较、排序、分组或存在性检查（`UNSUPPORTED_CAPABILITY`），列表读取仍照实返回存储值。未知事件、高于 Manifest 修订号的事件（`body` 返回 `null`）及不再声明该字段的旧修订按无此字段处理：`eq`/范围/字符串运算符不匹配，`ne`/`not-in`/`is-null`/`not-exists` 匹配，`groupBy`/`sum`/`avg` 仅统计声明该字段的事件（`null`/`missingKey` 仅含其中无值者），多字段 `search` 仅在声明各字段的事件内检索对应字段。对展开后的事件计数会计入全部事件。
 - **按最严事件脱敏：** 每个事件的 `body` 按自身 schema 脱敏（两个事件甚至可对同名字段采用不同脱敏规则）。对共享字段的过滤与分组遵循所有声明事件中的最严保护级别：任一事件标为 `CONFIDENTIAL` 则全部禁止比较；若一方标为 `DISPLAY` 而另一方未标注，仅在开启 `wow.query.sensitivity.display-comparable: true` 时允许比较，且两方均禁止分组。
 

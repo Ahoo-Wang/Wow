@@ -264,6 +264,7 @@ object ManifestCompatibility {
             storedCommands,
             floors,
             untold,
+            compareSchemas = schemas,
         )
         changes.compareManifest(baseline, current)
         if (schemas) {
@@ -289,6 +290,8 @@ internal class Changes(
     val floors: EventFloors? = null,
     /** Whether the baseline does not say how a class is read (`EventRead.untold`). */
     val untold: Boolean = false,
+    /** Whether `$defs` schemas are compared (false across uncompared schema generator revisions). */
+    val compareSchemas: Boolean = true,
 ) {
     val list = mutableListOf<ManifestChange>()
 
