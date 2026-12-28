@@ -189,7 +189,7 @@ The tail of partition 3 of shop has waited at sequence 1041, which no open block
 - 定时器集合（`wow_timer__<context>__<aggregate>`）不分片，留在数据库的主分片上。要自行给它分片，使用 `{partition: 1}`，即其唯一键开头的分区。
 - 计数器、各注册表、检查点、租约和台账都很小，同样不分片，留在主分片上。
 - 连接所用的用户需要分片权限（除服务数据库上的 `readWrite` 之外）：`clusterManager` 角色，或一个自定义角色，授予服务数据库上的 `enableSharding`（授权 `shardCollection`）、`splitChunk` 和 `moveChunk`，`config` 数据库（`config.collections` 和 `config.chunks`）上的 `find`，以及集群资源上的 `listShards`。
-- `wow.mongo.sharding: none`（或某个存储的 `sharding: none`）不给集合分片，留给自行分片的运维；`wow.ddl: validate` 和 `none` 也不分片。在 `auto` 和 `validate` 下，若集合上已存在名为 `shard_key` 的索引，会将其与 Wow 的定义（键、方向或 `hashed` 以及选项）比对，不一致时拒绝；没有该索引的未分片集合则放行。
+- `wow.mongo.sharding: none`（或某个存储的 `sharding: none`）不给集合分片，留给自行分片的运维；`wow.ddl: validate` 和 `none` 也不分片。在 `auto` 和 `validate` 下，若集合上已存在分片键的索引，会将其与 Wow 的定义（键、方向或 `hashed` 以及选项）比对。键和选项都一致就接受，不论叫什么名字，例如 Wow 的 `shard_key` 或 MongoDB 默认的 `tenant_id_1_key_digest_hashed`。名为 `shard_key` 而定义不一致的，或键相同而选项不同的，则拒绝。没有该索引的未分片集合放行。
 - **分区是迁移的最小单位。** 数据块只能在两个分区之间切分，不能在一个分区内切分，所以分区可能增长到超过块大小，此后均衡器不再移动它。增加分片时，用 `split` 切出分区，再用 `moveChunk`（带 `forceJumbo`）迁移，或打开均衡器的 `attemptToBalanceJumboChunks`。默认 64 个分区时，S 个分片各得约 64 / S 个；热点分区就是热点分片。
 - **不指定聚合 ID 的创建命令会向全部分片广播查询。** 当创建命令未提供聚合 ID 时，准入层在分配或认领 ID 之前，会跨全部分区按 `(tenant_id, request_id)` 查找该请求是否已经提交（`findByRequestId`）。由于日志集合按 `{partition: 1}` 分片且此时分区尚未确定，这次查询会以 scatter-gather 方式广播到持有 `wow_log__<context>__<aggregate>` 的每一个分片（每个分片对其下的各个分区做索引查找），即使该类型的 ID 生成器能瞄准请求所在分区也不例外（[#8929](https://github.com/Ahoo-Wang/Wow/issues/8929)）。在分片集群上遇到高吞吐创建场景时，请在创建命令上显式提供聚合 ID（例如客户端生成的 UUIDv7，或由调用方的请求 ID 确定性派生的 ID），使准入直接路由到单个分片上的单个分区。
 - 要让各服务使用各自的分片，在服务启动之前设定每个数据库的主分片（`enableSharding` 带 `primaryShard`）。

@@ -31,7 +31,8 @@ import org.junit.jupiter.api.assertThrows
 
 /**
  * Validation of `shard_key` indexes when present under `validate` and `auto` (#8634): unsharded collections (with no
- * `shard_key` index) pass, while a `shard_key` index with wrong keys or options is refused naming the differences.
+ * `shard_key` index) pass, while a `shard_key` index with wrong keys or options is refused naming the differences. One
+ * of the same keys and options passes under any name, as an operator who shards the collection makes it (#11545).
  */
 class MongoShardKeyValidateTest {
     private val client = MongoLogFixture.client
@@ -175,5 +176,51 @@ class MongoShardKeyValidateTest {
                 IndexOptions().name(MongoShards.SHARD_KEY),
             )
             MongoReservationStore(client, MongoLogFixture.DATABASE, ddl = Ddl.VALIDATE).read(scope, scope.digestOf("k"))
+        }
+
+    @Test
+    fun `a log's shard key index under MongoDB's default name is taken, and refused when it differs (#11545)`() {
+        val context = MongoLogFixture.newContext()
+        openLog(context, Ddl.AUTO, MongoSharding.NONE)
+
+        val logCollection = database.getCollection(MongoNames.of("wow_log", context, "order"))
+        val name = logCollection.createIndex(Indexes.ascending("partition", "_id"))
+        name.assert().isEqualTo("partition_1__id_1")
+        listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl -> openLog(context, ddl, MongoSharding.NONE) }
+
+        logCollection.dropIndex(name)
+        logCollection.createIndex(Indexes.ascending("partition", "_id"), IndexOptions().sparse(true))
+        listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
+            assertThrows<IllegalStateException> { openLog(context, ddl, MongoSharding.NONE) }.message.assert()
+                .contains("The index $name of ${logCollection.namespace.collectionName}")
+                .contains("it is sparse, and Wow's is not")
+        }
+    }
+
+    @Test
+    fun `a reservation shard key index under MongoDB's default name is taken, none made beside it (#11545)`(): Unit =
+        runBlocking {
+            val type = AggregateType(MongoLogFixture.newContext(), "user")
+            val scope = ReservationScope.of(type, "tenant", "name")
+            val digest = scope.digestOf("k")
+            MongoReservationStore(client, MongoLogFixture.DATABASE, sharding = MongoSharding.NONE).read(scope, digest)
+
+            val collection = database.getCollection(MongoNames.of("wow_reservation", type.context, type.name))
+            val keys = Indexes.compoundIndex(Indexes.ascending("tenant_id"), Indexes.hashed("key_digest"))
+            val name = collection.createIndex(keys)
+            name.assert().isEqualTo("tenant_id_1_key_digest_hashed")
+
+            // What sharding does first under auto: the server refuses a second index of these keys; this one serves.
+            val definition = MongoIndexDefinition(keys, IndexOptions().name(MongoShards.SHARD_KEY))
+            MongoFormat.createIndex(collection, definition, matchByKey = true)
+            assertThrows<IllegalStateException> { MongoFormat.createIndex(collection, definition) }.message.assert()
+                .contains("The index shard_key of ${collection.namespace.collectionName} is missing")
+
+            // On a sharded cluster, auto shards the collection over the operator's index.
+            listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
+                MongoReservationStore(client, MongoLogFixture.DATABASE, ddl = ddl).read(scope, digest)
+            }
+            collection.listIndexes().map { it.getString("name") }.toList().assert()
+                .containsExactlyInAnyOrder("_id_", name)
         }
 }

@@ -14,7 +14,6 @@
 package me.ahoo.wow.mongo
 
 import com.mongodb.client.MongoClient
-import com.mongodb.client.MongoClients
 import com.mongodb.client.MongoDatabase
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -25,15 +24,11 @@ import me.ahoo.wow.mongo.log.MongoEventLogOptions
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.assertThrows
-import org.testcontainers.containers.GenericContainer
-import org.testcontainers.containers.wait.strategy.Wait
-import org.testcontainers.utility.DockerImageName
 
 /**
  * Under `ddl: none` a store lists a collection's indexes before its first write (#7545), so its account needs
@@ -48,14 +43,8 @@ import org.testcontainers.utility.DockerImageName
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class MongoNoneGrantTest {
-    private val mongo = GenericContainer(DockerImageName.parse(WowContainers.MONGO_IMAGE))
-        .withEnv("MONGO_INITDB_ROOT_USERNAME", ROOT)
-        .withEnv("MONGO_INITDB_ROOT_PASSWORD", PASSWORD)
-        .withExposedPorts(PORT)
-        .waitingFor(Wait.forLogMessage("(?i).*waiting for connections.*", 2))
-        .also { it.start() }
-    private val address = "${mongo.host}:${mongo.getMappedPort(PORT)}"
-    private val admin = MongoClients.create("mongodb://$ROOT:$PASSWORD@$address/?authSource=admin")
+    private val mongo = MongoAuthContainer().start()
+    private val admin = mongo.adminClient()
 
     private val order = AggregateType(CONTEXT, ORDER)
     private val collection = MongoNames.of("wow_log", CONTEXT, ORDER)
@@ -63,7 +52,7 @@ class MongoNoneGrantTest {
     @AfterAll
     fun close() {
         admin.close()
-        mongo.stop()
+        mongo.close()
     }
 
     @Test
@@ -175,7 +164,7 @@ class MongoNoneGrantTest {
             Document("createUser", ACCOUNT).append("pwd", PASSWORD)
                 .append("roles", listOf(Document("role", WRITER).append("db", name))),
         )
-        MongoClients.create("mongodb://$ACCOUNT:$PASSWORD@$address/?authSource=$name").use { block(database, it) }
+        mongo.client(ACCOUNT, PASSWORD, authSource = name).use { block(database, it) }
     }
 
     /** Runs [command], which grants or revokes, for the account's role: [action] on [collection], `""` the database. */
@@ -192,8 +181,6 @@ class MongoNoneGrantTest {
             .also { it.createSchema() }
 
     private companion object {
-        const val PORT = 27017
-        const val ROOT = "root"
         const val ACCOUNT = "logs"
         const val PASSWORD = "grant-test-only"
         const val WRITER = "log_writer"

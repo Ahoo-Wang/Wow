@@ -176,12 +176,18 @@ object MongoFormat {
 
     /**
      * Creates [definition] on [collection] when missing and compares what stands against it ([holds]): used by
-     * [MongoShards] when sharding a collection, where creation is already gated by `ddl.creates`.
+     * [MongoShards] when sharding a collection, where creation is already gated by `ddl.creates`. With [matchByKey],
+     * an index of its keys and options under another name, beside which the server creates no second one, serves too.
      */
-    internal fun createIndex(collection: MongoCollection<Document>, definition: MongoIndexDefinition) {
+    internal fun createIndex(
+        collection: MongoCollection<Document>,
+        definition: MongoIndexDefinition,
+        matchByKey: Boolean = false,
+    ) {
         val bounded = MongoTimeouts.ddl(collection)
         createQuietly(bounded, definition)
-        check(holds(collection, bounded.listIndexes().into(ArrayList()), definition)) {
+        val indexes = bounded.listIndexes().into(ArrayList())
+        check(holds(collection, indexes, definition, matchByKey = matchByKey)) {
             "${described(collection, definition)} does not exist after its creation."
         }
     }
@@ -196,24 +202,26 @@ object MongoFormat {
     }
 
     /**
-     * Validates [definition] on [collection] when an index of its name already exists: used for an index a store only
-     * creates on some topologies (`shard_key` on a sharded cluster), so that one made by hand or changed since is
-     * refused under `validate` and `auto` while an unsharded collection (which has none) passes. When [database] is
-     * given, skips listing indexes when [collection] does not exist yet (for collections such as creation claims and
-     * reservations that have no other index and are created lazily on first write).
+     * Validates [definition] on [collection] when an index of its name, or with [matchByKey] one of its keys under any
+     * name, already exists: used for an index a store only creates on some topologies (`shard_key` on a sharded
+     * cluster), so that one made by hand or changed since is refused under `validate` and `auto` while an unsharded
+     * collection (which has none) passes. When [database] is given, skips listing indexes when [collection] does not
+     * exist yet (for collections such as creation claims and reservations that have no other index and are created
+     * lazily on first write).
      */
     internal fun indexIfPresent(
         collection: MongoCollection<Document>,
         definition: MongoIndexDefinition,
         database: MongoDatabase? = null,
+        matchByKey: Boolean = false,
     ) {
         if (database != null && !collectionExists(database, collection.namespace.collectionName)) {
             return
         }
         val bounded = MongoTimeouts.ddl(collection)
         val indexes = bounded.listIndexes().into(ArrayList())
-        if (indexes.any { it.getString(NAME) == definition.name }) {
-            holds(collection, indexes, definition)
+        if (matchByKey || indexes.any { it.getString(NAME) == definition.name }) {
+            holds(collection, indexes, definition, matchByKey = matchByKey)
         }
     }
 
@@ -225,23 +233,34 @@ object MongoFormat {
      * key's name in the server's refusal. An index that
      * differs is to be dropped and then, as [remedy] says, made again: `ddl: auto` does under `validate`, where the
      * structures have their format records; under `none` they need not, and the operator creates it as Wow does.
+     *
+     * With [matchByKey], for an index whose name nothing reads, such as a shard key's, one that holds its keys under
+     * another name (the one MongoDB gives by default, say) is as good when its options are the same (#11545). An index
+     * of its name is still the one compared; without it, when each index of its keys differs, the first is refused
+     * under the name it has.
      */
     internal fun holds(
         collection: MongoCollection<Document>,
         indexes: List<Document>,
         definition: MongoIndexDefinition,
         remedy: String = "start once with ddl auto, which creates it, or create it as ${definition.specification}",
+        matchByKey: Boolean = false,
     ): Boolean {
         val described = described(collection, definition)
         val existing = indexes.firstOrNull { it.getString(NAME) == definition.name }
         if (existing == null) {
-            indexes.firstOrNull(definition::hasKeys)?.let { other ->
-                error(
-                    "$described is missing: its keys are the index ${other.getString(NAME)}'s, which Wow does " +
-                        "not read under that name. Drop it, or create the index as ${definition.specification}.",
-                )
+            val sameKeys = indexes.filter(definition::hasKeys)
+            val other = sameKeys.firstOrNull() ?: return false
+            check(matchByKey) {
+                "$described is missing: its keys are the index ${other.getString(NAME)}'s, which Wow does " +
+                    "not read under that name. Drop it, or create the index as ${definition.specification}."
             }
-            return false
+            check(sameKeys.any { definition.differences(it).isEmpty() }) {
+                "The index ${other.getString(NAME)} of ${collection.namespace.collectionName}, which has the keys of " +
+                    "Wow's ${definition.name}, is not the one this version of Wow creates: " +
+                    "${definition.differences(other).joinToString("; ")}. Drop it and $remedy."
+            }
+            return true
         }
         val differences = definition.differences(existing)
         check(differences.isEmpty()) {

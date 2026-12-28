@@ -360,6 +360,93 @@ class MongoShardsTest {
             .message().contains("its key is")
     }
 
+    @Test
+    fun `shard and check accept pre-created shard indexes with matching keys under MongoDB default names (#11545)`() {
+        createConflict = INDEX_OPTIONS_CONFLICT
+
+        listedIndexes = listOf(
+            Document("name", "_id_").append("key", Document("_id", 1)),
+            Document("name", "tenant_id_1_key_digest_hashed")
+                .append("key", Document("tenant_id", 1).append("key_digest", "hashed")),
+        )
+        MongoShards.shardReservations(client, database, collection)
+        MongoShards.checkReservations(database, collection)
+
+        listedIndexes = listOf(
+            Document("name", "_id_").append("key", Document("_id", 1)),
+            Document("name", "partition_1__id_1").append("key", Document("partition", 1).append("_id", 1)),
+        )
+        MongoShards.shardLog(client, database, collection, 2)
+        MongoShards.checkLog(collection)
+        MongoShards.checkTimers(collection)
+
+        listedIndexes = listOf(
+            Document("name", "_id_").append("key", Document("_id", 1)),
+            Document("name", "tenant_id_1_aggregate_id_hashed")
+                .append("key", Document("tenant_id", 1).append("aggregate_id", "hashed")),
+        )
+        MongoShards.shardSnapshots(client, database, collection)
+        MongoShards.checkSnapshots(collection)
+
+        listedIndexes = listOf(
+            Document("name", "_id_").append("key", Document("_id", 1)),
+            Document("name", "tenant_id_1_request_id_hashed")
+                .append("key", Document("tenant_id", 1).append("request_id", "hashed")),
+        )
+        MongoShards.shardClaims(client, database, collection)
+        MongoShards.checkClaims(database, collection)
+    }
+
+    @Test
+    fun `shard and check refuse a key-matched shard index under another name when its options differ (#11545)`() {
+        createConflict = INDEX_OPTIONS_CONFLICT
+        listedIndexes = listOf(
+            Document("name", "_id_").append("key", Document("_id", 1)),
+            Document("name", "tenant_id_1_key_digest_hashed")
+                .append("key", Document("tenant_id", 1).append("key_digest", "hashed"))
+                .append("sparse", true),
+        )
+        assertThrownBy<IllegalStateException> { MongoShards.shardReservations(client, database, collection) }
+            .message()
+            .contains("The index tenant_id_1_key_digest_hashed of wow_log__shop__order")
+            .contains("it is sparse, and Wow's is not")
+            .contains("Drop it and start once with ddl auto")
+        commands.filter { it.containsKey("shardCollection") }.assert().isEmpty()
+
+        assertThrownBy<IllegalStateException> { MongoShards.checkReservations(database, collection) }
+            .message()
+            .contains("tenant_id_1_key_digest_hashed")
+            .contains("it is sparse, and Wow's is not")
+    }
+
+    @Test
+    fun `an index named shard_key is the one compared, whatever other index has its keys (#11545)`() {
+        createConflict = INDEX_OPTIONS_CONFLICT
+        listedIndexes = listOf(
+            Document("name", "partition_1__id_1").append("key", Document("partition", 1).append("_id", 1)),
+            Document("name", MongoShards.SHARD_KEY).append("key", Document("partition", 1)),
+        )
+        listOf(
+            { MongoShards.shardLog(client, database, collection, 2) },
+            { MongoShards.checkLog(collection) },
+            { MongoShards.checkTimers(collection) },
+        ).forEach { check ->
+            assertThrownBy<IllegalStateException> { check() }.message()
+                .contains("The index shard_key of wow_log__shop__order is not the one this version of Wow creates")
+                .contains("its key is")
+        }
+        commands.assert().isEmpty()
+    }
+
+    @Test
+    fun `sharding a collection whose shard key's index is still missing after its creation is refused`() {
+        createConflict = INDEX_OPTIONS_CONFLICT
+        listedIndexes = listOf(Document("name", "_id_").append("key", Document("_id", 1)))
+        assertThrownBy<IllegalStateException> { MongoShards.shardLog(client, database, collection, 2) }
+            .message().contains("The index shard_key of wow_log__shop__order does not exist after its creation.")
+        commands.assert().isEmpty()
+    }
+
     private fun error(name: String) = BsonDocument("ok", BsonInt32(0))
         .append("code", BsonInt32(ALREADY_INITIALIZED))
         .append("errmsg", BsonString("$name refused"))

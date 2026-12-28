@@ -17,7 +17,6 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import com.mongodb.client.MongoClient
-import com.mongodb.client.MongoClients
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -36,15 +35,11 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.slf4j.LoggerFactory
-import org.testcontainers.containers.GenericContainer
-import org.testcontainers.containers.wait.strategy.Wait
-import org.testcontainers.utility.DockerImageName
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -60,20 +55,14 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class MongoLogInsertGrantTest {
-    private val mongo = GenericContainer(DockerImageName.parse(WowContainers.MONGO_IMAGE))
-        .withEnv("MONGO_INITDB_ROOT_USERNAME", ROOT)
-        .withEnv("MONGO_INITDB_ROOT_PASSWORD", PASSWORD)
-        .withExposedPorts(PORT)
-        .waitingFor(Wait.forLogMessage("(?i).*waiting for connections.*", 2))
-        .also { it.start() }
-    private val address = "${mongo.host}:${mongo.getMappedPort(PORT)}"
-    private val admin = MongoClients.create("mongodb://$ROOT:$PASSWORD@$address/?authSource=admin")
+    private val mongo = MongoAuthContainer().start()
+    private val admin = mongo.adminClient()
     private val databases = AtomicInteger()
 
     @AfterAll
     fun close() {
         admin.close()
-        mongo.stop()
+        mongo.close()
     }
 
     @Test
@@ -276,7 +265,7 @@ class MongoLogInsertGrantTest {
                 listOf(Document("role", "read").append("db", name), Document("role", WRITER).append("db", name)),
             ),
         )
-        MongoClients.create("mongodb://$ACCOUNT:$PASSWORD@$address/?authSource=$name").use { client ->
+        mongo.client(ACCOUNT, PASSWORD, authSource = name).use { client ->
             block(Granted(client, name, last))
         }
     }
@@ -344,8 +333,6 @@ class MongoLogInsertGrantTest {
     }
 
     private companion object {
-        const val PORT = 27017
-        const val ROOT = "root"
         const val ACCOUNT = "logs"
         const val PASSWORD = "grant-test-only"
         const val WRITER = "log_writer"
