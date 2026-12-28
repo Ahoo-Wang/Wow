@@ -110,6 +110,14 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
         beijing.get("smallest").decimalValue().assert().isEqualByComparingTo(BigDecimal("5.00"))
         beijing.get("largest").decimalValue().assert().isEqualByComparingTo(BigDecimal("30.00"))
         beijing.get("ids").asLong().assert().isEqualTo(2)
+        RoundingContract.assertApproximateMetric(
+            orders.schema,
+            "DISTINCT_COUNT",
+            "distinct-count",
+            beijing.get("ids").decimalValue(),
+            BigDecimal.valueOf(2L),
+            1.0..3.0,
+        )
         beijing.get("first").stringValue().assert().isEqualTo("o3")
         beijing.get("last").stringValue().assert().isEqualTo("o4")
         rows[1].get("gmv").decimalValue().assert().isEqualByComparingTo(BigDecimal("30.75"))
@@ -790,6 +798,7 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
                 .assert()
                 .describedAs("amount SUM DOUBLE rounding must match EXACT_PLAIN_AGGREGATE")
                 .isEqualTo(!exact)
+            RoundingContract.assertDescriptorRounding(decimals.schema, AMOUNT, row, RoundingContract.TENTH_AND_FIFTH)
             val wanted = if (exact) {
                 listOf("0.3", "0.15", "0.1", "0.2")
             } else {

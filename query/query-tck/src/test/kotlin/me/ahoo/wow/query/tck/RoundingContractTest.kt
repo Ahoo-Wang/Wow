@@ -16,6 +16,7 @@ package me.ahoo.wow.query.tck
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.NumericArithmetic
 import me.ahoo.wow.query.schema.QueryCapability
@@ -27,6 +28,8 @@ import me.ahoo.wow.query.schema.QueryStorageFacts
 import me.ahoo.wow.query.schema.QueryValueBindings
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.StorageSupport
+import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -36,7 +39,10 @@ import java.math.BigDecimal
 class RoundingContractTest {
     private val amount = QueryField("state.amount")
 
-    private fun schemaWith(rounding: Map<AggregationFunction, NumericArithmetic>) = run {
+    private fun schemaWith(
+        rounding: Map<AggregationFunction, NumericArithmetic>,
+        approximateMetrics: Set<String> = emptySet(),
+    ) = run {
         val logical = LogicalQuerySchema(
             QueryValueSchema(
                 QueryValueKind.OBJECT,
@@ -63,6 +69,15 @@ class RoundingContractTest {
                     path,
                     path,
                     rounding = rounding,
+                ),
+            )
+            approximateMetrics(*approximateMetrics.toTypedArray())
+            storage(
+                StorageSupport.of(
+                    aggregation = AggregationSupport.of(
+                        percentile = SupportMode.NATIVE,
+                        distinctCount = SupportMode.NATIVE,
+                    ),
                 ),
             )
         }.compile(QueryModel.SNAPSHOT, logical)
@@ -153,5 +168,111 @@ class RoundingContractTest {
             RoundingContract.WIDE_DECIMAL_EXACT,
             setOf(NumericArithmetic.DOUBLE),
         )
+    }
+
+    @Test
+    fun `descriptor rounding rejects any silent deviation from exact reference on tenth and fifth`() {
+        val doubleTenthFifth = row(
+            sum = "0.30000000000000004",
+            avg = "0.15000000000000002",
+            min = "0.1",
+            max = "0.2",
+        )
+        // Missing rounding altogether fails.
+        assertThrows<AssertionError> {
+            RoundingContract.assertDescriptorRounding(
+                schemaWith(emptyMap()),
+                amount,
+                doubleTenthFifth,
+                RoundingContract.TENTH_AND_FIFTH,
+            )
+        }
+        // Declaring SUM only while AVG also diverges fails.
+        assertThrows<AssertionError> {
+            RoundingContract.assertDescriptorRounding(
+                schemaWith(mapOf(AggregationFunction.SUM to NumericArithmetic.DOUBLE)),
+                amount,
+                doubleTenthFifth,
+                RoundingContract.TENTH_AND_FIFTH,
+            )
+        }
+        // Declaring both SUM and AVG as DOUBLE passes and is verified in describe().analysis.rounding.
+        RoundingContract.assertDescriptorRounding(
+            schemaWith(
+                mapOf(
+                    AggregationFunction.SUM to NumericArithmetic.DOUBLE,
+                    AggregationFunction.AVG to NumericArithmetic.DOUBLE,
+                ),
+            ),
+            amount,
+            doubleTenthFifth,
+            RoundingContract.TENTH_AND_FIFTH,
+        )
+    }
+
+    @Test
+    fun `approximate metric honesty rejects undeclared divergence from exact reference`() {
+        val exactSchema = schemaWith(emptyMap())
+        val approxSchema = schemaWith(emptyMap(), approximateMetrics = setOf("PERCENTILE", "DISTINCT_COUNT"))
+
+        // Exact matches pass without approximate declaration.
+        RoundingContract.assertApproximateMetric(
+            exactSchema,
+            "PERCENTILE",
+            "percentile",
+            BigDecimal("30.0"),
+            BigDecimal("30.0"),
+            25.0..35.0,
+        )
+        RoundingContract.assertApproximateMetric(
+            exactSchema,
+            "DISTINCT_COUNT",
+            "distinct-count",
+            BigDecimal("3"),
+            BigDecimal("3"),
+            1.0..5.0,
+        )
+
+        // Undeclared divergence from exact fails for both PERCENTILE and DISTINCT_COUNT.
+        assertThrows<AssertionError> {
+            RoundingContract.assertApproximateMetric(
+                exactSchema,
+                "PERCENTILE",
+                "percentile",
+                BigDecimal("31.25"),
+                BigDecimal("30.0"),
+                25.0..35.0,
+            )
+        }
+        assertThrows<AssertionError> {
+            RoundingContract.assertApproximateMetric(
+                exactSchema,
+                "DISTINCT_COUNT",
+                "distinct-count",
+                BigDecimal("4"),
+                BigDecimal("3"),
+                1.0..5.0,
+            )
+        }
+
+        // Declared approximate metric passes within bounds and rejects out-of-bounds answers.
+        RoundingContract.assertApproximateMetric(
+            approxSchema,
+            "PERCENTILE",
+            "percentile",
+            BigDecimal("31.25"),
+            BigDecimal("30.0"),
+            25.0..35.0,
+        )
+        assertThrows<AssertionError> {
+            RoundingContract.assertApproximateMetric(
+                approxSchema,
+                "PERCENTILE",
+                "percentile",
+                BigDecimal("99.0"),
+                BigDecimal("30.0"),
+                25.0..35.0,
+            )
+        }
     }
 }

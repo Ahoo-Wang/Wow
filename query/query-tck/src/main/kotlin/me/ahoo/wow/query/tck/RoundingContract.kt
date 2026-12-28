@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.query.tck
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
@@ -23,7 +25,15 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.query.DefaultQueryGateway
+import me.ahoo.wow.query.QueryCaller
+import me.ahoo.wow.query.QueryEntry
+import me.ahoo.wow.query.descriptor.QueryModelDescriptor
+import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.NumericArithmetic
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import tools.jackson.databind.JsonNode
 import java.math.BigDecimal
@@ -78,7 +88,24 @@ internal object RoundingContract {
         AggregationFunction.MAX to BigDecimal("0.2"),
     )
 
+    val TENTH_AND_FIFTH: Map<AggregationFunction, BigDecimal> = mapOf(
+        AggregationFunction.SUM to BigDecimal("0.3"),
+        AggregationFunction.AVG to BigDecimal("0.15"),
+        AggregationFunction.MIN to BigDecimal("0.1"),
+        AggregationFunction.MAX to BigDecimal("0.2"),
+    )
+
     private val TWO = BigDecimal.valueOf(2)
+    private val PROBE_TYPE = AggregateType("tck", "rounding")
+    private val PROBE_BACKEND = InMemoryQueryStorage().binding(PROBE_TYPE).backend
+
+    internal fun describe(schema: QueryModelSchema): QueryModelDescriptor = runBlocking {
+        DefaultQueryGateway(
+            QueryModelRef.Snapshot(PROBE_TYPE),
+            PROBE_BACKEND,
+            FixedQueryModelSchemaProvider(schema),
+        ).describe(QueryEntry.IN_PROCESS, QueryCaller.IN_PROCESS)
+    }
 
     fun assertRounding(
         schema: QueryModelSchema,
@@ -88,6 +115,7 @@ internal object RoundingContract {
         separates: Set<NumericArithmetic>,
     ) {
         val declared = schema.field(field)?.rounding.orEmpty()
+        assertDescriptorRoundingDeclared(schema, field, declared)
         PLAIN_FUNCTIONS.forEach { function ->
             val actual = row.path(function.name.lowercase()).decimalValue()
             val wanted = exact.getValue(function)
@@ -106,6 +134,127 @@ internal object RoundingContract {
                     .describedAs("Undeclared rounding deviation on $label")
                     .isEqualByComparingTo(wanted)
             }
+        }
+    }
+
+    fun assertTenthAndFifth(
+        schema: QueryModelSchema,
+        field: QueryField<*>,
+        row: JsonNode,
+        expectDouble: Boolean,
+    ) {
+        (schema.field(field)?.rounding?.get(AggregationFunction.SUM) == NumericArithmetic.DOUBLE)
+            .assert()
+            .describedAs("${field.path} SUM DOUBLE rounding must match EXACT_PLAIN_AGGREGATE")
+            .isEqualTo(expectDouble)
+        assertDescriptorRounding(schema, field, row, TENTH_AND_FIFTH)
+    }
+
+    /**
+     * Asserts that any plain-field numeric aggregation result differing from [exact] is declared in both
+     * `schema.field(field).rounding` and the published capability descriptor's `analysis.rounding` (article 8 honesty).
+     */
+    fun assertDescriptorRounding(
+        schema: QueryModelSchema,
+        field: QueryField<*>,
+        row: JsonNode,
+        exact: Map<AggregationFunction, BigDecimal>,
+    ) {
+        val declared = schema.field(field)?.rounding.orEmpty()
+        assertDescriptorRoundingDeclared(schema, field, declared)
+        PLAIN_FUNCTIONS.forEach { function ->
+            val actual = row.path(function.name.lowercase()).decimalValue()
+            val wanted = exact.getValue(function)
+            if (actual.compareTo(wanted) != 0) {
+                val arithmetic = declared[function]
+                arithmetic.assert()
+                    .describedAs(
+                        "${field.path} $function differed from exact reference ($actual != $wanted) " +
+                            "without declaring rounding in schema/descriptor",
+                    )
+                    .isNotNull()
+            }
+        }
+    }
+
+    fun assertDistinctCount(
+        schema: QueryModelSchema,
+        actual: BigDecimal,
+        exact: Long,
+        approximateBounds: ClosedFloatingPointRange<Double> = 1.0..(exact + 2).toDouble(),
+    ) = assertApproximateMetric(
+        schema,
+        "DISTINCT_COUNT",
+        "distinct-count",
+        actual,
+        BigDecimal.valueOf(exact),
+        approximateBounds,
+    )
+
+    fun assertPercentile(
+        schema: QueryModelSchema,
+        actual: BigDecimal,
+        exact: BigDecimal,
+        approximateBounds: ClosedFloatingPointRange<Double>,
+    ) = assertApproximateMetric(schema, "PERCENTILE", "percentile", actual, exact, approximateBounds)
+
+    /**
+     * Asserts that a metric with an exact reference ([PERCENTILE] or [DISTINCT_COUNT]) either matches [exact] when not
+     * declared approximate, or is published in both `schema.approximateMetrics` and `describe().analysis.approximate`
+     * while staying within [approximateBounds] (article 8 honesty).
+     */
+    fun assertApproximateMetric(
+        schema: QueryModelSchema,
+        schemaMetric: String,
+        wireMetric: String,
+        actual: BigDecimal,
+        exact: BigDecimal,
+        approximateBounds: ClosedFloatingPointRange<Double>,
+    ) {
+        val declared = schemaMetric in schema.approximateMetrics
+        val described = wireMetric in describe(schema).analysis.approximate
+        described.assert()
+            .describedAs(
+                "descriptor analysis.approximate [$wireMetric] must match schema.approximateMetrics [$schemaMetric]",
+            )
+            .isEqualTo(declared)
+        if (!declared) {
+            actual.assert()
+                .describedAs(
+                    "$schemaMetric differed from exact reference ($actual != $exact) " +
+                        "without being declared in approximateMetrics / analysis.approximate",
+                )
+                .isEqualByComparingTo(exact)
+        } else {
+            val numeric = actual.toDouble()
+            numeric.isFinite().assert().describedAs("approximate $schemaMetric must be finite: $actual").isTrue()
+            numeric.assert()
+                .describedAs("approximate $schemaMetric ($actual) outside $approximateBounds")
+                .isBetween(approximateBounds.start, approximateBounds.endInclusive)
+        }
+    }
+
+    private fun assertDescriptorRoundingDeclared(
+        schema: QueryModelSchema,
+        field: QueryField<*>,
+        declared: Map<AggregationFunction, NumericArithmetic>,
+    ) {
+        if (declared.isEmpty()) return
+        val entries = describe(schema).analysis.rounding.orEmpty()
+        declared.forEach { (function, arithmetic) ->
+            val wireArithmetic = WireNames.of(arithmetic)
+            val wireFunction = WireNames.of(function)
+            val listed = entries.any { entry ->
+                entry.arithmetic == wireArithmetic &&
+                    wireFunction in entry.functions &&
+                    field.path in entry.fields
+            }
+            listed.assert()
+                .describedAs(
+                    "descriptor analysis.rounding must publish (${field.path}, $wireFunction, $wireArithmetic), " +
+                        "was $entries",
+                )
+                .isTrue()
         }
     }
 

@@ -88,6 +88,33 @@ export async function sourceReason(error: unknown): Promise<string> {
   return (await sourceFailure(error)).reason;
 }
 
+/**
+ * Extracts a structured service problem reason (`detail` / `title` / `code`)
+ * synchronously when `error` carries an RFC 9457 `.problem` object; returns
+ * `null` for arbitrary JS/network errors so raw `error.message` is never leaked.
+ */
+export function problemReasonSync(error: unknown): string | null {
+  const problem = (error as { problem?: unknown } | null)?.problem;
+  if (typeof problem !== 'object' || problem === null) return null;
+  const status = statusOf(error) ?? statusOf(problem);
+  return toldFailure(problem, status)?.reason ?? null;
+}
+
+/**
+ * Extracts a structured service problem reason (`detail` / `title` / `code`)
+ * from a `.problem` object or an HTTP `.exchange` response body; returns `null`
+ * for unreachable network failures, non-problem HTTP responses, and arbitrary
+ * JS errors so raw `error.message` is never exposed to the UI.
+ */
+export async function problemReason(error: unknown): Promise<string | null> {
+  const direct = problemReasonSync(error);
+  if (direct !== null) return direct;
+  const exchange = exchangeOf(error);
+  if (!exchange) return null;
+  const status = statusOf(exchange.response);
+  return toldFailure(await bodyOf(exchange), status)?.reason ?? null;
+}
+
 /** The reason of an exchange that got no response: no words of the service's. */
 const NO_RESPONSE = 'No response from the service';
 

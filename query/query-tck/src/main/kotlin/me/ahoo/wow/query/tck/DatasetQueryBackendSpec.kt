@@ -129,10 +129,25 @@ abstract class DatasetQueryBackendSpec : DatasetKeyCases() {
             ),
         ).single()
         // Values: 10, 20, 30, 40, 50 -> mean=30, population variance=200, population stddev=sqrt(200).
+        // Exact nearest-rank: p50 = 30.0, p90 = 50.0; backends that estimate percentiles must declare PERCENTILE approximate.
         (summary.path("variance").doubleValue() - 200.0).assert().isBetween(-EPSILON, EPSILON)
         (summary.path("stddev").doubleValue() - sqrt(200.0)).assert().isBetween(-EPSILON, EPSILON)
-        summary.path("p50").doubleValue().assert().isBetween(25.0, 35.0)
-        summary.path("p90").doubleValue().assert().isBetween(40.0, 50.0)
+        RoundingContract.assertApproximateMetric(
+            spread.schema,
+            "PERCENTILE",
+            "percentile",
+            summary.path("p50").decimalValue(),
+            BigDecimal("30.0"),
+            25.0..35.0,
+        )
+        RoundingContract.assertApproximateMetric(
+            spread.schema,
+            "PERCENTILE",
+            "percentile",
+            summary.path("p90").decimalValue(),
+            BigDecimal("50.0"),
+            40.0..50.0,
+        )
         val empty = spread.aggregate(
             AggregationQuery(
                 filter = EqualFilter(TENANT_COLUMN, "missing"),

@@ -35,6 +35,18 @@ export class ActionRefusedError extends Error {
 }
 
 /**
+ * By name and shape, as every guard of the engine's errors
+ * (`isViewStoreError`, `isActionInputError`): recognizes an explicit
+ * host-written {@link ActionRefusedError} across bundle copies.
+ */
+export function isActionRefusedError(
+  error: unknown,
+): error is ActionRefusedError {
+  if (!isNamedError(error, 'ActionRefusedError')) return false;
+  return typeof (error as { reason?: unknown }).reason === 'string';
+}
+
+/**
  * What an action's `run` throws when the source refused what the form gave
  * — a value it cannot read, a number past its range — rather than the
  * record. The form comes back over the records it was refused for, with

@@ -26,8 +26,15 @@ import type {
   ActionPlace,
   RecordAction,
 } from '../runtime/actions.js';
+import {
+  isActionInputError,
+  isActionRefusedError,
+} from '../runtime/actionErrors.js';
 import { listenerSet } from '../runtime/listeners.js';
-import { sourceReason } from '../runtime/failure/sourceReason.js';
+import {
+  problemReason,
+  problemReasonSync,
+} from '../runtime/failure/sourceReason.js';
 
 /**
  * Resolution state of an action form field whose options come from
@@ -73,11 +80,39 @@ function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
   );
 }
 
-function syncErrorReason(error: unknown): string | null {
-  if (error instanceof Error && error.message.trim() !== '')
-    return error.message;
-  if (typeof error === 'string' && error.trim() !== '') return error;
-  return null;
+/**
+ * Returns an explicitly user-facing error reason for a synchronous `optionsFor`
+ * throw: host-written `ActionInputError` / `ActionRefusedError` or a structured
+ * service `.problem` object. Arbitrary JS/network errors (`TypeError`, raw
+ * `Error`, thrown strings) return `null` so the dialog shows its localized
+ * fallback (`label.action.options.failed`) instead of leaking raw messages
+ * (#9930).
+ */
+function safeSyncErrorReason(error: unknown): string | null {
+  if (isActionInputError(error) || isActionRefusedError(error)) {
+    const trimmed = error.reason.trim();
+    return trimmed !== '' ? trimmed : null;
+  }
+  const reason = problemReasonSync(error);
+  if (reason === null) return null;
+  const trimmed = reason.trim();
+  return trimmed !== '' ? trimmed : null;
+}
+
+/**
+ * Returns an explicitly user-facing error reason for an asynchronous
+ * `optionsFor` rejection: host-written `ActionInputError` / `ActionRefusedError`
+ * or a structured service problem from `.problem` / `.exchange`. Arbitrary JS
+ * or network errors (`Failed to fetch`, `Cannot read properties of undefined`,
+ * etc.) return `null` so the UI never leaks raw `error.message` (#9930).
+ */
+async function safeAsyncErrorReason(error: unknown): Promise<string | null> {
+  const direct = safeSyncErrorReason(error);
+  if (direct !== null) return direct;
+  const reason = await problemReason(error);
+  if (reason === null) return null;
+  const trimmed = reason.trim();
+  return trimmed !== '' ? trimmed : null;
 }
 
 function dynamicFieldsOf(action: RecordAction | undefined): string[] {
@@ -220,12 +255,11 @@ export function useActionFieldOptions(
             },
             (error: unknown) => {
               if (controller.signal.aborted) return;
-              void sourceReason(error).then(reason => {
+              void safeAsyncErrorReason(error).then(reason => {
                 if (controller.signal.aborted) return;
-                const trimmed = reason.trim();
                 finish({
                   status: 'error',
-                  reason: trimmed !== '' ? trimmed : null,
+                  reason,
                 });
               });
             },
@@ -238,7 +272,10 @@ export function useActionFieldOptions(
           resolvedLists.push([name, list]);
         }
       } catch (error: unknown) {
-        immediate[name] = { status: 'error', reason: syncErrorReason(error) };
+        immediate[name] = {
+          status: 'error',
+          reason: safeSyncErrorReason(error),
+        };
       }
     }
 

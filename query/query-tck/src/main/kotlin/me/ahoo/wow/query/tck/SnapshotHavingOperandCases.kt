@@ -24,6 +24,7 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.schema.NumericArithmetic
@@ -113,6 +114,42 @@ abstract class SnapshotHavingOperandCases internal constructor() : SnapshotValue
             rowFor("I", version),
             RoundingContract.INT32_EXACT,
             setOf(NumericArithmetic.DOUBLE, NumericArithmetic.DECIMAL128),
+        )
+    }
+
+    @Test
+    fun `aggregation percentile matches the exact reference unless declared approximate`(): Unit = blocking {
+        val fixture = given(orders())
+        assumeSupported(
+            fixture.schema.storage.aggregation.percentile,
+            "storage.aggregation.percentile",
+            "percentiles",
+        )
+        val row = fixture.aggregate(
+            AggregationQuery(
+                filter = MatchAllFilter,
+                metrics = listOf(
+                    AggregationMetric.Percentile(AggregationExpression.Field(AMOUNT), 50.0, "p50"),
+                    AggregationMetric.Percentile(AggregationExpression.Field(AMOUNT), 90.0, "p90"),
+                ),
+            ),
+        ).single()
+        // Amounts: 10.5, 20, 30, 40, 50 -> exact nearest-rank p50 = 30.0, p90 = 50.0.
+        RoundingContract.assertApproximateMetric(
+            fixture.schema,
+            "PERCENTILE",
+            "percentile",
+            row.path("p50").decimalValue(),
+            BigDecimal("30.0"),
+            20.0..40.0,
+        )
+        RoundingContract.assertApproximateMetric(
+            fixture.schema,
+            "PERCENTILE",
+            "percentile",
+            row.path("p90").decimalValue(),
+            BigDecimal("50.0"),
+            40.0..50.0,
         )
     }
 

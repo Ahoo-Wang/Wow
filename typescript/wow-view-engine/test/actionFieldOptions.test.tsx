@@ -33,8 +33,10 @@ import {
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
+  ActionInputError,
   actions,
   MemoryViewStore,
+  text,
   ViewEngine,
   type ActionFieldOptionsResolver,
   type ActionFormField,
@@ -53,6 +55,7 @@ import {
   type RecordActionsController,
 } from '../src/react/index.js';
 import {
+  ActionRefusedError,
   actionHarness,
   memorySource,
   type ActionHarness,
@@ -275,7 +278,14 @@ describe('list view version selection via ActionFormField.optionsFor (UI-38 / #9
               calls++;
               if (calls === 1) return firstLoad.promise;
               if (calls === 2)
-                return Promise.reject(new Error('Catalog service unavailable'));
+                return Promise.reject(
+                  Object.assign(new Error('HTTP 503'), {
+                    problem: {
+                      status: 503,
+                      detail: 'Catalog service unavailable',
+                    },
+                  }),
+                );
               return retryLoad.promise;
             },
           },
@@ -420,7 +430,8 @@ describe('list view version selection via ActionFormField.optionsFor (UI-38 / #9
           version: {
             label: 'Version',
             optionsFor: targetRows => {
-              if (shouldThrow) throw new Error('Sync failure');
+              if (shouldThrow)
+                throw new TypeError('Cannot read properties of undefined');
               // Bulk over 2 rows includes v3; narrowing to row 'a' only has [v2, v1].
               return targetRows.length > 1
                 ? [
@@ -447,7 +458,7 @@ describe('list view version selection via ActionFormField.optionsFor (UI-38 / #9
     });
     expect(result.current.pending?.fieldOptions?.version).toEqual({
       status: 'error',
-      reason: 'Sync failure',
+      reason: null,
     });
 
     // Retry succeeds after clearing error condition.
@@ -784,5 +795,201 @@ describe('list view version selection via ActionFormField.optionsFor (UI-38 / #9
 
     // Unmounting aborts any new in-flight request silently.
     unmount();
+  });
+
+  it('hides raw JS and network error.message in the dialog while keeping structured problem and host errors (#9930)', async () => {
+    const rawErrors: { label: string; fail: () => never | Promise<never> }[] = [
+      {
+        label: 'sync TypeError',
+        fail: () => {
+          throw new TypeError(
+            "Cannot read properties of undefined (reading 'versions')",
+          );
+        },
+      },
+      {
+        label: 'sync generic Error',
+        fail: () => {
+          throw new Error('Internal SQL connection refused at 10.0.0.4');
+        },
+      },
+      {
+        label: 'sync thrown string',
+        fail: () => {
+          throw 'raw internal stack hint';
+        },
+      },
+      {
+        label: 'async fetch TypeError',
+        fail: () => Promise.reject(new TypeError('Failed to fetch')),
+      },
+      {
+        label: 'async generic Error',
+        fail: () =>
+          Promise.reject(
+            new Error('ECONNREFUSED http://internal-catalog:8080/versions'),
+          ),
+      },
+      {
+        label: 'async unreachable ExchangeError',
+        fail: () =>
+          Promise.reject(
+            Object.assign(
+              new Error('Request failed for http://internal-catalog:8080/v1'),
+              {
+                cause: new TypeError('Failed to fetch'),
+                exchange: { response: undefined },
+              },
+            ),
+          ),
+      },
+      {
+        label: 'async non-problem ExchangeError',
+        fail: () =>
+          Promise.reject(
+            Object.assign(
+              new Error('Request failed with status 502 for http://secret/api'),
+              {
+                exchange: {
+                  response: { status: 502 },
+                  extractResult: () => Promise.resolve('<html>502</html>'),
+                },
+              },
+            ),
+          ),
+      },
+    ];
+
+    for (const { label, fail } of rawErrors) {
+      const actionList = actions([
+        {
+          id: 'rollback',
+          label: 'Roll back',
+          form: {
+            version: {
+              label: 'Version',
+              optionsFor: () => fail(),
+            },
+          },
+          run: vi.fn().mockResolvedValue(undefined),
+        },
+      ]);
+      const { engine } = renderDatasetList(actionList);
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(5));
+      await openRowAction('Sales daily', 'Roll back');
+      const dialog = await screen.findByRole('dialog');
+      await waitFor(() => {
+        const alert = dialog.querySelector('[data-slot="action-field-error"]');
+        expect(alert, label).not.toBeNull();
+        expect(alert?.textContent, label).toContain('Could not load options');
+      });
+      const textContent = dialog.textContent ?? '';
+      expect(textContent, label).not.toContain('Cannot read properties');
+      expect(textContent, label).not.toContain('Failed to fetch');
+      expect(textContent, label).not.toContain('ECONNREFUSED');
+      expect(textContent, label).not.toContain('Internal SQL');
+      expect(textContent, label).not.toContain('raw internal stack hint');
+      expect(textContent, label).not.toContain('http://');
+      engine.dispose();
+      cleanup();
+    }
+
+    // Localized zh-CN fallback is shown when raw error.message is suppressed.
+    const zhActions = actions([
+      {
+        id: 'rollback',
+        label: '回滚',
+        form: {
+          version: {
+            label: '版本',
+            optionsFor: () => Promise.reject(new TypeError('Failed to fetch')),
+          },
+        },
+        run: vi.fn().mockResolvedValue(undefined),
+      },
+    ]);
+    const zh = renderDatasetList(zhActions, { messages: zhCN });
+    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(5));
+    fireEvent.click(screen.getByRole('button', { name: 'Sales daily 的操作' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '回滚' }));
+    const zhDialog = await screen.findByRole('dialog');
+    await waitFor(() =>
+      expect(
+        zhDialog.querySelector('[data-slot="action-field-error"]')?.textContent,
+      ).toContain('未能加载选项'),
+    );
+    expect(zhDialog.textContent).not.toContain('Failed to fetch');
+    zh.engine.dispose();
+    cleanup();
+
+    // Explicit host-written ActionRefusedError / ActionInputError and structured
+    // RFC 9457 ExchangeError / problem responses still surface their safe reason.
+    const safeErrors: {
+      expected: string;
+      fail: () => never | Promise<never>;
+    }[] = [
+      {
+        expected: 'No published snapshots exist yet',
+        fail: () => {
+          throw new ActionRefusedError('No published snapshots exist yet');
+        },
+      },
+      {
+        expected: 'Target dataset is archived',
+        fail: () =>
+          Promise.reject(new ActionInputError('Target dataset is archived')),
+      },
+      {
+        expected: 'Could not load options',
+        fail: () => {
+          throw new ActionRefusedError(text('label.action.options.failed'));
+        },
+      },
+      {
+        expected: 'Version catalog is warming up',
+        fail: () =>
+          Promise.reject(
+            Object.assign(new Error('HTTP 503 for http://internal/v1'), {
+              exchange: {
+                response: { status: 503 },
+                extractResult: () =>
+                  Promise.resolve({
+                    status: 503,
+                    title: 'Service Unavailable',
+                    detail: 'Version catalog is warming up',
+                  }),
+              },
+            }),
+          ),
+      },
+    ];
+
+    for (const { expected, fail } of safeErrors) {
+      const actionList = actions([
+        {
+          id: 'rollback',
+          label: 'Roll back',
+          form: {
+            version: {
+              label: 'Version',
+              optionsFor: () => fail(),
+            },
+          },
+          run: vi.fn().mockResolvedValue(undefined),
+        },
+      ]);
+      const { engine } = renderDatasetList(actionList);
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(5));
+      await openRowAction('Sales daily', 'Roll back');
+      const dialog = await screen.findByRole('dialog');
+      await waitFor(() =>
+        expect(
+          dialog.querySelector('[data-slot="action-field-error"]')?.textContent,
+        ).toContain(expected),
+      );
+      expect(dialog.textContent).not.toContain('http://');
+      engine.dispose();
+      cleanup();
+    }
   });
 });
