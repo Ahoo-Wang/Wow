@@ -3,7 +3,7 @@
 Optional Google Cloud infrastructure that accelerates Wow's heavy GitHub Actions jobs using:
 
 1. **Shared Gradle Remote Build Cache (`gradle/build-cache-node`)** on a dedicated `us-central1` GCE VM (`e2-small` + 100 GB `pd-balanced`), eliminating GitHub Actions' 10 GB cache eviction pressure.
-2. **Ephemeral Spot VM GitHub Actions Runners (`c3d-standard-16` / `c3d-standard-8`)** launched on demand via a scale-to-zero Cloud Run webhook dispatcher, using a pre-baked Golden Image (pinned Temurin JDK 21 & 25 in `/opt/hostedtoolcache` for offline `actions/setup-java` resolution, Node 24, Docker, pinned Testcontainers images, and pre-warmed Gradle dependencies).
+2. **Ephemeral Spot VM GitHub Actions Runners (`c3d-standard-16` / `c3d-standard-8`)** launched on demand via a scale-to-zero Cloud Run webhook dispatcher, using a pre-baked Golden Image (`actions/runner` unpacked directly in `/home/runner` with `work_folder: 'work'` for exact `/home/runner/work/<repo>/<repo>` and `/home/runner/work/_temp` path parity with `ubuntu-latest`, pinned Temurin JDK 21 & 25 in `/opt/hostedtoolcache` for offline `actions/setup-java` resolution, Node 24, Docker, pinned & tagged Testcontainers images synced with `WowContainers.kt`, and `/home/runner/.gradle` kept absent so `gradle/actions/setup-gradle` restores GitHub Actions caches cleanly).
 3. **Artifact Registry Remote Repositories** proxying Docker Hub and GHCR in `us-central1` (`$0` intra-region egress, no Docker Hub rate limits).
 4. **Automatic Monthly Budget Circuit Breaker** that clears the GitHub runner variables if monthly gross spend reaches 90% of your budget, falling back seamlessly to free GitHub-hosted `ubuntu-latest` runners. It is no cap on the bill: a run that had already chosen a GCP runner still starts new machines for its queued jobs, machines already started run on until their job or their time limit ends, and the cache node keeps running.
 
@@ -31,7 +31,7 @@ See [README.zh-CN.md](README.zh-CN.md) for the Chinese guide.
 - **Public repo fork isolation**: Both `ci.yml`'s `scope` job and the Cloud Run dispatcher enforce fork isolation—before minting a JIT runner or launching a VM, the dispatcher queries `GET /repos/{owner}/{repo}/actions/runs/{run_id}` and rejects any run whose `head_repository` does not match `Ahoo-Wang/Wow` (failing closed on API errors). Each VM also installs a root-owned `ACTIONS_RUNNER_HOOK_JOB_STARTED` pre-job guard (`/usr/local/libexec/wow-ci-job-guard.sh`) that verifies `GITHUB_REPOSITORY`, `GITHUB_EVENT_NAME`, and `pull_request.head.repo.full_name` before any step runs, so a queued fork or generic `self-hosted` job can never execute even if it claims a newly booted VM.
 - **Single-use ephemeral VMs**: Every job runs with a GitHub App JIT token (`--jitconfig`), halts immediately on exit, and is deleted by Cloud Run on `workflow_job.completed` only after confirming via GitHub's runner API that the VM is no longer busy (plus parallel `TERMINATED` VM sweeping and GCP `maxRunDuration` + `DELETE` as a hard backstop).
 - **Minimal-privilege VM identity**: Runner VMs carry only `artifactregistry.reader` and `logging.logWriter` (no Compute, Secret Manager, or Admin IAM roles).
-- **Strict cache isolation**: Deploy workflows (`Documentation Build and Deploy`, `Package Deploy`, `Image Deploy`, `Chart Deploy`) never receive cache URLs, and the startup script deletes `~/.gradle` before running them. Cache writes (`PUT` on port `8081`) are firewalled exclusively to the `wow-ci-cache-writer` tag and isolated behind the dedicated `gcp-c3d-16-cache-writer` runner label, which the dispatcher grants only after verifying via the Runs API that the run is `.github/workflows/gcp-cache-warm.yml` (`GCP Cache Warm`) on `Ahoo-Wang/Wow`'s `main` branch triggered by `push`, `schedule`, or `workflow_dispatch`.
+- **Strict cache isolation**: Deploy workflows (`Documentation Build and Deploy`, `Package Deploy`, `Image Deploy`, `Chart Deploy`) never receive cache URLs, and the startup script always deletes `~/.gradle` before `./run.sh` (keeping deploy runs isolated and ensuring `gradle/actions/setup-gradle` never skips GitHub Actions cache restoration on CI VMs either). Cache writes (`PUT` on port `8081`) are firewalled exclusively to the `wow-ci-cache-writer` tag and isolated behind the dedicated `gcp-c3d-16-cache-writer` runner label, which the dispatcher grants only after verifying via the Runs API that the run is `.github/workflows/gcp-cache-warm.yml` (`GCP Cache Warm`) on `Ahoo-Wang/Wow`'s `main` branch triggered by `push`, `schedule`, or `workflow_dispatch`.
 
 ## Deployment Steps
 
@@ -92,7 +92,12 @@ PROJECT_ID="$PROJECT_ID" REGION="$REGION" ZONE="${REGION}-a" \
   .github/gcp-ci/golden-image/build-image.sh
 ```
 
-Re-run this script monthly (or after major JDK/Testcontainers bumps) to refresh pre-cached JDKs, pre-pulled Docker images, and warmed Gradle dependencies.
+Re-run this script monthly (or after major JDK/Testcontainers bumps) to refresh pre-cached JDKs and pre-pulled Docker images.
+
+> **Rollout order when upgrading from legacy `/home/runner/actions-runner` images**:
+> 1. Deploy the updated Cloud Run dispatcher first (its startup script checks for `/home/runner/run.sh` and falls back to `/home/runner/actions-runner` on older images for zero-downtime rollout).
+> 2. Rebuild the Golden Image with `build-image.sh` second; new VMs automatically switch to `/home/runner` + `work_folder: 'work'` (`/home/runner/work/Wow/Wow` and `/home/runner/work/_temp`).
+> 3. If rolling back the dispatcher to an older revision that hardcodes `/home/runner/actions-runner`, deprecate or roll back the Golden Image family to the prior image first.
 
 ### 5. Activate via GitHub Variables
 

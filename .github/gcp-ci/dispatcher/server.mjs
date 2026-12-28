@@ -254,6 +254,14 @@ export function createGitHubAppJwt(appId, privateKeyPem, nowSec = Math.floor(Dat
 export const JOB_GUARD_HOOK_PATH = '/usr/local/libexec/wow-ci-job-guard.sh';
 
 /**
+ * Relative work folder passed to GitHub's `generate-jitconfig` API. Paired with the golden image
+ * installing actions/runner directly under `/home/runner`, this yields `/home/runner/work/<repo>/<repo>`
+ * and `/home/runner/work/_temp` — exact path parity with GitHub-hosted `ubuntu-latest` without
+ * path-traversal (`../`) or absolute-path rejections from `generate-jitconfig`.
+ */
+export const RUNNER_WORK_FOLDER = 'work';
+
+/**
  * Build the root-owned `ACTIONS_RUNNER_HOOK_JOB_STARTED` pre-job guard script (#9442).
  * Runs synchronously before any checkout or user step and exits non-zero on mismatch so
  * a queued fork PR, unreviewed PR, or generic `self-hosted` job can never execute on an
@@ -309,10 +317,9 @@ if [ "\${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
 fi
 
 if [ "$CACHE_PUSH" = "true" ]; then
-  # Do not pin GITHUB_RUN_ID: back-to-back main pushes cancel the older gcp-cache-warm run
-  # via concurrency while its VM is booting, and GitHub legitimately hands that VM to the
-  # newer trusted main gcp-cache-warm run. Event + main ref + exact workflow_ref already
-  # enforce the full cache-writer trust boundary (#9429, #9442).
+  # Do not pin GITHUB_RUN_ID: a concurrency-queued or newer trusted main gcp-cache-warm run
+  # may legitimately claim a freshly booted cache-writer VM. Event + main ref + exact
+  # workflow_ref already enforce the full cache-writer trust boundary (#9429, #9442).
   case "\${GITHUB_EVENT_NAME:-}" in
     push|schedule|workflow_dispatch) ;;
     *)
@@ -381,9 +388,6 @@ export function buildStartupScript({
       envLines.push('WOW_GRADLE_CACHE_PUSH=true');
     }
   }
-  const purgeGradleHome = !internalCacheUrl
-    ? 'rm -rf "$RUNNER_HOME/.gradle"\n'
-    : '';
   const hasLocalSsd = (profile.localSsdCount || 0) > 0;
   const localSsdSetup = hasLocalSsd
     ? `# Quiesce background OS update timers so timed benchmarks see zero apt/unattended-upgrade CPU spikes.
@@ -420,7 +424,11 @@ cleanup() {
 trap cleanup EXIT
 
 RUNNER_HOME="/home/runner"
-RUNNER_DIR="$RUNNER_HOME/actions-runner"
+if [ -x "$RUNNER_HOME/run.sh" ]; then
+  RUNNER_DIR="$RUNNER_HOME"
+else
+  RUNNER_DIR="$RUNNER_HOME/actions-runner"
+fi
 # Install root-owned pre-job authorization hook before starting the runner (#9442).
 mkdir -p "$(dirname '${JOB_GUARD_HOOK_PATH}')"
 cat <<'WOW_JOB_GUARD' > '${JOB_GUARD_HOOK_PATH}'
@@ -431,7 +439,10 @@ chmod 0755 '${JOB_GUARD_HOOK_PATH}'
 
 ${localSsdSetup}# Ensure Docker containers inherit a 65536 nofile ulimit (Ubuntu docker.io defaults to 1024,
 # which causes MongoDB WiredTiger to hit EMFILE during high-collection TCK suites).
-cat <<'DOCKERCFG' > /etc/docker/daemon.json
+# Skip rewriting daemon.json and restarting Docker when the golden image already baked the
+# exact desired config and Docker is running (saves 3-5s on every non-LSSD boot).
+DOCKER_CFG_TMP="$(mktemp)"
+cat <<'DOCKERCFG' > "$DOCKER_CFG_TMP"
 {
 ${dockerDataRootLine}  "log-driver": "json-file",
   "log-opts": { "max-size": "10m", "max-file": "3" },
@@ -441,12 +452,23 @@ ${dockerDataRootLine}  "log-driver": "json-file",
   "features": { "buildkit": true }
 }
 DOCKERCFG
-systemctl restart docker
+if ! cmp -s "$DOCKER_CFG_TMP" /etc/docker/daemon.json; then
+  mkdir -p /etc/docker
+  install -m 0644 "$DOCKER_CFG_TMP" /etc/docker/daemon.json
+  systemctl restart docker
+elif ! systemctl is-active --quiet docker; then
+  systemctl start docker
+fi
+rm -f "$DOCKER_CFG_TMP"
 ulimit -n 65536 || true
 # Remove any pre-warm JDKs in /usr/lib/jvm so Gradle toolchain discovery always resolves
 # the exact actions/setup-java JDK (JAVA_HOME / JAVA_HOME_*_X64) as on ubuntu-latest.
 rm -rf /usr/lib/jvm/jdk-* /usr/lib/jvm/temurin-*
-${purgeGradleHome}cat <<'ENVFILE' > "$RUNNER_DIR/.env"
+# Always ensure ~/.gradle is absent before starting the runner: an existing directory
+# causes gradle/actions/setup-gradle to skip restoring GitHub Actions caches and must
+# also be wiped for cache-free deploy workflows (#8472).
+rm -rf "$RUNNER_HOME/.gradle"
+cat <<'ENVFILE' > "$RUNNER_DIR/.env"
 ${envLines.join('\n')}
 ENVFILE
 chown runner:runner "$RUNNER_DIR/.env"
@@ -518,7 +540,7 @@ async function generateJitConfig(config, token, runnerName, label) {
         name: runnerName,
         runner_group_id: 1,
         labels: [label],
-        work_folder: '_work',
+        work_folder: RUNNER_WORK_FOLDER,
       }),
     },
   );
@@ -923,7 +945,7 @@ async function drainQueuedJobs(
   if (initialSlots <= 0) return 0;
 
   // Include `pending` runs (e.g. concurrency-queued runs like GCP Cache Warm whose
-  // job is already `queued` while the run stays `pending` after cancelling a prior run).
+  // job is already `queued` while the run stays `pending` waiting on a prior run).
   const runs = await listRunsWithJobs(config, ghToken, [
     'in_progress',
     'queued',

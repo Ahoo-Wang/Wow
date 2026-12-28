@@ -5,12 +5,14 @@
 #
 # Builds (or refreshes) the GCE Golden Machine Image in image family `wow-ci-runner`:
 #   - Ubuntu 24.04 LTS + Docker + Artifact Registry credential helper
-#   - GitHub Actions Runner (pinned version + SHA-256)
+#   - GitHub Actions Runner (pinned version + SHA-256) installed directly in /home/runner so
+#     work_folder='work' yields /home/runner/work/<repo>/<repo> and /home/runner/work/_temp
+#     (exact path parity with GitHub-hosted ubuntu-latest)
 #   - Temurin JDK 21 & 25 (pinned SHA-256) pre-populated in /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk
 #     with RUNNER_TOOL_CACHE=/opt/hostedtoolcache (instant actions/setup-java without api.adoptium.net)
 #   - Node 24 + pnpm + Playwright system libraries
-#   - Pre-pulled Testcontainers / GA E2E backend Docker images (pinned by digest)
-#   - Optional pre-warmed ~/.gradle/caches/modules-2 from main (huge speedup for :gradle-plugin)
+#   - Pre-pulled & tagged Testcontainers backend Docker images (pinned by digest, synced with WowContainers.kt)
+#   - Clean /home/runner/.gradle (kept absent so gradle/actions/setup-gradle restores GHA caches cleanly)
 #
 # Usage:
 #   PROJECT_ID=my-gcp-project REGION=us-central1 ZONE=us-central1-a \
@@ -26,14 +28,12 @@ RUNNER_SA="${RUNNER_SA:-wow-ci-runner-sa@${PROJECT_ID}.iam.gserviceaccount.com}"
 IMAGE_FAMILY="${IMAGE_FAMILY:-wow-ci-runner}"
 IMAGE_NAME="${IMAGE_FAMILY}-$(date -u +%Y%m%d-%H%M%S)"
 BUILDER_VM="wow-ci-image-builder-$(date -u +%Y%m%d%H%M%S)"
-PREWARM_GRADLE="${PREWARM_GRADLE:-true}"
-WOW_REPO_URL="${WOW_REPO_URL:-https://github.com/Ahoo-Wang/Wow.git}"
 
 # renovate: datasource=github-release-attachments depName=actions/runner
 RUNNER_VERSION="v2.339.1"
 RUNNER_SHA256="54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f"
 
-# Pinned Temurin JDKs pre-cached in /opt/hostedtoolcache for actions/setup-java (and used by Gradle pre-warm),
+# Pinned Temurin JDKs pre-cached in /opt/hostedtoolcache for actions/setup-java,
 # each archive checked against its SHA-256 (the release's `.sha256.txt`).
 # renovate: datasource=github-release-attachments depName=adoptium/temurin21-binaries versioning=regex:^jdk-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\.(?<build>\d+))?\+\d+$
 TEMURIN21_VERSION="jdk-21.0.13.1+2"
@@ -45,13 +45,13 @@ TEMURIN25_SHA256="760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62
 # Node comes from NodeSource's apt repository, its packages verified by apt against this signing key alone.
 NODESOURCE_KEY_FINGERPRINT="6F71F525282841EEDAF851B42F59B5F99B1BE0B4"
 
-# Pinned backend images (kept aligned with .github/ga-e2e/ and Renovate-managed).
+# Pinned backend images (kept aligned with test/tck-containers/ WowContainers.kt and Renovate-managed).
 # renovate: datasource=docker
-POSTGRES_IMAGE=postgres:17.11-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
+POSTGRES_IMAGE=postgres:17.12-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
 # renovate: datasource=docker
 MONGO_IMAGE=mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
 # renovate: datasource=docker
-KAFKA_IMAGE=apache/kafka:3.9.1@sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed
+KAFKA_IMAGE=confluentinc/cp-kafka:7.4.0@sha256:187dac6627e7906c350f5f8c982f80ce735ff1a0e571a20de6000a309a12ce63
 # renovate: datasource=docker
 CLICKHOUSE_IMAGE=clickhouse/clickhouse-server:25.3.14.14-alpine@sha256:a4e8cf46e526a06f4f52d22f7fa8d07472b55d3c896d7ca3f159e249be38ae62
 # renovate: datasource=docker
@@ -87,8 +87,6 @@ KAFKA_IMAGE="${KAFKA_IMAGE}"
 CLICKHOUSE_IMAGE="${CLICKHOUSE_IMAGE}"
 ELASTICSEARCH_IMAGE="${ELASTICSEARCH_IMAGE}"
 REDIS_IMAGE="${REDIS_IMAGE}"
-PREWARM_GRADLE="${PREWARM_GRADLE}"
-WOW_REPO_URL="${WOW_REPO_URL}"
 ENV
 
 cat <<'EOF' >> "${PROVISION_SCRIPT}"
@@ -125,18 +123,19 @@ systemctl restart docker
 # Authenticate Docker with GCP Artifact Registry for the runner user.
 su - runner -c "gcloud auth configure-docker ${REGION}-docker.pkg.dev --quiet" || true
 
-# Install GitHub Actions Runner (pinned SHA-256).
-mkdir -p /home/runner/actions-runner /opt/hostedtoolcache
-chown -R runner:runner /home/runner/actions-runner /opt/hostedtoolcache
-cd /home/runner/actions-runner
+# Install GitHub Actions Runner directly in /home/runner (pinned SHA-256, matching
+# GitHub's official actions/runner layout) so work_folder='work' resolves to
+# /home/runner/work/<repo>/<repo> and /home/runner/work/_temp (matching ubuntu-latest).
+mkdir -p /home/runner /opt/hostedtoolcache
+chown -R runner:runner /home/runner /opt/hostedtoolcache
 runner_semver="${RUNNER_VERSION#v}"
 archive="actions-runner-linux-x64-${runner_semver}.tar.gz"
-curl -fsSLo "$archive" "https://github.com/actions/runner/releases/download/${RUNNER_VERSION}/$archive"
-echo "${RUNNER_SHA256}  $archive" | sha256sum --check --strict
-tar -xzf "$archive"
-rm -f "$archive"
-./bin/installdependencies.sh
-chown -R runner:runner /home/runner/actions-runner
+curl -fsSLo "/tmp/$archive" "https://github.com/actions/runner/releases/download/${RUNNER_VERSION}/$archive"
+echo "${RUNNER_SHA256}  /tmp/$archive" | sha256sum --check --strict
+tar -xzf "/tmp/$archive" -C /home/runner
+rm -f "/tmp/$archive"
+/home/runner/bin/installdependencies.sh
+chown -R runner:runner /home/runner
 
 # Pre-install the pinned Temurin JDK 21 and 25 into GitHub Actions' hosted tool-cache layout
 # (/opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/<major>.<minor>.<patch>-<build>/x64 + x64.complete),
@@ -178,7 +177,7 @@ install_temurin "${TEMURIN25_VERSION}" "${TEMURIN25_SHA256}"
 chown -R runner:runner /opt/hostedtoolcache
 
 # Export RUNNER_TOOL_CACHE=/opt/hostedtoolcache for runner login sessions so actions/runner
-# resolves /opt/hostedtoolcache instead of defaulting to _work/_tool.
+# resolves /opt/hostedtoolcache instead of defaulting to work/_tool.
 if grep -q '^RUNNER_TOOL_CACHE=' /etc/environment 2>/dev/null; then
   sed -i 's|^RUNNER_TOOL_CACHE=.*|RUNNER_TOOL_CACHE=/opt/hostedtoolcache|' /etc/environment
 else
@@ -212,7 +211,9 @@ apt-get install -y -qq nodejs
 node --version | grep -q '^v24\.' || { echo "Node is $(node --version), not 24." >&2; exit 1; }
 corepack enable
 
-# Pre-pull pinned Testcontainers / GA E2E images so integration shards skip cold pulls.
+# Pre-pull pinned Testcontainers backend images and apply local tags so Testcontainers hits
+# the local Docker store without registry manifest lookups (`docker pull <repo>:<tag>@sha256:...`
+# pulls digest-only).
 for img in \
   "${POSTGRES_IMAGE}" \
   "${MONGO_IMAGE}" \
@@ -221,25 +222,15 @@ for img in \
   "${ELASTICSEARCH_IMAGE}" \
   "${REDIS_IMAGE}"; do
   docker pull "$img"
+  docker tag "$img" "${img%%@*}"
 done
+# Alias major/minor tags referenced by WowContainers.kt and Redis integration tests.
+docker tag "${POSTGRES_IMAGE}" "postgres:17-alpine"
+docker tag "${REDIS_IMAGE}" "redis:7.4-alpine"
 
-# Optional: pre-warm ~/.gradle/caches/modules-2 from main so even :gradle-plugin TestKit starts warm.
-if [ "${PREWARM_GRADLE}" = "true" ]; then
-  TEMURIN21_HOME="/opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/$(toolcache_ver_for_tag "${TEMURIN21_VERSION}")/x64"
-  sudo -u runner env HOME=/home/runner JAVA_HOME="${TEMURIN21_HOME}" WOW_REPO_URL="${WOW_REPO_URL}" bash <<'PREWARM'
-set -euo pipefail
-export PATH="$JAVA_HOME/bin:$PATH"
-tmpdir=$(mktemp -d)
-trap 'rm -rf "$tmpdir"' EXIT
-git clone --depth 1 "${WOW_REPO_URL}" "$tmpdir/Wow"
-mkdir -p "$HOME/.gradle/init.d"
-cp "$tmpdir/Wow/.github/gradle/ci-mirror.init.gradle.kts" "$HOME/.gradle/init.d/"
-cd "$tmpdir/Wow"
-./gradlew --no-daemon --stacktrace :gradle-plugin:testClasses :eshop-catalog-server:classes >/dev/null 2>&1 || true
-./gradlew --stop || true
-find "$HOME/.gradle/caches" -name '*.lock' -delete || true
-PREWARM
-fi
+# Guarantee /home/runner/.gradle is absent before snapshotting: an existing Gradle User Home
+# causes gradle/actions/setup-gradle to skip restoring GitHub Actions caches.
+rm -rf /home/runner/.gradle
 
 # Clean temporary apt caches to keep the GCE image snapshot compact (~1 USD/mo).
 apt-get clean

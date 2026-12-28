@@ -17,6 +17,7 @@ import {
   CACHE_WRITE_WORKFLOW_PATH,
   JOB_GUARD_HOOK_PATH,
   RUNNER_PROFILES,
+  RUNNER_WORK_FOLDER,
   authorizeWorkflowRun,
   buildInstanceDisks,
   buildJobGuardScript,
@@ -323,19 +324,40 @@ test('cachePolicyForJob enforces authoritative run verification, read-only vs ma
   }
 });
 
-test('buildStartupScript wipes ~/.gradle when cache is disallowed and exports parallelism bounds', () => {
+test('buildStartupScript ensures clean ~/.gradle, detects runner root, skips redundant docker restarts, and exports parallelism bounds', () => {
+  assert.equal(RUNNER_WORK_FOLDER, 'work');
+  assert.doesNotMatch(RUNNER_WORK_FOLDER, /^\//);
+  assert.doesNotMatch(RUNNER_WORK_FOLDER, /\.\./);
+
   const withCache = buildStartupScript({
     jitConfig: 'ENCODED_JIT',
     internalCacheUrl: 'http://10.128.0.10:8080/cache/',
     cachePush: false,
     profile: RUNNER_PROFILES['gcp-c3d-16'],
   });
+  const withCacheSyntax = spawnSync('bash', ['-n'], {
+    input: withCache,
+    encoding: 'utf8',
+  });
+  assert.equal(
+    withCacheSyntax.status,
+    0,
+    `bash -n failed for startup script: ${withCacheSyntax.stderr}`,
+  );
+  assert.match(withCache, /if \[ -x "\$RUNNER_HOME\/run\.sh" \]; then/);
+  assert.match(withCache, /RUNNER_DIR="\$RUNNER_HOME"/);
+  assert.match(withCache, /RUNNER_DIR="\$RUNNER_HOME\/actions-runner"/);
   assert.match(withCache, /RUNNER_TOOL_CACHE=\/opt\/hostedtoolcache/);
   assert.match(withCache, /WOW_TEST_MAX_PARALLEL_FORKS=4/);
   assert.match(withCache, /WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=4/);
   assert.match(withCache, /WOW_INTEGRATION_TEST_MAX_PARALLEL_FORKS=3/);
   assert.match(withCache, /"default-ulimits"/);
   assert.match(withCache, /"Hard": 65536/);
+  assert.match(
+    withCache,
+    /if ! cmp -s "\$DOCKER_CFG_TMP" \/etc\/docker\/daemon\.json; then/,
+  );
+  assert.match(withCache, /elif ! systemctl is-active --quiet docker; then/);
   assert.match(
     withCache,
     /rm -rf \/usr\/lib\/jvm\/jdk-\* \/usr\/lib\/jvm\/temurin-\*/,
@@ -345,7 +367,9 @@ test('buildStartupScript wipes ~/.gradle when cache is disallowed and exports pa
     /WOW_GRADLE_CACHE_INTERNAL_URL=http:\/\/10\.128\.0\.10:8080\/cache\//,
   );
   assert.doesNotMatch(withCache, /WOW_GRADLE_CACHE_PUSH=true/);
-  assert.doesNotMatch(withCache, /rm -rf "\$RUNNER_HOME\/\.gradle"/);
+  // ~/.gradle must always be absent before ./run.sh starts so gradle/actions/setup-gradle
+  // never skips GitHub Actions cache restoration ("Gradle User Home already exists").
+  assert.match(withCache, /rm -rf "\$RUNNER_HOME\/\.gradle"/);
 
   const withoutCache = buildStartupScript({
     jitConfig: 'ENCODED_JIT',
@@ -355,6 +379,29 @@ test('buildStartupScript wipes ~/.gradle when cache is disallowed and exports pa
   });
   assert.match(withoutCache, /rm -rf "\$RUNNER_HOME\/\.gradle"/);
   assert.doesNotMatch(withoutCache, /WOW_GRADLE_CACHE_/);
+
+  // Baked golden-image /etc/docker/daemon.json must match the non-LSSD startup script verbatim
+  // so non-LSSD boots skip `systemctl restart docker` via `cmp -s`.
+  const buildImage = readFileSync(
+    join(ROOT, '.github/gcp-ci/golden-image/build-image.sh'),
+    'utf8',
+  );
+  const imageDaemonJson = buildImage.match(
+    /cat <<'DOCKERCFG' > \/etc\/docker\/daemon\.json\n([\s\S]*?)\nDOCKERCFG/,
+  )?.[1];
+  const startupDaemonJson = withCache.match(
+    /cat <<'DOCKERCFG' > "\$DOCKER_CFG_TMP"\n([\s\S]*?)\nDOCKERCFG/,
+  )?.[1];
+  assert.ok(imageDaemonJson, 'expected daemon.json heredoc in build-image.sh');
+  assert.ok(
+    startupDaemonJson,
+    'expected daemon.json heredoc in buildStartupScript',
+  );
+  assert.equal(
+    startupDaemonJson,
+    imageDaemonJson,
+    'non-LSSD daemon.json in buildStartupScript must match build-image.sh verbatim to skip redundant Docker restarts',
+  );
 });
 
 test('createGitHubAppJwt signs valid RS256 JWT structure', () => {
@@ -650,6 +697,7 @@ test('dispatcher server verifies workflow_run via GitHub API and blocks fork PRs
     assert.equal(warm.status, 200);
     assert.equal(jitCalls.length, 1);
     assert.deepEqual(jitCalls[0].labels, ['gcp-c3d-16-cache-writer']);
+    assert.equal(jitCalls[0].work_folder, RUNNER_WORK_FOLDER);
     assert.equal(vmCalls.length, 1);
     assert.deepEqual(vmCalls[0].tags.items, [
       'wow-ci-runner',
@@ -2011,6 +2059,105 @@ test('golden-image/build-image.sh passes bash -n and pre-populates Temurin JDKs 
   assert.match(script, /touch "\$\{base\}\/x64\.complete"/);
   assert.match(script, /RUNNER_TOOL_CACHE=\/opt\/hostedtoolcache/);
   assert.doesNotMatch(script, /https?:\/\/api\.adoptium\.net/);
+
+  // Runner is unpacked directly into /home/runner so work_folder='work' resolves to
+  // /home/runner/work/<repo>/<repo> and /home/runner/work/_temp (ubuntu-latest parity).
+  assert.match(script, /tar -xzf "\/tmp\/\$archive" -C \/home\/runner/);
+  assert.doesNotMatch(script, /\/home\/runner\/actions-runner/);
+
+  // ~/.gradle is kept absent (and no unused Gradle pre-warm runs) so
+  // gradle/actions/setup-gradle always restores GitHub Actions caches cleanly.
+  assert.match(script, /rm -rf \/home\/runner\/\.gradle/);
+  assert.doesNotMatch(
+    script,
+    /PREWARM_GRADLE|\/opt\/wow-gradle-ro-cache|\$HOME\/\.gradle/,
+  );
+
+  // Pre-pulled Testcontainers images stay aligned with WowContainers.kt and are locally tagged.
+  const wowContainers = readFileSync(
+    join(
+      ROOT,
+      'test/tck-containers/src/main/kotlin/me/ahoo/wow/tck/containers/WowContainers.kt',
+    ),
+    'utf8',
+  );
+  const escapeRegExp = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const constant of [
+    'POSTGRES_IMAGE',
+    'MONGO_IMAGE',
+    'KAFKA_IMAGE',
+    'CLICKHOUSE_IMAGE',
+    'ELASTICSEARCH_IMAGE',
+  ]) {
+    const tagMatch = wowContainers.match(
+      new RegExp(`${constant}: String = .*?"([^"]+)"`),
+    );
+    assert.ok(tagMatch, `expected ${constant} in WowContainers.kt`);
+    const tag = tagMatch[1];
+    if (constant === 'POSTGRES_IMAGE') {
+      // Major-only tags like postgres:17-alpine are aliased from a pinned minor/patch image
+      // so workflow-images.test.mjs and Renovate track an immutable version + digest.
+      assert.match(
+        script,
+        new RegExp(
+          `docker tag "\\$\\{POSTGRES_IMAGE\\}" "${escapeRegExp(tag)}"`,
+        ),
+        `build-image.sh must alias POSTGRES_IMAGE to ${tag} from WowContainers.kt`,
+      );
+      const majorMatch = /^postgres:(\d+)-alpine$/.exec(tag);
+      assert.ok(majorMatch, `unexpected POSTGRES_IMAGE format: ${tag}`);
+      assert.match(
+        script,
+        new RegExp(
+          `^POSTGRES_IMAGE=postgres:${majorMatch[1]}\\.\\d+-alpine@sha256:[0-9a-f]{64}$`,
+          'm',
+        ),
+      );
+    } else {
+      assert.match(
+        script,
+        new RegExp(
+          `^${constant}=${escapeRegExp(tag)}@sha256:[0-9a-f]{64}$`,
+          'm',
+        ),
+        `build-image.sh must pin ${constant} to ${tag} from WowContainers.kt`,
+      );
+    }
+  }
+  assert.match(script, /docker tag "\$img" "\$\{img%%@\*\}"/);
+
+  // Redis integration tests share one minor tag; build-image.sh pins a patch digest and aliases it.
+  const redisTestFiles = [
+    'extensions/cocache/src/integrationTest/kotlin/me/ahoo/wow/cocache/RedisStateViewCachesTest.kt',
+    'extensions/cocache/src/integrationTest/kotlin/me/ahoo/wow/cocache/RedisCoCacheSinkAndAutoConfigurationTest.kt',
+    'examples/eshop/e2e/src/integrationTest/kotlin/me/ahoo/wow/example/eshop/e2e/EshopPaymentFlowTest.kt',
+  ];
+  const redisTags = redisTestFiles.map(rel => {
+    const src = readFileSync(join(ROOT, rel), 'utf8');
+    const match = src.match(/const val REDIS_IMAGE = "([^"]+)"/);
+    assert.ok(match, `expected REDIS_IMAGE in ${rel}`);
+    return match[1];
+  });
+  assert.equal(
+    new Set(redisTags).size,
+    1,
+    `Redis integration tests disagree on REDIS_IMAGE: ${redisTags.join(', ')}`,
+  );
+  const redisTag = redisTags[0];
+  const redisMinorMatch = /^redis:(\d+\.\d+)-alpine$/.exec(redisTag);
+  assert.ok(redisMinorMatch, `unexpected REDIS_IMAGE format: ${redisTag}`);
+  assert.match(
+    script,
+    new RegExp(
+      `^REDIS_IMAGE=redis:${escapeRegExp(redisMinorMatch[1])}\\.\\d+-alpine@sha256:[0-9a-f]{64}$`,
+      'm',
+    ),
+  );
+  assert.match(
+    script,
+    new RegExp(`docker tag "\\$\\{REDIS_IMAGE\\}" "${escapeRegExp(redisTag)}"`),
+    `build-image.sh must alias REDIS_IMAGE to ${redisTag}`,
+  );
 
   // Extract and execute toolcache_ver_for_tag directly to verify 3-part SemVer normalization
   // for 4-part patch tags, standard 3-part tags, and GA tags without minor/patch components.
