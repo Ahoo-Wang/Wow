@@ -37,8 +37,25 @@ manifest() {
     "https://$host/v2/${registry#*/}/$repository/manifests/$tag"
 }
 
+# The npm packages a release publishes, read from its tag's publish-npm.mjs (each directory's package.json name), so an
+# upgrade drill checks the packages that release actually published.
+npm_packages() {
+  local version=$1 tag dirs dir name
+  tag=$(ref "$version")
+  git -C "$root" rev-parse --verify --quiet "refs/tags/$tag^{commit}" >/dev/null 2>&1 || fetch "$version"
+  dirs=$(git -C "$root" show "$tag:.github/scripts/publish-npm.mjs" |
+    sed -n -E "/^export const PUBLISHED = \[/,/^];/s/.*['\"](typescript\/[^'\"]+)['\"].*/\1/p")
+  [ -n "$dirs" ] || fail "no PUBLISHED npm packages in $tag:.github/scripts/publish-npm.mjs" || exit 1
+  for dir in $dirs; do
+    name=$(git -C "$root" show "$tag:$dir/package.json" | jq -r '.name // empty')
+    [ -n "$name" ] || fail "no package name in $tag:$dir/package.json" || exit 1
+    printf '%s\n' "$name"
+  done
+}
+
 artifacts() {
-  local version=$1 entry image registries charts digest digests platforms chart pom package ok=0
+  local version=$1 entry image registries charts digest digests platforms chart pom package encoded ok=0
+  local packages=()
   is_local "$version" && fail "nothing is published for $version: build builds its images and packages its chart"
   mkdir -p "$evidence/artifacts"
   for image in "${PLATFORM_IMAGES[@]}"; do
@@ -88,11 +105,13 @@ artifacts() {
       ok=1
     fi
   done
-  for package in wow-client wow-react wow-generator wow-view-engine wow-view-store; do
-    if curl -fsS "https://registry.npmjs.org/@ahoo-wang%2f$package/$version" >/dev/null; then
-      log "npm @ahoo-wang/$package@$version"
+  lines packages npm_packages "$version"
+  for package in "${packages[@]}"; do
+    encoded=${package/\//%2f}
+    if curl -fsS --retry 5 --retry-delay 2 -o /dev/null "https://registry.npmjs.org/$encoded/$version"; then
+      log "npm $package@$version"
     else
-      log "missing: @ahoo-wang/$package@$version on npm"
+      log "missing: $package@$version on npm"
       ok=1
     fi
   done
