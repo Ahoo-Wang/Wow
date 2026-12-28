@@ -97,7 +97,7 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 | `wow.analytics.catalog.datasets.publication.lag` | Gauge | | 节点应用的最新一次发布从发布到提供所用的时间 |
 | `wow.analytics.catalog.datasets.refused` | Gauge | | 节点拒绝提供服务的已发布数据集数量 |
 
-启用仓库监听（`wow.analytics.catalog.watch.enabled`）时，它的 `catalogWatch` 健康组件报告 `watching`（持有 `#analytics-catalog-watch` 租约的单节点为 `true`，巡检成功后附带 `lastSuccess`；备节点为 `false` 且不带 `lastSuccess`，避免备节点报告过时时间戳），并在任意数据库或表同步失败、无法读取 ClickHouse 插入权限、配置库的 `wow_catalog` 无权可见（`hiddenCatalogDatabases`）或存在性探测失败（`failingCatalogDatabases`），或存在不受信任的账号可向 `wow_catalog` 插入时报告 `DEGRADED`（从不 `DOWN`），其余情况报告 `UP`。ClickHouse 插入权限审计监视器（`CatalogInserterWatcher`）独立于 `watch.enabled`，仅在持有 `#analytics-catalog-inserters` 租约的单节点上运行。
+启用仓库监听（`wow.analytics.catalog.watch.enabled`）时，它的 `catalogWatch` 健康组件报告 `watching`（持有 `#analytics-catalog-watch` 租约的节点为 `true`，巡检成功后附带 `lastSuccess`；备节点在待命期间为 `false` 且不带 `lastSuccess`；在首次巡检完成前或租约存储不可读期间，所有节点均报告 `watching=true`，后者同时以 `DEGRADED` 将全部配置库列入 `failingDatabases`），并在任意数据库或表同步失败、无法读取 ClickHouse 插入权限、配置库的 `wow_catalog` 无权可见（`hiddenCatalogDatabases`）或存在性探测失败（`failingCatalogDatabases`），或存在不受信任的账号可向 `wow_catalog` 插入时报告 `DEGRADED`（从不 `DOWN`），其余情况报告 `UP`。ClickHouse 插入权限审计监视器（`CatalogInserterWatcher`）独立于 `watch.enabled`，仅在持有 `#analytics-catalog-inserters` 租约的单节点上运行。
 
 ## Span {#spans}
 
