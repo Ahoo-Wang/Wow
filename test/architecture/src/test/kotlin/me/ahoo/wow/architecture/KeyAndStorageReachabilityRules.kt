@@ -47,12 +47,7 @@ object KeyAndStorageReachabilityRules {
      * Unused constants tracked by open 10.0.0 issues (`violates-principles`) so they cannot regress and are deleted
      * here once removed.
      */
-    val TRACKED_STORAGE_DEFECTS: Map<String, String> = mapOf(
-        "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/query/MongoSnapshotDocuments.kt:DELETED" to
-            "tracked by #11564: unused; the file reads SnapshotFields.DELETED, and the store MongoSnapshotStore.DELETED",
-        "core/spi/src/main/kotlin/me/ahoo/wow/spi/snapshot/SnapshotRebuilds.kt:COMPONENT" to
-            "tracked by #11564: unused SPI constant with zero references",
-    )
+    val TRACKED_STORAGE_DEFECTS: Map<String, String> = emptyMap()
 
     /** Completeness statistics returned by [auditWowKeys] and [auditStorageFields] for floor assertions. */
     data class KeyAuditResult(
