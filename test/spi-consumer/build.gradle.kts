@@ -24,3 +24,11 @@ dependencies {
     testImplementation(project(":tck"))
     testImplementation(project(":query-tck"))
 }
+
+// AcmeQueryBackendTck runs QueryBackendSpec, whose ReferenceRoundingTable reads the query language reference.
+tasks.named<Test>("test") {
+    inputs.files(rootProject.fileTree("documentation/docs") { include("*/reference/query-language.md") })
+        .withPropertyName("queryLanguageReference")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .ignoreEmptyDirectories()
+}

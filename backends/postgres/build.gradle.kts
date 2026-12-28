@@ -21,4 +21,9 @@ tasks.named<Test>("integrationTest") {
     inputs.file(rootProject.file("gradle.properties"))
         .withPropertyName("projectVersion")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+    // The query backend contract specs hold rounding declarations to the reference page (ReferenceRoundingTable).
+    inputs.files(rootProject.fileTree("documentation/docs") { include("*/reference/query-language.md") })
+        .withPropertyName("queryLanguageReference")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .ignoreEmptyDirectories()
 }

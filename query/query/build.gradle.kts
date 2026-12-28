@@ -46,4 +46,9 @@ tasks.named<Test>("test") {
     inputs.file(rootProject.file("typescript/wow-client/test/fixtures/dataset-descriptor.json"))
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("typeScriptDatasetDescriptor")
+    // The contract specs hold the in-memory backend's rounding to the reference page (ReferenceRoundingTable).
+    inputs.files(rootProject.fileTree("documentation/docs") { include("*/reference/query-language.md") })
+        .withPropertyName("queryLanguageReference")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .ignoreEmptyDirectories()
 }

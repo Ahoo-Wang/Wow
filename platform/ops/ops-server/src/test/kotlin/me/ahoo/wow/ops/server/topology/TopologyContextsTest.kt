@@ -139,7 +139,7 @@ class TopologyContextsTest {
     fun `maps every committed manifest baseline cleanly`() {
         val root = findRepositoryRoot()
         val baselines = root.walkTopDown()
-            .onEnter { dir -> dir.name !in setOf(".git", "build", "node_modules", ".gradle") }
+            .onEnter { dir -> dir.name !in setOf(".git", "build", "node_modules", ".gradle", ".claude", ".kotlin") }
             .filter { file -> file.isFile && file.name == "baseline.json" && file.parentFile?.name == "manifest" }
             .sortedBy { it.relativeTo(root).invariantSeparatorsPath }
             .toList()

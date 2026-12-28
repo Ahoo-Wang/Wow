@@ -563,8 +563,6 @@ test('the modules, their tests, the platform and the root build run the JVM jobs
     'typescript/wow-client/src/index.ts',
     'documentation/designs/00-architecture.md',
     'documentation/docs/en/guide/aggregates.md',
-    // Its samples are held by docs-samples.mjs, in the docs-layout job of every pull request.
-    'documentation/docs/en/start/quickstart.md',
     'README.md',
     'codecov.yml',
     '.github/workflows/nightly.yml',
@@ -1775,45 +1773,82 @@ test('every external fixture read by Kotlin tests is declared as a portable Grad
       match.startsWith('"') ? match : '',
     );
 
-  const extractInputBlocks = source => {
+  const advanceBalanced = (text, startIndex, openCh, closeCh) => {
+    let i = startIndex;
+    let depth = 1;
+    let inString = false;
+    while (i < text.length && depth > 0) {
+      const ch = text[i++];
+      if (inString) {
+        if (ch === '\\') i++;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === openCh) depth++;
+      else if (ch === closeCh) depth--;
+    }
+    return i;
+  };
+
+  const extractTaskBodies = (clean, taskName) => {
+    const escaped = taskName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const header = new RegExp(
+      `\\btasks\\.(?:named(?:<[^>]+>)?\\(\\s*"${escaped}"\\s*\\)|${escaped}\\b|withType<Test>\\(\\)\\.configureEach)\\s*\\{`,
+      'g',
+    );
+    const bodies = [];
+    for (const match of clean.matchAll(header)) {
+      const bodyStart = match.index + match[0].length;
+      const bodyEnd = advanceBalanced(clean, bodyStart, '{', '}');
+      bodies.push(clean.slice(bodyStart, bodyEnd - 1));
+    }
+    return bodies;
+  };
+
+  const extractInputBlocks = (source, taskName) => {
     const clean = stripComments(source);
     const blocks = [];
-    const startPattern = /\binputs\.files?\s*\(/g;
-    for (const match of clean.matchAll(startPattern)) {
-      let i = match.index + match[0].length;
-      let parens = 1;
-      let braces = 0;
-      while (i < clean.length && (parens > 0 || braces > 0)) {
-        const ch = clean[i++];
-        if (ch === '(') parens++;
-        else if (ch === ')') parens--;
-        else if (ch === '{') braces++;
-        else if (ch === '}') braces--;
-      }
-      while (i < clean.length) {
-        const rest = clean.slice(i);
-        const chain = rest.match(/^\s*\.\w+\s*\(/);
-        if (!chain) break;
-        i += chain[0].length;
-        let depth = 1;
-        while (i < clean.length && depth > 0) {
-          const ch = clean[i++];
-          if (ch === '(') depth++;
-          else if (ch === ')') depth--;
+    const startPattern = /\binputs\.(?:files?|dir)\s*\(/g;
+    for (const body of extractTaskBodies(clean, taskName)) {
+      for (const match of body.matchAll(startPattern)) {
+        let i = advanceBalanced(body, match.index + match[0].length, '(', ')');
+        while (i < body.length) {
+          const rest = body.slice(i);
+          const chain = rest.match(/^\s*\.\w+\s*\(/);
+          if (!chain) break;
+          i = advanceBalanced(body, i + chain[0].length, '(', ')');
         }
+        blocks.push(body.slice(match.index, i));
       }
-      blocks.push(clean.slice(match.index, i));
     }
     return blocks;
   };
 
-  const readInputBlocks = proj => {
+  const extractExcludeLiterals = block => {
+    const excludes = [];
+    for (const match of block.matchAll(/\bexclude\s*\(/g)) {
+      const end = advanceBalanced(
+        block,
+        match.index + match[0].length,
+        '(',
+        ')',
+      );
+      const args = block.slice(match.index + match[0].length, end - 1);
+      for (const lit of args.matchAll(/"([^"\n]+)"/g)) {
+        excludes.push(lit[1]);
+      }
+    }
+    return excludes;
+  };
+
+  const readInputBlocks = (proj, taskName = 'test') => {
     const dir = dirs.get(proj);
     assert.ok(dir, `unknown Gradle project ${proj} in settings.gradle.kts`);
     const buildFile = join(root, dir, 'build.gradle.kts');
     return {
       buildPath: `${dir}/build.gradle.kts`,
-      blocks: extractInputBlocks(readFileSync(buildFile, 'utf8')),
+      blocks: extractInputBlocks(readFileSync(buildFile, 'utf8'), taskName),
     };
   };
 
@@ -1821,7 +1856,7 @@ test('every external fixture read by Kotlin tests is declared as a portable Grad
 
   for (const [fixture, projects] of KOTLIN_TS_FIXTURES) {
     for (const proj of projects) {
-      const { buildPath, blocks } = readInputBlocks(proj);
+      const { buildPath, blocks } = readInputBlocks(proj, 'test');
       const declared = blocks.some(
         block =>
           block.includes(`"${fixture}"`) &&
@@ -1829,7 +1864,7 @@ test('every external fixture read by Kotlin tests is declared as a portable Grad
       );
       if (!declared) {
         problems.push(
-          `${buildPath} (${proj}) must declare ${fixture} as a RELATIVE Gradle test input`,
+          `${buildPath} (${proj}:test) must declare ${fixture} as a RELATIVE Gradle test input`,
         );
       }
     }
@@ -1838,7 +1873,7 @@ test('every external fixture read by Kotlin tests is declared as a portable Grad
   // Extra cross-module external test inputs outside KOTLIN_TS_FIXTURES:
   // 1. :migrate-data DocumentationSamplesTest reads deploy/migrate-data/{migrate-data.json,migration-map.json,job/job.yaml}
   {
-    const { buildPath, blocks } = readInputBlocks(':migrate-data');
+    const { buildPath, blocks } = readInputBlocks(':migrate-data', 'test');
     for (const file of [
       'migrate-data.json',
       'migration-map.json',
@@ -1853,7 +1888,7 @@ test('every external fixture read by Kotlin tests is declared as a portable Grad
       );
       if (!declared) {
         problems.push(
-          `${buildPath} (:migrate-data) must declare deploy/migrate-data/${file} as a RELATIVE Gradle test input`,
+          `${buildPath} (:migrate-data:test) must declare deploy/migrate-data/${file} as a RELATIVE Gradle test input`,
         );
       }
     }
@@ -1861,7 +1896,7 @@ test('every external fixture read by Kotlin tests is declared as a portable Grad
 
   // 2. :quickstart ServiceNameTest reads documentation/docs/{en,zh}/start/quickstart.md
   {
-    const { buildPath, blocks } = readInputBlocks(':quickstart');
+    const { buildPath, blocks } = readInputBlocks(':quickstart', 'test');
     for (const locale of ['en', 'zh']) {
       const rel = `${locale}/start/quickstart.md`;
       const declared = blocks.some(
@@ -1874,7 +1909,7 @@ test('every external fixture read by Kotlin tests is declared as a portable Grad
       );
       if (!declared) {
         problems.push(
-          `${buildPath} (:quickstart) must declare documentation/docs/${rel} as a RELATIVE Gradle test input`,
+          `${buildPath} (:quickstart:test) must declare documentation/docs/${rel} as a RELATIVE Gradle test input`,
         );
       }
     }
@@ -1882,28 +1917,50 @@ test('every external fixture read by Kotlin tests is declared as a portable Grad
 
   // 3. :ops-server TopologyContextsTest walks **/manifest/baseline.json across the repository
   {
-    const { buildPath, blocks } = readInputBlocks(':ops-server');
-    const declared = blocks.some(
-      block =>
-        block.includes('PathSensitivity.RELATIVE') &&
-        block.includes('"**/manifest/baseline.json"') &&
-        block.includes('build') &&
-        block.includes('node_modules') &&
-        block.includes('.git'),
+    const { buildPath, blocks } = readInputBlocks(':ops-server', 'test');
+    const block = blocks.find(
+      candidate =>
+        candidate.includes('PathSensitivity.RELATIVE') &&
+        candidate.includes('"**/manifest/baseline.json"'),
     );
-    if (!declared) {
+    const excludes = block ? extractExcludeLiterals(block) : [];
+    const expectedExcludes = new Set([
+      '**/build/**',
+      '**/node_modules/**',
+      '.claude/**',
+      '.git/**',
+      '**/.gradle/**',
+      '**/.kotlin/**',
+    ]);
+    const valid =
+      block != null &&
+      ['**/build/**', '**/node_modules/**', '.git/**'].every(p =>
+        excludes.includes(p),
+      ) &&
+      excludes.every(p => expectedExcludes.has(p));
+    if (!valid) {
       problems.push(
-        `${buildPath} (:ops-server) must declare **/manifest/baseline.json (excluding .git, build, node_modules) as a RELATIVE Gradle test input`,
+        `${buildPath} (:ops-server:test) must declare **/manifest/baseline.json (excluding only build/vcs/tool dirs) as a RELATIVE Gradle test input`,
       );
     }
   }
 
   // 4. :spring-boot KeyLevelTest walks all examples/ and platform/ configs (including non-subproject e2e configs and .tpl)
   {
-    const { buildPath, blocks } = readInputBlocks(':spring-boot');
+    const { buildPath, blocks } = readInputBlocks(':spring-boot', 'test');
     const shippedBlock = blocks.find(block =>
       block.includes('"shippedConfigs"'),
     );
+    const excludes = shippedBlock ? extractExcludeLiterals(shippedBlock) : [];
+    const allowedShippedExcludes = new Set([
+      '**/build/**',
+      '**/node_modules/**',
+      '**/test/**',
+      '**/tests/**',
+      '**/integrationTest/**',
+      '**/clusterTest/**',
+      '**/.*/**',
+    ]);
     const valid =
       shippedBlock != null &&
       shippedBlock.includes('PathSensitivity.RELATIVE') &&
@@ -1912,15 +1969,77 @@ test('every external fixture read by Kotlin tests is declared as a portable Grad
       !shippedBlock.includes('src/main/resources') &&
       ['**/*.yaml', '**/*.yml', '**/*.properties', '**/*.tpl'].every(glob =>
         shippedBlock.includes(`"${glob}"`),
-      );
+      ) &&
+      excludes.length > 0 &&
+      excludes.every(p => allowedShippedExcludes.has(p));
     if (!valid) {
       problems.push(
-        `${buildPath} (:spring-boot) shippedConfigs must cover all examples/ and platform/ yaml/yml/properties/tpl files with PathSensitivity.RELATIVE`,
+        `${buildPath} (:spring-boot:test) shippedConfigs must cover all examples/ and platform/ yaml/yml/properties/tpl files with PathSensitivity.RELATIVE`,
+      );
+    }
+  }
+
+  // 5. ReferenceRoundingTable reads documentation/docs/{en,zh}/reference/query-language.md
+  //    from QueryBackendSpec / DatasetQueryBackendSpec across unit and integration test tasks.
+  for (const [proj, taskName] of [
+    [':query', 'test'],
+    [':query-tck', 'test'],
+    [':spi-consumer', 'test'],
+    [':postgres', 'integrationTest'],
+    [':mongo', 'integrationTest'],
+    [':elasticsearch', 'integrationTest'],
+    [':clickhouse', 'integrationTest'],
+  ]) {
+    const { buildPath, blocks } = readInputBlocks(proj, taskName);
+    const declared = blocks.some(
+      block =>
+        block.includes('PathSensitivity.RELATIVE') &&
+        ((block.includes('"documentation/docs"') &&
+          (block.includes('"*/reference/query-language.md"') ||
+            (block.includes('"en/reference/query-language.md"') &&
+              block.includes('"zh/reference/query-language.md"')))) ||
+          (block.includes(
+            '"documentation/docs/en/reference/query-language.md"',
+          ) &&
+            block.includes(
+              '"documentation/docs/zh/reference/query-language.md"',
+            ))),
+    );
+    if (!declared) {
+      problems.push(
+        `${buildPath} (${proj}:${taskName}) must declare documentation/docs/{en,zh}/reference/query-language.md as a RELATIVE Gradle test input`,
       );
     }
   }
 
   assert.deepEqual(problems, []);
+});
+
+test('non-TypeScript external files read by Kotlin unit tests run their owning JVM check shards', () => {
+  for (const [path, expectedCheckShards] of [
+    ['deploy/migrate-data/migrate-data.json', ['apps']],
+    ['deploy/migrate-data/migration-map.json', ['apps']],
+    ['deploy/migrate-data/job/job.yaml', ['host', 'apps']],
+    ['documentation/docs/en/start/quickstart.md', ['host', 'apps', 'rest']],
+    ['documentation/docs/zh/start/quickstart.md', ['host', 'apps', 'rest']],
+  ]) {
+    assert.equal(scopes([path]).jvm, true, path);
+    assert.deepEqual(
+      jvmShards([path]),
+      { checkShards: expectedCheckShards, integrationShards: [] },
+      path,
+    );
+  }
+  const web = 'examples/eshop/web/src/App.tsx';
+  for (const locale of ['en', 'zh']) {
+    const page = `documentation/docs/${locale}/reference/query-language.md`;
+    assert.ok(scopes([page]).documentedQueries && !scopes([page]).jvm, page);
+    assert.deepEqual(
+      jvmShards([web, page]),
+      { checkShards: ['host', 'apps', 'rest'], integrationShards: [] },
+      page,
+    );
+  }
 });
 
 test('the chart, its CI fixtures and ci.yml run the chart jobs', () => {

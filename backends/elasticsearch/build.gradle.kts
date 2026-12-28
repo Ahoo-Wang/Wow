@@ -26,6 +26,11 @@ tasks.named<Test>("integrationTest") {
     inputs.file(rootProject.file("gradle.properties"))
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("projectVersion")
+    // The query backend contract specs hold rounding declarations to the reference page (ReferenceRoundingTable).
+    inputs.files(rootProject.fileTree("documentation/docs") { include("*/reference/query-language.md") })
+        .withPropertyName("queryLanguageReference")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .ignoreEmptyDirectories()
 }
 
 // SkillEvalDescriptorsTest holds the descriptors in the view and query Skills' evaluation prompts to the query routes'

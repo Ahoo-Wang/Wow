@@ -35,6 +35,11 @@ tasks.named<Test>("integrationTest") {
     inputs.file(rootProject.file("gradle.properties"))
         .withPropertyName("projectVersion")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+    // The query backend contract specs hold rounding declarations to the reference page (ReferenceRoundingTable).
+    inputs.files(rootProject.fileTree("documentation/docs") { include("*/reference/query-language.md") })
+        .withPropertyName("queryLanguageReference")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .ignoreEmptyDirectories()
     // A MongoDB cluster to run against in place of the single-member container:
     // test/mongo-cluster/cluster.sh test rs|sharded
     providers.systemProperty("wow-test.mongo.url").orNull?.let { systemProperty("wow-test.mongo.url", it) }
