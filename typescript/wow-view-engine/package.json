@@ -106,7 +106,7 @@
     "reference:docs": "vitest run --coverage.enabled=false test/referenceDocs.test.ts -u",
     "lint": "eslint . --fix",
     "lint:check": "eslint . --max-warnings 0",
-    "clean": "rm -rf dist",
+    "clean": "rm -rf dist tsconfig.tsbuildinfo tsconfig.headless.tsbuildinfo",
     "test:api": "node scripts/api-report.mjs"
   },
   "dependencies": {

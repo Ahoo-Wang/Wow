@@ -133,28 +133,36 @@ export function laneIsSensitive(
  * tell which lane a record is in: a tool shows none of them.
  */
 export function isSensitiveKanban(
-  config: {
-    readonly layout?: string;
-    readonly kanban?: { readonly lane?: string };
-  },
+  config:
+    | {
+        readonly layout?: string;
+        readonly kanban?: { readonly lane?: string };
+      }
+    | null
+    | undefined,
   matcher: RedactMatcher,
 ): boolean {
   return (
-    config.layout === 'kanban' && laneIsSensitive(config.kanban?.lane, matcher)
+    config?.layout === 'kanban' && laneIsSensitive(config.kanban?.lane, matcher)
   );
 }
 
 /**
  * The question that makes a record view such a kanban, of {@link questionsOf}
  * it: its lanes stay on hand until the next question answers.
+ *
+ * When a partial snapshot omits `applied`, fall back to `draft` so a sensitive
+ * kanban never fails open.
  */
 function closingQuestion(
   runtime: RecordViewRuntime,
 ): RecordViewConfig | undefined {
   const withholds = withheldOrUnnamed(runtime.definition);
-  return questionsOf(runtime.getSnapshot()).find(config =>
-    isSensitiveKanban(config, withholds),
-  );
+  const snapshot = runtime.getSnapshot();
+  const candidates = snapshot.applied
+    ? questionsOf(snapshot)
+    : [snapshot.result?.config, snapshot.draft];
+  return candidates.find(config => isSensitiveKanban(config, withholds));
 }
 
 /** What helps where only the answer on hand is still that kanban's. */
@@ -163,7 +171,16 @@ const LEFT_KANBAN_HINT =
 
 /** Whether a record view asks for, or still shows, a kanban over a withheld lane field. */
 export function isClosedKanban(runtime: RecordViewRuntime): boolean {
-  return closingQuestion(runtime) !== undefined;
+  if (closingQuestion(runtime) !== undefined) return true;
+  const snapshot = runtime.getSnapshot();
+  if (snapshot.applied || snapshot.result?.config) return false;
+  // Fail closed when a partial snapshot carries kanban lanes without the
+  // config they answer: a draft is the next question, so it cannot vouch for
+  // the lane field of an earlier one.
+  const data = snapshot.result?.data as
+    | { readonly kind?: string; readonly view?: { readonly lanes?: unknown } }
+    | undefined;
+  return data?.kind === 'record' && data.view?.lanes !== undefined;
 }
 
 /** `view_query`'s refusal of a call that would lay such a kanban out, or read its lanes. */
