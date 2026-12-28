@@ -181,6 +181,9 @@ export default defineConfig({
       entry: {
         index: 'src/index.ts',
         react: 'src/react/index.ts',
+        // An entry of this same build, so `/react`, `/ui` and it share the one
+        // module that creates the surface host contexts (verify-package 7a).
+        'react/surface-host': 'src/react/surfaceHost.ts',
         spi: 'src/spi.ts',
         ui: 'src/ui/index.ts',
         'ui/embed': 'src/ui/embed.ts',

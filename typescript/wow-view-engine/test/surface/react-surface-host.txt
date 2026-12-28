@@ -1,0 +1,22 @@
+# @ahoo-wang/wow-view-engine/react/surface-host — from src/react/surfaceHost.ts.
+# Written by test/publicSurface.test.ts; a change here is a change to
+# the public surface (README「Entries」, docs/design/decisions.md D29).
+type  MountedAnalysisSurface
+type  MountedDashboardSurface
+type  MountedRecordSurface
+type  MountedSurfaceBase
+type  MountedViewSurface
+type  SurfaceDetailBridge
+type  SurfaceExploreBridge
+type  SurfaceHostContextData
+type  SurfaceHostDatasetList
+type  SurfaceHostDatasetSummary
+type  SurfaceHostRole
+value SurfaceScope
+type  SurfaceScopeProps
+type  SurfaceSwitchResult
+type  ViewSurfaceHost
+value ViewSurfaceHostContext
+value useRegisterMountedActionController
+value useRegisterMountedSurface
+value useSurfaceHost

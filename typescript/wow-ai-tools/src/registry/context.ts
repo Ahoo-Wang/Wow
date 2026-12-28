@@ -25,7 +25,7 @@ import {
   useSurfaceHost,
   ViewSurfaceHostContext,
   type ViewSurfaceHost,
-} from '@ahoo-wang/wow-view-engine/react';
+} from '@ahoo-wang/wow-view-engine/react/surface-host';
 import type { FormToolHandle, ViewToolRegistry } from '../view/types.js';
 
 /**

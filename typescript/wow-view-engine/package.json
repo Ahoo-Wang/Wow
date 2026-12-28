@@ -41,6 +41,11 @@
       "import": "./dist/react.js",
       "default": "./dist/react.js"
     },
+    "./react/surface-host": {
+      "types": "./dist/react/surfaceHost.d.ts",
+      "import": "./dist/react/surface-host.js",
+      "default": "./dist/react/surface-host.js"
+    },
     "./spi": {
       "types": "./dist/spi.d.ts",
       "import": "./dist/spi.js",
