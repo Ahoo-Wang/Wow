@@ -112,7 +112,7 @@ const STATUS_WORDS: Record<string, string> = {
  * chain got, not what became of the order: a wait that timed out leaves the
  * chain going on, and a hop that failed leaves the order where it was. So
  * "cancelled" and "declined" are said only from the order's state, read once
- * the stream is over.
+ * the stream is over and refreshed while an ended chain settles.
  */
 function Outcome({ progress }: { progress: CheckoutProgress }) {
   const { orderId, ended, order: state, results, failure } = progress;
@@ -161,6 +161,26 @@ function Outcome({ progress }: { progress: CheckoutProgress }) {
         Order {order} is still in progress: the wait ran out of time, and its
         chain goes on. Its page shows where it is.
       </p>
+    );
+  }
+  if (ended && state?.status !== "PAID" && state?.status !== "SHIPPED") {
+    return (
+      <div className="flex flex-col gap-1" role="status">
+        <p className="text-sm">
+          {state ? (
+            <>
+              Order {order} is {STATUS_WORDS[state.status] ?? state.status}.
+            </>
+          ) : (
+            <>Order {order}</>
+          )}
+        </p>
+        <p className="text-xs break-words text-muted-foreground">
+          The chain ended at {hopText(ended.hop)} without paying the order:{" "}
+          {ended.function.name} sent no further command, so{" "}
+          {(ended.pending ?? []).map(hopText).join(" > ")} will not come.
+        </p>
+      </div>
     );
   }
   if (state) {

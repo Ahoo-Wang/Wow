@@ -295,6 +295,250 @@ describe("the basket", () => {
     expect(steps[14].dataset.state).toBe("not-reached");
   });
 
+  it("shows the ended chain and polls until a declined order settles to cancelled (#10965)", async () => {
+    const events = hops(14);
+    events[13] = {
+      ...events[13],
+      chainEnded: true,
+      pending: [CHECKOUT_TO_PAID[14].hop],
+    };
+    let reads = 0;
+    let releaseCancelled!: () => void;
+    const cancelledReady = new Promise<void>((resolve) => {
+      releaseCancelled = resolve;
+    });
+    const base = basket(() => ({ events }));
+    const transport: typeof fetch = async (input, init = {}) => {
+      const url = new URL(
+        String(input instanceof Request ? input.url : input),
+        "http://shop",
+      );
+      if (init.method === "GET" && /^\/eshop-ordering\/order\/[^/]+\/state$/.test(url.pathname)) {
+        reads += 1;
+        if (reads === 1) {
+          return new Response(
+            JSON.stringify(
+              stateView("eshop-ordering", "order", ORDER, { status: "STOCK_CONFIRMED" }, "alice"),
+            ),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        await cancelledReady;
+        return new Response(
+          JSON.stringify(
+            stateView(
+              "eshop-ordering",
+              "order",
+              ORDER,
+              { status: "CANCELLED", cancelReason: "Payment declined" },
+              "alice",
+            ),
+          ),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return base.transport(input, init);
+    };
+    renderShop("/basket", ALICE, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    // Immediately after the stream ends (before async CancelOrder commits), the UI shows
+    // the factual chain-ended explanation and current order status, without claiming cancelled/declined yet.
+    expect(
+      await screen.findByText(
+        /The chain ended at handled\(eshop-payment\/OrderPaymentSaga\.onPaymentSucceeded\) without paying the order: Step13 sent no further command/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/committed\(eshop-ordering\) will not come/)).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      `Order ${ORDER} is awaiting its payment.`,
+    );
+    expect(screen.queryByText(/declined|cancelled/i)).not.toBeInTheDocument();
+
+    // Once CancelOrder commits, the poll refreshes the order state to CANCELLED and stops.
+    await waitFor(() => expect(reads).toBe(2));
+    releaseCancelled();
+    expect(
+      await screen.findByText("The payment was declined, and order", { exact: false }),
+    ).toHaveTextContent(
+      `The payment was declined, and order ${ORDER} was cancelled: Payment declined.`,
+    );
+    expect(
+      screen.getByText(/\(a declined payment cancels the order\)/),
+    ).toBeInTheDocument();
+    expect(reads).toBe(2);
+  });
+
+  it("aborts ended-order polling when unmounted (#10965)", async () => {
+    const events = hops(14);
+    events[13] = {
+      ...events[13],
+      chainEnded: true,
+      pending: [CHECKOUT_TO_PAID[14].hop],
+    };
+    let reads = 0;
+    let pollSignal: AbortSignal | undefined;
+    const base = basket(() => ({ events }));
+    const transport: typeof fetch = async (input, init = {}) => {
+      const url = new URL(
+        String(input instanceof Request ? input.url : input),
+        "http://shop",
+      );
+      if (init.method === "GET" && /^\/eshop-ordering\/order\/[^/]+\/state$/.test(url.pathname)) {
+        reads += 1;
+        if (reads === 1) {
+          return new Response(
+            JSON.stringify(
+              stateView("eshop-ordering", "order", ORDER, { status: "STOCK_CONFIRMED" }, "alice"),
+            ),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        pollSignal = init.signal ?? undefined;
+        return await new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        });
+      }
+      return base.transport(input, init);
+    };
+    const { unmount } = renderShop("/basket", ALICE, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    await waitFor(() => expect(pollSignal).toBeDefined());
+    expect(pollSignal?.aborted).toBe(false);
+    unmount();
+    expect(pollSignal?.aborted).toBe(true);
+  });
+
+  it("recovers from a failed initial read and transient poll error, and skips ended wording when already paid (#10965)", async () => {
+    const events = hops(14);
+    events[13] = {
+      ...events[13],
+      chainEnded: true,
+      pending: [CHECKOUT_TO_PAID[14].hop],
+    };
+    let reads = 0;
+    const base = basket(() => ({ events }));
+    const transport: typeof fetch = async (input, init = {}) => {
+      const url = new URL(
+        String(input instanceof Request ? input.url : input),
+        "http://shop",
+      );
+      if (init.method === "GET" && /^\/eshop-ordering\/order\/[^/]+\/state$/.test(url.pathname)) {
+        reads += 1;
+        // Read 1 (initial) fails, read 2 (poll 1) fails transiently, read 3 returns STOCK_CONFIRMED,
+        // read 4 returns STOCK_CONFIRMED unchanged, read 5 settles to CANCELLED.
+        if (reads <= 2) {
+          return new Response(JSON.stringify({ status: 503 }), {
+            status: 503,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        const status = reads < 5 ? "STOCK_CONFIRMED" : "CANCELLED";
+        return new Response(
+          JSON.stringify(stateView("eshop-ordering", "order", ORDER, { status }, "alice")),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return base.transport(input, init);
+    };
+    const { unmount } = renderShop("/basket", ALICE, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    expect(
+      await screen.findByText(
+        "The payment was declined, and order",
+        { exact: false },
+        { timeout: 3_000 },
+      ),
+    ).toHaveTextContent(`The payment was declined, and order ${ORDER} was cancelled.`);
+    expect(reads).toBe(5);
+    unmount();
+
+    // An ended chain whose order is already PAID shows only its paid status, never "without paying the order".
+    const paid = basket(() => ({ events }), ITEMS, { status: "PAID" });
+    renderShop("/basket", ALICE, paid.transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    expect(await screen.findByText(/is paid\./)).toHaveTextContent(
+      `Order ${ORDER} is paid.`,
+    );
+    expect(screen.queryByText(/without paying the order/)).not.toBeInTheDocument();
+  });
+
+  it("stops ended-order polling after consecutive read failures and aborts an in-flight poll on a new checkout (#10965)", async () => {
+    const events = hops(14);
+    events[13] = {
+      ...events[13],
+      chainEnded: true,
+      pending: [CHECKOUT_TO_PAID[14].hop],
+    };
+    let reads = 0;
+    const base = basket(() => ({ events }));
+    const failTransport: typeof fetch = async (input, init = {}) => {
+      const url = new URL(
+        String(input instanceof Request ? input.url : input),
+        "http://shop",
+      );
+      if (init.method === "GET" && /^\/eshop-ordering\/order\/[^/]+\/state$/.test(url.pathname)) {
+        reads += 1;
+        return new Response(JSON.stringify({ status: 503 }), {
+          status: 503,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return base.transport(input, init);
+    };
+    const first = renderShop("/basket", ALICE, failTransport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    // Initial read (1) + 3 consecutive failed polls (2, 3, 4), then polling stops.
+    await waitFor(() => expect(reads).toBe(4), { timeout: 3_000 });
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    expect(reads).toBe(4);
+    first.unmount();
+
+    // Starting a new checkout while a poll is held aborts the old poll signal.
+    let checkoutAttempt = 0;
+    let pollReads = 0;
+    let heldPollSignal: AbortSignal | undefined;
+    const retryBase = basket(() =>
+      checkoutAttempt++ === 0 ? { events } : { events: hops(15) },
+    );
+    const retryTransport: typeof fetch = async (input, init = {}) => {
+      const url = new URL(
+        String(input instanceof Request ? input.url : input),
+        "http://shop",
+      );
+      if (init.method === "GET" && /^\/eshop-ordering\/order\/[^/]+\/state$/.test(url.pathname)) {
+        pollReads += 1;
+        if (pollReads === 1) {
+          return new Response(
+            JSON.stringify(
+              stateView("eshop-ordering", "order", ORDER, { status: "STOCK_CONFIRMED" }, "alice"),
+            ),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        heldPollSignal = init.signal ?? undefined;
+        return await new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        });
+      }
+      return retryBase.transport(input, init);
+    };
+    renderShop("/basket", ALICE, retryTransport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    await waitFor(() => expect(heldPollSignal).toBeDefined());
+    expect(heldPollSignal?.aborted).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Check out" }));
+    expect(heldPollSignal?.aborted).toBe(true);
+    expect(await screen.findByText(/Paid:/)).toBeInTheDocument();
+  });
+
   it("marks the hop that was rejected, with its code", async () => {
     const rejected = result({
       context: "eshop-ordering",

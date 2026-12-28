@@ -53,6 +53,11 @@ import { useSession } from "@/shop/session";
 import { money, moneySum, useLoad, useTitle } from "@/shop/useLoad";
 import { CheckoutSteps } from "./CheckoutSteps";
 
+const TERMINAL_ORDER_STATUSES = new Set(["PAID", "SHIPPED", "CANCELLED"]);
+const ENDED_ORDER_POLL_MS = 200;
+const ENDED_ORDER_MAX_POLLS = 75;
+const ENDED_ORDER_MAX_ERRORS = 3;
+
 /** The buyer's basket: its items, their quantities, and the checkout with its progress. */
 export function BasketPage() {
   useTitle("Basket");
@@ -86,6 +91,78 @@ export function BasketPage() {
       checkoutController.current = null;
     };
   }, [user.id]);
+
+  // When a checkout chain ends early (for example, a declined payment whose
+  // CancelOrder runs asynchronously outside Wow-Wait), the initial state read
+  // can observe a non-terminal status. Refresh the order until it settles.
+  const endedOrderId =
+    progress?.done &&
+    progress.ended &&
+    progress.orderId &&
+    !TERMINAL_ORDER_STATUSES.has(progress.order?.status ?? "")
+      ? progress.orderId
+      : undefined;
+
+  useEffect(() => {
+    if (!endedOrderId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempts = 0;
+    let consecutiveErrors = 0;
+
+    const schedule = () => {
+      if (signal.aborted || attempts >= ENDED_ORDER_MAX_POLLS) return;
+      timer = setTimeout(() => {
+        void poll();
+      }, ENDED_ORDER_POLL_MS);
+    };
+
+    const poll = async () => {
+      if (signal.aborted) return;
+      attempts += 1;
+      try {
+        const order = await clients.ordering.order.state.get(endedOrderId, {
+          signal,
+        });
+        if (signal.aborted) return;
+        consecutiveErrors = 0;
+        const next = {
+          status: order.state.status,
+          cancelReason: order.state.cancelReason,
+        };
+        setProgress((current) => {
+          if (
+            !current ||
+            !current.done ||
+            !current.ended ||
+            current.orderId !== endedOrderId
+          ) {
+            return current;
+          }
+          if (
+            current.order?.status === next.status &&
+            current.order?.cancelReason === next.cancelReason
+          ) {
+            return current;
+          }
+          return { ...current, order: next };
+        });
+        if (TERMINAL_ORDER_STATUSES.has(next.status)) return;
+      } catch {
+        if (signal.aborted) return;
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= ENDED_ORDER_MAX_ERRORS) return;
+      }
+      schedule();
+    };
+
+    schedule();
+    return () => {
+      controller.abort();
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [clients, endedOrderId]);
 
   async function act(action: () => Promise<unknown>, signal?: AbortSignal) {
     setProblem(undefined);

@@ -401,21 +401,8 @@ describe("TopologyPage", () => {
     expect(await screen.findByText("尚未读取到任何限界上下文")).toBeVisible();
   });
 
-  it("supports toolbar navigation, search selection across all hit kinds, zoom, refresh race guard, filters, exit preview, and mobile inspector", async () => {
-    let resolveFirst!: (read: TopologyRead) => void;
-    let callCount = 0;
-    const listMock = vi.fn(async (): Promise<TopologyRead> => {
-      callCount += 1;
-      if (callCount === 1) return { records: RECORDS, cut: false };
-      if (callCount === 2) {
-        return await new Promise<TopologyRead>((resolve) => {
-          resolveFirst = resolve;
-        });
-      }
-      return { records: RECORDS, cut: false };
-    });
-
-    renderTopology(RECORDS, { listMock });
+  it("supports search selection across all hit kinds, no-matches, and clearing search or focus", async () => {
+    renderTopology(RECORDS);
     expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
 
     // Search for command, aggregate, event, processor, context, and no-matches.
@@ -455,9 +442,14 @@ describe("TopologyPage", () => {
     expect(screen.getByText("No matches")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
 
-    // Clear focus via banner button and via clicking canvas background.
+    // Clear focus via banner button.
     await userEvent.click(screen.getByRole("button", { name: "Clear focus" }));
     expect(screen.queryByRole("button", { name: "Clear focus" })).not.toBeInTheDocument();
+  });
+
+  it("supports toolbar L1/L2 navigation, context switching, and layer filters clearing stale L1 edge selection", async () => {
+    renderTopology(RECORDS);
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
 
     // Switch to L2 via toolbar, switch context via pill, then back to L1.
     await userEvent.click(screen.getByRole("button", { name: "L2 · Context Inside" }));
@@ -484,6 +476,24 @@ describe("TopologyPage", () => {
     await userEvent.click(screen.getByLabelText("Receipts"));
     await userEvent.click(screen.getByLabelText("Schedules"));
     await userEvent.click(screen.getByLabelText("Accepted system commands (wow.*)"));
+  });
+
+  it("supports zoom controls, mobile inspector toggle, manual refresh, and local preview import/exit", async () => {
+    let resolveFirst!: (read: TopologyRead) => void;
+    let callCount = 0;
+    const listMock = vi.fn(async (): Promise<TopologyRead> => {
+      callCount += 1;
+      if (callCount === 1) return { records: RECORDS, cut: false };
+      if (callCount === 2) {
+        return await new Promise<TopologyRead>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      return { records: RECORDS, cut: false };
+    });
+
+    renderTopology(RECORDS, { listMock });
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
 
     // Zoom in, zoom out, reset.
     await userEvent.click(screen.getByRole("button", { name: "Zoom in" }));
@@ -531,8 +541,8 @@ describe("TopologyPage", () => {
     expect(screen.queryByText("Local preview")).not.toBeInTheDocument();
   });
 
-  it("uses compact searchable context switcher, L1 card preview truncation, Fit, and drag-to-pan for large topologies", async () => {
-    const manyRecords: TopologyRecord[] = Array.from({ length: 8 }, (_, idx) => ({
+  function createLargeTopologyRecords(): TopologyRecord[] {
+    return Array.from({ length: 8 }, (_, idx) => ({
       service: `svc-${idx}`,
       version: "1.0.0",
       syncedAt: "100",
@@ -562,8 +572,10 @@ describe("TopologyPage", () => {
         job: null,
       })),
     }));
+  }
 
-    renderTopology(manyRecords);
+  it("truncates dense L1 link lists and card previews and supports hover, Fit, and drag-to-pan", async () => {
+    renderTopology(createLargeTopologyRecords());
     const l1 = await screen.findByTestId("topology-l1-canvas");
     // Inspector caps L1 cross-context links list at 30 with a "Show all (N)" toggle.
     const showAllBtn = screen.getByRole("button", { name: /^Show all \(/ });
@@ -595,6 +607,11 @@ describe("TopologyPage", () => {
     window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: 60, clientY: 60 }));
     window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
     scroller.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+
+  it("supports L2 collapse/expand all, searchable overflow context switcher, and Ctrl/Meta+wheel zoom for large topologies", async () => {
+    renderTopology(createLargeTopologyRecords());
+    await screen.findByTestId("topology-l1-canvas");
 
     // Switch to L2 -> ctx-0 (7 aggregates, 9 processors) starts compactly collapsed and supports Expand all / Collapse all.
     await userEvent.click(screen.getByRole("button", { name: "L2 · Context Inside" }));
@@ -606,6 +623,7 @@ describe("TopologyPage", () => {
     const proc0Toggle = l2Canvas.querySelector<HTMLButtonElement>('[data-l2-node="proc:Proc0"] button')!;
     await userEvent.click(proc0Toggle);
     await userEvent.click(proc0Toggle);
+
     // Overflow context switcher shows inline pills + "+N" overflow dropdown; selecting ctx-5 moves it inline as active.
     const switcher = screen.getByRole("button", { name: "Switch context" });
     await userEvent.click(switcher);
@@ -635,6 +653,13 @@ describe("TopologyPage", () => {
       new WheelEvent("wheel", { bubbles: true, cancelable: true, metaKey: true, deltaY: 100 }),
     );
     expect(await screen.findByText("100%")).toBeVisible();
+  });
+
+  it("keeps Search, Layers, and Import Manifest interactive in fullscreen and layers Escape dismissal", async () => {
+    renderTopology(createLargeTopologyRecords());
+    await screen.findByTestId("topology-l1-canvas");
+    await userEvent.click(screen.getByRole("button", { name: "L2 · Context Inside" }));
+    await screen.findByTestId("topology-l2-canvas");
 
     // Fullscreen toggle: Search, Layers, and Import Manifest stay interactive in fullscreen,
     // Escape closes an open dropdown before exiting fullscreen, and Exit fullscreen restores layout.
