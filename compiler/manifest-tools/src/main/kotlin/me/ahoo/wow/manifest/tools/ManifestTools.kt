@@ -354,7 +354,8 @@ object ManifestTools {
      * what the clients will see. That last failure names the paths of the baseline its record would rewrite, whether or
      * not a classified change explains them ([BaselineDifferences], #9029), and [report] lists every one of them. Any
      * failing check also prints warned notices ([ManifestChange.isWarned], such as snapshot rewrites, earlier-generator
-     * aliases, and scheduled commands gaining a field, #10339) under `Warnings:` when not already listed as blocking. The
+     * aliases, scheduled commands gaining a field (#10339), and events-query fields lost on an event's first revision
+     * raise past 1 (#10390)) under `Warnings:` when not already listed as blocking. The
      * framework's own text ([FrameworkText]: its error codes' descriptions and retry advice, the words of its `wow.*`
      * schemas) is left out of that equality: a baseline that differs in it alone passes, and [report]
      * lists those paths, which the next record rewrites. Each failure names `updateWowManifestBaseline`: an unreadable change's names first
@@ -390,8 +391,9 @@ object ManifestTools {
      * revision, or a command that timers hold (#10338). [warn] is also told of each state field added, renamed or
      * narrowed from `null` that stored snapshots stay behind on, with the state revision that has them written again
      * (#10332, #10798), of each field added to a command the current build schedules that an earlier node leaves out
-     * until the rollout finishes (#10339), and of each stored name that an earlier generator's baseline does not say
-     * was read by `@JsonAlias` already (#10338).
+     * until the rollout finishes (#10339), of each stored name that an earlier generator's baseline does not say
+     * was read by `@JsonAlias` already (#10338), and of the events-query body fields and sharing events affected when
+     * an event first raises its revision past 1 (#10390).
      * [classpath] is the class path the Manifest was merged from, read as [checkCompatibility] reads it.
      * [BaselineGate] runs it.
      */

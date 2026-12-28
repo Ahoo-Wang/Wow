@@ -93,6 +93,10 @@ data class ViewCreated(
 }
 ```
 
+::: warning Raising a revision removes body-field conditions from the events query
+Raising `@Revision` stays additive in `checkWowManifest`, because it is often the only safe way to evolve stored facts. However, once an event is past revision `1`, none of the body fields it declares can be filtered, sorted, grouped, or aggregated in the [events query](./event-queries#one-row-per-commit)—and neither can the same body fields on any other event of the same aggregate, since the store compares raw stored bodies rather than upcast ones. On the first raise from revision `1`, `checkWowManifest` (and `updateWowManifestBaseline`) warns with the exact body fields that lose events-query conditions and the other events that share them. When clients or saved views need conditions or analytics on those fields, query a [projection](./projections) or a [dataset](./datasets) instead.
+:::
+
 ## Upgrade the older records {#upgrade-the-older-records}
 
 Provide one pure `@Upgrade(event = X::class, from = n)` function for every step from `1` to `n - 1` (gaps or duplicates fail compilation). Records upgrade step-by-step on read — both when loading aggregates and when dispatching subscriptions — so handlers only ever see the current Kotlin class:

@@ -93,6 +93,10 @@ data class ViewCreated(
 }
 ```
 
+::: warning 提升修订号会使事件查询失去正文字段条件
+在 `checkWowManifest` 中提升 `@Revision` 仍属于兼容变更（因为这往往是演进已存事实的唯一正确做法）。但事件一旦超过修订号 `1`，它声明的所有事件体字段在[事件查询](./event-queries#one-row-per-commit)中都不再支持过滤、排序、分组和指标计算——同一聚合下声明同名字段的其他事件也同样受影响，因为存储比对的是写入时的原始事件体而非升级后的结果。首次从修订号 `1` 提升时，`checkWowManifest`（以及 `updateWowManifestBaseline`）会发出警告，列出失去事件查询条件的精确字段以及共享这些字段的其他事件。若客户端或已保存视图需要对这些字段做条件查询或统计分析，请改用[投影](./projections)或[数据集](./datasets)。
+:::
+
 ## 升级旧记录 {#upgrade-the-older-records}
 
 为 `1` 到 `n - 1` 的每个旧修订版提供一个纯函数 `@Upgrade(event = X::class, from = n)`（缺口或重复会在编译期报错）。读取日志加载聚合与分发订阅时，记录会自动逐级升级，业务代码永远只面对最新的 Kotlin 类：

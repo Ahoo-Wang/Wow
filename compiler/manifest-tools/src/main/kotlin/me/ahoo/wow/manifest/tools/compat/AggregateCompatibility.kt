@@ -79,7 +79,7 @@ internal fun Changes.compareAggregate(
         current.events,
         { it.name },
         "event",
-        { entry, old, new -> compareEvent(entry, old, new, exposure, current.retired, scope, same) },
+        { entry, old, new -> compareEvent(entry, baseline, current, old, new, exposure, scope, same) },
         { it.aliases },
         same,
         renamed = { entry, old, new -> renamedEvent(entry, old, new, exposure) },
@@ -407,16 +407,18 @@ private fun Changes.compareTransformsTo(path: String, baseline: List<String>?, c
  * does, at the same revision, a stored name read otherwise, or a field added that an older node leaves out ([EventRead]).
  * A raised revision reads its records through its `@Upgrade`s, which the compiler requires from each earlier one.
  */
+@Suppress("LongParameterList") // Event comparison needs both aggregates for events-query field sharing (#10390).
 private fun Changes.compareEvent(
     path: String,
+    baselineAggregate: AggregateManifest,
+    currentAggregate: AggregateManifest,
     baseline: EventManifest,
     current: EventManifest,
     exposure: Exposure,
-    retired: List<String>,
     scope: String,
     same: (String, String) -> Boolean,
 ) {
-    compareEventAliases("$path.aliases", baseline.aliases, current.aliases, retired, same)
+    compareEventAliases("$path.aliases", baseline.aliases, current.aliases, currentAggregate.retired, same)
     val event = reads(HeldBy.records(baseline.revision)).takeIf { current.revision == baseline.revision }
     val schemaChanges = schemas.compare(
         "$path.schema",
@@ -426,7 +428,16 @@ private fun Changes.compareEvent(
         event = event,
         lostNames = nextLostNames,
     )
-    val own = classifyEventChanges(path, baseline, current, exposure, scope, schemaChanges)
+    val own = classifyEventChanges(
+        path,
+        baselineAggregate,
+        currentAggregate,
+        baseline,
+        current,
+        exposure,
+        scope,
+        schemaChanges,
+    )
     list += own
     floorRaised(path, scope, baseline, current, exposure.topics)
     // An unreadable change is the service's own; what the same change breaks for its readers is reported beside it.
@@ -437,8 +448,11 @@ private fun Changes.compareEvent(
     }
 }
 
+@Suppress("LongParameterList") // Revision classification reports published-stream and events-query impact (#10390).
 private fun Changes.classifyEventChanges(
     path: String,
+    baselineAggregate: AggregateManifest,
+    currentAggregate: AggregateManifest,
     baseline: EventManifest,
     current: EventManifest,
     exposure: Exposure,
@@ -459,7 +473,11 @@ private fun Changes.classifyEventChanges(
 
         current.revision > baseline.revision -> {
             val raised = "revision raised from ${baseline.revision} to ${current.revision}"
-            additive("$path.revision", raisedText(raised, scope, current, exposure.topics))
+            additive(
+                "$path.revision",
+                raisedText(raised, scope, current, exposure.topics) +
+                    eventsQueryLostText(baselineAggregate, currentAggregate, baseline, current),
+            )
             // The compiler requires an @Upgrade from each earlier revision: the old records still read.
             schemaChanges.map {
                 if (it.kind == ChangeKind.ADDITIVE) {
