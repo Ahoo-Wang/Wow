@@ -107,18 +107,8 @@ class PostgresEventLogTest : EventLogSpec() {
         PostgresEventLog(disconnectingFirstWrite(PostgresFixture.dataSource, disconnected), context, partitions)
             .also { it.createSchema() }
 
-    override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean {
-        val type = entry.stream.ref.type
-        val table = PostgresEventLogTables(type.context).aggregate(type.name).log
-        PostgresFixture.dataSource.connection.use { connection ->
-            connection.prepareStatement("DELETE FROM $table WHERE partition = ? AND sequence = ?").use { statement ->
-                statement.setInt(1, entry.position.partition)
-                statement.setLong(2, entry.position.sequence)
-                statement.executeUpdate().assert().isEqualTo(1)
-            }
-        }
-        return true
-    }
+    override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean =
+        deletePostgresEntry(PostgresFixture.dataSource, entry)
 
     private fun <T : Any> proxy(type: Class<T>, delegate: T, intercept: (String, Array<out Any?>) -> Any?): T = type.cast(
         Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->

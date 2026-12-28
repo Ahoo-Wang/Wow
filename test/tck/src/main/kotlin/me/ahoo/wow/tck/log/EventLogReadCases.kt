@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.tck.log
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
@@ -250,41 +251,44 @@ abstract class EventLogReadCases internal constructor() : EventLogEntryCases() {
 
             val snapshots = createSnapshots(context)
             val readers = if (opensOneStorePerContext) listOf(log, createLog(context, 1)) else listOf(log)
+            // Run the stall-at-hole tail checks across all readers concurrently so a multi-second wait runs once.
+            coroutineScope {
+                readers.map { reader -> async { assertTailStallsAtHole(reader, pos1, pos2, pos3) } }.awaitAll()
+            }
             for (reader in readers) {
-                assertHoleObserved(reader, first.ref, pos1, pos2, pos3, trailing.ref, pos4)
+                assertReadsExposeHole(reader, first.ref, pos1, pos3, trailing.ref, pos4)
             }
 
             if (snapshots != null) {
                 snapshots.save(snapshot("a", 1)).written.assert().isTrue()
                 for (reader in readers) {
                     reader.snapshotTail(first.ref, snapshots, earlier = 1).tail.streams.map { it.version }.assert()
+                        .describedAs("snapshotTail from v1 exposes version gap")
                         .containsExactly(1, 3)
                 }
                 snapshots.save(snapshot("a", 2)).written.assert().isTrue()
                 for (reader in readers) {
                     reader.snapshotTail(first.ref, snapshots, earlier = 1).tail.let { tail ->
-                        tail.streams.map { it.version }.assert().containsExactly(3)
+                        tail.streams.map { it.version }.assert()
+                            .describedAs("snapshotTail from missing v2 exposes later versions")
+                            .containsExactly(3)
                         tail.earlier.map { it.version }.assert().containsExactly(1)
                     }
                 }
             }
         }
 
-    @Suppress("LongParameterList")
-    private suspend fun assertHoleObserved(
+    private suspend fun assertTailStallsAtHole(
         reader: EventLog,
-        ref: AggregateRef,
         pos1: LogPosition,
         pos2: LogPosition,
         pos3: LogPosition,
-        trailingRef: AggregateRef,
-        pos4: LogPosition,
     ) {
         withTimeout(tailTimeout) { reader.tail(0).first() }.position.assert().isEqualTo(pos1)
         coroutineScope {
-            val pastHole = async { withTimeoutOrNull(HOLE_STALL_MS) { reader.tail(0).take(2).toList() } }
+            val pastHole = async { withTimeoutOrNull(holeStallWait) { reader.tail(0).take(2).toList() } }
             val afterFirst = async {
-                withTimeoutOrNull(HOLE_STALL_MS) { reader.tail(0, after = pos1.sequence).first() }
+                withTimeoutOrNull(holeStallWait) { reader.tail(0, after = pos1.sequence).first() }
             }
             pastHole.await().assert()
                 .describedAs("tail must stop at missing sequence ${pos2.sequence}, never skip to ${pos3.sequence}")
@@ -293,17 +297,33 @@ abstract class EventLogReadCases internal constructor() : EventLogEntryCases() {
                 .describedAs("tail after ${pos1.sequence} must stop at missing sequence ${pos2.sequence}")
                 .isNull()
         }
+    }
 
+    @Suppress("LongParameterList")
+    private suspend fun assertReadsExposeHole(
+        reader: EventLog,
+        ref: AggregateRef,
+        pos1: LogPosition,
+        pos3: LogPosition,
+        trailingRef: AggregateRef,
+        pos4: LogPosition,
+    ) {
         // Reads by aggregate expose the gap (1, 3) rather than truncating at 1 as if history ended there.
-        reader.read(ref).toList().map { it.version }.assert().containsExactly(1, 3)
+        reader.read(ref).toList().map { it.version }.assert()
+            .describedAs("read exposes version gap")
+            .containsExactly(1, 3)
         reader.readEntries(ref).toList().let { entries ->
-            entries.map { it.stream.version }.assert().containsExactly(1, 3)
+            entries.map { it.stream.version }.assert().describedAs("readEntries exposes version gap")
+                .containsExactly(1, 3)
             entries.map { it.position }.assert().containsExactly(pos1, pos3)
         }
         reader.readTail(ref, fromVersion = 1, earlier = 0).streams.map { it.version }.assert()
+            .describedAs("readTail from v1 exposes version gap")
             .containsExactly(1, 3)
         reader.readTail(ref, fromVersion = 2, earlier = 1).let { tail ->
-            tail.streams.map { it.version }.assert().containsExactly(3)
+            tail.streams.map { it.version }.assert()
+                .describedAs("readTail from missing version exposes later versions")
+                .containsExactly(3)
             tail.earlier.map { it.version }.assert().containsExactly(1)
         }
         reader.positionOf(ref, 1).assert().isEqualTo(pos1)

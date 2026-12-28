@@ -23,6 +23,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
@@ -301,6 +302,14 @@ abstract class StoreTck {
         override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
 
         override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog? = null
+
+        override fun disconnectingWrite(
+            context: String,
+            partitions: Int,
+            disconnected: () -> Unit,
+        ): EventLog? = null
+
+        override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean = false
     }
 
     @Nested

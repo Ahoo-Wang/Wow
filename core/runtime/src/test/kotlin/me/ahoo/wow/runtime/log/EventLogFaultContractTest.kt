@@ -13,14 +13,10 @@
 
 package me.ahoo.wow.runtime.log
 
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -69,12 +65,11 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 
 /**
- * Exercises the `EventLogSpec` mid-write disconnect (all-or-none events + schedules) and removed-entry (tail stalls at
- * hole, reads expose version gap) contracts against an in-memory log, and verifies their end-to-end effect with
- * [Kernel] and [TimersSubscription].
+ * Exercises the `EventLogSpec` mid-write disconnect (all-or-none events + schedules) contract against an in-memory log
+ * and verifies end-to-end [Kernel] and [TimersSubscription] behavior on mid-write disconnects and missing-version
+ * history gaps.
  */
 class EventLogFaultContractTest {
     private val codec = EventCodec()
@@ -144,8 +139,11 @@ class EventLogFaultContractTest {
             disconnectFirstWrite = disconnected,
         )
 
-        override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean =
-            removedOf(entry.stream.ref.type.context).add(entry.position)
+        /**
+         * [InMemoryEventLog] has no direct entry-deletion seam; real store deletion runs in the PostgreSQL and MongoDB
+         * `EventLogSpec` suites.
+         */
+        override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean = false
     }
 
     @Test
@@ -212,10 +210,11 @@ class EventLogFaultContractTest {
     }
 
     @Test
-    fun `removing a committed entry stalls tail and makes kernel commands and reads report incomplete history`(): Unit =
+    fun `a missing middle entry causes kernel commands and state reads to report incomplete history`(): Unit =
         runBlocking {
             val base = InMemoryEventLog(1, SHOP)
             val removed = ConcurrentHashMap.newKeySet<LogPosition>()
+            // Fixture wrapper simulating a store whose middle committed entry (version 2) was lost.
             val log = FaultableInMemoryLog(base, removed)
             val kernel = Kernel(log, codec)
             val ref = order("o-holed")
@@ -233,15 +232,10 @@ class EventLogFaultContractTest {
                 Command("c-3", "r-3", ref, CancelOrder("late"), scope = owner, operator = alice),
             ).assert().isInstanceOf(CommandOutcome.Committed::class.java)
 
-            val pos1 = checkNotNull(log.positionOf(ref, 1))
             val pos2 = checkNotNull(log.positionOf(ref, 2))
             removed.add(pos2)
 
-            // Tail stops at the missing sequence 2 rather than stepping over to sequence 3.
-            withTimeout(5.seconds) { log.tail(0).first() }.position.assert().isEqualTo(pos1)
-            withTimeoutOrNull(300.milliseconds) { log.tail(0, after = pos1.sequence).first() }.assert().isNull()
-
-            // Kernel commands and state reads detect the hole and report incomplete history.
+            // Kernel commands and state reads detect the version gap and report incomplete history.
             assertThrows<NonContiguousHistoryException> {
                 kernel.execute(
                     multiEventModel,
@@ -290,15 +284,6 @@ class EventLogFaultContractTest {
                 throw IOException("reply lost after commit")
             }
             return outcomes
-        }
-
-        override fun tail(partition: Int, after: Long?): Flow<LogEntry> = flow {
-            delegate.tail(partition, after).collect { entry ->
-                if (entry.position in removed) {
-                    awaitCancellation()
-                }
-                emit(entry)
-            }
         }
 
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {

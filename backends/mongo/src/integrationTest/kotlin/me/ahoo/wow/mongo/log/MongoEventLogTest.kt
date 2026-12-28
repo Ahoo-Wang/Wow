@@ -127,26 +127,39 @@ class MongoEventLogTest : EventLogSpec() {
         return MongoEventLog(client, MongoLogFixture.DATABASE, context, partitions).also { it.createSchema() }
     }
 
-    /** Its first insert of streams, a group's or one alone, severs the socket while sending, applying nothing. */
+    /**
+     * Severs the first stream write with a socket write failure: a single-document `insertOne` is dropped before
+     * reaching the server (applying nothing; `losingAnswer` covers the committed-before-disconnect path), while a
+     * multi-stream `insertMany` applies its first document and severs before the rest so the contract checks both a
+     * whole standing stream and an absent stream in one mid-batch disconnect.
+     */
     override fun disconnectingWrite(context: String, partitions: Int, disconnected: () -> Unit): EventLog {
         val first = AtomicBoolean(true)
-        fun disconnectOnce(streams: Boolean): Boolean {
-            if (streams && first.compareAndSet(true, false)) {
-                disconnected()
-                throw MongoSocketWriteException(
-                    "connection reset while sending",
-                    ServerAddress(),
-                    IOException("connection reset"),
-                )
-            }
-            return false
-        }
         val client = faulty(
             insert = { document, write ->
-                if (!disconnectOnce(document.containsKey(MongoEventLog.VERSION))) write()
+                if (document.containsKey(MongoEventLog.VERSION) && first.compareAndSet(true, false)) {
+                    disconnected()
+                    throw MongoSocketWriteException(
+                        "connection reset while sending",
+                        ServerAddress(),
+                        IOException("connection reset"),
+                    )
+                }
+                write()
             },
             many = { documents, insert ->
-                if (!disconnectOnce(documents.any { it.containsKey(MongoEventLog.VERSION) })) insert(documents)
+                if (documents.any { it.containsKey(MongoEventLog.VERSION) } && first.compareAndSet(true, false)) {
+                    if (documents.size > 1) {
+                        insert(documents.take(1))
+                    }
+                    disconnected()
+                    throw MongoSocketWriteException(
+                        "connection reset mid-batch",
+                        ServerAddress(),
+                        IOException("connection reset"),
+                    )
+                }
+                insert(documents)
             },
         )
         return MongoEventLog(client, MongoLogFixture.DATABASE, context, partitions).also { it.createSchema() }

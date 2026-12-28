@@ -49,6 +49,7 @@ class DisconnectingWriteTest {
         COMMITTED_UNKNOWN,
         PARTIAL_DROPPED_SCHEDULES,
         COMMITTED_WHEN_ABSENT,
+        ALREADY_COMMITTED_WHEN_ABSENT,
         UNWRITABLE_WHEN_STANDING,
         NO_DISCONNECT,
     }
@@ -101,6 +102,7 @@ class DisconnectingWriteTest {
                 }
                 Mode.PARTIAL_DROPPED_SCHEDULES -> storeWithoutSchedules(streams, failure)
                 Mode.COMMITTED_WHEN_ABSENT -> streams.map { AppendOutcome.Committed(LogPosition(0, 999L)) }
+                Mode.ALREADY_COMMITTED_WHEN_ABSENT -> streams.map { AppendOutcome.AlreadyCommitted(it.stream) }
                 Mode.UNWRITABLE_WHEN_STANDING -> {
                     storeAll(streams)
                     streams.map { AppendOutcome.Unwritable(failure) }
@@ -161,53 +163,62 @@ class DisconnectingWriteTest {
         override suspend fun handedOff(partition: Int) = Unit
     }
 
-    private fun runCase(mode: Mode, withLosingAnswer: Boolean = false, losingCommits: Boolean = true) {
-        val store = FakeStore()
+    private fun runCase(
+        mode: Mode,
+        withLosingAnswer: Boolean = false,
+        losingMode: Mode = Mode.COMMITTED_THROWS,
+        sharedStore: Boolean = true,
+    ) {
+        val shared = FakeStore()
+        fun storeFor(): FakeStore = if (sharedStore) shared else FakeStore()
         val spec = object : HooklessLogSpec() {
-            override val opensOneStorePerContext: Boolean = true
+            override val opensOneStorePerContext: Boolean = sharedStore
 
-            override fun createLog(context: String, partitions: Int): EventLog = FakeLog(store)
+            override fun createLog(context: String, partitions: Int): EventLog = FakeLog(storeFor())
 
             override fun disconnectingWrite(
                 context: String,
                 partitions: Int,
                 disconnected: () -> Unit,
-            ): EventLog = FakeLog(store, mode, disconnected)
+            ): EventLog = FakeLog(storeFor(), mode, disconnected)
 
             override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog? =
-                if (withLosingAnswer) {
-                    FakeLog(store, if (losingCommits) Mode.COMMITTED_THROWS else Mode.ROLLBACK_THROWS, lost)
-                } else {
-                    null
-                }
+                if (withLosingAnswer) FakeLog(storeFor(), losingMode, lost) else null
         }
         spec.`a multi-event stream with schedules whose write disconnects mid-flight reads back whole or not at all`()
     }
 
     @Test
     fun `compliant logs that roll back cleanly or commit whole pass`() {
-        runCase(Mode.ROLLBACK_THROWS, withLosingAnswer = true, losingCommits = true)
+        runCase(Mode.ROLLBACK_THROWS, withLosingAnswer = true, losingMode = Mode.COMMITTED_THROWS)
+        runCase(Mode.ROLLBACK_THROWS, sharedStore = false)
         runCase(Mode.ROLLBACK_UNKNOWN)
         runCase(Mode.COMMITTED_THROWS)
         runCase(Mode.COMMITTED_UNKNOWN)
     }
 
     @Test
-    fun `losingAnswer whose stream did not commit fails the committed-path check`() {
+    fun `losingAnswer whose stream did not commit or dropped schedules fails the committed-path check`() {
         assertThrows<AssertionError> {
-            runCase(Mode.ROLLBACK_THROWS, withLosingAnswer = true, losingCommits = false)
+            runCase(Mode.ROLLBACK_THROWS, withLosingAnswer = true, losingMode = Mode.ROLLBACK_THROWS)
         }.message.assert().contains("must stand whole")
+        assertThrows<AssertionError> {
+            runCase(Mode.ROLLBACK_THROWS, withLosingAnswer = true, losingMode = Mode.PARTIAL_DROPPED_SCHEDULES)
+        }.message.assert().contains("wow.schedule.ScheduleSet")
     }
 
     @Test
     fun `a log that leaves partial events without schedules fails`() {
-        assertThrows<AssertionError> { runCase(Mode.PARTIAL_DROPPED_SCHEDULES) }
+        assertThrows<AssertionError> { runCase(Mode.PARTIAL_DROPPED_SCHEDULES) }.message.assert()
+            .contains("wow.schedule.ScheduleSet")
     }
 
     @Test
-    fun `a log that reports Committed for an absent stream fails`() {
+    fun `a log that reports Committed or AlreadyCommitted for an absent stream fails`() {
         assertThrows<AssertionError> { runCase(Mode.COMMITTED_WHEN_ABSENT) }.message.assert()
-            .contains("must not be reported Committed")
+            .contains("must not be reported committed")
+        assertThrows<AssertionError> { runCase(Mode.ALREADY_COMMITTED_WHEN_ABSENT) }.message.assert()
+            .contains("must not be reported committed")
     }
 
     @Test

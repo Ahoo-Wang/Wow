@@ -213,14 +213,14 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
     @Test
     fun `a multi-event stream with schedules whose write disconnects mid-flight reads back whole or not at all`(): Unit =
         runBlocking {
-            val ids = idsInPartitionZero(7, 4)
+            val ids = idsInPartitionZero(10, 4)
             val transport = TransportCodec.encode(Transport(trace = mapOf("traceparent" to "disconnect-atomic")))
             var afterTail: Long? = null
 
             afterTail = assertAtomicDisconnect(
                 streams = listOf(multiEventWithSchedules(ids[0]) to transport),
                 afterTail = afterTail,
-                sentinelId = ids[4],
+                sentinelId = ids[6],
                 hookName = "disconnectingWrite",
                 factory = { disconnected -> disconnectingWrite(context, partitions = 4, disconnected) },
             ) { log, appends -> appends.map { log.append(it.stream, it.transport) } }
@@ -231,38 +231,63 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
                     multiEventWithSchedules(ids[2]) to null,
                 ),
                 afterTail = afterTail,
-                sentinelId = ids[5],
+                sentinelId = ids[7],
                 hookName = "disconnectingWrite",
                 factory = { disconnected -> disconnectingWrite(context, partitions = 4, disconnected) },
             ) { log, appends -> log.appendAll(appends) }
 
-            // Also verify the committed-before-disconnect path when the backend supports losingAnswer.
-            val lost = AtomicBoolean()
-            val losing = losingAnswer(context, partitions = 4) { lost.set(true) }
-            if (losing != null) {
-                assertAtomicDisconnect(
-                    streams = listOf(multiEventWithSchedules(ids[3]) to transport),
-                    afterTail = afterTail,
-                    sentinelId = ids[6],
-                    hookName = "losingAnswer",
-                    factory = { disconnected ->
-                        // Reuse the already-created probe so losingAnswer is invoked once, tracking via lost.
-                        object : EventLog by losing {
-                            override suspend fun append(
-                                stream: EventStreamRecord,
-                                transport: ByteArray?,
-                            ): AppendOutcome =
-                                try {
-                                    losing.append(stream, transport)
-                                } finally {
-                                    if (lost.get()) disconnected()
-                                }
-                        }
-                    },
-                    requireCommitted = true,
-                ) { log, appends -> appends.map { log.append(it.stream, it.transport) } }
-            }
+            // Also verify the committed-before-disconnect path for both single append and group appendAll when the
+            // backend supports losingAnswer, catching any backend that splits events and schedules across writes.
+            afterTail = assertLosingAnswerAtomic(
+                streams = listOf(multiEventWithSchedules(ids[3]) to transport),
+                afterTail = afterTail,
+                sentinelId = ids[8],
+            ) { log, appends -> appends.map { log.append(it.stream, it.transport) } }
+
+            assertLosingAnswerAtomic(
+                streams = listOf(
+                    multiEventWithSchedules(ids[4]) to transport,
+                    multiEventWithSchedules(ids[5]) to null,
+                ),
+                afterTail = afterTail,
+                sentinelId = ids[9],
+            ) { log, appends -> log.appendAll(appends) }
         }
+
+    private suspend fun assertLosingAnswerAtomic(
+        streams: List<Pair<EventStreamRecord, ByteArray?>>,
+        afterTail: Long?,
+        sentinelId: String,
+        write: suspend (EventLog, List<Append>) -> List<AppendOutcome>,
+    ): Long? {
+        val lost = AtomicBoolean()
+        val losing = losingAnswer(context, partitions = 4) { lost.set(true) } ?: return afterTail
+        return assertAtomicDisconnect(
+            streams = streams,
+            afterTail = afterTail,
+            sentinelId = sentinelId,
+            hookName = "losingAnswer",
+            factory = { disconnected ->
+                object : EventLog by losing {
+                    override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
+                        try {
+                            losing.append(stream, transport)
+                        } finally {
+                            if (lost.get()) disconnected()
+                        }
+
+                    override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> =
+                        try {
+                            losing.appendAll(streams)
+                        } finally {
+                            if (lost.get()) disconnected()
+                        }
+                }
+            },
+            requireCommitted = true,
+            write = write,
+        )
+    }
 
     private fun multiEventWithSchedules(id: String): EventStreamRecord {
         val base = stream(id, 1)
@@ -310,9 +335,10 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
         }
         triggered.get().assert().describedAs("$hookName disconnected its first write").isTrue()
         // Close any unused sequence block on the faulty writer so the reader's tail advances immediately.
-        runCatching { faultyLog.handedOff(0) }
+        faultyLog.handedOff(0)
 
         val reader = if (opensOneStorePerContext) createLog(partitions = 4) else faultyLog
+        val tailAfter = if (opensOneStorePerContext) afterTail else null
         val sentinel = stream(sentinelId, 1)
         val sentinelPos = (reader.append(sentinel) as AppendOutcome.Committed).position
         val committed = mutableListOf<Pair<EventStreamRecord, ByteArray?>>()
@@ -337,8 +363,9 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
                 byTypeRequest.assert().describedAs("no partial findByRequestId(type) for ${expected.ref}").isNull()
                 position.assert().describedAs("no partial positionOf for ${expected.ref}").isNull()
                 if (outcome != null) {
-                    outcome.assert().describedAs("absent stream ${expected.ref} must not be reported Committed")
+                    outcome.assert().describedAs("absent stream ${expected.ref} must not be reported committed")
                         .isNotInstanceOf(AppendOutcome.Committed::class.java)
+                        .isNotInstanceOf(AppendOutcome.AlreadyCommitted::class.java)
                 }
             } else {
                 byVersion.size.assert().describedAs("single whole stream for ${expected.ref}").isEqualTo(1)
@@ -361,14 +388,14 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
         }
 
         val tailed = withTimeout(tailTimeout) {
-            reader.tail(0, after = afterTail).take(committed.size + 1).toList()
+            reader.tail(0, after = tailAfter).take(committed.size + 1).toList()
         }
         tailed.dropLast(1).zip(committed).forEach { (entry, pair) ->
             entry.stream.assertSameAs(pair.first)
             entry.transport.assert().isEqualTo(pair.second)
         }
         tailed.last().stream.assertSameAs(sentinel)
-        runCatching { reader.handedOff(0) }
+        reader.handedOff(0)
         return sentinelPos.sequence
     }
 

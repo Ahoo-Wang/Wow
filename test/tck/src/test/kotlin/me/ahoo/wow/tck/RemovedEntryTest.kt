@@ -14,6 +14,7 @@
 package me.ahoo.wow.tck
 
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.flow
@@ -35,6 +36,8 @@ import org.junit.jupiter.api.assertThrows
 import org.opentest4j.TestAbortedException
 import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Verifies the [me.ahoo.wow.tck.log.EventLogSpec] missing-entry contract case: a compliant log stalls `tail` at a
@@ -45,6 +48,7 @@ class RemovedEntryTest {
     private enum class Mode {
         CONTRACT,
         SKIPPING_TAIL,
+        DELAYED_SKIPPING_TAIL,
         TRUNCATING_READ,
         EMPTY_TAIL_FROM_HOLE,
     }
@@ -72,7 +76,16 @@ class RemovedEntryTest {
             }
             var expected = floor + 1
             while (true) {
-                val next = entries[expected] ?: awaitCancellation()
+                val next = entries[expected]
+                if (next == null) {
+                    if (mode == Mode.DELAYED_SKIPPING_TAIL) {
+                        // Simulates a tail that stalls briefly, then resolves/skips over the hole on a later poll.
+                        delay(DELAYED_SKIP_MS)
+                        entries.values.filter { it.position.sequence > expected }.sortedBy { it.position.sequence }
+                            .forEach { emit(it) }
+                    }
+                    awaitCancellation()
+                }
                 emit(next)
                 expected++
             }
@@ -136,6 +149,8 @@ class RemovedEntryTest {
         return object : HooklessLogSpec() {
             override val opensOneStorePerContext: Boolean = sharedStore
 
+            override val holeStallWait: Duration = SELF_TEST_STALL_WAIT
+
             override fun createLog(context: String, partitions: Int): EventLog =
                 if (sharedStore) shared else FakeLog(mode)
 
@@ -153,11 +168,13 @@ class RemovedEntryTest {
     }
 
     @Test
-    fun `a log whose tail skips over a removed entry fails`() {
-        assertThrows<AssertionError> {
-            spec(Mode.SKIPPING_TAIL)
-                .`removing a committed entry stalls tail at the hole and leaves the version gap visible to reads`()
-        }.message.assert().contains("tail must stop at missing sequence")
+    fun `a log whose tail skips over a removed entry fails, immediately or after a stall grace`() {
+        listOf(Mode.SKIPPING_TAIL, Mode.DELAYED_SKIPPING_TAIL).forEach { mode ->
+            assertThrows<AssertionError> {
+                spec(mode)
+                    .`removing a committed entry stalls tail at the hole and leaves the version gap visible to reads`()
+            }.message.assert().contains("tail must stop at missing sequence")
+        }
     }
 
     @Test
@@ -165,7 +182,7 @@ class RemovedEntryTest {
         assertThrows<AssertionError> {
             spec(Mode.TRUNCATING_READ)
                 .`removing a committed entry stalls tail at the hole and leaves the version gap visible to reads`()
-        }
+        }.message.assert().contains("read exposes version gap")
     }
 
     @Test
@@ -173,7 +190,7 @@ class RemovedEntryTest {
         assertThrows<AssertionError> {
             spec(Mode.EMPTY_TAIL_FROM_HOLE)
                 .`removing a committed entry stalls tail at the hole and leaves the version gap visible to reads`()
-        }
+        }.message.assert().contains("readTail from missing version exposes later versions")
     }
 
     @Test
@@ -185,6 +202,9 @@ class RemovedEntryTest {
     }
 
     private companion object {
+        const val DELAYED_SKIP_MS = 200L
+        val SELF_TEST_STALL_WAIT: Duration = 500.milliseconds
+
         val unused: EventLog = EventLog::class.java.cast(
             Proxy.newProxyInstance(EventLog::class.java.classLoader, arrayOf(EventLog::class.java)) { _, method, _ ->
                 throw UnsupportedOperationException("The fake log has no ${method.name}.")

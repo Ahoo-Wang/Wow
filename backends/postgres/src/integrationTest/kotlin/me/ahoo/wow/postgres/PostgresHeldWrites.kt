@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.postgres
 
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.log.LogEntry
 import org.postgresql.util.PSQLException
 import org.postgresql.util.PSQLState
 import java.lang.reflect.InvocationTargetException
@@ -62,6 +64,23 @@ internal fun disconnectingFirstWrite(target: DataSource, disconnected: () -> Uni
         connection.abort(PostgresTimeouts.DIRECT)
         throw PSQLException("An I/O error occurred while sending to the backend.", PSQLState.CONNECTION_FAILURE)
     }
+}
+
+/**
+ * Deletes the committed [entry] directly from its PostgreSQL aggregate log table in autocommit mode, asserting that
+ * exactly one row was removed: what the TCK's `removeEntry` asks for across the PostgreSQL event-log suites.
+ */
+internal fun deletePostgresEntry(dataSource: DataSource, entry: LogEntry): Boolean {
+    val type = entry.stream.ref.type
+    val table = PostgresEventLogTables(type.context).aggregate(type.name).log
+    PostgresConnections.use(dataSource) { connection ->
+        connection.prepareStatement("DELETE FROM $table WHERE partition = ? AND sequence = ?").use { statement ->
+            statement.setInt(1, entry.position.partition)
+            statement.setLong(2, entry.position.sequence)
+            statement.executeUpdate().assert().isEqualTo(1)
+        }
+    }
+    return true
 }
 
 /**
