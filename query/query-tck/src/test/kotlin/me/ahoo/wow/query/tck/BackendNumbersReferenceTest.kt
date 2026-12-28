@@ -80,6 +80,16 @@ class BackendNumbersReferenceTest {
             decimalsSumDoubles.assert()
                 .describedAs("$page: backends whose decimal sum is double must match EXACT_PLAIN_AGGREGATE")
                 .isEqualTo(expectedInDoubles)
+            expectedInDoubles.forEach { display ->
+                val key = BACKEND_DISPLAY.entries.single { it.value == display }.key
+                val decimalRounding = rounding.getValue(key)[RoundingFieldKind.DECIMAL].orEmpty()
+                decimalRounding[AggregationFunction.SUM].assert()
+                    .describedAs("$page: $display lists EXACT_PLAIN_AGGREGATE and must declare SUM DOUBLE")
+                    .isEqualTo(NumericArithmetic.DOUBLE)
+                decimalRounding[AggregationFunction.AVG].assert()
+                    .describedAs("$page: $display lists EXACT_PLAIN_AGGREGATE and must declare AVG DOUBLE")
+                    .isEqualTo(NumericArithmetic.DOUBLE)
+            }
 
             val anyDoubleBackends = rounding.filterValues { kinds ->
                 kinds.values.any { functions -> NumericArithmetic.DOUBLE in functions.values }
@@ -137,6 +147,36 @@ class BackendNumbersReferenceTest {
                 RoundingFieldKind.UNBOUNDED_INTEGER to chAvg,
             ),
         )
+    }
+
+    @Test
+    fun `every backend declares approximate metrics consistently across adapters and compiled descriptors`() {
+        val type = AggregateType("tck", "order")
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
+        val memorySchema = runBlocking {
+            DefaultQueryModelSchemaProvider(
+                context,
+                listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, QueryBackendSpec.DECLARATION)))),
+                InMemoryQueryStorage().binding(type).storage,
+            ).schema()
+        }
+        memorySchema.approximateMetrics.assert().isEmpty()
+        RoundingContract.describe(memorySchema).analysis.approximate.assert().isEmpty()
+
+        val pgSource = File(root, PG_ADAPTER).readText()
+        pgSource.assert()
+            .describedAs(
+                "$PG_ADAPTER uses exact-rank percentile_disc (over float8, like the in-memory reference) " +
+                    "and exact count(DISTINCT)",
+            )
+            .doesNotContain("approximateMetrics")
+
+        parseApproximateMetrics(File(root, MONGO_ADAPTER).readText(), MONGO_ADAPTER).assert()
+            .containsExactlyInAnyOrder("PERCENTILE")
+        parseApproximateMetrics(File(root, ES_ADAPTER_SCHEMA).readText(), ES_ADAPTER_SCHEMA).assert()
+            .containsExactlyInAnyOrder("DISTINCT_COUNT", "PERCENTILE")
+        parseApproximateMetrics(File(root, CH_ADAPTER).readText(), CH_ADAPTER).assert()
+            .containsExactlyInAnyOrder("PERCENTILE")
     }
 
     @Test
@@ -275,6 +315,12 @@ class BackendNumbersReferenceTest {
         capabilities = capabilities,
     )
 
+    private fun parseApproximateMetrics(source: String, relativePath: String): Set<String> {
+        val match = Regex("""approximateMetrics\s*=\s*setOf\(([^)]+)\)""").find(source)
+        match.assert().describedAs("$relativePath: approximateMetrics").isNotNull()
+        return Regex(""""([A-Z_]+)"""").findAll(match!!.groupValues[1]).mapTo(linkedSetOf()) { it.groupValues[1] }
+    }
+
     private fun parseAdapterMap(
         source: String,
         relativePath: String,
@@ -294,7 +340,11 @@ class BackendNumbersReferenceTest {
 
     private companion object {
         const val ROOT = "wow-test.repository.root"
+        const val PG_ADAPTER = "backends/postgres/src/main/kotlin/me/ahoo/wow/postgres/query/PostgresSnapshotStorageAdapter.kt"
         const val MONGO_ADAPTER = "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/query/MongoQuerySchemaAdapter.kt"
+        const val ES_ADAPTER_SCHEMA =
+            "backends/elasticsearch/src/main/kotlin/me/ahoo/wow/elasticsearch/query/schema/" +
+                "ElasticsearchQuerySchemaAdapter.kt"
         const val ES_ADAPTER =
             "backends/elasticsearch/src/main/kotlin/me/ahoo/wow/elasticsearch/query/schema/ElasticsearchValueFacts.kt"
         const val CH_ADAPTER =

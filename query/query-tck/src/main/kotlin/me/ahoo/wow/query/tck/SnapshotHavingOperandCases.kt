@@ -24,6 +24,7 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.schema.NumericArithmetic
@@ -113,6 +114,53 @@ abstract class SnapshotHavingOperandCases internal constructor() : SnapshotValue
             rowFor("I", version),
             RoundingContract.INT32_EXACT,
             setOf(NumericArithmetic.DOUBLE, NumericArithmetic.DECIMAL128),
+        )
+    }
+
+    @Test
+    fun `aggregation percentile matches the exact reference unless declared approximate`(): Unit = blocking {
+        val fixture = given(orders())
+        assumeSupported(
+            fixture.schema.storage.aggregation.percentile,
+            "storage.aggregation.percentile",
+            "percentiles",
+        )
+        val row = fixture.aggregate(
+            AggregationQuery(
+                filter = MatchAllFilter,
+                metrics = listOf(
+                    AggregationMetric.Percentile(AggregationExpression.Field(AMOUNT), 50.0, "p50"),
+                    AggregationMetric.Percentile(AggregationExpression.Field(AMOUNT), 90.0, "p90"),
+                ),
+            ),
+        ).single()
+        // Amounts: 10.5, 20, 30, 40, 50 -> exact nearest-rank p50 = 30.0, p90 = 50.0.
+        RoundingContract.assertPercentile(
+            fixture.schema,
+            row.path("p50").decimalValue(),
+            BigDecimal("30.0"),
+            20.0..40.0,
+        )
+        RoundingContract.assertPercentile(
+            fixture.schema,
+            row.path("p90").decimalValue(),
+            BigDecimal("50.0"),
+            40.0..50.0,
+        )
+        // Percentile evaluates in IEEE-754 doubles on every backend (AnalysisDescriptor KDoc, #8015):
+        // 2^53 + 1 (9007199254740993) rounds to 2^53 (9007199254740992) on exact-rank backends as well.
+        val wide = given(listOf(snapshot("wide", """{"status":"WIDE","quantity":9007199254740993}""")))
+        val wideRow = wide.aggregate(
+            AggregationQuery(
+                filter = EqualFilter(STATUS, "WIDE"),
+                metrics = listOf(AggregationMetric.Percentile(AggregationExpression.Field(QUANTITY), 50.0, "p50")),
+            ),
+        ).single()
+        RoundingContract.assertPercentile(
+            wide.schema,
+            wideRow.path("p50").decimalValue(),
+            BigDecimal("9007199254740992.0"),
+            9.0e15..9.01e15,
         )
     }
 

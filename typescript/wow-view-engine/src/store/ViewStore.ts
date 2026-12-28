@@ -24,12 +24,16 @@ import type {
  * from `model`, so both sides of the port speak it.
  *
  * Eight methods, and two a store may leave out (`changeAudience`, and
- * `permissions`, whose absence allows everything but `editSystem`); two
- * consistency rules: a write carries the revision it expects, and a retry
- * reuses its `requestId` so the server can recognise the same intent.
+ * `permissions`, whose absence intentionally treats standard view operations
+ * as allowed while leaving tenant-wide `editSystem` and `editDatasetWording`
+ * absent, which reads as `false` — #9930); two consistency rules: a write
+ * carries the revision it expects, and a retry reuses its `requestId` so the
+ * server can recognise the same intent.
  *
- * Authorization, visibility filtering and deduplication belong to the server.
- * `permissions` only drives which buttons a UI enables.
+ * Authorization, visibility filtering and deduplication belong to the server,
+ * which remains the authorization boundary regardless of whether `permissions`
+ * is provided. `permissions` only drives UI affordances and early client-side
+ * checks.
  */
 export interface ViewStore {
   /**
@@ -124,7 +128,19 @@ export interface ViewStore {
     revision: string,
     options: WriteOptions,
   ): Promise<ViewInstance>;
-  /** Synchronous, because the application fetched it before creating the engine. */
+  /**
+   * Synchronous, because the application fetched it before creating the engine.
+   *
+   * Optional by design (#9930): omitting `permissions` treats standard view
+   * operations (`createPersonal`, `createShared`, `reorder`, `setDefault`, and
+   * instance `save`, `rename`, `delete`, `changeAudience`) as allowed, while
+   * leaving tenant-wide flags (`editSystem`, `editDatasetWording`) absent
+   * (which reads as `false`). A store with `local: true` still disables both
+   * `createShared` and audience moves, while omitting `changeAudience`
+   * disables only audience moves (leaving `createShared` allowed). The server
+   * remains the authorization boundary; this method only informs UI controls
+   * and early client-side checks.
+   */
   permissions?(definitionId: string): ViewPermissions;
   /**
    * Drops caller-scoped caches held by this store (such as remembered view
@@ -171,7 +187,15 @@ export interface WriteOptions extends ReadOptions {
   readonly requestId: string;
 }
 
-/** What the current user may do with one definition's views. */
+/**
+ * What the current user may do with one definition's views.
+ *
+ * When a `ViewStore` omits `permissions`, standard operations below default to
+ * allowed (`ALLOW_ALL`) while tenant-wide elevated flags (`editSystem`,
+ * `editDatasetWording`) stay absent, which reads as `false` (#9930). The
+ * server remains the authorization boundary; these flags drive UI controls and
+ * early client-side checks.
+ */
 export interface ViewPermissions {
   /**
    * Set by the engine from `ViewStore.local`, for a surface to say where a

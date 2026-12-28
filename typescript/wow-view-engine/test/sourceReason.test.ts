@@ -13,6 +13,8 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  problemReason,
+  problemReasonSync,
   sourceFailure,
   sourceReason,
 } from '../src/runtime/failure/sourceReason.js';
@@ -238,5 +240,90 @@ describe('sourceReason', () => {
     await expect(
       sourceReason(Object.assign(new Error('x'), { exchange: null })),
     ).resolves.toBe('x');
+  });
+
+  it('caches problemReason with sourceFailure so one-shot exchange bodies work on repeated reads (#9930)', async () => {
+    let reads = 0;
+    const oneShot = Object.assign(new Error('HTTP 503'), {
+      exchange: {
+        response: { status: 503 },
+        extractResult: () => {
+          reads++;
+          if (reads > 1) return Promise.reject(new Error('body used already'));
+          return Promise.resolve({
+            status: 503,
+            title: 'Service Unavailable',
+            detail: 'Version catalog is warming up',
+          });
+        },
+      },
+    });
+    await expect(problemReason(oneShot)).resolves.toBe(
+      'Version catalog is warming up',
+    );
+    await expect(problemReason(oneShot)).resolves.toBe(
+      'Version catalog is warming up',
+    );
+    await expect(sourceReason(oneShot)).resolves.toBe(
+      'Version catalog is warming up',
+    );
+    expect(reads).toBe(1);
+
+    // Calling sourceReason first also populates the cache for problemReason.
+    let secondReads = 0;
+    const oneShotSecond = Object.assign(new Error('HTTP 503'), {
+      exchange: {
+        response: { status: 503 },
+        extractResult: () => {
+          secondReads++;
+          if (secondReads > 1)
+            return Promise.reject(new Error('body used already'));
+          return Promise.resolve({
+            status: 503,
+            detail: 'Catalog warming',
+          });
+        },
+      },
+    });
+    await expect(sourceReason(oneShotSecond)).resolves.toBe('Catalog warming');
+    await expect(problemReason(oneShotSecond)).resolves.toBe('Catalog warming');
+    expect(secondReads).toBe(1);
+  });
+
+  it('rejects non-problem 5xx gateway JSON bodies while keeping RFC 9457 problems (#9930)', async () => {
+    const gatewayCodeOnly = exchangeError(
+      { code: 'ECONNREFUSED', errno: -61, address: '10.0.0.4' },
+      502,
+    );
+    const gatewayWithTitle = exchangeError(
+      { title: 'connect ECONNREFUSED 10.0.0.4:8080', code: 'ECONNREFUSED' },
+      502,
+    );
+    await expect(problemReason(gatewayCodeOnly)).resolves.toBeNull();
+    await expect(problemReason(gatewayWithTitle)).resolves.toBeNull();
+    expect(
+      problemReasonSync(
+        Object.assign(new Error('502'), {
+          status: 502,
+          problem: {
+            title: 'connect ECONNREFUSED 10.0.0.4:8080',
+            code: 'ECONNREFUSED',
+          },
+        }),
+      ),
+    ).toBeNull();
+
+    // RFC 9457 problem on 503 still surfaces its detail.
+    const rfcProblem = exchangeError(
+      {
+        status: 503,
+        title: 'Service Unavailable',
+        detail: 'Catalog service unavailable',
+      },
+      503,
+    );
+    await expect(problemReason(rfcProblem)).resolves.toBe(
+      'Catalog service unavailable',
+    );
   });
 });

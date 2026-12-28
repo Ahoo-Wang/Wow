@@ -44,6 +44,7 @@ import {
   type DataViewDefinition,
   type RecordData,
 } from '../src/index.js';
+import { validateChart } from '../src/analysis/index.js';
 import { CHART_TYPES, isApproximate } from '../src/model/index.js';
 import { readChart } from '../src/ui/charts/reading.js';
 import { columnTitle } from '../src/ui/kit/display.js';
@@ -697,7 +698,7 @@ const months = (...at: number[]): RecordData[] =>
  * Whether a chart of each type says that the question's dates cut its first
  * period short. Only types that cannot draw a date dimension are `false`.
  */
-const CUT_PERIOD: Record<ChartType, boolean> = {
+const CUT_PERIOD = {
   bar: true,
   line: true,
   area: true,
@@ -723,8 +724,18 @@ const CUT_PERIOD: Record<ChartType, boolean> = {
   themeRiver: true,
   // Regions are `TERMS` only (`chart.map.needs-region`).
   map: false,
-};
-const NAMING = CHART_TYPES.filter(type => CUT_PERIOD[type]);
+} as const satisfies Record<ChartType, boolean>;
+
+type DateCapableChartType = {
+  [T in ChartType]: (typeof CUT_PERIOD)[T] extends true ? T : never;
+}[ChartType];
+
+const NAMING = CHART_TYPES.filter(
+  (type): type is DateCapableChartType => CUT_PERIOD[type],
+);
+const NON_DATE_TYPES = CHART_TYPES.filter(
+  (type): type is Exclude<ChartType, DateCapableChartType> => !CUT_PERIOD[type],
+);
 
 const monthRows = (
   extra: Record<string, unknown> = {},
@@ -740,7 +751,7 @@ const monthRows = (
     ...extra,
   }));
 
-const CUT_SCENES: Partial<Record<ChartType, (from: string) => Answer>> = {
+const CUT_SCENES: Record<DateCapableChartType, (from: string) => Answer> = {
   bar: from => ({
     config: { groups: [MONTH], filter: since(from) },
     chart: MONTHLY,
@@ -865,7 +876,7 @@ describe('a period the question’s dates cut short is named (#10247, #10310)', 
   const NOTE = 'Only part of July 2026 is in the question’s dates';
 
   it.each(NAMING)('%s', async type => {
-    const screen = await screenOf(type, CUT_SCENES[type]!('2026-07-19'));
+    const screen = await screenOf(type, CUT_SCENES[type]('2026-07-19'));
     expect(screen).toContain(
       type === 'calendar'
         ? 'Only part of Jul 19, 2026 is in the question’s dates'
@@ -878,9 +889,150 @@ describe('a period the question’s dates cut short is named (#10247, #10310)', 
   });
 
   it.each(NAMING)('%s: whole periods are not', async type => {
-    const screen = await screenOf(type, CUT_SCENES[type]!('2026-07-01'));
+    const screen = await screenOf(type, CUT_SCENES[type]('2026-07-01'));
     expect(screen).not.toContain('question’s dates');
   });
+
+  it.each(NAMING)(
+    '%s: marks an ongoing period under way across every date-capable chart type',
+    async type => {
+      const base = CUT_SCENES[type]('2026-07-01');
+      if (type === 'calendar') {
+        const ongoingRows = [
+          { day: Date.UTC(2026, 10, 8), a: 80 },
+          { day: Date.UTC(2026, 10, 9), a: 90 },
+          { day: Date.UTC(2026, 10, 10), a: 10 },
+        ];
+        const view = projectAnalysis(
+          definition(false),
+          analysisConfig({
+            groups: [DAY],
+            metrics: ONE,
+            layout: 'chart',
+            filter: since('2026-11-01'),
+            chart: { type: 'calendar', calendar: { date: 'day', value: 'a' } },
+          }),
+          ongoingRows,
+          { context: { timeZone: 'UTC', now: NOW } },
+        );
+        const sentence = readChart(
+          view.chart!,
+          { type: 'calendar', calendar: { date: 'day', value: 'a' } },
+          {
+            messages: EN,
+            label: (alias, value) =>
+              alias === 'day'
+                ? new Date(value as number).toISOString().slice(0, 10)
+                : String(value),
+            column: alias => alias,
+            locale: 'en',
+            columns: view.columns,
+          },
+        ).sentence;
+        expect(sentence).toContain(
+          '2026-11-10 is not over yet and is not counted.',
+        );
+        return;
+      }
+      const ongoingRows = base.rows!.some(row => row.month === month(11))
+        ? base.rows!
+        : base.rows!.some(row => 'region' in row)
+          ? ['East', 'West'].flatMap(region =>
+              monthRows({ region }, 7, 8, 9, 11),
+            )
+          : base.rows!.some(row => 'status' in row)
+            ? ['paid', 'shipped'].flatMap(status =>
+                monthRows({ status }, 7, 8, 9, 11),
+              )
+            : monthRows({}, 7, 8, 9, 11);
+      const screen = await screenOf(type, { ...base, rows: ongoingRows });
+      if (
+        type === 'bar' ||
+        type === 'line' ||
+        type === 'area' ||
+        type === 'combo'
+      ) {
+        expect(screen).toContain('In progress');
+      } else if (type === 'themeRiver') {
+        expect(screen).toContain('November 2026 (in progress)');
+      } else {
+        expect(screen).toContain('November 2026 is not over yet');
+      }
+
+      // Negative control: when the question covers finished months only, no ongoing mark appears.
+      cleanup();
+      const finishedRows = base.rows!.filter(row => row.month !== month(11));
+      const finishedScreen = await screenOf(type, {
+        ...base,
+        config: {
+          ...base.config,
+          filter: {
+            op: 'and',
+            children: [
+              {
+                field: 'paidAt',
+                operator: FilterOperator.BETWEEN,
+                value: {
+                  type: 'absolute',
+                  from: '2026-07-01',
+                  to: '2026-10-31',
+                },
+              },
+            ],
+          },
+        },
+        rows: finishedRows,
+      });
+      expect(finishedScreen).not.toContain('In progress');
+      expect(finishedScreen).not.toContain('in progress');
+      expect(finishedScreen).not.toContain('not over yet');
+    },
+  );
+
+  it.each(NON_DATE_TYPES)(
+    '%s: cannot draw a date histogram dimension (validation rejects it)',
+    type => {
+      const expectedCode: Record<(typeof NON_DATE_TYPES)[number], string> = {
+        funnel: 'chart.funnel.stages-need-category',
+        gauge: 'chart.gauge.needs-no-group',
+        map: 'chart.map.needs-region',
+      };
+      const chartFor = (dim: string): ChartSpec =>
+        type === 'funnel'
+          ? {
+              type: 'funnel',
+              funnel: {
+                stages: {
+                  from: 'group',
+                  category: dim,
+                  value: 'a',
+                  order: ['a', 'b'],
+                },
+              },
+            }
+          : type === 'gauge'
+            ? { type: 'gauge', gauge: { metric: 'a', max: 100 } }
+            : { type: 'map', map: { region: dim, value: 'a' } };
+      const issues = validateChart(
+        analysisConfig({
+          groups: [MONTH],
+          metrics: ONE,
+          chart: chartFor('month'),
+        }),
+      ).filter(found => found.severity === 'error');
+      expect(issues.map(found => found.code)).toContain(expectedCode[type]);
+
+      // Passing control: the same chart over its supported shape validates cleanly.
+      const controlIssues = validateChart(
+        analysisConfig({
+          groups: type === 'gauge' ? [] : [REGION],
+          metrics: ONE,
+          chart: chartFor('region'),
+        }),
+      ).filter(found => found.severity === 'error');
+      expect(controlIssues).toEqual([]);
+    },
+  );
 
   it('names both cut and ongoing months on a chart split by month (#10310)', async () => {
     const screen = await screenOf('bar', {

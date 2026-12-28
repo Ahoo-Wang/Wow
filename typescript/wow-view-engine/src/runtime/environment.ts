@@ -142,11 +142,22 @@ export interface ViewErrorContexts {
     /** React's component stack, where given. */
     componentStack?: string;
   };
-  /** A declared action's command that failed on a record. */
+  /**
+   * A declared action's command that failed on a record. Also covers an
+   * `ActionFormField.optionsFor` resolver failure when opening the action
+   * dialog (`operation`: `<action id>.optionsFor.<field>`, `recordKey`: the
+   * first target record).
+   */
   action: ViewErrorPlace & {
-    /** The action's id; a slot's command: its `operation`, else its title. */
+    /**
+     * The action's id; a slot's command: its `operation`, else its title. For
+     * dynamic form field option failures, `<action id>.optionsFor.<field>`.
+     */
     operation: string;
-    /** The record the command failed on. */
+    /**
+     * The record the command failed on. For dynamic form field option failures
+     * over a bulk selection, the first target record.
+     */
     recordKey: RecordKey;
   };
 }

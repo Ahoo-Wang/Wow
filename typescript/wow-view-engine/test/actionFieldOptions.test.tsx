@@ -33,8 +33,10 @@ import {
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
+  ActionInputError,
   actions,
   MemoryViewStore,
+  text,
   ViewEngine,
   type ActionFieldOptionsResolver,
   type ActionFormField,
@@ -52,7 +54,9 @@ import {
   type RecordActionTable,
   type RecordActionsController,
 } from '../src/react/index.js';
+import { useActionFieldOptions } from '../src/react/actionFieldOptions.js';
 import {
+  ActionRefusedError,
   actionHarness,
   memorySource,
   type ActionHarness,
@@ -275,7 +279,14 @@ describe('list view version selection via ActionFormField.optionsFor (UI-38 / #9
               calls++;
               if (calls === 1) return firstLoad.promise;
               if (calls === 2)
-                return Promise.reject(new Error('Catalog service unavailable'));
+                return Promise.reject(
+                  Object.assign(new Error('HTTP 503'), {
+                    problem: {
+                      status: 503,
+                      detail: 'Catalog service unavailable',
+                    },
+                  }),
+                );
               return retryLoad.promise;
             },
           },
@@ -420,7 +431,8 @@ describe('list view version selection via ActionFormField.optionsFor (UI-38 / #9
           version: {
             label: 'Version',
             optionsFor: targetRows => {
-              if (shouldThrow) throw new Error('Sync failure');
+              if (shouldThrow)
+                throw new TypeError('Cannot read properties of undefined');
               // Bulk over 2 rows includes v3; narrowing to row 'a' only has [v2, v1].
               return targetRows.length > 1
                 ? [
@@ -447,7 +459,7 @@ describe('list view version selection via ActionFormField.optionsFor (UI-38 / #9
     });
     expect(result.current.pending?.fieldOptions?.version).toEqual({
       status: 'error',
-      reason: 'Sync failure',
+      reason: null,
     });
 
     // Retry succeeds after clearing error condition.
@@ -784,5 +796,375 @@ describe('list view version selection via ActionFormField.optionsFor (UI-38 / #9
 
     // Unmounting aborts any new in-flight request silently.
     unmount();
+  });
+
+  it('hides raw JS and network error.message in the dialog while keeping structured problem and host errors (#9930)', async () => {
+    const rawErrors: { label: string; fail: () => never | Promise<never> }[] = [
+      {
+        label: 'sync TypeError',
+        fail: () => {
+          throw new TypeError(
+            "Cannot read properties of undefined (reading 'versions')",
+          );
+        },
+      },
+      {
+        label: 'sync generic Error',
+        fail: () => {
+          throw new Error('Internal SQL connection refused at 10.0.0.4');
+        },
+      },
+      {
+        label: 'sync thrown string',
+        fail: () => {
+          throw 'raw internal stack hint';
+        },
+      },
+      {
+        label: 'async fetch TypeError',
+        fail: () => Promise.reject(new TypeError('Failed to fetch')),
+      },
+      {
+        label: 'async generic Error',
+        fail: () =>
+          Promise.reject(
+            new Error('ECONNREFUSED http://internal-catalog:8080/versions'),
+          ),
+      },
+      {
+        label: 'async unreachable ExchangeError',
+        fail: () =>
+          Promise.reject(
+            Object.assign(
+              new Error('Request failed for http://internal-catalog:8080/v1'),
+              {
+                cause: new TypeError('Failed to fetch'),
+                exchange: { response: undefined },
+              },
+            ),
+          ),
+      },
+      {
+        label: 'async non-problem ExchangeError',
+        fail: () =>
+          Promise.reject(
+            Object.assign(
+              new Error('Request failed with status 502 for http://secret/api'),
+              {
+                exchange: {
+                  response: { status: 502 },
+                  extractResult: () => Promise.resolve('<html>502</html>'),
+                },
+              },
+            ),
+          ),
+      },
+      {
+        label: 'async 502 gateway code-only JSON',
+        fail: () =>
+          Promise.reject(
+            Object.assign(new Error('HTTP 502'), {
+              exchange: {
+                response: { status: 502 },
+                extractResult: () =>
+                  Promise.resolve({
+                    code: 'ECONNREFUSED',
+                    errno: -61,
+                    address: '10.0.0.4',
+                  }),
+              },
+            }),
+          ),
+      },
+      {
+        label: 'async 502 gateway title JSON without RFC 9457 shape',
+        fail: () =>
+          Promise.reject(
+            Object.assign(new Error('HTTP 502'), {
+              exchange: {
+                response: { status: 502 },
+                extractResult: () =>
+                  Promise.resolve({
+                    title: 'connect ECONNREFUSED 10.0.0.4:8080',
+                    code: 'ECONNREFUSED',
+                  }),
+              },
+            }),
+          ),
+      },
+    ];
+
+    for (const { label, fail } of rawErrors) {
+      const actionList = actions([
+        {
+          id: 'rollback',
+          label: 'Roll back',
+          form: {
+            version: {
+              label: 'Version',
+              optionsFor: () => fail(),
+            },
+          },
+          run: vi.fn().mockResolvedValue(undefined),
+        },
+      ]);
+      const { engine } = renderDatasetList(actionList);
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(5));
+      await openRowAction('Sales daily', 'Roll back');
+      const dialog = await screen.findByRole('dialog');
+      await waitFor(() => {
+        const alert = dialog.querySelector('[data-slot="action-field-error"]');
+        expect(alert, label).not.toBeNull();
+        expect(alert?.textContent, label).toContain('Could not load options');
+      });
+      const textContent = dialog.textContent ?? '';
+      expect(textContent, label).not.toContain('Cannot read properties');
+      expect(textContent, label).not.toContain('Failed to fetch');
+      expect(textContent, label).not.toContain('ECONNREFUSED');
+      expect(textContent, label).not.toContain('Internal SQL');
+      expect(textContent, label).not.toContain('raw internal stack hint');
+      expect(textContent, label).not.toContain('http://');
+      engine.dispose();
+      cleanup();
+    }
+
+    // Localized zh-CN fallback is shown when raw error.message is suppressed.
+    const zhActions = actions([
+      {
+        id: 'rollback',
+        label: '回滚',
+        form: {
+          version: {
+            label: '版本',
+            optionsFor: () => Promise.reject(new TypeError('Failed to fetch')),
+          },
+        },
+        run: vi.fn().mockResolvedValue(undefined),
+      },
+    ]);
+    const zh = renderDatasetList(zhActions, { messages: zhCN });
+    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(5));
+    fireEvent.click(screen.getByRole('button', { name: 'Sales daily 的操作' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '回滚' }));
+    const zhDialog = await screen.findByRole('dialog');
+    await waitFor(() =>
+      expect(
+        zhDialog.querySelector('[data-slot="action-field-error"]')?.textContent,
+      ).toContain('未能加载选项'),
+    );
+    expect(zhDialog.textContent).not.toContain('Failed to fetch');
+    zh.engine.dispose();
+    cleanup();
+
+    // Explicit host-written ActionRefusedError / ActionInputError and structured
+    // RFC 9457 ExchangeError / problem responses still surface their safe reason.
+    const safeErrors: {
+      expected: string;
+      fail: () => never | Promise<never>;
+    }[] = [
+      {
+        expected: 'No published snapshots exist yet',
+        fail: () => {
+          throw new ActionRefusedError('No published snapshots exist yet');
+        },
+      },
+      {
+        expected: 'Target dataset is archived',
+        fail: () =>
+          Promise.reject(new ActionInputError('Target dataset is archived')),
+      },
+      {
+        expected: 'Could not load options',
+        fail: () => {
+          throw new ActionRefusedError(text('label.action.options.failed'));
+        },
+      },
+      {
+        expected: 'Version catalog is warming up',
+        fail: () =>
+          Promise.reject(
+            Object.assign(new Error('HTTP 503 for http://internal/v1'), {
+              exchange: {
+                response: { status: 503 },
+                extractResult: () =>
+                  Promise.resolve({
+                    status: 503,
+                    title: 'Service Unavailable',
+                    detail: 'Version catalog is warming up',
+                  }),
+              },
+            }),
+          ),
+      },
+    ];
+
+    for (const { expected, fail } of safeErrors) {
+      const actionList = actions([
+        {
+          id: 'rollback',
+          label: 'Roll back',
+          form: {
+            version: {
+              label: 'Version',
+              optionsFor: () => fail(),
+            },
+          },
+          run: vi.fn().mockResolvedValue(undefined),
+        },
+      ]);
+      const { engine } = renderDatasetList(actionList);
+      await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(5));
+      await openRowAction('Sales daily', 'Roll back');
+      const dialog = await screen.findByRole('dialog');
+      await waitFor(() =>
+        expect(
+          dialog.querySelector('[data-slot="action-field-error"]')?.textContent,
+        ).toContain(expected),
+      );
+      expect(dialog.textContent).not.toContain('http://');
+      engine.dispose();
+      cleanup();
+    }
+  });
+
+  it('reports suppressed optionsFor errors to host onError and turns non-iterable async results into retryable errors (#9930)', async () => {
+    const reported: { error: unknown; operation: string; key: unknown }[] = [];
+    const onError = vi.fn(
+      (error: unknown, context: { operation: string; key: unknown }) => {
+        reported.push({
+          error,
+          operation: context.operation,
+          key: context.key,
+        });
+      },
+    );
+    const syncBoom = new TypeError(
+      "Cannot read properties of undefined (reading 'x')",
+    );
+    const asyncBoom = new TypeError('Failed to fetch');
+    const row: RecordRow = { key: 'ds-sales', data: DATASET_DOCS[0] };
+    const table: RecordActionTable = {
+      rows: [row],
+      selection: [],
+      selectedRows: [],
+      select: vi.fn(),
+      refresh: vi.fn(),
+    };
+    let mode: 'sync-boom' | 'async-boom' | 'host-refusal' | 'non-iterable' =
+      'sync-boom';
+    const list = actions([
+      {
+        id: 'rollback',
+        label: 'Roll back',
+        form: {
+          version: {
+            label: 'Version',
+            optionsFor: () => {
+              if (mode === 'sync-boom') throw syncBoom;
+              if (mode === 'async-boom') return Promise.reject(asyncBoom);
+              if (mode === 'host-refusal')
+                throw new ActionInputError('Host refusal');
+              return Promise.resolve(null as unknown as readonly FieldOption[]);
+            },
+          },
+        },
+        run: vi.fn().mockResolvedValue(undefined),
+      },
+    ]);
+
+    const { result } = renderHook(() =>
+      useRecordActions({ actions: list, table, onError }),
+    );
+
+    // 1. Sync throw: raw error goes to onError; UI reason stays null.
+    act(() => result.current.start('rollback', 'row', row));
+    expect(result.current.pending?.fieldOptions?.version).toEqual({
+      status: 'error',
+      reason: null,
+    });
+    expect(reported).toEqual([
+      {
+        error: syncBoom,
+        operation: 'rollback.optionsFor.version',
+        key: 'ds-sales',
+      },
+    ]);
+
+    // 2. Async rejection: raw error goes to onError; UI reason stays null.
+    mode = 'async-boom';
+    act(() => result.current.retryOptions?.('version'));
+    await waitFor(() =>
+      expect(result.current.pending?.fieldOptions?.version).toEqual({
+        status: 'error',
+        reason: null,
+      }),
+    );
+    expect(reported).toHaveLength(2);
+    expect(reported[1]!.error).toBe(asyncBoom);
+
+    // 3. Explicit host refusal (ActionInputError): surfaces reason, does NOT report to onError.
+    mode = 'host-refusal';
+    act(() => result.current.retryOptions?.('version'));
+    expect(result.current.pending?.fieldOptions?.version).toEqual({
+      status: 'error',
+      reason: 'Host refusal',
+    });
+    expect(reported).toHaveLength(2);
+
+    // 4. Promise resolving to a non-iterable (null) settles as retryable error instead of hanging in loading.
+    mode = 'non-iterable';
+    act(() => result.current.retryOptions?.('version'));
+    await waitFor(() =>
+      expect(result.current.pending?.fieldOptions?.version).toEqual({
+        status: 'error',
+        reason: null,
+      }),
+    );
+    expect(reported).toHaveLength(3);
+    expect(reported[2]!.error).toBeInstanceOf(TypeError);
+  });
+
+  it('settles an already-resolved optionsFor promise in a single microtask hop', async () => {
+    const row: RecordRow = { key: 'ds-sales', data: DATASET_DOCS[0] };
+    const [action] = actions([
+      {
+        id: 'rollback',
+        label: 'Roll back',
+        form: {
+          version: {
+            label: 'Version',
+            optionsFor: () => Promise.resolve([{ value: 2, label: 'v2' }]),
+          },
+        },
+        run: vi.fn().mockResolvedValue(undefined),
+      },
+    ]);
+    const opening = {
+      action: action!,
+      place: 'row' as const,
+      keys: [row.key],
+      input: {},
+    };
+    const onResolved = vi.fn();
+    let settledInFirstMicrotask = false;
+
+    const { result } = renderHook(() =>
+      useActionFieldOptions(opening, [row], new Date(0), onResolved),
+    );
+    // Scheduled immediately after the effect's single `.then(...)`: runs on the
+    // same microtask turn only if `useActionFieldOptions` does not add extra
+    // `.then()` hops on the happy path.
+    const check = Promise.resolve().then(() => {
+      settledInFirstMicrotask = onResolved.mock.calls.length === 1;
+    });
+    await act(async () => {
+      await check;
+    });
+
+    expect(settledInFirstMicrotask).toBe(true);
+    expect(result.current.fieldOptions?.version).toEqual({
+      status: 'ready',
+      options: [{ value: 2, label: 'v2' }],
+    });
   });
 });

@@ -108,7 +108,8 @@ export interface RecordActionsOptions {
   environment?: Pick<RuntimeEnvironment, 'now'>;
   /**
    * Told of what a command threw on a record, as it was thrown — not of an
-   * action's own refusal, nor of an abort (`ActionRunnerOptions.onError`).
+   * action's own refusal, nor of an abort (`ActionRunnerOptions.onError`). Also
+   * reports `optionsFor` failures (`<action id>.optionsFor.<field>`, first key).
    */
   onError?(error: unknown, context: ActionFailureContext): void;
   /**
@@ -517,6 +518,7 @@ export function useKeyedRecordActions({
     targetRows,
     now,
     pruneStaleSelection,
+    onError,
   );
 
   const busy = runner.running !== null;
