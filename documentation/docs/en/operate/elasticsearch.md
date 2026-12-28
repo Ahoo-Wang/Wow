@@ -226,6 +226,31 @@ curl -X PUT "$ELASTICSEARCH_URL/_index_template/shop-wow-events" \
 
 Elasticsearch applies only the matching template of the highest priority, so keep the limit and every other setting of those indices, such as `number_of_shards`, in one template.
 
+### Snapshot index template {#snapshot-index-template}
+
+Under `ddl: auto`, Wow creates concrete snapshot indices (`[<prefix>_]wow_snapshot__<context>__<aggregate>--1`) without declaring `number_of_shards`, `number_of_replicas`, or `refresh_interval`, so Elasticsearch applies cluster defaults (typically `1` primary + `1` replica = `2` shards per aggregate index and `refresh_interval: 1s`). On multi-service clusters with many aggregate types, apply an index template matching `[<prefix>_]wow_snapshot__*` **before** nodes create the indices so shard counts stay within `cluster.max_shards_per_node` (default `1,000` per data node) and cluster-state/heap budgets, and dynamic snapshot fields stay within your chosen field limit:
+
+```bash
+curl -X PUT "$ELASTICSEARCH_URL/_index_template/shop-wow-snapshots" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "index_patterns": ["shop_wow_snapshot__*"],
+    "priority": 500,
+    "template": {
+      "settings": {
+        "number_of_shards": 1,
+        "number_of_replicas": 1,
+        "index.mapping.total_fields.limit": 2000
+      }
+    }
+  }'
+```
+
+- **Keep template edits to non-layout settings:** `number_of_shards`, `number_of_replicas`, `refresh_interval`, `index.mapping.total_fields.limit`, and `index.mapping.nested_objects.limit` all lie outside Wow's layout check and are merged cleanly when `ddl: auto` creates `<name>--1`.
+- **Replicas & `refresh_interval` trade-offs:** Keep `number_of_replicas: 1` (or higher) on any aggregate that uses Elasticsearch as its **only snapshot store** ([below](#only-snapshot-store))—with `number_of_replicas: 0`, losing one data node makes those indices unavailable (`503` on state reads and nodes leave readiness). Setting `number_of_replicas: 0` to halve shard counts is only safe for **query copies** whose temporary unavailability until rebuild is acceptable. Raising `refresh_interval` (for example, to `"5s"`) reduces segment churn on write-heavy query copies, but increases search visibility lag under `refresh: none`, increases command wait latency under `refresh: wait-for`, and lowers the 4-batch-per-refresh write cap proportionally (from ~1,000 to ~200 aggregates/s at `5s`).
+- **Do not override Wow's declared settings or mappings:** Never set `index.mapping.ignore_malformed: false` or add conflicting `mappings` (`dynamic`, `date_detection`, `numeric_detection`, `dynamic_templates`, or system property types) in the template—`ddl: auto` and `ddl: validate` refuse an index whose layout differs from Wow's definition ([Indices and their aliases](#indices-and-aliases)).
+- **Existing indices are unaffected by template changes:** A template applies only to newly created concrete indices. To change `number_of_shards` on an existing snapshot index, delete `<name>--1` and raise its snapshot generation ([Rebuild](#rebuild)); `number_of_replicas`, `refresh_interval`, and `index.mapping.total_fields.limit` can also be updated live via `PUT /<alias>/_settings`.
+
 ## Event search
 
 The event search sink writes each commit as one document of `[<prefix>_]wow_events__<context>__<aggregate>`: the `events` model's record, its system fields, and its events as the nested array `events`, each with its name, revision and body, one stored at an older revision upgraded to its current one. A document's id is the commit's identity, tenant, aggregate id and version, so a commit written again adds no document and leaves its events as they are: only its access attributes may move, to a later version's. The body fields are mapped from the Manifest's event schemas; a field two events declare with different types is left unmapped. A field the index maps as a value that a later revision of its event makes an object, or the reverse, keeps its mapping: no query can filter, sort or group by its new form, while every other field is queried as before. The index refuses the commits of the new shape, and they park. No retry cures that, only a new generation of the sink over an emptied index ([Rebuild](#rebuild)). A body's [`@Sensitive`](../guide/queries#where-masking-stops) values are indexed unmasked: the `events` queries mask what they return, and whoever reads the index directly reads the raw values, so the index's privileges are the boundary.

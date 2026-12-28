@@ -183,6 +183,13 @@ chart 默认的 `javaOpts` 是 `-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemory
 
 按节点高峰时持有的东西确定堆的大小，而不是按平均值：状态缓存，除非 `wow.state-cache.capacity` 限定了它，否则是堆的十分之一，以及在节点的 Sink 中等待写出的提交连同状态，再占十分之一；大状态首次成批到来时，一个 Sink 可能短暂超出，至多同时持有 16 个最大的状态，单个状态大于份额时也会超出（[Wow 推导的值](./configuration#what-wow-derives)）；在途的命令，最多 `wow.executor.max-in-flight` 个，每个都带着它的聚合加载的状态（历史很长且近期没有快照的聚合要重放它的事件，按每页 512 次提交读取，而不是整段持有）；结果一直未返回的命令，保留五分钟，每个上下文最多最近的 4,096 条；以及每个订阅在它运行的每个分区中持有的条目，最多 `wow.subscription.max-in-flight` 个实时在途条目，加上至多同样数量的并发自动或请求的停放重试（每次流式持有至多 512 个条目的有界窗口，而不是聚合的整段历史）。如果内存上限在负载下装不下这些，过载就会变成重启。
 
+**平台服务内存规格（`wow-ops-server` 与 `wow-analytics-catalog-server`）：** chart 默认配置（`deploy/helm/wow-service/values.yaml`、`deploy/ops/values.yaml` 与 `deploy/analytics-catalog/values.yaml`）为 `requests.memory: 768Mi`、`limits.memory: 1Gi`，适用于开发或小规模集群。在事件、停放台账条目或目录元数据/查询量达到 **10 万级及以上**的生产集群中，请为 `wow-ops-server` 与 `wow-analytics-catalog-server` 至少配置 **`limits.memory: 2Gi`**（例如 `requests.memory: 1536Mi`、`limits.memory: 2Gi`，配合 `-XX:MaxRAMPercentage=75.0`），`1Gi`–`1536Mi` 在持续查询、拓扑/目录同步或聚合峰值下可能触发 OOM：
+
+| 负载级别 | `resources.requests.memory` | `resources.limits.memory` | 适用场景 |
+| --- | --- | --- | --- |
+| 基线 / 小规模集群（chart 默认） | `768Mi` | `1Gi` | 开发、演示、低流量服务 |
+| 生产平台服务（10 万+ 事件/条目） | `1536Mi` | `2Gi` | `wow-ops-server`、`wow-analytics-catalog-server` |
+
 ## 共用的设置 {#shared-settings}
 
 服务的每个节点都从 ConfigMap 获得相同的配置，以环境变量形式提供，由 Spring Boot 按宽松规则绑定：即 values 中的 `config`，如上面 ordering 的那样，写成规范形式（`wow.log.partitions` 写作 `WOW_LOG_PARTITIONS`）。环境变量写不出映射项名字里的短横线或点，所以这样的项（`wow.peers.eshop-ordering`、`wow.aggregates.[shop.cart]`）以树的形式写在 `settings` 下，chart 把它渲染为 `SPRING_APPLICATION_JSON`。它覆盖所有变量，所以变量改不了树里已有的设置，只能用旧形式补上树里没有的设置，把键的每个短横线都写成下划线（与树里的 `eshop-ordering` 并存的 `WOW_PEERS_ESHOP_ORDERING_TIMEOUT`）。读不到任何项的变量，或给映射添加第二项的变量，宿主会拒绝（[键会被检查](./configuration#keys-are-checked)）。数据库的连接来自一个 Secret，经 `envFrom` 提供。内部端口不需要密钥：网络就是它的边界。

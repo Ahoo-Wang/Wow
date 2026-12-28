@@ -40,6 +40,8 @@ description: 部署分析目录的控制台，让数据负责人登录，并用�
 
 控制台采用 Hash 路由（`/#/sources`、`/#/datasets`），服务端无需配置 SPA 回退规则。
 
+- **生产内存规格：** `deploy/analytics-catalog/values.yaml` 默认配置为 `requests.memory: 768Mi` / `limits.memory: 1Gi`。在承载 **10 万级及以上事件、数仓数据源或数据集查询/编译负载**的生产集群中，请将 `wow-analytics-catalog-server` 至少提升至 **`limits.memory: 2Gi`**（例如 `requests.memory: 1536Mi`、`limits.memory: 2Gi`），避免目录同步与并发查询时触发 OOM（[Kubernetes › 内存](./kubernetes#memory)）。
+
 ## 谁能做什么 {#who-may-do-what}
 
 数据负责人粘贴 CoSec 访问令牌登录控制台（随请求附带 `Authorization: Bearer`）。网关按令牌 `aud`（以及应用路由上的 `cosec-app-id`）校验请求，控制台不发送 CoSec 8 忽略的 `CoSec-App-Id` 头。返回 `401` 时控制台自动退出并提示过期或被拒原因。调用方属于 `(platform)` 租户且无所有者，控制面权限由四个角色划分：
@@ -101,6 +103,70 @@ description: 部署分析目录的控制台，让数据负责人登录，并用�
 - **起草：** 按连接/库/表起草分析师数据源，或从 JSON 定义起草新数据集，完成后自动进入详情页继续审查与发布。
 
 所有操作均二次确认、支持单条或批量选中、等待 `Wow-Wait: snapshot` 并展示精确服务错误码（`analytics.catalog.incomplete`、`analytics.catalog.definition-invalid`、`wow.auth.forbidden` 等）。列表每 15 秒及操作后自动刷新。界面内置中英文（自动随浏览器语言切换，亦可在右上角手动选择）。
+
+## 导出与恢复数据集定义 {#export-and-restore-dataset-definitions}
+
+数据源与数据集定义均以标准 `analytics-catalog.source` 与 `analytics-catalog.dataset` 聚合保存。如需通过 REST 备份定义、跨环境迁移或在重建目录后恢复（使用 `(platform)` 令牌：导出需 `analytics.catalog.viewer`，恢复需 `analytics.catalog.editor` / `analytics.catalog.approver`）：
+
+1. **导出分析师数据源与数据集快照：** 调用 `POST /analytics-catalog/source/snapshot/query` 与 `POST /analytics-catalog/dataset/snapshot/query`（记录超过 `1000` 条时改用 `cursor` 分页）。对每个数据集导出 `state.context`、`state.name`、`state.title`、`state.status`、`state.current`、完整的 `state.versions` 列表（未配置任何通道时，所有没有应用覆盖的读者都读取 `state.current`；已配置的通道或应用覆盖读取其在 `state.versions` 中映射的条目，`state.definition` 则是工作草稿）、`state.definition`、`state.problems` 与 `state.distribution`：
+
+```bash
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/source/snapshot/query" \
+  -H "Authorization: Bearer $CATALOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"kind":"list","filter":{"op":"match-all"},"limit":1000}' \
+  > sources-backup.json
+
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/snapshot/query" \
+  -H "Authorization: Bearer $CATALOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"kind":"list","filter":{"op":"match-all"},"limit":1000}' \
+  > datasets-backup.json
+```
+
+2. **在目标目录中就绪上游数据源：** `CatalogWatcher` 仅自动采纳带可信 `wow_catalog` 行的 Wow Sink 表，**不会**自动重建分析师数据源（对不存在的非 Wow 表，`Source.onSync` 无操作）。等待 Wow 表同步完成后，按以下固定顺序在带 ID 路由（`<id>` 为 `<connection>:<database>:<table>`）上恢复每个导出的分析师数据源：
+   - 对新建数据源，先调用 `POST /analytics-catalog/source/<id>/draft-source`（仅登记 `database` 与 `table`），随后**必须**调用 `POST /analytics-catalog/source/<id>/revise-source` 写入导出的 `state.tenantColumn`、`ownerColumn`、`spaceColumn`、`references` 与 `tenantless`（已存在的数据源可直接从 `revise-source` 开始）；跳过 `revise-source` 会导致 `mark-source-reviewed` 以 `analytics.catalog.incomplete` 失败。
+   - 调用 `POST /analytics-catalog/source/<id>/review-source-sensitivity` 恢复列敏感度审查。
+   - 由 `analytics.catalog.approver` 或 `analytics.catalog.admin` 携带带引号的 `If-Match: "<n>"`（记录最新 `version`）调用 `POST /analytics-catalog/source/<id>/mark-source-reviewed`。
+   - 若开启了 `wow.analytics.catalog.require-source-approval`，还需由 `analytics.catalog.approver`（仅限审批者，不含管理员）携带带引号的最新记录版本 `If-Match: "<n>"` 调用 `POST /analytics-catalog/source/<id>/approve-source`。
+3. **按状态导入并发布数据集：** `DraftDataset` 必须发往带 ID 的路由 `POST /analytics-catalog/dataset/<context>.<name>/draft-dataset`（若调用不带 `<context>.<name>` 的 `/analytics-catalog/dataset/draft-dataset`，服务端会生成随机 UUID 并被领域拒绝）。按导出时的 `state.status` 分别处理：
+   - **`PUBLISHED`：** 收集 `state.distribution.channels` 与 `state.distribution.appOverrides` 引用的所有版本号以及 `state.current`。先发布其他被引用的版本，**最后**发布 `state.current`，这样即使导出的数据集曾回滚，它也会成为目标目录的当前版本。各版本均取自 `state.versions`（首个版本用 `draft-dataset`，后续每个版本用 `revise-dataset` 写入各自导出的定义与标题，再执行 `publish-dataset`），并在每个版本发布时记录旧版本号到新版本号的映射表。若某次发布需要审批，须**先**完成审批，再为下一个版本调用 `revise-dataset`：修订会清除待审批的发布请求。仅在 `state.current` 发布完成（需审批时已获批准）之后，才执行后续步骤：若导出的工作草稿不同于 `state.current` 对应的版本，用 `state.definition` 与 `state.title` 执行一次 `revise-dataset`；再将映射后的版本号写入 `configure-dataset-distribution`。
+   - **`DRAFT`：** 仅执行 `draft-dataset`，**不要**发布。
+   - **`RETIRED`：** 恢复时跳过（若仅需留档，可只起草不发布）。
+   - **`NEEDS_REVISION`：** 先检查 `state.problems` 并修正定义，再决定是否发布。
+
+```bash
+# 在带 ID 路由（<context>.<name>）上起草新数据集：
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/shop.orders/draft-dataset" \
+  -H "Authorization: Bearer $CATALOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Wow-Wait: snapshot" \
+  -d '{"context":"shop","name":"orders","title":"Orders","definition":{...}}'
+
+# 或原地修订已有数据集定义：
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/shop.orders/revise-dataset" \
+  -H "Authorization: Bearer $CATALOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Wow-Wait: snapshot" \
+  -d '{"title":"Orders","definition":{...}}'
+
+# 编译 ClickHouse 视图并发布下一版本（针对 PUBLISHED 数据集）：
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/shop.orders/publish-dataset" \
+  -H "Authorization: Bearer $CATALOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Wow-Wait: snapshot" \
+  -d '{}'
+
+# 恢复分发目标、通道与应用覆盖（整对象替换 distribution）：
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/shop.orders/configure-dataset-distribution" \
+  -H "Authorization: Bearer $CATALOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Wow-Wait: snapshot" \
+  -d '{"distribution":{"targets":{"apps":["retail-web"],"contexts":["shop"],"tags":["retail"],"catalogHosted":true},"channels":{"stable":1},"appOverrides":{}}}'
+```
+
+- **审批门禁与 `If-Match`：** 若开启了 `wow.analytics.catalog.require-publication-approval`，或数据集触发了高风险审批规则（[审批](#approvals)），`PublishDataset` 会生成待审批发布请求，需由 `analytics.catalog.approver` 调用 `POST /analytics-catalog/dataset/<context>.<name>/approve-dataset-publication`（请求体 `{}`，并在 `If-Match: "<n>"` 中传入带双引号的**快照记录版本号 `version`**，而非已发布版本号 `state.current`；缺少该头返 `428 analytics.catalog.version-required`，未加引号返 `400`）。
+- **分发目标与版本号重映射：** `ConfigureDatasetDistribution` 会整体替换 `distribution` 对象（`targets`、`channels`、`appOverrides`）。只要订阅服务配置了选择器，就必须恢复 `targets`（`apps`、`contexts`、`tags`、`catalogHosted`）——新起草数据集的 `targets` 默认为空，未恢复前会被带选择器的发布流排除。重建目录后发布版本号从 `1` 重新计起，`channels` 与 `appOverrides` 中的导出版本号需映射到目标目录新发布的版本号。
 
 ## 本地运行 {#run-it-locally}
 
