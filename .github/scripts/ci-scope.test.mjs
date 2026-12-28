@@ -2532,6 +2532,37 @@ test('exempt non-JVM .github/scripts files skip JVM shards while critical script
   }
 });
 
+test('narrowly scoped package-check.mjs runs quality, docs, package and fetcher-floor without JVM, helm or image-platforms', () => {
+  const path = '.github/scripts/package-check.mjs';
+  const result = scopes([path]);
+  assert.deepEqual(
+    Object.entries(result)
+      .filter(([, value]) => value)
+      .map(([key]) => key),
+    ['typescript', 'docs', 'package'],
+  );
+  assert.equal(result.jvm, false);
+  assert.equal(result.helm, false);
+  assert.equal(result.imagePlatforms, false);
+  assert.equal(result.sdk, false);
+  assert.equal(result.workflows, false);
+  assert.equal(result.imagePins, false);
+  assert.deepEqual(unitPackages([path]), []);
+  assert.deepEqual(jvmShards([path]), {
+    checkShards: [],
+    integrationShards: [],
+  });
+  // Pairing with a light-scope Markdown file keeps `package` and lets
+  // `typescript` (`quality`) replace `packageDocs` as usual.
+  const paired = scopes([path, 'typescript/wow-view-engine/README.md']);
+  assert.equal(paired.typescript, true);
+  assert.equal(paired.docs, true);
+  assert.equal(paired.package, true);
+  assert.equal(paired.packageDocs, false);
+  assert.equal(paired.viewEngineDocs, true);
+  assert.equal(paired.jvm, false);
+});
+
 test('deploy/helm/wow-service safety invariant: triggers all actual reader shards', () => {
   // Readers: :gradle-plugin (gradle-plugin), :runtime (runtime), :spring-boot (host),
   // :eshop-basket-server (apps), and publicationCheck (rest).

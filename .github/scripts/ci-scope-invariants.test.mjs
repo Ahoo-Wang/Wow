@@ -15,6 +15,7 @@ import {
   jvmShards,
   readsDesignIds,
   readsQueryExamples,
+  SCOPED_CI_SCRIPTS,
   scopes,
   unitPackages,
 } from './ci-scope.mjs';
@@ -204,7 +205,7 @@ test('non-exempt paths under .github/scripts/ turn every scope on, including nes
     assert.ok(everyScopeOff(path), path);
 });
 
-test('every tracked file under .github/scripts/ either fails safe to every scope or is an exempt non-JVM script (#8214)', () => {
+test('every tracked file under .github/scripts/ either fails safe to every scope, is explicitly scoped, or is an exempt non-JVM script (#8214)', () => {
   const files = tracked('.github/scripts');
   assert.ok(
     files.length >= 30,
@@ -216,6 +217,22 @@ test('every tracked file under .github/scripts/ either fails safe to every scope
     missingExempt,
     [],
     'EXEMPT_CI_SCRIPTS names nonexistent tracked files',
+  );
+  const missingScoped = [...SCOPED_CI_SCRIPTS.keys()].filter(
+    f => !fileSet.has(f),
+  );
+  assert.deepEqual(
+    missingScoped,
+    [],
+    'SCOPED_CI_SCRIPTS names nonexistent tracked files',
+  );
+  const overlap = [...SCOPED_CI_SCRIPTS.keys()].filter(f =>
+    isExemptCiScript(f),
+  );
+  assert.deepEqual(
+    overlap,
+    [],
+    'SCOPED_CI_SCRIPTS and EXEMPT_CI_SCRIPTS must be disjoint',
   );
 
   for (const file of files) {
@@ -240,6 +257,37 @@ test('every tracked file under .github/scripts/ either fails safe to every scope
       assert.ok(
         !file.endsWith('.sh'),
         `shell script ${file} must not be exempt`,
+      );
+    } else if (SCOPED_CI_SCRIPTS.has(file)) {
+      const result = scopes([file]);
+      const expected = [...SCOPED_CI_SCRIPTS.get(file)];
+      assert.ok(
+        file.endsWith('.mjs') && !file.endsWith('.sh'),
+        `scoped script ${file} must be a .mjs script`,
+      );
+      assert.equal(result.jvm, false, `scoped script ${file} turned on jvm`);
+      assert.equal(
+        result.typescript,
+        true,
+        `scoped script ${file} must turn on typescript for quality`,
+      );
+      assert.equal(
+        result.docs,
+        true,
+        `scoped script ${file} must turn on docs for source-links.test.mjs`,
+      );
+      assert.deepEqual(
+        Object.entries(result)
+          .filter(([, value]) => value)
+          .map(([key]) => key)
+          .sort(),
+        [...expected].sort(),
+        `scoped script ${file} active scopes mismatch`,
+      );
+      assert.deepEqual(
+        jvmShards([file]),
+        { checkShards: [], integrationShards: [] },
+        `scoped script ${file} selected JVM shards`,
       );
     } else {
       assert.ok(
@@ -695,6 +743,91 @@ function outsideFiles() {
   return cachedOutsideFiles;
 }
 
+// Non-executable GitHub metadata files outside `.github/scripts/` that name
+// CI scripts for review routing without ever invoking them.
+const OUTSIDE_NON_EXECUTABLE_ORIGINS = new Set(['.github/CODEOWNERS']);
+
+/**
+ * Conservatively evaluates a job's `if:` expression on a pull request given
+ * the boolean `scope` job outputs. Only `needs.scope.outputs.<k> == 'true'`
+ * and `!= 'true'` combined with `&&`, `||`, and parentheses can evaluate to
+ * `true`; any unknown atom (e.g. `workflow_dispatch`, shard filters, `ref`)
+ * evaluates to `false`, so a job with extra guards is never falsely assumed
+ * to run.
+ */
+function evaluateScopeCondition(when, outputs) {
+  const tokens = [];
+  let i = 0;
+  while (i < when.length) {
+    if (/\s/.test(when[i])) {
+      i++;
+      continue;
+    }
+    if (when.startsWith('&&', i) || when.startsWith('||', i)) {
+      tokens.push(when.slice(i, i + 2));
+      i += 2;
+      continue;
+    }
+    if (when[i] === '(' || when[i] === ')') {
+      tokens.push(when[i]);
+      i++;
+      continue;
+    }
+    const start = i;
+    while (
+      i < when.length &&
+      when[i] !== '(' &&
+      when[i] !== ')' &&
+      !when.startsWith('&&', i) &&
+      !when.startsWith('||', i)
+    )
+      i++;
+    const atom = when.slice(start, i).trim();
+    const match = /^needs\.scope\.outputs\.([\w-]+)\s*(==|!=)\s*'true'$/.exec(
+      atom,
+    );
+    if (!match) {
+      tokens.push(false);
+    } else {
+      const value = outputs.get(match[1]) === true;
+      tokens.push(match[2] === '==' ? value : !value);
+    }
+  }
+  let pos = 0;
+  const parseOr = () => {
+    let left = parseAnd();
+    while (tokens[pos] === '||') {
+      pos++;
+      const right = parseAnd();
+      left = left || right;
+    }
+    return left;
+  };
+  const parseAnd = () => {
+    let left = parsePrimary();
+    while (tokens[pos] === '&&') {
+      pos++;
+      const right = parsePrimary();
+      left = left && right;
+    }
+    return left;
+  };
+  const parsePrimary = () => {
+    if (tokens[pos] === '(') {
+      pos++;
+      const val = parseOr();
+      if (tokens[pos] !== ')') return false;
+      pos++;
+      return val;
+    }
+    if (typeof tokens[pos] === 'boolean') return tokens[pos++];
+    return false;
+  };
+  if (tokens.length === 0) return false;
+  const result = parseOr();
+  return pos === tokens.length && result;
+}
+
 /**
  * Finds the `.github/scripts/*` files that the text of the repository reaches
  * from gated `ci.yml` jobs and the workflows of this repository they call,
@@ -876,15 +1009,24 @@ function scanCiScriptReachability(overrides = new Map()) {
 
   // Internal graph inside `.github/scripts/`: any non-comment path or basename
   // mention of another script/fixture is an edge, and so is a root script.
-  const withoutExemptList = source => {
-    const isolated = source.replace(
+  const withoutScopeLists = source => {
+    const withoutExempt = source.replace(
       /export const EXEMPT_CI_SCRIPTS = new Set\(\[[\s\S]*?\]\);/,
       'export const EXEMPT_CI_SCRIPTS = new Set();',
     );
     assert.notEqual(
-      isolated,
+      withoutExempt,
       source,
       'failed to isolate EXEMPT_CI_SCRIPTS in ci-scope.mjs',
+    );
+    const isolated = withoutExempt.replace(
+      /export const SCOPED_CI_SCRIPTS = new Map\(\[[\s\S]*?\]\);/,
+      'export const SCOPED_CI_SCRIPTS = new Map();',
+    );
+    assert.notEqual(
+      isolated,
+      withoutExempt,
+      'failed to isolate SCOPED_CI_SCRIPTS in ci-scope.mjs',
     );
     return isolated;
   };
@@ -895,7 +1037,7 @@ function scanCiScriptReachability(overrides = new Map()) {
         file,
         gatedPatterns,
         { self: file },
-        file === '.github/scripts/ci-scope.mjs' ? withoutExemptList : undefined,
+        file === '.github/scripts/ci-scope.mjs' ? withoutScopeLists : undefined,
       ),
     ]),
   );
@@ -984,37 +1126,61 @@ function scanCiScriptReachability(overrides = new Map()) {
       foldYamlBlockScalars(stripComments(body, '.github/workflows/ci.yml')),
     );
   }
+  const originsByScript = new Map();
+  const recordOrigin = (origin, initialTargets) => {
+    const seen = new Set();
+    const q = [...initialTargets];
+    while (q.length > 0) {
+      const cur = q.shift();
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      if (!originsByScript.has(cur)) originsByScript.set(cur, new Set());
+      originsByScript.get(cur).add(origin);
+      const { targets } = deps.get(cur);
+      q.push(...targets);
+    }
+  };
+
   const gatedJobTexts = [];
-  // The loop also reads the workflows it adds.
-  for (const [where, text] of gatedTexts) {
-    const found = find(text, gatedPatterns);
-    gatedJobTexts.push(found.expanded);
-    addSeeds(where, found);
-    for (const [, file] of text.matchAll(
-      /\buses:\s*["']?\.\/(\.github\/workflows\/[\w.-]+)/g,
-    ))
-      if (!gatedTexts.has(file))
-        gatedTexts.set(
+  for (const [origin, initialText] of gatedTexts) {
+    const originSeeds = new Set();
+    const visitedWorkflows = new Set();
+    const pending = [[origin, initialText]];
+    while (pending.length > 0) {
+      const [where, text] = pending.shift();
+      const found = find(text, gatedPatterns);
+      gatedJobTexts.push(found.expanded);
+      addSeeds(where, found);
+      for (const target of found.targets) originSeeds.add(target);
+      for (const [, file] of text.matchAll(
+        /\buses:\s*["']?\.\/(\.github\/workflows\/[\w.-]+)/g,
+      )) {
+        if (visitedWorkflows.has(file)) continue;
+        visitedWorkflows.add(file);
+        pending.push([
           file,
           foldYamlBlockScalars(stripComments(readText(file), file)),
-        );
+        ]);
+      }
+    }
+    recordOrigin(origin, originSeeds);
   }
 
   // Seeds from every non-Markdown, non-binary tracked file outside
   // `.github/scripts/` (excluding `.github/workflows/`, whose files count where
   // a gated job calls them, and root `package.json`, whose scripts count where
   // a text runs them).
-  for (const file of outsideFiles())
-    addSeeds(
-      file,
-      findInFile(file, [COMPUTED_SCRIPT_PATH], {
-        allow: {
-          basenames: OUTSIDE_BASENAME_ALLOWLIST.get(file),
-          computed: OUTSIDE_COMPUTED_ALLOWLIST.get(file),
-          rootScripts: OUTSIDE_ROOT_SCRIPT_ALLOWLIST.get(file),
-        },
-      }),
-    );
+  for (const file of outsideFiles()) {
+    const found = findInFile(file, [COMPUTED_SCRIPT_PATH], {
+      allow: {
+        basenames: OUTSIDE_BASENAME_ALLOWLIST.get(file),
+        computed: OUTSIDE_COMPUTED_ALLOWLIST.get(file),
+        rootScripts: OUTSIDE_ROOT_SCRIPT_ALLOWLIST.get(file),
+      },
+    });
+    addSeeds(file, found);
+    recordOrigin(file, found.targets);
+  }
 
   const reachable = new Set();
   const queue = [...seeds];
@@ -1031,7 +1197,70 @@ function scanCiScriptReachability(overrides = new Map()) {
     ...files.filter(file => isExemptCiScript(file) && reachable.has(file)),
     ...openNames,
   ];
-  return { files, reachable, violations, gatedJobTexts };
+
+  // For each explicitly scoped script in SCOPED_CI_SCRIPTS, every ci.yml job
+  // (or other origin) that reaches it must be a conditional ci.yml job that
+  // scopes([script]) actually turns on for pull requests.
+  const scopeBody = ciJobs.scope?.body ?? '';
+  const scopeOutputsFor = on =>
+    new Map(
+      [...scopeBody.matchAll(/^ {6}([\w-]+): \$\{\{(.*)\}\}/gm)].map(
+        ([, output, from]) => [
+          output,
+          [...from.matchAll(/steps\.scope\.outputs\.(\w+)/g)].some(
+            ([, key]) => on[key] === true,
+          ),
+        ],
+      ),
+    );
+  const jobStartsOnPr = (jobName, outputs, visiting = new Set()) => {
+    if (jobName === 'scope' || alwaysOn.has(jobName)) return true;
+    if (visiting.has(jobName)) return false;
+    const job = ciJobs[jobName];
+    if (!job) return false;
+    visiting.add(jobName);
+    const depsReady = job.needs.every(need =>
+      jobStartsOnPr(need, outputs, visiting),
+    );
+    visiting.delete(jobName);
+    if (!depsReady) return false;
+    const folded = foldYamlBlockScalars(
+      stripComments(job.body, '.github/workflows/ci.yml'),
+    );
+    const when = /^ {4}if:\s*(.*)$/m.exec(folded)?.[1]?.trim();
+    if (!when) return true;
+    return evaluateScopeCondition(when, outputs);
+  };
+  const scopedViolations = [];
+  for (const script of SCOPED_CI_SCRIPTS.keys()) {
+    const outputs = scopeOutputsFor(scopes([script]));
+    const origins = originsByScript.get(script) ?? new Set();
+    let conditionalJobCount = 0;
+    for (const origin of origins) {
+      if (OUTSIDE_NON_EXECUTABLE_ORIGINS.has(origin)) continue;
+      const jobMatch = /^ci\.yml job ([\w-]+)$/.exec(origin);
+      if (!jobMatch || jobMatch[1] === 'scope') {
+        scopedViolations.push(`${script} reached by ${origin}`);
+        continue;
+      }
+      conditionalJobCount++;
+      if (!jobStartsOnPr(jobMatch[1], outputs)) {
+        scopedViolations.push(`${script} reached by uncovered ${origin}`);
+      }
+    }
+    if (conditionalJobCount === 0) {
+      scopedViolations.push(`${script} reached by no conditional ci.yml job`);
+    }
+  }
+
+  return {
+    files,
+    reachable,
+    violations,
+    gatedJobTexts,
+    originsByScript,
+    scopedViolations,
+  };
 }
 
 test('no exempt .github/scripts file is reachable from a gated ci.yml job, scope, or repo code', () => {
@@ -1043,6 +1272,7 @@ test('no exempt .github/scripts file is reachable from a gated ci.yml job, scope
     '.github/scripts/ci-scope.mjs',
   );
   assert.match(strippedCiScope, /export const EXEMPT_CI_SCRIPTS = new Set\(/);
+  assert.match(strippedCiScope, /export const SCOPED_CI_SCRIPTS = new Map\(/);
   assert.match(strippedCiScope, /export function jvmShards\(/);
 
   // Back up the allowlists of the benchmark harness and the git hook: no gated
@@ -1075,6 +1305,80 @@ test('no exempt .github/scripts file is reachable from a gated ci.yml job, scope
     violations,
     [],
     'exempt .github/scripts files must never be reachable from gated ci.yml jobs or repo code',
+  );
+});
+
+test('every ci.yml job reaching an explicitly scoped CI script is turned on by its scope', () => {
+  const { originsByScript, scopedViolations } = scanCiScriptReachability();
+  const pkgOrigins = originsByScript.get('.github/scripts/package-check.mjs');
+  assert.ok(
+    pkgOrigins?.has('ci.yml job package') &&
+      pkgOrigins?.has('ci.yml job fetcher-floor'),
+    `expected package-check.mjs to be reached by package and fetcher-floor, got ${JSON.stringify([...(pkgOrigins ?? [])])}`,
+  );
+  assert.deepEqual(
+    scopedViolations,
+    [],
+    'every ci.yml job or origin reaching a scoped CI script must be covered by its scope',
+  );
+
+  // Negative controls: if a JVM job, a Helm job, an outside file, or the scope
+  // job itself starts referencing package-check.mjs, the guard must fail.
+  const CI = '.github/workflows/ci.yml';
+  const ciYml = read(CI);
+  const patchedCheck = ciYml.replace(
+    'run: ./gradlew publicationCheck publicationConsumerCheck --stacktrace',
+    'run: ./gradlew publicationCheck publicationConsumerCheck --stacktrace && node .github/scripts/package-check.mjs --only static',
+  );
+  assert.notEqual(patchedCheck, ciYml, 'failed to patch check job in ci.yml');
+  assert.ok(
+    scanCiScriptReachability(
+      new Map([[CI, patchedCheck]]),
+    ).scopedViolations.includes(
+      '.github/scripts/package-check.mjs reached by uncovered ci.yml job check',
+    ),
+    'JVM check job referencing package-check.mjs must be caught',
+  );
+
+  const patchedHelm = ciYml.replace(
+    'run: .github/helm/chart.sh smoke',
+    'run: .github/helm/chart.sh smoke && node .github/scripts/package-check.mjs --only static',
+  );
+  assert.notEqual(
+    patchedHelm,
+    ciYml,
+    'failed to patch helm-kind job in ci.yml',
+  );
+  assert.ok(
+    scanCiScriptReachability(
+      new Map([[CI, patchedHelm]]),
+    ).scopedViolations.includes(
+      '.github/scripts/package-check.mjs reached by uncovered ci.yml job helm-kind',
+    ),
+    'Helm job referencing package-check.mjs must be caught',
+  );
+
+  const patchedOutside = read('typescript/wow-client/package.json').replace(
+    '"scripts": {',
+    '"scripts": { "probe": "node ../../.github/scripts/package-check.mjs",',
+  );
+  assert.ok(
+    scanCiScriptReachability(
+      new Map([['typescript/wow-client/package.json', patchedOutside]]),
+    ).scopedViolations.includes(
+      '.github/scripts/package-check.mjs reached by typescript/wow-client/package.json',
+    ),
+    'outside file referencing package-check.mjs must be caught',
+  );
+
+  const patchedScope = `${read('.github/scripts/ci-scope.mjs')}\nimport './package-check.mjs';\n`;
+  assert.ok(
+    scanCiScriptReachability(
+      new Map([['.github/scripts/ci-scope.mjs', patchedScope]]),
+    ).scopedViolations.includes(
+      '.github/scripts/package-check.mjs reached by ci.yml job scope',
+    ),
+    'scope job importing package-check.mjs must be caught',
   );
 });
 
