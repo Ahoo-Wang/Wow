@@ -108,6 +108,26 @@ class PostgresPinnedTenantKeysetTest {
         // Across tenants nothing is pinned: the tenant stays in the bound.
         keyset(DeletionFilter(DeletionState.ACTIVE), "S2", 60_007).sql.assert()
             .contains("tenant_id, aggregate_id) < (?, ?, ?)")
+
+        // Explicit aggregateId sorts (ascending, descending, and mixed with tenantId) on a pinned tenant use the
+        // primary key index with zero Sort stage (#11590).
+        val aggId = QueryField("aggregateId")
+        val tenantId = QueryField("tenantId")
+        listOf(
+            listOf(Sort(aggId, Sort.Direction.ASC)) to "Index Scan using",
+            listOf(Sort(aggId, Sort.Direction.DESC)) to "Index Scan Backward using",
+            listOf(Sort(aggId, Sort.Direction.ASC), Sort(tenantId, Sort.Direction.ASC)) to "Index Scan using",
+            listOf(Sort(aggId, Sort.Direction.ASC), Sort(tenantId, Sort.Direction.DESC)) to "Index Scan using",
+            listOf(Sort(aggId, Sort.Direction.DESC), Sort(tenantId, Sort.Direction.ASC)) to "Index Scan Backward using",
+        ).forEach { (explicitSort, expectedScan) ->
+            val admitted = QueryAdmission.Trusted.cursor(CursorQuery(pinned, sort = explicitSort, size = PAGE), schema)
+            val deepPos = CursorPosition(listOf("id-%06d".format(60_001), "t1"))
+            val plan = analyze(compiler.keyset(admitted, PageWindow.Keyset(deepPos, PAGE)).first)
+            plan.assert().describedAs(explicitSort.toString())
+                .contains(expectedScan).contains("__pkey").doesNotContain("Sort")
+            removed(plan).assert().isLessThanOrEqualTo(PAGE.toLong())
+            buffers(plan).assert().isLessThanOrEqualTo(PAGE.toLong())
+        }
     }
 
     @Test

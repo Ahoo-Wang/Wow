@@ -142,16 +142,19 @@ class MongoSnapshotQueryBackend internal constructor(
 
     /**
      * One keyset window after [PageWindow.Keyset.after], ordered by the cursor sort's physical fields as the documents
-     * read them best ([MongoQueryDocuments.keyed]). Each row's position is the BSON values at the cursor sort's fields
-     * of the native document, read before the record is projected.
+     * read them best ([MongoQueryDocuments.keyed]). Each row's position is the BSON values at the cursor sort's own
+     * fields of the native document, read before the record is projected: the keyed sort never changes a cursor's form.
      */
     private fun keyset(query: AdmittedQuery<Queryable<*>>, window: PageWindow.Keyset): BackendPage {
         val sort = physicalSort(query, query.query.sort)
         val paths = sort.map { it.field.path }
-        val keyed = documents.keyed(sort)
+        val keyed = documents.keyed(sort, query.pinnedTenant)
         val match = match(query.query.filter, query)
         val filter = window.after?.let {
-            Filters.and(match, MongoKeyset.after(keyed.sort, keyed.values(MongoKeyset.checked(sort, it.values))))
+            val position = MongoKeyset.checked(sort, it.values)
+            val after = keyed.values(position)?.let { values -> MongoKeyset.after(keyed.afterSort, values) }
+                ?: MongoKeyset.after(sort, position)
+            Filters.and(match, after)
         } ?: match
         val positions = ArrayList<CursorPosition>()
         val rows = collection.find(filter)
@@ -325,12 +328,12 @@ class MongoSnapshotQueryBackend internal constructor(
         MongoProjections.project(query, documents.record(document))
 
     /**
-     * The sort of a list or an offset page: the query's, then the documents' tie-breakers (the unique key) where the
-     * query does not name them, in the direction the core ends a sort with its key, so a page boundary never splits
-     * tied records nondeterministically.
+     * The sort of a list or an offset page: the query's, as the documents read it best ([MongoQueryDocuments.keyed]),
+     * then the documents' tie-breakers (the unique key) where it does not name them, in the direction the core ends the
+     * query's own sort with its key, so a page boundary never splits tied records nondeterministically.
      */
     private fun totalSort(query: AdmittedQuery<Queryable<*>>): Bson? {
-        val sort = physicalSort(query, query.query.sort)
+        val sort = documents.keyed(physicalSort(query, query.query.sort), query.pinnedTenant).sort
         val keys = documents.tieBreakers?.let { fixed ->
             val named = sort.map { it.field.path }.toSet()
             val direction = query.query.sort.tieBreakerDirection()

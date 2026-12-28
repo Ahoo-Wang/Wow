@@ -88,6 +88,47 @@ class MongoQueryIndexesTest {
     }
 
     @Test
+    fun `non-leading aggregateId expands to _id then aggregate_id while leading aggregateId stays unexpanded (#11590)`() {
+        val statusOnly = plan(QueryIndexDeclaration("ix_status", listOf("state.status"))).single()
+        val statusIdAsc = plan(QueryIndexDeclaration("ix_status_id", listOf("state.status", "aggregateId"))).single()
+        val statusIdDesc = plan(
+            QueryIndexDeclaration("ix_status_id_desc", listOf("state.status", "aggregateId"), setOf("aggregateId")),
+        ).single()
+        val idOnly = plan(QueryIndexDeclaration("ix_id", listOf("aggregateId"))).single()
+        val idStatus = plan(QueryIndexDeclaration("ix_id_status", listOf("aggregateId", "state.status"))).single()
+
+        statusIdAsc.spec().assert().isEqualTo(
+            """wow_snapshot__shop__order.ix_status_id__wq_* {"tenant_id": 1, "state.status": 1, "_id": 1, "aggregate_id": 1} """ +
+                """partialFilterExpression {"deleted": false}""",
+        )
+        statusIdDesc.spec().assert().isEqualTo(
+            """wow_snapshot__shop__order.ix_status_id_desc__wq_* {"tenant_id": 1, "state.status": 1, "_id": -1, "aggregate_id": -1} """ +
+                """partialFilterExpression {"deleted": false}""",
+        )
+        idOnly.spec().assert().isEqualTo(
+            """wow_snapshot__shop__order.ix_id__wq_* {"tenant_id": 1, "aggregate_id": 1, "_id": 1} """ +
+                """partialFilterExpression {"deleted": false}""",
+        )
+        idStatus.spec().assert().isEqualTo(
+            """wow_snapshot__shop__order.ix_id_status__wq_* {"tenant_id": 1, "aggregate_id": 1, "state.status": 1, "_id": 1} """ +
+                """partialFilterExpression {"deleted": false}""",
+        )
+        // Leading [tenantId, aggregateId] still treats aggregateId as first non-tenant key.
+        plan(QueryIndexDeclaration("ix_tenant_id", listOf("tenantId", "aggregateId"))).single().keys
+            .assert().containsExactly("tenant_id", "aggregate_id", "_id")
+        // All five declarations have distinct definitions, so none collide in MongoDB.
+        listOf(statusOnly, statusIdAsc, statusIdDesc, idOnly, idStatus).map { it.definition() }
+            .distinct().size.assert().isEqualTo(5)
+        // Log indexes keep `aggregate_id` because a stream's `_id` is not `{t, a}`.
+        val logIndex = MongoQueryIndexes.planLog(
+            "shop",
+            "order",
+            QueryIndexPlan.of(schema, listOf(QueryIndexDeclaration("ix_log_id", listOf("state.name", "aggregateId")))),
+        ).single()
+        logIndex.keys.assert().containsExactly("tenant_id", "state.name", "aggregate_id")
+    }
+
+    @Test
     fun `a name is its declared one and the fingerprint of its definition, the same for the same definition`() {
         val name = plan(QueryIndexDeclaration("ix_name", listOf("state.name"))).single().name
         plan(QueryIndexDeclaration("ix_name", listOf("state.name"))).single().name.assert().isEqualTo(name)

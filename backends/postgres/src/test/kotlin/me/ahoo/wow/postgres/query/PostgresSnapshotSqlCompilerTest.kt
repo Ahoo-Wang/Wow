@@ -464,6 +464,20 @@ class PostgresSnapshotSqlCompilerTest {
         after(pinned, descending, "n", "u", "id").assert().isEqualTo("($name, tenant_id, aggregate_id) < (?, ?, ?)")
         after(OrFilter(listOf(TenantIdFilter("t"), TenantIdFilter("u"))), descending, "n", "t", "id")
             .assert().isEqualTo("($name, tenant_id, aggregate_id) < (?, ?, ?)")
+        // Explicit aggregateId sorts (ascending, descending, or mixed with tenantId) seek directly on aggregate_id
+        // when the tenant is pinned (#11590), and preserve [aggregate_id, tenant_id] across tenants.
+        val aggId = QueryField("aggregateId")
+        val tenantId = QueryField("tenantId")
+        after(pinned, listOf(Sort(aggId, Sort.Direction.ASC)), "id", "t").assert().isEqualTo("aggregate_id > ?")
+        after(pinned, listOf(Sort(aggId, Sort.Direction.DESC)), "id", "t").assert().isEqualTo("aggregate_id < ?")
+        after(pinned, listOf(Sort(aggId, Sort.Direction.ASC), Sort(tenantId, Sort.Direction.ASC)), "id", "t")
+            .assert().isEqualTo("aggregate_id > ?")
+        after(pinned, listOf(Sort(aggId, Sort.Direction.ASC), Sort(tenantId, Sort.Direction.DESC)), "id", "t")
+            .assert().isEqualTo("aggregate_id > ?")
+        after(pinned, listOf(Sort(aggId, Sort.Direction.DESC), Sort(tenantId, Sort.Direction.ASC)), "id", "t")
+            .assert().isEqualTo("aggregate_id < ?")
+        after(MatchAllFilter, listOf(Sort(aggId, Sort.Direction.ASC)), "id", "t")
+            .assert().isEqualTo("(aggregate_id, tenant_id) > (?, ?)")
     }
 
     @Test
