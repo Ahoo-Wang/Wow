@@ -125,7 +125,7 @@
   解：事件里新加的带默认值的字段，旧节点可以不看，按自己的规则算，值留在日志里，它写的快照新节点不用；想让旧节点停下，就升修订号。定时命令里新加的字段，旧节点到点照发、值不生效：文档与构建提醒都写明，升完再用。
 - 〔不用改〕正式接口在同一主版本内只增不减，含义以公开文档为准、不变。正式接口指 REST、配置键、存储与消息格式、Kotlin 与 TypeScript 的公开接口、视图定义、换肤用的样式变量与文档列出的指标名里，第一次随正式版发布时没有标明会变的那些；可以逐个标，也可以整包标。守 `checkKotlinAbi` `ContractEntryPointsTest` `FrozenHttpRoutesGuardTest` `ConfigurationMetadataTest`。缺 发版准入拿这些清单与上个正式版比。
   解：冻结一个名字，也冻结它带出来的全部类型。标明会变的，只免“不用改”这一句。Kotlin 接口按源码算，重新编译即可。业务代码指 Kotlin，它是唯一推荐的语言；Java 不作支持，10.0.0 发布时就这样标明。先加列再升级，不算改配置。
-- 〔不用改〕支持的最低环境（数据库与它的客户端、JDK、Kotlin、Spring Boot）不抬高，只有一种情形除外，10.0.0 就标明：上游已停止修安全问题的，次版本可以抬高，提前一个次版本告知。守 `PostgresMinimumServerSqlTest` `PostgresServerVersionTest` `KafkaServerVersionTest` `WowPluginTest` `WowContainersTest`。
+- 〔不用改〕支持的最低环境（数据库与它的客户端、JDK、Kotlin、Spring Boot）不抬高，只有一种情形除外，10.0.0 就标明：上游已停止修安全问题的，次版本可以抬高，提前一个次版本告知。守 `PostgresMinimumServerSqlTest` `PostgresServerVersionTest` `MongoServerVersionTest` `KafkaServerVersionTest` `ElasticsearchServerVersionTest` `ClickHouseServerVersionTest` `WowPluginTest`。
 - 〔先只告警〕上个正式版能构建、能启动的写法，新版本才判得出错的，先只告警；会丢数据或越权的才当场拒绝。随新功能一起来的键与写法，当场拒绝。每个拒绝登记从哪版起、属于哪一种。缺 漏登记就红；拿登记与上个正式版比。
   解：写得进日志、重放读不回来的值，算丢数据。
 
