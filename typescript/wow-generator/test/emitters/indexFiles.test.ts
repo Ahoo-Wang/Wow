@@ -78,4 +78,40 @@ describe('index files', () => {
     });
     expect(text('index.ts')).toBe('export {};\n');
   });
+
+  it('re-exports root subdirectories under namespaces when rootNamespaces is given, while keeping subdirectory indexes flat', () => {
+    const project = new Project({
+      useInMemoryFileSystem: true,
+      manipulationSettings: { quoteKind: QuoteKind.Single },
+    });
+    project.createSourceFile(
+      '/out/eshop-ordering/types.ts',
+      'export type Status = "OPEN";',
+    );
+    project.createSourceFile(
+      '/out/eshop-payment/types.ts',
+      'export type Status = "PAID";',
+    );
+    const warnings = emitIndexFiles(
+      project.getDirectoryOrThrow('/out'),
+      directory =>
+        project.getSourceFile(`${directory}/index.ts`) ??
+        project.createSourceFile(`${directory}/index.ts`, ''),
+      {
+        rootNamespaces: new Map([
+          ['eshop-ordering', 'EshopOrdering'],
+          ['eshop-payment', 'EshopPayment'],
+        ]),
+      },
+    );
+    expect(warnings).toEqual([]);
+    expect(project.getSourceFileOrThrow('/out/index.ts').getFullText()).toBe(
+      "export * as EshopOrdering from './eshop-ordering/index.js';\nexport * as EshopPayment from './eshop-payment/index.js';\n",
+    );
+    expect(
+      project
+        .getSourceFileOrThrow('/out/eshop-ordering/index.ts')
+        .getFullText(),
+    ).toBe("export * from './types.js';\n");
+  });
 });

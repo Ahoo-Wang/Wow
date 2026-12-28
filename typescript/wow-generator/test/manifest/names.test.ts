@@ -14,6 +14,7 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeManifest } from '../../src/manifest/analyze';
 import type { ManifestDocument } from '../../src/manifest/document';
+import { contextNamespaces, generatedNames } from '../../src/manifest/names';
 
 describe("a service route's parameters", () => {
   it('name a path variable apart from the method parameters only, not from a query parameter listed before it', () => {
@@ -65,5 +66,65 @@ describe("a service route's parameters", () => {
       ['id', 'path', 'id'],
       ['options', 'path', 'options2'],
     ]);
+  });
+});
+
+describe("the namespaces of a root index's contexts", () => {
+  it('number the second of one type name apart from every type name, whatever order the Manifest lists them in', () => {
+    const contexts = [
+      { directory: 'a12', typeName: 'A12' },
+      { directory: 'a1', typeName: 'A1' },
+      { directory: 'a-1', typeName: 'A1' },
+    ];
+    const expected = [
+      ['a-1', 'A1'],
+      ['a1', 'A13'],
+      ['a12', 'A12'],
+    ];
+    expect([...contextNamespaces(contexts)]).toEqual(expected);
+    expect([...contextNamespaces(contexts.reverse())]).toEqual(expected);
+  });
+});
+
+describe("the names a context's schemas.ts declares", () => {
+  const manifest = {
+    format: 1,
+    contexts: [
+      {
+        name: 'shop',
+        aggregates: [
+          { name: 'order', state: { schema: '#/$defs/sales.ShopEnumValue' } },
+        ],
+      },
+    ],
+    $defs: {
+      'sales.ShopEnumValue': {
+        type: 'object',
+        properties: { note: { type: 'string' } },
+      },
+    },
+  } as unknown as ManifestDocument;
+  const typeNames = (options?: { emitSchemas?: boolean }) =>
+    analyzeManifest(manifest, options).model.types.map(type => type.name);
+
+  it('are taken only when the run emits it', () => {
+    const always = generatedNames(manifest);
+    expect(generatedNames(manifest, { emitSchemas: false })).toEqual(always);
+    expect(
+      [...generatedNames(manifest, { emitSchemas: true })].filter(
+        name => !always.has(name),
+      ),
+    ).toEqual([
+      'ShopSchemas',
+      'ShopEnumDefKeys',
+      'ShopEnumDefKey',
+      'ShopEnumValue',
+    ]);
+  });
+
+  it('qualify a type of the same name only then', () => {
+    expect(typeNames()).toEqual(['ShopEnumValue']);
+    expect(typeNames({ emitSchemas: false })).toEqual(['ShopEnumValue']);
+    expect(typeNames({ emitSchemas: true })).toEqual(['SalesShopEnumValue']);
   });
 });

@@ -31,6 +31,7 @@ import {
   type ManifestDocument,
   validateManifest,
 } from '../manifest/document';
+import { contextNamespaces } from '../manifest/names';
 import { emitManifestGeneration } from '../emitters/manifestClients';
 import { openApiDocument } from '../openapi/document';
 import { findDanglingReferences } from '../openapi/references';
@@ -249,7 +250,9 @@ export class CodeGenerator {
     );
     this.output = output;
     logger.debug('Analysing the Manifest');
-    const analysis = analyzeManifest(manifest);
+    const analysis = analyzeManifest(manifest, {
+      emitSchemas: options.emitSchemas,
+    });
     warn(analysis.warnings);
     logger.debug('Writing generated modules');
     const modules = new ModuleSet(filePath => output.claim(filePath));
@@ -266,9 +269,15 @@ export class CodeGenerator {
       // contexts share (an aggregate name in both, which the Manifest merger
       // allows; within a context a clash is refused), so the root index
       // leaves it out by design: no warning, which `--strict` would fail
-      // on (#7513).
-      for (const line of emitIndexFiles(outputDirectory, directory =>
-        output.claim('index.ts', directory),
+      // on (#7513). With `namespaceExports` it holds each context under its
+      // namespace, and leaves nothing out.
+      const rootNamespaces = options.namespaceExports
+        ? contextNamespaces(analysis.model.contexts)
+        : undefined;
+      for (const line of emitIndexFiles(
+        outputDirectory,
+        directory => output.claim('index.ts', directory),
+        { rootNamespaces },
       )) {
         logger.debug(line);
       }

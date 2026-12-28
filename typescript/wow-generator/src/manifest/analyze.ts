@@ -52,10 +52,15 @@ import { TextNumbers } from './textNumbers';
  * routes, and for each aggregate its `aggregate.ts`, `commandClient.ts` and
  * `queryClient.ts`.
  *
- * @param manifest - The Manifest
+ * @param document - The Manifest
+ * @param options - `emitSchemas`: the run also emits each context's
+ * `schemas.ts`, so no type takes a name it declares
  * @returns The model and the warnings it raised
  */
-export function analyzeManifest(document: ManifestDocument): {
+export function analyzeManifest(
+  document: ManifestDocument,
+  options?: { readonly emitSchemas?: boolean },
+): {
   model: ManifestModel;
   warnings: string[];
 } {
@@ -86,7 +91,7 @@ export function analyzeManifest(document: ManifestDocument): {
   const keys = [...reach.keys()].filter(
     key => types.schemaOf(key) && !types.inlined(key),
   );
-  const reserved = generatedNames(manifest);
+  const reserved = generatedNames(manifest, options);
   types.name([...keys].sort(compareNames), reserved, stateNames);
   // A type a caller sends that holds a read-only property, at any depth, is
   // declared again as its input, which leaves that property optional.
