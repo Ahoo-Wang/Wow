@@ -71,7 +71,8 @@ const WORDS = {
       `${where}, live orders while a V10 host catches up on an imported log; one run each (${runs}), on separate runners.`,
     boundNote: commit =>
       `Both runs were of \`${commit}\` with the rehearsal's instrumentation, at the earlier rule, which treats a large backlog the same after its first page.`,
-    permits: n => (n === 0 ? 'no bound' : `${n} (the default)`),
+    permits: n =>
+      n === 0 ? 'no bound' : n === 4 ? `${n} (the default)` : `${n}`,
     boundHead: sent =>
       `| Catch-up permits | Job | Failed of ${sent} | Worst second's p99 | Catch-up |`,
     where: (cpu, jdk) => `${cpu}, JDK ${jdk}`,
@@ -121,7 +122,7 @@ const WORDS = {
       `${where}，V10 主机追赶导入的日志期间的实时订单；每种设置一次运行（${runs}），在不同的 runner 上。`,
     boundNote: commit =>
       `两次运行都是 \`${commit}\` 加上演练的埋点，用的是先前的规则：它对大的积压在第一页之后的处理与现在相同。`,
-    permits: n => (n === 0 ? '不设上限' : `${n}（默认）`),
+    permits: n => (n === 0 ? '不设上限' : n === 4 ? `${n}（默认）` : `${n}`),
     boundHead: sent =>
       `| 追赶许可 | 任务 | 失败（共 ${sent}） | 最差一秒的 p99 | 追赶 |`,
     where: (cpu, jdk) => `${cpu}，JDK ${jdk}`,

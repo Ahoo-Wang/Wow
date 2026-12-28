@@ -332,9 +332,12 @@ class InstantStartSearchTest {
             // It stands where it starts, and waits its turn: it is not one its log lacks an entry for.
             runtime.positionOf(AUDIT).assert().isEqualTo(SubscriptionPosition(AUDIT, 0, 1L, 0, locating = false))
             runtime.progressOf.reading().map { it.subscription }.assert().containsExactly(LIVE)
+            runtime.catchUpWaitingPartitions(AUDIT).assert().containsExactly(0)
+            runtime.catchUpWaitingPartitions(LIVE).assert().isEmpty()
 
             permits.release()
             eventually { sequencesOf(AUDIT).size == SMALL_BACKLOG + 2 }
+            runtime.catchUpWaitingPartitions().assert().isEmpty()
             sequencesOf(AUDIT).assert().isEqualTo((2L..SMALL_BACKLOG + 3).toList())
             eventually { permits.availablePermits == 1 }
             runtime.progressOf.reading().map { it.subscription }.assert().containsExactlyInAnyOrder(LIVE, AUDIT)

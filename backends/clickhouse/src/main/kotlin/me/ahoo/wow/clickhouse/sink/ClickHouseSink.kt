@@ -15,7 +15,9 @@ package me.ahoo.wow.clickhouse.sink
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseClients
@@ -56,7 +58,8 @@ import kotlin.time.Duration.Companion.minutes
  *   inserts took 7 ms under the rc drill's load, 3,250 a minute of a few rows each, which a 2Gi ClickHouse refused
  *   (#6494). Paced, a node inserts at most once per interval per aggregate type under load, as long as an interval's
  *   commits fit that memory; an idle sink inserts at once, and a backlog, in batches that are full or fill it, at
- *   full speed.
+ *   full speed. What bounds the backlogs of a node's aggregate types together is the permits its Sinks share
+ *   ([ClickHouseSinkOptions.maxConcurrentInserts]): each insert of records, a stamp's too, holds one while it runs.
  * - **Idempotent by `ref@version`**: each insert carries a deduplication token, the record's id for a
  *   batch of one, else a digest of the batch's ids, so a retry of the same batch within the tables' deduplication
  *   window is dropped at once, the views' included. Paced, that window of 1,000 inserts covers about five minutes of
@@ -103,6 +106,8 @@ class ClickHouseSink internal constructor(
     private val processor: String = ClickHouseSinks.processorOf(ClickHouseSinkProvider.DEFAULT_GENERATION),
     /** Host checkpoint lookup, used to refuse recreating tables or views removed under an advanced checkpoint. */
     private val sinkCheckpoints: SinkCheckpoints? = null,
+    /** Held for each insert of records, shared by the node's Sinks of every aggregate type; null for no bound. */
+    private val insertPermits: Semaphore? = null,
 ) : Sink, StateSink, AccessStamps, PreparableSink {
     private val preparation = Mutex()
     private val validator = ClickHouseSinkValidator(schema, statements, ClickHouseCatalog.ADDITIVE_COLUMNS)
@@ -202,7 +207,7 @@ class ClickHouseSink internal constructor(
                 history = history,
                 includeClientFacts = includeClientFacts,
             ) { chunk, write ->
-                onTables { statements.insert(table, tokenOf(chunk), write) }
+                onTables { withInsertPermit { statements.insert(table, tokenOf(chunk), write) } }
             }
             if (recheckOnWrite) {
                 recheckOnWrite = false
@@ -268,13 +273,20 @@ class ClickHouseSink internal constructor(
         ClickHouseRows.forEachBatch(group.rows, batchSize, maxBatchBytes, { it.bytes.size.toLong() }) { chunk ->
             val token = ClickHouseAccessStamps.tokenOf(chunk, clock(), stampSeq.incrementAndGet(), instanceId)
             onTables {
-                statements.insert(table, token) { output ->
-                    chunk.forEach { output.write(it.bytes) }
+                withInsertPermit {
+                    statements.insert(table, token) { output ->
+                        chunk.forEach { output.write(it.bytes) }
+                    }
                 }
             }
         }
         pending -= if (tookAll) asked.toSet() else group.read
         return StampStep(group.rows.size, group.bytes, tookAll)
+    }
+
+    /** Runs [insert] once one of the node's [insertPermits] is free, given back however it ends. */
+    private suspend fun withInsertPermit(insert: suspend () -> Unit) {
+        if (insertPermits == null) insert() else insertPermits.withPermit { insert() }
     }
 
     private suspend fun <T> onTables(statement: suspend () -> T): T = try {

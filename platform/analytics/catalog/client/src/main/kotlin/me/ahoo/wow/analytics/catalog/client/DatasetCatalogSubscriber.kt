@@ -70,6 +70,10 @@ internal class DatasetCatalogSubscriber(
     // The names served unavailable for a publication this node could not read, none of them applied (#10158).
     private val unreadable = HashSet<DatasetName>()
 
+    // Names this subscriber put into [datasets] whose listener commit failed: retried on the next sync and still
+    // eligible for retirement/file restoration, while omitted from [applied] and LKG snapshots (#11582).
+    private val uncommitted = HashSet<DatasetName>()
+
     // Whether the LKG snapshot misses what was applied last: written again at the next sync.
     private var unsaved = false
     private val syncMutex = Mutex()
@@ -107,6 +111,12 @@ internal class DatasetCatalogSubscriber(
         private set
 
     val appliedCount: Int get() = applied.size
+
+    /** Total non-fatal [me.ahoo.wow.query.dataset.QueryDatasetListener] commit failures on [datasets]. */
+    val commitFailures: Long get() = datasets.commitFailures
+
+    /** Datasets whose latest mutation failed during listener commit, mapped to the failure class name. */
+    val failedCommits: Map<DatasetName, String> get() = datasets.failedCommits
 
     /**
      * Runs the initial startup sync; when the catalog endpoint is unreachable and a valid LKG snapshot exists on disk,
@@ -155,7 +165,9 @@ internal class DatasetCatalogSubscriber(
     /** Polls the catalog feed (full on first sync or every `reconcileInterval`, incremental otherwise); returns changes applied. */
     suspend fun sync(): Int = syncMutex.withLock {
         val now = clock.millis()
-        val full = lastFullSync == 0L || now - lastFullSync >= options.reconcileInterval.toMillis()
+        val full = lastFullSync == 0L ||
+            now - lastFullSync >= options.reconcileInterval.toMillis() ||
+            uncommitted.isNotEmpty()
         val since = if (full) null else cursor
         val read = client.fetch(since = since)
         val changes = applyFeed(read.feed, read.unread, full = full)
@@ -202,9 +214,9 @@ internal class DatasetCatalogSubscriber(
             if (applyPublication(publication)) changes++
         }
         if (full) {
-            val vanished = (applied.keys + unreadable).filter { it !in seen }
+            val vanished = (applied.keys + unreadable + uncommitted).filter { it !in seen }
             vanished.forEach { name -> if (removeCatalogDataset(name)) changes++ }
-            if (refusedByName.keys.retainAll(seen + applied.keys)) publishRefused()
+            if (refusedByName.keys.retainAll(seen + applied.keys + datasets.failedCommits.keys)) publishRefused()
         }
         return changes
     }
@@ -237,7 +249,7 @@ internal class DatasetCatalogSubscriber(
                 DatasetPrecedence.CATALOG_FIRST -> Unit
             }
         }
-        if (applied[name] == publication) {
+        if (applied[name] == publication && name !in datasets.failedCommits) {
             val reason = withheld[name]
             if (reason != null) {
                 // Refused still, whatever was refused under its name since.
@@ -275,6 +287,14 @@ internal class DatasetCatalogSubscriber(
         } catch (refused: IllegalStateException) {
             return refuse(name, refused)
         }
+        datasets.failedCommits[name]?.let { commitFailure ->
+            if (applied.remove(name) != null) unsaved = true
+            withheld.remove(name)
+            unreadable.remove(name)
+            uncommitted.add(name)
+            return refuseCommitFailure(name, commitFailure)
+        }
+        uncommitted.remove(name)
         applied[name] = publication
         withheld.remove(name)
         unreadable.remove(name)
@@ -297,15 +317,23 @@ internal class DatasetCatalogSubscriber(
         if (applied.remove(name) != null) unsaved = true
         withheld.remove(name)
         val newlyUnreadable = unreadable.add(name)
-        if (datasets[name]?.unavailable == UNREADABLE_PUBLICATION) return false
+        if (name !in datasets.failedCommits && datasets[name]?.unavailable == UNREADABLE_PUBLICATION) return false
         val dataset = datasets[name]?.withUnavailable(UNREADABLE_PUBLICATION)
             ?: PublicationCodec.unavailable(name, PublicationStorage(), UNREADABLE_PUBLICATION)
         return try {
             datasets.put(dataset)
+            if (name in datasets.failedCommits) {
+                unreadable.remove(name)
+                uncommitted.add(name)
+                return false
+            }
+            uncommitted.remove(name)
             true
         } catch (refused: IllegalArgumentException) {
+            uncommitted.remove(name)
             drop(name, refused, newlyUnreadable)
         } catch (refused: IllegalStateException) {
+            uncommitted.remove(name)
             drop(name, refused, newlyUnreadable)
         }
     }
@@ -324,11 +352,24 @@ internal class DatasetCatalogSubscriber(
             ?: PublicationCodec.unavailable(name, publication.storage, unavailableReason)
         val changed = try {
             datasets.put(dataset)
+            if (name in datasets.failedCommits) {
+                if (applied.remove(name) != null) unsaved = true
+                withheld.remove(name)
+                uncommitted.add(name)
+                return false
+            }
+            uncommitted.remove(name)
             true
         } catch (refused: IllegalArgumentException) {
             drop(name, refused, logIfAbsent = true)
         } catch (refused: IllegalStateException) {
             drop(name, refused, logIfAbsent = true)
+        }
+        if (name in datasets.failedCommits) {
+            if (applied.remove(name) != null) unsaved = true
+            withheld.remove(name)
+            uncommitted.remove(name)
+            return false
         }
         // Applied once it is withheld: a sync that failed before tries it again.
         applied[name] = publication
@@ -361,18 +402,37 @@ internal class DatasetCatalogSubscriber(
         return false
     }
 
+    private fun refuseCommitFailure(name: DatasetName, failureClass: String): Boolean {
+        if (refusedByName.put(name, failureClass) != failureClass) {
+            publishRefused()
+            logger.warn { "Dataset [$name] failed during listener commit ($failureClass); retrying on next sync." }
+        }
+        return false
+    }
+
     private fun removeCatalogDataset(name: DatasetName): Boolean {
         withheld.remove(name)
         val wasUnreadable = unreadable.remove(name)
-        if (applied.remove(name) == null && !wasUnreadable) {
-            if (refusedByName.remove(name) != null) publishRefused()
+        val wasUncommitted = uncommitted.remove(name)
+        if (applied.remove(name) == null && !wasUnreadable && !wasUncommitted) {
+            if (name !in datasets.failedCommits && refusedByName.remove(name) != null) publishRefused()
             return false
         }
         if (refusedByName.remove(name) != null) publishRefused()
         // The file's dataset of the same name, which the catalog's replaced (catalog-first), is served again (#9805).
-        val file = fileDatasets[name] ?: return datasets.remove(name)
-        datasets.put(file)
-        return true
+        val file = fileDatasets[name]
+        val changed = if (file == null) {
+            datasets.remove(name)
+        } else {
+            datasets.put(file)
+            true
+        }
+        datasets.failedCommits[name]?.let { commitFailure ->
+            if (file != null) uncommitted.add(name)
+            refuseCommitFailure(name, commitFailure)
+            return false
+        }
+        return changed
     }
 
     @Suppress("TooGenericExceptionCaught") // LKG write failure must not break live serving.

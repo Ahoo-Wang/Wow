@@ -37,8 +37,8 @@ import kotlin.time.Duration
  * which it never closes, else through one of `endpoint` and the credentials, which it closes with the sinks
  * ([ClickHouseClients.clientOf]); with neither, it fails the start naming both. Its settings, relative to its configuration (`wow.clickhouse.*`), are its [options]: the
  * connection's, `ddl` ([Ddl], `auto` by default; the host gives `wow.ddl` when it is not set), `sink.batch-size`,
- * `sink.max-batch-bytes`, `sink.insert-interval`, `sink.deduplication-window`, `sink.include-client-facts`, and each
- * aggregate type's `history.enabled` and `history.ttl` under
+ * `sink.max-batch-bytes`, `sink.insert-interval`, `sink.max-concurrent-inserts`, `sink.deduplication-window`,
+ * `sink.include-client-facts`, and each aggregate type's `history.enabled` and `history.ttl` under
  * `aggregates.<context>.<aggregate>`, which the host gives from
  * `wow.aggregates.[<context>.<aggregate>].sinks.clickhouse.history.*` ([ClickHouseSinkOptions]).
  */
@@ -61,6 +61,7 @@ class ClickHouseSinkProvider : SinkProvider {
         BATCH_SIZE,
         MAX_BATCH_BYTES,
         INSERT_INTERVAL,
+        MAX_CONCURRENT_INSERTS,
         DEDUPLICATION_WINDOW,
         GENERATION,
         INCLUDE_CLIENT_FACTS,
@@ -160,6 +161,15 @@ class ClickHouseSinkProvider : SinkProvider {
             ClickHouseSinkOptions.DEFAULT_INSERT_INTERVAL,
         )
 
+        /** The most inserts a node runs at once across the Sinks of all aggregate types; 0 bounds none. */
+        @JvmField
+        val MAX_CONCURRENT_INSERTS: ProviderOption.Defaulted<Int> = ProviderOption.int(
+            "sink.max-concurrent-inserts",
+            "the most ClickHouse INSERT requests a node runs across all aggregate Sinks at once; 0 bounds none. " +
+                "Lower it during large multi-service backfills to protect shared ClickHouse capacity.",
+            ClickHouseSinkOptions.DEFAULT_MAX_CONCURRENT_INSERTS,
+        )
+
         /** How many recent inserts each table remembers to drop a retried one. */
         @JvmField
         val DEDUPLICATION_WINDOW: ProviderOption.Defaulted<Int> = ProviderOption.int(
@@ -245,6 +255,7 @@ class ClickHouseSinkProvider : SinkProvider {
                 deduplicationWindow = atLeast(config, DEDUPLICATION_WINDOW, 1),
                 aggregates = aggregates(config),
                 includeClientFacts = config.settings.option(INCLUDE_CLIENT_FACTS),
+                maxConcurrentInserts = atLeast(config, MAX_CONCURRENT_INSERTS, 0),
             )
         }
 

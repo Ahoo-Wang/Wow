@@ -88,8 +88,8 @@ import kotlin.time.toKotlinDuration
  *   [KnownAggregates] of the sources' snapshots (plus the host's own Manifest aggregates for dataset name checks); the [DatasetSources] a dataset's definition is checked against,
  *   the sources' latest states; and the [CatalogWatcher] that syncs what changed every
  *   `wow.analytics.catalog.refresh-interval` with its `catalogWatch` health component (covering both watchers),
- *   unless `wow.analytics.catalog.watch.enabled=false`. Of the nodes running each watcher, one holds its lease
- *   ([acquireWatchLease]).
+ *   unless `wow.analytics.catalog.watch.enabled=false`; the inserters' own component, `catalogInserters`, is there
+ *   either way. Of the nodes running each watcher, one holds its lease ([acquireWatchLease]).
  * - The datasets (-2): the [DatasetWarehouse] their versions' views are created in, on the same
  *   ClickHouse server ([DatasetWarehouse.NONE] without one), the [DatasetPolicy] of `wow.analytics.catalog.datasets.*`,
  *   the [DatasetUpgradeRecompiler] that has every published version compiled again after a start, and, unless
@@ -329,14 +329,18 @@ class AnalyticsCatalogConfiguration {
 
     /**
      * `datasetPublications`: out of service until the node read the datasets' publications once, then `DEGRADED` while
-     * the last read failed (the node goes on serving the versions it has). `lastError` is the failure's class.
+     * the last read failed (the node goes on serving the versions it has) or a listener has not followed a dataset's
+     * last change (`failedCommits`, by dataset). Each failure is named by its class.
      */
     @Bean
     @ConditionalOnProperty(prefix = DATASETS, name = ["serving.enabled"], matchIfMissing = true)
     fun datasetPublicationsHealthIndicator(watcher: DatasetPublicationWatcher): HealthIndicator = HealthIndicator {
         val lastError = watcher.lastError
+        val failedCommits = watcher.failedCommits
+        val commitFailures = watcher.commitFailures
         val builder = if (watcher.synced) {
-            val serving = if (lastError == null) Health.up() else Health.status(DEGRADED)
+            val degraded = lastError != null || failedCommits.isNotEmpty()
+            val serving = if (degraded) Health.status(DEGRADED) else Health.up()
             serving.withDetail("lastSuccess", Instant.ofEpochMilli(watcher.lastSuccess).toString())
             val refused = watcher.refused
             if (refused.isNotEmpty()) {
@@ -347,6 +351,12 @@ class AnalyticsCatalogConfiguration {
             Health.outOfService().withDetail("reason", "the datasets' publications were never read")
         }
         lastError?.let { builder.withDetail("lastError", it) }
+        if (commitFailures > 0 || failedCommits.isNotEmpty()) {
+            builder.withDetail("commitFailures", commitFailures)
+        }
+        if (failedCommits.isNotEmpty()) {
+            builder.withDetail("failedCommits", failedCommits.mapKeys { it.key.toString() }.toSortedMap())
+        }
         builder.build()
     }
 
@@ -362,6 +372,18 @@ class AnalyticsCatalogConfiguration {
         inserters: ObjectProvider<CatalogInserterWatcher>,
     ): HealthIndicator = HealthIndicator {
         catalogWatchHealth(watcher.healthSnapshot(), inserters.ifAvailable?.healthSnapshot())
+    }
+
+    /**
+     * `catalogInserters`: `DEGRADED` (never `DOWN`) while the ClickHouse insert grants cannot be read, untrusted
+     * accounts may insert into a `wow_catalog`, or a configured database's `wow_catalog` is hidden or cannot be probed;
+     * `UP` otherwise. Present wherever the [CatalogInserterWatcher] is, whatever `watch.enabled` says.
+     */
+    @Bean
+    @OptIn(WowSpi::class)
+    @ConditionalOnProperty(prefix = ClickHouseClients.PREFIX, name = ["endpoint"])
+    fun catalogInsertersHealthIndicator(inserters: CatalogInserterWatcher): HealthIndicator = HealthIndicator {
+        catalogInsertersHealth(inserters.healthSnapshot())
     }
 
     @Bean
@@ -464,6 +486,12 @@ class AnalyticsCatalogConfiguration {
                     inserters.hiddenCatalogDatabases.isNotEmpty() ||
                     inserters.failingCatalogDatabases.isNotEmpty()
                 )
+
+        internal fun catalogInsertersHealth(inserters: CatalogInserterWatcher.HealthSnapshot): Health {
+            val builder = if (isInsertersDegraded(inserters)) Health.status(DEGRADED) else Health.up()
+            appendInsertersHealth(builder, inserters)
+            return builder.build()
+        }
 
         internal fun catalogWatchHealth(
             watch: CatalogWatcher.HealthSnapshot,

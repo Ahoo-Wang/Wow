@@ -24,6 +24,7 @@ import me.ahoo.wow.observability.OtelQueryObserver
 import me.ahoo.wow.observability.ParkedMetrics
 import me.ahoo.wow.observability.QueryLimitMetrics
 import me.ahoo.wow.observability.TracingTopicProducer
+import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.store.QueryStores
 import me.ahoo.wow.runtime.node.NodeSampler
@@ -60,7 +61,8 @@ import org.springframework.core.env.Environment
  *   are spans, in the trace each request, entry or message carries, with the commit latency, subscription lag and
  *   timer delay as timers.
  * - **Queries**: an [OtelQueryObserver] among the [QueryObserver]s the query plane takes: a span and a timer each;
- *   and the stores' query bulkheads ([QueryLimitMetrics]): their limits, write pressure and decreases.
+ *   the stores' query bulkheads ([QueryLimitMetrics]): their limits, write pressure, decreases and failed evaluations;
+ *   and the datasets' changes a listener failed to commit.
  * - **Kafka produce**: every [TopicProducer] bean (Kafka's) is wrapped in a [TracingTopicProducer]: a span per send.
  * - **Parked entries**: a [ParkedMetrics] among the [ParkedNotifier]s the node takes; and [NodeMetrics], which samples
  *   every `wow.node.sample-interval` how many entries each subscription has parked and where each
@@ -107,15 +109,18 @@ class ObservabilityAutoConfiguration {
 
     /**
      * The meters of the stores' query bulkheads: each one's limit and, of those that adapt, the write
-     * pressure and the limit's decreases, registered once every bean exists, when the node queries its stores.
+     * pressure, the limit's decreases and its failed evaluations, when the node queries its stores; and of the datasets'
+     * failed commits, when it serves datasets. Registered once every bean exists.
      */
     @Bean
     @InternalWowApi
     fun wowQueryLimitMetrics(
         stores: ObjectProvider<QueryStores>,
+        datasets: ObjectProvider<QueryDatasets>,
         meters: ObjectProvider<MeterRegistry>,
     ): SmartInitializingSingleton = SmartInitializingSingleton {
         stores.ifAvailable?.let { QueryLimitMetrics.register(it.all, it.limits, meters.orGlobal()) }
+        datasets.ifAvailable?.let { QueryLimitMetrics.registerDatasets(it, meters.orGlobal()) }
     }
 
     companion object {

@@ -14,14 +14,25 @@
 package me.ahoo.wow.spring.boot.observability
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ServiceInfo
+import me.ahoo.wow.query.admission.AdaptiveQueryLimit
+import me.ahoo.wow.query.admission.AdaptiveQueryLimits
+import me.ahoo.wow.query.admission.QueryBulkhead
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetChange
+import me.ahoo.wow.query.dataset.QueryDatasetListener
+import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.store.QueryStores
 import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.cluster.Refusal
 import me.ahoo.wow.runtime.health.NodeHealth
 import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.store.WritePressure
+import me.ahoo.wow.spi.store.WritePressureSample
 import me.ahoo.wow.spring.boot.WowPropertiesConfiguration
 import org.junit.jupiter.api.Test
 import org.springframework.boot.LazyInitializationBeanFactoryPostProcessor
@@ -29,6 +40,7 @@ import org.springframework.boot.SpringApplication
 import org.springframework.boot.actuate.endpoint.annotation.Endpoint
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.health.contributor.CompositeHealthContributor
+import org.springframework.boot.health.contributor.Health
 import org.springframework.boot.health.contributor.HealthIndicator
 import org.springframework.boot.health.contributor.Status
 import org.springframework.boot.test.context.FilteredClassLoader
@@ -186,6 +198,104 @@ class HealthAutoConfigurationTest {
             val absent = environment()
             processor.postProcessEnvironment(absent, application)
             absent.propertySources.contains(HealthGroupsEnvironmentPostProcessor.SOURCE).assert().isFalse()
+        }
+    }
+
+    @Test
+    fun `queriesHealth should report DEGRADED with evaluation failure details when adaptive limit evaluation fails`() {
+        val bulkhead = QueryBulkhead("primary", maxConcurrent = 4)
+        val limit = AdaptiveQueryLimit(
+            bulkhead = bulkhead,
+            pressure = WritePressure { throw IllegalStateException("secret pressure store boom") },
+        )
+        val limits = AdaptiveQueryLimits(listOf(limit))
+        limits.evaluate()
+        limits.close()
+
+        val stores = QueryStores(bulkheads = mapOf("primary" to bulkhead), limits = listOf(limit))
+        val health = HealthAutoConfiguration.queriesHealth(stores)
+        health.status.assert().isEqualTo(HealthAutoConfiguration.DEGRADED)
+        @Suppress("UNCHECKED_CAST")
+        val primary = health.details["primary"] as Map<String, Any?>
+        primary["evaluationFailures"].assert().isEqualTo(1L)
+        primary["lastEvaluationFailure"].assert().isEqualTo(IllegalStateException::class.java.name)
+        health.details.toString().assert().doesNotContain("secret pressure store boom")
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun Health.store(name: String): Map<String, Any?> = details[name] as Map<String, Any?>
+
+    @Test
+    fun `queriesHealth should be UP again once the adaptive limit is evaluated, and keep the count of its failures`() {
+        var failing = true
+        val bulkhead = QueryBulkhead("primary", maxConcurrent = 4)
+        val limit = AdaptiveQueryLimit(
+            bulkhead = bulkhead,
+            pressure = WritePressure {
+                check(!failing) { "secret pressure store boom" }
+                WritePressureSample.NONE
+            },
+        )
+        val limits = AdaptiveQueryLimits(listOf(limit))
+        val stores = QueryStores(bulkheads = mapOf("primary" to bulkhead), limits = listOf(limit))
+        HealthAutoConfiguration.queriesHealth(stores, limits).let { health ->
+            health.status.assert().isEqualTo(Status.UP)
+            health.store("primary")["evaluationFailures"].assert().isEqualTo(0L)
+            health.details.keys.assert().containsExactly("primary")
+        }
+        limits.evaluate()
+        HealthAutoConfiguration.queriesHealth(stores, limits).status.assert()
+            .isEqualTo(HealthAutoConfiguration.DEGRADED)
+
+        failing = false
+        limits.evaluate()
+        limits.close()
+        HealthAutoConfiguration.queriesHealth(stores, limits).let { health ->
+            health.status.assert().isEqualTo(Status.UP)
+            health.store("primary")["evaluationFailures"].assert().isEqualTo(1L)
+            health.store("primary").containsKey("lastEvaluationFailure").assert().isFalse()
+        }
+    }
+
+    @Test
+    fun `the queries component should be DEGRADED while a listener has not followed a dataset's last change`() {
+        var failing = true
+        val datasets = QueryDatasets()
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun apply(change: QueryDatasetChange) = check(!failing) { "secret gateway failure" }
+            },
+        )
+        val sales = QueryDataset.of(DatasetName.of("shop", "sales")) {
+            tenant("tenant_id")
+            field("tenant_id") {}
+        }
+        // A node that serves datasets and queries no store has the component too.
+        runner.withBean(QueryDatasets::class.java, { datasets }).run { context ->
+            val wow = context.getBean(HealthAutoConfiguration.WOW_CONTRIBUTOR, CompositeHealthContributor::class.java)
+            val queries = wow.getContributor(HealthAutoConfiguration.QUERIES) as HealthIndicator
+            queries.health()!!.let { health ->
+                health.status.assert().isEqualTo(Status.UP)
+                health.details.assert().isEmpty()
+            }
+
+            datasets.put(sales)
+            queries.health()!!.let { health ->
+                health.status.assert().isEqualTo(HealthAutoConfiguration.DEGRADED)
+                health.details.assert().isEqualTo(
+                    mapOf(
+                        "datasetCommitFailures" to 1L,
+                        "failedDatasetCommits" to mapOf("shop.sales" to IllegalStateException::class.java.name),
+                    ),
+                )
+            }
+
+            failing = false
+            datasets.put(sales)
+            queries.health()!!.let { health ->
+                health.status.assert().isEqualTo(Status.UP)
+                health.details.assert().isEqualTo(mapOf("datasetCommitFailures" to 1L))
+            }
         }
     }
 

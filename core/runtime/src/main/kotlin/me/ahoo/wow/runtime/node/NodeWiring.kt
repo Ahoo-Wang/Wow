@@ -93,13 +93,22 @@ internal class NodeWiring(
         Dispatchers.Default + fatals.contextOf(component, name)
 
     /**
-     * The node's permits of partitions reading behind their head, which every subscription runtime of the node shares
-     * ([me.ahoo.wow.runtime.subscription.SubscriptionOptions.maxCatchUps]); null when it bounds none.
+     * The node's permits of log partitions reading behind their head, which the runtimes of all its contexts' log
+     * groups share ([me.ahoo.wow.runtime.subscription.SubscriptionOptions.maxCatchUps]); null when it bounds none.
      */
-    val catchUps: Semaphore? = options.subscription.maxCatchUps.takeIf { it > 0 }?.let { Semaphore(it) }
+    val logCatchUps: Semaphore? = catchUpPermits()
 
-    /** Node-wide permits for background instant-start searches, separate from [catchUps] so searches never starve them. */
-    val startSearches: Semaphore? = options.subscription.maxCatchUps.takeIf { it > 0 }?.let { Semaphore(it) }
+    /**
+     * The node's permits of topic partitions reading behind their head: other contexts' published streams, receipts and
+     * command intakes. Apart from [logCatchUps], so neither a slow topic nor a log's backlog holds the other back.
+     */
+    val topicCatchUps: Semaphore? = catchUpPermits()
+
+    /** Node-wide permits for background instant-start searches, of logs and topics alike: no catch-up waits for one. */
+    val startSearches: Semaphore? = catchUpPermits()
+
+    private fun catchUpPermits(): Semaphore? =
+        options.subscription.maxCatchUps.takeIf { it > 0 }?.let { Semaphore(it) }
 
     /** The heap the records of the node's sinks take together, of every context. */
     val sinkHeap: SinkHeap = SinkHeap()

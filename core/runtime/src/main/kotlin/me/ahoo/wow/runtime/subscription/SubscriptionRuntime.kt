@@ -99,8 +99,8 @@ class SubscriptionRuntime internal constructor(
      */
     private val cutover: CheckpointGroup? = null,
     /**
-     * The node's permits of partitions reading behind their head ([SubscriptionOptions.maxCatchUps]), which every
-     * runtime of the node shares; null for no bound.
+     * The node's permits of partitions reading behind their head ([SubscriptionOptions.maxCatchUps]), shared by the
+     * node's runtimes that read a log, and apart from them by those that read a topic; null for no bound.
      */
     private val catchUps: Semaphore? = null,
     /** Node-wide permits for background instant-start searches ([StartSearches]), shared across runtimes. */

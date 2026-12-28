@@ -682,6 +682,26 @@ class DatasetPublicationWatcherTest {
             }
         }
 
+    @Test
+    fun `a QueryDatasetListener commit failure should degrade datasetPublications health instead of reporting UP`():
+        Unit = runBlocking {
+        datasets.listen(
+            object : QueryDatasetListener {
+                override fun apply(change: QueryDatasetChange) = Unit
+
+                override fun prepare(change: QueryDatasetChange): () -> Unit = {
+                    throw IllegalStateException("secret gateway commit failure")
+                }
+            },
+        )
+        rows = listOf(row("orders", 1, at = now))
+        watcher.sync()
+        val health = AnalyticsCatalogConfiguration().datasetPublicationsHealthIndicator(watcher).health(true)!!
+        health.status.assert().isEqualTo(AnalyticsCatalogConfiguration.DEGRADED)
+        health.details.toString().assert().doesNotContain("secret gateway commit failure")
+        watcher.refused.keys.assert().contains(DatasetName.of("shop", "orders"))
+    }
+
     private fun artifact(name: String, version: Int, context: String = "shop") = DatasetArtifact(
         context = context,
         name = name,

@@ -84,6 +84,8 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 | `wow.query.limit.current` | Gauge | `wow.store` | 存储当前的并发查询上限 |
 | `wow.query.pressure` | Gauge | `wow.store` | 自适应上限处于压力之下期间为 1 |
 | `wow.query.limit.decreases` | Counter | `wow.store` | 自适应上限下调的次数 |
+| `wow.query.limit.evaluation_failures` | Counter | `wow.store` | 自适应上限的周期评估失败的次数：在下一次评估成功之前，上限保持不变，`queries` 健康组件为 `DEGRADED` |
+| `wow.query.dataset.commit_failures` | Counter | | 监听器（例如数据集网关）提交数据集变更（运行时加入、替换或移除）失败的次数：在该数据集之后的变更提交成功之前，查询的健康组件为降级状态并列出该数据集 |
 
 节点的 Gauge，即执行器、追加队列和订阅的 Gauge，每隔 `wow.node.sample-interval`（10 s）采样一次；对象已不存在的 Gauge，例如已经移到另一个节点的订阅，会被移除。某次采样读不到的 Gauge，即账本的计数或日志的头部读取失败或超过读取超时，会保持上一次的值，直到之后的采样重新读到；读取开始失败时节点记录一条警告，恢复读取时再记录一行。查询上限的 Gauge，`wow.query.limit.current` 和 `wow.query.pressure`，是实时读取的。
 
@@ -97,7 +99,7 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 | `wow.analytics.catalog.datasets.publication.lag` | Gauge | | 节点应用的最新一次发布从发布到提供所用的时间 |
 | `wow.analytics.catalog.datasets.refused` | Gauge | | 节点拒绝提供服务的已发布数据集数量 |
 
-启用仓库监听（`wow.analytics.catalog.watch.enabled`）时，它的 `catalogWatch` 健康组件报告 `watching`（持有 `#analytics-catalog-watch` 租约的节点为 `true`，巡检成功后附带 `lastSuccess`；备节点在待命期间为 `false` 且不带 `lastSuccess`；在首次巡检完成前或租约存储不可读期间，所有节点均报告 `watching=true`，后者同时以 `DEGRADED` 将全部配置库列入 `failingDatabases`），并在任意数据库或表同步失败、无法读取 ClickHouse 插入权限、配置库的 `wow_catalog` 无权可见（`hiddenCatalogDatabases`）或存在性探测失败（`failingCatalogDatabases`），或存在不受信任的账号可向 `wow_catalog` 插入时报告 `DEGRADED`（从不 `DOWN`），其余情况报告 `UP`。ClickHouse 插入权限审计监视器（`CatalogInserterWatcher`）独立于 `watch.enabled`，仅在持有 `#analytics-catalog-inserters` 租约的单节点上运行。
+启用仓库监听（`wow.analytics.catalog.watch.enabled`）时，它的 `catalogWatch` 健康组件报告 `watching`（持有 `#analytics-catalog-watch` 租约的节点为 `true`，巡检成功后附带 `lastSuccess`；备节点在待命期间为 `false` 且不带 `lastSuccess`；在首次巡检完成前或租约存储不可读期间，所有节点均报告 `watching=true`，后者同时以 `DEGRADED` 将全部配置库列入 `failingDatabases`），并在任意数据库或表同步失败、无法读取 ClickHouse 插入权限、配置库的 `wow_catalog` 无权可见（`hiddenCatalogDatabases`）或存在性探测失败（`failingCatalogDatabases`），或存在不受信任的账号可向 `wow_catalog` 插入时报告 `DEGRADED`（从不 `DOWN`），其余情况报告 `UP`。ClickHouse 插入权限审计监视器（`CatalogInserterWatcher`）独立于 `watch.enabled`，仅在持有 `#analytics-catalog-inserters` 租约的单节点上运行；只要设置了 `wow.clickhouse.endpoint`，就有它的 `catalogInserters` 健康组件：无法读取插入权限（`grantsReadable`、`grantsError`）、存在不受信任的账号可向 `wow_catalog` 插入（`untrustedInserterDatabases`），或配置库的 `wow_catalog` 无权可见或存在性探测失败（`hiddenCatalogDatabases`、`failingCatalogDatabases`）时报告 `DEGRADED`（从不 `DOWN`），其余情况报告 `UP`。提供数据集时，若有监听器未能跟上某个数据集最近一次变更，`datasetPublications` 健康组件同样报告 `DEGRADED`：`failedCommits` 列出这些数据集及失败的异常类名，`commitFailures` 是失败的次数。
 
 ## Span {#spans}
 
@@ -136,12 +138,12 @@ tracer 名为 `me.ahoo.wow`，版本为 Wow 的版本。从到达的东西开始
 | `secondaryStores` | `wow.health.stores.*`：`down-after`、`window`（不计入就绪） |
 | `ownership` | `wow.health.ownership.*`：`handover-grace` |
 | `topics` | `wow.health.topics.*`：`required`；命令主题的分区数与日志不同时为 `DEGRADED`（从不 `DOWN`），并带 `partitions`、`expectedPartitions` 和 `since` |
-| `subscriptions` | `wow.health.subscriptions.*`：`lag-degraded-at`、`parked-degraded-at`；停滞的分区：订阅的 stalled-after（[配置](./configuration#wow-subscription)） |
+| `subscriptions` | `wow.health.subscriptions.*`：`lag-degraded-at`、`parked-degraded-at`；停滞的分区：订阅的 stalled-after（[配置](./configuration#wow-subscription)）；`catchUpWaitingPartitions`（有分区等待时才出现在组件与各订阅上）：正在排队等待追赶的分区数（订阅的 `max-catch-ups`），仅排队不会降级 |
 | `schedules` | 本节点持续重试未声明的 `SYSTEM` 或 `TENANT` 任务触发时为 `DEGRADED`（从不 `DOWN`，不计入就绪；`unknownJobs` 列 `<context>.<job>`） |
 | `loops` | `wow.health.stores.*`：`down-after`、`window`；某个后台循环的每一轮都在失败时为 `DEGRADED`（从不 `DOWN`，不计入就绪；`<component>/<name>/<loop>` 带 `failingMillis`、`failures`、`lastError`） |
 | `sinks` | 节点运行 Sink 时出现；某个 Sink 未准备完成、有表的 `wow_catalog` 行未能写入，或被更新写入者替换的 `_state_flat` 视图缺少当前版本期望的列（不计入就绪检查）时为 `DEGRADED`（从不 `DOWN`） |
 | `executor` | `wow.health.executor.*`：`saturation` |
 | `liveness` | `wow.health.liveness.*`：`stall-timeout` |
-| `queries` | 始终为 `UP`：供读取的每个存储的查询上限及其压力 |
+| `queries` | 每个存储的查询上限及其压力；自适应上限最近一次评估失败（`lastEvaluationFailure`，次数见 `evaluationFailures`），或有监听器未能跟上某个数据集最近一次变更（`failedDatasetCommits` 按数据集列出，次数见 `datasetCommitFailures`）时为 `DEGRADED`（从不 `DOWN`，不计入就绪），均只给出失败的异常类名 |
 
 `DEGRADED` 从不改变分组的状态。[健康](../operate/observability#health)说明每个组件何时为 down 或 degraded，以及哪些会让就绪或存活检查失败。处于待机的节点把它的租约分组和 topic 报告为 `standby`，而不是 down。

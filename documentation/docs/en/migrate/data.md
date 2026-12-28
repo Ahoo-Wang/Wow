@@ -258,7 +258,7 @@ Once initial `import` finishes and `tail` catches up, run full `compare` and `sn
 1. **Stop 9.x writers and compensation** after draining all 9.x consumer groups (step 3).
 2. **Final pass:** Stop `tail`, then run `import --final` (one final tail pass plus fresh walks of reservations and compensation executions). If `tail` did not run continuously, `import --final` refuses without writing—run `import --restart` instead.
 3. **Delta `compare` and `snapshot`** (steps 5 and 6) over what changed since the dual run.
-4. **Activate every V10 node** via `POST /wow/node/activate` on the internal port (`Wow-Service: <service>`, body `{"by": "...", "reason": "..."}`; check status via `GET /wow/node/standby`). Commands are admitted as lease groups join; projections catch up afterward at most [`wow.subscription.max-catch-ups`](../reference/configuration) (2) partitions at a time so live commands keep store headroom.
+4. **Activate every V10 node** via `POST /wow/node/activate` on the internal port (`Wow-Service: <service>`, body `{"by": "...", "reason": "..."}`; check status via `GET /wow/node/standby`). Commands are admitted as lease groups join; projections catch up afterward at most [`wow.subscription.max-catch-ups`](../reference/configuration) (4) partitions at a time so live commands keep store headroom.
 5. **Switch traffic and move external consumers**, and remove `wow.node.standby` from the configuration before scaling out or the next release ([Standby for a migration's cut-over](../operate/topology#standby-for-a-migrations-cut-over); [The online switch](./cutover#the-online-switch)).
 
 ## Roll back

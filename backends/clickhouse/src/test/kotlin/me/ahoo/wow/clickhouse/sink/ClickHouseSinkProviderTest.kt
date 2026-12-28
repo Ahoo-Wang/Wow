@@ -151,4 +151,23 @@ class ClickHouseSinkProviderTest {
         }
         verify(exactly = 0) { sharedClient.close() }
     }
+
+    @Test
+    fun `sink provider should declare max-concurrent-inserts option for backfill pacing`() {
+        provider.options.map { it.key }.assert().contains("sink.max-concurrent-inserts")
+    }
+
+    @Test
+    fun `the concurrent inserts are bounded by none unless set, and never by less than none`() {
+        ClickHouseSinkProvider.options(config("endpoint" to "http://c:8123")).maxConcurrentInserts.assert().isZero()
+        ClickHouseSinkProvider.options(config("sink.max-concurrent-inserts" to "2")).maxConcurrentInserts
+            .assert().isEqualTo(2)
+        ClickHouseSinkProvider.options(config("sink.max-concurrent-inserts" to "0")).maxConcurrentInserts
+            .assert().isZero()
+        assertThrows<WowConfigurationException> {
+            ClickHouseSinkProvider.options(config("sink.max-concurrent-inserts" to "-1"))
+        }.key.assert().isEqualTo("wow.clickhouse.sink.max-concurrent-inserts")
+        assertThrows<IllegalArgumentException> { ClickHouseSinkOptions(maxConcurrentInserts = -1) }
+            .message.assert().contains("never negative")
+    }
 }

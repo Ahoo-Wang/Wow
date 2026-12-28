@@ -159,6 +159,35 @@ tests:
             path: /actuator/health/liveness
             port: http
 
+  - it: gives each probe longer than Kubernetes' one second to answer, unless the values say otherwise
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.timeoutSeconds
+          value: 3
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.timeoutSeconds
+          value: 3
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.timeoutSeconds
+          value: 3
+
+  - it: takes the probes' timeouts from the values
+    template: templates/deployment.yaml
+    set:
+      probes.readiness.timeoutSeconds: 4
+      probes.liveness.timeoutSeconds: 8
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.timeoutSeconds
+          value: 4
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.timeoutSeconds
+          value: 8
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.timeoutSeconds
+          value: 3
+
   - it: tags the image with the chart's appVersion unless given a tag, and pins a digest over both
     template: templates/deployment.yaml
     chart:

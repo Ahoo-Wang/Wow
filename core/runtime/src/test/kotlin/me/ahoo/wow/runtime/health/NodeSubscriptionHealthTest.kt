@@ -407,6 +407,56 @@ class NodeSubscriptionHealthTest : NodeHealthFixtures() {
     }
 
     @Test
+    fun `the partitions waiting for a catch-up permit are counted, degrading nothing, until they hold one or stop (#11569)`():
+        Unit = runBlocking {
+        val log = InMemoryEventLog(1)
+        repeat(SMALL_BACKLOG + 1) { appendTo(log, it + 1) }
+        val permits = Semaphore(1).also { it.acquire() }
+        val runtime = SubscriptionRuntime(
+            testGroup("group"),
+            log,
+            InMemoryCheckpointStore(),
+            InMemoryFailureLedger(),
+            listOf(
+                Subscription("projector", SubscriptionFilter(BANK)) {},
+                Subscription("live", SubscriptionFilter(BANK), StartFrom.END) {},
+            ),
+            testOptions(),
+            catchUps = permits,
+        )
+        val health =
+            SubscriptionsHealth(HealthOptions(), Clock.systemUTC(), { 2L }, { it.paused() }, { it.stalled() })
+        fun shown() = health.of(listOf(runtime), NodeSample(1L, emptyMap(), emptyMap(), null, emptySet(), emptySet()))
+        fun ComponentHealth.waiting() = details["catchUpWaitingPartitions"]
+        fun ComponentHealth.of(subscription: String) = components.single().component(subscription)!!
+
+        runtime.start()
+        try {
+            shown().details.containsKey("catchUpWaitingPartitions").assert().isFalse()
+            runtime.startPartition(0)
+            eventually { shown().waiting() == 1 }
+            shown().let {
+                it.status.assert().isEqualTo(HealthStatus.UP)
+                it.details.containsKey("sampledMillis").assert().isTrue()
+                it.of("projector").waiting().assert().isEqualTo(1)
+                // It reads on beside the one that waits.
+                it.of("live").details.containsKey("catchUpWaitingPartitions").assert().isFalse()
+            }
+
+            runtime.stopPartition(0)
+            shown().details.containsKey("catchUpWaitingPartitions").assert().isFalse()
+
+            runtime.startPartition(0)
+            eventually { shown().of("projector").waiting() == 1 }
+            permits.release()
+            eventually { shown().waiting() == null }
+            shown().of("projector").details.containsKey("catchUpWaitingPartitions").assert().isFalse()
+        } finally {
+            runtime.stop()
+        }
+    }
+
+    @Test
     fun `a PreparableSink still preparing is not reported as waiting (#10643)`(): Unit = runBlocking {
         val log = InMemoryEventLog(1)
         appendTo(log, 1)

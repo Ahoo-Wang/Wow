@@ -108,7 +108,6 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
     private val queries = wiring.queries
     private val peerEvents = wiring.peerEvents
     private val notifiers = wiring.notifiers
-    private val catchUps = wiring.catchUps
     private val classification = wiring.classification
     private val inFlight = wiring.inFlight
     private val timerLoop = wiring.timerLoop
@@ -141,7 +140,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
                 clock = clock,
                 tellsOrphans = false, // The log group's runtime has the group's name and tells its orphans.
                 shown = { incarnation.shown },
-                catchUps = catchUps,
+                catchUps = wiring.topicCatchUps,
                 startSearches = wiring.startSearches,
                 fatals = fatals,
             ).also { runtime -> incarnation.reads = { runtime.subscriptionIds.isNotEmpty() } }
@@ -380,7 +379,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             classification = classification,
             clock = clock,
             cutover = CheckpointGroup.of(ImportCutover.groupOf(context)),
-            catchUps = catchUps,
+            catchUps = wiring.logCatchUps,
             startSearches = wiring.startSearches,
             fatals = fatals,
             covering = part.covering,

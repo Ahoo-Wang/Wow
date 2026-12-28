@@ -113,8 +113,8 @@ internal class SubscriptionProgress(
 
     /**
      * [positions], in the partitions of its context's log this runtime reads now. None of a topic (waiting health
-     * tracks log partitions only, #10643); nor of a partition held back, waiting for a catch-up permit or stopping;
-     * nor of a subscription there that still looks for its start ([PartitionRunner.readsFor]), nor of an unprepared
+     * tracks log partitions only, #10643); nor of a partition held back or stopping; nor of a subscription there that
+     * waits for a catch-up permit or still looks for its start ([PartitionRunner.readsFor]), nor of an unprepared
      * [me.ahoo.wow.spi.sink.PreparableSink] still waiting for `prepare()` to succeed, each of which stands still though
      * its log lacks nothing (#10643).
      */
@@ -145,7 +145,26 @@ internal class SubscriptionProgress(
                 directory.keys.mapNotNull { restart.failures.of(it, partition, now) }
             }
     }
+
+    /** Partitions run here where any subscription waits now for a catch-up permit. */
+    fun catchUpWaitingPartitions(): Set<Int> = catchUpWaiting { it.waitingForCatchUp }.toSet()
+
+    /** Partitions run here where [subscription] waits now for a catch-up permit, in order. */
+    fun catchUpWaitingPartitions(subscription: String): List<Int> =
+        catchUpWaiting { subscription in it.catchUpWaitingWorkers() }.sorted()
+
+    private fun catchUpWaiting(waits: (PartitionRunner) -> Boolean): List<Int> =
+        running()?.partitions?.values?.filter { waits(it.runner) }?.map { it.partition }.orEmpty()
 }
+
+/** The partitions run here waiting now for a catch-up permit; empty while the runtime is stopped. */
+@InternalWowApi
+fun SubscriptionRuntime.catchUpWaitingPartitions(): Set<Int> = progressOf.catchUpWaitingPartitions()
+
+/** The partitions run here where [subscription] waits now for a catch-up permit, in order. */
+@InternalWowApi
+fun SubscriptionRuntime.catchUpWaitingPartitions(subscription: String): List<Int> =
+    progressOf.catchUpWaitingPartitions(subscription)
 
 /**
  * Where [subscription] stands in [partition] of its source: every entry up to the sequence [watermark] is complete,

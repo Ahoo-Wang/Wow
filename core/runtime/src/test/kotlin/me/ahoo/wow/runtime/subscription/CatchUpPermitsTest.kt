@@ -29,8 +29,11 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.sink.PreparableSink
+import me.ahoo.wow.spi.subscription.Checkpoint
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -38,7 +41,8 @@ import kotlin.time.Duration.Companion.milliseconds
  * [SMALL_BACKLOG] or less, as a hand-over leaves it, reads at once and never waits for another's catch-up (#6407). One
  * further behind waits for a permit before its first entry, then takes every entry. The backlog is measured at the head
  * the partition opened behind: entries committed after it do not count. A partition gives its permit back once its
- * subscriptions have taken the entries up to that head, or have paused on a systemic failure.
+ * subscriptions have taken the entries up to that head, or have paused on a systemic failure. Only the subscriptions
+ * that far behind wait, together and shown as waiting: the partition's others read on meanwhile (#11569).
  */
 class CatchUpPermitsTest {
     private val log = InMemoryEventLog(partitions = 2)
@@ -355,6 +359,264 @@ class CatchUpPermitsTest {
                 runtime.stop()
             }
         }
+
+    @Test
+    fun `an already-caught-up subscription should process live events immediately while catch-up permits are saturated`():
+        Unit = runBlocking {
+        val (zero, one) = idsIn(0, SMALL_BACKLOG + ENTRIES) to idsIn(1, SMALL_BACKLOG + ENTRIES + 1)
+        val backlogOne = one.dropLast(1)
+        val liveOneId = one.last()
+        (zero + backlogOne).forEach { appender.append(it) }
+
+        val holdZero = CompletableDeferred<Unit>()
+        val checkpoints = InMemoryCheckpointStore()
+        // Partition 1 already has a caught-up live subscription, alongside a lagging backfill subscription at cursor 0.
+        checkpoints.saveAll(testGroup("group"), listOf(Checkpoint.of("live", 1, backlogOne.size.toLong())))
+
+        val liveHandled = Handled()
+        val backfillHandled = Handled()
+        val runtime = SubscriptionRuntime(
+            testGroup("group"),
+            log,
+            checkpoints,
+            InMemoryFailureLedger(),
+            listOf(
+                Subscription("live", SubscriptionFilter("shop")) { entry ->
+                    if (entry.ref.id == zero.first()) holdZero.await()
+                    liveHandled.record(entry)
+                },
+                Subscription("backfill", SubscriptionFilter("shop")) { entry ->
+                    backfillHandled.record(entry)
+                },
+            ),
+            testOptions(maxInFlight = 2),
+            catchUps = permits,
+        )
+        runtime.start()
+        try {
+            // Partition 0 holds the sole catch-up permit.
+            runtime.startPartition(0)
+            eventually { permits.availablePermits == 0 }
+
+            // Start partition 1: its live subscription is already caught up, while backfill trails by > SMALL_BACKLOG.
+            runtime.startPartition(1)
+            appender.append(liveOneId)
+
+            // Live subscription on partition 1 must process the new live event immediately without waiting for permits.
+            eventually { liveHandled.entries.any { it.first == liveOneId } }
+            permits.availablePermits.assert().isZero()
+            // Backfill on partition 1 must still wait for a catch-up permit.
+            delay(UNPERMITTED)
+            backfillHandled.entries.count { it.first in one }.assert().isZero()
+
+            holdZero.complete(Unit)
+            eventually { backfillHandled.entries.count { it.first in one } == one.size }
+            eventually { permits.availablePermits == 1 }
+        } finally {
+            holdZero.complete(Unit)
+            runtime.stop()
+        }
+    }
+
+    @Test
+    fun `default maxCatchUps should be 4`() {
+        SubscriptionOptions().maxCatchUps.assert().isEqualTo(4)
+    }
+
+    /** A runtime of [subscriptions] over partition 0 of [source], each of [caughtUp] standing at its sequence. */
+    private suspend fun starting(
+        subscriptions: List<Subscription>,
+        caughtUp: Map<String, Long> = emptyMap(),
+        source: EntrySource = LogSource(log),
+        block: suspend (SubscriptionRuntime) -> Unit,
+    ) {
+        val checkpoints = InMemoryCheckpointStore()
+        checkpoints.saveAll(testGroup("group"), caughtUp.map { (name, at) -> Checkpoint.of(name, 0, at) })
+        val runtime = SubscriptionRuntime(
+            testGroup("group"),
+            source,
+            checkpoints,
+            InMemoryFailureLedger(),
+            subscriptions,
+            testOptions(maxInFlight = 2 * SMALL_BACKLOG),
+            catchUps = permits,
+        )
+        runtime.start(setOf(0))
+        try {
+            block(runtime)
+        } finally {
+            runtime.stop()
+        }
+    }
+
+    private fun recording(name: String, into: Handled, from: StartFrom = StartFrom.BEGINNING) =
+        Subscription(name, SubscriptionFilter("shop"), from) { into.record(it) }
+
+    @Test
+    fun `subscriptions that wait for a permit together should be shown waiting, then share one read`(): Unit =
+        runBlocking {
+            val zero = idsIn(0, SMALL_BACKLOG + ENTRIES)
+            zero.forEach { appender.append(it) }
+            val counting = CountingLog(log)
+            val other = Handled()
+            permits.acquire()
+            val subscriptions = listOf(projector(), recording("other", other))
+            starting(subscriptions, source = LogSource(counting)) { runtime ->
+                eventually { runtime.catchUpWaitingPartitions() == setOf(0) }
+                runtime.catchUpWaitingPartitions("projector").assert().containsExactly(0)
+                runtime.catchUpWaitingPartitions("other").assert().containsExactly(0)
+                runtime.progressOf.reading().assert().isEmpty()
+                counting.tails.get().assert().isZero()
+
+                permits.release()
+                eventually { handled.size == zero.size && other.size == zero.size }
+                runtime.catchUpWaitingPartitions().assert().isEmpty()
+                counting.tails.get().assert().isEqualTo(1)
+                eventually { permits.availablePermits == 1 }
+            }
+        }
+
+    @Test
+    fun `a subscription added while others wait should read at once when caught up, and wait with them when behind`():
+        Unit = runBlocking {
+        val zero = idsIn(0, SMALL_BACKLOG + ENTRIES + 1)
+        zero.dropLast(1).forEach { appender.append(it) }
+        val (live, late) = Handled() to Handled()
+        permits.acquire()
+        starting(listOf(projector())) { runtime ->
+            eventually { runtime.catchUpWaitingPartitions() == setOf(0) }
+            runtime.add(recording("live", live, StartFrom.END))
+            runtime.add(recording("late", late))
+            eventually { runtime.catchUpWaitingPartitions("late") == listOf(0) }
+            appender.append(zero.last())
+            eventually { live.entries.map { it.first } == listOf(zero.last()) }
+            delay(UNPERMITTED)
+            handled.size.assert().isZero()
+            late.size.assert().isZero()
+            runtime.catchUpWaitingPartitions("live").assert().isEmpty()
+
+            // One permit is enough for both: what waits joins the tail the live one started.
+            permits.release()
+            eventually { handled.size == zero.size && late.size == zero.size }
+            sequencesOf(zero).assert().isEqualTo((1L..zero.size).toList())
+            late.sequences().sorted().assert().isEqualTo((1L..zero.size).toList())
+            live.size.assert().isEqualTo(1)
+            eventually { permits.availablePermits == 1 }
+            runtime.catchUpWaitingPartitions().assert().isEmpty()
+        }
+    }
+
+    @Test
+    fun `what fails for the subscriptions that wait should not show the live ones failing`(): Unit = runBlocking {
+        val zero = idsIn(0, SMALL_BACKLOG + ENTRIES + 1)
+        zero.dropLast(1).forEach { appender.append(it) }
+        val headless = AtomicBoolean(false)
+        val source = object : EntrySource by LogSource(log) {
+            override suspend fun headOf(partition: Int): Long {
+                if (headless.get()) throw StorageUnavailableException("The log is down.")
+                return LogSource(log).headOf(partition)
+            }
+        }
+        val live = Handled()
+        permits.acquire()
+        val caughtUp = mapOf("live" to zero.size - 1L)
+        starting(listOf(recording("live", live), projector()), caughtUp, source) { runtime ->
+            eventually { runtime.catchUpWaitingPartitions("projector") == listOf(0) }
+            headless.set(true)
+            permits.release()
+            eventually { runtime.progressOf.failing().isNotEmpty() }
+            appender.append(zero.last())
+            eventually { live.size == 1 }
+            runtime.progressOf.failing().map { it.subscription }.assert().containsExactly("projector")
+            runtime.catchUpWaitingPartitions("projector").assert().containsExactly(0)
+
+            headless.set(false)
+            eventually { handled.size == zero.size }
+            runtime.progressOf.failing().assert().isEmpty()
+        }
+    }
+
+    @Test
+    fun `an external sink far behind should wait with a lagging store-bound cohort and share one tail once permitted`():
+        Unit = runBlocking {
+        val zero = idsIn(0, SMALL_BACKLOG + ENTRIES)
+        zero.forEach { appender.append(it) }
+        val counting = CountingLog(log)
+        val written = Handled()
+        val sink = Subscription.sink(
+            name = "wow.transport-sink.cart",
+            filter = SubscriptionFilter("shop"),
+            startFrom = StartFrom.BEGINNING,
+            decoder = EntryDecoder.RECORDS,
+            takesEventless = true,
+            externalSink = ExternalSink(),
+        ) { written.record(it) }
+        permits.acquire()
+        starting(listOf(projector(), sink), source = LogSource(counting)) { runtime ->
+            eventually { runtime.catchUpWaitingPartitions() == setOf(0) }
+            delay(UNPERMITTED)
+            // Neither the store-bound worker nor the lagging external sink starts reading before the permit is held.
+            counting.tails.get().assert().isZero()
+            handled.size.assert().isZero()
+            written.size.assert().isZero()
+            runtime.catchUpWaitingPartitions("projector").assert().containsExactly(0)
+            runtime.catchUpWaitingPartitions("wow.transport-sink.cart").assert().containsExactly(0)
+
+            permits.release()
+            eventually { handled.size == zero.size && written.size == zero.size }
+            // Once permitted, both share a single tail rather than reading the backlog twice.
+            counting.tails.get().assert().isEqualTo(1)
+            runtime.catchUpWaitingPartitions().assert().isEmpty()
+        }
+    }
+
+    @Test
+    fun `an unprepared external sink beside a gated store-bound worker should trigger zero tail reads until permitted`():
+        Unit = runBlocking {
+        val zero = idsIn(0, SMALL_BACKLOG + ENTRIES)
+        zero.forEach { appender.append(it) }
+        val counting = CountingLog(log)
+        val prepared = CompletableDeferred<Unit>()
+        val written = Handled()
+        val preparable = Subscription.sink(
+            name = "wow.clickhouse-sink.cart",
+            filter = SubscriptionFilter("shop"),
+            startFrom = StartFrom.BEGINNING,
+            decoder = EntryDecoder.RECORDS,
+            takesEventless = true,
+            externalSink = ExternalSink(
+                preparation = SinkPreparation(
+                    object : PreparableSink {
+                        override suspend fun prepare() {
+                            prepared.await()
+                        }
+                    },
+                ),
+            ),
+        ) { written.record(it) }
+        permits.acquire()
+        try {
+            starting(listOf(projector(), preparable), source = LogSource(counting)) { runtime ->
+                eventually { runtime.catchUpWaitingPartitions() == setOf(0) }
+                delay(UNPERMITTED)
+                // Zero tail reads while the catch-up permit is held and the sink is unprepared.
+                counting.tails.get().assert().isZero()
+                handled.size.assert().isZero()
+                written.size.assert().isZero()
+
+                permits.release()
+                eventually { handled.size == zero.size }
+                // The permit releases once the store-bound worker catches up even while the sink is still preparing.
+                eventually { permits.availablePermits == 1 }
+                written.size.assert().isZero()
+
+                prepared.complete(Unit)
+                eventually { written.size == zero.size }
+            }
+        } finally {
+            prepared.complete(Unit)
+        }
+    }
 
     /**
      * A log of two partitions whose first read of partition 0 waits at its first entry for [release]: the partition

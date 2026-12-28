@@ -18,10 +18,13 @@ import io.micrometer.core.instrument.Tags
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.query.admission.AdaptiveQueryLimit
 import me.ahoo.wow.query.admission.QueryBulkhead
+import me.ahoo.wow.query.dataset.QueryDatasets
 
 /**
  * The query bulkheads' meters, read live: [WowMetrics.QUERY_LIMIT_CURRENT] of every bulkhead, and, of those
- * whose limit adapts, [WowMetrics.QUERY_PRESSURE] and [WowMetrics.QUERY_LIMIT_DECREASES]; each tagged with its store.
+ * whose limit adapts, [WowMetrics.QUERY_PRESSURE], [WowMetrics.QUERY_LIMIT_DECREASES] and
+ * [WowMetrics.QUERY_LIMIT_EVALUATION_FAILURES]; each tagged with its store. And the datasets'
+ * [WowMetrics.QUERY_DATASET_COMMIT_FAILURES].
  */
 @InternalWowApi
 object QueryLimitMetrics {
@@ -34,7 +37,15 @@ object QueryLimitMetrics {
             val tags = tagsOf(limit.bulkhead)
             WowMetrics.QUERY_PRESSURE.gauge(meters, limit, tags) { if (it.pressed) 1.0 else 0.0 }
             WowMetrics.QUERY_LIMIT_DECREASES.functionCounter(meters, limit, tags) { it.decreases.toDouble() }
+            WowMetrics.QUERY_LIMIT_EVALUATION_FAILURES
+                .functionCounter(meters, limit, tags) { it.evaluationFailures.toDouble() }
         }
+    }
+
+    /** Registers the meter of the changes of [datasets] a listener failed to commit in [meters]. */
+    fun registerDatasets(datasets: QueryDatasets, meters: MeterRegistry) {
+        WowMetrics.QUERY_DATASET_COMMIT_FAILURES
+            .functionCounter(meters, datasets, Tags.empty()) { it.commitFailures.toDouble() }
     }
 
     private fun tagsOf(bulkhead: QueryBulkhead): Tags = WowMetrics.QUERY_LIMIT_CURRENT.tagsOf(bulkhead.store)

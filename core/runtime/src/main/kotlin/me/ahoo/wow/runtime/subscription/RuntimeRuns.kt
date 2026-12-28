@@ -102,7 +102,7 @@ internal class PartitionRun(
         readersJob.invokeOnCompletion { runner.close() }
     }
 
-    /** Whether the partition reads: not held back, nor waiting for a catch-up permit. */
+    /** Whether the partition reads for any of its subscriptions ([PartitionRunner.reading]). */
     val reading: Boolean get() = runner.reading
 
     /**

@@ -27,6 +27,8 @@ private val DEGRADED = Status("DEGRADED")
 internal fun datasetCatalogHealth(subscriber: DatasetCatalogSubscriber): Health {
     val degraded = subscriber.degraded
     val lkgFailure = subscriber.lkgPersistFailure
+    val failedCommits = subscriber.failedCommits
+    val commitFailures = subscriber.commitFailures
     if (degraded != null) {
         val status = if (subscriber.servingLkg || subscriber.synced) DEGRADED else Status.DOWN
         val builder = Health.status(status)
@@ -35,22 +37,37 @@ internal fun datasetCatalogHealth(subscriber: DatasetCatalogSubscriber): Health 
             .withDetail("datasets", subscriber.appliedCount)
         subscriber.lkgSavedAt?.let { builder.withDetail("savedAt", it) }
         lkgFailure?.let { builder.withDetail("lkgPersistFailure", it) }
+        appendCommitFailures(builder, commitFailures, failedCommits)
         return builder.build()
     }
     if (!subscriber.synced) {
         return Health.outOfService().withDetail("reason", "initial catalog sync pending").build()
     }
-    val builder = if (lkgFailure != null) {
-        Health.status(DEGRADED)
+    val builder = when {
+        lkgFailure != null -> Health.status(DEGRADED)
             .withDetail("degraded", DatasetCatalogSubscriber.DEGRADED_LKG_PERSIST_FAILED)
             .withDetail("lkgPersistFailure", lkgFailure)
-    } else {
-        Health.up()
+        failedCommits.isNotEmpty() -> Health.status(DEGRADED)
+        else -> Health.up()
     }
     builder.withDetail("datasets", subscriber.appliedCount)
     val refused = subscriber.refused
     if (refused.isNotEmpty()) {
         builder.withDetail("refused", refused.keys.map { it.toString() })
     }
+    appendCommitFailures(builder, commitFailures, failedCommits)
     return builder.build()
+}
+
+private fun appendCommitFailures(
+    builder: Health.Builder,
+    commitFailures: Long,
+    failedCommits: Map<me.ahoo.wow.api.read.DatasetName, String>,
+) {
+    if (commitFailures > 0 || failedCommits.isNotEmpty()) {
+        builder.withDetail("commitFailures", commitFailures)
+    }
+    if (failedCommits.isNotEmpty()) {
+        builder.withDetail("failedCommits", failedCommits.mapKeys { it.key.toString() }.toSortedMap())
+    }
 }
