@@ -33,6 +33,7 @@ import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.cluster.ClusterChannel
 import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.health.StartChecks
 import me.ahoo.wow.runtime.node.AdmissionPlugins
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SourceTopics
@@ -101,6 +102,15 @@ internal class NodeService {
     fun wowQueryStateProperties(environment: Environment): QueryStateProperties =
         QueryStateProperties.of(environment)
 
+    /**
+     * Where the checks at the start that fail without refusing it are recorded for the node's health: the stores and
+     * the transport are opened with it, before the node. It is no [Observer] bean, which every command would ask.
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @InternalWowApi
+    fun wowStartChecks(): StartChecks = StartChecks()
+
     @Bean
     @ConditionalOnMissingBean
     // One parameter per part of the node, each a bean the application may replace, and one line per option.
@@ -143,6 +153,7 @@ internal class NodeService {
         reserved: ObjectProvider<ReservedTargets>,
         platformRoles: ObjectProvider<PlatformRoles>,
         callPermits: ObjectProvider<CallPermits>,
+        startChecks: ObjectProvider<StartChecks>,
     ): ServiceNode {
         checkShutdownTimeout(environment)
         CoSecAuthorizerSwitch.check(properties, environment, beanFactory)
@@ -220,6 +231,7 @@ internal class NodeService {
             replayGate = replayGates.getIfAvailable { ReplayGate.OPEN },
             failureDescribers = describers.orderedStream().toList(),
             leftOutContexts = models.leftOut,
+            startChecks = startChecks.getIfAvailable(::StartChecks),
         )
     }
 

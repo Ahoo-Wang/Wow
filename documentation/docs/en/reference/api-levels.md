@@ -124,6 +124,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.spi.log.TailPacer` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.TailPolling` | class | `wow-spi` |
 | `me.ahoo.wow.spi.observation.CommandHookFailed` | class | `wow-spi` |
+| `me.ahoo.wow.spi.observation.NodeStepFailed` | class | `wow-spi` |
 | `me.ahoo.wow.spi.observation.ObservedEvent` | class | `wow-spi` |
 | `me.ahoo.wow.spi.observation.ObservedOutcome` | class | `wow-spi` |
 | `me.ahoo.wow.spi.observation.Observer` | interface | `wow-spi` |
@@ -132,6 +133,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.spi.observation.TraceContext` | class | `wow-spi` |
 | `me.ahoo.wow.spi.observation.trace` | val | `wow-spi` |
 | `me.ahoo.wow.spi.observation.traceContext` | val | `wow-spi` |
+| `me.ahoo.wow.spi.observation.SnapshotRejected` | class | `wow-spi` |
 | `me.ahoo.wow.spi.peer.PeerDiscovery` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.peer.PeerTargets` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.peer.PeerDiscoveryConfig` | class | `wow-spi` |

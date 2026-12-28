@@ -18,6 +18,7 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.config.ProviderSettings
 import me.ahoo.wow.spi.log.TailPolling
+import me.ahoo.wow.spi.observation.Observer
 import java.time.Clock
 
 /**
@@ -42,6 +43,8 @@ class StoreConfig @InternalWowApi constructor(
     val resources: StoreResources = StoreResources.NONE,
     val development: Boolean = false,
     val clock: Clock = Clock.systemUTC(),
+    /** The node's observer, which the store tells what it meets, such as a check at its start that failed. */
+    val observer: Observer = Observer.NONE,
 ) {
     init {
         require(name.isNotBlank()) { "A store needs a name." }
@@ -70,7 +73,9 @@ class StoreConfig @InternalWowApi constructor(
             resources: StoreResources = StoreResources.NONE,
             development: Boolean = false,
             clock: Clock = Clock.systemUTC(),
-        ): StoreConfig = StoreConfig(name, type, ddl, options, polling, service, resources, development, clock)
+            observer: Observer = Observer.NONE,
+        ): StoreConfig =
+            StoreConfig(name, type, ddl, options, polling, service, resources, development, clock, observer)
     }
 }
 

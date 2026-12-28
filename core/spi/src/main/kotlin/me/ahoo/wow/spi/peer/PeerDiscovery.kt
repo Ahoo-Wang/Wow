@@ -18,6 +18,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.ProviderSettings
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.store.StoreResources
 import java.net.URI
 
@@ -89,6 +90,8 @@ class PeerDiscoveryConfig @InternalWowApi constructor(
     val type: String,
     options: Map<String, String> = emptyMap(),
     val resources: StoreResources = StoreResources.NONE,
+    /** The node's observer, which the discovery tells what it meets, such as a lookup that failed. */
+    val observer: Observer = Observer.NONE,
 ) {
     init {
         require(type.isNotBlank()) { "A peer discovery needs a type." }
@@ -110,6 +113,7 @@ class PeerDiscoveryConfig @InternalWowApi constructor(
             type: String,
             options: Map<String, String> = emptyMap(),
             resources: StoreResources = StoreResources.NONE,
-        ): PeerDiscoveryConfig = PeerDiscoveryConfig(type, options, resources)
+            observer: Observer = Observer.NONE,
+        ): PeerDiscoveryConfig = PeerDiscoveryConfig(type, options, resources, observer)
     }
 }

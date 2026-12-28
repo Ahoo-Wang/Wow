@@ -37,6 +37,7 @@ import me.ahoo.wow.runtime.cluster.TopicRouter
 import me.ahoo.wow.runtime.command.CommandIntake
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.health.StartChecks
 import me.ahoo.wow.runtime.health.StoreActivity
 import me.ahoo.wow.runtime.health.StoreWritePressure
 import me.ahoo.wow.runtime.ledger.LedgerPublisher
@@ -196,6 +197,11 @@ class ServiceNode @InternalWowApi constructor(
     wowVersion: String? = WowVersion.CURRENT,
     /** Contexts of this service present on the class path but not hosted by this node (`wow.contexts`, #10331). */
     leftOutContexts: Set<String> = emptySet(),
+    /**
+     * The checks at the node's start that failed without refusing it, which its health shows: the host passes the one
+     * it opened the stores and the transport with.
+     */
+    startChecks: StartChecks = StartChecks(),
 ) {
     private val assembly = NodeAssembly(
         service,
@@ -225,6 +231,7 @@ class ServiceNode @InternalWowApi constructor(
         timeSource,
         wowVersion,
         leftOutContexts,
+        startChecks,
     )
 
     /** This node's internal address: the cluster channel and the signals reach it there. Known once [hasAddress]. */
@@ -373,6 +380,14 @@ class ServiceNode @InternalWowApi constructor(
      */
     @InternalWowApi
     val unmodelledLogTypes: List<AggregateType> get() = assembly.unmodelled.current
+
+    /** Where the checks at the node's start that fail without refusing it are recorded. */
+    @InternalWowApi
+    val startChecks: StartChecks get() = assembly.startChecks
+
+    /** The checks at the node's start that failed without refusing it, each with its exception's class. */
+    @InternalWowApi
+    val failedChecks: Map<String, String> get() = assembly.startChecks.failures
 
     /** The node's own coroutine scopes still active, by name; none once stopped. */
     internal val activeScopes: Set<String> get() = lifecycle.activeScopes

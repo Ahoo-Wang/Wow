@@ -20,6 +20,7 @@ import me.ahoo.wow.runtime.cluster.NodeAddress
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.config.peerContextKey
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.peer.PeerDiscoveryConfig
 import me.ahoo.wow.spi.peer.PeerTargets
 import me.ahoo.wow.spring.boot.WowProperties
@@ -106,7 +107,8 @@ internal class PeerEndpoints(
          * (no `url`, and either the `static` discovery or no service name for it) refuses the start; an entry for one
          * of [localContexts], the contexts the node serves and never calls over HTTP, is not checked: several services
          * share one file of peers. Two discoveries of one type from one source are refused here, by the node that uses
-         * them ([PeerDiscoveryDuplicate.report]).
+         * them ([PeerDiscoveryDuplicate.report]). The discovery is opened with the [observer] it tells what it meets
+         * ([PeerDiscoveryConfig.observer]).
          */
         fun of(
             properties: WowProperties,
@@ -114,6 +116,7 @@ internal class PeerEndpoints(
             settings: ProviderSettingsSource,
             localContexts: Set<String>,
             serviceOf: (context: String) -> String?,
+            observer: Observer = Observer.NONE,
         ): PeerEndpoints {
             PeerDiscoveryDuplicate.report(discoveries.duplicates)
             val type = PeerDiscoveries.normalizeType(properties.peer.discovery)
@@ -147,7 +150,8 @@ internal class PeerEndpoints(
             val checked = EndpointResolver.of(publicUrls, internalUrls)
             val config = PeerDiscoveryConfig.of(
                 type,
-                settings.options("wow.${PeerDiscoveries.PREFIX}.$type", discovery.options)
+                settings.options("wow.${PeerDiscoveries.PREFIX}.$type", discovery.options),
+                observer = observer,
             )
             val opened = PortProviders.configured(config.key) { discovery.open(config) }
             return Closing.onFailure(listOf(opened)) {

@@ -46,6 +46,7 @@ import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.contract.PeerEvents
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.health.NodeStores
+import me.ahoo.wow.runtime.health.StartChecks
 import me.ahoo.wow.runtime.health.StoreActivities
 import me.ahoo.wow.runtime.health.StoreActivity
 import me.ahoo.wow.runtime.health.StoreWritePressure
@@ -141,6 +142,8 @@ internal class NodeAssembly(
     /** The version of Wow this node runs: [WowVersion.CURRENT]; a test passes its own (#10495). */
     wowVersion: String? = WowVersion.CURRENT,
     val leftOutContexts: Set<String> = emptySet(),
+    /** The checks at the node's start that failed without refusing it, which its health shows. */
+    val startChecks: StartChecks = StartChecks(),
 ) {
     /** The jobs of each context's `@OnSchedule` handlers, by the name of the subscription that runs each. */
     private val declaredJobs: Map<String, Map<String, ScheduleJob>> =

@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.runtime.health.StartChecks
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.node.TopicRequirement
@@ -76,7 +77,8 @@ import kotlin.time.Duration
  *   receipts and published state topics, [TopicTransport.warnings]), such as one that does not survive the loss of a
  *   broker.
  * - **Offset gaps**: the transport is opened with the node's observers ([TransportConfig.observer]), which it tells of
- *   every read that started past its partition's retention; wow-observability counts them.
+ *   every read that started past its partition's retention; wow-observability counts them. A check at the start that
+ *   fails without refusing it is told the same way, and the node's health lists it ([StartChecks]).
  */
 @AutoConfiguration(after = [InMemoryTopicsAutoConfiguration::class])
 class TransportAutoConfiguration {
@@ -124,20 +126,23 @@ class TransportAutoConfiguration {
             return SelectedTransport(provider, config)
         }
 
-        /** The transport, opened with the node's observers. */
+        /** The transport, opened with the node's observers and, for the node's health, its [StartChecks]. */
         @Bean(TOPIC_TRANSPORT, destroyMethod = "close")
         internal fun wowTopicTransport(
             selected: SelectedTransport,
-            observers: ObjectProvider<Observer>
+            observers: ObjectProvider<Observer>,
+            startChecks: ObjectProvider<StartChecks>,
         ): TopicTransport {
             val config = selected.config
+            val base = Observer.of(observers.orderedStream().toList())
+            val transportObserver = startChecks.ifAvailable?.observer(base) ?: base
             val observed = TransportConfig.of(
                 config.name,
                 config.type,
                 config.settings.values,
                 config.resources,
                 config.development,
-                Observer.of(observers.orderedStream().toList()),
+                transportObserver,
             )
             return PortProviders.configured(config.key) { selected.provider.open(observed) }
         }

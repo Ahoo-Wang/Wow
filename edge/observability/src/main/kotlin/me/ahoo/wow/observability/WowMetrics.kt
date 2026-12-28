@@ -18,8 +18,10 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.spi.observation.CommandHookFailed
+import me.ahoo.wow.spi.observation.NodeStepFailed
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedOutcome
+import me.ahoo.wow.spi.observation.SnapshotRejected
 
 /**
  * The catalog of Wow's Micrometer metrics, each a [MetricSpec] that registers it, in OpenTelemetry's form:
@@ -49,6 +51,7 @@ object WowMetrics {
     const val GROUP: String = WowAttributes.GROUP
     const val INCARNATION: String = WowAttributes.INCARNATION
     const val PARTITION: String = "wow.partition"
+    const val STEP: String = "wow.step"
 
     /** OpenTelemetry's attribute of an error's type: the problem code of a refusal. */
     const val ERROR_TYPE: String = WowAttributes.ERROR_TYPE
@@ -271,6 +274,15 @@ object WowMetrics {
         values = mapOf(OUTCOME to ObservedEvent.SnapshotLoaded.Outcome.entries.map { it.value }),
     )
 
+    val SNAPSHOT_REJECTIONS: MetricSpec = MetricSpec.counter(
+        "wow.snapshot.rejections",
+        "The snapshots that do not go with their aggregate's log, so the node does not go on from them, by why: one " +
+            "that cannot be decoded, one of another history than the log's, or one past the log's end. After a " +
+            "restore, snapshots of another point in time than the log.",
+        tags = listOf(CONTEXT, AGGREGATE, STORE, REASON),
+        values = mapOf(REASON to SnapshotRejected.Reason.entries.map { it.value }),
+    )
+
     val FENCE_NOTICES: MetricSpec = MetricSpec.counter(
         "wow.cluster.fence.notices",
         "The lease groups this node fenced, its reconcile having finished no step for the reconcile timeout, so it left " +
@@ -461,6 +473,15 @@ object WowMetrics {
         values = mapOf(KIND to ObservedEvent.Fatal.Component.entries.map { it.value }),
     )
 
+    val NODE_STEP_FAILURES: MetricSpec = MetricSpec.counter(
+        "wow.node.step.failures",
+        "The steps of the node's own work that failed and that it went on without, by the step and the exception's " +
+            "class: a check at its start that refuses nothing, or a step of its background work or of its stop. The " +
+            "log line of each names what it was about.",
+        tags = listOf(STEP, ERROR_TYPE),
+        values = mapOf(STEP to NodeStepFailed.Step.entries.map { it.value }),
+    )
+
     val TIMER_DELAY: MetricSpec = MetricSpec.timer(
         "wow.timer.delay",
         "How late a timer fires after its due time.",
@@ -532,13 +553,13 @@ object WowMetrics {
         ROUTE_READS, COMMAND_TOPIC_MISMATCHES, WAIT_TIMEOUTS, SIGNAL_DROPS,
         EXECUTOR_IN_FLIGHT, EXECUTOR_LANES, APPEND_QUEUE_DEPTH, TAIL_READS, STATE_CACHE_LOOKUPS, STATE_CACHE_EVICTIONS,
         STATE_CACHE_INVALIDATIONS, SHARED_STATE_REBUILDS, SHARED_STATE_REBUILD_WAIT, STORE_FALLBACKS,
-        SNAPSHOT_LOAD_DURATION, FENCE_NOTICES,
+        SNAPSHOT_LOAD_DURATION, SNAPSHOT_REJECTIONS, FENCE_NOTICES,
         PEER_BYPASS_NOTICES, RESERVATION_LOSSES, ACCESS_STAMPED, ACCESS_STAMP_DURATION,
         ACCESS_WALKED, MAINTENANCE_SKIPPED, ACCESS_WALK_PENDING, ACCESS_WALK_WALKED,
         SUBSCRIPTION_LAG, POSITION, BACKLOG, PROGRESS, STALLED, PARKED_AGGREGATES,
         PARKED_NOTICES, PAUSED_PARTITIONS, PAUSED_NOTICES, FAILING_PARTITIONS, THROTTLED_PARTITIONS, THROTTLED_NOTICES,
-        BACKPRESSURE_REFUSALS, UNDECODABLE_MESSAGES, OFFSET_GAPS, TRIMMED_STARTS, FATAL_ERRORS, TIMER_DELAY,
-        TIMER_OVERDUE, QUERY_DURATION, DATASET_QUERY_DURATION,
+        BACKPRESSURE_REFUSALS, UNDECODABLE_MESSAGES, OFFSET_GAPS, TRIMMED_STARTS, FATAL_ERRORS, NODE_STEP_FAILURES,
+        TIMER_DELAY, TIMER_OVERDUE, QUERY_DURATION, DATASET_QUERY_DURATION,
         QUERY_LIMIT_CURRENT, QUERY_PRESSURE, QUERY_LIMIT_DECREASES,
         QUERY_LIMIT_EVALUATION_FAILURES, QUERY_DATASET_COMMIT_FAILURES,
     )

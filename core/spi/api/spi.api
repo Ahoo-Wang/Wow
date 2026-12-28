@@ -835,6 +835,37 @@ public final class me/ahoo/wow/spi/observation/CommandHookFailed$Kind : java/lan
 	public static fun values ()[Lme/ahoo/wow/spi/observation/CommandHookFailed$Kind;
 }
 
+public final class me/ahoo/wow/spi/observation/NodeStepFailed : me/ahoo/wow/spi/observation/ObservedEvent {
+	public static final field Companion Lme/ahoo/wow/spi/observation/NodeStepFailed$Companion;
+	public final fun getError ()Ljava/lang/String;
+	public final fun getStep ()Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+	public final fun getTarget ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/observation/NodeStepFailed$Companion {
+}
+
+public final class me/ahoo/wow/spi/observation/NodeStepFailed$Step : java/lang/Enum {
+	public static final field FIXED_TENANTS Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+	public static final field LEASE_CLEANUP Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+	public static final field LEDGER_TOPIC Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+	public static final field LOG_CATALOG Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+	public static final field NODE_STOP Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+	public static final field PARTITION_HALT Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+	public static final field PARTITION_STEP Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+	public static final field PEER_DISCOVERY Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+	public static final field PEER_MANIFEST Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+	public static final field SERVER_VERSION Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+	public static final field SHARD_SPREAD Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+	public static final field TAIL_SEAL Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+	public static final field TOPIC_DURABILITY Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+	public static final field UNMODELLED_LOG_TYPES Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getValue ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+	public static fun values ()[Lme/ahoo/wow/spi/observation/NodeStepFailed$Step;
+}
+
 public abstract interface class me/ahoo/wow/spi/observation/Observation {
 	public static final field Companion Lme/ahoo/wow/spi/observation/Observation$Companion;
 	public static final field NONE Lme/ahoo/wow/spi/observation/Observation;
@@ -1197,6 +1228,22 @@ public final class me/ahoo/wow/spi/observation/ObserverKt {
 	public static final fun observe (Lme/ahoo/wow/spi/observation/Observation;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class me/ahoo/wow/spi/observation/SnapshotRejected : me/ahoo/wow/spi/observation/ObservedEvent {
+	public final fun getReason ()Lme/ahoo/wow/spi/observation/SnapshotRejected$Reason;
+	public final fun getStore ()Ljava/lang/String;
+	public final fun getType ()Lme/ahoo/wow/api/aggregate/AggregateType;
+}
+
+public final class me/ahoo/wow/spi/observation/SnapshotRejected$Reason : java/lang/Enum {
+	public static final field AHEAD Lme/ahoo/wow/spi/observation/SnapshotRejected$Reason;
+	public static final field DIVERGED Lme/ahoo/wow/spi/observation/SnapshotRejected$Reason;
+	public static final field UNDECODABLE Lme/ahoo/wow/spi/observation/SnapshotRejected$Reason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getValue ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/spi/observation/SnapshotRejected$Reason;
+	public static fun values ()[Lme/ahoo/wow/spi/observation/SnapshotRejected$Reason;
+}
+
 public abstract class me/ahoo/wow/spi/observation/TraceContext : kotlin/coroutines/AbstractCoroutineContextElement {
 	public static final field Key Lme/ahoo/wow/spi/observation/TraceContext$Key;
 	public fun <init> ()V
@@ -1215,12 +1262,14 @@ public abstract interface class me/ahoo/wow/spi/peer/PeerDiscovery {
 public final class me/ahoo/wow/spi/peer/PeerDiscoveryConfig {
 	public static final field Companion Lme/ahoo/wow/spi/peer/PeerDiscoveryConfig$Companion;
 	public final fun getKey ()Ljava/lang/String;
+	public final fun getObserver ()Lme/ahoo/wow/spi/observation/Observer;
 	public final fun getResources ()Lme/ahoo/wow/spi/store/StoreResources;
 	public final fun getSettings ()Lme/ahoo/wow/spi/config/ProviderSettings;
 	public final fun getType ()Ljava/lang/String;
 	public static final fun of (Ljava/lang/String;)Lme/ahoo/wow/spi/peer/PeerDiscoveryConfig;
 	public static final fun of (Ljava/lang/String;Ljava/util/Map;)Lme/ahoo/wow/spi/peer/PeerDiscoveryConfig;
 	public static final fun of (Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;)Lme/ahoo/wow/spi/peer/PeerDiscoveryConfig;
+	public static final fun of (Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;Lme/ahoo/wow/spi/observation/Observer;)Lme/ahoo/wow/spi/peer/PeerDiscoveryConfig;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -1228,7 +1277,8 @@ public final class me/ahoo/wow/spi/peer/PeerDiscoveryConfig$Companion {
 	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/spi/peer/PeerDiscoveryConfig;
 	public final fun of (Ljava/lang/String;Ljava/util/Map;)Lme/ahoo/wow/spi/peer/PeerDiscoveryConfig;
 	public final fun of (Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;)Lme/ahoo/wow/spi/peer/PeerDiscoveryConfig;
-	public static synthetic fun of$default (Lme/ahoo/wow/spi/peer/PeerDiscoveryConfig$Companion;Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;ILjava/lang/Object;)Lme/ahoo/wow/spi/peer/PeerDiscoveryConfig;
+	public final fun of (Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;Lme/ahoo/wow/spi/observation/Observer;)Lme/ahoo/wow/spi/peer/PeerDiscoveryConfig;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/peer/PeerDiscoveryConfig$Companion;Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;Lme/ahoo/wow/spi/observation/Observer;ILjava/lang/Object;)Lme/ahoo/wow/spi/peer/PeerDiscoveryConfig;
 }
 
 public abstract interface class me/ahoo/wow/spi/peer/PeerTargets : java/lang/AutoCloseable {
@@ -1754,6 +1804,7 @@ public final class me/ahoo/wow/spi/store/StoreConfig {
 	public final fun getDevelopment ()Z
 	public final fun getKey ()Ljava/lang/String;
 	public final fun getName ()Ljava/lang/String;
+	public final fun getObserver ()Lme/ahoo/wow/spi/observation/Observer;
 	public final fun getPolling ()Lme/ahoo/wow/spi/log/TailPolling;
 	public final fun getResources ()Lme/ahoo/wow/spi/store/StoreResources;
 	public final fun getService ()Ljava/lang/String;
@@ -1767,6 +1818,7 @@ public final class me/ahoo/wow/spi/store/StoreConfig {
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/spi/Ddl;Ljava/util/Map;Lme/ahoo/wow/spi/log/TailPolling;Ljava/lang/String;Lme/ahoo/wow/spi/store/StoreResources;)Lme/ahoo/wow/spi/store/StoreConfig;
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/spi/Ddl;Ljava/util/Map;Lme/ahoo/wow/spi/log/TailPolling;Ljava/lang/String;Lme/ahoo/wow/spi/store/StoreResources;Z)Lme/ahoo/wow/spi/store/StoreConfig;
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/spi/Ddl;Ljava/util/Map;Lme/ahoo/wow/spi/log/TailPolling;Ljava/lang/String;Lme/ahoo/wow/spi/store/StoreResources;ZLjava/time/Clock;)Lme/ahoo/wow/spi/store/StoreConfig;
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/spi/Ddl;Ljava/util/Map;Lme/ahoo/wow/spi/log/TailPolling;Ljava/lang/String;Lme/ahoo/wow/spi/store/StoreResources;ZLjava/time/Clock;Lme/ahoo/wow/spi/observation/Observer;)Lme/ahoo/wow/spi/store/StoreConfig;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -1779,7 +1831,8 @@ public final class me/ahoo/wow/spi/store/StoreConfig$Companion {
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/spi/Ddl;Ljava/util/Map;Lme/ahoo/wow/spi/log/TailPolling;Ljava/lang/String;Lme/ahoo/wow/spi/store/StoreResources;)Lme/ahoo/wow/spi/store/StoreConfig;
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/spi/Ddl;Ljava/util/Map;Lme/ahoo/wow/spi/log/TailPolling;Ljava/lang/String;Lme/ahoo/wow/spi/store/StoreResources;Z)Lme/ahoo/wow/spi/store/StoreConfig;
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/spi/Ddl;Ljava/util/Map;Lme/ahoo/wow/spi/log/TailPolling;Ljava/lang/String;Lme/ahoo/wow/spi/store/StoreResources;ZLjava/time/Clock;)Lme/ahoo/wow/spi/store/StoreConfig;
-	public static synthetic fun of$default (Lme/ahoo/wow/spi/store/StoreConfig$Companion;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/spi/Ddl;Ljava/util/Map;Lme/ahoo/wow/spi/log/TailPolling;Ljava/lang/String;Lme/ahoo/wow/spi/store/StoreResources;ZLjava/time/Clock;ILjava/lang/Object;)Lme/ahoo/wow/spi/store/StoreConfig;
+	public final fun of (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/spi/Ddl;Ljava/util/Map;Lme/ahoo/wow/spi/log/TailPolling;Ljava/lang/String;Lme/ahoo/wow/spi/store/StoreResources;ZLjava/time/Clock;Lme/ahoo/wow/spi/observation/Observer;)Lme/ahoo/wow/spi/store/StoreConfig;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/store/StoreConfig$Companion;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/spi/Ddl;Ljava/util/Map;Lme/ahoo/wow/spi/log/TailPolling;Ljava/lang/String;Lme/ahoo/wow/spi/store/StoreResources;ZLjava/time/Clock;Lme/ahoo/wow/spi/observation/Observer;ILjava/lang/Object;)Lme/ahoo/wow/spi/store/StoreConfig;
 }
 
 public abstract interface class me/ahoo/wow/spi/store/StorePool {

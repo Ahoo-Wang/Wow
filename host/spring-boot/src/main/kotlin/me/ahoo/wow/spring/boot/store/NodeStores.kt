@@ -14,7 +14,9 @@
 package me.ahoo.wow.spring.boot.store
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.runtime.health.StartChecks
 import me.ahoo.wow.runtime.node.BackendFactory
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.store.StoreProvider
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.WowProperties
@@ -62,6 +64,7 @@ internal class NodeStores {
         )
     }
 
+    /** The stores, opened with the node's observers and, for the node's health, its [StartChecks]. */
     @Bean(BACKENDS)
     @ConditionalOnMissingBean
     @InternalWowApi
@@ -75,9 +78,13 @@ internal class NodeStores {
         development: DevelopmentMode,
         environment: Environment,
         clock: Clock,
+        observers: ObjectProvider<Observer>,
+        startChecks: ObjectProvider<StartChecks>,
     ): HostBackends {
         factories.ifAvailable?.let { return HostBackends.of(it) }
         val node = identity.ifAvailable
+        val base = Observer.of(observers.orderedStream().toList())
+        val storeObserver = startChecks.ifAvailable?.observer(base) ?: base
         val placements = properties.storePlacements()
         val types = models.models.map { it.type }
         val stores = StoreInstances.open(
@@ -88,6 +95,7 @@ internal class NodeStores {
             development.reason,
             clock,
             ProviderSettingsSource(environment),
+            observer = storeObserver,
         )
         // The next statement hands the stores to their owner: nothing runs between.
         return StoreInstances.backends(stores, placements, types, properties.log.partitions)
