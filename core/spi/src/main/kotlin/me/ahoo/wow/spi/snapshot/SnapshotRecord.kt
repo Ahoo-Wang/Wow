@@ -74,7 +74,10 @@ class SnapshotTag @InternalWowApi constructor(
  *   [access] its declared access attributes after it, in their stored form ([me.ahoo.wow.spi.access.AccessValues]),
  *   the built-in owner and space being [scope]'s; the query side filters on the same fields;
  * - [deleted] marks an aggregate that is deleted; its snapshot stays, so it can be queried and restored;
- * - [firstEventTime] and [lastEventTime] are the commit times (epoch milliseconds) of its first and last streams;
+ * - [firstEventTime] and [lastEventTime] are the commit times (epoch milliseconds) of its first and last streams, each
+ *   exactly as the log holds it: the last may be before the first when nodes whose clocks differ committed them.
+ *   Neither is adjusted, since a snapshot whose [lastEventTime] is not its stream's commit time is taken for one of a
+ *   history the log lost;
  * - [operator] and [firstOperator] are the operators of its last stream and of its first, the one
  *   that created it; each null when that stream's caller was anonymous. Both are queryable system fields.
  * - [schedules] are the schedules the aggregate keeps, each rule by its key: those its streams set
@@ -111,7 +114,6 @@ class SnapshotRecord @InternalWowApi constructor(
         require(staleVersion == null || staleVersion >= 1) { "A stale version starts at 1." }
         require(schemaFingerprint.isNotBlank()) { "A snapshot needs its state's schema fingerprint." }
         require(state.isNotBlank()) { "A snapshot needs a state." }
-        require(firstEventTime <= lastEventTime) { "The first event is not committed after the last one." }
         require(access.keys.none { it.isBlank() }) { "An access attribute needs a name." }
     }
 
