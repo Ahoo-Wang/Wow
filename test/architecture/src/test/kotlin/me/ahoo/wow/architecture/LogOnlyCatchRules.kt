@@ -142,6 +142,12 @@ object LogOnlyCatchRules {
             AllowedSite(1, RecordedIn.RETRY_OR_FALLBACK, "a lost PIT fails the session's next page search, and so the query"),
         ("$ES_MAIN/query/ElasticsearchRewrites.kt" to "beat") to
             AllowedSite(1, RecordedIn.RETRY_OR_FALLBACK, "throws past staleClaimTimeout; the owed RewriteDebt answers behind"),
+        ("$ES_MAIN/query/ElasticsearchRewrites.kt" to "isRunning") to
+            AllowedSite(
+                1,
+                RecordedIn.REPLY,
+                "only picks warn vs info log in adopt(); RewriteDebt stays owed so queries report rebuilding",
+            ),
         ("$KAFKA_MAIN/KafkaPartitionedSource.kt" to "closeMetadata") to
             AllowedSite(1, RecordedIn.EXPECTED_CONTROL_FLOW, "restores thread interrupt flag in finally after closing metadata consumer"),
         ("$KAFKA_MAIN/KafkaTopicAdmin.kt" to "answeredBy") to
@@ -204,10 +210,24 @@ object LogOnlyCatchRules {
             AllowedSite(1, RecordedIn.RETRY_OR_FALLBACK, "SharedStates.rebuild replays it (StateRebuilt); a failure parks"),
         ("$RUNTIME_MAIN/Executor.kt" to "recordView") to
             AllowedSite(1, RecordedIn.RETRY_OR_FALLBACK, "SharedStates.rebuild replays it (StateRebuilt); a failure parks"),
+        ("$RUNTIME_MAIN/access/AccessWalkClaims.kt" to "bumpForeign") to
+            AllowedSite(
+                1,
+                RecordedIn.HEALTH,
+                "throwOnFailure=true on re-entry; on startup AccessWalking.start runs claims.refresh() in " +
+                    "reportRound (loops health)",
+            ),
         ("$RUNTIME_MAIN/access/PacedWalk.kt" to "paced") to
             AllowedSite(1, RecordedIn.RETRY_OR_FALLBACK, "backs off via WalkPace.press and retries work() until it succeeds, throws, or lease ends"),
         ("$RUNTIME_MAIN/cluster/LeaseRenewals.kt" to "inTime") to
             AllowedSite(1, RecordedIn.HEALTH, "watchdog beside renewal; renewal round drops leases and reports LoopReport"),
+        ("$RUNTIME_MAIN/cluster/PeerRoutes.kt" to "greet") to
+            AllowedSite(
+                1,
+                RecordedIn.RETRY_OR_FALLBACK,
+                "only pre-warms ClusterChannel.connect; CommandRouter connects and reports failures on the actual " +
+                    "forward",
+            ),
         ("$RUNTIME_MAIN/cluster/RouteLookup.kt" to "ownerOf") to
             AllowedSite(1, RecordedIn.METRIC, "observed as ObservedEvent.RouteLookedUp.Outcome.FAILED; the command runs here"),
         ("$RUNTIME_MAIN/command/IntakeReceipts.kt" to "described") to
@@ -226,6 +246,14 @@ object LogOnlyCatchRules {
             AllowedSite(1, RecordedIn.REPLY, "keeps last snapshot; forwarding fails caller if peer unreachable"),
         ("$RUNTIME_MAIN/snapshot/SnapshotLoads.kt" to "writeBatch") to
             AllowedSite(1, RecordedIn.RETRY_OR_FALLBACK, "alone() loads each ref separately and completes or fails each load's Deferred"),
+        ("$RUNTIME_MAIN/snapshot/SnapshotMaintenance.kt" to "bumpForeign") to
+            AllowedSite(
+                1,
+                RecordedIn.RETRY_OR_FALLBACK,
+                "throwOnFailure=true on re-entry; on startup prepare() reads the tables again, and " +
+                    "SnapshotTableMarks.after marks a foreign table at this node's first epoch-0 save, whose " +
+                    "failure fails the save",
+            ),
         ("$RUNTIME_MAIN/snapshot/SnapshotRefreshes.kt" to "refreshed") to
             AllowedSite(1, RecordedIn.REPLY, "UnreplayableHistoryException is aggregate data surfaced on command/read"),
         ("$RUNTIME_MAIN/source/TopicIncarnations.kt" to "unadoptedAtStart") to
@@ -284,6 +312,18 @@ object LogOnlyCatchRules {
             AllowedSite(1, RecordedIn.REPLY, "advisory resolv.conf read; DNS failure surfaces on peer call reply"),
         ("$HOST_MAIN/node/ShutdownTimeoutEnvironmentPostProcessor.kt" to "postProcessEnvironment") to
             AllowedSite(1, RecordedIn.REPLY, "defers WowConfigurationException to WowConfigurationFailureAnalyzer"),
+        ("$HOST_MAIN/transport/SinkStartupCheck.kt" to "refusalOf") to
+            AllowedSite(
+                1,
+                RecordedIn.HEALTH,
+                "SinkPreparationLifecycle resolves and prepares each target again, surfacing failures in sinks health",
+            ),
+        ("$CATALOG_CLIENT_MAIN/DatasetCatalogSubscriber.kt" to "stop") to
+            AllowedSite(
+                1,
+                RecordedIn.CLEANUP_AFTER_OUTCOME,
+                "stop() cancelled the poll loop; closes the local catalog feed client during shutdown",
+            ),
         ("$CATALOG_DOMAIN_MAIN/dataset/DatasetPins.kt" to "createdAgain") to
             AllowedSite(1, RecordedIn.REPLY, "returns false so dataset is marked NEEDS_REVISION with problems"),
         ("$CATALOG_SERVER_MAIN/CatalogInserterWatcher.kt" to "releaseOnStop") to
@@ -322,78 +362,67 @@ object LogOnlyCatchRules {
      * must be removed here as each issue is fixed.
      */
     val TRACKED_DEFECTS: Map<Pair<String, String>, TrackedDefect> = mapOf(
+        // #10347: topic subscription round failures.
         ("$RUNTIME_MAIN/source/TopicSubscriptions.kt" to "tellEarlier") to
             TrackedDefect(1, "tracked by #10347: topic subscription loops do not yet report round failures to health"),
 
-        // One-time or advisory checks whose own failure only logs: nothing asks again, so nobody learns of it.
+        // L95/Part 1: stale snapshot detection and restore audit.
+        ("$KERNEL_MAIN/KernelSnapshots.kt" to "fitting") to
+            TrackedDefect(2, "tracked by #11565: an undecodable snapshot is replayed past, not reported nor rewritten (line 95)"),
+        ("$RUNTIME_MAIN/node/RestoredLogs.kt" to "checkSnapshot") to
+            TrackedDefect(1, "tracked by #11565: returns null on StorageUnavailableException without health/metric"),
+        ("$RUNTIME_MAIN/node/RestoredLogs.kt" to "recordedGeneration") to
+            TrackedDefect(1, "tracked by #11565: unread, SnapshotsAheadException may name too low a generation to raise"),
+
+        // Backends: server version probes, durability checks, sharding, tail sealing, and lease cleanup.
         ("$CLICKHOUSE_MAIN/ClickHouseServerVersion.kt" to "check") to
             TrackedDefect(1, "tracked by #11565: one-time version probe; a failed probe is only in the DEBUG log"),
         ("$ES_MAIN/ElasticsearchServerVersion.kt" to "check") to
             TrackedDefect(2, "tracked by #11565: one-time version probe; a failed probe is only in the DEBUG log"),
+        ("$KAFKA_MAIN/KafkaDurability.kt" to "runQuietly") to
+            TrackedDefect(2, "tracked by #11565: returns emptyList() on durability check error; failure only in log"),
         ("$KAFKA_MAIN/KafkaServerVersion.kt" to "check") to
             TrackedDefect(2, "tracked by #11565: one-time version probe; a failed probe is only in the DEBUG log"),
         ("$KAFKA_MAIN/KafkaTopicAdmin.kt" to "brokerVersion") to
             TrackedDefect(1, "tracked by #11565: falls back to the broker config, whose failure KafkaServerVersion only logs"),
         ("$MONGO_MAIN/MongoServerVersion.kt" to "check") to
             TrackedDefect(1, "tracked by #11565: one-time version probe; a failed probe is only in the DEBUG log"),
-        ("$PG_MAIN/PostgresServerVersion.kt" to "check") to
-            TrackedDefect(1, "tracked by #11565: one-time version probe; a failed probe is only in the DEBUG log"),
-        ("$PG_MAIN/PostgresLogCatalog.kt" to "highestEntry") to
-            TrackedDefect(1, "tracked by #11565: a log table denied to the start's check of surviving entries only warns"),
-        ("$KAFKA_MAIN/KafkaDurability.kt" to "runQuietly") to
-            TrackedDefect(2, "tracked by #11565: returns emptyList() on durability check error; failure only in log"),
-        ("$RUNTIME_MAIN/node/CommandTopics.kt" to "ledgerTopicReady") to
-            TrackedDefect(1, "tracked by #11565: returns false on unready ledger topic without health/metric"),
-        ("$RUNTIME_MAIN/node/FixedTenants.kt" to "probe") to
-            TrackedDefect(1, "tracked by #11565: with allow-other-tenants, a store that does not answer only warns"),
-        ("$RUNTIME_MAIN/node/RestoredLogs.kt" to "checkSnapshot") to
-            TrackedDefect(1, "tracked by #11565: returns null on StorageUnavailableException without health/metric"),
-        ("$RUNTIME_MAIN/node/RestoredLogs.kt" to "recordedGeneration") to
-            TrackedDefect(1, "tracked by #11565: unread, SnapshotsAheadException may name too low a generation to raise"),
-        ("$RUNTIME_MAIN/node/UnmodelledLogTypes.kt" to "readRecordedTypes") to
-            TrackedDefect(3, "tracked by #11565: returns null on store check failure without health/metric"),
-        ("$HOST_MAIN/transport/SinkStartupCheck.kt" to "refusalOf") to
-            TrackedDefect(1, "tracked by #11565: returns null on sink startup check failure without health/metric"),
-
-        // Stored data or topic records that cannot be used, and only the log says so.
-        ("$KERNEL_MAIN/KernelSnapshots.kt" to "fitting") to
-            TrackedDefect(2, "tracked by #11565: an undecodable snapshot is replayed past, not reported nor rewritten (line 95)"),
-        ("$RUNTIME_MAIN/source/TopicEntries.kt" to "decodedOrNull") to
-            TrackedDefect(1, "tracked by #11565: a start-at-instant search passes over undecodable records unseen"),
-
-        // Undo, hand-off and stop steps, whose failures count as any other.
-        ("$RUNTIME_MAIN/cluster/PartitionRuns.kt" to "runLogged") to
-            TrackedDefect(1, "tracked by #11565: a failed hand-off, undo or stop step of a partition only logs"),
-        ("$RUNTIME_MAIN/cluster/PartitionRuns.kt" to "runPast") to
-            TrackedDefect(1, "tracked by #11565: a hand-off, undo or stop step ended by its own cancellation only logs"),
-        ("$RUNTIME_MAIN/subscription/PartitionRestarts.kt" to "haltBeforeRestart") to
-            TrackedDefect(1, "tracked by #11565: the failed checkpoint save only logs; health names the later restart"),
-        ("$RUNTIME_MAIN/timer/TimerRunner.kt" to "stop") to
-            TrackedDefect(1, "tracked by #11565: a timer partition's stop ended by its own cancellation only logs"),
-        ("$HOST_MAIN/node/WowLifecycles.kt" to "stop") to
-            TrackedDefect(1, "tracked by #11565: node stop failure in async callback only logs"),
-        ("$CATALOG_CLIENT_MAIN/DatasetCatalogSubscriber.kt" to "stop") to
-            TrackedDefect(1, "tracked by #11565: a failed close of the catalog client is not even logged"),
-
-        // Background upkeep whose failing rounds nothing but the log shows.
-        ("$ES_MAIN/query/ElasticsearchRewrites.kt" to "isRunning") to
-            TrackedDefect(1, "tracked by #11565: an unreadable task is taken as running, only to word a warning"),
         ("$MONGO_MAIN/MongoSharding.kt" to "tryCommand") to
             TrackedDefect(1, "tracked by #11565: a refused split or moveChunk is only in the DEBUG log"),
         ("$MONGO_MAIN/log/MongoTailReads.kt" to "finishSeal") to
             TrackedDefect(1, "tracked by #11565: a seal that fails every grace only warns; no tail waits at the block"),
         ("$MONGO_MAIN/subscription/MongoLeaseStore.kt" to "deleteExpired") to
             TrackedDefect(1, "tracked by #11565: expired members that cannot be deleted pile up, only in the DEBUG log"),
+        ("$PG_MAIN/PostgresLogCatalog.kt" to "highestEntry") to
+            TrackedDefect(1, "tracked by #11565: a log table denied to the start's check of surviving entries only warns"),
+        ("$PG_MAIN/PostgresServerVersion.kt" to "check") to
+            TrackedDefect(1, "tracked by #11565: one-time version probe; a failed probe is only in the DEBUG log"),
         ("$PG_MAIN/subscription/PostgresLeaseStore.kt" to "deleteExpired") to
             TrackedDefect(1, "tracked by #11565: expired members that cannot be deleted pile up, only in the DEBUG log"),
-        ("$RUNTIME_MAIN/access/AccessWalkClaims.kt" to "bumpForeign") to
-            TrackedDefect(1, "tracked by #11565: conditional throwOnFailure=false startup failure only logs"),
-        ("$RUNTIME_MAIN/snapshot/SnapshotMaintenance.kt" to "bumpForeign") to
-            TrackedDefect(1, "tracked by #11565: conditional throwOnFailure=false startup failure only logs"),
+
+        // Runtime: startup checks, topic record decoding, and undo/hand-off/stop steps (plus host WowLifecycles.stop).
         ("$RUNTIME_MAIN/cluster/LeaseRenewals.kt" to "report") to
             TrackedDefect(1, "tracked by #11565: renewal round callback hook failure only logs"),
-        ("$RUNTIME_MAIN/cluster/PeerRoutes.kt" to "greet") to
-            TrackedDefect(1, "tracked by #11565: peer greeting failure only logs via PeerGreetings; not in health/metrics"),
+        ("$RUNTIME_MAIN/cluster/PartitionRuns.kt" to "runLogged") to
+            TrackedDefect(1, "tracked by #11565: a failed hand-off, undo or stop step of a partition only logs"),
+        ("$RUNTIME_MAIN/cluster/PartitionRuns.kt" to "runPast") to
+            TrackedDefect(1, "tracked by #11565: a hand-off, undo or stop step ended by its own cancellation only logs"),
+        ("$RUNTIME_MAIN/node/CommandTopics.kt" to "ledgerTopicReady") to
+            TrackedDefect(1, "tracked by #11565: returns false on unready ledger topic without health/metric"),
+        ("$RUNTIME_MAIN/node/FixedTenants.kt" to "probe") to
+            TrackedDefect(1, "tracked by #11565: with allow-other-tenants, a store that does not answer only warns"),
+        ("$RUNTIME_MAIN/node/UnmodelledLogTypes.kt" to "readRecordedTypes") to
+            TrackedDefect(3, "tracked by #11565: returns null on store check failure without health/metric"),
+        ("$RUNTIME_MAIN/source/TopicEntries.kt" to "decodedOrNull") to
+            TrackedDefect(1, "tracked by #11565: a start-at-instant search passes over undecodable records unseen"),
+        ("$RUNTIME_MAIN/subscription/PartitionRestarts.kt" to "haltBeforeRestart") to
+            TrackedDefect(1, "tracked by #11565: the failed checkpoint save only logs; health names the later restart"),
+        ("$RUNTIME_MAIN/timer/TimerRunner.kt" to "stop") to
+            TrackedDefect(1, "tracked by #11565: a timer partition's stop ended by its own cancellation only logs"),
+        ("$HOST_MAIN/node/WowLifecycles.kt" to "stop") to
+            TrackedDefect(1, "tracked by #11565: node stop failure in async callback only logs"),
+
+        // Query & Platform: peer discovery, analytics catalog, and query observation.
         ("$SPRING_CLOUD_MAIN/SpringCloudPeerDiscovery.kt" to "instancesOf") to
             TrackedDefect(1, "tracked by #11565: a failed registry read keeps the last targets, stale, and only logs"),
         ("$CATALOG_SERVER_MAIN/DatasetReferenceActions.kt" to "manifestOf") to
@@ -404,8 +433,6 @@ object LogOnlyCatchRules {
             TrackedDefect(1, "tracked by #11565: returns emptySet() on QueryNotServedException without health/metric"),
         ("$CATALOG_SERVER_MAIN/QueriedCatalogSources.kt" to "statesOf") to
             TrackedDefect(1, "tracked by #11565: returns emptyFlow() on QueryNotServedException without health/metric"),
-        // AdaptiveQueryLimit.evaluate and QueryDatasets.commitPrepared record in-memory counters (#11577) so this
-        // scanner no longer flags them, but those counters are not yet wired to health/metrics (tracked by #11582).
         ("$QUERY_MAIN/observe/QueryObserver.kt" to "started") to
             TrackedDefect(1, "tracked by #11565: observer start failure only logs and returns Observation.NONE"),
         ("$QUERY_MAIN/observe/QueryObserver.kt" to "isolated") to
