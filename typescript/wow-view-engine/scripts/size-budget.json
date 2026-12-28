@@ -9,6 +9,10 @@
       "gzip": 282000,
       "reason": "Raised 2026-12-14 to 282,000 B, about 17% over the 240,687 B measured after disabling JS minification (`build.minify: false`, stripping JSDoc/legal comments) to stop rolldown@1.4.0's Oxc minifier from mangling React Compiler block labels onto top-level import names (#9475). Host apps still minify the library in their own production bundles."
     },
+    "./react/surface-host": {
+      "gzip": 1200,
+      "reason": "Set 2026-12-28 with the zero-engine surface host sub-entry backing `@ahoo-wang/wow-ai-tools/registry` (#11538): about 20% over the 996 B measured for the surface contexts and hooks over React alone; any view-engine chunk pulled in goes well past it."
+    },
     "./spi": {
       "gzip": 147000,
       "reason": "Raised 2026-12-24 to 147,000 B, about 17% over the 125,379 B measured with the names a companion package reads a definition in force by (`definitionInForce`, `definitionOnceDescribed`, `canonicalFieldPath`, `currencyPathOf`); before them it was already within 1% of the 125,000 B set on 2026-12-20."

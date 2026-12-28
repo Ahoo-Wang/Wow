@@ -12,10 +12,8 @@
  */
 
 import { useEffect, useId } from 'react';
-import {
-  useRegisterMountedSurface,
-  type RecordActionsController,
-} from '@ahoo-wang/wow-view-engine/react';
+import type { RecordActionsController } from '@ahoo-wang/wow-view-engine/react';
+import { useRegisterMountedSurface } from '@ahoo-wang/wow-view-engine/react/surface-host';
 import { useToolRegistry } from './context.js';
 import type { SurfaceToolBinding, ViewToolRegistry } from '../view/types.js';
 

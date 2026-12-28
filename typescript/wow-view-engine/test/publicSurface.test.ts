@@ -28,13 +28,15 @@
  * holds each built JavaScript entry to the same list's values.
  */
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { COMMANDS } from '../theme-check/cli';
 import {
   ENTRIES,
+  PACKAGE_ROOT,
   entryExports,
+  exportsOf,
   type Entry,
   type ExportKind,
 } from './fixtures/exports.js';
@@ -43,6 +45,8 @@ import {
 const LISTS: Record<Entry, string> = {
   '@ahoo-wang/wow-view-engine': 'surface/root.txt',
   '@ahoo-wang/wow-view-engine/react': 'surface/react.txt',
+  '@ahoo-wang/wow-view-engine/react/surface-host':
+    'surface/react-surface-host.txt',
   '@ahoo-wang/wow-view-engine/spi': 'surface/spi.txt',
   '@ahoo-wang/wow-view-engine/ui': 'surface/ui.txt',
   '@ahoo-wang/wow-view-engine/ui/embed': 'surface/ui-embed.txt',
@@ -54,8 +58,9 @@ const LISTS: Record<Entry, string> = {
 
 /**
  * Primary entries whose values never overlap; `/ui/embed`, `/ui/workbench` and
- * `/ui/dashboard` are curated slices of `/ui` sharing the exact same runtime
- * bindings (`scripts/verify-package.mjs` enforces `Object.is` identity).
+ * `/ui/dashboard` are curated slices of `/ui`, and `/react/surface-host` one of
+ * `/react`, sharing the exact same runtime bindings
+ * (`scripts/verify-package.mjs` enforces `Object.is` identity).
  */
 const PRIMARY_ENTRIES: readonly Entry[] = [
   '@ahoo-wang/wow-view-engine',
@@ -70,6 +75,10 @@ const UI_SUB_ENTRIES: readonly Entry[] = [
   '@ahoo-wang/wow-view-engine/ui/embed',
   '@ahoo-wang/wow-view-engine/ui/workbench',
   '@ahoo-wang/wow-view-engine/ui/dashboard',
+];
+
+const REACT_SUB_ENTRIES: readonly Entry[] = [
+  '@ahoo-wang/wow-view-engine/react/surface-host',
 ];
 
 /** One entry's list as the file holds it: a heading, then `kind name`. */
@@ -93,6 +102,58 @@ describe('the public surface of each entry', () => {
         LISTS[entry],
       );
     });
+
+  /**
+   * Workspace tooling (`typescript/storybook/.storybook/sourceAliases.ts`)
+   * resolves every code export `./x` of `package.json` directly to `src/x.ts`
+   * or `src/x/index.ts`. Holding every declared code entry to a real source
+   * file at that path — exporting the exact same bindings as the built entry —
+   * keeps Storybook's source aliases from breaking or drifting (#11538).
+   */
+  it('resolves every code export subpath to a matching source file', () => {
+    const manifest = JSON.parse(
+      readFileSync(join(PACKAGE_ROOT, 'package.json'), 'utf8'),
+    ) as {
+      name: string;
+      exports: Record<string, string | { import?: string }>;
+    };
+    const codeSubpaths = Object.entries(manifest.exports)
+      .filter(
+        ([subpath, target]) =>
+          subpath !== './package.json' &&
+          !subpath.includes('*') &&
+          typeof target === 'object' &&
+          typeof target.import === 'string',
+      )
+      .map(([subpath]) => subpath);
+
+    expect(codeSubpaths.length).toBeGreaterThan(0);
+
+    for (const subpath of codeSubpaths) {
+      const candidates =
+        subpath === '.'
+          ? [join(PACKAGE_ROOT, 'src', 'index.ts')]
+          : [
+              join(PACKAGE_ROOT, 'src', `${subpath.slice(2)}.ts`),
+              join(PACKAGE_ROOT, 'src', subpath.slice(2), 'index.ts'),
+            ];
+      const sourceFile = candidates.find(existsSync);
+      expect(
+        sourceFile,
+        `${subpath} must have a source file at ${candidates.join(' or ')}`,
+      ).toBeDefined();
+
+      const entry = (
+        subpath === '.' ? manifest.name : `${manifest.name}${subpath.slice(1)}`
+      ) as Entry;
+      expect(entry in ENTRIES).toBe(true);
+      expect(
+        [...exportsOf(sourceFile!)].sort(([a], [b]) => a.localeCompare(b)),
+      ).toEqual(
+        [...entryExports(entry)].sort(([a], [b]) => a.localeCompare(b)),
+      );
+    }
+  });
 
   /**
    * The root's values are what a host holds: the engine and its stores,
@@ -139,6 +200,7 @@ describe('the public surface of each entry', () => {
    * sub-entries (`/ui/embed`, `/ui/workbench`, `/ui/dashboard`) is a strict
    * subset of `/ui` (so `/ui` stays 100% backward-compatible and `verify-package`
    * holds every shared export to `Object.is` identity across built chunks).
+   * `/react/surface-host` is held to `/react` the same way.
    */
   it('exports each value from one entry only', () => {
     const homes = new Map<string, Entry[]>();
@@ -152,6 +214,14 @@ describe('the public surface of each entry', () => {
     for (const sub of UI_SUB_ENTRIES) {
       const missing = [...entryExports(sub)]
         .filter(([name, kind]) => uiExports.get(name) !== kind)
+        .map(([name, kind]) => `${sub}: ${kind} ${name}`);
+      expect(missing).toEqual([]);
+    }
+
+    const reactExports = entryExports('@ahoo-wang/wow-view-engine/react');
+    for (const sub of REACT_SUB_ENTRIES) {
+      const missing = [...entryExports(sub)]
+        .filter(([name, kind]) => reactExports.get(name) !== kind)
         .map(([name, kind]) => `${sub}: ${kind} ${name}`);
       expect(missing).toEqual([]);
     }

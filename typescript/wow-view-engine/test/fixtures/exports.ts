@@ -19,12 +19,13 @@ import ts from 'typescript';
 export const PACKAGE_ROOT = join(import.meta.dirname, '../..');
 
 /**
- * The five code entries, by the name a host imports them under, and the
- * source file each is built from (`package.json`'s `exports`).
+ * The code entries, by the name a host imports them under, and the source
+ * file each is built from (`package.json`'s `exports`).
  */
 export const ENTRIES = {
   '@ahoo-wang/wow-view-engine': 'src/index.ts',
   '@ahoo-wang/wow-view-engine/react': 'src/react/index.ts',
+  '@ahoo-wang/wow-view-engine/react/surface-host': 'src/react/surfaceHost.ts',
   '@ahoo-wang/wow-view-engine/spi': 'src/spi.ts',
   '@ahoo-wang/wow-view-engine/ui': 'src/ui/index.ts',
   '@ahoo-wang/wow-view-engine/ui/embed': 'src/ui/embed.ts',

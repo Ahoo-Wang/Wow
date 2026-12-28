@@ -92,12 +92,14 @@ describe('@ahoo-wang/wow-ai-tools entry isolation', () => {
     expect(violations).toEqual([]);
   });
 
-  it('keeps src/registry free of wow-client, mdast-util-from-markdown, and view tool builders', () => {
+  it('keeps src/registry free of wow-client, mdast-util-from-markdown, view tool builders, and all of wow-view-engine but its surface host', () => {
     const violations = filesIn('registry').flatMap(file =>
       runtimeImportsOf(file)
         .filter(
           spec =>
             spec.startsWith('@ahoo-wang/wow-client') ||
+            (spec.startsWith('@ahoo-wang/wow-view-engine') &&
+              spec !== '@ahoo-wang/wow-view-engine/react/surface-host') ||
             spec === 'mdast-util-from-markdown' ||
             spec.startsWith('../client/') ||
             spec.startsWith('../view/'),

@@ -38,6 +38,8 @@ it('preserves public wow-ai-tools types under NodeNext without skipping declarat
       createViewToolRegistry,
       ToolRegistryContext,
       ToolRegistryProvider,
+      ToolSurfaceScope,
+      useRegisterSurface,
       useToolRegistry,
     } from '@ahoo-wang/wow-ai-tools/registry';
     import {
@@ -56,11 +58,17 @@ it('preserves public wow-ai-tools types under NodeNext without skipping declarat
     };
     const registry = createViewToolRegistry();
     const viewTools = createViewEngineTools({ registry });
+    const scope = ToolSurfaceScope({ active: true });
+    useRegisterSurface(null, registry);
+    // @ts-expect-error a surface scope says whether it is active.
+    const badScope = ToolSurfaceScope({});
+    // @ts-expect-error a surface registers its binding, not a number.
+    useRegisterSurface(42);
     // @ts-expect-error client tools take options, not a number.
     const badClient = createWowClientTools(42);
     // @ts-expect-error view engine tools take options, not a number.
     const badView = createViewEngineTools(42);
-    void [buildTools, viewTools, composeWowTools, ToolRegistryContext, ToolRegistryProvider, useToolRegistry, badClient, badView];
+    void [buildTools, viewTools, composeWowTools, ToolRegistryContext, ToolRegistryProvider, useToolRegistry, scope, badScope, badClient, badView];
   `;
   const options: ts.CompilerOptions = {
     noEmit: true,

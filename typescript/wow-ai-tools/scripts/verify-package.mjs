@@ -182,10 +182,12 @@ assert.deepEqual(
 );
 assert.deepEqual(
   externalPackagesOf('./registry').filter(
-    spec => spec !== 'react' && spec !== '@ahoo-wang/wow-view-engine/react',
+    spec =>
+      spec !== 'react' &&
+      spec !== '@ahoo-wang/wow-view-engine/react/surface-host',
   ),
   [],
-  './registry must import only react and @ahoo-wang/wow-view-engine/react externally',
+  './registry must import only react and @ahoo-wang/wow-view-engine/react/surface-host externally: any other view-engine entry loads the engine into the host shell (#11538)',
 );
 assert.deepEqual(
   externalPackagesOf('./view').filter(

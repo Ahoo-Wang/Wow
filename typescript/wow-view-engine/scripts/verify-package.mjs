@@ -49,7 +49,8 @@
 // 14. `react-router`, an optional peer, is imported by `/react-router` and by
 //    no other entry; `@base-ui/react`, `lucide-react` and
 //    `react-error-boundary`, optional peers of `/ui`, are imported by `/ui`
-//    and by no other entry.
+//    and by no other entry. `/react/surface-host` loads React and its own
+//    module, and nothing of the engine.
 // 15. Every package the built code imports is declared, and every dependency
 //    is imported rather than inlined.
 // 16. The package shape: `default` beside `import`, `./package.json`
@@ -61,6 +62,7 @@
 //    Vitest inline, #9475).
 import assert from 'node:assert/strict';
 import {
+  existsSync,
   readdirSync,
   readFileSync,
   statSync,
@@ -70,7 +72,7 @@ import {
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import {
@@ -1035,6 +1037,7 @@ for (const file of visited) {
 const SURFACE_LISTS = {
   [name]: 'test/surface/root.txt',
   [`${name}/react`]: 'test/surface/react.txt',
+  [`${name}/react/surface-host`]: 'test/surface/react-surface-host.txt',
   [`${name}/spi`]: 'test/surface/spi.txt',
   [`${name}/ui`]: 'test/surface/ui.txt',
   [`${name}/ui/embed`]: 'test/surface/ui-embed.txt',
@@ -1062,21 +1065,27 @@ for (const { specifier, resolved } of jsEntries) {
   );
 }
 
-// 7a. Sub-entries under `/ui/*` share exact runtime bindings with `/ui`
-// (single chunk instance — no duplicated React context or component identity).
-const uiModule = loadedModules.get(`${name}/ui`);
-for (const sub of [
-  `${name}/ui/embed`,
-  `${name}/ui/workbench`,
-  `${name}/ui/dashboard`,
+// 7a. Sub-entries under `/ui/*` share exact runtime bindings with `/ui`, and
+// `/react/surface-host` with `/react` (single chunk instance — no duplicated
+// React context or component identity). `SurfaceScope` being one function also
+// holds the context it does not export, `InactiveSurfaceScopeContext`, to one.
+for (const [entry, subs] of [
+  [
+    `${name}/ui`,
+    [`${name}/ui/embed`, `${name}/ui/workbench`, `${name}/ui/dashboard`],
+  ],
+  [`${name}/react`, [`${name}/react/surface-host`]],
 ]) {
-  const subModule = loadedModules.get(sub);
-  assert.ok(subModule, `${sub} failed to load`);
-  for (const [key, value] of Object.entries(subModule)) {
-    assert.ok(
-      Object.is(uiModule[key], value),
-      `${sub} export "${key}" is not the same runtime instance as ${name}/ui`,
-    );
+  const entryModule = loadedModules.get(entry);
+  for (const sub of subs) {
+    const subModule = loadedModules.get(sub);
+    assert.ok(subModule, `${sub} failed to load`);
+    for (const [key, value] of Object.entries(subModule)) {
+      assert.ok(
+        Object.is(entryModule[key], value),
+        `${sub} export "${key}" is not the same runtime instance as ${entry}`,
+      );
+    }
   }
 }
 
@@ -1160,6 +1169,7 @@ assert.ok(
 for (const entry of [
   '.',
   './react',
+  './react/surface-host',
   './spi',
   './ui',
   './ui/embed',
@@ -1206,6 +1216,7 @@ assert.ok(
 for (const entry of [
   '.',
   './react',
+  './react/surface-host',
   './spi',
   './ui',
   './ui/embed',
@@ -1240,6 +1251,7 @@ for (const peer of ['@base-ui/react', 'lucide-react', 'react-error-boundary']) {
   for (const entry of [
     '.',
     './react',
+    './react/surface-host',
     './spi',
     './testing',
     './react-router',
@@ -1253,6 +1265,49 @@ for (const peer of ['@base-ui/react', 'lucide-react', 'react-error-boundary']) {
       `${entry} loads ${peer}, an optional peer only /ui may import: ${offending.join(', ')}`,
     );
   }
+}
+
+// 14c. `/react/surface-host` is what a host shell mounts before any view
+// (#11538, `@ahoo-wang/wow-ai-tools/registry`): it loads React and its own
+// module, statically, and nothing of the engine. `react/compiler-runtime`,
+// which the React Compiler writes into every hook it compiles, is React's own.
+{
+  const files = entryFiles('./react/surface-host');
+  assert.deepEqual(
+    lazyChunks(files),
+    [],
+    './react/surface-host must load no chunk lazily',
+  );
+  const externals = files
+    .flatMap(
+      file =>
+        ts.preProcessFile(readFileSync(file, 'utf8'), true, true).importedFiles,
+    )
+    .map(({ fileName }) => fileName)
+    .filter(specifier => !specifier.startsWith('.'));
+  assert.deepEqual(
+    externals.filter(
+      specifier =>
+        specifier !== 'react' && specifier !== 'react/compiler-runtime',
+    ),
+    [],
+    './react/surface-host must import no package but react',
+  );
+  // Read off the source maps, since a chunk's name says nothing about what
+  // was bundled into it. Only a file that merely re-exports has no map.
+  const sources = files
+    .map(file => `${file}.map`)
+    .filter(map => existsSync(map))
+    .flatMap(map =>
+      JSON.parse(readFileSync(map, 'utf8')).sources.map(source =>
+        relative(fileURLToPath(packageRoot), resolve(dirname(map), source)),
+      ),
+    );
+  assert.deepEqual(
+    [...new Set(sources)],
+    [join('src', 'react', 'surfaceHost.ts')],
+    './react/surface-host must hold its own module and no view-engine chunk',
+  );
 }
 
 // 15. The manifest says what a host installs, and the build keeps to it:
@@ -1369,6 +1424,7 @@ const sizes = checkSizes({
   measured: {
     '.': gzippedSize(entryFiles('.')),
     './react': gzippedSize(entryFiles('./react')),
+    './react/surface-host': gzippedSize(entryFiles('./react/surface-host')),
     './spi': gzippedSize(entryFiles('./spi')),
     './ui': gzippedSize(uiFiles),
     './ui/embed': gzippedSize(entryFiles('./ui/embed')),

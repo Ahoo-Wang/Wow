@@ -494,6 +494,7 @@ function importsOf(file: ts.SourceFile): Import[] {
 const SELF_ENTRIES: Record<string, string> = {
   '.': 'index.ts',
   './react': 'react',
+  './react/surface-host': 'react',
   './spi': 'spi.ts',
   './ui': 'ui',
   './ui/embed': 'ui',
@@ -655,6 +656,8 @@ describe('architecture', () => {
       join('ui', 'workbench.ts'),
       join('ui', 'dashboard.ts'),
       join('react', 'index.ts'),
+      join('react', 'surface-host.ts'),
+      join('react', 'surfaceHost.ts'),
       join('testing', 'index.ts'),
       join('react-router', 'index.ts'),
     ];
@@ -683,6 +686,36 @@ describe('architecture', () => {
     };
     entries.forEach(entry => read(join(src, entry)));
     expect(violations).toEqual([]);
+  });
+
+  /**
+   * `/react/surface-host` is what a host shell mounts before any view is
+   * open (#11538): the contexts and hooks a surface registers through. It
+   * names the engine's types and runs none of its code, so that shell pays
+   * for React alone; one value import here brings the engine with it.
+   */
+  it('keeps the surface host entry free of every runtime import but react', () => {
+    const facade = files.filter(
+      file => describePath(file) === join('react', 'surface-host.ts'),
+    );
+    expect(facade).toHaveLength(1);
+    const facadeRuntime = facade.flatMap(file =>
+      file.imports
+        .filter(({ typeOnly }) => !typeOnly)
+        .map(({ specifier }) => specifier),
+    );
+    expect(facadeRuntime).toEqual(['./surfaceHost.js']);
+
+    const impl = files.filter(
+      file => describePath(file) === join('react', 'surfaceHost.ts'),
+    );
+    expect(impl).toHaveLength(1);
+    const implRuntime = impl.flatMap(file =>
+      file.imports
+        .filter(({ typeOnly }) => !typeOnly)
+        .map(({ specifier }) => specifier),
+    );
+    expect(implRuntime).toEqual(['react']);
   });
 
   it('places every source file in a known layer or at the root', () => {
