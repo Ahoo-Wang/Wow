@@ -13,9 +13,9 @@
 
 package me.ahoo.wow.kafka
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.withTimeout
+import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.redacted
+import me.ahoo.wow.spi.store.ServerVersionCheck
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
@@ -26,8 +26,8 @@ import kotlin.time.Duration.Companion.seconds
  * (`documentation/docs/en/operate/kafka.md`: Apache Kafka 3.4 or later).
  *
  * The probe uses read-only cluster metadata (`describeFeatures`, falling back to broker config
- * `inter.broker.protocol.version`) and never refuses startup: connection, timeout, permission, or format failures are
- * logged at `DEBUG` and ignored.
+ * `inter.broker.protocol.version`) and never refuses startup: a read that fails or times out is told to the node's
+ * observer ([ServerVersionCheck]) and logged at `DEBUG`, a version it does not recognize logged at `DEBUG`.
  */
 internal object KafkaServerVersion {
     /** Documented minimum Apache Kafka major version (`documentation/docs/en/operate/kafka.md`). */
@@ -87,39 +87,47 @@ internal object KafkaServerVersion {
         "Kafka broker reports version $detected, which is below the minimum supported version $MIN_VERSION: " +
             "Wow is tested against Apache Kafka $MIN_VERSION and later; older brokers are not tested."
 
-    /** Probes the broker version at most once per [checked] guard, returning a warning string if below [MIN_VERSION]. */
+    /**
+     * Probes the broker version at most once per [checked] guard, returning a warning string if below [MIN_VERSION]; a
+     * failed probe is told to [observer] as [target]'s.
+     */
     suspend fun checkOnce(
         checked: AtomicBoolean,
         timeout: Duration = DEFAULT_TIMEOUT,
+        target: String = KafkaTransportProvider.TYPE,
+        observer: Observer = Observer.NONE,
         read: suspend () -> String?,
     ): String? {
         if (!checked.compareAndSet(false, true)) return null
-        return check(timeout, read)
+        return check(timeout, target, observer, read)
     }
 
-    /** Evaluates the version returned by [read], returning a warning string when below [MIN_VERSION] and null otherwise. */
-    @Suppress("TooGenericExceptionCaught") // Version probing is advisory and must never block startup.
+    /**
+     * Evaluates the version returned by [read], returning a warning string when below [MIN_VERSION] and null otherwise;
+     * a [read] that fails, or takes longer than [timeout], is told to [observer] as [target]'s.
+     */
     suspend fun check(
         timeout: Duration = DEFAULT_TIMEOUT,
+        target: String = KafkaTransportProvider.TYPE,
+        observer: Observer = Observer.NONE,
         read: suspend () -> String?,
     ): String? {
-        val raw = try {
-            withTimeout(timeout) { read() }
-        } catch (timedOut: TimeoutCancellationException) {
-            log.debug("Timed out probing Kafka broker version after {}.", timeout, timedOut)
-            return null
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            log.debug("Unable to probe Kafka broker version.", failure)
-            return null
-        }
+        val raw = ServerVersionCheck.probeSuspend(
+            target = target,
+            observer = observer,
+            timeout = timeout,
+            onFailure = { failure -> log.debug("Unable to probe Kafka broker version.", failure.redacted()) },
+            onTimeout = { timedOut ->
+                log.debug("Timed out probing Kafka broker version after {}.", timeout, timedOut.redacted())
+            },
+            read = read,
+        ) ?: return null
         val parsed = parse(raw)
         if (parsed == null) {
             log.debug("Unrecognized Kafka broker version [{}].", raw)
             return null
         }
-        val detected = raw!!.trim()
+        val detected = raw.trim()
         return if (!isSupported(parsed)) {
             warningMessage(detected)
         } else {

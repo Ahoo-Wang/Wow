@@ -36,7 +36,10 @@ import me.ahoo.wow.postgres.subscription.PostgresLeaseStatements.RELEASE
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStatements.RENEW
 import me.ahoo.wow.postgres.suppressCleanup
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.VirtualThreads
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.ExpiredMembers
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -113,6 +116,8 @@ class PostgresLeaseStore(
      * [dataSource] lends ([PostgresTimeouts.timed]).
      */
     private val operationTimeout: Duration = PostgresTimeouts.OPERATION,
+    /** The node's observer, told when the member records long expired cannot be deleted. */
+    private val observer: Observer = Observer.NONE,
 ) : LeaseStore, AutoCloseable {
     init {
         require(operationTimeout.isPositive()) {
@@ -213,8 +218,8 @@ class PostgresLeaseStore(
     /**
      * Deletes the member records of [membership] of [service] that expired before [before] ([LeaseStore.heartbeat]),
      * its reply waited for at most [within]: what is left of the heartbeat's bound, at most a quarter of its TTL. A
-     * delete that fails or times out (which loses the pinned connection, as any timeout does) is given up, logged at
-     * DEBUG: the heartbeat has written its record, and the next due heartbeat deletes them.
+     * delete that fails or times out (which loses the pinned connection, as any timeout does) is given up, told to
+     * [observer] and logged at DEBUG: the heartbeat has written its record, and the next due heartbeat deletes them.
      */
     private suspend fun deleteExpired(service: String, membership: String, before: Long, within: Duration) {
         try {
@@ -227,6 +232,9 @@ class PostgresLeaseStore(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+            Fatals.fatalIn(failure)?.let { throw it }
+            val target = if (membership.isEmpty()) service else "$service/$membership"
+            observer.observed(NodeStepFailed.of(NodeStepFailed.Step.LEASE_CLEANUP, target, failure))
             log.debug(
                 "Deleting the member records of {} [{}] expired before {} failed; a later heartbeat will.",
                 service,

@@ -51,6 +51,7 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.TailPacer
 import me.ahoo.wow.spi.log.requireChains
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.store.HeldStoreCallMarks
 import me.ahoo.wow.spi.store.StoreCallMarks
 import org.bson.Document
@@ -138,6 +139,8 @@ class MongoEventLog(
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
     /** Its settings: how its tails poll, how long its calls may take, how it manages and shards its collections. */
     options: MongoEventLogOptions = MongoEventLogOptions(),
+    /** The node's observer, told of a step of the log's upkeep that failed. */
+    observer: Observer = Observer.NONE,
 ) : EventLog {
     init {
         // First, before MongoDB is asked anything: a count that is not valid is refused when the log is built.
@@ -197,6 +200,7 @@ class MongoEventLog(
         ddl,
         sharded,
         appendMillis,
+        observer,
     )
 
     /** The documents of the streams and placeholders. */
@@ -219,6 +223,7 @@ class MongoEventLog(
         mongos,
         placeholders,
         client::electedPrimary,
+        observer = observer,
     )
 
     /** The frontiers of the partitions: the head, or the point below it nothing commits under any more. */
@@ -477,16 +482,7 @@ class MongoEventLog(
         var last = after ?: 0L
         var idle = pacer.interval
         var woken = false
-        val missingSequences =
-            MongoMissingSequences(
-                context,
-                partition,
-                sequencer,
-                placeholders,
-                collections,
-                committedCounters,
-                dispatcher
-            )
+        val missingSequences = missingSequencesOf(partition)
         while (true) {
             val mark = pacer.mark(partition)
             val batch = dispatcher.mongo { tailReads.read(partition, last) }
@@ -502,6 +498,9 @@ class MongoEventLog(
             }
         }
     }
+
+    private fun missingSequencesOf(partition: Int): MongoMissingSequences =
+        MongoMissingSequences(context, partition, sequencer, placeholders, collections, committedCounters, dispatcher)
 
     /**
      * Closes the remainder of this node's block of [partition], one range placeholder, so the next owner's tail does

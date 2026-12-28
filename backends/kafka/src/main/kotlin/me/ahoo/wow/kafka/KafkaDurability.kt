@@ -14,9 +14,14 @@
 package me.ahoo.wow.kafka
 
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.Observer
 import org.apache.kafka.common.config.TopicConfig
 import org.slf4j.LoggerFactory
 import kotlin.coroutines.cancellation.CancellationException
@@ -29,7 +34,9 @@ import kotlin.time.Duration.Companion.seconds
  * lost with one broker. A node that runs for development ([dev]), on a single broker, gives no refusals or warnings.
  * Outside development, startup refuses non-durable creation settings or existing command topics unless
  * [allowSingleReplica] is set (which logs warnings instead), and warns without refusing startup for existing
- * receipts and published state topics (even when [allowSingleReplica] is set).
+ * receipts and published state topics (even when [allowSingleReplica] is set). A check whose answer the broker does not
+ * give is told to [observer] for each topic it was about ([NodeStepFailed.Step.TOPIC_DURABILITY]) and logged, and the
+ * start goes on.
  */
 internal class KafkaDurability(
     private val replicationFactor: Int?,
@@ -37,6 +44,7 @@ internal class KafkaDurability(
     private val dev: Boolean,
     private val allowSingleReplica: Boolean = false,
     private val configKey: String = "wow.${KafkaTransportProvider.TYPE}",
+    private val observer: Observer = Observer.NONE,
 ) {
     /** The warnings about the configuration topics are created with: none in development. */
     fun configured(): List<String> = if (dev) {
@@ -145,6 +153,7 @@ internal class KafkaDurability(
         }
         return runQuietly(
             what = "The durability of ${topics.sorted().joinToString()}",
+            targets = topics.sorted(),
             grant = "grant DESCRIBE_CONFIGS on the service's command topics so startup can verify their " +
                 "replication factor, min.insync.replicas, and ${TopicConfig.CLEANUP_POLICY_CONFIG}",
             timeout = timeout,
@@ -170,12 +179,20 @@ internal class KafkaDurability(
         }
         return runQuietly(
             what = "The durability of ${topics.sorted().joinToString()}",
+            targets = topics.sorted(),
             grant = ADVISORY_GRANT,
             timeout = timeout,
             warnOnFailure = !allowSingleReplica,
             read = { read(topics) },
             toWarnings = { result ->
                 if (result.denied.isNotEmpty()) {
+                    result.failure?.let { failure ->
+                        result.denied.sorted().forEach { topic ->
+                            observer.observed(
+                                NodeStepFailed.of(NodeStepFailed.Step.TOPIC_DURABILITY, topic, failure),
+                            )
+                        }
+                    }
                     logger.warn(
                         "The durability of {} could not be read because Kafka refused the request: {}.",
                         result.denied.sorted().joinToString(),
@@ -194,6 +211,7 @@ internal class KafkaDurability(
         read: suspend () -> Boolean,
     ): List<String> = runQuietly(
         what = "The broker's ${KafkaTopicAdmin.AUTO_CREATE_TOPICS_ENABLE} setting",
+        targets = listOf(KafkaTopicAdmin.AUTO_CREATE_TOPICS_ENABLE),
         grant = "grant DESCRIBE_CONFIGS on the cluster so startup can verify topic auto-creation is disabled",
         timeout = timeout,
         warnOnFailure = false,
@@ -204,6 +222,7 @@ internal class KafkaDurability(
     @Suppress("TooGenericExceptionCaught") // Reading broker metadata never stops startup; enforcing the answer may.
     private suspend fun <T> runQuietly(
         what: String,
+        targets: List<String>,
         grant: String,
         timeout: Duration,
         warnOnFailure: Boolean,
@@ -214,6 +233,9 @@ internal class KafkaDurability(
         val value = try {
             withTimeout(timeout) { read() }
         } catch (timedOut: TimeoutCancellationException) {
+            // The time that ran out may be the caller's, not the read's: that is its cancellation, and no failed check.
+            currentCoroutineContext().ensureActive()
+            targets.forEach { observer.observed(NodeStepFailed.of(NodeStepFailed.Step.TOPIC_DURABILITY, it, timedOut)) }
             if (warnOnFailure) {
                 logger.warn("$what could not be read in {}; durability was not verified.", timeout, timedOut)
             } else {
@@ -223,6 +245,8 @@ internal class KafkaDurability(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            Fatals.fatalIn(failure)?.let { throw it }
+            targets.forEach { observer.observed(NodeStepFailed.of(NodeStepFailed.Step.TOPIC_DURABILITY, it, failure)) }
             when {
                 causesOf(failure).any(KafkaFailures::isAuthFailure) ->
                     logger.warn("$what could not be read because Kafka refused the request: $grant.", failure)

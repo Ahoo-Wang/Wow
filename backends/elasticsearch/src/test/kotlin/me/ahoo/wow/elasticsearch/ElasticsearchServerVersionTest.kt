@@ -25,6 +25,9 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.elasticsearch.events.ElasticsearchEventSinks
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.store.StoreConfig
 import org.apache.hc.core5.http.HttpHost
 import org.junit.jupiter.api.Test
@@ -225,5 +228,34 @@ class ElasticsearchServerVersionTest {
             ElasticsearchServerVersion.checkOnce(guard, "search") { "9.3.0" }
             ElasticsearchServerVersion.checkOnce(guard, "search") { "9.2.0" }
         }.filter { it.level == Level.WARN }.size.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `failing ElasticsearchStore version probe emits NodeStepFailed with class name only`() {
+        val seen = mutableListOf<NodeStepFailed>()
+        val observer = object : Observer {
+            override fun observed(event: ObservedEvent) {
+                if (event is NodeStepFailed) seen += event
+            }
+        }
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        server.stop(0)
+        val restClient = Rest5Client.builder(HttpHost("http", "127.0.0.1", port)).build()
+        try {
+            val store = ElasticsearchStore(
+                StoreConfig.of("search", ElasticsearchStoreProvider.TYPE, ddl = Ddl.NONE, observer = observer),
+                restClient,
+                ElasticsearchNames(),
+            )
+            runBlocking { store.checkServerVersionOnce() }
+        } finally {
+            restClient.close()
+        }
+        seen.size.assert().isEqualTo(1)
+        val event = seen.single()
+        event.step.assert().isEqualTo(NodeStepFailed.Step.SERVER_VERSION)
+        event.target.assert().isEqualTo("search")
+        event.error.assert().doesNotContain("127.0.0.1").doesNotContain(port.toString())
     }
 }

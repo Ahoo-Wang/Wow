@@ -92,6 +92,8 @@ class ClickHouseSinkProvider : SinkProvider {
                 governed,
                 processor = processor,
                 sinkCheckpoints = sinkCheckpoints,
+                sinkName = config.name,
+                observer = config.observer,
             )
             sinks.startCatalogRefresh()
             object : StreamSinks {

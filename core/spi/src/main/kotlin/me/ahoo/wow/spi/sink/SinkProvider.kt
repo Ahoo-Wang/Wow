@@ -18,6 +18,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.ProviderSettings
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreResources
 
@@ -101,6 +102,8 @@ class SinkConfig @InternalWowApi constructor(
     val streams: Set<AggregateType>? = null,
     /** The node's opened store this Sink writes into, null for a destination of its own. */
     val store: Store? = null,
+    /** The node's observer, which the sink tells what it meets, such as a check at its start that failed. */
+    val observer: Observer = Observer.NONE,
 ) {
     init {
         require(name.isNotBlank()) { "A sink needs a name." }
@@ -126,6 +129,7 @@ class SinkConfig @InternalWowApi constructor(
             resources: StoreResources = StoreResources.NONE,
             streams: Set<AggregateType>? = null,
             store: Store? = null,
-        ): SinkConfig = SinkConfig(name, type, options, resources, streams, store)
+            observer: Observer = Observer.NONE,
+        ): SinkConfig = SinkConfig(name, type, options, resources, streams, store, observer)
     }
 }

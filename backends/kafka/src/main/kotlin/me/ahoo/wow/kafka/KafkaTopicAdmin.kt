@@ -31,6 +31,7 @@ import org.apache.kafka.clients.admin.NewTopic
 import org.apache.kafka.clients.admin.OffsetSpec
 import org.apache.kafka.common.IsolationLevel
 import org.apache.kafka.common.KafkaFuture
+import org.apache.kafka.common.Node
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.Uuid
 import org.apache.kafka.common.config.ConfigResource
@@ -137,10 +138,12 @@ class KafkaTopicAdmin(
 
     /**
      * Reads the cluster's Kafka version from `describeFeatures` (`metadata.version`, KIP-778) when present, falling
-     * back to a broker's `inter.broker.protocol.version` config for ZooKeeper clusters. Returns null when neither is
-     * available.
+     * back to a broker's `inter.broker.protocol.version` config for ZooKeeper clusters. Returns null when the cluster
+     * answered both and neither names a version; when the features could not be read and the config names none, fails
+     * with what the read of the features failed with.
      */
     internal suspend fun brokerVersion(): String? = runInterruptible(dispatcher) {
+        var featuresFailure: Throwable? = null
         val fromFeatures = try {
             val metadata = admin.describeFeatures().featureMetadata().get()
             val level = metadata.finalizedFeatures()[KafkaServerVersion.METADATA_VERSION_FEATURE]?.maxVersionLevel()
@@ -148,6 +151,7 @@ class KafkaTopicAdmin(
             level?.let(KafkaServerVersion::fromMetadataVersionLevel)
         } catch (failure: ExecutionException) {
             log.debug("Kafka describeFeatures did not yield metadata.version; falling back to broker config.", failure)
+            featuresFailure = failure.cause ?: failure
             null
         }
         if (fromFeatures != null) {
@@ -158,14 +162,22 @@ class KafkaTopicAdmin(
         } catch (failure: ExecutionException) {
             throw KafkaFailures.translate(failure.cause ?: failure)
         }
-        val first = nodes.firstOrNull() ?: return@runInterruptible null
-        val resource = ConfigResource(ConfigResource.Type.BROKER, first.idString())
+        val fromConfig = nodes.firstOrNull()?.let(::interBrokerProtocolVersion)
+        if (fromConfig == null) {
+            featuresFailure?.let { throw KafkaFailures.translate(it) }
+        }
+        fromConfig
+    }
+
+    /** The `inter.broker.protocol.version` the config of [broker] sets, null when it sets none. */
+    private fun interBrokerProtocolVersion(broker: Node): String? {
+        val resource = ConfigResource(ConfigResource.Type.BROKER, broker.idString())
         val configs = try {
             admin.describeConfigs(listOf(resource)).all().get()
         } catch (failure: ExecutionException) {
             throw KafkaFailures.translate(failure.cause ?: failure)
         }
-        configs[resource]?.get(KafkaServerVersion.INTER_BROKER_PROTOCOL_VERSION)?.value()?.trim()
+        return configs[resource]?.get(KafkaServerVersion.INTER_BROKER_PROTOCOL_VERSION)?.value()?.trim()
             ?.takeIf(String::isNotEmpty)
     }
 

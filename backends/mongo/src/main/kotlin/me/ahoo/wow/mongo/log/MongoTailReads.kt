@@ -28,7 +28,10 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.lastPositionId
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.positionId
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.Observer
 import org.bson.Document
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.minutes
@@ -60,6 +63,8 @@ internal class MongoTailReads(
     private val primary: () -> ElectedPrimary?,
     /** Per-partition adaptive window sizing and oversized-document alerting (#11613). */
     private val budget: TailWindowBudget = TailWindowBudget(tailBatch, context),
+    /** The node's observer, told when a half-sealed done block cannot be sealed ([finishSeal]). */
+    private val observer: Observer = Observer.NONE,
 ) {
     /** When this log last warned of each collection an open block names that the registry does not list. */
     private val unlistedWarned = ConcurrentHashMap<String, TimeMark>()
@@ -377,6 +382,8 @@ internal class MongoTailReads(
         return try {
             placeholders.sealCollections(partition, block)
         } catch (failure: MongoException) {
+            Fatals.fatalIn(failure)?.let { throw it }
+            observer.observed(NodeStepFailed.of(NodeStepFailed.Step.TAIL_SEAL, "$context:$partition", failure))
             logger.warn(failure) {
                 "Finishing half-sealed block ${block.from}..${block.to} of node ${block.node} on partition " +
                     "$partition of $context failed; it stays listed until the next grace."

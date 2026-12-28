@@ -26,6 +26,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.runtime.health.ComponentHealth
 import me.ahoo.wow.runtime.health.HealthStatus
+import me.ahoo.wow.runtime.health.StartChecks
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.sink.PublishedSinks
 import me.ahoo.wow.spi.Closing
@@ -34,6 +35,7 @@ import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.configCheck
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.sink.SinkCheckpoints
@@ -77,7 +79,8 @@ import kotlin.time.Duration.Companion.seconds
  * that an aggregate type's `wow.aggregates.[<context>.<aggregate>].query.events.store` names, a provider of the
  * store's type (Wow's Elasticsearch event search Sink) writes exactly those types' streams into it, so that store
  * serves their `events` queries ([storeSinkConfigs]).
- * Any Sink also reads each aggregate type's `wow.aggregates.[<context>.<aggregate>].sinks.<type>.*`.
+ * Any Sink also reads each aggregate type's `wow.aggregates.[<context>.<aggregate>].sinks.<type>.*`, and is opened with
+ * the node's observers and, for the node's health, its [StartChecks] ([SinkConfig.observer]).
  *
  * A Sink that fails to open fails the startup, and the Sinks opened before it are closed, as the stores are.
  */
@@ -92,13 +95,17 @@ class SinkAutoConfiguration {
         manifest: Manifest,
         properties: ObjectProvider<WowProperties>,
         backends: ObjectProvider<HostBackends>,
+        observers: ObjectProvider<Observer>,
+        startChecks: ObjectProvider<StartChecks>,
     ): ProvidedSinks {
         val wow = properties.ifAvailable
         checkAggregateSinks(providers.sinks, wow?.aggregates.orEmpty())
         val resources = BeanStoreResources(beanFactory, PROVIDED_SINKS)
-        val configs = providers.sinkConfigs(environment, resources) { type ->
+        val base = Observer.of(observers.orderedStream().toList())
+        val sinkObserver = startChecks.ifAvailable?.observer(base) ?: base
+        val configs = providers.sinkConfigs(environment, resources, sinkObserver) { type ->
             mapOf(DDL to (wow?.ddl ?: Ddl.AUTO).name.lowercase()) + aggregateOptions(type, wow?.aggregates.orEmpty())
-        } + storeSinkConfigs(providers, wow, backends.ifAvailable, resources)
+        } + storeSinkConfigs(providers, wow, backends.ifAvailable, resources, sinkObserver)
         val published = PublishedSinks.publishedOf(manifest)
         // Each Sink recorded as it is opened: one failing to open closes those opened before it ([Closing]).
         val opened = ArrayList<StreamSinks>()
@@ -174,6 +181,7 @@ class SinkAutoConfiguration {
             wow: WowProperties?,
             backends: HostBackends?,
             resources: StoreResources,
+            observer: Observer = Observer.NONE,
         ): List<Pair<SinkProvider, SinkConfig>> {
             backends ?: return emptyList()
             return HostEventStores.configured(wow, backends.stores.keys).entries
@@ -181,7 +189,8 @@ class SinkAutoConfiguration {
                 .mapNotNull { (name, types) ->
                     val store = backends.stores.getValue(name)
                     val provider = providers.sinks[store.type] ?: return@mapNotNull null
-                    val config = SinkConfig.of("stores.$name", store.type, emptyMap(), resources, types.toSet(), store)
+                    val config =
+                        SinkConfig.of("stores.$name", store.type, emptyMap(), resources, types.toSet(), store, observer)
                     (provider to config).takeIf { PortProviders.configured(config.key) { provider.available(config) } }
                 }
         }

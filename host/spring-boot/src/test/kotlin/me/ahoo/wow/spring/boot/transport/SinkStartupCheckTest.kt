@@ -24,7 +24,9 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.runtime.health.StartChecks
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.sink.SinkConfig
@@ -186,6 +188,8 @@ class SinkStartupCheckTest {
                 MANIFEST,
                 beans.getBeanProvider(WowProperties::class.java),
                 beans.getBeanProvider(HostBackends::class.java),
+                beans.getBeanProvider(Observer::class.java),
+                beans.getBeanProvider(StartChecks::class.java),
             ).targets.map { it.name to it.key }.assert()
                 .containsExactly("wow.search-sink.crm.customer" to key)
         }

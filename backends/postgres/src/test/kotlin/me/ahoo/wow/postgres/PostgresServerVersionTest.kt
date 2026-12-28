@@ -22,6 +22,9 @@ import io.mockk.mockk
 import io.mockk.verify
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.store.StoreConfig
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
@@ -154,5 +157,23 @@ class PostgresServerVersionTest {
         storeEvents.filter { it.level == Level.WARN }.size.assert().isEqualTo(1)
         storeEvents.single { it.level == Level.WARN }.formattedMessage.assert().contains("main").contains("14.11")
         verify(exactly = 1) { storeStmt.executeQuery(PostgresServerVersion.VERSION_QUERY) }
+    }
+
+    @Test
+    fun `failing PostgresStore version probe emits NodeStepFailed with class name only`() {
+        val seen = mutableListOf<NodeStepFailed>()
+        val observer = object : Observer {
+            override fun observed(event: ObservedEvent) {
+                if (event is NodeStepFailed) seen += event
+            }
+        }
+        val (ds, stmt) = mockVersionDataSource("16.0")
+        every { stmt.executeQuery(PostgresServerVersion.VERSION_QUERY) } throws
+            SQLException("permission denied for secret_db", "42501")
+        val store = PostgresStore(StoreConfig.of("primary", "postgres", ddl = Ddl.NONE, observer = observer), ds)
+        store.checkServerVersionOnce()
+        seen.assert().containsExactly(
+            NodeStepFailed(NodeStepFailed.Step.SERVER_VERSION, "primary", SQLException::class.java.name),
+        )
     }
 }

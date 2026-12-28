@@ -43,6 +43,7 @@ import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.log.TailPacer
 import me.ahoo.wow.spi.log.requireChains
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.store.StoreCallMarks
 import javax.sql.DataSource
 
@@ -95,6 +96,8 @@ class PostgresEventLog(
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
     /** Its settings: how its tails poll, and how it manages its tables. */
     options: PostgresEventLogOptions = PostgresEventLogOptions(),
+    /** The node's observer, told of a check of the log's start that failed. */
+    private val observer: Observer = Observer.NONE,
 ) : EventLog,
     AppendConcurrency {
     init {
@@ -125,7 +128,7 @@ class PostgresEventLog(
     private val pacer = TailPacer(this.partitions, options.pollInterval, options.maxPollInterval)
 
     /** The aggregate tables of the context: created, registered and found. */
-    private val catalog = PostgresLogCatalog(dataSource, context, this.partitions, ddl, tables)
+    private val catalog = PostgresLogCatalog(dataSource, context, this.partitions, ddl, tables, observer)
 
     /** The reads about a type the store cannot take as it stands. */
     private val typeRefusals = PostgresTypeRefusals(tables, catalog)

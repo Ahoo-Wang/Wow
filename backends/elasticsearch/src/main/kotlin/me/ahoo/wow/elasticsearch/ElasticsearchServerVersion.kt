@@ -13,9 +13,9 @@
 
 package me.ahoo.wow.elasticsearch
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.withTimeout
+import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.redacted
+import me.ahoo.wow.spi.store.ServerVersionCheck
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
@@ -25,8 +25,9 @@ import kotlin.time.Duration.Companion.seconds
  * Probes the Elasticsearch server version once at startup and warns once when it is below the documented minimum
  * (`documentation/docs/en/operate/elasticsearch.md`: Elasticsearch 9.5 or later 9.x).
  *
- * The probe is a single read-only `GET /` (`info`) request and never refuses startup: connection, timeout,
- * permission, or format failures are logged at `DEBUG` and ignored.
+ * The probe is a single read-only `GET /` (`info`) request and never refuses startup: a read that fails or times out is
+ * told to the node's observer ([ServerVersionCheck]) and logged at `DEBUG`, a version it does not recognize logged at
+ * `DEBUG`.
  */
 internal object ElasticsearchServerVersion {
     /** Documented minimum Elasticsearch major version (`documentation/docs/en/operate/elasticsearch.md`). */
@@ -65,46 +66,54 @@ internal object ElasticsearchServerVersion {
             "version $MIN_VERSION: the Elasticsearch Java client is supported only against a server of the same or " +
             "a later minor version."
 
-    /** Probes the server version at most once per [checked] guard and logs a `WARN` if below [MIN_VERSION]. */
+    /**
+     * Probes the server version at most once per [checked] guard and logs a `WARN` if below [MIN_VERSION]; a failed
+     * probe is told to [observer].
+     */
     suspend fun checkOnce(
         checked: AtomicBoolean,
         storeName: String,
         timeout: Duration = PROBE_TIMEOUT,
+        observer: Observer = Observer.NONE,
         read: suspend () -> String?,
     ) {
         if (!checked.compareAndSet(false, true)) return
-        check(storeName, timeout, read)
+        check(storeName, timeout, observer, read)
     }
 
-    /** Evaluates the version returned by [read] for [storeName], logging a `WARN` once when below [MIN_VERSION]. */
-    @Suppress("TooGenericExceptionCaught") // Version probing is advisory and must never block startup.
+    /**
+     * Evaluates the version returned by [read] for [storeName], logging a `WARN` once when below [MIN_VERSION]; a
+     * [read] that fails, or takes longer than [timeout], is told to [observer].
+     */
     suspend fun check(
         storeName: String,
         timeout: Duration = PROBE_TIMEOUT,
+        observer: Observer = Observer.NONE,
         read: suspend () -> String?,
     ) {
-        val raw = try {
-            withTimeout(timeout) { read() }
-        } catch (timedOut: TimeoutCancellationException) {
-            log.debug(
-                "Timed out probing Elasticsearch server version for store {} after {}.",
-                storeName,
-                timeout,
-                timedOut,
-            )
-            return
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            log.debug("Unable to probe Elasticsearch server version for store {}.", storeName, failure)
-            return
-        }
+        val raw = ServerVersionCheck.probeSuspend(
+            target = storeName,
+            observer = observer,
+            timeout = timeout,
+            onFailure = { failure ->
+                log.debug("Unable to probe Elasticsearch server version for store {}.", storeName, failure.redacted())
+            },
+            onTimeout = { timedOut ->
+                log.debug(
+                    "Timed out probing Elasticsearch server version for store {} after {}.",
+                    storeName,
+                    timeout,
+                    timedOut.redacted(),
+                )
+            },
+            read = read,
+        ) ?: return
         val parsed = parse(raw)
         if (parsed == null) {
             log.debug("Unrecognized Elasticsearch server version [{}] for store {}.", raw, storeName)
             return
         }
-        val detected = raw!!.trim()
+        val detected = raw.trim()
         if (!isSupported(parsed)) {
             log.warn(warningMessage(detected, storeName))
         } else {

@@ -33,6 +33,7 @@ import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.query.ClickHouseDatasetBindings
 import me.ahoo.wow.clickhouse.query.ClickHouseExecutor
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkOptions
+import me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinks
 import me.ahoo.wow.clickhouse.sink.ClickHouseStatements
 import me.ahoo.wow.clickhouse.sink.ClientStatements
@@ -49,6 +50,11 @@ import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.sink.SinkConfig
+import me.ahoo.wow.spi.store.StoreResources
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
@@ -246,5 +252,49 @@ class ClickHouseServerVersionTest {
             ClickHouseServerVersion.checkOnce(guard) { "25.2.0" }
             ClickHouseServerVersion.checkOnce(guard) { "25.1.0" }
         }.filter { it.level == Level.WARN }.size.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `failing version probe via ClickHouseSinkProvider emits NodeStepFailed with class name only`() {
+        val seen = mutableListOf<NodeStepFailed>()
+        val observer = object : Observer {
+            override fun observed(event: ObservedEvent) {
+                if (event is NodeStepFailed) seen += event
+            }
+        }
+        val manifest = Manifest(
+            service = ServiceInfo("shop-service"),
+            contexts = listOf(
+                ContextManifest(
+                    name = "shop",
+                    aggregates = listOf(
+                        AggregateManifest(name = "order", state = StateManifest(schema = "#/\$defs/OrderState")),
+                    ),
+                ),
+            ),
+        )
+        val client = mockk<Client>(relaxed = true) {
+            every {
+                queryAll(ClickHouseServerVersion.VERSION_QUERY, any<QuerySettings>())
+            } throws IllegalStateException("secret clickhouse host 10.0.0.1")
+        }
+        val config = SinkConfig.of(
+            name = "clickhouse",
+            type = ClickHouseSinkProvider.TYPE,
+            options = mapOf("sink.enabled" to "true", "ddl" to "none"),
+            resources = StoreResources.of(mapOf("manifest" to manifest)),
+            observer = observer,
+        )
+        val streams = ClickHouseSinkProvider().open(config) { ClickHouseClients.OwnedClient(client, owned = false) }
+        try {
+            runBlocking {
+                (streams.sinkOf("shop", "order") as me.ahoo.wow.spi.sink.PreparableSink).prepare()
+            }
+        } finally {
+            streams.close()
+        }
+        seen.assert().containsExactly(
+            NodeStepFailed(NodeStepFailed.Step.SERVER_VERSION, "clickhouse", IllegalStateException::class.java.name),
+        )
     }
 }

@@ -22,6 +22,8 @@ import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.Observer
 import org.bson.Document
 import org.slf4j.LoggerFactory
 
@@ -68,10 +70,16 @@ internal object MongoShards {
      * Shards the log collection [collection] of [partitions] partitions by partition, so a partition's entries are in
      * one chunk. While the collection is new, it is split into contiguous ranges of partitions, about
      * [CHUNKS_PER_SHARD] a shard ([logChunkBounds]), spread over the shards. The shard key's index is
-     * `(partition, _id)`: the log's unique keys are partial, and no partial index serves a shard key.
+     * `(partition, _id)`: the log's unique keys are partial, and no partial index serves a shard key. A spread the
+     * cluster refuses a part of is told to [observer] ([spread]).
      */
-    fun shardLog(client: MongoClient, database: MongoDatabase, collection: MongoCollection<Document>, partitions: Int) =
-        shard(client, database, collection, Document(PARTITION, 1), LOG_INDEX, partitions)
+    fun shardLog(
+        client: MongoClient,
+        database: MongoDatabase,
+        collection: MongoCollection<Document>,
+        partitions: Int,
+        observer: Observer = Observer.NONE,
+    ) = shard(client, database, collection, Document(PARTITION, 1), LOG_INDEX, partitions, observer)
 
     /**
      * The first partition of each range that a new log collection of [partitions] partitions is split into over
@@ -147,6 +155,7 @@ internal object MongoShards {
         key: Document,
         index: MongoIndexDefinition,
         partitions: Int = 1,
+        observer: Observer = Observer.NONE,
     ) {
         MongoFormat.createIndex(collection, index, matchByKey = true)
         val namespace = collection.namespace.fullName
@@ -160,7 +169,7 @@ internal object MongoShards {
             )
         }
         if (partitions > 1 && collection.estimatedDocumentCount() == 0L && chunksOf(client, namespace) == 1L) {
-            spread(admin, database, namespace, partitions)
+            spread(admin, database, namespace, partitions, observer)
         }
     }
 
@@ -174,28 +183,47 @@ internal object MongoShards {
     /**
      * Splits [namespace], of [partitions] partitions, into its ranges ([logChunkBounds]) and moves the n-th range to the
      * n-th shard, in turn. Best effort: a node doing the same at once, or the balancer, may have moved a chunk already,
-     * and the balancer spreads what this leaves.
+     * and the balancer spreads what this leaves. However many of its commands the cluster refuses, [observer] is told
+     * of the spread once, by the first refusal.
      */
-    private fun spread(admin: MongoDatabase, database: MongoDatabase, namespace: String, partitions: Int) {
+    private fun spread(
+        admin: MongoDatabase,
+        database: MongoDatabase,
+        namespace: String,
+        partitions: Int,
+        observer: Observer = Observer.NONE,
+    ) {
         val shards = admin.runCommand(Document("listShards", 1)).getList("shards", Document::class.java)
             .map { it.getString(ID) }
         val bounds = logChunkBounds(partitions, shards.size).map { Document(PARTITION, it) }
+        var firstFailure: MongoCommandException? = null
         bounds.drop(1).forEach { bound ->
-            tryCommand(admin, database, Document("split", namespace).append("middle", bound))
+            val failure = tryCommand(admin, database, Document("split", namespace).append("middle", bound))
+            firstFailure = firstFailure ?: failure
         }
         bounds.forEachIndexed { index, bound ->
             val target = shards[index % shards.size]
-            tryCommand(admin, database, Document("moveChunk", namespace).append("find", bound).append("to", target))
+            val failure = tryCommand(
+                admin,
+                database,
+                Document("moveChunk", namespace).append("find", bound).append("to", target),
+            )
+            firstFailure = firstFailure ?: failure
+        }
+        firstFailure?.let {
+            observer.observed(NodeStepFailed.of(NodeStepFailed.Step.SHARD_SPREAD, namespace, it))
         }
     }
 
-    private fun tryCommand(admin: MongoDatabase, database: MongoDatabase, command: Document) {
+    /** Runs [command], and answers its refusal, null when there was none: what it was to do is left to the balancer. */
+    private fun tryCommand(admin: MongoDatabase, database: MongoDatabase, command: Document): MongoCommandException? =
         try {
             admin.runCommand(command)
+            null
         } catch (failure: MongoCommandException) {
             log.debug("{} in {} left to the balancer: {}", command.toJson(), database.name, failure.errorMessage)
+            failure
         }
-    }
 
     private const val PARTITION = "partition"
     private const val TENANT_ID = "tenant_id"

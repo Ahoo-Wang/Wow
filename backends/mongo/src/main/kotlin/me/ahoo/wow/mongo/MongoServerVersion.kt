@@ -14,6 +14,9 @@
 package me.ahoo.wow.mongo
 
 import com.mongodb.client.MongoClient
+import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.redacted
+import me.ahoo.wow.spi.store.ServerVersionCheck
 import org.bson.Document
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicBoolean
@@ -23,8 +26,8 @@ import kotlin.time.Duration
  * Probes the MongoDB server version once at startup and warns once when it is below the documented minimum
  * (`documentation/docs/en/operate/mongodb.md`: MongoDB 7.0 or later).
  *
- * The probe is a single read-only `buildInfo` command and never refuses startup: connection, permission, or format
- * failures are logged at `DEBUG` and ignored.
+ * The probe is a single read-only `buildInfo` command and never refuses startup: a read that fails is told to the
+ * node's observer ([ServerVersionCheck]) and logged at `DEBUG`, a version it does not recognize logged at `DEBUG`.
  */
 internal object MongoServerVersion {
     /** Documented minimum MongoDB major version (`documentation/docs/en/operate/mongodb.md`). */
@@ -78,33 +81,41 @@ internal object MongoServerVersion {
     fun readVersion(client: MongoClient, database: String, operationTimeout: Duration): String? =
         extractVersion(MongoDatabases.of(client, database, operationTimeout).runCommand(Document("buildInfo", 1)))
 
-    /** Probes [client] at most once per [checked] guard and logs a `WARN` if below [MIN_VERSION]. */
+    /**
+     * Probes [client] at most once per [checked] guard and logs a `WARN` if below [MIN_VERSION]; a failed probe is told
+     * to [observer].
+     */
     fun checkOnce(
         checked: AtomicBoolean,
         client: MongoClient,
         database: String,
         operationTimeout: Duration,
         storeName: String,
+        observer: Observer = Observer.NONE,
     ) {
         if (!checked.compareAndSet(false, true)) return
-        check(storeName) { readVersion(client, database, operationTimeout) }
+        check(storeName, observer) { readVersion(client, database, operationTimeout) }
     }
 
-    /** Evaluates the version returned by [read] for [storeName], logging a `WARN` once when below [MIN_VERSION]. */
-    @Suppress("TooGenericExceptionCaught") // Version probing is advisory and must never block startup.
-    fun check(storeName: String, read: () -> String?) {
-        val raw = try {
-            read()
-        } catch (failure: Exception) {
-            log.debug("Unable to probe MongoDB server version for store {}.", storeName, failure)
-            return
-        }
+    /**
+     * Evaluates the version returned by [read] for [storeName], logging a `WARN` once when below [MIN_VERSION]; a
+     * [read] that fails is told to [observer].
+     */
+    fun check(storeName: String, observer: Observer = Observer.NONE, read: () -> String?) {
+        val raw = ServerVersionCheck.probe(
+            target = storeName,
+            observer = observer,
+            onFailure = { failure ->
+                log.debug("Unable to probe MongoDB server version for store {}.", storeName, failure.redacted())
+            },
+            read = read,
+        ) ?: return
         val parsed = parse(raw)
         if (parsed == null) {
             log.debug("Unrecognized MongoDB server version [{}] for store {}.", raw, storeName)
             return
         }
-        val detected = raw!!.trim()
+        val detected = raw.trim()
         if (!isSupported(parsed)) {
             log.warn(warningMessage(detected, storeName))
         } else {

@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.clickhouse
 
-import kotlinx.coroutines.CancellationException
+import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.redacted
+import me.ahoo.wow.spi.store.ServerVersionCheck
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -22,7 +24,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * (`documentation/docs/en/operate/clickhouse.md`: ClickHouse 25.3 or later).
  *
  * The probe is a single read-only `SELECT version() AS version` query and never refuses startup or fails writes and
- * queries: connection, permission, or format failures are logged at `DEBUG` and ignored.
+ * queries: a read that fails is told to the node's observer ([ServerVersionCheck]) and logged at `DEBUG`, a version it
+ * does not recognize logged at `DEBUG`.
  */
 internal object ClickHouseServerVersion {
     /** Documented minimum ClickHouse major version (`documentation/docs/en/operate/clickhouse.md`). */
@@ -36,6 +39,9 @@ internal object ClickHouseServerVersion {
 
     /** Read-only query returning ClickHouse's server version string (e.g. `25.3.14.14`). */
     const val VERSION_QUERY: String = "SELECT version() AS version"
+
+    /** The target a failed probe is reported under when its caller names none. */
+    private const val DEFAULT_TARGET: String = "clickhouse"
 
     private val VERSION_PATTERN = Regex("^(\\d+)\\.(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?")
     private val log = LoggerFactory.getLogger(ClickHouseServerVersion::class.java)
@@ -60,29 +66,41 @@ internal object ClickHouseServerVersion {
         "ClickHouse server reports version $detected, which is below the minimum supported version $MIN_VERSION: " +
             "dataset queries over FINAL sources may not push down tenant filters."
 
-    /** Probes the server version at most once per [checked] guard and logs a `WARN` if below [MIN_VERSION]. */
-    suspend fun checkOnce(checked: AtomicBoolean, read: suspend () -> String?) {
+    /**
+     * Probes the server version at most once per [checked] guard and logs a `WARN` if below [MIN_VERSION]; a failed
+     * probe is told to [observer] as [target]'s.
+     */
+    suspend fun checkOnce(
+        checked: AtomicBoolean,
+        target: String = DEFAULT_TARGET,
+        observer: Observer = Observer.NONE,
+        read: suspend () -> String?,
+    ) {
         if (!checked.compareAndSet(false, true)) return
-        check(read)
+        check(target, observer, read)
     }
 
-    /** Evaluates the version returned by [read], logging a `WARN` once when below [MIN_VERSION]. */
-    @Suppress("TooGenericExceptionCaught") // Version probing is advisory and must never block startup or I/O.
-    suspend fun check(read: suspend () -> String?) {
-        val raw = try {
-            read()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            log.debug("Unable to probe ClickHouse server version.", failure)
-            return
-        }
+    /**
+     * Evaluates the version returned by [read], logging a `WARN` once when below [MIN_VERSION]; a [read] that fails is
+     * told to [observer] as [target]'s.
+     */
+    suspend fun check(
+        target: String = DEFAULT_TARGET,
+        observer: Observer = Observer.NONE,
+        read: suspend () -> String?,
+    ) {
+        val raw = ServerVersionCheck.probeSuspend(
+            target = target,
+            observer = observer,
+            onFailure = { failure -> log.debug("Unable to probe ClickHouse server version.", failure.redacted()) },
+            read = read,
+        ) ?: return
         val parsed = parse(raw)
         if (parsed == null) {
             log.debug("Unrecognized ClickHouse server version [{}].", raw)
             return
         }
-        val detected = raw!!.trim()
+        val detected = raw.trim()
         if (!isSupported(parsed)) {
             log.warn(warningMessage(detected))
         } else {

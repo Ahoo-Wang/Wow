@@ -16,6 +16,7 @@ package me.ahoo.wow.spring.boot.transport
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.sink.SinkConfig
 import me.ahoo.wow.spi.sink.SinkProvider
 import me.ahoo.wow.spi.store.StoreResources
@@ -85,11 +86,13 @@ internal class PortProviders(
     /**
      * The Sinks [environment] configures, each opened from [resources], with [extra] settings of each type, the host's
      * own: defaults that the type's own settings under `wow.<type>` override, and what it gives the Sink itself (the
-     * ClickHouse Sink's per-aggregate history), of which each is given those it declares.
+     * ClickHouse Sink's per-aggregate history), of which each is given those it declares. Each tells [observer] what it
+     * meets ([SinkConfig.observer]).
      */
     fun sinkConfigs(
         environment: Environment,
         resources: StoreResources,
+        observer: Observer = Observer.NONE,
         extra: (type: String) -> Map<String, String> = { emptyMap() },
     ): List<Pair<SinkProvider, SinkConfig>> = sinks.values.map { provider ->
         val own = declared(extra(provider.type), provider.options)
@@ -98,6 +101,7 @@ internal class PortProviders(
             provider.type,
             own + bound(environment, "wow.${provider.type}", provider.options),
             resources,
+            observer = observer,
         )
     }.filter { (provider, config) -> configured(config.key) { provider.available(config) } }
 

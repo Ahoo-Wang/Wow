@@ -26,6 +26,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.observation.NodeStepFailed
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.transport.TransportConfig
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.apache.kafka.clients.admin.Admin
@@ -237,6 +240,48 @@ class KafkaServerVersionTest {
     }
 
     @Test
+    fun `a failed describeFeatures is thrown and reported when the fallback names no version`(): Unit = runBlocking {
+        val resource = ConfigResource(ConfigResource.Type.BROKER, "1")
+        val refusedFeatures = mockk<DescribeFeaturesResult> {
+            every { featureMetadata() } returns failedFuture(ClusterAuthorizationException("secret-broker-acl"))
+        }
+        val withoutBrokers = mockk<Admin> {
+            every { describeFeatures() } returns refusedFeatures
+            every { describeCluster() } returns mockk {
+                every { nodes() } returns KafkaFuture.completedFuture(emptyList())
+            }
+        }
+        val withoutProtocolVersion = mockk<Admin> {
+            every { describeFeatures() } returns refusedFeatures
+            every { describeCluster() } returns mockk {
+                every { nodes() } returns KafkaFuture.completedFuture(listOf(Node(1, "broker-1", 9092)))
+            }
+            every { describeConfigs(listOf(resource)) } returns mockk {
+                every { all() } returns KafkaFuture.completedFuture(mapOf(resource to Config(emptyList())))
+            }
+        }
+        listOf(withoutBrokers, withoutProtocolVersion).forEach { client ->
+            val admin = KafkaTopicAdmin(client, dispatcher = Dispatchers.Unconfined)
+            assertThrows<TransportUnavailableException> { admin.brokerVersion() }
+
+            val seen = mutableListOf<ObservedEvent>()
+            val observer = object : Observer {
+                override fun observed(event: ObservedEvent) {
+                    seen += event
+                }
+            }
+            KafkaServerVersion.check(observer = observer) { admin.brokerVersion() }.assert().isNull()
+            seen.assert().containsExactly(
+                NodeStepFailed(
+                    NodeStepFailed.Step.SERVER_VERSION,
+                    KafkaTransportProvider.TYPE,
+                    TransportUnavailableException::class.java.name,
+                ),
+            )
+        }
+    }
+
+    @Test
     fun `KafkaTopicTransport warnings probes broker version once and warns even in development`(): Unit = runBlocking {
         val provider = KafkaTransportProvider()
         val admin = mockk<KafkaTopicAdmin>(relaxed = true) {
@@ -268,4 +313,43 @@ class KafkaServerVersionTest {
         KafkaServerVersion.checkOnce(guard) { "3.3" }.assert().isNotNull()
         KafkaServerVersion.checkOnce(guard) { "3.2" }.assert().isNull()
     }
+
+    @Test
+    fun `failing broker version probe via KafkaTransportProvider emits NodeStepFailed with class name only`(): Unit =
+        runBlocking {
+            val seen = mutableListOf<NodeStepFailed>()
+            val observer = object : Observer {
+                override fun observed(event: ObservedEvent) {
+                    if (event is NodeStepFailed) seen += event
+                }
+            }
+            val admin = mockk<KafkaTopicAdmin>(relaxed = true) {
+                coEvery { brokerVersion() } throws ClusterAuthorizationException("secret-broker-acl")
+            }
+            val config = TransportConfig.of(
+                name = KafkaTransportProvider.TYPE,
+                type = KafkaTransportProvider.TYPE,
+                options = mapOf("bootstrap-servers" to "localhost:9092"),
+                development = true,
+                observer = observer,
+            )
+            val transport = KafkaTransportProvider().open(
+                config = config,
+                producerOf = { _, _ -> mockk(relaxed = true) },
+                adminOf = { _, _, _ -> admin },
+                sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
+            )
+            try {
+                transport.warnings(emptySet(), emptySet(), emptySet()).assert().isEmpty()
+            } finally {
+                transport.close()
+            }
+            seen.assert().containsExactly(
+                NodeStepFailed(
+                    NodeStepFailed.Step.SERVER_VERSION,
+                    KafkaTransportProvider.TYPE,
+                    ClusterAuthorizationException::class.java.name,
+                ),
+            )
+        }
 }
