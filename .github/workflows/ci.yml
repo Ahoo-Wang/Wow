@@ -2604,8 +2604,15 @@ jobs:
           PATCH: ${{ needs.patch-coverage.outputs.patch }}
           PATCH_MESSAGE: ${{ needs.patch-coverage.outputs.patch-message }}
         run: |
-          echo "Patch coverage: $PATCH: $PATCH_MESSAGE"
-          if [ "$PATCH" = fail ]; then
-            echo "::error::$PATCH_MESSAGE (the Patch coverage job's summary lists every uncovered line)"
-            exit 1
-          fi
+          echo "::notice::Patch coverage: $PATCH: $PATCH_MESSAGE"
+          case "$PATCH" in
+            pass | none) ;;
+            fail)
+              echo "::error::$PATCH_MESSAGE (the Patch coverage job's summary lists every uncovered line)"
+              exit 1
+              ;;
+            *)
+              echo "::error::Unexpected patch coverage verdict: '$PATCH' ($PATCH_MESSAGE)"
+              exit 1
+              ;;
+          esac

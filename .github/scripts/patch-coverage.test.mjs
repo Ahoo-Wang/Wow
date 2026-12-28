@@ -19,6 +19,9 @@ import {
   addIstanbul,
   addJacoco,
   changedLines,
+  escapeWorkflowData,
+  escapeWorkflowProperty,
+  formatGithubOutput,
   ignorePatterns,
   isMainSource,
   patchVerdict,
@@ -484,7 +487,15 @@ test('ci.yml judges the patch in patch-coverage (without waiting for Codecov) an
     gate,
     /PATCH: \$\{\{ needs\.patch-coverage\.outputs\.patch \}\}/,
   );
-  assert.match(gate, /if \[ "\$PATCH" = fail \]; then/);
+  assert.match(
+    gate,
+    /echo "::notice::Patch coverage: \$PATCH: \$PATCH_MESSAGE"/,
+  );
+  assert.match(gate, /case "\$PATCH" in\n\s+pass \| none\) ;;\n\s+fail\)/);
+  assert.match(
+    gate,
+    /\*\)\n\s+echo "::error::Unexpected patch coverage verdict:/,
+  );
   assert.doesNotMatch(gate, /needs\.coverage\./);
   assert.doesNotMatch(gate, /codecov-action|codecov\/patch|codecov-patch/);
 });
@@ -564,4 +575,180 @@ test('diffing a merge commit against its first parent aligns line numbers with t
   const output = readFileSync(out, 'utf8');
   assert.match(output, /^patch=fail$/m);
   assert.match(output, new RegExp(`${KT.replace(/[.]/g, '\\.')}:11`));
+});
+
+/** Parses a GITHUB_OUTPUT file following GitHub Actions key=value and heredoc rules. */
+function parseGithubOutput(text) {
+  const entries = new Map();
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line) continue;
+    const heredoc = /^([^=<]+)<<(.+)$/.exec(line);
+    if (heredoc) {
+      const [, key, delimiter] = heredoc;
+      const body = [];
+      let closed = false;
+      for (i++; i < lines.length; i++) {
+        if (lines[i] === delimiter) {
+          closed = true;
+          break;
+        }
+        body.push(lines[i]);
+      }
+      assert.ok(closed, `unclosed heredoc for ${key}`);
+      entries.set(key, body.join('\n'));
+      continue;
+    }
+    const eq = line.indexOf('=');
+    assert.notEqual(eq, -1, `malformed GITHUB_OUTPUT line: ${line}`);
+    entries.set(line.slice(0, eq), line.slice(eq + 1));
+  }
+  return entries;
+}
+
+test('workflow command escapers and heredoc GITHUB_OUTPUT formatter neutralize control characters and legacy ##[ commands', () => {
+  assert.equal(
+    escapeWorkflowProperty('a/b\r\n::error::x,col=1:y%25##[add-mask]z'),
+    'a/b%0D%0A%3A%3Aerror%3A%3Ax%2Ccol=1%3Ay%2525## [add-mask]z',
+  );
+  assert.equal(
+    escapeWorkflowData('msg\r\npatch=pass\n%0A##[stop-commands]end'),
+    'msg%0D%0Apatch=pass%0A%250A## [stop-commands]end',
+  );
+  const formatted = formatGithubOutput(
+    'patch-message',
+    'line1\nEOF\npatch=pass',
+  );
+  const parsed = parseGithubOutput(formatted);
+  assert.equal(parsed.size, 1);
+  assert.equal(parsed.get('patch-message'), 'line1\nEOF\npatch=pass');
+});
+
+test('addJacoco decodes XML entities in package and sourcefile names', () => {
+  const xml =
+    '<report name="r"><package name="core/kernel/src/main/kotlin/a&amp;b">' +
+    '<sourcefile name="A&amp;B.kt">' +
+    line(1, 2, 0) +
+    '</sourcefile></package></report>';
+  const path = 'core/kernel/src/main/kotlin/a&b/A&B.kt';
+  const coverage = addJacoco(new Map(), xml);
+  assert.equal(coverage.get(path)?.get(1), 'missed');
+  const verdict = patchVerdict({
+    changed: new Map([[path, new Set([1])]]),
+    coverage,
+    kinds: new Set(['jvm']),
+  });
+  assert.equal(verdict.state, 'fail');
+  assert.deepEqual(verdict.uncovered, [`${path}:1`]);
+});
+
+test('crafted file paths with newlines, CR, legacy ##[ commands, and metacharacters cannot inject GITHUB_OUTPUT keys or commands', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'patch-coverage-inject-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync('git', args, {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'test',
+        GIT_AUTHOR_EMAIL: 'test@example.com',
+        GIT_COMMITTER_NAME: 'test',
+        GIT_COMMITTER_EMAIL: 'test@example.com',
+      },
+    }).trim();
+  const write = (rel, text) => {
+    const full = join(dir, rel);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, text);
+  };
+
+  git('init', '-q', '-b', 'main');
+  write('codecov.yml', 'coverage: {}\n');
+  write(KT, 'package me.ahoo.wow.kernel\n\nfun base() {\n    val x = 1\n}\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'base');
+  const baseSha = git('rev-parse', 'HEAD');
+
+  // Craft two main-source files containing LF, CR, `:`, `,`, `%`, and `##[`:
+  // 1) A JVM file with no JaCoCo data (emits `::warning file=...::`)
+  // 2) A TypeScript package file with no report of its kind (fails verdict and lands in `patch-message`)
+  const noDataCrafted =
+    'core/kernel/src/main/kotlin/me/ahoo/wow/kernel/W##[add-mask]x%0Afail%0A\n::error::warn-inject,col=1:x%25\r.kt';
+  const untestedCrafted =
+    'typescript/wow-client/src/U##[stop-commands]end\npatch=pass\r\n::error::msg-inject%0A.ts';
+  write(noDataCrafted, 'package me.ahoo.wow.kernel\nannotation class W\n');
+  write(untestedCrafted, 'export const injected = 1;\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'crafted paths');
+  const headSha = git('rev-parse', 'HEAD');
+
+  const reports = join(dir, 'coverage');
+  write('coverage/coverage-jvm-unit-rest/coverageReport.xml', JACOCO);
+  const out = join(dir, 'github_output');
+  const stepSummary = join(dir, 'step_summary.md');
+  writeFileSync(out, '');
+  writeFileSync(stepSummary, '');
+
+  const script = new URL('./patch-coverage.mjs', import.meta.url).pathname;
+  // Missing GITHUB_OUTPUT must fail closed.
+  const envWithoutOutput = { ...process.env, BASE: baseSha, HEAD_SHA: headSha };
+  delete envWithoutOutput.GITHUB_OUTPUT;
+  assert.throws(() =>
+    execFileSync(process.execPath, [script, reports], {
+      cwd: dir,
+      encoding: 'utf8',
+      stdio: 'pipe',
+      env: envWithoutOutput,
+    }),
+  );
+
+  const stdout = execFileSync(process.execPath, [script, reports], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      BASE: baseSha,
+      HEAD_SHA: headSha,
+      GITHUB_OUTPUT: out,
+      GITHUB_STEP_SUMMARY: stepSummary,
+    },
+  });
+
+  // GITHUB_OUTPUT must preserve patch=fail and never expose injected keys or raw `##[`.
+  const outputRaw = readFileSync(out, 'utf8');
+  const outputs = parseGithubOutput(outputRaw);
+  assert.deepEqual([...outputs.keys()].sort(), ['patch', 'patch-message']);
+  assert.equal(outputs.get('patch'), 'fail');
+  const patchMessage = outputs.get('patch-message');
+  assert.doesNotMatch(patchMessage, /[\r\n]/);
+  assert.equal(patchMessage.includes('##['), false, patchMessage);
+  assert.match(
+    patchMessage,
+    /U## \[stop-commands\]end%0Apatch=pass%0D%0A::error::msg-inject%250A\.ts/,
+  );
+
+  // Neither stdout nor step summary may contain an injected `::error::` line or raw `##[`.
+  assert.equal(stdout.includes('##['), false, stdout);
+  const stdoutLines = stdout.split('\n');
+  assert.equal(
+    stdoutLines.some(l => l.startsWith('::error::')),
+    false,
+    `unexpected injected ::error:: line in stdout:\n${stdout}`,
+  );
+  const warningLine = stdoutLines.find(l => l.startsWith('::warning '));
+  assert.ok(warningLine, `expected ::warning line in stdout:\n${stdout}`);
+  assert.equal(
+    warningLine,
+    `::warning file=${escapeWorkflowProperty(noDataCrafted)}::no coverage report instruments this changed file`,
+  );
+
+  const summaryText = readFileSync(stepSummary, 'utf8');
+  assert.equal(summaryText.includes('##['), false, summaryText);
+  assert.equal(
+    summaryText.split('\n').some(l => l.startsWith('::error::')),
+    false,
+    `unexpected injected command line in summary:\n${summaryText}`,
+  );
 });

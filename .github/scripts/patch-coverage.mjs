@@ -4,6 +4,7 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -45,8 +46,8 @@ export const THRESHOLD = 1;
 
 /** Kotlin and Java main sources, and the TypeScript packages' sources. */
 const MAIN_SOURCE = [
-  /(^|\/)src\/main\/(kotlin|java)\/.+\.(kt|java)$/,
-  /^typescript\/(wow-[\w-]+)\/src\/.+\.tsx?$/,
+  /(^|\/)src\/main\/(kotlin|java)\/.+\.(kt|java)$/s,
+  /^typescript\/(wow-[\w-]+)\/src\/.+\.tsx?$/s,
 ];
 const NOT_SOURCE = /\.d\.ts$|\.(test|spec|stories)\.tsx?$/;
 
@@ -190,14 +191,41 @@ function merge(coverage, path, nr, state) {
   if (was === undefined || RANK[state] > RANK[was]) lines.set(nr, state);
 }
 
+const XML_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
+function decodeXmlEntities(text) {
+  return text.replace(
+    /&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g,
+    (match, entity) => {
+      if (entity.startsWith('#x')) {
+        const cp = Number.parseInt(entity.slice(2), 16);
+        return cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+      }
+      if (entity.startsWith('#')) {
+        const cp = Number.parseInt(entity.slice(1), 10);
+        return cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+      }
+      return XML_ENTITIES[entity];
+    },
+  );
+}
+
 /** A JaCoCo XML report's lines, by repository path (the report's package is the file's directory). */
 export function addJacoco(coverage, xml) {
   for (const [, pkg, body] of xml.matchAll(
     /<package name="([^"]*)">([\s\S]*?)<\/package>/g,
-  ))
+  )) {
+    const decodedPkg = decodeXmlEntities(pkg);
     for (const [, name, lines] of body.matchAll(
       /<sourcefile name="([^"]*)">([\s\S]*?)<\/sourcefile>/g,
-    ))
+    )) {
+      const decodedName = decodeXmlEntities(name);
       for (const [, attributes] of lines.matchAll(/<line ([^>]*?)\/>/g)) {
         const at = Object.fromEntries(
           [...attributes.matchAll(/(\w+)="(\d+)"/g)].map(([, k, v]) => [
@@ -208,8 +236,10 @@ export function addJacoco(coverage, xml) {
         if (at.mi + at.ci === 0) continue;
         const state =
           at.ci === 0 ? 'missed' : at.mb > 0 ? 'partial' : 'covered';
-        merge(coverage, `${pkg}/${name}`, at.nr, state);
+        merge(coverage, `${decodedPkg}/${decodedName}`, at.nr, state);
       }
+    }
+  }
   return coverage;
 }
 
@@ -311,15 +341,54 @@ export function patchVerdict({
   };
 }
 
+/** Neutralizes the runner's legacy `##[command]` form, recognized anywhere in a printed line. */
+const breakLegacyCommand = text => String(text).replaceAll('##[', '## [');
+
+/** Escapes a GitHub Actions workflow-command parameter value (`%`, CR, LF, `:`, `,`, `##[`). */
+export function escapeWorkflowProperty(value) {
+  return breakLegacyCommand(value)
+    .replaceAll('%', '%25')
+    .replaceAll('\r', '%0D')
+    .replaceAll('\n', '%0A')
+    .replaceAll(':', '%3A')
+    .replaceAll(',', '%2C');
+}
+
+/** Escapes GitHub Actions workflow-command data (`%`, CR, LF, `##[`) so a value stays a single safe line. */
+export function escapeWorkflowData(value) {
+  return breakLegacyCommand(value)
+    .replaceAll('%', '%25')
+    .replaceAll('\r', '%0D')
+    .replaceAll('\n', '%0A');
+}
+
+/** Formats a GITHUB_OUTPUT entry using a randomized heredoc delimiter absent from `value`. */
+export function formatGithubOutput(name, value) {
+  const text = String(value);
+  let delimiter;
+  do {
+    delimiter = `ghadelimiter_${randomBytes(16).toString('hex')}`;
+  } while (text.includes(delimiter));
+  return `${name}<<${delimiter}\n${text}\n${delimiter}\n`;
+}
+
+/** Keeps a displayed summary fragment on a single line so line breaks or `##[` cannot inject workflow commands. */
+const sanitizeSummaryLine = text =>
+  breakLegacyCommand(text).replaceAll('\r', '\\r').replaceAll('\n', '\\n');
+
 /** The verdict as Markdown, for the job summary. */
 export function summary(verdict) {
-  const lines = [`### Patch coverage: ${verdict.state}`, '', verdict.message];
+  const lines = [
+    `### Patch coverage: ${verdict.state}`,
+    '',
+    sanitizeSummaryLine(verdict.message),
+  ];
   if (verdict.uncovered.length)
     lines.push(
       '',
       '**Changed lines no test runs:**',
       '',
-      ...verdict.uncovered.map(line => `- \`${line}\``),
+      ...verdict.uncovered.map(line => `- \`${sanitizeSummaryLine(line)}\``),
     );
   if (verdict.state === 'fail' && verdict.uncovered.length)
     lines.push(
@@ -331,7 +400,7 @@ export function summary(verdict) {
       '',
       '**Changed files no report instruments** (no executable line, or outside the coverage aggregation):',
       '',
-      ...verdict.noData.map(path => `- \`${path}\``),
+      ...verdict.noData.map(path => `- \`${sanitizeSummaryLine(path)}\``),
     );
   return `${lines.join('\n')}\n`;
 }
@@ -342,9 +411,9 @@ if (
 ) {
   const [directory] = process.argv.slice(2);
   const { BASE, HEAD_SHA, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY } = process.env;
-  if (!directory || !BASE || !HEAD_SHA)
+  if (!directory || !BASE || !HEAD_SHA || !GITHUB_OUTPUT)
     throw new Error(
-      'usage: BASE=<sha> HEAD_SHA=<sha> patch-coverage.mjs <reports directory>',
+      'usage: BASE=<sha> HEAD_SHA=<sha> GITHUB_OUTPUT=<file> patch-coverage.mjs <reports directory>',
     );
   const coverage = new Map();
   const kinds = new Set();
@@ -375,7 +444,7 @@ if (
   console.log(text);
   for (const path of verdict.noData)
     console.log(
-      `::warning file=${path}::no coverage report instruments this changed file`,
+      `::warning file=${escapeWorkflowProperty(path)}::no coverage report instruments this changed file`,
     );
   if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, text);
   const uncovered = verdict.uncovered.slice(0, 20).join(', ');
@@ -383,8 +452,11 @@ if (
     verdict.uncovered.length > 20
       ? ` and ${verdict.uncovered.length - 20} more`
       : '';
+  const patchMessage = escapeWorkflowData(
+    `${verdict.message}${uncovered ? `; uncovered: ${uncovered}${more}` : ''}`,
+  );
   appendFileSync(
     GITHUB_OUTPUT,
-    `patch=${verdict.state}\npatch-message=${verdict.message}${uncovered ? `; uncovered: ${uncovered}${more}` : ''}\n`,
+    `patch=${verdict.state}\n${formatGithubOutput('patch-message', patchMessage)}`,
   );
 }

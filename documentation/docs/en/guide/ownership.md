@@ -112,7 +112,7 @@ By default every aggregate handles two scope-transfer lifecycle commands (unless
 | `TransferOwner` | `POST /<context>/<aggregate>/{id}/wow.lifecycle.transfer-owner` | `{"ownerId": "…"}` |
 | `TransferSpace` | `POST /<context>/<aggregate>/{id}/wow.lifecycle.transfer-space` | `{"spaceId": "…"}` |
 
-`TENANT` and `AggregateIdSource.OWNER` aggregates exclude `TransferOwner` (explicitly listing it or producing `OwnerTransferred` fails compilation / fails with `wow.command.undeclared-event`). Every commit stamps the updated scope, and the built-in `wow.access` subscription updates earlier event streams so history follows the new owner.
+`TENANT` and `AggregateIdSource.OWNER` aggregates exclude `TransferOwner` (explicitly listing it or producing `OwnerTransferred` fails compilation / fails with `wow.command.undeclared-event`). Every commit stamps the updated scope, and the built-in `wow.access` subscription updates earlier event streams so history follows the new owner (see [When ownership or attribute changes reach reads](#when-ownership-or-attribute-changes-reach-reads)).
 
 ## Declare access attributes
 
@@ -241,13 +241,20 @@ A node **refuses to start** if:
 
 One `AccessPolicy` governs every read and write path uniformly:
 
-- **Snapshot queries:** `read` is pushed directly into the database query filter.
-- **State reads, history, and traces:** evaluated against the aggregate's current attributes (hidden aggregates answer `404 wow.aggregate.not-found`).
-- **Event queries:** evaluated against stamped `access` attributes on each stream (kept current within seconds by `wow.access` after transfers or attribute changes).
+- **Snapshot queries:** `read` is pushed directly into the database query filter against the stored snapshot written asynchronously by `wow.snapshot` (and `wow.snapshot:<store>` for additional stores).
+- **State reads, history, and traces:** evaluated against the aggregate's attributes (hidden aggregates answer `404 wow.aggregate.not-found`); latest state reads read the stored snapshot when present, while history and trace reads catch up to the log head ([Who sees a state](./reading-state#who-sees-a-state)).
+- **Event queries:** evaluated against stamped `access` attributes on each stream, updated asynchronously by `wow.access` after transfers or attribute changes (normally within seconds while running).
 - **Datasets:** bound datasets evaluate `read` against the aggregate's current attributes in ClickHouse ([Publish Datasets](./datasets#rows-of-an-aggregate-with-an-access-policy)).
 - **Commands:** evaluated **before** deciding (`404` if caller cannot read, `403` if caller can read or on creation) and **after** deciding on creations or attribute changes (`403` without appending if the decision would move the aggregate out of the caller's write reach; `TransferOwner`/`TransferSpace` are checked before deciding only).
 
 `ReadAuthorizer` / `CommandAuthorizer` run before policies; `@Sensitive` masks run after reads.
+
+### When ownership or attribute changes reach reads {#when-ownership-or-attribute-changes-reach-reads}
+
+Commands, history reads (`?version=`, `?at=`), and traces always evaluate against the live head immediately. Snapshot reads, snapshot queries, event queries, and bound datasets follow asynchronous subscriptions (`wow.snapshot` / `wow.snapshot:<store>` for snapshots, `wow.access` for re-stamping earlier event streams, and the ClickHouse sink's `_state` table for datasets):
+
+- **Normally within seconds, with no upper bound when stopped or parked:** While the subscriptions are running normally, changes typically reach reads within seconds (and public commands using the default `snapshot` wait finish only after the primary snapshot is written). There is **no upper time bound** while `wow.snapshot` (or `wow.snapshot:<store>`), `wow.access`, or the ClickHouse sink is stopped, lagging, or has parked the aggregate. Until the subscription catches up or the parked entry is retried, snapshot reads and snapshot queries continue to return the **last snapshot written before the change** (never newer commits), event queries continue to evaluate against the previously stamped attributes on earlier streams, and datasets continue to evaluate against the previously written `_state` attributes (for policy-change cache and polling windows on datasets, see [When a changed rule applies](#when-a-changed-rule-applies)).
+- **Cutting access immediately:** Do not wait for asynchronous snapshot writing, event re-stamping, or ClickHouse sink updates when a caller must lose access right away. Revoke the caller's session or token at your identity provider or gateway, block the caller in `ReadAuthorizer` / `CommandAuthorizer` (which run before any query or policy), or enforce a caller-side rule (claims or roles) in `AccessPolicy` that evaluates directly against the incoming caller rather than waiting for stored aggregate attributes to re-stamp.
 
 ### When a changed rule applies {#when-a-changed-rule-applies}
 
