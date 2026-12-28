@@ -88,13 +88,6 @@ internal object RoundingContract {
         AggregationFunction.MAX to BigDecimal("0.2"),
     )
 
-    val TENTH_AND_FIFTH: Map<AggregationFunction, BigDecimal> = mapOf(
-        AggregationFunction.SUM to BigDecimal("0.3"),
-        AggregationFunction.AVG to BigDecimal("0.15"),
-        AggregationFunction.MIN to BigDecimal("0.1"),
-        AggregationFunction.MAX to BigDecimal("0.2"),
-    )
-
     private val TWO = BigDecimal.valueOf(2)
     private val PROBE_TYPE = AggregateType("tck", "rounding")
     private val PROBE_BACKEND = InMemoryQueryStorage().binding(PROBE_TYPE).backend
@@ -147,7 +140,7 @@ internal object RoundingContract {
             .assert()
             .describedAs("${field.path} SUM DOUBLE rounding must match EXACT_PLAIN_AGGREGATE")
             .isEqualTo(expectDouble)
-        assertDescriptorRounding(schema, field, row, TENTH_AND_FIFTH)
+        assertDescriptorRounding(schema, field, row, FLOAT_EXACT)
     }
 
     /**
@@ -199,7 +192,7 @@ internal object RoundingContract {
     ) = assertApproximateMetric(schema, "PERCENTILE", "percentile", actual, exact, approximateBounds)
 
     /**
-     * Asserts that a metric with an exact reference ([PERCENTILE] or [DISTINCT_COUNT]) either matches [exact] when not
+     * Asserts that a metric with an exact reference (`PERCENTILE` or `DISTINCT_COUNT`) either matches [exact] when not
      * declared approximate, or is published in both `schema.approximateMetrics` and `describe().analysis.approximate`
      * while staying within [approximateBounds] (article 8 honesty).
      */

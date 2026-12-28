@@ -517,6 +517,7 @@ export function useKeyedRecordActions({
     targetRows,
     now,
     pruneStaleSelection,
+    onError,
   );
 
   const busy = runner.running !== null;

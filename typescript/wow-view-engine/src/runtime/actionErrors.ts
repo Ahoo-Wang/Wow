@@ -54,6 +54,10 @@ export function isActionRefusedError(
  * holds while the field keeps the value refused, and `reason` said above
  * the fields where it names none of them. Any other failure closes the
  * form and is said on the outcome line.
+ *
+ * `ActionFormField.optionsFor` may also throw an `ActionInputError` to
+ * surface an explicit host-written error message in the action dialog
+ * (#9930).
  */
 export class ActionInputError extends Error {
   /** The source's reason, in its own words. */

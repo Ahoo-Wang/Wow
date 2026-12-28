@@ -26,6 +26,7 @@ import type {
   ActionPlace,
   RecordAction,
 } from '../runtime/actions.js';
+import type { ActionFailureContext } from './actionRunner.js';
 import {
   isActionInputError,
   isActionRefusedError,
@@ -39,6 +40,11 @@ import {
 /**
  * Resolution state of an action form field whose options come from
  * `ActionFormField.optionsFor`.
+ *
+ * On failure (`status: 'error'`), `reason` carries an explicit user-facing
+ * message from a host-written `ActionInputError` or structured RFC 9457
+ * service problem; arbitrary JS or network errors leave `reason` as `null` so
+ * the dialog displays its localized fallback (`label.action.options.failed`).
  * @experimental
  */
 export type PendingFieldOptions =
@@ -80,6 +86,14 @@ function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
   );
 }
 
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'AbortError'
+  );
+}
+
 /**
  * Returns an explicitly user-facing error reason for a synchronous `optionsFor`
  * throw: host-written `ActionInputError` / `ActionRefusedError` or a structured
@@ -93,10 +107,7 @@ function safeSyncErrorReason(error: unknown): string | null {
     const trimmed = error.reason.trim();
     return trimmed !== '' ? trimmed : null;
   }
-  const reason = problemReasonSync(error);
-  if (reason === null) return null;
-  const trimmed = reason.trim();
-  return trimmed !== '' ? trimmed : null;
+  return problemReasonSync(error);
 }
 
 /**
@@ -109,10 +120,7 @@ function safeSyncErrorReason(error: unknown): string | null {
 async function safeAsyncErrorReason(error: unknown): Promise<string | null> {
   const direct = safeSyncErrorReason(error);
   if (direct !== null) return direct;
-  const reason = await problemReason(error);
-  if (reason === null) return null;
-  const trimmed = reason.trim();
-  return trimmed !== '' ? trimmed : null;
+  return problemReason(error);
 }
 
 function dynamicFieldsOf(action: RecordAction | undefined): string[] {
@@ -141,6 +149,7 @@ export function useActionFieldOptions(
   rows: readonly RecordRow[],
   now: Date,
   onResolved: (name: string, options: readonly FieldOption[]) => void,
+  onError?: (error: unknown, context: ActionFailureContext) => void,
 ): {
   fieldOptions: Readonly<Record<string, PendingFieldOptions>> | undefined;
   retryOptions: (name: string) => void;
@@ -164,9 +173,9 @@ export function useActionFieldOptions(
 
   // Track latest snapshot values needed when a resolver runs, without causing
   // keystrokes in form inputs to re-trigger async resolvers.
-  const latest = useRef({ opening, rows, now, onResolved });
+  const latest = useRef({ opening, rows, now, onResolved, onError });
   useEffect(() => {
-    latest.current = { opening, rows, now, onResolved };
+    latest.current = { opening, rows, now, onResolved, onError };
   });
 
   // Active controllers per field for the current opening, plus the last retry
@@ -234,6 +243,24 @@ export function useActionFieldOptions(
         }));
       };
 
+      const report = (error: unknown) => {
+        if (
+          controller.signal.aborted ||
+          isAbortError(error) ||
+          isActionInputError(error) ||
+          isActionRefusedError(error)
+        )
+          return;
+        try {
+          latest.current.onError?.(error, {
+            key: current.keys[0] ?? '',
+            operation: `${current.action.id}.optionsFor.${name}`,
+          });
+        } catch {
+          // A failing host error reporter must not break the dialog.
+        }
+      };
+
       try {
         const result = resolver(targetRows, {
           now: askedAt,
@@ -242,28 +269,30 @@ export function useActionFieldOptions(
         });
         if (isPromiseLike(result)) {
           immediate[name] = { status: 'loading' };
-          void Promise.resolve(result).then(
-            options => {
-              if (controller.signal.aborted) return;
-              if (options === undefined) {
-                finish({ status: 'fallback' });
-              } else {
-                const list = [...options];
-                latest.current.onResolved(name, list);
-                finish({ status: 'ready', options: list });
-              }
-            },
-            (error: unknown) => {
-              if (controller.signal.aborted) return;
-              void safeAsyncErrorReason(error).then(reason => {
+          void Promise.resolve(result)
+            .then(options => (options === undefined ? undefined : [...options]))
+            .then(
+              list => {
                 if (controller.signal.aborted) return;
-                finish({
-                  status: 'error',
-                  reason,
+                if (list === undefined) {
+                  finish({ status: 'fallback' });
+                } else {
+                  latest.current.onResolved(name, list);
+                  finish({ status: 'ready', options: list });
+                }
+              },
+              (error: unknown) => {
+                if (controller.signal.aborted) return;
+                report(error);
+                void safeAsyncErrorReason(error).then(reason => {
+                  if (controller.signal.aborted) return;
+                  finish({
+                    status: 'error',
+                    reason,
+                  });
                 });
-              });
-            },
-          );
+              },
+            );
         } else if (result === undefined) {
           immediate[name] = { status: 'fallback' };
         } else {
@@ -272,6 +301,7 @@ export function useActionFieldOptions(
           resolvedLists.push([name, list]);
         }
       } catch (error: unknown) {
+        report(error);
         immediate[name] = {
           status: 'error',
           reason: safeSyncErrorReason(error),

@@ -501,6 +501,7 @@ abstract class SnapshotAggregationCases internal constructor() : SnapshotKeysetC
                 ),
             ),
         ).single()
+        row.path("statuses").longValue().assert().isEqualTo(3L)
         RoundingContract.assertDistinctCount(fixture.schema, row.path("statuses").decimalValue(), 3L)
         Unit
     }

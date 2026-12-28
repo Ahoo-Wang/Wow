@@ -798,7 +798,7 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
                 .assert()
                 .describedAs("amount SUM DOUBLE rounding must match EXACT_PLAIN_AGGREGATE")
                 .isEqualTo(!exact)
-            RoundingContract.assertDescriptorRounding(decimals.schema, AMOUNT, row, RoundingContract.TENTH_AND_FIFTH)
+            RoundingContract.assertDescriptorRounding(decimals.schema, AMOUNT, row, RoundingContract.FLOAT_EXACT)
             val wanted = if (exact) {
                 listOf("0.3", "0.15", "0.1", "0.2")
             } else {

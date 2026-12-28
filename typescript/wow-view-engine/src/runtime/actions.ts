@@ -88,6 +88,11 @@ export interface ActionFormOptionsContext extends ActionContext {
  *
  * Returning `undefined` falls back to the field's static `options` or typed
  * `input`; returning `[]` reports that no option is available to pick.
+ *
+ * On failure, only an `ActionInputError` or a structured RFC 9457 service
+ * problem surfaces its reason in the dialog; any other thrown JS or network
+ * error shows the localized generic load-failure wording and is reported to
+ * the host's `onError` callback (#9930).
  */
 export type ActionFieldOptionsResolver = (
   rows: readonly RecordRow[],
@@ -109,7 +114,10 @@ export interface ActionFormField {
    * Per-record options resolved when the form opens — synchronously from the
    * target row(s) or asynchronously (for example, selecting a target version
    * directly from a list view). Returning `undefined` falls back to `options`
-   * or `input`; returning `[]` shows that no option is available.
+   * or `input`; returning `[]` shows that no option is available. To surface a
+   * custom error message in the dialog, throw `ActionInputError` or reject
+   * with a structured RFC 9457 service problem; other errors show the generic
+   * load-failure message and report the original error to `onError` (#9930).
    */
   optionsFor?: ActionFieldOptionsResolver;
   /** Without options: what is typed. `text` by default. */

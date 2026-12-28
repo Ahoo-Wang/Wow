@@ -164,7 +164,11 @@ class BackendNumbersReferenceTest {
         RoundingContract.describe(memorySchema).analysis.approximate.assert().isEmpty()
 
         val pgSource = File(root, PG_ADAPTER).readText()
-        pgSource.assert().describedAs("$PG_ADAPTER computes exact percentile_disc and count(DISTINCT)")
+        pgSource.assert()
+            .describedAs(
+                "$PG_ADAPTER uses exact-rank percentile_disc (over float8, like the in-memory reference) " +
+                    "and exact count(DISTINCT)",
+            )
             .doesNotContain("approximateMetrics")
 
         parseApproximateMetrics(File(root, MONGO_ADAPTER).readText(), MONGO_ADAPTER).assert()

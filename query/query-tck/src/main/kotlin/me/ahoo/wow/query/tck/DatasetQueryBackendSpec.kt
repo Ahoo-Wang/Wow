@@ -132,18 +132,14 @@ abstract class DatasetQueryBackendSpec : DatasetKeyCases() {
         // Exact nearest-rank: p50 = 30.0, p90 = 50.0; backends that estimate percentiles must declare PERCENTILE approximate.
         (summary.path("variance").doubleValue() - 200.0).assert().isBetween(-EPSILON, EPSILON)
         (summary.path("stddev").doubleValue() - sqrt(200.0)).assert().isBetween(-EPSILON, EPSILON)
-        RoundingContract.assertApproximateMetric(
+        RoundingContract.assertPercentile(
             spread.schema,
-            "PERCENTILE",
-            "percentile",
             summary.path("p50").decimalValue(),
             BigDecimal("30.0"),
             25.0..35.0,
         )
-        RoundingContract.assertApproximateMetric(
+        RoundingContract.assertPercentile(
             spread.schema,
-            "PERCENTILE",
-            "percentile",
             summary.path("p90").decimalValue(),
             BigDecimal("50.0"),
             40.0..50.0,

@@ -953,25 +953,56 @@ describe('a period the question’s dates cut short is named (#10247, #10310)', 
         expect(screen).toContain('In progress');
       } else if (type === 'themeRiver') {
         expect(screen).toContain('November 2026 (in progress)');
-      } else if (type === 'metric') {
-        expect(screen).toContain('November 2026 is not over yet');
       } else {
         expect(screen).toContain('November 2026 is not over yet');
       }
+
+      // Negative control: when the question covers finished months only, no ongoing mark appears.
+      cleanup();
+      const finishedRows = base.rows!.filter(row => row.month !== month(11));
+      const finishedScreen = await screenOf(type, {
+        ...base,
+        config: {
+          ...base.config,
+          filter: {
+            op: 'and',
+            children: [
+              {
+                field: 'paidAt',
+                operator: FilterOperator.BETWEEN,
+                value: {
+                  type: 'absolute',
+                  from: '2026-07-01',
+                  to: '2026-10-31',
+                },
+              },
+            ],
+          },
+        },
+        rows: finishedRows,
+      });
+      expect(finishedScreen).not.toContain('In progress');
+      expect(finishedScreen).not.toContain('in progress');
+      expect(finishedScreen).not.toContain('not over yet');
     },
   );
 
   it.each(NON_DATE_TYPES)(
     '%s: cannot draw a date histogram dimension (validation rejects it)',
     type => {
-      const chart: ChartSpec =
+      const expectedCode: Record<(typeof NON_DATE_TYPES)[number], string> = {
+        funnel: 'chart.funnel.stages-need-category',
+        gauge: 'chart.gauge.needs-no-group',
+        map: 'chart.map.needs-region',
+      };
+      const chartFor = (dim: string): ChartSpec =>
         type === 'funnel'
           ? {
               type: 'funnel',
               funnel: {
                 stages: {
                   from: 'group',
-                  category: 'month',
+                  category: dim,
                   value: 'a',
                   order: ['a', 'b'],
                 },
@@ -979,11 +1010,25 @@ describe('a period the question’s dates cut short is named (#10247, #10310)', 
             }
           : type === 'gauge'
             ? { type: 'gauge', gauge: { metric: 'a', max: 100 } }
-            : { type: 'map', map: { region: 'month', value: 'a' } };
+            : { type: 'map', map: { region: dim, value: 'a' } };
       const issues = validateChart(
-        analysisConfig({ groups: [MONTH], metrics: ONE, chart }),
+        analysisConfig({
+          groups: [MONTH],
+          metrics: ONE,
+          chart: chartFor('month'),
+        }),
       ).filter(found => found.severity === 'error');
-      expect(issues.length).toBeGreaterThan(0);
+      expect(issues.map(found => found.code)).toContain(expectedCode[type]);
+
+      // Passing control: the same chart over its supported shape validates cleanly.
+      const controlIssues = validateChart(
+        analysisConfig({
+          groups: type === 'gauge' ? [] : [REGION],
+          metrics: ONE,
+          chart: chartFor('region'),
+        }),
+      ).filter(found => found.severity === 'error');
+      expect(controlIssues).toEqual([]);
     },
   );
 

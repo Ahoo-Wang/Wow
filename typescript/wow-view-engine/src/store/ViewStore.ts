@@ -25,10 +25,10 @@ import type {
  *
  * Eight methods, and two a store may leave out (`changeAudience`, and
  * `permissions`, whose absence intentionally treats standard view operations
- * as allowed while keeping tenant-wide `editSystem` and `editDatasetWording`
- * false — #9930); two consistency rules: a write carries the revision it
- * expects, and a retry reuses its `requestId` so the server can recognise the
- * same intent.
+ * as allowed while leaving tenant-wide `editSystem` and `editDatasetWording`
+ * absent, which reads as `false` — #9930); two consistency rules: a write
+ * carries the revision it expects, and a retry reuses its `requestId` so the
+ * server can recognise the same intent.
  *
  * Authorization, visibility filtering and deduplication belong to the server,
  * which remains the authorization boundary regardless of whether `permissions`
@@ -134,10 +134,12 @@ export interface ViewStore {
    * Optional by design (#9930): omitting `permissions` treats standard view
    * operations (`createPersonal`, `createShared`, `reorder`, `setDefault`, and
    * instance `save`, `rename`, `delete`, `changeAudience`) as allowed, while
-   * keeping tenant-wide flags (`editSystem`, `editDatasetWording`) `false`
-   * (and still disabling sharing/audience moves when `local` is `true` or
-   * `changeAudience` is omitted). The server remains the authorization
-   * boundary; this method only informs UI controls and early client-side checks.
+   * leaving tenant-wide flags (`editSystem`, `editDatasetWording`) absent
+   * (which reads as `false`). A store with `local: true` still disables both
+   * `createShared` and audience moves, while omitting `changeAudience`
+   * disables only audience moves (leaving `createShared` allowed). The server
+   * remains the authorization boundary; this method only informs UI controls
+   * and early client-side checks.
    */
   permissions?(definitionId: string): ViewPermissions;
   /**
@@ -190,8 +192,9 @@ export interface WriteOptions extends ReadOptions {
  *
  * When a `ViewStore` omits `permissions`, standard operations below default to
  * allowed (`ALLOW_ALL`) while tenant-wide elevated flags (`editSystem`,
- * `editDatasetWording`) default to `false` (#9930). The server remains the
- * authorization boundary; these flags govern UI affordances only.
+ * `editDatasetWording`) stay absent, which reads as `false` (#9930). The
+ * server remains the authorization boundary; these flags drive UI controls and
+ * early client-side checks.
  */
 export interface ViewPermissions {
   /**

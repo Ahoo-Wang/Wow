@@ -50,10 +50,25 @@ export interface SourceFailure {
 
 /**
  * One read per failure: the body of an exchange can be read once, and a
- * failure is asked for by the report to the host and by the Issue on
- * screen alike.
+ * failure is asked for by the report to the host, by the Issue on screen, and
+ * by `problemReason` alike.
  */
-const READ = new WeakMap<object, Promise<SourceFailure>>();
+interface ReadOutcome {
+  failure: SourceFailure;
+  problemReason: string | null;
+}
+
+const READ = new WeakMap<object, Promise<ReadOutcome>>();
+
+function readCached(error: unknown): Promise<ReadOutcome> {
+  if (typeof error !== 'object' || error === null) return readOutcome(error);
+  let read = READ.get(error);
+  if (!read) {
+    read = readOutcome(error);
+    READ.set(error, read);
+  }
+  return read;
+}
 
 /**
  * What a source said went wrong, in its own words where it gave some.
@@ -74,13 +89,7 @@ const READ = new WeakMap<object, Promise<SourceFailure>>();
  * rejects, and it reads a failure once however often it is asked.
  */
 export function sourceFailure(error: unknown): Promise<SourceFailure> {
-  if (typeof error !== 'object' || error === null) return readFailure(error);
-  let read = READ.get(error);
-  if (!read) {
-    read = readFailure(error);
-    READ.set(error, read);
-  }
-  return read;
+  return readCached(error).then(outcome => outcome.failure);
 }
 
 /** The reason alone; see `sourceFailure`. */
@@ -89,36 +98,32 @@ export async function sourceReason(error: unknown): Promise<string> {
 }
 
 /**
- * Extracts a structured service problem reason (`detail` / `title` / `code`)
- * synchronously when `error` carries an RFC 9457 `.problem` object; returns
- * `null` for arbitrary JS/network errors so raw `error.message` is never leaked.
+ * Extracts a safe, structured service problem reason (`detail` / `title` /
+ * service `code`) synchronously when `error` carries an RFC 9457 `.problem`
+ * object; returns `null` for gateway non-problem JSON bodies and arbitrary
+ * JS/network errors so raw `error.message` is never leaked.
  */
 export function problemReasonSync(error: unknown): string | null {
   const problem = (error as { problem?: unknown } | null)?.problem;
   if (typeof problem !== 'object' || problem === null) return null;
   const status = statusOf(error) ?? statusOf(problem);
-  return toldFailure(problem, status)?.reason ?? null;
+  return safeProblemReason(problem, status);
 }
 
 /**
- * Extracts a structured service problem reason (`detail` / `title` / `code`)
- * from a `.problem` object or an HTTP `.exchange` response body; returns `null`
- * for unreachable network failures, non-problem HTTP responses, and arbitrary
+ * Extracts a safe, structured service problem reason from the cached failure
+ * read (`.problem` or `.exchange` response body); returns `null` for
+ * unreachable network failures, non-problem gateway responses, and arbitrary
  * JS errors so raw `error.message` is never exposed to the UI.
  */
 export async function problemReason(error: unknown): Promise<string | null> {
-  const direct = problemReasonSync(error);
-  if (direct !== null) return direct;
-  const exchange = exchangeOf(error);
-  if (!exchange) return null;
-  const status = statusOf(exchange.response);
-  return toldFailure(await bodyOf(exchange), status)?.reason ?? null;
+  return (await readCached(error)).problemReason;
 }
 
 /** The reason of an exchange that got no response: no words of the service's. */
 const NO_RESPONSE = 'No response from the service';
 
-async function readFailure(error: unknown): Promise<SourceFailure> {
+async function readOutcome(error: unknown): Promise<ReadOutcome> {
   // A rejection that carries its problem (a `WowProblemError`) names its
   // code and its status; an exchange's body is the service's problem.
   const problem = (error as { problem?: unknown } | null)?.problem;
@@ -126,14 +131,30 @@ async function readFailure(error: unknown): Promise<SourceFailure> {
   if (typeof problem === 'object' && problem !== null) {
     problemStatus = statusOf(error) ?? statusOf(problem);
     const told = toldFailure(problem, problemStatus);
-    if (told) return told;
+    if (told) {
+      return {
+        failure: told,
+        problemReason: safeProblemReason(problem, problemStatus),
+      };
+    }
   }
   const exchange = exchangeOf(error);
   if (exchange) {
     const status = statusOf(exchange.response);
-    const answered = toldFailure(await bodyOf(exchange), status);
-    if (answered) return answered;
-    if (status !== undefined) return { reason: `HTTP ${status}`, status };
+    const body = await bodyOf(exchange);
+    const answered = toldFailure(body, status);
+    if (answered) {
+      return {
+        failure: answered,
+        problemReason: safeProblemReason(body, status),
+      };
+    }
+    if (status !== undefined) {
+      return {
+        failure: { reason: `HTTP ${status}`, status },
+        problemReason: null,
+      };
+    }
     // An exchange that got no response — a timeout, a network failure the
     // fetcher wrapped — has nothing of the service's to say, and its message
     // names the request's URL (#9903): the view says it got no answer, and
@@ -142,19 +163,36 @@ async function readFailure(error: unknown): Promise<SourceFailure> {
     if (exchange.response === null || exchange.response === undefined) {
       const cause = (error as { cause?: unknown }).cause;
       if (isRequestRefusal(cause)) {
-        return { reason: cause instanceof Error ? cause.message : NO_RESPONSE };
+        return {
+          failure: {
+            reason: cause instanceof Error ? cause.message : NO_RESPONSE,
+          },
+          problemReason: null,
+        };
       }
       return {
-        reason: cause instanceof TypeError ? cause.message : NO_RESPONSE,
-        unreachable: true,
+        failure: {
+          reason: cause instanceof TypeError ? cause.message : NO_RESPONSE,
+          unreachable: true,
+        },
+        problemReason: null,
       };
     }
   }
   // A problem without words, a gateway's over HTTP/2, still has its status.
-  if (problemStatus !== undefined)
-    return { reason: `HTTP ${problemStatus}`, status: problemStatus };
+  if (problemStatus !== undefined) {
+    return {
+      failure: { reason: `HTTP ${problemStatus}`, status: problemStatus },
+      problemReason: null,
+    };
+  }
   const reason = error instanceof Error ? error.message : String(error);
-  return isNetworkFailure(error) ? { reason, unreachable: true } : { reason };
+  return {
+    failure: isNetworkFailure(error)
+      ? { reason, unreachable: true }
+      : { reason },
+    problemReason: null,
+  };
 }
 
 /**
@@ -237,6 +275,40 @@ function codeOf(body: object, status = 0): string | undefined {
     typeof retry === 'string' ||
     read?.startsWith('wow.') === true;
   return service || (status < 500 && status !== 429) ? read : undefined;
+}
+
+/**
+ * User-facing reason from a structured RFC 9457 problem body: never falls back
+ * to a gateway's raw `code`, and on 5xx / 429 accepts `detail` or `title` only
+ * when the body carries an RFC 9457 shape (`type`, numeric `status`, a Wow
+ * service `code`, or `retry`) so gateway proxy JSON like `{ code: 'ECONNREFUSED',
+ * title: 'connect ECONNREFUSED 10.0.0.4:8080' }` is never surfaced (#9930).
+ */
+function safeProblemReason(
+  body: unknown,
+  status: number | undefined,
+): string | null {
+  if (typeof body !== 'object' || body === null || Array.isArray(body))
+    return null;
+  const record = body as Record<string, unknown>;
+  const { detail, title, type, retry } = record;
+  const bodyStatus =
+    typeof record.status === 'number' ? record.status : undefined;
+  const effectiveStatus = status ?? bodyStatus;
+  const own = codeOf(body, effectiveStatus);
+  const isGatewayStatus =
+    effectiveStatus !== undefined &&
+    (effectiveStatus >= 500 || effectiveStatus === 429);
+  const hasProblemShape =
+    (typeof type === 'string' && type.trim() !== '') ||
+    bodyStatus !== undefined ||
+    own !== undefined ||
+    typeof retry === 'string';
+  if (isGatewayStatus && !hasProblemShape) return null;
+  const reason = [detail, title, own]
+    .map(text => (typeof text === 'string' ? text.trim() : ''))
+    .find(Boolean);
+  return reason ?? null;
 }
 
 /**

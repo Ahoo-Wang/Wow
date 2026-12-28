@@ -29,7 +29,9 @@ tasks.named<Test>("test") {
         },
         rootProject.fileTree("backends") {
             include(
+                "postgres/src/main/kotlin/**/PostgresSnapshotStorageAdapter.kt",
                 "mongo/src/main/kotlin/**/MongoQuerySchemaAdapter.kt",
+                "elasticsearch/src/main/kotlin/**/ElasticsearchQuerySchemaAdapter.kt",
                 "elasticsearch/src/main/kotlin/**/ElasticsearchValueFacts.kt",
                 "clickhouse/src/main/kotlin/**/ClickHouseQuerySchemaAdapter.kt",
             )

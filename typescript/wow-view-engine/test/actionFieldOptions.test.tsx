@@ -858,6 +858,39 @@ describe('list view version selection via ActionFormField.optionsFor (UI-38 / #9
             ),
           ),
       },
+      {
+        label: 'async 502 gateway code-only JSON',
+        fail: () =>
+          Promise.reject(
+            Object.assign(new Error('HTTP 502'), {
+              exchange: {
+                response: { status: 502 },
+                extractResult: () =>
+                  Promise.resolve({
+                    code: 'ECONNREFUSED',
+                    errno: -61,
+                    address: '10.0.0.4',
+                  }),
+              },
+            }),
+          ),
+      },
+      {
+        label: 'async 502 gateway title JSON without RFC 9457 shape',
+        fail: () =>
+          Promise.reject(
+            Object.assign(new Error('HTTP 502'), {
+              exchange: {
+                response: { status: 502 },
+                extractResult: () =>
+                  Promise.resolve({
+                    title: 'connect ECONNREFUSED 10.0.0.4:8080',
+                    code: 'ECONNREFUSED',
+                  }),
+              },
+            }),
+          ),
+      },
     ];
 
     for (const { label, fail } of rawErrors) {
@@ -991,5 +1024,102 @@ describe('list view version selection via ActionFormField.optionsFor (UI-38 / #9
       engine.dispose();
       cleanup();
     }
+  });
+
+  it('reports suppressed optionsFor errors to host onError and turns non-iterable async results into retryable errors (#9930)', async () => {
+    const reported: { error: unknown; operation: string; key: unknown }[] = [];
+    const onError = vi.fn(
+      (error: unknown, context: { operation: string; key: unknown }) => {
+        reported.push({
+          error,
+          operation: context.operation,
+          key: context.key,
+        });
+      },
+    );
+    const syncBoom = new TypeError(
+      "Cannot read properties of undefined (reading 'x')",
+    );
+    const asyncBoom = new TypeError('Failed to fetch');
+    const row: RecordRow = { key: 'ds-sales', data: DATASET_DOCS[0] };
+    const table: RecordActionTable = {
+      rows: [row],
+      selection: [],
+      selectedRows: [],
+      select: vi.fn(),
+      refresh: vi.fn(),
+    };
+    let mode: 'sync-boom' | 'async-boom' | 'host-refusal' | 'non-iterable' =
+      'sync-boom';
+    const list = actions([
+      {
+        id: 'rollback',
+        label: 'Roll back',
+        form: {
+          version: {
+            label: 'Version',
+            optionsFor: () => {
+              if (mode === 'sync-boom') throw syncBoom;
+              if (mode === 'async-boom') return Promise.reject(asyncBoom);
+              if (mode === 'host-refusal')
+                throw new ActionInputError('Host refusal');
+              return Promise.resolve(null as unknown as readonly FieldOption[]);
+            },
+          },
+        },
+        run: vi.fn().mockResolvedValue(undefined),
+      },
+    ]);
+
+    const { result } = renderHook(() =>
+      useRecordActions({ actions: list, table, onError }),
+    );
+
+    // 1. Sync throw: raw error goes to onError; UI reason stays null.
+    act(() => result.current.start('rollback', 'row', row));
+    expect(result.current.pending?.fieldOptions?.version).toEqual({
+      status: 'error',
+      reason: null,
+    });
+    expect(reported).toEqual([
+      {
+        error: syncBoom,
+        operation: 'rollback.optionsFor.version',
+        key: 'ds-sales',
+      },
+    ]);
+
+    // 2. Async rejection: raw error goes to onError; UI reason stays null.
+    mode = 'async-boom';
+    act(() => result.current.retryOptions?.('version'));
+    await waitFor(() =>
+      expect(result.current.pending?.fieldOptions?.version).toEqual({
+        status: 'error',
+        reason: null,
+      }),
+    );
+    expect(reported).toHaveLength(2);
+    expect(reported[1]!.error).toBe(asyncBoom);
+
+    // 3. Explicit host refusal (ActionInputError): surfaces reason, does NOT report to onError.
+    mode = 'host-refusal';
+    act(() => result.current.retryOptions?.('version'));
+    expect(result.current.pending?.fieldOptions?.version).toEqual({
+      status: 'error',
+      reason: 'Host refusal',
+    });
+    expect(reported).toHaveLength(2);
+
+    // 4. Promise resolving to a non-iterable (null) settles as retryable error instead of hanging in loading.
+    mode = 'non-iterable';
+    act(() => result.current.retryOptions?.('version'));
+    await waitFor(() =>
+      expect(result.current.pending?.fieldOptions?.version).toEqual({
+        status: 'error',
+        reason: null,
+      }),
+    );
+    expect(reported).toHaveLength(3);
+    expect(reported[2]!.error).toBeInstanceOf(TypeError);
   });
 });
