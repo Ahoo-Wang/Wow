@@ -49,12 +49,11 @@ permissions:
   contents: read
 
 concurrency:
-  # A pull request's new push cancels its older run, and a newer push to a
-  # branch supersedes its in-progress push run so rapid merges do not saturate the
-  # account's runner quota; nightly and release admission use workflow_dispatch,
-  # which runs to completion in its own non-cancelling group.
+  # A pull request's new push cancels its older run. A push to a branch lets the run in progress finish, since its
+  # jobs save the caches pull requests restore; GitHub keeps one more run waiting and drops older waiting ones.
+  # Nightly and release admission use workflow_dispatch, in a group of their own.
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CI: GITHUB_ACTIONS
@@ -162,8 +161,8 @@ jobs:
         run: |
           # External fork pull requests never run on self-hosted runners (public repo safety).
           # Keep `push` to `main` on free `ubuntu-latest` by default (tunable via WOW_GCP_ENABLE_ON_PUSH)
-          # so back-to-back merges (whose older main runs get cancelled by concurrency) never steal
-          # GCP runner capacity from PRs waiting to merge; `gcp-cache-warm.yml` warms main's cache.
+          # so back-to-back merges never steal GCP runner capacity from PRs waiting to merge;
+          # `gcp-cache-warm.yml` warms main's cache.
           trusted=false
           if [ "$EVENT_NAME" = "pull_request" ] && [ "$PR_HEAD_REPO" = "$REPOSITORY" ]; then
             trusted=true
@@ -265,6 +264,18 @@ jobs:
           if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
           fi
+      # What this job's last main run built and tested, pruned to what it used.
+      - name: Restore the build outputs
+        id: build-outputs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-v1-${{ runner.os }}-check-${{ matrix.shard }}-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            gradle-build-v1-${{ runner.os }}-check-${{ matrix.shard }}-
+      - name: Mark the start of the build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: .github/scripts/gradle-build-outputs.sh mark
       # setup-java leaves the JDK's home in JAVA_HOME_<major>_X64, where Gradle finds the test launcher.
       # For the `runtime` shard on JDK 25, `:runtime:testOnSpringdocJackson` runs in parallel in
       # `check-runtime-springdoc` (it disables JaCoCo, so coverageReport is unaffected); JDK 21
@@ -338,6 +349,19 @@ jobs:
         with:
           path: ${{ runner.temp }}/gradle-ro-dep-cache/modules-2
           key: ${{ steps.gradle-ro-cache.outputs.cache-primary-key }}
+      - name: Stage the build outputs
+        id: staged-outputs
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+          RESTORED_KEY: ${{ steps.build-outputs.outputs.cache-matched-key }}
+        run: .github/scripts/gradle-build-outputs.sh stage
+      - name: Save the build outputs
+        if: ${{ !cancelled() && steps.staged-outputs.outputs.changed == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: ${{ steps.build-outputs.outputs.cache-primary-key }}
       # On main a failed job still saves its Gradle cache: an artifact Maven Central answered 404 for a moment would
       # stay missing for this job's next runs, which would fail from the record without asking again.
       - name: Forget the artifacts a repository answered 404 for
@@ -348,7 +372,8 @@ jobs:
   # (which passes `-x :runtime:testOnSpringdocJackson` on JDK 25 alone; JDK 21 dispatch runs
   # keep it inside `Check (runtime) / JDK 21`). `testOnSpringdocJackson` disables JaCoCo
   # (build.gradle.kts), so it uploads no coverage report and leaves Codecov's after_n_builds
-  # unchanged. Runs on free `ubuntu-latest` with read-only Gradle caches.
+  # unchanged. Runs on free `ubuntu-latest`; it keeps the Gradle home cache read-only and saves
+  # only its own build outputs.
   check-runtime-springdoc:
     name: Check (runtime-springdoc)
     needs: scope
@@ -388,11 +413,37 @@ jobs:
           if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
           fi
+      # What this job's last main run built and tested, pruned to what it used.
+      - name: Restore the build outputs
+        id: build-outputs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-v1-${{ runner.os }}-springdoc-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            gradle-build-v1-${{ runner.os }}-springdoc-
+            gradle-build-v1-${{ runner.os }}-check-runtime-
+      - name: Mark the start of the build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: .github/scripts/gradle-build-outputs.sh mark
       - name: Run runtime tests on springdoc Jackson (JDK 25)
         run: >-
           ./gradlew :runtime:testOnSpringdocJackson "-Pwow.test.java=25"
           "-Pwow.runtime.test.maxParallelForks=4"
           "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64" --stacktrace
+      - name: Stage the build outputs
+        id: staged-outputs
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+          RESTORED_KEY: ${{ steps.build-outputs.outputs.cache-matched-key }}
+        run: .github/scripts/gradle-build-outputs.sh stage
+      - name: Save the build outputs
+        if: ${{ !cancelled() && steps.staged-outputs.outputs.changed == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: ${{ steps.build-outputs.outputs.cache-primary-key }}
 
   # The container-backed tests of the modules, in shards that run in parallel, each on a runner and a Docker of
   # its own; the H2 and H6 spikes' suites skip themselves unless their flags are set. Each project of
@@ -518,6 +569,18 @@ jobs:
           if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
           fi
+      # What this job's last main run built and tested, pruned to what it used.
+      - name: Restore the build outputs
+        id: build-outputs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-v1-${{ runner.os }}-integration-${{ matrix.shard }}-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            gradle-build-v1-${{ runner.os }}-integration-${{ matrix.shard }}-
+      - name: Mark the start of the build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: .github/scripts/gradle-build-outputs.sh mark
       - name: Run the integration tests with coverage on JDK ${{ matrix.java }}
         if: matrix.java == '25'
         env:
@@ -573,6 +636,19 @@ jobs:
         with:
           path: ${{ runner.temp }}/gradle-ro-dep-cache/modules-2
           key: ${{ steps.gradle-ro-cache.outputs.cache-primary-key }}
+      - name: Stage the build outputs
+        id: staged-outputs
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+          RESTORED_KEY: ${{ steps.build-outputs.outputs.cache-matched-key }}
+        run: .github/scripts/gradle-build-outputs.sh stage
+      - name: Save the build outputs
+        if: ${{ !cancelled() && steps.staged-outputs.outputs.changed == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: ${{ steps.build-outputs.outputs.cache-primary-key }}
       # A failed or cancelled shard keeps its evidence: the test reports and, for a test that hung, the jstacks the
       # build wrote (build.gradle.kts, HangWatch) before the job's timeout.
       - name: Upload the reports of a failed or hung shard

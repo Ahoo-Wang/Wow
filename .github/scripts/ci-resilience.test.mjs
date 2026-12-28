@@ -700,3 +700,124 @@ test('ci.yml wires wow.runtime.test.maxParallelForks for runtime unit tests with
     'JDK 25 check step must not override wow.test.maxParallelForks',
   );
 });
+
+/** The jobs that keep their Gradle build outputs, each with the prefix of its cache keys. */
+const BUILD_OUTPUTS = {
+  check: 'gradle-build-v1-${{ runner.os }}-check-${{ matrix.shard }}-',
+  integration:
+    'gradle-build-v1-${{ runner.os }}-integration-${{ matrix.shard }}-',
+  'check-runtime-springdoc': 'gradle-build-v1-${{ runner.os }}-springdoc-',
+};
+
+test('each Gradle job of main saves its build outputs, and every run restores them', () => {
+  const ci = workflowJobs('ci.yml');
+  const onMain =
+    "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+  for (const [name, prefix] of Object.entries(BUILD_OUTPUTS)) {
+    const { steps } = ci[name];
+    const at = text => steps.findIndex(step => step.includes(text));
+    const enable = at(
+      'name: Enable shared Gradle read-only dependency cache\n',
+    );
+    const restore = at('name: Restore the build outputs\n');
+    const mark = at('gradle-build-outputs.sh mark\n');
+    const firstBuild = at('./gradlew :');
+    const lastBuild = steps.findLastIndex(step =>
+      /\.\/gradlew (?!--stop)/.test(step),
+    );
+    const stage = at('gradle-build-outputs.sh stage\n');
+    const save = at('name: Save the build outputs\n');
+    const order = { enable, restore, mark, firstBuild, lastBuild, stage, save };
+    // A job that builds once has one step as its first build and its last.
+    assert.ok(
+      enable >= 0 &&
+        enable < restore &&
+        restore < mark &&
+        mark < firstBuild &&
+        firstBuild <= lastBuild &&
+        lastBuild < stage &&
+        stage < save,
+      `ci.yml:${name} steps are out of order: ${JSON.stringify(order)}`,
+    );
+
+    assert.doesNotMatch(
+      steps[restore],
+      /^ {8}if:/m,
+      `ci.yml:${name} must restore the build outputs in every run`,
+    );
+    assert.ok(
+      steps[restore].includes(
+        ` key: ${prefix}\${{ github.sha }}-\${{ github.run_attempt }}\n`,
+      ),
+      `ci.yml:${name} build outputs key`,
+    );
+    const restoreKeys = /^ {10}restore-keys: \|\n((?: {12}.*\n)+)/m.exec(
+      steps[restore],
+    )?.[1];
+    assert.deepEqual(
+      restoreKeys?.trim().split(/\n\s*/),
+      name === 'check-runtime-springdoc'
+        ? [prefix, 'gradle-build-v1-${{ runner.os }}-check-runtime-']
+        : [prefix],
+      `ci.yml:${name} build outputs restore-keys`,
+    );
+    for (const step of [steps[restore], steps[save]])
+      assert.match(
+        step,
+        /^ {10}path: ~\/\.gradle\/caches\/build-cache-1$/m,
+        `ci.yml:${name} build outputs path`,
+      );
+    assert.ok(
+      steps[save].includes(
+        ' key: ${{ steps.build-outputs.outputs.cache-primary-key }}\n',
+      ),
+      `ci.yml:${name} must save under the key it asked for`,
+    );
+
+    // Only main writes, a failed job too: its outputs are the next run's start.
+    assert.ok(
+      steps[mark].includes(` if: ${onMain}\n`),
+      `ci.yml:${name} mark guard`,
+    );
+    assert.ok(
+      steps[stage].includes(` if: \${{ !cancelled() && ${onMain} }}\n`),
+      `ci.yml:${name} stage guard`,
+    );
+    assert.ok(
+      steps[save].includes(
+        " if: ${{ !cancelled() && steps.staged-outputs.outputs.changed == 'true' }}\n",
+      ),
+      `ci.yml:${name} save guard`,
+    );
+  }
+});
+
+test("no job's build output prefix starts another's", () => {
+  // A restore key takes the newest entry whose key it starts, so such a job would restore another's outputs.
+  const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+  const lists = [...ci.matchAll(/^ +# all-shards: \[([^\]]+)\]$/gm)];
+  assert.equal(lists.length, 2, 'the shards of check, then of integration');
+  const [check, integration] = lists.map(([, list]) => list.split(', '));
+  const prefixes = [
+    ...check.map(shard =>
+      BUILD_OUTPUTS.check.replace('${{ matrix.shard }}', shard),
+    ),
+    ...integration.map(shard =>
+      BUILD_OUTPUTS.integration.replace('${{ matrix.shard }}', shard),
+    ),
+    BUILD_OUTPUTS['check-runtime-springdoc'],
+  ];
+  assert.equal(prefixes.length, 13);
+  for (const [i, a] of prefixes.entries())
+    for (const [j, b] of prefixes.entries())
+      assert.ok(i === j || !a.startsWith(b), `${b} starts ${a}`);
+});
+
+test('a newer push does not cancel the run that saves the caches', () => {
+  const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+  assert.match(
+    ci,
+    /^ {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m,
+    'ci.yml must cancel only the older runs of a pull request',
+  );
+});
