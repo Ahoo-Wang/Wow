@@ -294,10 +294,12 @@ class RehearsalDriverFailureTest {
             peak.accumulateAndGet(active.incrementAndGet(), ::maxOf)
             try {
                 Thread.sleep(25)
-                exchange.reply(200, """{"version":2,"state":{"status":"PAID"}}""")
             } finally {
+                // Decrement before writing the HTTP response so the client cannot release its
+                // semaphore permit and dispatch the next request before this counter drops.
                 active.decrementAndGet()
             }
+            exchange.reply(200, """{"version":2,"state":{"status":"PAID"}}""")
         }.use { stub ->
             val (exit, log) =
                 step("states", "--version=v10", "--base=${stub.base}", "--book=$book", "--out=$out", *options)
@@ -332,21 +334,24 @@ class RehearsalDriverFailureTest {
         Stub(concurrent = true) { exchange ->
             val current = active.incrementAndGet()
             peak.accumulateAndGet(current, ::maxOf)
+            val path: String
+            val body: String
             try {
                 Thread.sleep(25)
-                val path = exchange.requestURI.path
-                val body = exchange.requestBody.readBytes().decodeToString()
-                when {
-                    path == "/example/order/events/query" && body.contains("\"kind\":\"count\"") ->
-                        exchange.reply(200, """{"count":2}""")
-                    path == "/example/order/events/query" ->
-                        exchange.reply(200, """{"list":[{"aggregateId":"o-00000000"}],"limited":false}""")
-                    path.endsWith("/state") ->
-                        exchange.reply(200, """{"version":2,"state":{"region":"east"}}""")
-                    else -> exchange.reply(404, "{}")
-                }
+                path = exchange.requestURI.path
+                body = exchange.requestBody.readBytes().decodeToString()
             } finally {
+                // Decrement before replying so the next permitted client request cannot overlap.
                 active.decrementAndGet()
+            }
+            when {
+                path == "/example/order/events/query" && body.contains("\"kind\":\"count\"") ->
+                    exchange.reply(200, """{"count":2}""")
+                path == "/example/order/events/query" ->
+                    exchange.reply(200, """{"list":[{"aggregateId":"o-00000000"}],"limited":false}""")
+                path.endsWith("/state") ->
+                    exchange.reply(200, """{"version":2,"state":{"region":"east"}}""")
+                else -> exchange.reply(404, "{}")
             }
         }.use { stub ->
             val (exit, log) = step("access", "--base=${stub.base}", "--book=$book", "--concurrency=64", "--sample=4")

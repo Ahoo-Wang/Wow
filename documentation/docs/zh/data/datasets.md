@@ -83,7 +83,7 @@ flowchart LR
 }
 ```
 
-以 `DraftDataset` 提交至 `POST /analytics-catalog/dataset/draft-dataset`（ID 为 `<context>.<name>`），后续通过 `ReviseDataset` 修订。分析目录在接收定义时即时校验所有来源、列、关联键与表达式：
+以 `DraftDataset` 提交至 `POST /analytics-catalog/dataset/<context>.<name>/draft-dataset`，后续通过 `ReviseDataset` 修订。分析目录在接收定义时即时校验所有来源、列、关联键与表达式：
 
 - **租户安全关联：** 除非关联表是经审批的共享维表，否则必须配对整列租户键（`<alias>.<column>`）；其他关联键可在任意一侧引用整列（`<alias>.<column>`）、已声明的 JSON 子路径（`<alias>.<column>.<path>`）或已展开的数组字段（遵循 `wow_catalog.declared_paths` 与敏感血缘校验）。当关联键右侧引用该源的展开数组别名时，编译器会先把右表包成子查询，在 `ON` 匹配前用内联 `ARRAY JOIN` 展开祖先链（空数组直接丢弃，不产生空白关联行）。关联键仅在两侧同为整型时使用强类型提取；其余 JSON 文本键（含来自 JSON 文本的汇总分组键）均包以 `nullIf(..., '')`，避免缺失键因 `'' = ''` 误匹配。`kind` 默认为 `INNER`，`LEFT` 缺失侧为 `null`。
 - **受限左关联的未匹配行（`allowUnmatched`）：** 关联上的 `allowUnmatched`（默认 `true`）仅对关联到 Wow 来源或其汇总且 `accessMode: RESTRICT` 的 `LEFT` 关联生效：`true` 保留右表无匹配的主表行、仅丢弃右表匹配到但调用方无权读取的行；`false` 同时丢弃未匹配行与无权查看的匹配行。对分析师来源无效（需要丢弃未匹配行时改用 `INNER`）。

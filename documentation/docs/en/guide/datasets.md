@@ -208,8 +208,9 @@ wow:
 - **Name conflicts (`wow.query.dataset.precedence`):** Controls collisions between local file datasets (`META-INF/wow/dataset/` or `config-directory`) and catalog publications of the same `<context>.<dataset>` name: `file-first` (default, file wins), `catalog-first` (catalog replaces file while published, restoring the file if the catalog withdraws it), or `reject-conflict` (refuses the duplicate catalog publication).
 - **Actuator health (`wowDatasetCatalog`):** Exposed beside `wow` whenever `wow.health.enabled` is on:
   - `OUT_OF_SERVICE` (`reason: initial catalog sync pending`) before the first sync finishes;
-  - `UP` once synced, reporting `datasets` count and any `refused` dataset names;
-  - `DEGRADED` (`degraded: catalog-unreachable`, `servingLkg`, `datasets`, and `savedAt` when LKG is loaded) while polls fail and the node continues serving previously synced or LKG datasets;
+  - `UP` once synced and LKG persistence is healthy, reporting `datasets` count and any `refused` dataset names;
+  - `DEGRADED` (`degraded: lkg-persist-failed`, `lkgPersistFailure: <exception class>`, `datasets`, and any `refused` dataset names) when synced but the last LKG snapshot write failed — persistence is retried on every subsequent successful poll and clears back to `UP` once a write succeeds (verify that `wow.query.dataset.catalog.lkg-path` points to a writable location);
+  - `DEGRADED` (`degraded: catalog-unreachable`, `servingLkg`, `datasets`, `savedAt` when LKG is loaded, and `lkgPersistFailure` if the last LKG write failed before the catalog became unreachable) while polls fail and the node continues serving previously synced or LKG datasets;
   - `DOWN` (`degraded: catalog-unreachable`) when polls fail and the node has neither synced nor LKG datasets to serve.
 
 ## Federated dataset BFF {#federated-dataset-bff}

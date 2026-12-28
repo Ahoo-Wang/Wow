@@ -208,8 +208,9 @@ wow:
 - **同名优先级（`wow.query.dataset.precedence`）：** 控制本地文件数据集（`META-INF/wow/dataset/` 或 `config-directory`）与目录发布同名 `<context>.<dataset>` 冲突时的裁决策略：`file-first`（默认，本地文件优先）、`catalog-first`（目录覆盖本地文件；目录撤回后自动恢复本地文件）或 `reject-conflict`（拒绝同名目录发布）。
 - **Actuator 健康检查（`wowDatasetCatalog`）：** 开启 `wow.health.enabled` 时与 `wow` 并列暴露：
   - `OUT_OF_SERVICE`（`reason: initial catalog sync pending`）：首次同步尚未完成；
-  - `UP`：同步正常，列出已生效 `datasets` 数量及任何被拒（`refused`）数据集名称；
-  - `DEGRADED`（`degraded: catalog-unreachable`、`servingLkg`、`datasets`，加载 LKG 时附带 `savedAt`）：轮询失败但节点仍持有已同步或 LKG 快照并继续提供查询；
+  - `UP`：同步正常且 LKG 持久化健康，列出已生效 `datasets` 数量及任何被拒（`refused`）数据集名称；
+  - `DEGRADED`（`degraded: lkg-persist-failed`、`lkgPersistFailure: <异常类名>`、`datasets` 及任何 `refused` 数据集名称）：已同步但最近一次 LKG 快照写入失败——后续每次成功轮询都会重试落盘，写入成功后恢复 `UP`（请确认 `wow.query.dataset.catalog.lkg-path` 指向可写路径）；
+  - `DEGRADED`（`degraded: catalog-unreachable`、`servingLkg`、`datasets`，加载 LKG 时附带 `savedAt`；若目录变得不可达之前快照尚未成功写入，同时附带 `lkgPersistFailure`）：轮询失败但节点仍持有已同步或 LKG 快照并继续提供查询；
   - `DOWN`（`degraded: catalog-unreachable`）：目录不可达且节点既无已同步数据集也无 LKG 快照可服务。
 
 ## 联邦数据集 BFF {#federated-dataset-bff}
