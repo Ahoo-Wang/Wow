@@ -18,6 +18,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.read.FreshnessSignal
+import me.ahoo.wow.runtime.health.RoundFailures
+import me.ahoo.wow.runtime.health.currentReport
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
@@ -46,7 +48,12 @@ internal class SnapshotShapeFreshness(
     private val readTimeout: Duration,
     private val nanos: () -> Long,
     private val isStopped: () -> Boolean,
-    private val read: suspend (action: String, timeout: Duration, block: suspend () -> Boolean) -> Boolean?,
+    private val read: suspend (
+        action: String,
+        timeout: Duration,
+        failures: RoundFailures?,
+        block: suspend () -> Boolean,
+    ) -> Boolean?,
 ) {
     private val sampleTtl: Duration = checkInterval * 3 + readTimeout
     private val samples = ConcurrentHashMap<ShapeKey, ShapeSample>()
@@ -55,10 +62,16 @@ internal class SnapshotShapeFreshness(
     /** Launches one isolated startup + hourly shape-check loop for `(context, store)` in [scope]. */
     fun launchIn(scope: CoroutineScope, context: String, maintenance: SnapshotMaintenance, store: String) {
         val wake = wakeChannel(context, store)
+        val action = "sample snapshot shapes of $context/$store"
         scope.launchLoop("freshness:shape:$context:$store") {
             var wait = checkInterval
-            reportRound("sample snapshot shapes of $context/$store") {
-                wait = sampleStore(maintenance, store)
+            reportRound(action = action, worked = { it }) {
+                val failures = RoundFailures()
+                val outcome = sampleStore(maintenance, store, failures)
+                wait = outcome.nextWait
+                if (outcome.stopped) currentReport(action).clear()
+                failures.throwAll()
+                outcome.allReadable
             }
             withTimeoutOrNull(wait) { wake.receive() }
         }
@@ -66,7 +79,7 @@ internal class SnapshotShapeFreshness(
 
     /** Samples every due query type of `(maintenance, store)`. */
     suspend fun sampleDue(maintenance: SnapshotMaintenance, store: String) {
-        sampleStore(maintenance, store)
+        sampleStore(maintenance, store, failures = null)
     }
 
     /** Wakes the shape loop for `(context, store)` when any outdated query type's cached table has settled/removed. */
@@ -97,22 +110,27 @@ internal class SnapshotShapeFreshness(
      * Samples every due query type of `(maintenance, store)` and returns the duration until the earliest next due check
      * among the store's query types (preventing one type's wake or retry from drifting another type's schedule).
      */
-    private suspend fun sampleStore(maintenance: SnapshotMaintenance, store: String): Duration {
+    private suspend fun sampleStore(
+        maintenance: SnapshotMaintenance,
+        store: String,
+        failures: RoundFailures?,
+    ): StoreSample {
         val types = maintenance.queryTypesOf(store)
         for (type in types) {
-            if (isStopped()) return checkInterval
+            if (isStopped()) return StoreSample(checkInterval, allReadable = false, stopped = true)
             val key = ShapeKey(store, type)
             val tableBefore = maintenance.tables()[store to type]
             val existing = samples[key]
             val before = nanos()
             if (existing != null && !isDue(existing, tableBefore, before)) continue
-            val result = read("check snapshot shape of ${type.name} in $store", readTimeout) {
+            val result = read("check snapshot shape of ${type.name} in $store", readTimeout, failures) {
                 maintenance.outdatedShape(store, type)
             }
             val now = nanos()
             samples[key] = nextSample(existing, result, now, now - before, tableBefore)
         }
-        return nextWait(store, types, nanos())
+        val allReadable = types.all { type -> samples[ShapeKey(store, type)]?.readable != false }
+        return StoreSample(nextWait(store, types, nanos()), allReadable, stopped = false)
     }
 
     private fun nextSample(
@@ -191,6 +209,8 @@ internal class SnapshotShapeFreshness(
         wakes.computeIfAbsent(context to store) { Channel(Channel.CONFLATED) }
 
     private data class ShapeKey(val store: String, val type: AggregateType)
+
+    private class StoreSample(val nextWait: Duration, val allReadable: Boolean, val stopped: Boolean)
 
     private class ShapeSample(
         val sampledAt: Long,

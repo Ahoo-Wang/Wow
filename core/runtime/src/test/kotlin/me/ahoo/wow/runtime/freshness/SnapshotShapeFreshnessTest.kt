@@ -390,7 +390,7 @@ class SnapshotShapeFreshnessTest {
             readTimeout = 30.seconds,
             nanos = clock::get,
             isStopped = stopped::get,
-            read = { _, _, _ -> probe.get() },
+            read = { _, _, _, _ -> probe.get() },
         )
         val maintenance = checkNotNull(node.contexts.getValue(CONTEXT).snapshotMaintenance)
         tracker.sampleDue(maintenance, ContextBackends.DEFAULT_STORE)

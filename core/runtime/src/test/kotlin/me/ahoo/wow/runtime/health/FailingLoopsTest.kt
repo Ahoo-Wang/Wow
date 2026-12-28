@@ -17,9 +17,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.ledger.Ledger
+import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.api.subscribe.SystemSubscriptions
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -27,8 +35,11 @@ import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.runtime.access.ModelMembership
 import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.freshness.ReadFreshnessSampler
 import me.ahoo.wow.runtime.ledger.LedgerPublisher
 import me.ahoo.wow.runtime.ledger.LedgerPublishing
+import me.ahoo.wow.runtime.node.BackendFactory
+import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.ContextNode
 import me.ahoo.wow.runtime.node.NODE_SERVICE
 import me.ahoo.wow.runtime.node.ParkedOps
@@ -38,14 +49,25 @@ import me.ahoo.wow.runtime.node.SourcedSubscription
 import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.node.accountsManifest
 import me.ahoo.wow.runtime.node.fastNodeOptions
+import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.source.ORDER
 import me.ahoo.wow.runtime.source.ORDER_TOPIC
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
+import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
+import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.PartitionedSource
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicBoolean
@@ -290,4 +312,208 @@ class FailingLoopsTest : NodeHealthFixtures() {
             failRefresh.set(false)
             eventually { health.health().component(NodeHealth.LOOPS)!!.status == HealthStatus.UP }
         }
+
+    @Test
+    fun `freshness loops whose store reads fail or time out should be named in loops health until they recover`(): Unit =
+        runBlocking {
+            val fixture = freshnessFixture()
+            val store = ContextBackends.DEFAULT_STORE
+            val groupLoop = "node/freshness/freshness:$BANK:$store"
+            val tablesLoop = "node/freshness/freshness:tables:$BANK:$store"
+            val replicaLoop = "node/freshness/freshness:replica:$store"
+            val shapeLoop = "node/freshness/freshness:shape:$BANK:$store"
+            val allFour = listOf(groupLoop, tablesLoop, replicaLoop, shapeLoop)
+
+            fixture.node.start(standby = true)
+            fixture.sampler.start()
+            try {
+                eventually { fixture.health.health().status(NodeHealth.LOOPS) == HealthStatus.UP }
+                assertAllFourFreshnessLoopsFailAndRecover(fixture, allFour)
+                assertGroupSubStoreFailuresAndTimeout(fixture, groupLoop, replicaLoop)
+
+                // Stopping the node while stores are still down clears failing loops without a successful read.
+                log.down = true
+                fixture.tablesDown.set(true)
+                fixture.replicaDown.set(true)
+                fixture.shapeDown.set(true)
+                eventually {
+                    fixture.node.fatals.failingLoops.map { it.name }.containsAll(allFour)
+                }
+                fixture.node.stop()
+                eventually {
+                    fixture.node.fatals.failingLoops.none { it.name in allFour }
+                }
+            } finally {
+                fixture.sampler.close()
+            }
+        }
+
+    private suspend fun assertAllFourFreshnessLoopsFailAndRecover(fixture: FreshnessFixture, allFour: List<String>) {
+        log.down = true
+        fixture.tablesDown.set(true)
+        fixture.replicaDown.set(true)
+        fixture.shapeDown.set(true)
+        eventually {
+            val loops = fixture.health.health().component(NodeHealth.LOOPS)!!
+            loops.status == HealthStatus.DEGRADED && loops.components.map { it.name }.containsAll(allFour)
+        }
+        val entries = fixture.health.health().component(NodeHealth.LOOPS)!!.components.associateBy { it.name }
+        allFour.forEach { name ->
+            entries.getValue(name).status.assert().isEqualTo(HealthStatus.DEGRADED)
+            entries.getValue(name).details["lastError"].assert()
+                .isEqualTo(StorageUnavailableException::class.java.name)
+        }
+        fixture.health.liveness().status.assert().isEqualTo(HealthStatus.UP)
+        listOf(fixture.health.readiness(), fixture.health.liveness()).forEach {
+            it.component(NodeHealth.LOOPS).assert().isNull()
+        }
+
+        log.down = false
+        fixture.tablesDown.set(false)
+        fixture.replicaDown.set(false)
+        fixture.shapeDown.set(false)
+        eventually { fixture.health.health().component(NodeHealth.LOOPS)!!.status == HealthStatus.UP }
+    }
+
+    private suspend fun assertGroupSubStoreFailuresAndTimeout(
+        fixture: FreshnessFixture,
+        groupLoop: String,
+        replicaLoop: String,
+    ) {
+        fixture.checkpointsDown.set(true)
+        eventually { fixture.health.health().component(NodeHealth.LOOPS)!!.components.any { it.name == groupLoop } }
+        fixture.checkpointsDown.set(false)
+        eventually { fixture.health.health().component(NodeHealth.LOOPS)!!.status == HealthStatus.UP }
+
+        fixture.ledgerMode.set(1)
+        eventually { fixture.health.health().component(NodeHealth.LOOPS)!!.components.any { it.name == groupLoop } }
+        fixture.ledgerMode.set(0)
+        eventually { fixture.health.health().component(NodeHealth.LOOPS)!!.status == HealthStatus.UP }
+
+        val parked = ParkedAggregate.of(
+            subscription = SubscriptionId(BANK, SystemSubscriptions.SNAPSHOT),
+            ref = AggregateType(BANK, "account").ref("t1", "a-1"),
+            partition = 0,
+            fromVersion = 1,
+            reason = "boom",
+            failedAt = 1_000L,
+            recoverable = Recoverable.RECOVERABLE,
+        )
+        fixture.innerLedger.replace(null, parked).assert().isTrue()
+        fixture.ledgerMode.set(2)
+        eventually { fixture.health.health().component(NodeHealth.LOOPS)!!.components.any { it.name == groupLoop } }
+        fixture.ledgerMode.set(3)
+        eventually {
+            val entry = fixture.health.health().component(NodeHealth.LOOPS)!!.components
+                .firstOrNull { it.name == groupLoop }
+            entry != null && entry.details["lastError"] == IllegalStateException::class.java.name
+        }
+        fixture.ledgerMode.set(0)
+        fixture.innerLedger.replace(parked, null).assert().isTrue()
+        eventually { fixture.health.health().component(NodeHealth.LOOPS)!!.status == HealthStatus.UP }
+
+        fixture.replicaSlow.set(true)
+        eventually {
+            val entry = fixture.health.health().component(NodeHealth.LOOPS)!!.components
+                .firstOrNull { it.name == replicaLoop }
+            entry != null && entry.details["lastError"] == StorageTimeoutException::class.java.name
+        }
+        fixture.replicaSlow.set(false)
+        eventually { fixture.health.health().component(NodeHealth.LOOPS)!!.status == HealthStatus.UP }
+    }
+
+    private fun freshnessFixture(): FreshnessFixture {
+        val innerCheckpoints = InMemoryCheckpointStore()
+        val checkpointsDown = AtomicBoolean(false)
+        val checkpoints = object : CheckpointStore by innerCheckpoints {
+            override suspend fun list(group: CheckpointGroup): List<Checkpoint> {
+                if (checkpointsDown.get()) throw StorageUnavailableException("checkpoints down")
+                return innerCheckpoints.list(group)
+            }
+        }
+        val innerLedger = InMemoryFailureLedger()
+        val ledgerMode = AtomicInteger(0)
+        val ledger = object : FailureLedger by innerLedger {
+            override suspend fun parkedSubscriptions(
+                subscriptions: Collection<SubscriptionId>,
+            ): Set<SubscriptionId> {
+                if (ledgerMode.get() == 1) throw StorageUnavailableException("ledger parkedSubscriptions down")
+                return innerLedger.parkedSubscriptions(subscriptions)
+            }
+
+            override suspend fun list(
+                subscription: SubscriptionId,
+                after: AggregateRef?,
+                limit: Int,
+                tenantId: String?,
+            ): List<ParkedAggregate> = when (ledgerMode.get()) {
+                2 -> throw StorageUnavailableException("ledger list down")
+                3 -> innerLedger.list(subscription, after = null, limit = limit, tenantId = tenantId)
+                else -> innerLedger.list(subscription, after, limit, tenantId)
+            }
+        }
+        val innerSnapshots = InMemorySnapshotStore()
+        val tablesDown = AtomicBoolean(false)
+        val shapeDown = AtomicBoolean(false)
+        val snapshots = object : SnapshotStore by innerSnapshots {
+            override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by innerSnapshots.rebuilds {
+                override suspend fun table(type: AggregateType): SnapshotTable? {
+                    if (tablesDown.get()) throw StorageUnavailableException("snapshot table down")
+                    return innerSnapshots.rebuilds.table(type)
+                }
+
+                override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean {
+                    if (shapeDown.get()) throw StorageUnavailableException("snapshot shape down")
+                    return innerSnapshots.rebuilds.outdated(type, fingerprint)
+                }
+            }
+        }
+        val replicaDown = AtomicBoolean(false)
+        val replicaSlow = AtomicBoolean(false)
+        val store = ContextBackends.DEFAULT_STORE
+        val node = node(
+            backends = BackendFactory {
+                ContextBackends(
+                    log = log,
+                    checkpoints = checkpoints,
+                    leases = leases,
+                    ledger = ledger,
+                    snapshots = SnapshotTargets.single(snapshots, store),
+                )
+            },
+        )
+        val health = health(node)
+        val sampler = ReadFreshnessSampler(
+            node = node,
+            replicaProbes = mapOf(
+                store to {
+                    if (replicaSlow.get()) delay(200.milliseconds)
+                    if (replicaDown.get()) throw StorageUnavailableException("replica probe down")
+                    false
+                },
+            ),
+            interval = 25.milliseconds,
+            readTimeout = 25.milliseconds,
+            shapeCheckInterval = 50.milliseconds,
+            shapeReadTimeout = 200.milliseconds,
+        )
+        return FreshnessFixture(
+            node, health, sampler, innerLedger, checkpointsDown, ledgerMode, tablesDown, shapeDown, replicaDown,
+            replicaSlow,
+        )
+    }
+
+    @Suppress("LongParameterList") // Bundles test toggles for the four freshness:* loops.
+    private class FreshnessFixture(
+        val node: ServiceNode,
+        val health: NodeHealth,
+        val sampler: ReadFreshnessSampler,
+        val innerLedger: InMemoryFailureLedger,
+        val checkpointsDown: AtomicBoolean,
+        val ledgerMode: AtomicInteger,
+        val tablesDown: AtomicBoolean,
+        val shapeDown: AtomicBoolean,
+        val replicaDown: AtomicBoolean,
+        val replicaSlow: AtomicBoolean,
+    )
 }
