@@ -71,10 +71,6 @@ object SnapshotRebuilds {
     @InternalWowApi
     const val AGGREGATE: String = "snapshot"
 
-    /** The component a rebuild runs as: `system:snapshot`. */
-    @InternalWowApi
-    const val COMPONENT: String = "snapshot"
-
     /** The type of the system command [RebuildSnapshot], as the wire and an authorizer name it. */
     const val REBUILD_SNAPSHOT: String = "wow.snapshot.RebuildSnapshot"
 

@@ -63,7 +63,6 @@ internal object MongoSnapshotDocuments : MongoQueryDocuments {
 
     const val TENANT_ID = "tenant_id"
     const val AGGREGATE_ID = "aggregate_id"
-    const val DELETED = "deleted"
 
     private val nodes: JsonNodeFactory = JsonNodeFactory.instance
 
