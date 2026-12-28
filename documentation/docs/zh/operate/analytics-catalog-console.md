@@ -108,7 +108,7 @@ description: 部署分析目录的控制台，让数据负责人登录，并用�
 
 数据源与数据集定义均以标准 `analytics-catalog.source` 与 `analytics-catalog.dataset` 聚合保存。如需通过 REST 备份定义、跨环境迁移或在重建目录后恢复（使用 `(platform)` 令牌：导出需 `analytics.catalog.viewer`，恢复需 `analytics.catalog.editor` / `analytics.catalog.approver`）：
 
-1. **导出分析师数据源与数据集快照：** 调用 `POST /analytics-catalog/source/snapshot/query` 与 `POST /analytics-catalog/dataset/snapshot/query`（记录超过 `1000` 条时改用 `cursor` 分页）。对每个数据集导出 `state.context`、`state.name`、`state.title`、`state.status`、`state.current`、完整的 `state.versions` 列表（仅当未配置通道或应用版本固定时 `state.current` 才是实际服务版本；配置了固定版本时，对应通道/应用读取 `state.versions` 中映射的条目，`state.definition` 则是工作草稿）、`state.definition`、`state.problems` 与 `state.distribution`：
+1. **导出分析师数据源与数据集快照：** 调用 `POST /analytics-catalog/source/snapshot/query` 与 `POST /analytics-catalog/dataset/snapshot/query`（记录超过 `1000` 条时改用 `cursor` 分页）。对每个数据集导出 `state.context`、`state.name`、`state.title`、`state.status`、`state.current`、完整的 `state.versions` 列表（未配置任何通道时，所有没有应用覆盖的读者都读取 `state.current`；已配置的通道或应用覆盖读取其在 `state.versions` 中映射的条目，`state.definition` 则是工作草稿）、`state.definition`、`state.problems` 与 `state.distribution`：
 
 ```bash
 curl -fsS -X POST "$CATALOG_URL/analytics-catalog/source/snapshot/query" \
@@ -130,7 +130,7 @@ curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/snapshot/query" \
    - 由 `analytics.catalog.approver` 或 `analytics.catalog.admin` 携带带引号的 `If-Match: "<n>"`（记录最新 `version`）调用 `POST /analytics-catalog/source/<id>/mark-source-reviewed`。
    - 若开启了 `wow.analytics.catalog.require-source-approval`，还需由 `analytics.catalog.approver`（仅限审批者，不含管理员）携带带引号的最新记录版本 `If-Match: "<n>"` 调用 `POST /analytics-catalog/source/<id>/approve-source`。
 3. **按状态导入并发布数据集：** `DraftDataset` 必须发往带 ID 的路由 `POST /analytics-catalog/dataset/<context>.<name>/draft-dataset`（若调用不带 `<context>.<name>` 的 `/analytics-catalog/dataset/draft-dataset`，服务端会生成随机 UUID 并被领域拒绝）。按导出时的 `state.status` 分别处理：
-   - **`PUBLISHED`：** 收集 `state.distribution.channels` 与 `state.distribution.appOverrides` 引用的所有版本号以及 `state.current`，按版本号**升序**依次从 `state.versions` 中发布（首个版本用 `draft-dataset`，后续每个版本用 `revise-dataset` 写入各自导出的定义与标题，再执行 `publish-dataset`），同时记录旧版本号到新版本号的映射表，并将映射后的版本号写入 `configure-dataset-distribution`。若导出时存在不同于最后一个已发布版本的未发布草稿 `state.definition`，随后再补一次 `revise-dataset`。
+   - **`PUBLISHED`：** 收集 `state.distribution.channels` 与 `state.distribution.appOverrides` 引用的所有版本号以及 `state.current`。先发布其他被引用的版本，**最后**发布 `state.current`，这样即使导出的数据集曾回滚，它也会成为目标目录的当前版本。各版本均取自 `state.versions`（首个版本用 `draft-dataset`，后续每个版本用 `revise-dataset` 写入各自导出的定义与标题，再执行 `publish-dataset`），并在每个版本发布时记录旧版本号到新版本号的映射表。若某次发布需要审批，须**先**完成审批，再为下一个版本调用 `revise-dataset`：修订会清除待审批的发布请求。仅在 `state.current` 发布完成（需审批时已获批准）之后，才执行后续步骤：若导出的工作草稿不同于 `state.current` 对应的版本，用 `state.definition` 与 `state.title` 执行一次 `revise-dataset`；再将映射后的版本号写入 `configure-dataset-distribution`。
    - **`DRAFT`：** 仅执行 `draft-dataset`，**不要**发布。
    - **`RETIRED`：** 恢复时跳过（若仅需留档，可只起草不发布）。
    - **`NEEDS_REVISION`：** 先检查 `state.problems` 并修正定义，再决定是否发布。
