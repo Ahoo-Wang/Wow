@@ -435,4 +435,28 @@ class SnapshotWriterTest {
                 .contains("instances/s in ")
                 .contains("; worker time: read 9.x ids ")
         }
+
+    @Test
+    fun `writing snapshots tolerates inter-node clock skew where later stream precedes firstEventTime (#11568)`() =
+        runTest {
+            val cartStreams = streams.filter { it.aggregate == cart }.take(3)
+            val firstTime = cartStreams.first().createTime
+            val skewed = listOf(
+                cartStreams[0],
+                cartStreams[1].copy(createTime = firstTime - 5L),
+                cartStreams[2].copy(createTime = firstTime - 2L),
+            )
+            val source = InMemoryNineXEventSource(skewed)
+            EventStreamImporter(source, NineXExample.plan, { log }, checkpoints).importAll(cart)
+
+            val done = writer(source).writeAll(cart)
+            done.written.assert().isEqualTo(1L)
+            done.failed.assert().isEqualTo(0L)
+
+            val id = skewed.first().aggregateId
+            val snapshot = store.load(NineXExample.cartModel.type.ref(id.tenantId, id.id))!!
+            snapshot.version.assert().isEqualTo(3)
+            snapshot.firstEventTime.assert().isEqualTo(firstTime)
+            snapshot.lastEventTime.assert().isEqualTo(firstTime - 2L)
+        }
 }
