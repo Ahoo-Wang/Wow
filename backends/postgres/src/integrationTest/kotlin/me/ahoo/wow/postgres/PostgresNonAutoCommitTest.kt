@@ -29,6 +29,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
@@ -133,6 +134,13 @@ class PostgresNonAutoCommitTest {
 
         /** `PostgresEventLogTest` loses the answer; what the pool lends says nothing of it. */
         override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog? = null
+
+        override fun disconnectingWrite(context: String, partitions: Int, disconnected: () -> Unit): EventLog =
+            PostgresEventLog(disconnectingFirstWrite(dataSource, disconnected), context, partitions)
+                .also { it.createSchema() }
+
+        override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean =
+            deletePostgresEntry(dataSource, entry)
 
         @AfterEach
         fun restored() = returned.assertRestored()

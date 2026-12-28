@@ -15,7 +15,10 @@ package me.ahoo.wow.mongo.log
 
 import com.mongodb.MongoException
 import com.mongodb.MongoSocketReadException
+import com.mongodb.MongoSocketWriteException
 import com.mongodb.ServerAddress
+import com.mongodb.WriteConcern
+import com.mongodb.client.model.Filters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -27,6 +30,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.ClockedMongo
 import me.ahoo.wow.mongo.CountedMongo
+import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -121,6 +125,61 @@ class MongoEventLogTest : EventLogSpec() {
             },
         )
         return MongoEventLog(client, MongoLogFixture.DATABASE, context, partitions).also { it.createSchema() }
+    }
+
+    /**
+     * Severs the first stream write with a socket write failure: a single-document `insertOne` is dropped before
+     * reaching the server (applying nothing; `losingAnswer` covers the committed-before-disconnect path), while a
+     * multi-stream `insertMany` applies its first document and severs before the rest so the contract checks both a
+     * whole standing stream and an absent stream in one mid-batch disconnect.
+     */
+    override fun disconnectingWrite(context: String, partitions: Int, disconnected: () -> Unit): EventLog {
+        val first = AtomicBoolean(true)
+        val client = faulty(
+            insert = { document, write ->
+                if (document.containsKey(MongoEventLog.VERSION) && first.compareAndSet(true, false)) {
+                    disconnected()
+                    throw MongoSocketWriteException(
+                        "connection reset while sending",
+                        ServerAddress(),
+                        IOException("connection reset"),
+                    )
+                }
+                write()
+            },
+            many = { documents, insert ->
+                if (documents.any { it.containsKey(MongoEventLog.VERSION) } && first.compareAndSet(true, false)) {
+                    if (documents.size > 1) {
+                        insert(documents.take(1))
+                    }
+                    disconnected()
+                    throw MongoSocketWriteException(
+                        "connection reset mid-batch",
+                        ServerAddress(),
+                        IOException("connection reset"),
+                    )
+                }
+                insert(documents)
+            },
+        )
+        return MongoEventLog(client, MongoLogFixture.DATABASE, context, partitions).also { it.createSchema() }
+    }
+
+    override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean {
+        val type = entry.stream.ref.type
+        val collection = MongoNames.of(MongoEventLog.PREFIX, type.context, type.name)
+        val id = MongoEventLog.positionId(entry.position.partition, entry.position.sequence)
+        val deleted = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+            .getCollection(collection)
+            .withWriteConcern(WriteConcern.MAJORITY)
+            .deleteOne(
+                Filters.and(
+                    Filters.eq(MongoEventLog.PARTITION, entry.position.partition),
+                    Filters.eq(MongoEventLog.ID, id),
+                ),
+            )
+        deleted.deletedCount.assert().isEqualTo(1L)
+        return true
     }
 
     /** A decimal of 40 significant digits: MongoDB keeps at most 34 exactly. */

@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.postgres
 
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.log.LogEntry
 import org.postgresql.util.PSQLException
 import org.postgresql.util.PSQLState
 import java.lang.reflect.InvocationTargetException
@@ -28,7 +30,7 @@ import javax.sql.DataSource
  * sequence within that statement, holding the counter's row until it commits, so a hold there slows its writer and
  * leaves no sequence of it open: what the TCK's `holdingLog` asks for where the write takes the sequence.
  */
-internal fun holdingWrites(target: DataSource, hold: () -> Unit): DataSource = interceptingWrites(target) {
+internal fun holdingWrites(target: DataSource, hold: () -> Unit): DataSource = interceptingWrites(target) { _, _ ->
     hold()
     null
 }
@@ -39,7 +41,7 @@ internal fun holdingWrites(target: DataSource, hold: () -> Unit): DataSource = i
  */
 internal fun losingFirstAnswer(target: DataSource, lost: () -> Unit): DataSource {
     val first = AtomicBoolean(true)
-    return interceptingWrites(target) { statement ->
+    return interceptingWrites(target) { _, statement ->
         if (!first.compareAndSet(true, false)) return@interceptingWrites null
         statement.execute()
         lost()
@@ -47,8 +49,45 @@ internal fun losingFirstAnswer(target: DataSource, lost: () -> Unit): DataSource
     }
 }
 
-/** [target], each of whose statements that append streams is handed to [write], which answers for it, or null to run it. */
-private fun interceptingWrites(target: DataSource, write: (PreparedStatement) -> Any?): DataSource =
+/**
+ * [target], whose first statement that appends streams runs inside an uncommitted transaction and then aborts the
+ * physical connection mid-flight before commit (`08006`), [disconnected] told: PostgreSQL rolls back the counter bump
+ * and the inserted stream(s) together, leaving nothing partial. What the TCK's `disconnectingWrite` asks for.
+ */
+internal fun disconnectingFirstWrite(target: DataSource, disconnected: () -> Unit): DataSource {
+    val first = AtomicBoolean(true)
+    return interceptingWrites(target) { connection, statement ->
+        if (!first.compareAndSet(true, false)) return@interceptingWrites null
+        connection.autoCommit = false
+        statement.execute()
+        disconnected()
+        connection.abort(PostgresTimeouts.DIRECT)
+        throw PSQLException("An I/O error occurred while sending to the backend.", PSQLState.CONNECTION_FAILURE)
+    }
+}
+
+/**
+ * Deletes the committed [entry] directly from its PostgreSQL aggregate log table in autocommit mode, asserting that
+ * exactly one row was removed: what the TCK's `removeEntry` asks for across the PostgreSQL event-log suites.
+ */
+internal fun deletePostgresEntry(dataSource: DataSource, entry: LogEntry): Boolean {
+    val type = entry.stream.ref.type
+    val table = PostgresEventLogTables(type.context).aggregate(type.name).log
+    PostgresConnections.use(dataSource) { connection ->
+        connection.prepareStatement("DELETE FROM $table WHERE partition = ? AND sequence = ?").use { statement ->
+            statement.setInt(1, entry.position.partition)
+            statement.setLong(2, entry.position.sequence)
+            statement.executeUpdate().assert().isEqualTo(1)
+        }
+    }
+    return true
+}
+
+/**
+ * [target], each of whose statements that append streams is handed with its [Connection] to [write], which answers for
+ * it, or null to run it.
+ */
+private fun interceptingWrites(target: DataSource, write: (Connection, PreparedStatement) -> Any?): DataSource =
     proxied(DataSource::class.java, target) { name, _ ->
         if (name != "getConnection") return@proxied null
         val connection = target.connection
@@ -58,7 +97,7 @@ private fun interceptingWrites(target: DataSource, write: (PreparedStatement) ->
             val statement = connection.prepareStatement(sql)
             proxied(PreparedStatement::class.java, statement) { call, _ ->
                 // An append's statement runs after its bound's (PostgresAppendDeadline.query): `execute`.
-                if (call == "executeQuery" || call == "execute") write(statement) else null
+                if (call == "executeQuery" || call == "execute") write(connection, statement) else null
             }
         }
     }

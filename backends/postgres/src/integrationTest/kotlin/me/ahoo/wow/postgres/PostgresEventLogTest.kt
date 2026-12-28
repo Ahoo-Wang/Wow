@@ -103,6 +103,13 @@ class PostgresEventLogTest : EventLogSpec() {
         PostgresEventLog(losingFirstAnswer(PostgresFixture.dataSource, lost), context, partitions)
             .also { it.createSchema() }
 
+    override fun disconnectingWrite(context: String, partitions: Int, disconnected: () -> Unit): EventLog =
+        PostgresEventLog(disconnectingFirstWrite(PostgresFixture.dataSource, disconnected), context, partitions)
+            .also { it.createSchema() }
+
+    override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean =
+        deletePostgresEntry(PostgresFixture.dataSource, entry)
+
     private fun <T : Any> proxy(type: Class<T>, delegate: T, intercept: (String, Array<out Any?>) -> Any?): T = type.cast(
         Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
             val arguments = args.orEmpty()

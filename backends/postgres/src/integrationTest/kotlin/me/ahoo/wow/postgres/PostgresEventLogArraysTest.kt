@@ -18,6 +18,7 @@ import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.tck.log.EventLogSpec
@@ -55,6 +56,17 @@ class PostgresEventLogArraysTest : EventLogSpec() {
         partitions,
         options = PostgresEventLogOptions(arraysAbove = 0),
     ).also { it.createSchema() }
+
+    override fun disconnectingWrite(context: String, partitions: Int, disconnected: () -> Unit): EventLog =
+        PostgresEventLog(
+            disconnectingFirstWrite(PostgresFixture.dataSource, disconnected),
+            context,
+            partitions,
+            options = PostgresEventLogOptions(arraysAbove = 0),
+        ).also { it.createSchema() }
+
+    override suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean =
+        deletePostgresEntry(PostgresFixture.dataSource, entry)
 
     override fun createSnapshots(context: String): SnapshotStore =
         PostgresSnapshotStore(PostgresFixture.dataSource, context, arraysAbove = 0)

@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.SnapshotTail
@@ -44,11 +45,15 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The fixtures and hooks of the [EventLog] contract ([EventLogSpec], the class a backend's test extends): the backend's
- * hooks ([createLog], [refused], [unwritableType], [failingReadAfterWrite], [losingAnswer], [opensOneStorePerContext],
- * [holdingLog], [createSnapshots], [snapshotTailsOf]), the streams a test appends ([stream]) and the suite's constants.
+ * hooks ([createLog], [refused], [unwritableType], [failingReadAfterWrite], [losingAnswer], [disconnectingWrite],
+ * [removeEntry], [opensOneStorePerContext], [holdingLog], [createSnapshots], [snapshotTailsOf]), the streams a test
+ * appends ([stream]) and the suite's constants.
  *
  * Every hook that can skip a case is abstract: a backend answers each, `null` or `false` where it has none, so that no
- * case is skipped because a backend did not say (#8430). Each skipped case names the hook in its reason.
+ * case is skipped because a backend did not say (#8430). [disconnectingWrite] and [removeEntry] are `open` with
+ * skipping defaults (`null` and `false`) to keep published [EventLogSpec] subclasses source- and binary-compatible;
+ * the PostgreSQL and MongoDB specs and `StoreTck` answer both hooks explicitly, while the remaining in-repo specs take
+ * the defaults until #11581. Each skipped case names the hook in its reason.
  *
  * The contract's cases come in families, one class each: [EventLogRecordCases], [EventLogAccessCases],
  * [EventLogEntryCases], [EventLogReadCases], [EventLogBatchCases], [EventLogWriterCases] and [EventLogVoidCases], then
@@ -67,6 +72,13 @@ abstract class EventLogFixtures internal constructor() {
 
     /** How long a case waits for a tail to give what was appended before it fails. */
     protected open val tailTimeout: Duration = 30.seconds
+
+    /**
+     * How long the missing-entry case waits for a tail to stay stopped at a hole: past MongoDB's 1-second stall grace
+     * plus two maximum poll intervals (1 second each) and read latency, so MongoDB's missing-sequence resolver runs
+     * and a subsequent poll proves it never steps over a deleted entry.
+     */
+    protected open val holeStallWait: Duration = 4.seconds
 
     /** Each test gets its own context, so a backend that keeps a log per context isolates the tests. */
     internal val context = "tck_" + UUID.randomUUID().toString().replace("-", "").take(CONTEXT_SUFFIX)
@@ -114,6 +126,30 @@ abstract class EventLogFixtures internal constructor() {
      * memory, or that cannot reach its writes, which skips the case.
      */
     protected abstract fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog?
+
+    /**
+     * A log of [context] with [partitions] partitions, on the store [createLog] opens, whose next write of streams
+     * disconnects mid-flight: the connection is dropped or aborted while writing, so each stream either commits whole
+     * or rolls back cleanly. It calls [disconnected] as it severs the write, so that a log whose write met no
+     * disconnect fails the case rather than passing it for an ordinary write. Null (the default) for a backend that
+     * cannot sever a write in flight, which skips the case.
+     */
+    protected open fun disconnectingWrite(
+        context: String,
+        partitions: Int,
+        disconnected: () -> Unit,
+    ): EventLog? = null
+
+    /**
+     * Removes the committed [entry] directly from [log]'s underlying store, leaving a hole in its partition's sequences
+     * and in its aggregate's versions, and returns `true`; or returns `false` (the default) for a backend whose store
+     * the kit cannot delete from directly, which skips the missing-entry case.
+     *
+     * The case settles any open sequence block ([EventLog.handedOff] followed by a trailing append) before calling
+     * [removeEntry], so the hole lies in settled history: on a block-based log such as MongoDB, an entry deleted from
+     * a block still listed as open is indistinguishable to another node from an abandoned write and is sealed.
+     */
+    protected open suspend fun removeEntry(log: EventLog, entry: LogEntry): Boolean = false
 
     /**
      * Whether [createLog] called again with one context opens the same log, as another node of the service does: each

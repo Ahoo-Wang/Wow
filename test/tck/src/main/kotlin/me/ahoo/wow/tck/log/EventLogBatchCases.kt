@@ -23,8 +23,12 @@ import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.Transport
+import me.ahoo.wow.spi.log.TransportCodec
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -199,6 +203,200 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
                     .isInstanceOfAny(AppendOutcome.Committed::class.java, AppendOutcome.Unknown::class.java)
             }
         }
+    }
+
+    /**
+     * A command's events and the schedules it sets commit atomically: when a write of a multi-event stream carrying
+     * schedule system events disconnects mid-flight, every read observes either the whole stream (every domain event,
+     * schedule event, changed key and transport) or none of it — never a partial write.
+     */
+    @Test
+    fun `a multi-event stream with schedules whose write disconnects mid-flight reads back whole or not at all`(): Unit =
+        runBlocking {
+            val ids = idsInPartitionZero(10, 4)
+            val transport = TransportCodec.encode(Transport(trace = mapOf("traceparent" to "disconnect-atomic")))
+            var afterTail: Long? = null
+
+            afterTail = assertAtomicDisconnect(
+                streams = listOf(multiEventWithSchedules(ids[0]) to transport),
+                afterTail = afterTail,
+                sentinelId = ids[6],
+                hookName = "disconnectingWrite",
+                factory = { disconnected -> disconnectingWrite(context, partitions = 4, disconnected) },
+            ) { log, appends -> appends.map { log.append(it.stream, it.transport) } }
+
+            afterTail = assertAtomicDisconnect(
+                streams = listOf(
+                    multiEventWithSchedules(ids[1]) to transport,
+                    multiEventWithSchedules(ids[2]) to null,
+                ),
+                afterTail = afterTail,
+                sentinelId = ids[7],
+                hookName = "disconnectingWrite",
+                factory = { disconnected -> disconnectingWrite(context, partitions = 4, disconnected) },
+            ) { log, appends -> log.appendAll(appends) }
+
+            // Also verify the committed-before-disconnect path for both single append and group appendAll when the
+            // backend supports losingAnswer, catching any backend that splits events and schedules across writes.
+            afterTail = assertLosingAnswerAtomic(
+                streams = listOf(multiEventWithSchedules(ids[3]) to transport),
+                afterTail = afterTail,
+                sentinelId = ids[8],
+            ) { log, appends -> appends.map { log.append(it.stream, it.transport) } }
+
+            assertLosingAnswerAtomic(
+                streams = listOf(
+                    multiEventWithSchedules(ids[4]) to transport,
+                    multiEventWithSchedules(ids[5]) to null,
+                ),
+                afterTail = afterTail,
+                sentinelId = ids[9],
+            ) { log, appends -> log.appendAll(appends) }
+        }
+
+    private suspend fun assertLosingAnswerAtomic(
+        streams: List<Pair<EventStreamRecord, ByteArray?>>,
+        afterTail: Long?,
+        sentinelId: String,
+        write: suspend (EventLog, List<Append>) -> List<AppendOutcome>,
+    ): Long? {
+        val lost = AtomicBoolean()
+        val losing = losingAnswer(context, partitions = 4) { lost.set(true) } ?: return afterTail
+        return assertAtomicDisconnect(
+            streams = streams,
+            afterTail = afterTail,
+            sentinelId = sentinelId,
+            hookName = "losingAnswer",
+            factory = { disconnected ->
+                object : EventLog by losing {
+                    override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
+                        try {
+                            losing.append(stream, transport)
+                        } finally {
+                            if (lost.get()) disconnected()
+                        }
+
+                    override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> =
+                        try {
+                            losing.appendAll(streams)
+                        } finally {
+                            if (lost.get()) disconnected()
+                        }
+                }
+            },
+            requireFirstCommitted = true,
+            write = write,
+        )
+    }
+
+    private fun multiEventWithSchedules(id: String): EventStreamRecord {
+        val base = stream(id, 1)
+        val extra = EventRecord("$context.aggregate.Recorded", 1, """{"step":3,"flag":true}""")
+        val scheduleSet = EventRecord(
+            "wow.schedule.ScheduleSet",
+            1,
+            """{"key":"pay-timeout","rule":{"type":"after","millis":600000},"target":{"type":{"context":"$context",""" +
+                """"name":"aggregate"},"tenantId":"tenant","id":"$id"},"commandType":"$context.aggregate.Expire",""" +
+                """"command":{"reason":"timeout"}}""",
+        )
+        val scheduleCancelled = EventRecord("wow.schedule.ScheduleCancelled", 1, """{"key":"old-reminder"}""")
+        return base.copyWith(
+            events = base.events + listOf(extra, scheduleSet, scheduleCancelled),
+            keyChanges = KeyChanges.of(reserved = listOf(reservedKey("atomic-key", id)), hold = "hold-$id"),
+        )
+    }
+
+    @Suppress("LongParameterList", "LongMethod")
+    private suspend fun assertAtomicDisconnect(
+        streams: List<Pair<EventStreamRecord, ByteArray?>>,
+        afterTail: Long?,
+        sentinelId: String,
+        hookName: String,
+        factory: (() -> Unit) -> EventLog?,
+        requireFirstCommitted: Boolean = false,
+        write: suspend (EventLog, List<Append>) -> List<AppendOutcome>,
+    ): Long {
+        val triggered = AtomicBoolean()
+        val probe = factory { triggered.set(true) }
+        Assumptions.assumeTrue(
+            probe != null,
+            "$hookName is null: this backend cannot sever a write in flight.",
+        )
+        val faultyLog = checkNotNull(probe)
+        val appends = streams.map { (record, transport) -> Append.of(record, transport) }
+        val outcomes = try {
+            write(faultyLog, appends)
+        } catch (
+            // A mid-write disconnect may throw or return an outcome: what stands in the store is what must be atomic.
+            @Suppress("TooGenericExceptionCaught", "SwallowedException")
+            thrown: Exception,
+        ) {
+            null
+        }
+        triggered.get().assert().describedAs("$hookName disconnected its first write").isTrue()
+        // Close any unused sequence block on the faulty writer so the reader's tail advances immediately.
+        faultyLog.handedOff(0)
+
+        val reader = if (opensOneStorePerContext) createLog(partitions = 4) else faultyLog
+        val tailAfter = if (opensOneStorePerContext) afterTail else null
+        val sentinel = stream(sentinelId, 1)
+        val sentinelPos = (reader.append(sentinel) as AppendOutcome.Committed).position
+        val committed = mutableListOf<Pair<EventStreamRecord, ByteArray?>>()
+
+        streams.forEachIndexed { at, (expected, transport) ->
+            val byVersion = reader.read(expected.ref).toList()
+            val entries = reader.readEntries(expected.ref).toList()
+            val tailRead = reader.readTail(expected.ref, fromVersion = 1, earlier = 5)
+            val byRequest = reader.findByRequestId(expected.ref, expected.requestId)
+            val byTypeRequest = reader.findByRequestId(type, expected.ref.tenantId, expected.requestId)
+            val position = reader.positionOf(expected.ref, expected.version)
+            val outcome = outcomes?.get(at)
+
+            if (requireFirstCommitted && at == 0) {
+                byVersion.assert().describedAs("committed stream ${expected.ref} must stand whole").hasSize(1)
+            }
+
+            if (byVersion.isEmpty()) {
+                entries.assert().describedAs("no partial readEntries for ${expected.ref}").isEmpty()
+                tailRead.streams.assert().describedAs("no partial readTail for ${expected.ref}").isEmpty()
+                byRequest.assert().describedAs("no partial findByRequestId(ref) for ${expected.ref}").isNull()
+                byTypeRequest.assert().describedAs("no partial findByRequestId(type) for ${expected.ref}").isNull()
+                position.assert().describedAs("no partial positionOf for ${expected.ref}").isNull()
+                if (outcome != null) {
+                    outcome.assert().describedAs("absent stream ${expected.ref} must not be reported committed")
+                        .isNotInstanceOf(AppendOutcome.Committed::class.java)
+                        .isNotInstanceOf(AppendOutcome.AlreadyCommitted::class.java)
+                }
+            } else {
+                byVersion.size.assert().describedAs("single whole stream for ${expected.ref}").isEqualTo(1)
+                byVersion.single().assertSameAs(expected)
+                entries.size.assert().describedAs("single whole entry for ${expected.ref}").isEqualTo(1)
+                entries.single().stream.assertSameAs(expected)
+                entries.single().transport.assert().isEqualTo(transport)
+                tailRead.streams.size.assert().describedAs("single whole readTail stream for ${expected.ref}")
+                    .isEqualTo(1)
+                tailRead.streams.single().assertSameAs(expected)
+                checkNotNull(byRequest.committed()).assertSameAs(expected)
+                checkNotNull(byTypeRequest.committed()).assertSameAs(expected)
+                position.assert().isEqualTo(entries.single().position)
+                if (outcome != null) {
+                    outcome.assert().describedAs("standing stream ${expected.ref} outcome")
+                        .isInstanceOfAny(AppendOutcome.Committed::class.java, AppendOutcome.Unknown::class.java)
+                }
+                committed += expected to transport
+            }
+        }
+
+        val tailed = withTimeout(tailTimeout) {
+            reader.tail(0, after = tailAfter).take(committed.size + 1).toList()
+        }
+        tailed.dropLast(1).zip(committed).forEach { (entry, pair) ->
+            entry.stream.assertSameAs(pair.first)
+            entry.transport.assert().isEqualTo(pair.second)
+        }
+        tailed.last().stream.assertSameAs(sentinel)
+        reader.handedOff(0)
+        return sentinelPos.sequence
     }
 
     @Test
