@@ -519,6 +519,139 @@ class ClickHouseDatasetRelationsTest {
             Unit
         }
 
+    @Test
+    fun `negative-caches ClickHouseTableMissingException for a bounded short TTL while still failing closed`() =
+        runTest {
+            var now = 0L
+            var loads = 0
+            var created = false
+            val relation = ClickHouseDatasetRelation(plainTable)
+            val relations = ClickHouseDatasetRelations(DatasetName.of("bi", "orders"), ttl, { now }) {
+                loads++
+                if (!created) throw ClickHouseTableMissingException("bi", "orders")
+                relation
+            }
+
+            // Repeated queries within the short negative-cache window all fail closed without re-probing ClickHouse.
+            assertThrows<ClickHouseTableMissingException> { relations.get() }
+            now = Duration.ofSeconds(1).toNanos()
+            assertThrows<ClickHouseTableMissingException> { relations.get() }
+            now = Duration.ofSeconds(4).toNanos()
+            assertThrows<ClickHouseTableMissingException> { relations.get() }
+            loads.assert().isEqualTo(1)
+
+            // Once the bounded short negative TTL expires, the newly created table becomes visible promptly.
+            created = true
+            now = Duration.ofSeconds(5).toNanos()
+            relations.get().assert().isSameAs(relation)
+            loads.assert().isEqualTo(2)
+
+            // Zero TTL disables negative caching (preserving immediate cold-start visibility when configured).
+            var zeroLoads = 0
+            val zeroRelations = ClickHouseDatasetRelations(DatasetName.of("bi", "orders"), Duration.ZERO, { 0L }) {
+                zeroLoads++
+                throw ClickHouseTableMissingException("bi", "orders")
+            }
+            assertThrows<ClickHouseTableMissingException> { zeroRelations.get() }
+            assertThrows<ClickHouseTableMissingException> { zeroRelations.get() }
+            zeroLoads.assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `callers finding a table missing together share one load, cold and once its negative TTL expires`() = runTest {
+        var now = 0L
+        var loads = 0
+        var gate = CompletableDeferred<Unit>()
+        val relations = ClickHouseDatasetRelations(DatasetName.of("bi", "orders"), ttl, { now }) {
+            loads++
+            gate.await()
+            throw ClickHouseTableMissingException("bi", "orders")
+        }
+
+        suspend fun askTogether() {
+            val callers = List(6) { async { runCatching { relations.get() } } }
+            runCurrent()
+            gate.complete(Unit)
+            callers.awaitAll().forEach {
+                it.exceptionOrNull().assert().isInstanceOf(ClickHouseTableMissingException::class.java)
+            }
+        }
+        askTogether()
+        loads.assert().isEqualTo(1)
+
+        now = ClickHouseDatasetRelations.DEFAULT_MISSING_TTL.toNanos()
+        gate = CompletableDeferred()
+        askTogether()
+        loads.assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `an unknown table re-probes at once within the negative TTL, and no other failure is remembered`() = runTest {
+        var loads = 0
+        var failure: Exception? = null
+        val relation = ClickHouseDatasetRelation(plainTable)
+        val name = DatasetName.of("bi", "orders")
+        val relations = ClickHouseDatasetRelations(name, ttl, { 0L }) {
+            loads++
+            failure?.let { throw it }
+            relation
+        }
+        val err60 = ServerException(ClickHouseFailures.UNKNOWN_TABLE_CODE, "Table does not exist", 404, "q-60")
+        relations.get()
+
+        // The table is gone: classify() reads it again whatever is cached, and what it found is remembered.
+        failure = ClickHouseTableMissingException("bi", "orders")
+        relations.classify(err60, relation).assert().isInstanceOf(QuerySchemaUnavailableException::class.java)
+        assertThrows<ClickHouseTableMissingException> { relations.get() }
+        loads.assert().isEqualTo(2)
+
+        // Created again: a query that raced the creation sees the table at once, without waiting for the negative TTL.
+        failure = null
+        relations.classify(err60, relation).assert().isSameAs(err60)
+        relations.get().assert().isSameAs(relation)
+        loads.assert().isEqualTo(3)
+
+        listOf(
+            IllegalStateException("not ready"),
+            QueryDatasetUnavailableException.sourceTableMissing(name, "bi", "orders"),
+        ).forEach { other ->
+            var failedLoads = 0
+            val failing = ClickHouseDatasetRelations(name, ttl, { 0L }) {
+                failedLoads++
+                throw other
+            }
+            repeat(2) { runCatching { failing.get() }.exceptionOrNull().assert().isInstanceOf(other.javaClass) }
+            failedLoads.assert().isEqualTo(2)
+        }
+    }
+
+    @Test
+    fun `a missing table is remembered for the TTL given, an answer once reloaded, and never for a negative one`() =
+        runTest {
+            var now = 0L
+            var loads = 0
+            val name = DatasetName.of("bi", "orders")
+
+            // The clock moves past this TTL between a load and its answer: the call still ends after one reload.
+            val brief = ClickHouseDatasetRelations(
+                name,
+                ttl,
+                clock = { now.also { now += 10 } },
+                missingTtl = Duration.ofNanos(1),
+            ) {
+                loads++
+                throw ClickHouseTableMissingException("bi", "orders")
+            }
+            assertThrows<ClickHouseTableMissingException> { brief.get() }
+            loads.assert().isEqualTo(2)
+
+            assertThrows<IllegalArgumentException> {
+                ClickHouseDatasetRelations(name, ttl, missingTtl = Duration.ofSeconds(-1)) {
+                    ClickHouseDatasetRelation(plainTable)
+                }
+            }
+        }
+
     private suspend fun captureUnavailableWarnings(block: suspend () -> Unit): List<ILoggingEvent> {
         val logger = LoggerFactory.getLogger(QueryDatasetUnavailableException::class.java) as Logger
         val appender = ListAppender<ILoggingEvent>().apply { start() }

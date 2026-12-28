@@ -160,13 +160,30 @@ object ClickHouseCatalogProtocol {
             "(c.table_uuid != toUUID('$NO_UUID') AND c.table_uuid = toUUID({table_uuid:String})))"
     }
 
-    /** Query summarizing per-table `wow_catalog` latest write timestamp and writer-row digest in [database]. */
+    /**
+     * Query summarizing per-table `wow_catalog` latest write timestamp and writer-row digest in [database], together
+     * with a per-`table_uuid` summary (`table = ''`) so rows referencing a live table only by UUID are also observed.
+     *
+     * For by-table rows, `sole` identifies the latest row of a table that has only one: the lower-case hex SHA-256 of
+     * its writer, fingerprint, access, format and table uuid, joined by NUL. It leaves `written_at` out, so a reader
+     * that adopted that row knows it again however often its Sink has refreshed it. It is empty for a table of several
+     * latest rows. For by-UUID rows, `sole` holds the single table name when every row for that UUID names the same
+     * table, or empty when multiple table names share that UUID.
+     */
     fun catalogChangesSql(database: String): String {
-        val lastRows = lastRowsSql(database, "`table`, fingerprint, access, format, written_at")
-        return "SELECT `table`, toString(max(written_at)) AS written_at, " +
+        val lastRows = lastRowsSql(database, "`table`, fingerprint, access, format, written_at, table_uuid")
+        return "SELECT `table`, '' AS table_uuid, toString(max(written_at)) AS written_at, " +
             "toString(sum(cityHash64(c.${ClickHouseCatalog.WRITER}, c.fingerprint, c.access, c.format, c.written_at))) " +
-            "AS `rows` " +
-            "FROM $lastRows AS c GROUP BY `table`"
+            "AS `rows`, " +
+            "if(count() = 1, lower(hex(SHA256(concat(any(c.${ClickHouseCatalog.WRITER}), '\\0', any(c.fingerprint), " +
+            "'\\0', any(c.access), '\\0', toString(any(c.format)), '\\0', toString(any(c.table_uuid)))))), '') AS sole " +
+            "FROM $lastRows AS c GROUP BY `table` " +
+            "UNION ALL " +
+            "SELECT '' AS `table`, toString(c.table_uuid) AS table_uuid, toString(max(written_at)) AS written_at, " +
+            "toString(sum(cityHash64(c.`table`, c.${ClickHouseCatalog.WRITER}, c.fingerprint, c.access, c.format, " +
+            "c.written_at))) AS `rows`, " +
+            "if(countDistinct(c.`table`) = 1, any(c.`table`), '') AS sole " +
+            "FROM $lastRows AS c WHERE c.table_uuid != toUUID('$NO_UUID') GROUP BY c.table_uuid"
     }
 
     /**

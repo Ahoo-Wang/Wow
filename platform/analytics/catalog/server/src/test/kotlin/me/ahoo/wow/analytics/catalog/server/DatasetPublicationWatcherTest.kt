@@ -635,6 +635,53 @@ class DatasetPublicationWatcherTest {
         watcher.isRunning.assert().isFalse()
     }
 
+    @Test
+    fun `post-synced background sync failures mark datasetPublications health DEGRADED and recover to UP`(): Unit =
+        runBlocking {
+            var failSync = false
+            val flakyApi = mockk<NodeQueryApi> {
+                every { trusted().unbounded().snapshots(DatasetState::class.java).list(any()) } answers {
+                    if (failSync) throw java.io.IOException("secret store outage message")
+                    flowOf(*rows.toTypedArray())
+                }
+            }
+            val flakyWatcher = DatasetPublicationWatcher(
+                { flakyApi },
+                QueryDatasets(),
+                Duration.ofMillis(10),
+                Duration.ofMinutes(5),
+                testCatalogServerLaunch,
+                clock,
+            )
+            val indicator = AnalyticsCatalogConfiguration().datasetPublicationsHealthIndicator(flakyWatcher)
+
+            // Initial sync succeeds -> UP.
+            rows = listOf(row("orders", 1, at = now))
+            flakyWatcher.sync().assert().isEqualTo(1)
+            indicator.health(true)!!.status.assert().isEqualTo(org.springframework.boot.health.contributor.Status.UP)
+
+            // Subsequent background sync failure -> DEGRADED with exception class name only.
+            failSync = true
+            flakyWatcher.start()
+            try {
+                eventually("datasetPublications reports DEGRADED on background sync failure", Duration.ofSeconds(2)) {
+                    indicator.health(true)!!.status == AnalyticsCatalogConfiguration.DEGRADED
+                }
+                val degraded = indicator.health(true)!!
+                degraded.details["lastError"].assert().isEqualTo(java.io.IOException::class.java.name)
+                degraded.details.toString().assert().doesNotContain("secret store outage message")
+
+                // Recovery clears lastError and returns to UP.
+                failSync = false
+                eventually("datasetPublications recovers to UP", Duration.ofSeconds(2)) {
+                    indicator.health(true)!!.status == org.springframework.boot.health.contributor.Status.UP
+                }
+                indicator.health(true)!!.details.containsKey("lastError").assert().isFalse()
+            } finally {
+                flakyWatcher.stop()
+            }
+        }
+
     private fun artifact(name: String, version: Int, context: String = "shop") = DatasetArtifact(
         context = context,
         name = name,

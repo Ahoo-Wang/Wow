@@ -68,6 +68,15 @@ internal class ClickHouseCatalogProtocolTest {
             .contains("LIMIT 1 BY `table`, fingerprint, writer")
             .contains("c.format")
             .contains("GROUP BY `table`")
+            .contains("UNION ALL")
+            .contains("GROUP BY c.table_uuid")
+            .contains("countDistinct(c.`table`)")
+            // The digest of a table's one latest row; a reader computes the same from the row it adopted.
+            .contains(
+                "if(count() = 1, lower(hex(SHA256(concat(any(c.writer), '\\0', any(c.fingerprint), '\\0', " +
+                    "any(c.access), '\\0', toString(any(c.format)), '\\0', toString(any(c.table_uuid)))))), '') AS sole",
+            )
+        changesSql.substringAfter("(SELECT ").substringBefore(" FROM ").assert().contains("table_uuid")
 
         val freshnessSql = ClickHouseCatalogProtocol.catalogFreshnessSql("analytics")
         freshnessSql.assert()

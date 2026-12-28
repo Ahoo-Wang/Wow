@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.ClickHouseFailures
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageUnavailableException
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
@@ -86,6 +87,14 @@ internal class ClickHouseCatalogWriter(
     var issue: CatalogIssue? = null
         private set
 
+    /**
+     * Why `wow_catalog` still lacks columns [addMissingColumns] adds, or null when it lacks none. It is kept apart from
+     * [issue]: a table that lacks one may still take rows, so a description that succeeds does not settle it.
+     */
+    @Volatile
+    var migrationIssue: CatalogIssue? = null
+        private set
+
     /** Key of the last warning logged while unsettled, cleared on recovery so retries do not flood logs. */
     @Volatile
     private var lastWarningKey: Any? = null
@@ -139,7 +148,10 @@ internal class ClickHouseCatalogWriter(
         issue = null
         refreshPending = false
         lastWarningKey = null
-        loggedAlters.clear()
+        // While a migration is unsettled, each background retry fails and describes again: it is logged once, not each time.
+        if (migrationIssue == null) {
+            loggedAlters.clear()
+        }
     }
 
     private suspend fun collectEntries(
@@ -271,28 +283,48 @@ internal class ClickHouseCatalogWriter(
         return false
     }
 
-    /** Health details for [issue], or empty when settled. */
-    fun issues(): Map<String, Any?> = issue?.let { mapOf(CATALOG to it.detail()) } ?: emptyMap()
+    /** Health details for [issue] and [migrationIssue], each under its own key, or empty when both are settled. */
+    fun issues(): Map<String, Any?> = buildMap {
+        issue?.let { put(CATALOG, it.detail()) }
+        migrationIssue?.let { put(CATALOG_MIGRATION, it.detail()) }
+    }
+
+    /**
+     * Clears [migrationIssue] when [snapshot] shows `wow_catalog` is already migrated (for example after an operator
+     * or peer node added the missing columns between periodic rechecks).
+     */
+    fun settleMigration(snapshot: TableMetadataSnapshot) {
+        if (migrationIssue == null || ClickHouseCatalog.TABLE !in snapshot.queried) return
+        val actual = snapshot.columns(ClickHouseCatalog.TABLE)
+        val noCatalog = actual.none { it.name == "format" } || actual.none { it.name == "fingerprint" }
+        if (noCatalog || ClickHouseCatalog.lacking(actual, additiveCatalogColumns).isEmpty()) {
+            migrationIssue = null
+            loggedAlters.clear()
+        }
+    }
 
     /**
      * Adds the columns Wow added within the format ([additiveCatalogColumns]) that an existing `wow_catalog` lacks,
      * leaving existing and operator-defined columns untouched. A failure is logged once per `(sql, exception class,
-     * ClickHouse code)` and never fails the Sink's writes.
+     * ClickHouse code)`, recorded in [migrationIssue] until the columns are there, and never fails the Sink's writes.
      */
     suspend fun addMissingColumns(snapshot: TableMetadataSnapshot? = null) {
         val resolved = snapshot?.takeIf { ClickHouseCatalog.TABLE in it.queried }
             ?: statements.snapshot(schema.database, listOf(ClickHouseCatalog.TABLE))
         val actual = resolved.columns(ClickHouseCatalog.TABLE)
         if (actual.none { it.name == "format" } || actual.none { it.name == "fingerprint" }) {
+            migrationIssue = null
             return
         }
         val lacking = ClickHouseCatalog.lacking(actual, additiveCatalogColumns)
         if (lacking.isEmpty()) {
             loggedAlters.clear()
+            migrationIssue = null
             return
         }
         val engine = resolved.engine(ClickHouseCatalog.TABLE)
-        ClickHouseCatalog.addColumns(schema.database, lacking, engine).forEach { sql ->
+        var firstFailure: Exception? = null
+        for (sql in ClickHouseCatalog.addColumns(schema.database, lacking, engine)) {
             try {
                 statements.execute(sql)
                 loggedAlters.removeIf { it.first == sql }
@@ -302,11 +334,21 @@ internal class ClickHouseCatalogWriter(
                 @Suppress("TooGenericExceptionCaught") // Migrating wow_catalog never fails the Sink's writes.
                 failure: Exception,
             ) {
+                Fatals.fatalIn(failure)?.let { throw it }
+                firstFailure = firstFailure ?: failure
                 val key = Triple(sql, failure.javaClass.name, ClickHouseFailures.codeOf(failure))
                 if (loggedAlters.add(key)) {
                     logger.warn(failure) { "Failed to migrate ${schema.database}.${ClickHouseCatalog.TABLE}: $sql" }
                 }
             }
+        }
+        migrationIssue = firstFailure?.let { failure ->
+            CatalogIssue(
+                schema.database,
+                listOf(ClickHouseCatalog.TABLE),
+                missingColumns = lacking.map { it.name },
+                error = failure.javaClass.name,
+            )
         }
     }
 
@@ -369,6 +411,7 @@ internal class ClickHouseCatalogWriter(
 
     internal companion object {
         const val CATALOG: String = "catalog"
+        const val CATALOG_MIGRATION: String = "catalogMigration"
         const val UUID_UNREADABLE: String = "uuid-unreadable"
         private const val UNKNOWN_TABLE_WARNING: String = "unknown-table"
         private const val MISSING_COLUMNS_WARNING: String = "missing-columns"

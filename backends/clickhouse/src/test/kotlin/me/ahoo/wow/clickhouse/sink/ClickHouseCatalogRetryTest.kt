@@ -175,4 +175,106 @@ class ClickHouseCatalogRetryTest {
             @Suppress("UNCHECKED_CAST")
             (missingDetail["missingColumns"] as List<String>).assert().containsExactly("fingerprint")
         }
+
+    @Test
+    fun `addMissingColumns records migration failure into CatalogIssue and clears once migration succeeds`(): Unit =
+        runTest {
+            val aggregate = CatalogFixtures.MANIFEST.contexts.single().aggregates.first()
+            val sink = ClickHouseSinks(statements, CatalogFixtures.MANIFEST, ClickHouseSinkOptions(ddl = Ddl.VALIDATE))
+                .sinkOf("crm", "member")
+            statements.create(sink.schema)
+            statements.tables["default.${ClickHouseCatalog.TABLE}"] = ClickHouseCatalog.COLUMNS
+            var failAlter = true
+            val alterStatements = object : ClickHouseStatements by statements {
+                override suspend fun execute(sql: String) {
+                    if (failAlter && sql.startsWith("ALTER TABLE")) {
+                        throw IllegalStateException("secret alter privilege message")
+                    }
+                    statements.execute(sql)
+                }
+            }
+            val future = listOf(ClickHouseColumn("future_col", "String"))
+            val writer = ClickHouseCatalogWriter(
+                sink.schema,
+                alterStatements,
+                { CatalogEntries.of(CatalogFixtures.MANIFEST, aggregate, sink.schema) },
+                "inst-1",
+                additiveCatalogColumns = future,
+            )
+
+            writer.addMissingColumns()
+            val issues = writer.issues()
+            issues.isEmpty().assert().isFalse()
+            issues.toString().assert()
+                .contains("future_col")
+                .contains(IllegalStateException::class.java.name)
+                .doesNotContain("secret alter privilege message")
+
+            // A subsequent successful describe() must not erase an unresolved migration failure.
+            writer.describe().assert().isTrue()
+            writer.issues().isEmpty().assert().isFalse()
+
+            // Once the ALTER succeeds, the migration issue clears cleanly.
+            failAlter = false
+            writer.addMissingColumns()
+            writer.issues().assert().isEmpty()
+        }
+
+    @Test
+    fun `an unsettled migration stands beside a failed description, ends with the table, and lets a fatal error escape`(): Unit =
+        runTest {
+            val aggregate = CatalogFixtures.MANIFEST.contexts.single().aggregates.first()
+            val sink = ClickHouseSinks(statements, CatalogFixtures.MANIFEST, ClickHouseSinkOptions(ddl = Ddl.VALIDATE))
+                .sinkOf("crm", "member")
+            statements.create(sink.schema)
+            statements.tables["default.${ClickHouseCatalog.TABLE}"] = ClickHouseCatalog.COLUMNS
+            var alterFailure: Exception = IllegalStateException("denied")
+            val alterStatements = object : ClickHouseStatements by statements {
+                override suspend fun execute(sql: String): Unit = throw alterFailure
+            }
+            val writer = ClickHouseCatalogWriter(
+                sink.schema,
+                alterStatements,
+                { CatalogEntries.of(CatalogFixtures.MANIFEST, aggregate, sink.schema) },
+                "inst-1",
+                additiveCatalogColumns = listOf(ClickHouseColumn("future_col", "String")),
+            )
+
+            writer.addMissingColumns()
+            statements.failCatalog = IllegalStateException("unwritable")
+            writer.describe().assert().isFalse()
+            writer.issues().keys.assert()
+                .containsExactly(ClickHouseCatalogWriter.CATALOG, ClickHouseCatalogWriter.CATALOG_MIGRATION)
+            statements.failCatalog = null
+            writer.describe().assert().isTrue()
+            writer.issues().keys.assert().containsExactly(ClickHouseCatalogWriter.CATALOG_MIGRATION)
+
+            // A wrapped fatal error is the node's to end on, not a migration to try again.
+            alterFailure = IllegalStateException("wrapped", OutOfMemoryError("alter-oom"))
+            assertThrows<OutOfMemoryError> { writer.addMissingColumns() }.message.assert().isEqualTo("alter-oom")
+
+            // Without a wow_catalog there is nothing to migrate.
+            statements.tables.remove("default.${ClickHouseCatalog.TABLE}")
+            writer.addMissingColumns()
+            writer.migrationIssue.assert().isNull()
+
+            // settleMigration clears migrationIssue when an external actor adds the missing column before a steady-state recheck.
+            statements.tables["default.${ClickHouseCatalog.TABLE}"] = ClickHouseCatalog.COLUMNS
+            alterFailure = IllegalStateException("denied again")
+            writer.addMissingColumns()
+            writer.migrationIssue.assert().isNotNull()
+
+            // Snapshot still lacking future_col leaves migrationIssue set.
+            val stillMissing = statements.snapshot(sink.schema.database, listOf(ClickHouseCatalog.TABLE))
+            writer.settleMigration(stillMissing)
+            writer.migrationIssue.assert().isNotNull()
+
+            // Once an operator adds future_col externally, settleMigration clears migrationIssue cleanly.
+            statements.tables["default.${ClickHouseCatalog.TABLE}"] =
+                ClickHouseCatalog.COLUMNS + ClickHouseColumn("future_col", "String")
+            val migrated = statements.snapshot(sink.schema.database, listOf(ClickHouseCatalog.TABLE))
+            writer.settleMigration(migrated)
+            writer.migrationIssue.assert().isNull()
+            writer.issues().assert().isEmpty()
+        }
 }

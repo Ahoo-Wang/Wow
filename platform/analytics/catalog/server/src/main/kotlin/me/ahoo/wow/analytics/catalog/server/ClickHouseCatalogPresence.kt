@@ -133,6 +133,12 @@ internal class ClickHouseCatalogPresence(
         catalogStates.remove(database)
     }
 
+    /** Clears all cached `wow_catalog` presence and hidden-table entries (for example when stepping down). */
+    fun invalidateAll() {
+        catalogStates.clear()
+        hiddenTables.clear()
+    }
+
     /**
      * Looks up a backing table's metadata with three-valued visibility ([ObjectLookup]), caching only real
      * `ACCESS_DENIED` (497) outcomes for [metadataTtl] (never caching an `EXISTS = 1` + empty re-read drop race).

@@ -13,22 +13,32 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
+import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
+import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.read.NodeQueryApi
+import me.ahoo.wow.api.read.SnapshotQueries
 import me.ahoo.wow.test.answeringCommandClient
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.IOException
+import java.security.MessageDigest
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -836,6 +846,80 @@ class CatalogWatcherTest {
             )
             assertThrows<CancellationException> { runBlocking { w4.look() } }
             w4.healthSnapshot().failingTables.assert().isEmpty()
+        }
+
+    /** The state of an analyst's source of `db`'s [table], of one column `id String`. */
+    private fun draftedState(table: String): SourceState = SourceState().apply {
+        onSourcing(
+            SourceDrafted(
+                connection = "ch",
+                engine = "clickhouse",
+                database = "db",
+                table = table,
+                tableUuid = "u-$table",
+                tableEngine = "MergeTree",
+                columns = listOf(SourceColumn("id", "String")),
+                tableReadMode = TableReadMode.DIRECT,
+            ),
+        )
+    }
+
+    @Test
+    fun `restart skips redundant SyncSource when persisted source state already matches warehouse snapshot`(): Unit =
+        runBlocking {
+            val commands = commands().also { down = false }
+            val colHash = MessageDigest.getInstance("SHA-256")
+                .digest("id String".toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            var ordersColumns = colHash
+            val warehouse = object : WarehouseCatalog by WarehouseCatalog.NONE {
+                override val connection: String = "ch"
+                override val databases: List<String> = listOf("db")
+
+                override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> = mapOf(
+                    "db" to DatabaseWatchSnapshot(
+                        listOf(
+                            WarehouseTableInfo(
+                                name = "orders",
+                                uuid = "u-orders",
+                                tableEngine = "MergeTree",
+                                modifiedAt = "2026-10-20 10:00:00",
+                                columns = ordersColumns,
+                                readState = "DIRECT",
+                            ),
+                        ),
+                        emptyMap(),
+                    ),
+                )
+            }
+            val ordersState = draftedState("orders")
+            val droppedState = draftedState("dropped")
+            val snapshotRows = mockk<SnapshotQueries<SourceState>> {
+                every { list(any()) } returns flowOf(
+                    mockk { every { state } returns ordersState },
+                    mockk { every { state } returns droppedState },
+                )
+            }
+            val api = mockk<NodeQueryApi> {
+                every { trusted().unbounded().snapshots(SourceState::class.java) } returns snapshotRows
+            }
+            val watcher = CatalogWatcher(
+                warehouse,
+                { commands },
+                Duration.ofSeconds(1),
+                QueriedCatalogSources { api },
+                testCatalogServerLaunch,
+            )
+
+            // Only the dropped table is synced on startup; unchanged "orders" skips redundant SyncSource.
+            watcher.look().assert().isEqualTo(1)
+            sent.map { (it.second.command as SyncSource).table }.assert().containsExactly("dropped")
+            sent.clear()
+
+            // When "orders" later alters columns, the next look detects and syncs it immediately.
+            ordersColumns = "changed-hash"
+            watcher.look().assert().isEqualTo(1)
+            sent.map { (it.second.command as SyncSource).table }.assert().containsExactly("orders")
         }
 
     private companion object {

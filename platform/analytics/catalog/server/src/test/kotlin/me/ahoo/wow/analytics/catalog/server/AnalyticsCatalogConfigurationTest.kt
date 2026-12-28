@@ -18,18 +18,23 @@ import com.clickhouse.client.api.ServerException
 import com.clickhouse.client.api.query.QueryResponse
 import com.clickhouse.client.api.query.QuerySettings
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouse
 import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
+import me.ahoo.wow.analytics.catalog.domain.warehouse.TrustedWriters
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.cosec.CoSecCommandAuthorizer
@@ -40,7 +45,11 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.platform.console.ConsoleProperties
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.subscription.LeaseStore
+import me.ahoo.wow.spring.boot.store.HostBackends
 import me.ahoo.wow.test.answeringCommandClient
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -114,6 +123,7 @@ class AnalyticsCatalogConfigurationTest {
             WarehouseCatalog.NONE,
             nobody,
             provider(mockk<ServiceNode>()),
+            provider<HostBackends>(null),
         )
         // Nobody is trusted: it asks the server nothing, which this client would refuse.
         runBlocking { watcher.look() }.assert().isEmpty()
@@ -136,9 +146,107 @@ class AnalyticsCatalogConfigurationTest {
                 catalog,
                 trusting,
                 provider(mockk<ServiceNode>()),
+                provider<HostBackends>(null),
             ).look()
         }.assert().isEmpty()
         asked.assert().contains(listOf("a", "b"))
+    }
+
+    /** Backends whose catalog context keeps its leases in [leases]. */
+    @OptIn(WowSpi::class)
+    private fun backendsOf(leases: LeaseStore, context: String = AnalyticsCatalogContext.NAME): HostBackends {
+        val stores = mockk<ContextBackends>()
+        every { stores.leases } returns leases
+        return mockk<HostBackends>().also { every { it.contexts } returns mapOf(context to stores) }
+    }
+
+    private fun nodeOf(service: String, id: String): ServiceNode = mockk<ServiceNode>().also {
+        every { it.service } returns service
+        every { it.node } returns id
+    }
+
+    @Test
+    @OptIn(WowSpi::class)
+    fun `watchers compete on dedicated maintenance leases independent of log partition ownership`(): Unit =
+        runBlocking {
+            val leases = me.ahoo.wow.kernel.memory.InMemoryLeaseStore()
+            val n1 = nodeOf("catalog", "n1")
+            val n2 = nodeOf("catalog", "n2")
+            val backends = backendsOf(leases)
+            val watchGroup = AnalyticsCatalogConfiguration.WATCH_LEASE_GROUP
+            val insertersGroup = AnalyticsCatalogConfiguration.INSERTERS_LEASE_GROUP
+            val ttl = AnalyticsCatalogConfiguration.watchLeaseTtl(Duration.ofSeconds(30))
+            ttl.assert().isEqualTo(Duration.ofSeconds(90))
+            val minTtl = AnalyticsCatalogConfiguration.watchLeaseTtl(Duration.ofSeconds(1))
+            minTtl.assert().isEqualTo(Duration.ofSeconds(30))
+
+            // Even if n2 holds log partition 0 (e.g. with watch.enabled=false), n1 acquires the dedicated watch lease.
+            val logGroup = LeaseGroup.of("catalog", AnalyticsCatalogContext.NAME)
+            leases.acquire(logGroup, 0, "n2", kotlin.time.Duration.parse("60s")).assert().isNotNull()
+
+            AnalyticsCatalogConfiguration.acquireWatchLease(n1, backends, watchGroup, ttl).assert().isTrue()
+            AnalyticsCatalogConfiguration.acquireWatchLease(n2, backends, watchGroup, ttl).assert().isFalse()
+            // The inserters watcher uses its own independent lease group.
+            AnalyticsCatalogConfiguration.acquireWatchLease(n2, backends, insertersGroup, ttl).assert().isTrue()
+            AnalyticsCatalogConfiguration.acquireWatchLease(n1, backends, insertersGroup, ttl).assert().isFalse()
+
+            // Releasing the watch lease lets n2 take over immediately.
+            AnalyticsCatalogConfiguration.releaseWatchLease(n1, backends, watchGroup)
+            AnalyticsCatalogConfiguration.acquireWatchLease(n2, backends, watchGroup, ttl).assert().isTrue()
+
+            // A failing lease store propagates its error.
+            val failingLeases = mockk<LeaseStore>()
+            coEvery { failingLeases.acquire(any(), any(), any(), any()) } throws
+                IllegalStateException("the lease store is down")
+            assertThrows<IllegalStateException> {
+                AnalyticsCatalogConfiguration.acquireWatchLease(n1, backendsOf(failingLeases), watchGroup, ttl)
+            }
+
+            // Without a lease store of the catalog's there is no other node to know of.
+            AnalyticsCatalogConfiguration.acquireWatchLease(n1, null, watchGroup, ttl).assert().isTrue()
+            AnalyticsCatalogConfiguration.acquireWatchLease(n1, backendsOf(leases, "another"), watchGroup, ttl)
+                .assert().isTrue()
+            AnalyticsCatalogConfiguration.releaseWatchLease(n1, null, watchGroup)
+        }
+
+    @Test
+    @OptIn(WowSpi::class)
+    fun `both watchers should ask the warehouse nothing on a node that does not hold their lease`(): Unit = runBlocking {
+        val leases = mockk<LeaseStore>()
+        coEvery { leases.acquire(any(), any(), any(), any()) } returns null
+        val node = provider(nodeOf("catalog", "n1"))
+        val backends = provider(backendsOf(leases))
+        // Neither client, catalog nor query API has an answer: any question fails the look.
+        val catalog = mockk<WarehouseCatalog>()
+        every { catalog.databases } returns listOf("db")
+        val properties = AnalyticsCatalogProperties(trustedWriters = linkedMapOf("sink" to mutableListOf("shop")))
+
+        configuration.catalogInserterWatcher(provider(mockk<Client>()), catalog, properties, node, backends)
+            .also { it.look().assert().isEmpty() }
+            .healthSnapshot().assert().isEqualTo(CatalogInserterWatcher.HealthSnapshot())
+        val standbyWatcher = configuration.catalogWatcher(
+            catalog,
+            provider(mockk<CommandClient>()),
+            properties,
+            provider(mockk<NodeQueryApi>()),
+            node,
+            backends,
+            TrustedWriters.NONE,
+        )
+        standbyWatcher.look().assert().isEqualTo(0)
+        standbyWatcher.healthSnapshot().assert().isEqualTo(CatalogWatcher.HealthSnapshot(watching = false))
+        val standbyHealth = AnalyticsCatalogConfiguration.catalogWatchHealth(
+            standbyWatcher.healthSnapshot(),
+            null,
+        )
+        standbyHealth.status.assert().isEqualTo(Status.UP)
+        standbyHealth.details["watching"].assert().isEqualTo(false)
+        standbyHealth.details.containsKey("lastSuccess").assert().isFalse()
+
+        val watchLeaseGroup = LeaseGroup.of("catalog", AnalyticsCatalogConfiguration.WATCH_LEASE_GROUP)
+        val insertersLeaseGroup = LeaseGroup.of("catalog", AnalyticsCatalogConfiguration.INSERTERS_LEASE_GROUP)
+        coVerify(exactly = 1) { leases.acquire(watchLeaseGroup, 0, "n1", any()) }
+        coVerify(exactly = 1) { leases.acquire(insertersLeaseGroup, 0, "n1", any()) }
     }
 
     @Test

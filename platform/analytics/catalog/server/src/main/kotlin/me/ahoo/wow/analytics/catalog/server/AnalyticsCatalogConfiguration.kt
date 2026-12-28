@@ -45,8 +45,10 @@ import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.spring.boot.security.SignedInCallerResolver
+import me.ahoo.wow.spring.boot.store.HostBackends
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -62,6 +64,7 @@ import org.springframework.core.env.Environment
 import org.springframework.http.client.ReactorResourceFactory
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerResponse
+import java.time.Duration
 import java.time.Instant
 import kotlin.time.toKotlinDuration
 
@@ -85,7 +88,8 @@ import kotlin.time.toKotlinDuration
  *   [KnownAggregates] of the sources' snapshots (plus the host's own Manifest aggregates for dataset name checks); the [DatasetSources] a dataset's definition is checked against,
  *   the sources' latest states; and the [CatalogWatcher] that syncs what changed every
  *   `wow.analytics.catalog.refresh-interval` with its `catalogWatch` health component (covering both watchers),
- *   unless `wow.analytics.catalog.watch.enabled=false`.
+ *   unless `wow.analytics.catalog.watch.enabled=false`. Of the nodes running each watcher, one holds its lease
+ *   ([acquireWatchLease]).
  * - The datasets (-2): the [DatasetWarehouse] their versions' views are created in, on the same
  *   ClickHouse server ([DatasetWarehouse.NONE] without one), the [DatasetPolicy] of `wow.analytics.catalog.datasets.*`,
  *   the [DatasetUpgradeRecompiler] that has every published version compiled again after a start, and, unless
@@ -187,7 +191,10 @@ class AnalyticsCatalogConfiguration {
     fun trustedWriters(properties: AnalyticsCatalogProperties): TrustedWriters =
         TrustedWriters.of(properties.trustedWriters)
 
-    /** Warns of the accounts outside the trusted writers that may insert into a database's `wow_catalog`. */
+    /**
+     * Warns of the accounts outside the trusted writers that may insert into a database's `wow_catalog`, on the node
+     * holding [INSERTERS_LEASE_GROUP].
+     */
     @Bean
     @OptIn(WowSpi::class)
     @ConditionalOnProperty(prefix = ClickHouseClients.PREFIX, name = ["endpoint"])
@@ -196,12 +203,18 @@ class AnalyticsCatalogConfiguration {
         catalog: WarehouseCatalog,
         properties: AnalyticsCatalogProperties,
         node: ObjectProvider<ServiceNode>,
-    ): CatalogInserterWatcher = CatalogInserterWatcher(
-        client.getObject(),
-        catalog.databases,
-        properties.trustedWriters.filterValues { it.isNotEmpty() }.keys.toSet(),
-        launch = { loop, round -> node.getObject().launchWorker(loop, round) },
-    )
+        backends: ObjectProvider<HostBackends>,
+    ): CatalogInserterWatcher {
+        val leaseTtl = watchLeaseTtl(CatalogInserterWatcher.DEFAULT_INTERVAL)
+        return CatalogInserterWatcher(
+            client.getObject(),
+            catalog.databases,
+            properties.trustedWriters.filterValues { it.isNotEmpty() }.keys.toSet(),
+            launch = { loop, round -> node.getObject().launchWorker(loop, round) },
+            isLeader = { acquireWatchLease(node.getObject(), backends.ifAvailable, INSERTERS_LEASE_GROUP, leaseTtl) },
+            releaseLeader = { releaseWatchLease(node.getObject(), backends.ifAvailable, INSERTERS_LEASE_GROUP) },
+        )
+    }
 
     @Bean
     fun knownAggregates(
@@ -314,20 +327,27 @@ class AnalyticsCatalogConfiguration {
         return watcher
     }
 
-    /** `datasetPublications`: out of service until the node read the datasets' publications once. */
+    /**
+     * `datasetPublications`: out of service until the node read the datasets' publications once, then `DEGRADED` while
+     * the last read failed (the node goes on serving the versions it has). `lastError` is the failure's class.
+     */
     @Bean
     @ConditionalOnProperty(prefix = DATASETS, name = ["serving.enabled"], matchIfMissing = true)
     fun datasetPublicationsHealthIndicator(watcher: DatasetPublicationWatcher): HealthIndicator = HealthIndicator {
-        if (watcher.synced) {
-            val builder = Health.up().withDetail("lastSuccess", Instant.ofEpochMilli(watcher.lastSuccess).toString())
+        val lastError = watcher.lastError
+        val builder = if (watcher.synced) {
+            val serving = if (lastError == null) Health.up() else Health.status(DEGRADED)
+            serving.withDetail("lastSuccess", Instant.ofEpochMilli(watcher.lastSuccess).toString())
             val refused = watcher.refused
             if (refused.isNotEmpty()) {
-                builder.withDetail("refused", refused.keys.map { it.toString() })
+                serving.withDetail("refused", refused.keys.map { it.toString() })
             }
-            builder.build()
+            serving
         } else {
-            Health.outOfService().withDetail("reason", "the datasets' publications were never read").build()
+            Health.outOfService().withDetail("reason", "the datasets' publications were never read")
         }
+        lastError?.let { builder.withDetail("lastError", it) }
+        builder.build()
     }
 
     /**
@@ -353,13 +373,22 @@ class AnalyticsCatalogConfiguration {
         properties: AnalyticsCatalogProperties,
         queries: ObjectProvider<NodeQueryApi>,
         node: ObjectProvider<ServiceNode>,
-    ): CatalogWatcher = CatalogWatcher(
-        catalog,
-        { commands.getObject() },
-        properties.refreshInterval,
-        QueriedCatalogSources { queries.getObject() },
-        launch = { loop, round -> node.getObject().launchWorker(loop, round) },
-    )
+        backends: ObjectProvider<HostBackends>,
+        trustedWriters: TrustedWriters,
+    ): CatalogWatcher {
+        val leaseTtl = watchLeaseTtl(properties.refreshInterval)
+        return CatalogWatcher(
+            catalog,
+            { commands.getObject() },
+            properties.refreshInterval,
+            QueriedCatalogSources { queries.getObject() },
+            launch = { loop, round -> node.getObject().launchWorker(loop, round) },
+            isLeader = { acquireWatchLease(node.getObject(), backends.ifAvailable, WATCH_LEASE_GROUP, leaseTtl) },
+            releaseLeader = { releaseWatchLease(node.getObject(), backends.ifAvailable, WATCH_LEASE_GROUP) },
+            trustedWriters = trustedWriters,
+            leaseRenewEvery = leaseTtl.dividedBy(WATCH_LEASE_MULTIPLIER),
+        )
+    }
 
     /** The settings under `wow.clickhouse`, keys relative to it, as the Sink and the dataset backend read them. */
     @OptIn(WowSpi::class)
@@ -385,6 +414,49 @@ class AnalyticsCatalogConfiguration {
         /** Wow's status between `UP` and `DOWN`: informative without taking readiness or liveness down. */
         val DEGRADED: Status = Status("DEGRADED")
 
+        /** Dedicated maintenance lease group for [CatalogWatcher]; only nodes with watching enabled compete. */
+        internal const val WATCH_LEASE_GROUP: String = "#analytics-catalog-watch"
+
+        /** Dedicated maintenance lease group for [CatalogInserterWatcher]; independent of `watch.enabled`. */
+        internal const val INSERTERS_LEASE_GROUP: String = "#analytics-catalog-inserters"
+
+        /** The singleton partition of a watcher's maintenance lease group. */
+        private const val WATCH_PARTITION: Int = 0
+        private const val WATCH_LEASE_MULTIPLIER: Long = 3L
+        private val MIN_WATCH_LEASE_TTL: Duration = Duration.ofSeconds(30)
+
+        /** Computes the lease TTL for a watcher polling every [interval], spanning three ticks (at least 30 s). */
+        internal fun watchLeaseTtl(interval: Duration): Duration =
+            maxOf(interval.multipliedBy(WATCH_LEASE_MULTIPLIER), MIN_WATCH_LEASE_TTL)
+
+        /**
+         * Acquires or extends [groupName]'s singleton lease for [node] for [ttl], so only nodes actually running that
+         * watcher compete for it. A node whose [backends] are absent or have no store for the catalog watches locally.
+         */
+        @OptIn(WowSpi::class)
+        internal suspend fun acquireWatchLease(
+            node: ServiceNode,
+            backends: HostBackends?,
+            groupName: String,
+            ttl: Duration,
+        ): Boolean {
+            val leases = backends?.contexts?.get(AnalyticsCatalogContext.NAME)?.leases ?: return true
+            val group = LeaseGroup.of(node.service, groupName)
+            return leases.acquire(group, WATCH_PARTITION, node.node, ttl.toKotlinDuration()) != null
+        }
+
+        /** Releases [groupName]'s singleton lease held by [node] on graceful shutdown. */
+        @OptIn(WowSpi::class)
+        internal suspend fun releaseWatchLease(
+            node: ServiceNode,
+            backends: HostBackends?,
+            groupName: String,
+        ) {
+            val leases = backends?.contexts?.get(AnalyticsCatalogContext.NAME)?.leases ?: return
+            val group = LeaseGroup.of(node.service, groupName)
+            leases.release(group, WATCH_PARTITION, node.node)
+        }
+
         private fun isInsertersDegraded(inserters: CatalogInserterWatcher.HealthSnapshot?): Boolean =
             inserters != null && (
                 inserters.grantsReadable == false ||
@@ -401,7 +473,10 @@ class AnalyticsCatalogConfiguration {
                 watch.failingTables.isNotEmpty() ||
                 isInsertersDegraded(inserters)
             val builder = if (degraded) Health.status(DEGRADED) else Health.up()
-            watch.lastAllSucceededAt?.let { builder.withDetail("lastSuccess", it.toString()) }
+            builder.withDetail("watching", watch.watching)
+            if (watch.watching) {
+                watch.lastAllSucceededAt?.let { builder.withDetail("lastSuccess", it.toString()) }
+            }
             if (watch.failingDatabases.isNotEmpty()) {
                 builder.withDetail("failingDatabases", watch.failingDatabases)
             }
@@ -409,21 +484,28 @@ class AnalyticsCatalogConfiguration {
                 builder.withDetail("failingTables", watch.failingTables)
             }
             if (inserters != null) {
-                inserters.grantsReadable?.let { builder.withDetail("grantsReadable", it) }
-                if (inserters.grantsReadable == false) {
-                    inserters.grantsError?.let { builder.withDetail("grantsError", it) }
-                }
-                if (inserters.warnedDatabases.isNotEmpty()) {
-                    builder.withDetail("untrustedInserterDatabases", inserters.warnedDatabases)
-                }
-                if (inserters.hiddenCatalogDatabases.isNotEmpty()) {
-                    builder.withDetail("hiddenCatalogDatabases", inserters.hiddenCatalogDatabases)
-                }
-                if (inserters.failingCatalogDatabases.isNotEmpty()) {
-                    builder.withDetail("failingCatalogDatabases", inserters.failingCatalogDatabases)
-                }
+                appendInsertersHealth(builder, inserters)
             }
             return builder.build()
+        }
+
+        private fun appendInsertersHealth(
+            builder: Health.Builder,
+            inserters: CatalogInserterWatcher.HealthSnapshot,
+        ) {
+            inserters.grantsReadable?.let { builder.withDetail("grantsReadable", it) }
+            if (inserters.grantsReadable == false) {
+                inserters.grantsError?.let { builder.withDetail("grantsError", it) }
+            }
+            if (inserters.warnedDatabases.isNotEmpty()) {
+                builder.withDetail("untrustedInserterDatabases", inserters.warnedDatabases)
+            }
+            if (inserters.hiddenCatalogDatabases.isNotEmpty()) {
+                builder.withDetail("hiddenCatalogDatabases", inserters.hiddenCatalogDatabases)
+            }
+            if (inserters.failingCatalogDatabases.isNotEmpty()) {
+                builder.withDetail("failingCatalogDatabases", inserters.failingCatalogDatabases)
+            }
         }
 
         const val PREFIX: String = AnalyticsCatalogProperties.PREFIX

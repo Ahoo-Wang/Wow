@@ -65,18 +65,80 @@ internal class ClickHouseDatasetRelation(
  *
  * Caching the whole relation (including [StateRead.Hidden]) ensures a restricted reader querying a `DEFINER` view
  * probes the hidden `_state` at most once per [ttl]. A new grant takes effect within [ttl].
+ *
+ * A table that does not exist ([ClickHouseTableMissingException]) is remembered for `missingTtl` only: the queries of a
+ * dataset whose table is not there yet fail closed without probing ClickHouse each time, and a table created since is
+ * seen within `missingTtl`. No other failure is remembered, and a zero `missingTtl` remembers none.
  */
 internal class ClickHouseDatasetRelations(
     private val dataset: DatasetName,
     ttl: Duration,
-    clock: () -> Long = System::nanoTime,
+    private val clock: () -> Long = System::nanoTime,
     private val isSinkRemoved: suspend () -> Boolean = { false },
-    load: suspend () -> ClickHouseDatasetRelation,
+    private val missingTtl: Duration,
+    private val load: suspend () -> ClickHouseDatasetRelation,
 ) {
-    private val cache = ExpiringSingleFlight(ttl, clock, load)
+    /** Remembers a missing table for [DEFAULT_MISSING_TTL], or for [ttl] when that is shorter. */
+    constructor(
+        dataset: DatasetName,
+        ttl: Duration,
+        clock: () -> Long = System::nanoTime,
+        isSinkRemoved: suspend () -> Boolean = { false },
+        load: suspend () -> ClickHouseDatasetRelation,
+    ) : this(dataset, ttl, clock, isSinkRemoved, minOf(ttl, DEFAULT_MISSING_TTL), load)
 
-    /** Returns a fresh cached relation, coalescing concurrent loads via [ExpiringSingleFlight]. */
-    suspend fun get(): ClickHouseDatasetRelation = cache.get()
+    /** What a load found: the relation, or that the dataset's table does not exist. */
+    private sealed interface CachedOutcome {
+        class Present(val relation: ClickHouseDatasetRelation) : CachedOutcome
+
+        class Missing(val database: String, val table: String, val readAtNanos: Long) : CachedOutcome
+    }
+
+    init {
+        require(!missingTtl.isNegative) { "The TTL of a missing table is never negative." }
+    }
+
+    private val cache = ExpiringSingleFlight(ttl, clock, ::loadOutcome)
+
+    /** The expired outcome last invalidated, by which the callers that found the same one share one reload. */
+    private var invalidatedMissing: CachedOutcome.Missing? = null
+
+    /**
+     * Returns a fresh cached relation, coalescing concurrent loads via [ExpiringSingleFlight], or throws
+     * [ClickHouseTableMissingException] while the table is remembered as missing.
+     */
+    suspend fun get(): ClickHouseDatasetRelation {
+        var reloaded = false
+        while (true) {
+            when (val outcome = cache.get()) {
+                is CachedOutcome.Present -> return outcome.relation
+                is CachedOutcome.Missing -> {
+                    // What the reload finds is this call's answer, however short the TTL is.
+                    if (reloaded || clock() - outcome.readAtNanos < missingTtl.toNanos()) {
+                        throw ClickHouseTableMissingException(outcome.database, outcome.table)
+                    }
+                    invalidateExpired(outcome)
+                    reloaded = true
+                }
+            }
+        }
+    }
+
+    private suspend fun loadOutcome(): CachedOutcome = try {
+        CachedOutcome.Present(load())
+    } catch (missing: ClickHouseTableMissingException) {
+        if (!missingTtl.isPositive) throw missing
+        CachedOutcome.Missing(missing.database, missing.table, clock())
+    }
+
+    private fun invalidateExpired(outcome: CachedOutcome.Missing) {
+        synchronized(this) {
+            if (invalidatedMissing !== outcome) {
+                invalidatedMissing = outcome
+                cache.invalidate()
+            }
+        }
+    }
 
     /**
      * Classifies a ClickHouse query failure [error] against the [used] relation:
@@ -118,7 +180,7 @@ internal class ClickHouseDatasetRelations(
     private suspend fun classifyUnknownObject(error: Throwable): Throwable {
         cache.invalidate()
         val refreshed = try {
-            cache.get()
+            get()
         } catch (unavailable: QueryDatasetUnavailableException) {
             return unavailable
         } catch (missing: ClickHouseTableMissingException) {
@@ -153,6 +215,8 @@ internal class ClickHouseDatasetRelations(
     }
 
     companion object {
+        /** The longest a missing table is remembered, unless a caller says otherwise. */
+        internal val DEFAULT_MISSING_TTL: Duration = Duration.ofSeconds(5)
         private const val HAVE_THE_GRANT = "have the grant"
         private const val MATERIALIZED_VIEW_ENGINE = "MaterializedView"
         private val WILDCARD_GRANT = Regex(

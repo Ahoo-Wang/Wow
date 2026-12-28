@@ -350,7 +350,7 @@ class ClickHouseWarehouseCatalog(
         }
         val presentCatalogDatabases = observeCatalogDatabases(catalogDatabases, failuresByDb)
         val listingsByDb = readCatalogListings(presentCatalogDatabases, failuresByDb)
-        return buildWatchSnapshots(tablesByDb, listingsByDb, spreads, failuresByDb)
+        return buildWatchSnapshots(databases, tablesByDb, listingsByDb, spreads, failuresByDb)
     }
 
     private suspend fun observeCatalogDatabases(
@@ -405,23 +405,6 @@ class ClickHouseWarehouseCatalog(
         }
     }
 
-    private fun buildWatchSnapshots(
-        tablesByDb: Map<String, List<WarehouseTableInfo>>,
-        listingsByDb: Map<String, Map<String, String>>,
-        spreads: ClickHouseWarehouseSpreads,
-        failuresByDb: Map<String, Exception>,
-    ): Map<String, DatabaseWatchSnapshot> = databases.associateWith { database ->
-        val failure = failuresByDb[database]
-        if (failure != null) {
-            DatabaseWatchSnapshot(emptyList(), emptyMap(), failure)
-        } else {
-            DatabaseWatchSnapshot(
-                tables = tablesByDb[database].orEmpty(),
-                changes = spreads.changesFor(database, listingsByDb),
-            )
-        }
-    }
-
     private suspend fun tableInfoOrRecordFailure(
         database: String,
         row: JsonNode,
@@ -444,8 +427,8 @@ class ClickHouseWarehouseCatalog(
     private suspend fun readCatalogListings(
         catalogDatabases: Collection<String>,
         failuresByDb: MutableMap<String, Exception>,
-    ): Map<String, Map<String, String>> {
-        val listingsByDb = HashMap<String, Map<String, String>>(catalogDatabases.size)
+    ): Map<String, CatalogListing> {
+        val listingsByDb = HashMap<String, CatalogListing>(catalogDatabases.size)
         catalogDatabases.forEach { database ->
             try {
                 listingsByDb[database] = queryCatalogListing(database)
@@ -508,14 +491,10 @@ class ClickHouseWarehouseCatalog(
         rows(sql, params).map(::catalogRowOf)
     }
 
-    private suspend fun queryCatalogListing(database: String): Map<String, String> = withCatalogQuery(database) {
-        rows(
-            ClickHouseCatalogProtocol.catalogChangesSql(database),
-            mapOf("database" to database),
-        ).associate { row ->
-            row.text("table") to
-                listOf(row.text("written_at"), row.text("rows")).filter(String::isNotEmpty).joinToString("|")
-        }
+    private suspend fun queryCatalogListing(database: String): CatalogListing = withCatalogQuery(database) {
+        decodeCatalogListing(
+            rows(ClickHouseCatalogProtocol.catalogChangesSql(database), mapOf("database" to database)),
+        )
     }
 
     private suspend inline fun <T> withCatalogQuery(database: String, query: () -> T): T = try {
@@ -557,7 +536,11 @@ class ClickHouseWarehouseCatalog(
         private val UUID_PATTERN: Regex =
             Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
-        /** Lists every table the account may see, a source or not: what a view reads is traced through any of them. */
+        /**
+         * Lists every table the account may see, a source or not: what a view reads is traced through any of them. The
+         * fingerprint of a table's columns is [ClickHouseCatalog.columnsHash] of them, so that the columns a source holds
+         * can be compared with it.
+         */
         private const val WATCH_TABLES_SQL: String =
             "SELECT database, name, toString(uuid) AS uuid, engine, " +
                 "toString(metadata_modification_time) AS modified, toString(fingerprint) AS columns, " +
@@ -565,7 +548,9 @@ class ClickHouseWarehouseCatalog(
                 "${ClickHouseMetadata.VIEW_DEFINITION_COLUMNS} " +
                 "FROM system.tables " +
                 "LEFT JOIN (SELECT database AS col_database, table AS col_table, " +
-                "cityHash64(arraySort(groupArray((position, name, type)))) AS fingerprint " +
+                "if(max(position(name, '\\n') > 0 OR position(type, '\\n') > 0), '', " +
+                "lower(hex(SHA256(arrayStringConcat(arrayMap(x -> concat(x.2, ' ', x.3), " +
+                "arraySort(groupArray((position, name, type)))), '\\n'))))) AS fingerprint " +
                 "FROM system.columns WHERE database IN {databases:Array(String)} GROUP BY database, table) AS columns " +
                 "ON columns.col_database = system.tables.database AND columns.col_table = system.tables.name " +
                 "WHERE database IN {databases:Array(String)} " +

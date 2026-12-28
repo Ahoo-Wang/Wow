@@ -25,7 +25,9 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.json.JsonMapper
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 
@@ -183,5 +185,188 @@ class CatalogInserterWatcherTest {
             seenSql.count { "system.tables" in it }.assert().isEqualTo(1)
             seenSql.count { "EXISTS TABLE" in it }.assert().isEqualTo(2)
             seenSql.none { "system.grants" in it || "system.role_grants" in it }.assert().isTrue()
+
+            // Repeating look() within the presence TTL reuses cached ABSENT state without re-running EXISTS TABLE.
+            noCatalog.look().assert().isEmpty()
+            seenSql.count { "EXISTS TABLE" in it }.assert().isEqualTo(2)
+
+            // When wow_catalog appears in system.tables, the next look immediately detects it and scans grants.
+            catalogDatabases = """{"database":"db1"}"""
+            grants = grant("sink", "db1")
+            noCatalog.look().assert().isEmpty()
+            noCatalog.healthSnapshot().grantsReadable.assert().isTrue()
+            seenSql.count { "system.grants" in it }.assert().isEqualTo(1)
         }
+
+    @Test
+    fun `start records foreign CancellationException into HealthSnapshot and clears on recovery`() {
+        var failCancel = true
+        val watcher = CatalogInserterWatcher(
+            databases = listOf("db"),
+            trusted = setOf("sink"),
+            launch = testCatalogServerLaunch,
+            interval = Duration.ofMillis(10),
+            readRows = { _, _ ->
+                if (failCancel) throw CancellationException("foreign cancel")
+                emptyList()
+            },
+        )
+        watcher.start()
+        try {
+            eventually("foreign cancellation recorded in health", Duration.ofSeconds(2)) {
+                watcher.healthSnapshot().grantsReadable == false &&
+                    watcher.healthSnapshot().grantsError == CancellationException::class.java.name
+            }
+            failCancel = false
+            eventually("health recovered after foreign cancellation", Duration.ofSeconds(2)) {
+                watcher.healthSnapshot().grantsReadable != false &&
+                    watcher.healthSnapshot().grantsError == null
+            }
+        } finally {
+            watcher.stop()
+        }
+    }
+
+    @Test
+    fun `an absent wow_catalog is asked about again after the metadata TTL, and a failed probe at the next look`(): Unit =
+        runBlocking {
+            var nowNanos = 0L
+            var probeFailure: Exception? = null
+            var probes = 0
+            val ttl = Duration.ofMinutes(10)
+            fun watcherOf(metadataTtl: Duration) = CatalogInserterWatcher(
+                databases = listOf("db"),
+                trusted = setOf("sink"),
+                launch = testCatalogServerLaunch,
+                interval = Duration.ofMinutes(5),
+                metadataTtl = metadataTtl,
+                clock = { nowNanos },
+                readRows = { sql, _ ->
+                    if ("EXISTS TABLE" in sql) {
+                        probes++
+                        probeFailure?.let { throw it }
+                        listOf(JsonMapper.builder().build().readTree("""{"result":0}"""))
+                    } else {
+                        emptyList()
+                    }
+                },
+            )
+            val watcher = watcherOf(ttl)
+
+            watcher.look().assert().isEmpty()
+            nowNanos = ttl.toNanos() - 1
+            watcher.look().assert().isEmpty()
+            probes.assert().isEqualTo(1)
+
+            // Past the TTL the server is asked again; a probe that fails is remembered as nothing.
+            nowNanos = ttl.toNanos()
+            probeFailure = IllegalStateException("probe down")
+            watcher.look().single().assert().contains("cannot check whether db.wow_catalog exists")
+            watcher.healthSnapshot().failingCatalogDatabases.assert().containsExactly("db")
+            probes.assert().isEqualTo(2)
+            probeFailure = null
+            watcher.look().assert().isEmpty()
+            watcher.healthSnapshot().failingCatalogDatabases.assert().isEmpty()
+            probes.assert().isEqualTo(3)
+            watcher.look().assert().isEmpty()
+            probes.assert().isEqualTo(3)
+
+            assertThrows<IllegalArgumentException> { watcherOf(Duration.ofSeconds(-1)) }
+        }
+
+    @Test
+    fun `a node that does not check asks the server nothing, and says what it finds again once it takes over`(): Unit =
+        runBlocking {
+            var leader = true
+            var leaseFailure: Exception? = null
+            val watcher = CatalogInserterWatcher(
+                client,
+                listOf("db"),
+                setOf("sink"),
+                testCatalogServerLaunch,
+                isLeader = {
+                    leaseFailure?.let { throw it }
+                    leader
+                },
+            )
+            grants = grant("etl")
+            watcher.look().single().assert().contains("[etl]")
+            watcher.healthSnapshot().warnedDatabases.assert().containsExactly("db")
+
+            // Another node took over: it says what it finds, and this one no more.
+            leader = false
+            seenSql.clear()
+            watcher.look().assert().isEmpty()
+            seenSql.assert().isEmpty()
+            watcher.healthSnapshot().assert().isEqualTo(CatalogInserterWatcher.HealthSnapshot())
+
+            // Who checks is unknown: health says that nobody may be, by the failure's class alone.
+            leaseFailure = IOException("secret lease detail")
+            watcher.look()
+            seenSql.assert().isEmpty()
+            watcher.healthSnapshot().assert().isEqualTo(
+                CatalogInserterWatcher.HealthSnapshot(
+                    grantsReadable = false,
+                    grantsError = IOException::class.java.name,
+                ),
+            )
+            leaseFailure = CancellationException("stopped")
+            assertThrows<CancellationException> { watcher.look() }
+            leaseFailure = IllegalStateException("wrapped", OutOfMemoryError("lease-oom"))
+            assertThrows<OutOfMemoryError> { watcher.look() }
+
+            leaseFailure = null
+            leader = true
+            watcher.look().single().assert().contains("[etl]")
+            watcher.healthSnapshot().grantsReadable.assert().isTrue()
+        }
+
+    @Test
+    fun `standing by invalidates cached absence and graceful stop releases the watch lease`(): Unit = runBlocking {
+        catalogDatabases = ""
+        var presenceLeader = true
+        var probes = 0
+        val presenceWatcher = CatalogInserterWatcher(
+            databases = listOf("db"),
+            trusted = setOf("sink"),
+            launch = testCatalogServerLaunch,
+            interval = Duration.ofMinutes(5),
+            isLeader = { presenceLeader },
+            clock = { 0L },
+            readRows = { sql, _ ->
+                if ("EXISTS TABLE" in sql) {
+                    probes++
+                    listOf(JsonMapper.builder().build().readTree("""{"result":0}"""))
+                } else {
+                    emptyList()
+                }
+            },
+        )
+        presenceWatcher.look().assert().isEmpty()
+        presenceWatcher.look().assert().isEmpty()
+        probes.assert().isEqualTo(1)
+        presenceLeader = false
+        presenceWatcher.look().assert().isEmpty()
+        presenceLeader = true
+        presenceWatcher.look().assert().isEmpty()
+        probes.assert().isEqualTo(2)
+
+        var started = false
+        var released = false
+        val releasingWatcher = CatalogInserterWatcher(
+            databases = listOf("db"),
+            trusted = setOf("sink"),
+            launch = testCatalogServerLaunch,
+            interval = Duration.ofMillis(10),
+            releaseLeader = { released = true },
+            readRows = { _, _ ->
+                started = true
+                emptyList()
+            },
+        )
+        releasingWatcher.start()
+        eventually("CatalogInserterWatcher ran once", Duration.ofSeconds(2)) { started }
+        releasingWatcher.stop()
+        eventually("CatalogInserterWatcher releases lease on stop", Duration.ofSeconds(2)) { released }
+    }
 }

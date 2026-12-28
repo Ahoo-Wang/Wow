@@ -65,7 +65,8 @@ import java.time.Duration
  *   refusal (for example, a dataset named after one of the node's own aggregates) is logged and recorded in [refused]
  *   without stopping the pass: the other datasets are still applied, full-reconcile removals still run, and the
  *   watermark and [lastSuccess] advance. [synced] says whether one read ever succeeded (the node's readiness),
- *   [lastSuccess] when the last one did, [lag] how long the newest applied publication took to be applied.
+ *   [lastSuccess] when the last one did, [lastError] why none has since, [lag] how long the newest applied publication
+ *   took to be applied.
  *
  * A node-local subscription of the datasets' state stream would do this without reading the snapshots: 10.x.
  */
@@ -100,6 +101,11 @@ class DatasetPublicationWatcher(
     var lastSuccess: Long = 0L
         private set
 
+    /** The class of the failure that kept the last read from succeeding, never its message; null once one succeeds. */
+    @Volatile
+    var lastError: String? = null
+        private set
+
     @Volatile
     var lag: Duration = Duration.ZERO
         private set
@@ -114,8 +120,24 @@ class DatasetPublicationWatcher(
     /** Seconds since the last read succeeded, NaN before the first. */
     fun syncAge(): Double = if (synced) (clock.millis() - lastSuccess) / MILLIS else Double.NaN
 
-    /** Reads the datasets changed since the last read, or all of them when a reconcile is due; the changes applied. */
-    suspend fun sync(): Int {
+    /**
+     * Reads the datasets changed since the last read, or all of them when a reconcile is due; the changes applied. A
+     * failure is thrown, and recorded in [lastError] until a read succeeds.
+     */
+    suspend fun sync(): Int = try {
+        syncChanges().also { lastError = null }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // Any failure of a read is health until one succeeds.
+        failure: Exception,
+    ) {
+        rethrowIfFatal(failure)
+        lastError = failure.javaClass.name
+        throw failure
+    }
+
+    private suspend fun syncChanges(): Int {
         val now = clock.millis()
         val full = lastFull == 0L || now - lastFull >= reconcileInterval.toMillis()
         val since = watermark - CLOCK_MARGIN.toMillis()
@@ -380,6 +402,8 @@ class DatasetPublicationWatcher(
                 ) {
                     currentCoroutineContext().ensureActive()
                     rethrowIfFatal(failure)
+                    // A cancellation that is not this loop's own too, which sync() lets through unrecorded.
+                    lastError = failure.javaClass.name
                     logger.warn(failure) { "The datasets' publications could not be read; tried again in $interval." }
                 }
             }
