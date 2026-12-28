@@ -57,6 +57,23 @@ internal object ComparisonFingerprint {
         return HexFormat.of().formatHex(digest.digest())
     }
 
+    /**
+     * What a migrated snapshot's content depends on ([SnapshotWriter], #11482): the Manifests, the classpath, the time
+     * zone, and the tool's own code — leaving out the migration map (whose `state.ignore` edits do not change
+     * snapshots), the sample, and the store identities (already checked by [StoreCheckedCheckpoints]).
+     */
+    fun forSnapshots(
+        config: MigrationConfig,
+        zone: ZoneId = ZoneId.systemDefault(),
+        tool: Path? = tool(),
+    ): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.text("zone ${zone.id}")
+        (config.manifests + config.classpath).forEach { digest.path(Path.of(it)) }
+        tool?.let { digest.path(it) }
+        return HexFormat.of().formatHex(digest.digest())
+    }
+
     /** Where the tool's code is, its classes loaded from [location]: the directory of its jar, or its classes. */
     internal fun toolOf(location: Path): Path = if (location.isRegularFile()) location.parent else location
 

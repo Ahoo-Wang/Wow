@@ -134,6 +134,10 @@ internal data class ComparisonStart(val heads: Map<Int, Long>, val at: Long, val
  * [failed] counts the instances whose snapshot could not be written, and [failedInstances] names them, the next run
  * writing them first ([SnapshotWriter]); it is null once more than [SnapshotWriter.MAX_FAILED] failed, too many to
  * record, or one whose id the target cannot hold ([ImportCheckpoints.withoutNul]), and the next run then walks every instance again from the same [heads].
+ *
+ * [fingerprint] records the snapshot fingerprint ([ComparisonFingerprint.forSnapshots]) under which snapshots were
+ * written, null in checkpoints written by earlier versions; when it changes on a later run, the matching snapshot
+ * table is reclaimed at a higher epoch so V10 re-derives earlier snapshots (#11482).
  */
 internal data class SnapshotCheckpoint(
     val heads: Map<Int, Long>,

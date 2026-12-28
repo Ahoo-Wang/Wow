@@ -46,7 +46,11 @@ import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import tools.jackson.databind.node.ObjectNode
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.ZoneId
 import kotlin.time.Duration.Companion.hours
 
 /** Snapshot table claim-epoch alignment and rebuild-mark tests for [SnapshotWriter] (#11482). */
@@ -76,6 +80,7 @@ class SnapshotWriterClaimTest {
         models: MigrationModels = this.models,
         fingerprint: String? = null,
         checkpointStore: (suspend () -> CheckpointStore)? = null,
+        report: (String) -> Unit = {},
     ) = SnapshotWriter(
         source,
         plan,
@@ -84,6 +89,7 @@ class SnapshotWriterClaimTest {
         { target },
         checkpoints,
         options,
+        report = report,
         fingerprint = fingerprint,
         checkpointStore = checkpointStore,
     )
@@ -398,9 +404,11 @@ class SnapshotWriterClaimTest {
                 it.access["region"].assert().isEqualTo("old-region")
             }
 
-            // Catch-up with fixed @Access derivation and new fingerprint bumps claim epoch from 1 to 2.
-            writer(plan = regionPlan, models = afterModels, fingerprint = "fp-2")
+            // Catch-up with fixed @Access derivation and new fingerprint bumps claim epoch from 1 to 2 and reports it.
+            val reported = mutableListOf<String>()
+            writer(plan = regionPlan, models = afterModels, fingerprint = "fp-2", report = reported::add)
                 .writeAll(cart).caughtUp.assert().isTrue()
+            reported.any { cartType.toString() in it && "claim epoch to 2" in it }.assert().isTrue()
             store.rebuilds.table(cartType)!!.also {
                 it.epoch.assert().isEqualTo(2)
                 it.rebuilding.assert().isTrue()
@@ -418,6 +426,73 @@ class SnapshotWriterClaimTest {
             store.rebuilds.table(cartType)!!.rebuilding.assert().isFalse()
             node.stop()
         }
+
+    @Test
+    fun `editing state ignore in the migration map keeps the snapshot fingerprint and table epoch unchanged (#11482)`(
+        @TempDir dir: Path,
+    ) = runTest {
+        imported()
+        val mapFile = dir.resolve("migration-map.json")
+        val manifestFile = dir.resolve("manifest.json")
+        val libDir = dir.resolve("lib")
+        Files.createDirectories(libDir)
+        Files.writeString(mapFile, "{}")
+        Files.writeString(manifestFile, "{}")
+        Files.writeString(libDir.resolve("models.jar"), "models")
+        val config = MigrationConfig(
+            map = mapFile.toString(),
+            manifests = listOf(manifestFile.toString()),
+            source = SourceConfig("mongodb://localhost", "nine_x"),
+            target = TargetConfig(type = "postgres", jdbcUrl = "jdbc:postgresql://localhost/v10"),
+            classpath = listOf(libDir.toString()),
+        )
+
+        val fp1 = ComparisonFingerprint.forSnapshots(config, ZoneId.of("UTC"), tool = null)
+        writer(fingerprint = fp1).writeAll(cart).written.assert().isEqualTo(1)
+        store.rebuilds.table(cartType)!!.epoch.assert().isEqualTo(1)
+
+        // Operator signs off compare differences by editing state.ignore in migration-map.json.
+        Files.writeString(mapFile, """{"state":{"ignore":["$.transient"]}}""")
+        val fp2 = ComparisonFingerprint.forSnapshots(config, ZoneId.of("UTC"), tool = null)
+        fp2.assert().isEqualTo(fp1)
+
+        val reported = mutableListOf<String>()
+        writer(fingerprint = fp2, report = reported::add).writeAll(cart).caughtUp.assert().isTrue()
+        store.rebuilds.table(cartType)!!.epoch.assert().isEqualTo(1)
+        reported.assert().isEmpty()
+    }
+
+    @Test
+    fun `first run claims the table at epoch 1 when the log matches ImportCutover (#11482)`() = runTest {
+        val checkpointStore = InMemoryCheckpointStore()
+        val cutover = CutoverRecorder(listOf(NineXExample.CONTEXT)) { checkpointStore }
+        EventStreamImporter(events, NineXExample.plan, { log }, checkpoints, cutover = cutover).also {
+            it.importAll(order)
+            it.importAll(cart)
+        }
+        cutover.record()
+        // A resumed import pass over the same log keeps ImportCutover aligned with the log heads.
+        val resumedCutover = CutoverRecorder(listOf(NineXExample.CONTEXT)) { checkpointStore }
+        EventStreamImporter(
+            events,
+            NineXExample.plan,
+            { log },
+            checkpoints,
+            ImportOptions(restart = true),
+            cutover = resumedCutover,
+        ).also {
+            it.importAll(order)
+            it.importAll(cart)
+        }
+        resumedCutover.record()
+
+        writer(checkpointStore = { checkpointStore }).writeAll(cart).written.assert().isEqualTo(1)
+        store.rebuilds.table(cartType)!!.also {
+            it.epoch.assert().isEqualTo(1)
+            it.rebuilding.assert().isTrue()
+        }
+        store.load(cartRef)!!.epoch.assert().isEqualTo(1)
+    }
 
     @Test
     fun `first run skips claiming when the log holds commits past ImportCutover (#11482)`() = runTest {

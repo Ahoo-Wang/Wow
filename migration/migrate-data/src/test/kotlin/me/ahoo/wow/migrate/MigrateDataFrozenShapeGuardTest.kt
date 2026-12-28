@@ -363,6 +363,8 @@ class MigrateDataFrozenShapeGuardTest {
         skipped = 1L,
         failed = 1L,
         failedInstances = listOf(NineXAggregateId(id = "ord-049", tenantId = "t1")),
+        // #11482: the snapshot fingerprint (manifests, classpath, time zone, tool) under which snapshots were written.
+        fingerprint = "fp-1",
     )
 
     private fun emptyResultSet(): ResultSet = mockk(relaxed = true) { every { next() } returns false }

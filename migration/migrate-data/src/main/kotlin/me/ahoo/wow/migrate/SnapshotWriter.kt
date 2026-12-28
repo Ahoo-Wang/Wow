@@ -200,7 +200,9 @@ internal class SnapshotWriter(
         val saved = recorded.snapshotsOf(aggregate)?.takeUnless { options.restart }
         val walked = saved?.takeIf { it.completed && it.failedInstances != null }
         val snapshotEpoch = SnapshotTableClaims.resolveEpoch(
-            SnapshotTableClaims.ClaimInput(store, log, model, plan, recorded, fingerprint, reclaimed, checkpointStore),
+            SnapshotTableClaims.ClaimInput(
+                store, log, model, plan, recorded, fingerprint, reclaimed, checkpointStore, report,
+            ),
         )
         val target = Target(aggregate, aggregatePlan, model, log, store, stampEpochOf(log, model), snapshotEpoch)
         if (walked != null) {

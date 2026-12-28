@@ -51,6 +51,7 @@ internal object SnapshotTableClaims {
         val fingerprint: String?,
         val reclaimed: MutableSet<AggregateType>,
         val checkpointStore: (suspend () -> CheckpointStore)? = null,
+        val report: (String) -> Unit = {},
     )
 
     /**
@@ -70,7 +71,15 @@ internal object SnapshotTableClaims {
         val reclaim = input.fingerprint != null && type !in input.reclaimed &&
             sameType.any { input.recorded.snapshotsOf(it)?.fingerprint?.let { fp -> fp != input.fingerprint } == true }
         if (reclaim) {
-            return reclaim(input.store, input.model).also { input.reclaimed += type }
+            return reclaim(input.store, input.model).also { epoch ->
+                input.reclaimed += type
+                if (epoch > 0) {
+                    input.report(
+                        "$type: model classpath, manifest, or tool changed since the last snapshot run; raised " +
+                            "claim epoch to $epoch so V10 rewrites earlier snapshots.",
+                    )
+                }
+            }
         }
         val first = sameType.none { input.recorded.snapshotsOf(it) != null }
         val canClaim = first && onlyImported(input.log, type.context, input.checkpointStore)

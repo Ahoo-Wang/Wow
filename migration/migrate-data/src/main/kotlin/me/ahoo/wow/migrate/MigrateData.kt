@@ -447,8 +447,7 @@ internal class MigrateData(
         restart: Boolean,
         loaded: MigrationModels? = null,
     ): Int {
-        val stores = connections.storeIdentities(plan.aggregates.keys)
-        val fingerprint = blocking { ComparisonFingerprint.of(config, CompareOptions.ALL, stores) }
+        val fingerprint = blocking { ComparisonFingerprint.forSnapshots(config) }
         val writer = SnapshotWriter(
             source = connections.source,
             plan = plan,
