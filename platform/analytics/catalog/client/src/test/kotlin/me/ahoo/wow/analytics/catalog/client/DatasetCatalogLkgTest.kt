@@ -217,6 +217,19 @@ class DatasetCatalogLkgTest {
             val event = warns.single()
             event.formattedMessage.assert().doesNotContain(marker).contains("line 1, column ")
             event.throwableProxy.assert().isNull()
+
+            appender.list.clear()
+            val overflowingToken = "1e2147483648"
+            Files.writeString(file, """{"schemaVersion":1,"n":$overflowingToken}""")
+            DatasetCatalogLkgStore(file).load().assert().isNull()
+            val overflowWarns = appender.list.filter { it.level == Level.WARN }
+            overflowWarns.assert().hasSize(1)
+            val overflowEvent = overflowWarns.single()
+            overflowEvent.formattedMessage.assert()
+                .doesNotContain(overflowingToken)
+                .contains("tools.jackson.")
+                .contains("line 1, column ")
+            overflowEvent.throwableProxy.assert().isNull()
         } finally {
             logger.detachAppender(appender)
         }

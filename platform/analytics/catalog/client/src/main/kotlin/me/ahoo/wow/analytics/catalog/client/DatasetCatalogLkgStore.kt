@@ -73,7 +73,7 @@ internal class DatasetCatalogLkgStore(val path: Path) {
         val absolute = path.toAbsolutePath().normalize()
         if (!Files.exists(absolute)) return null
         return try {
-            val tree = WowJson.mapper.readTree(Files.readAllBytes(absolute))
+            val tree = CatalogFeedReading.readTree(Files.readAllBytes(absolute))
             val refusal = refusalOf(tree)
             if (refusal == null) {
                 WowJson.mapper.treeToValue(tree, LkgSnapshot::class.java)

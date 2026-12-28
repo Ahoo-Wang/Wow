@@ -266,6 +266,26 @@ class CatalogFeedPublicationsTest {
     }
 
     @Test
+    fun `overflowing float exponent in feed body throws value-free IllegalStateException (#11491)`() {
+        val overflowingToken = "1e2147483648"
+        val payloads = listOf(
+            "top-level" to """{"datasets":[],"n":$overflowingToken}""",
+            "nested-publication" to
+                """{"channel":"stable","cursor":1,"datasets":[{"name":"shop.orders","context":"shop","dataset":"orders","extra":$overflowingToken}]}""",
+        )
+        payloads.forEach { (label, json) ->
+            val error = assertThrows<IllegalStateException> {
+                CatalogFeedReading.read(json.toByteArray())
+            }
+            error.message.assert().describedAs(label)
+                .doesNotContain(overflowingToken)
+                .contains("tools.jackson.")
+                .contains("line 1, column ")
+            error.cause.assert().describedAs(label).isNull()
+        }
+    }
+
+    @Test
     fun `unknown or non-string status values isolate only that publication as unread while NEEDS_REVISION is read`() {
         fun withStatus(dataset: String, statusJson: String): String =
             descriptorJson(dataset, 1).replace(""""status":"PUBLISHED"""", """"status":$statusJson""")

@@ -18,6 +18,7 @@ import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
 
 /** A publication of the catalog's feed this node could not read: the dataset it names, and why (#10158). */
@@ -32,6 +33,17 @@ internal data class UnreadPublication(val name: DatasetName, val reason: String)
 internal object CatalogFeedReading {
     private val logger = KotlinLogging.logger {}
 
+    /**
+     * Tree-only reader backed by `SafeNumberJsonFactory` (via [WowJson.peerReaderBuilder]) so an overflowing float
+     * exponent on Jackson 3.2 throws a [JacksonException] instead of leaking a raw [NumberFormatException] (#11491).
+     * Never used for `treeToValue` or `readValue`: deserialization into [PublicationFeed] and [Publication] stays on
+     * the strict [WowJson.mapper] so unknown-enum tolerance never enters catalog decoding.
+     */
+    private val treeMapper: JsonMapper = WowJson.peerReaderBuilder().build()
+
+    /** Parses raw JSON bytes into a [JsonNode] tree with `SafeNumberJsonFactory` protection (#11491). */
+    internal fun readTree(body: ByteArray): JsonNode = treeMapper.readTree(body)
+
     /** A feed of the publications that read, and those that did not. */
     data class Read(
         val feed: PublicationFeed,
@@ -40,7 +52,7 @@ internal object CatalogFeedReading {
 
     fun read(body: ByteArray): Read {
         val root = try {
-            WowJson.mapper.readTree(body)
+            readTree(body)
         } catch (unreadable: JacksonException) {
             throw IllegalStateException(
                 "The analytics catalog's publication feed could not be read (${parseFailureReason(unreadable)}).",
