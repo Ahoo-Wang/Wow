@@ -83,3 +83,22 @@ dependencies {
 tasks.named<JavaExec>("run") {
     systemProperty("spring.profiles.include", "dev")
 }
+
+// A service's updateWowManifestBaseline writes the baseline.json TopologyContextsTest reads (manifestBaselines, below):
+// order test after any baseline update named in the same invocation without triggering updates from test runs.
+val baselineUpdates = provider {
+    rootProject.subprojects.filter { "updateWowManifestBaseline" in it.tasks.names }
+        .map { it.tasks.named("updateWowManifestBaseline") }
+}
+
+// TopologyContextsTest maps every committed manifest/baseline.json across the repository: declared, so a changed
+// baseline runs it instead of reusing a cached result.
+tasks.named<Test>("test") {
+    inputs.files(
+        fileTree(rootDir) {
+            include("**/manifest/baseline.json")
+            exclude("**/build/**", "**/node_modules/**", ".claude/**", ".git/**", "**/.gradle/**", "**/.kotlin/**")
+        },
+    ).withPropertyName("manifestBaselines").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
+    mustRunAfter(baselineUpdates)
+}

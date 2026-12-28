@@ -42,4 +42,8 @@ tasks.named<Test>("test") {
     inputs.file(rootProject.file("typescript/wow-view-engine/test/fixtures/memory-source-cases.json"))
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("typeScriptMemorySourceCases")
+    // TypeScriptDatasetDescriptorTest holds wow-client's dataset-descriptor fixture to the query route (#8975).
+    inputs.file(rootProject.file("typescript/wow-client/test/fixtures/dataset-descriptor.json"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("typeScriptDatasetDescriptor")
 }

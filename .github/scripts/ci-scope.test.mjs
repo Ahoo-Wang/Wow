@@ -1757,6 +1757,172 @@ test('every TypeScript JSON fixture read by Kotlin tests or Gradle builds runs J
   assert.deepEqual(problems, []);
 });
 
+test('every external fixture read by Kotlin tests is declared as a portable Gradle test input', () => {
+  const root = new URL('../../', import.meta.url).pathname;
+  const settings = readFileSync(join(root, 'settings.gradle.kts'), 'utf8');
+  const dirs = new Map();
+  for (const m of settings.matchAll(/include\("(:[^"]+)"\)/g)) {
+    dirs.set(m[1], m[1].slice(1));
+  }
+  for (const m of settings.matchAll(
+    /project\("(:[^"]+)"\)\.projectDir\s*=\s*file\("([^"]+)"\)/g,
+  )) {
+    dirs.set(m[1], m[2]);
+  }
+
+  const stripComments = source =>
+    source.replace(/"(?:\\.|[^"\\])*"|\/\*[\s\S]*?\*\/|\/\/.*$/gm, match =>
+      match.startsWith('"') ? match : '',
+    );
+
+  const extractInputBlocks = source => {
+    const clean = stripComments(source);
+    const blocks = [];
+    const startPattern = /\binputs\.files?\s*\(/g;
+    for (const match of clean.matchAll(startPattern)) {
+      let i = match.index + match[0].length;
+      let parens = 1;
+      let braces = 0;
+      while (i < clean.length && (parens > 0 || braces > 0)) {
+        const ch = clean[i++];
+        if (ch === '(') parens++;
+        else if (ch === ')') parens--;
+        else if (ch === '{') braces++;
+        else if (ch === '}') braces--;
+      }
+      while (i < clean.length) {
+        const rest = clean.slice(i);
+        const chain = rest.match(/^\s*\.\w+\s*\(/);
+        if (!chain) break;
+        i += chain[0].length;
+        let depth = 1;
+        while (i < clean.length && depth > 0) {
+          const ch = clean[i++];
+          if (ch === '(') depth++;
+          else if (ch === ')') depth--;
+        }
+      }
+      blocks.push(clean.slice(match.index, i));
+    }
+    return blocks;
+  };
+
+  const readInputBlocks = proj => {
+    const dir = dirs.get(proj);
+    assert.ok(dir, `unknown Gradle project ${proj} in settings.gradle.kts`);
+    const buildFile = join(root, dir, 'build.gradle.kts');
+    return {
+      buildPath: `${dir}/build.gradle.kts`,
+      blocks: extractInputBlocks(readFileSync(buildFile, 'utf8')),
+    };
+  };
+
+  const problems = [];
+
+  for (const [fixture, projects] of KOTLIN_TS_FIXTURES) {
+    for (const proj of projects) {
+      const { buildPath, blocks } = readInputBlocks(proj);
+      const declared = blocks.some(
+        block =>
+          block.includes(`"${fixture}"`) &&
+          block.includes('PathSensitivity.RELATIVE'),
+      );
+      if (!declared) {
+        problems.push(
+          `${buildPath} (${proj}) must declare ${fixture} as a RELATIVE Gradle test input`,
+        );
+      }
+    }
+  }
+
+  // Extra cross-module external test inputs outside KOTLIN_TS_FIXTURES:
+  // 1. :migrate-data DocumentationSamplesTest reads deploy/migrate-data/{migrate-data.json,migration-map.json,job/job.yaml}
+  {
+    const { buildPath, blocks } = readInputBlocks(':migrate-data');
+    for (const file of [
+      'migrate-data.json',
+      'migration-map.json',
+      'job/job.yaml',
+    ]) {
+      const declared = blocks.some(
+        block =>
+          block.includes('PathSensitivity.RELATIVE') &&
+          ((block.includes('"deploy/migrate-data"') &&
+            block.includes(`"${file}"`)) ||
+            block.includes(`"deploy/migrate-data/${file}"`)),
+      );
+      if (!declared) {
+        problems.push(
+          `${buildPath} (:migrate-data) must declare deploy/migrate-data/${file} as a RELATIVE Gradle test input`,
+        );
+      }
+    }
+  }
+
+  // 2. :quickstart ServiceNameTest reads documentation/docs/{en,zh}/start/quickstart.md
+  {
+    const { buildPath, blocks } = readInputBlocks(':quickstart');
+    for (const locale of ['en', 'zh']) {
+      const rel = `${locale}/start/quickstart.md`;
+      const declared = blocks.some(
+        block =>
+          block.includes('PathSensitivity.RELATIVE') &&
+          ((block.includes('"documentation/docs"') &&
+            (block.includes(`"${rel}"`) ||
+              block.includes('"*/start/quickstart.md"'))) ||
+            block.includes(`"documentation/docs/${rel}"`)),
+      );
+      if (!declared) {
+        problems.push(
+          `${buildPath} (:quickstart) must declare documentation/docs/${rel} as a RELATIVE Gradle test input`,
+        );
+      }
+    }
+  }
+
+  // 3. :ops-server TopologyContextsTest walks **/manifest/baseline.json across the repository
+  {
+    const { buildPath, blocks } = readInputBlocks(':ops-server');
+    const declared = blocks.some(
+      block =>
+        block.includes('PathSensitivity.RELATIVE') &&
+        block.includes('"**/manifest/baseline.json"') &&
+        block.includes('build') &&
+        block.includes('node_modules') &&
+        block.includes('.git'),
+    );
+    if (!declared) {
+      problems.push(
+        `${buildPath} (:ops-server) must declare **/manifest/baseline.json (excluding .git, build, node_modules) as a RELATIVE Gradle test input`,
+      );
+    }
+  }
+
+  // 4. :spring-boot KeyLevelTest walks all examples/ and platform/ configs (including non-subproject e2e configs and .tpl)
+  {
+    const { buildPath, blocks } = readInputBlocks(':spring-boot');
+    const shippedBlock = blocks.find(block =>
+      block.includes('"shippedConfigs"'),
+    );
+    const valid =
+      shippedBlock != null &&
+      shippedBlock.includes('PathSensitivity.RELATIVE') &&
+      shippedBlock.includes('"examples"') &&
+      shippedBlock.includes('"platform"') &&
+      !shippedBlock.includes('src/main/resources') &&
+      ['**/*.yaml', '**/*.yml', '**/*.properties', '**/*.tpl'].every(glob =>
+        shippedBlock.includes(`"${glob}"`),
+      );
+    if (!valid) {
+      problems.push(
+        `${buildPath} (:spring-boot) shippedConfigs must cover all examples/ and platform/ yaml/yml/properties/tpl files with PathSensitivity.RELATIVE`,
+      );
+    }
+  }
+
+  assert.deepEqual(problems, []);
+});
+
 test('the chart, its CI fixtures and ci.yml run the chart jobs', () => {
   for (const path of [
     'deploy/helm/wow-service/templates/deployment.yaml',

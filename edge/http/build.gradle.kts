@@ -69,4 +69,12 @@ tasks.named<Test>("test") {
     inputs.file(rootProject.file("typescript/storybook/stories/view-engine/integration/ordersDescriptor.json"))
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("storybookOrdersDescriptor")
+    // TypeScriptProblemMembersTest holds wow-client's Problem members fixture to Problem.members() (#7500).
+    inputs.file(rootProject.file("typescript/wow-client/test/fixtures/problem-members.json"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("typeScriptProblemMembers")
+    // ShapeMatrixTest holds wow-generator's shape-matrix fixture to the started Manifest (#7613).
+    inputs.file(rootProject.file("typescript/wow-generator/test/fixtures/shape-matrix.json"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("typeScriptShapeMatrix")
 }

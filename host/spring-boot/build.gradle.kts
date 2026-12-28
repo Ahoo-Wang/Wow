@@ -100,15 +100,20 @@ configurations.matching { it.name.startsWith("integrationTest") }.configureEach 
 tasks.named<Test>("test") {
     inputs.files(rootProject.fileTree("deploy") { include("**/*.yaml", "**/*.yml", "**/*.tpl", "**/*.properties") })
         .withPropertyName("deployManifests").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
-    val shippedResourceDirs = rootProject.subprojects
-        .filter { sub ->
-            val rel = sub.projectDir.relativeTo(rootProject.projectDir).invariantSeparatorsPath
-            rel.startsWith("examples/") || rel.startsWith("platform/")
-        }
-        .map { it.layout.projectDirectory.dir("src/main/resources") }
     inputs.files(
-        shippedResourceDirs.map { dir ->
-            fileTree(dir) { include("**/*.yaml", "**/*.yml", "**/*.properties") }
+        listOf("examples", "platform").map { dir ->
+            rootProject.fileTree(dir) {
+                include("**/*.yaml", "**/*.yml", "**/*.properties", "**/*.tpl")
+                exclude(
+                    "**/build/**",
+                    "**/node_modules/**",
+                    "**/test/**",
+                    "**/tests/**",
+                    "**/integrationTest/**",
+                    "**/clusterTest/**",
+                    "**/.*/**",
+                )
+            }
         },
     ).withPropertyName("shippedConfigs").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
     // KeyNamingTest and KeyLevelTest read the configuration metadata of the modules that ship their own keys, none of
