@@ -70,7 +70,8 @@ import kotlin.time.Duration
  *
  * A timer is in its owner's partition, among the [partitions] of the context's log ([Timer.partition]). On a sharded
  * cluster the store shards no timer collection: each stays whole on the database's primary shard. Operators may shard
- * one by `{partition: 1}`, whose `shard_key` index the store then checks: every filter by owner carries the owner's
+ * one by `{partition: 1}`, whose shard key index, `(partition, _id)`, the store then checks whatever its name: every
+ * filter by owner carries the owner's
  * partition, so the reads and writes by owner and the due read of a node's partitions reach the shards of those
  * partitions alone, and the key stays unique across the shards. A retry's read of a target's parked timers ([parked])
  * asks every shard.

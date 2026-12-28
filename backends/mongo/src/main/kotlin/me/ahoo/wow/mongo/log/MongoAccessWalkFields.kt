@@ -20,12 +20,12 @@ import org.bson.Document
 import org.bson.types.Decimal128
 
 /**
- * The fields of [walk], the `access_walk` of [type]'s registry document (null: the caller names no type), each read as
- * what Wow writes there. One that is missing or holds anything else, as a hand edit or a partial restore leaves it, is
- * refused by its path ([malformed]) instead of failing as a cast that names neither the registry nor the type (#11540).
- * A number is taken by its value, whichever BSON type a shell wrote it as.
+ * The fields of [walk], the `access_walk` of [type]'s registry document, each read as what Wow writes there. One that
+ * is missing or holds anything else, as a hand edit or a partial restore leaves it, is refused by its path
+ * ([malformed]) instead of failing as a cast that names neither the registry nor the type (#11540). A number is taken
+ * by its value, whichever BSON type a shell wrote it as.
  */
-internal class MongoAccessWalkFields(private val walk: Document, private val type: AggregateType?) {
+internal class MongoAccessWalkFields(private val walk: Document, private val type: AggregateType) {
     fun string(name: String): String = optionalString(name) ?: refuse(name, null, STRING)
 
     /** The string [name], null when the field is null or absent. */
@@ -40,16 +40,30 @@ internal class MongoAccessWalkFields(private val walk: Document, private val typ
             ?: refuse(name, value, "an integer from ${range.first} to ${range.last}")
     }
 
-    /** The head of each partition in the document [name], keyed by the partition as Wow writes it (`0`, not `00`). */
+    /**
+     * The head of each partition in the document [name], keyed by the partition as Wow writes it (`0`, not `00`) and in
+     * ascending partition order so [MongoLogAccess.replace]'s order-sensitive document equality can still match it.
+     */
     fun heads(name: String): Map<Int, Long> {
         val heads = walk[name].let { it as? Document ?: refuse(name, it, "a document") }
+        var previous = -1
         return heads.entries.associate { (key, head) ->
             val partition = key.toIntOrNull()?.takeIf { it >= 0 && it.toString() == key } ?: throw malformed(
                 type,
                 "$ACCESS_WALK.$name",
                 "has the key '${key.take(SHOWN)}', which is no partition",
             )
-            partition to (integerOf(head) ?: refuse("$name.$partition", head, "an integer"))
+            if (partition <= previous) {
+                throw malformed(
+                    type,
+                    "$ACCESS_WALK.$name",
+                    "has its partitions out of order (write $name whole with partitions in ascending order)",
+                )
+            }
+            previous = partition
+            val sequence = integerOf(head)?.takeIf { it >= 0L }
+                ?: refuse("$name.$partition", head, "an integer from 0 to ${Long.MAX_VALUE}")
+            partition to sequence
         }
     }
 
@@ -63,16 +77,14 @@ internal class MongoAccessWalkFields(private val walk: Document, private val typ
         private const val SHOWN = 32
 
         /** The refusal of [type]'s access walk for the field at [path], [problem] saying what is wrong with it. */
-        fun malformed(type: AggregateType?, path: String, problem: String): IllegalStateException {
-            val walked = type?.let { " for $it" }.orEmpty()
-            return IllegalStateException(
-                "The registry $REGISTRY holds a malformed access walk$walked: $path $problem. Inspect the document " +
+        fun malformed(type: AggregateType, path: String, problem: String): IllegalStateException =
+            IllegalStateException(
+                "The registry $REGISTRY holds a malformed access walk for $type: $path $problem. Inspect the document " +
                     "that holds it in $REGISTRY and repair the field, or remove $ACCESS_WALK from the document so " +
                     "that a node claims a fresh walk. Prefer the repair, which keeps the walk's epoch: a fresh walk " +
                     "starts again at epoch 1, and does not stamp again a stream that a higher epoch stamped at the " +
                     "same version.",
             )
-        }
 
         /** What is wrong with [value], which is not [expected]: a number by its value, any other by its type alone. */
         fun problemOf(value: Any?, expected: String): String = when (value) {

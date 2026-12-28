@@ -252,6 +252,6 @@ class MongoLogWalkGrantTest {
         const val NOT_WRITABLE_PRIMARY = 10107
 
         /** The codes a plain command's failure is sent again for, each as the server gives it. */
-        val TRANSIENT_CODES = listOf(6, 7, 50, 89, 91, 189, 10107, 11600, 11602, 13435, 13436)
+        val TRANSIENT_CODES = listOf(6, 7, 50, 89, 91, 189, 262, 9001, 10107, 11600, 11602, 13435, 13436)
     }
 }

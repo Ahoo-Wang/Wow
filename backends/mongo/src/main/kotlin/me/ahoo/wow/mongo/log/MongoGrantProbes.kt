@@ -73,11 +73,11 @@ internal class MongoGrantProbes(
         /**
          * The server's codes of a failure that passes, for one the driver throws as a plain command's:
          * `HostUnreachable` (6), `HostNotFound` (7), `MaxTimeMSExpired` (50), `NetworkTimeout` (89),
-         * `ShutdownInProgress` (91), `PrimarySteppedDown` (189), `NotWritablePrimary` (10107),
-         * `InterruptedAtShutdown` (11600), `InterruptedDueToReplStateChange` (11602), `NotPrimaryNoSecondaryOk`
-         * (13435) and `NotPrimaryOrSecondary` (13436).
+         * `ShutdownInProgress` (91), `PrimarySteppedDown` (189), `ExceededTimeLimit` (262), `SocketException` (9001),
+         * `NotWritablePrimary` (10107), `InterruptedAtShutdown` (11600), `InterruptedDueToReplStateChange` (11602),
+         * `NotPrimaryNoSecondaryOk` (13435) and `NotPrimaryOrSecondary` (13436).
          */
-        private val TRANSIENT_CODES = setOf(6, 7, 50, 89, 91, 189, 10107, 11600, 11602, 13435, 13436)
+        private val TRANSIENT_CODES = setOf(6, 7, 50, 89, 91, 189, 262, 9001, 10107, 11600, 11602, 13435, 13436)
 
         /** The labels of a failure that passes, beside those [MongoFailures.isTransient] reads. */
         private val TRANSIENT_LABELS = listOf("ResetPool", "RetryableError")

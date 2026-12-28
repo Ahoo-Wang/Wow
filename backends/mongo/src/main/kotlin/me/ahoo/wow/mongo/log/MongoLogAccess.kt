@@ -292,7 +292,10 @@ internal class MongoLogAccess(
          */
         private const val GRANT_PROBE = "#access-walk-grant"
 
-        /** The attempts of each update of [verifyWalkGrant]: the first and three more, after 700 ms of waits in all. */
+        /**
+         * The attempts of each update of [verifyWalkGrant]: the first and three more, after up to 700 ms of waits in
+         * all (worst case: up to 4 × `operation-timeout` per probe plus waits if each attempt times out).
+         */
         const val DEFAULT_GRANT_PROBE_ATTEMPTS: Int = 4
 
         /** The wait before the second attempt of an update of [verifyWalkGrant]. */
@@ -342,9 +345,9 @@ internal class MongoLogAccess(
 
         /**
          * The walk [document] holds, the `access_walk` of [type]'s registry document: refused by the first field that
-         * is missing or malformed, naming [type] when it is given ([MongoAccessWalkFields]).
+         * is missing or malformed, naming [type] ([MongoAccessWalkFields]).
          */
-        fun walkOf(document: Document, type: AggregateType? = null): AccessWalk {
+        fun walkOf(document: Document, type: AggregateType): AccessWalk {
             val fields = MongoAccessWalkFields(document, type)
             return AccessWalk(
                 schema = fields.string(SCHEMA),

@@ -54,9 +54,10 @@ class MongoAccessWalksTest {
                 completed = true,
                 crossings = 2
             )
-        MongoLogAccess.walkOf(MongoLogAccess.documentOf(walk)).assert().isEqualTo(walk)
+        val type = AggregateType("shop", "order")
+        MongoLogAccess.walkOf(MongoLogAccess.documentOf(walk), type).assert().isEqualTo(walk)
         val begun = AccessWalk.first("region:string", mapOf(0 to 0L))
-        MongoLogAccess.walkOf(MongoLogAccess.documentOf(begun)).assert().isEqualTo(begun)
+        MongoLogAccess.walkOf(MongoLogAccess.documentOf(begun), type).assert().isEqualTo(begun)
     }
 
     @Test
@@ -106,6 +107,7 @@ class MongoAccessWalksTest {
 
     @Test
     fun `walk and claimPoint throw structured format errors naming registry, aggregate type, and missing or malformed field (#11540)`() {
+        val type = AggregateType("shop", "order")
         malformedWalkCases().forEach { (problem, malformed) ->
             refusalsOf(malformed).forEach { refusal ->
                 refusal.message.assert()
@@ -113,10 +115,9 @@ class MongoAccessWalksTest {
                     .contains(problem)
                     .contains("remove access_walk from the document so that a node claims a fresh walk")
             }
-            // Read without its type, a walk is refused by its field all the same.
-            assertThrownBy<IllegalStateException> { MongoLogAccess.walkOf(malformed) }
+            assertThrownBy<IllegalStateException> { MongoLogAccess.walkOf(malformed, type) }
                 .message()
-                .contains("The registry wow_log_aggregate holds a malformed access walk: $problem")
+                .contains("The registry wow_log_aggregate holds a malformed access walk for shop.order: $problem")
         }
 
         refusalsOf("corrupted").forEach { refusal ->
@@ -156,8 +157,11 @@ class MongoAccessWalksTest {
             "access_walk.heads has the key '-1'" to Document(valid).append("heads", Document("-1", 1L)),
             // Wow writes 0: a walk read from 00 would match no replace, and never advance.
             "access_walk.heads has the key '00'" to Document(valid).append("heads", Document("00", 1L)),
+            "access_walk.heads has its partitions out of order" to
+                Document(valid).append("heads", Document("1", 1L).append("0", 9L)),
             "access_walk.heads.0 is of type String" to Document(valid).append("heads", Document("0", "not-a-number")),
             "access_walk.heads.0 is missing" to Document(valid).append("heads", Document("0", null)),
+            "access_walk.heads.0 is -5" to Document(valid).append("heads", Document("0", -5L)),
             "access_walk.heads.0 is 9.5" to Document(valid).append("heads", Document("0", 9.5)),
             "access_walk.cursor is 42" to Document(valid).append("cursor", 42),
             "access_walk.walked is missing" to Document(valid).apply { remove("walked") },
@@ -175,8 +179,12 @@ class MongoAccessWalksTest {
     @Test
     fun `a malformed walk's refusal quotes no more than the start of a key (#11540)`() {
         val heads = Document("k".repeat(1_000), 1L)
+        val type = AggregateType("shop", "order")
         assertThrownBy<IllegalStateException> {
-            MongoLogAccess.walkOf(MongoLogAccess.documentOf(AccessWalk.first("s", emptyMap())).append("heads", heads))
+            MongoLogAccess.walkOf(
+                MongoLogAccess.documentOf(AccessWalk.first("s", emptyMap())).append("heads", heads),
+                type,
+            )
         }.message().contains("'${"k".repeat(32)}'").doesNotContain("k".repeat(33))
     }
 
