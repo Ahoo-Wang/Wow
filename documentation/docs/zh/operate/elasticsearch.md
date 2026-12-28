@@ -247,7 +247,7 @@ curl -X PUT "$ELASTICSEARCH_URL/_index_template/shop-wow-snapshots" \
 ```
 
 - **模板只放布局检查之外的设置：** `number_of_shards`、`number_of_replicas`、`refresh_interval`、`index.mapping.total_fields.limit` 与 `index.mapping.nested_objects.limit` 均不在 Wow 的布局检查范围内，`ddl: auto` 创建 `<name>--1` 时会干净合并这些设置。
-- **副本数与 `refresh_interval` 权衡：** 凡是将 Elasticsearch 作为**唯一快照存储**的聚合（[见上文](#only-snapshot-store)），请保持 `number_of_replicas: 1`（或更高）——设为 `0` 时失去任一数据节点就会导致这些索引不可用（状态读取返回 `503`，节点退出就绪）。将 `number_of_replicas` 设为 `0` 以减半分片数仅适用于可接受重建前短暂不可用的**查询副本**。调高 `refresh_interval`（例如 `"5s"`）可降低高写入查询副本的段合并开销，但会等比例拉长 `refresh: none` 下的检索可见延迟、拉长 `refresh: wait-for` 下的命令等待延迟，并把每刷新间隔 4 批的写入上限等比例压低（`5s` 下从约每秒 1,000 降至约 200 个聚合）。
+- **副本数与 `refresh_interval` 权衡：** 凡是将 Elasticsearch 作为**唯一快照存储**的聚合（[见下文](#only-snapshot-store)），请保持 `number_of_replicas: 1`（或更高）——设为 `0` 时失去任一数据节点就会导致这些索引不可用（状态读取返回 `503`，节点退出就绪）。将 `number_of_replicas` 设为 `0` 以减半分片数仅适用于可接受重建前短暂不可用的**查询副本**。调高 `refresh_interval`（例如 `"5s"`）可降低高写入查询副本的段合并开销，但会等比例拉长 `refresh: none` 下的检索可见延迟、拉长 `refresh: wait-for` 下的命令等待延迟，并把每刷新间隔 4 批的写入上限等比例压低（`5s` 下从约每秒 1,000 降至约 200 个聚合）。
 - **不要覆盖 Wow 声明的设置或映射：** 切勿在模板中将 `index.mapping.ignore_malformed` 设为 `false`，也不要写入与 Wow 冲突的 `mappings`（`dynamic`、`date_detection`、`numeric_detection`、`dynamic_templates` 或系统字段类型）——`ddl: auto` 与 `ddl: validate` 会拒绝布局不符的索引（[索引及其别名](#indices-and-aliases)）。
 - **模板只作用于新建索引：** 修改模板不会影响已有具体索引。如需调整已有快照索引的 `number_of_shards`，请删除 `<name>--1` 并提高其快照代数（[重建](#rebuild)）；`number_of_replicas`、`refresh_interval` 与 `index.mapping.total_fields.limit` 则可直接通过 `PUT /<alias>/_settings` 在线调整。
 

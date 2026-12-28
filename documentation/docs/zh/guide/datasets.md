@@ -84,7 +84,7 @@ outline: deep
 - **以聚合当前状态为准：** 调用方能否读取某行，取决于其**此刻**是否有权读取所属聚合，与该行写入时的历史状态无关。在 ClickHouse 上，属性取自 `<context>__<aggregate>__state` 中该聚合的最新提交，因此所有者转让或属性变更在 Sink 写入后即刻生效。新版本新增的访问属性会在新版 Sink 启动时创建 `access_<name>` 列，待旧节点全部停机后的访问遍历完成盖章（[重放](../operate/replay#access-attributes)）或聚合下次提交后生效。
 - **按聚合全有或全无：** 策略谓词仅基于聚合属性判定（绝不依赖行内业务列），列表、分页、计数与聚合统计看到完全一致的行集。
 - **无属性则不可见：** Sink 尚未写入某聚合的属性前，受策略限制的调用方看不到该聚合的任何行（被授予全量读权限的调用方则可看到全部行）。
-- **服务自身与受信任代码：** 服务以自身身份读取及受信任进程内代码不受访问策略限制，但仍受租户边界约束。
+- **服务自身与受信任代码：** 服务以自身身份（`Caller.service`）读取时绕过访问策略，但仍限定在自身租户内。`NodeQueryApi.trusted()` 不带调用方，会跨**所有**租户读取——向调用方返回结果时必须自行按租户过滤（处理器中的 `SubscriptionContext.queries` 固定在提交所属租户内）。
 - **绑定校验守卫：** ID 列必须为 `String` 类型，且目标聚合须属于本服务。在已知 ClickHouse Sink 表上（[保护](#protection)），绑定该表对应聚合时必须使用 `aggregate_id` 列（指定其他列会被拒绝）。基于受访问策略保护聚合的表（本服务声明了 `accessPolicy(aggregate = …)` 或 Manifest 声明了访问属性）构建数据集时，必须绑定该聚合，否则节点拒绝启动；绑定后仅由承载该聚合的节点提供查询。若数据集文件读取的是本服务某聚合的表，而本节点并不承载该聚合，则无论如何声明都会拒绝启动，因为只有承载它的节点才知道它是否受访问策略保护：请由承载该聚合的节点提供该数据集。未配置访问策略的聚合照常沿用所有者与空间列过滤。
 
 ## 行从哪里来 {#where-the-rows-come-from}
@@ -160,7 +160,7 @@ fun enterpriseDatasetPolicy(): DatasetPolicyResolver = DatasetPolicyResolver { c
 - **行过滤（`rowFilter`）：** 始终与源聚合策略按 `AND` 求交（`DatasetPolicyDecisions.intersect`）。返回 `DatasetPolicyDecision.deny(code)` 会立即拒绝读取（默认返回 `403 wow.auth.forbidden`）。
 - **按列动作（`columnActions`）：** 支持 `ALLOW`、`MASK`（禁止参与过滤/排序；保留静态脱敏形态，否则文本列脱敏为 `***`、非文本列返回 `null`）、`REDACT`（返回 `null` 或省略）与 `DENY`（禁止投影、过滤、排序与聚合）。多条策略合并时严格取更严动作（`DENY > REDACT > MASK > ALLOW`），底层静态敏感度不变；任何指向未知列的非 `ALLOW` 动作均按闭失败拒绝本次读取。
 - **最小分组数（`minGroupCount`）：** 可选 k-匿名最小分组阈值（`>= 1`）。大于 `1` 时，拒绝行级读取（`SINGLE`、`LIST`、`PAGED`、`CURSOR`、`STREAM`）与窗口指标（`TOTAL`、`RUNNING`、`PREVIOUS`、`RANK`），将小于 `minGroupCount` 的 `COUNT` 结果归零为 `0`（`exact: false`），并隐藏命中记录数不足 `minGroupCount` 的 `AGGREGATION` 分组（或未分组汇总行；请将 `minGroupCount` 保持在不大于 `wow.query.budgets.*.count-limit`，或将 `count-limit` 设为 `0`）。存在多个解析器时取所有 `minGroupCount` 的最大值 `max`。
-- **服务身份与受信任读取：** 以服务自身身份（`Caller.service`）发起的读取以及无调用方的受信任进程内读取不会调用 `DatasetPolicyResolver`（绕过第 3 层策略，仍保留租户隔离与静态 schema 脱敏）。
+- **服务身份与受信任读取：** 以服务自身身份（`Caller.service`）发起的读取会绕过 `DatasetPolicyResolver`（第 3 层），但仍限定在自身租户内并保留静态 schema 脱敏。`NodeQueryApi.trusted()` 不带调用方，绕过第 3 层并跨**所有**租户读取（必须自行按租户过滤；除非显式调用 `revealed()`，静态脱敏仍然生效；处理器中的 `SubscriptionContext.queries` 固定在提交所属租户内）。
 
 ## 查询它 {#query-it}
 
@@ -178,7 +178,7 @@ fun enterpriseDatasetPolicy(): DatasetPolicyResolver = DatasetPolicyResolver { c
 
 ## 订阅分析目录 {#subscribe-to-an-analytics-catalog}
 
-需要关联多个服务数仓表、或由分析师评审发布而无需发版的数据集，应交由**分析目录**管理：分析目录将每个版本发布为 ClickHouse 视图（[数据集与分析目录](../data/datasets)）。具备 `wow-clickhouse` 数据集后端且已连接至目录所在 ClickHouse 数仓（拥有已发布视图 `SELECT` 权限）的服务，引入 `me.ahoo.wow:wow-analytics-catalog-client`*（10.0 中为实验性）*并开启 `wow.query.dataset.catalog.enabled: true`，即可在本地同步并提供目录发布的数据集（仅配置 PostgreSQL 数据集后端的节点会拒绝 ClickHouse 目录发布）：
+需要关联多个服务数仓表、或由分析师评审发布而无需发版的数据集，应交由**分析目录**管理：分析目录将每个版本发布为 ClickHouse 视图（[数据集与分析目录](../data/datasets)）。具备 `wow-clickhouse` 数据集后端且已连接至目录所在 ClickHouse 数仓（拥有 `wow_datasets` 及已发布视图底层源表的 `SELECT` 权限）的服务，引入 `me.ahoo.wow:wow-analytics-catalog-client`*（10.0 中为实验性）*并开启 `wow.query.dataset.catalog.enabled: true`，即可在本地同步并提供目录发布的数据集（仅配置 PostgreSQL 数据集后端的节点会拒绝 ClickHouse 目录发布）：
 
 <!-- sample: fragment -->
 
