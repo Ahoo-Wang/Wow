@@ -147,7 +147,7 @@ class ImportCoverageTest {
                 streams.first().copy(id = "other-1", aggregateId = other, createTime = START + 1_000),
         )
         val options = CoverageOptions(lookbackMillis = LOOKBACK, marginMillis = 0)
-        ImportCoverage(target, NineXExample.plan, { log }, checkpoints, options, { printed += it })
+        ImportCoverage(target, NineXExample.plan, { log }, checkpoints, options, { printed += it }, clock = { now })
             .check(order).missing.assert().isEqualTo(2)
         printed.assert().contains(
             "MISSING example-service.order $id v4: 9.x stream ${streams.last().id} (command replaced-" +
@@ -240,7 +240,7 @@ class ImportCoverageTest {
             val v3Mismatched = streams[2].copy(commandId = "different-v3-command")
             val target = InMemoryNineXEventSource(listOf(streams[0], streams[1], v3Mismatched, streams[3]))
             val options = CoverageOptions(pageSize = 1, lookbackMillis = LOOKBACK, marginMillis = 0, restart = true)
-            ImportCoverage(target, NineXExample.plan, { log }, checkpoints, options, { printed += it })
+            ImportCoverage(target, NineXExample.plan, { log }, checkpoints, options, { printed += it }, clock = { now })
                 .check(order).also {
                     it.passed.assert().isTrue()
                     it.instances.assert().isEqualTo(1)
@@ -259,7 +259,15 @@ class ImportCoverageTest {
         var checks = 0
         // 3 streams in window -> 3 stops while paging source (pageSize = 1), 4th stop fires between log-check batches.
         val stopped = runCatching {
-            ImportCoverage(source, NineXExample.plan, { log }, checkpoints, options, { printed += it }) {
+            ImportCoverage(
+                source,
+                NineXExample.plan,
+                { log },
+                checkpoints,
+                options,
+                { printed += it },
+                clock = { now },
+            ) {
                 checks++
                 checks < 4
             }.check(order)
@@ -358,8 +366,15 @@ class ImportCoverageTest {
             }
         }
         val options = CoverageOptions(pageSize = 1, lookbackMillis = LOOKBACK, marginMillis = 0)
-        ImportCoverage(copying, NineXExample.plan, { counting }, checkpoints, options, { printed += it })
-            .check(order).passed.assert().isTrue()
+        ImportCoverage(
+            copying,
+            NineXExample.plan,
+            { counting },
+            checkpoints,
+            options,
+            { printed += it },
+            clock = { now },
+        ).check(order).passed.assert().isTrue()
         read.size.assert().isEqualTo(4)
         heldAtLookup.assert().isEqualTo(0)
     }

@@ -241,6 +241,7 @@ configurations.matching { it.isCanBeResolved && !it.isCanBeConsumed && it.name !
 - **客户端与服务同步升级：** 同步升级 `wow-client`、`@ahoo-wang/wow-client` 与对端调用方，保持 HTTP problem 格式、请求头与查询响应一致（[HTTP API](../reference/http)、[安全](./security)）。
 - **核查 `wow.*` 配置项：** 未知 `wow.*` 键会在启动时快速失败；请对照[配置项](../reference/configuration)与 [Kubernetes](./kubernetes) 更新 `application.yaml`、Helm 配置值与环境变量。
 - **对齐 CoSec 与网关版本：** 确认 CoSec 与前置网关满足 10.0.0 正式版要求（[保护部署安全](./security)、[更长的聚合 ID](#longer-aggregate-ids)）。
+- **显式设置 `server.request.header.forwarded.strategy`：** 自 `10.0.0-rc.33` 起（`10.0.0-rc.32` 及之前默认为 `web-server`），宿主将 `server.request.header.forwarded.strategy` 默认为 `none`；在开发模式之外且开启客户端事实时，若应用既未配置 `server.request.header.forwarded.strategy` 也未配置已弃用的 `server.forward-headers-strategy`，启动时会输出 `WARN` 日志。部署在会覆盖 `X-Forwarded-For` 的受信网关之后的服务必须显式设置 `server.request.header.forwarded.strategy: web-server`（不要使用 CoSec 拒绝的 `framework`），避免追加式事件日志永久记录网关 IP 作为 `remote_ip`；直接对外提供服务的节点请显式设置 `server.request.header.forwarded.strategy: none` 以消除告警（[记录客户端地址](./security#record-the-client-address)）。
 
 ### 跨服务的固定租户 {#a-fixed-tenant-across-services}
 

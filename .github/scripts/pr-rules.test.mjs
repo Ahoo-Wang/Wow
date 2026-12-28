@@ -663,6 +663,13 @@ test('frozen/<x.Y.0>/ samples cannot be changed, renamed or removed once base is
   const flatGolden = 'core/runtime/src/test/resources/frozen/runtime-wire.json';
   const nextSample =
     'core/runtime/src/test/resources/frozen/10.1.0/runtime-wire.json';
+  const tsGolden =
+    'typescript/wow-view-engine/test/fixtures/frozen/10.0.0/record-view.json';
+
+  assert.ok(
+    TRACKED.includes(tsGolden),
+    `${tsGolden} is tracked under frozen/10.0.0/`,
+  );
 
   const rows = [
     // Changed, renamed, removed under frozen/10.0.0/: allowed on 10.0.0-rc.32, refused on 10.0.0 & 10.1.0-alpha.1.
@@ -670,6 +677,9 @@ test('frozen/<x.Y.0>/ samples cannot be changed, renamed or removed once base is
     [{ filename: sample, status: 'modified' }, '10.0.0', 1],
     [{ filename: sample, status: 'modified' }, '10.0.1', 1],
     [{ filename: sample, status: 'modified' }, '10.1.0-alpha.1', 1],
+    [{ filename: tsGolden, status: 'modified' }, '10.0.0-rc.32', 0],
+    [{ filename: tsGolden, status: 'modified' }, '10.0.0', 1],
+    [{ filename: tsGolden, status: 'removed' }, '10.1.0-alpha.1', 1],
     [
       { filename: renamedInside, previous_filename: sample, status: 'renamed' },
       '10.0.0-rc.32',

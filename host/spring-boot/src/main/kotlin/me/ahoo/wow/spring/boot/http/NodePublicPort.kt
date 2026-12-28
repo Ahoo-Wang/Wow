@@ -174,10 +174,12 @@ internal class NodePublicPort {
     @InternalWowApi
     fun wowHttpOptions(
         properties: WowProperties,
+        development: DevelopmentMode,
         environment: Environment,
         contracts: ObjectProvider<ContractDirectory>,
     ): WowHttpOptions {
-        logger.info { ForwardHeadersEnvironmentPostProcessor.clientAddressNotice(environment) }
+        val clientFacts = properties.http.clientFacts.enabled
+        ForwardHeadersEnvironmentPostProcessor.logClientAddressNotice(logger, environment, development, clientFacts)
         contracts.ifAvailable?.let { directory -> warnUndeclared(properties.http, directory) }
         return configured("wow.http") { properties.http.toOptions() }
     }
