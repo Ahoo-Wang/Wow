@@ -14,9 +14,11 @@
 package me.ahoo.wow.runtime.sink
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.RequestFacts
@@ -51,6 +53,7 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
+import me.ahoo.wow.spi.read.StateMasks
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.sink.StateSink
 import me.ahoo.wow.spi.state.StateEventRecord
@@ -67,8 +70,10 @@ import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.JsonNode
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The transport sink over an in-memory transport (design 04 §4, decisions D45, D58, D135): one subscription per published
@@ -562,20 +567,50 @@ class PublishedSinksTest {
     @Test
     fun `the transport sink batches waiting records into one broker send and isolates a single refused record`(): Unit =
         runBlocking {
-            val gate = CompletableDeferred<Unit>()
+            val gates = List(TopicSink.DEFAULT_WRITES_IN_FLIGHT) { CompletableDeferred<Unit>() }
             val batches = CopyOnWriteArrayList<List<String>>()
             val gated = object : TopicProducer {
                 override suspend fun send(topic: String, messages: List<TopicMessage>) {
                     val keys = messages.map { EnvelopeCodec.stateEventOf(it.value).id }
                     batches += keys
-                    if (!gate.isCompleted) {
-                        gate.await()
+                    val slot = keys.singleOrNull()
+                        ?.removePrefix("shop.order/t/first-")
+                        ?.substringBefore('@')
+                        ?.toIntOrNull()
+                        ?.minus(1)
+                    if (slot != null && slot in gates.indices) {
+                        gates[slot].await()
                     }
                     require(keys.none { it.startsWith("shop.order/t/bad@") }) { "record too large" }
                     topics.send(topic, messages)
                 }
             }
-            val node = node(gated)
+            // Count every order record built by SinkSubscription right before it submits to SinkWrites (#11344).
+            val built = AtomicInteger()
+            val trackingMasks = PublicationMasks(
+                object : StateMasks {
+                    override fun stateMaskOf(type: AggregateType, revealsDisplay: Boolean): ((JsonNode) -> JsonNode?)? =
+                        if (type == ORDER) {
+                            {
+                                built.incrementAndGet()
+                                null
+                            }
+                        } else {
+                            null
+                        }
+
+                    override fun eventMaskOf(
+                        type: AggregateType,
+                        event: String,
+                        revealsDisplay: Boolean,
+                    ): ((JsonNode) -> JsonNode?)? = null
+                },
+                displayShared = true,
+            )
+            val node = node(
+                gated,
+                PublishedSinks.topics(manifest, gated, trackingMasks, PARTITIONS, topicPrefix = "dev.").factory,
+            )
             node.start()
             // Fill every concurrent committer slot so subsequent orders queue together into a multi-record batch.
             val initial = (1..TopicSink.DEFAULT_WRITES_IN_FLIGHT).map { "first-$it" }
@@ -584,14 +619,22 @@ class PublishedSinksTest {
                 eventually { batches.any { batch -> batch.any { it.startsWith("shop.order/t/$id@") } } }
             }
             // While all in-flight writes are held, queue multiple aggregates including one that will fail.
-            listOf("ok-1", "bad", "ok-2", "ok-3").forEach { node.place(it) }
-            // Give lanes a moment to queue behind the in-flight sends, then release.
+            val queued = listOf("ok-1", "bad", "ok-2", "ok-3")
+            queued.forEach { node.place(it) }
+            // Wait until the sink workers have actually built and queued all four records behind the held sends.
             eventually {
-                backends.opened.getValue(SHOP).log.head(0)?.let { h0 ->
-                    backends.opened.getValue(SHOP).log.head(1)?.let { h1 -> h0 + h1 >= initial.size + 4 }
-                } == true
+                built.get() >= initial.size + queued.size &&
+                    node.context(SHOP).subscriptions.positions()
+                        .filter { it.subscription == "wow.transport-sink.order" }
+                        .sumOf { it.inFlight } == initial.size + queued.size
             }
-            gate.complete(Unit)
+            // Allow the non-suspending SinkWrites.submit calls after stateMaskOf to enqueue before freeing one slot.
+            delay(20.milliseconds)
+            val beforeRelease = batches.size
+            // Free one committer slot first so it drains the waiting records together into a single multi-record batch.
+            gates.first().complete(Unit)
+            eventually { batches.size > beforeRelease }
+            gates.drop(1).forEach { it.complete(Unit) }
             // All good aggregates succeed and are published; only the bad aggregate is parked.
             eventually {
                 records("dev.wow.shop.order.state").map { it.ref.id }.toSet() ==

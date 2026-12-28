@@ -158,8 +158,12 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
             if (outage) {
                 awaitUntil { status("new").status == TimerStatus.PARKED }
                 runner.stopPartition(0)
+                testScheduler.runCurrent()
+                val idleRounds = loops.single().rounds
                 clock.advance(1.hours)
                 testScheduler.advanceTimeBy(1.hours)
+                // Idle loop suspends until a partition arrives instead of polling every pollInterval (#11354).
+                loops.single().rounds.assert().isEqualTo(idleRounds)
                 entry().assert().isNull()
                 ledgerDown = false
             }

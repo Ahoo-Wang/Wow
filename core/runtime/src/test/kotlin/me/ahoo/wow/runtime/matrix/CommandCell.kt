@@ -384,7 +384,7 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
         val given = WowJson.mapper.valueToTree<ObjectNode>(sent.gives)
         val missing = given.properties().map { it.key }.firstOrNull { held.get(it) != given.get(it) }
         return when {
-            missing != null -> CommandAnswer.CommittedWithout(missing)
+            missing != null -> CommandAnswer.ValueSkipped(missing)
             here -> CommandAnswer.CommittedBySender
             else -> CommandAnswer.Committed
         }

@@ -112,6 +112,12 @@ sealed interface SelfLogAnswer {
     data object Delivered : SelfLogAnswer
 
     /**
+     * The node succeeded while skipping [detail] (an explicitly retired event, or a new defaulted event field on an
+     * older node of N): permitted ONLY for those cases (Art. 10).
+     */
+    data class ValueSkipped(val detail: String) : SelfLogAnswer
+
+    /**
      * The node failed visibly without silently dropping a commit: the command answered FAILED to its caller (naming
      * the unreadable event and committing nothing), or the own-context subscription parked the aggregate.
      */

@@ -105,11 +105,17 @@ class TimerLoop(
     }
 
     /**
-     * One round: flushes, polls once [polledAt] is a poll interval past, dispatches what is due, then waits for the next
-     * due timer, the next poll or a wake-up; returns when it last polled.
+     * One round: flushes, suspends until a wake-up when no runner owns a partition, otherwise polls once [polledAt] is
+     * a poll interval past, dispatches what is due, then waits for the next due timer, the next poll or a wake-up;
+     * returns when it last polled (or null when it slept idle so the next partition starts with an immediate poll).
      */
-    private suspend fun round(polledAt: TimeMark?): TimeMark {
+    private suspend fun round(polledAt: TimeMark?): TimeMark? {
         runners.forEach { it.flush() }
+        if (runners.none { it.hasPartitions() }) {
+            runners.forEach { it.forgetFailuresIfIdle() }
+            wake.receive()
+            return null
+        }
         var polled = polledAt
         if (polled == null || polled.elapsedNow() >= options.pollInterval) {
             poll()

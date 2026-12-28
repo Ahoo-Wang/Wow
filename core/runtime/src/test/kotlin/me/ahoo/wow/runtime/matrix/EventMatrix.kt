@@ -99,6 +99,12 @@ sealed interface EventAnswer {
     data object Delivered : EventAnswer
 
     /**
+     * Every committed event reached the consumer as promised, except [skipped] values (explicitly retired events, or
+     * new defaulted event fields an older consumer on N does not declare): permitted ONLY for those cases (Art. 10).
+     */
+    data class ValueSkipped(val skipped: List<String>) : EventAnswer
+
+    /**
      * The consumer parked an aggregate, saying why, and, once it held contract N+1 and the operator retried the
      * entry, [retried]: delivered, or parked again, when its event class carries no upgrade that reads it.
      */

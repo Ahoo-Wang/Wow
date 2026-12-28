@@ -156,6 +156,9 @@ class TimerRunner(
     /** The partitions whose timers this runner sends now. */
     val partitions: Set<Int> get() = parts.keys.toSortedSet()
 
+    /** Whether this runner currently owns at least one partition. */
+    internal fun hasPartitions(): Boolean = parts.isNotEmpty()
+
     /** Starts sending the timers of [partition], which the node has just acquired; nothing when it does already. */
     override suspend fun startPartition(partition: Int) {
         parts.computeIfAbsent(partition) { TimerPart(it, loop, timeSource) }

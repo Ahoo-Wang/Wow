@@ -43,8 +43,10 @@ import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.wait.ResultCodes
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.hours
@@ -172,7 +174,7 @@ internal class SelfLogCell(private val row: SelfLogRow, private val column: Self
             ?: return SelfLogAnswer.Altered("n1 committed without calling decide")
         if (row == SelfLogRow.RETIRED) {
             return if (seen.items.isEmpty()) {
-                SelfLogAnswer.Lost("n1 skipped retired ${SelfLogVersions.ITEM_ADDED}@1")
+                SelfLogAnswer.ValueSkipped("n1 skipped retired ${SelfLogVersions.ITEM_ADDED}@1")
             } else {
                 SelfLogAnswer.Altered("retired n1 unexpectedly saw ${seen.items}")
             }
@@ -188,7 +190,7 @@ internal class SelfLogCell(private val row: SelfLogRow, private val column: Self
         if (decoded != listOf(promisedEvent)) {
             return SelfLogAnswer.Altered("n1 evolved $decoded, promised [$promisedEvent]")
         }
-        return SelfLogAnswer.Delivered
+        return skippedFields(ref, decoded, "n1") ?: SelfLogAnswer.Delivered
     }
 
     /**
@@ -239,7 +241,7 @@ internal class SelfLogCell(private val row: SelfLogRow, private val column: Self
                 "onMarked saw ${markedSeen.last()}, expected ${expectedState + "mark:$SENTINEL"}"
             )
         }
-        return SelfLogAnswer.Delivered
+        return skippedFields(ref, nonSentinel.map { it.first }, "n subscription") ?: SelfLogAnswer.Delivered
     }
 
     /** N commits `ItemAdded(1)` + sentinel; a node of N+1 runs an own-context projection over the shared log. */
@@ -269,7 +271,7 @@ internal class SelfLogCell(private val row: SelfLogRow, private val column: Self
         val nonSentinel = received.filterNot { it.first == SelfLogEvent.Marked(SENTINEL) }
         if (row == SelfLogRow.RETIRED) {
             return if (nonSentinel.isEmpty()) {
-                SelfLogAnswer.Lost("n1 subscription skipped retired ${SelfLogVersions.ITEM_ADDED}@1")
+                SelfLogAnswer.ValueSkipped("n1 subscription skipped retired ${SelfLogVersions.ITEM_ADDED}@1")
             } else {
                 SelfLogAnswer.Altered("retired n1 subscription unexpectedly received $nonSentinel")
             }
@@ -285,7 +287,7 @@ internal class SelfLogCell(private val row: SelfLogRow, private val column: Self
         if (row.changesStateSchema && state.label != "v2:1") {
             return SelfLogAnswer.Altered("n1 handler saw label=${state.label}, expected v2:1")
         }
-        return SelfLogAnswer.Delivered
+        return skippedFields(ref, nonSentinel.map { it.first }, "n1 subscription") ?: SelfLogAnswer.Delivered
     }
 
     /**
@@ -441,23 +443,7 @@ internal class SelfLogCell(private val row: SelfLogRow, private val column: Self
     ): SelfLogAnswer {
         val logVersion = backends.backends(CART.context).log.read(ref).toList().size
         if (result.status == CommandResult.Status.FAILED) {
-            val error = result.error
-                ?: return SelfLogAnswer.Altered("command failed without error payload: $result")
-            if (error.code != ResultCodes.FAILED) {
-                return SelfLogAnswer.Altered("expected ${ResultCodes.FAILED}, got ${error.code}: ${error.message}")
-            }
-            if (logVersion != expectedVersion) {
-                return SelfLogAnswer.Altered("failed command still changed log version $expectedVersion -> $logVersion")
-            }
-            val unread = SelfLogVersions.unreadByN(row)
-            if (unread != null) {
-                val (name, revision) = unread
-                val msg = error.message
-                if (!msg.contains(name) || !msg.contains("revision $revision") || !msg.contains("committed nothing")) {
-                    return SelfLogAnswer.Altered("failure message did not name unreadable $name@$revision: $msg")
-                }
-            }
-            return SelfLogAnswer.FailedVisibly
+            return checkNFailedDecision(result, expectedVersion, logVersion)
         }
         if (result.status != CommandResult.Status.SUCCEEDED) {
             return SelfLogAnswer.Altered("unexpected command status: $result")
@@ -471,7 +457,63 @@ internal class SelfLogCell(private val row: SelfLogRow, private val column: Self
         if (seen.items != expectedItems) {
             return SelfLogAnswer.Lost("N decided on stale/incomplete state ${seen.items}, expected $expectedItems")
         }
-        return SelfLogAnswer.Delivered
+        return skippedFields(ref, recorder.evolved, "n") ?: SelfLogAnswer.Delivered
+    }
+
+    private fun checkNFailedDecision(
+        result: CommandResult,
+        expectedVersion: Int,
+        logVersion: Int,
+    ): SelfLogAnswer {
+        val error = result.error
+            ?: return SelfLogAnswer.Altered("command failed without error payload: $result")
+        if (error.code != ResultCodes.FAILED) {
+            return SelfLogAnswer.Altered("expected ${ResultCodes.FAILED}, got ${error.code}: ${error.message}")
+        }
+        if (logVersion != expectedVersion) {
+            return SelfLogAnswer.Altered("failed command still changed log version $expectedVersion -> $logVersion")
+        }
+        val unread = SelfLogVersions.unreadByN(row)
+        if (unread != null) {
+            val (name, revision) = unread
+            val msg = error.message
+            if (!msg.contains(name) || !msg.contains("revision $revision") || !msg.contains("committed nothing")) {
+                return SelfLogAnswer.Altered("failure message did not name unreadable $name@$revision: $msg")
+            }
+        }
+        return SelfLogAnswer.FailedVisibly
+    }
+
+    /**
+     * Compares every non-null field stored in [ref]'s log events against the corresponding [decoded] event; returns
+     * [SelfLogAnswer.ValueSkipped] naming the first field omitted by the reader, or null when every stored field was
+     * preserved.
+     */
+    private suspend fun skippedFields(
+        ref: AggregateRef,
+        decoded: List<SelfLogEvent>,
+        who: String,
+    ): SelfLogAnswer.ValueSkipped? {
+        val byN = decoded.associateBy { it.n }
+        val streams = backends.backends(CART.context).log.read(ref).toList()
+        for (stream in streams) {
+            for (stored in stream.events) {
+                val storedTree = WowJson.mapper.readTree(stored.body) as? ObjectNode ?: continue
+                val n = storedTree.get("n")?.asInt() ?: continue
+                val received = byN[n] ?: continue
+                val receivedTree = WowJson.mapper.valueToTree<ObjectNode>(received)
+                val missing = storedTree.properties()
+                    .filter { !it.value.isNull && !receivedTree.has(it.key) }
+                    .map { it.key }
+                    .sorted()
+                    .firstOrNull()
+                if (missing != null) {
+                    val detail = "$who skipped field $missing of ${stored.name}@${stored.revision}"
+                    return SelfLogAnswer.ValueSkipped(detail)
+                }
+            }
+        }
+        return null
     }
 
     private fun combine(first: SelfLogAnswer, second: SelfLogAnswer): SelfLogAnswer = when {

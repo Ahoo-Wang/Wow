@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.matrix
 
 import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
@@ -78,12 +79,26 @@ class CommandMatrixTest {
     @Test
     fun `the known differences name existing cells, each once, each a difference`() = matrix.checkKnown()
 
+    @Test
+    fun `only the permitted scheduled-command case may answer ValueSkipped`() {
+        val skipping = CommandRow.entries.flatMap { row ->
+            CommandColumn.entries
+                .filter { outOfContract(row) == null && expected(row, it).expectsValueSkipped() }
+                .map { row to it }
+        }
+        skipping.assert().containsExactly(CommandRow.ADDED_NULLABLE_GIVEN to CommandColumn.SCHEDULE_N1_N)
+    }
+
     /** What a cell is held to: [answer] exactly. */
     private sealed interface Expected {
         fun passes(answer: CommandAnswer): Boolean
 
+        fun expectsValueSkipped(): Boolean
+
         data class Exactly(val answer: CommandAnswer) : Expected {
             override fun passes(answer: CommandAnswer) = answer == this.answer
+
+            override fun expectsValueSkipped(): Boolean = answer is CommandAnswer.ValueSkipped
         }
     }
 
@@ -94,8 +109,8 @@ class CommandMatrixTest {
         private val UNHANDLED = Expected.Exactly(CommandAnswer.Refused(FrameworkCodes.COMMAND_UNHANDLED))
         private val SCHEDULE_REFUSES = Expected.Exactly(CommandAnswer.Refused(CommandCell.SCHEDULE_REFUSAL))
 
-        /** A timer a node of N fires, its stored command read leniently, commits without the `note` N+1 gave. */
-        private val WITHOUT_NOTE = Expected.Exactly(CommandAnswer.CommittedWithout("note"))
+        /** A timer a node of N fires, its stored command read leniently, commits skipping the `note` N+1 gave. */
+        private val WITHOUT_NOTE = Expected.Exactly(CommandAnswer.ValueSkipped("note"))
 
         /** A forward the owner refused for a type it does not know degrades to running on the sender's node. */
         private val BY_SENDER = Expected.Exactly(CommandAnswer.CommittedBySender)
