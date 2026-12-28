@@ -59,6 +59,7 @@ class LogOnlyCatchRulesTest {
             "$file (badCustomLoggerAndVal): 1 log-only/silent catch(es), expected 0",
             "$file (badEmpty): 1 log-only/silent catch(es), expected 0",
             "$file (badIfElseLogEmptyList): 1 log-only/silent catch(es), expected 0",
+            "$file (badLogAndEmptyFlow): 1 log-only/silent catch(es), expected 0",
             "$file (badLogAndNullFallback): 1 log-only/silent catch(es), expected 0",
             "$file (badLogOnly): 1 log-only/silent catch(es), expected 0",
             "$file (badLogWithFatalAndActive): 1 log-only/silent catch(es), expected 0",
@@ -251,6 +252,16 @@ class LogOnlyCatchRulesTest {
                 } catch (e: Exception) {
                     this.logger.debug(e) { "falling back" }
                     null
+                }
+
+                fun badLogAndEmptyFlow(): Any {
+                    try {
+                        parse()
+                    } catch (_: IllegalStateException) {
+                        logger.warn { "falling back to empty flow" }
+                        return emptyFlow()
+                    }
+                    return Unit
                 }
 
                 fun goodRethrow() {
