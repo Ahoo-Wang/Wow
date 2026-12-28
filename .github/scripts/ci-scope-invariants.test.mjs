@@ -6,10 +6,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { scopes, unitPackages } from './ci-scope.mjs';
+import {
+  EXEMPT_CI_SCRIPTS,
+  isExemptCiScript,
+  jvmShards,
+  scopes,
+  unitPackages,
+} from './ci-scope.mjs';
 import { workflowJobs } from './test-support/workflow-jobs.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -160,13 +166,17 @@ test('every Gradle build of its own starts a job of ci.yml that names it', () =>
   assert.deepEqual(jobsOf('test/newthing'), []);
 });
 
-test('every path under .github/scripts/ turns every scope on, including fixtures, nested scripts and .sh scripts (#8214)', () => {
+test('non-exempt paths under .github/scripts/ turn every scope on, including nested scripts and .sh scripts (#8214)', () => {
   for (const path of [
-    '.github/scripts/fixtures/l3-equal-rounds.json',
     '.github/scripts/tools/x.mjs',
     '.github/scripts/gradle-forget-missing.sh',
     '.github/scripts/pr-safety.sh',
-    '.github/scripts/bench-calibration.test.mjs',
+    '.github/scripts/workflow-images.test.mjs',
+    '.github/scripts/test-support/workflow-jobs.mjs',
+    '.github/scripts/docs-samples.mjs',
+    '.github/scripts/docs-layout.mjs',
+    '.github/scripts/size-budget.mjs',
+    '.github/scripts/symbol-index.mjs',
   ])
     assert.ok(everyScopeOn(path), path);
   for (const path of [
@@ -177,12 +187,142 @@ test('every path under .github/scripts/ turns every scope on, including fixtures
     assert.ok(everyScopeOff(path), path);
 });
 
-test('every tracked file under .github/scripts/ turns every scope on (#8214)', () => {
+test('every tracked file under .github/scripts/ either fails safe to every scope or is an exempt non-JVM script (#8214)', () => {
   const files = tracked('.github/scripts');
   assert.ok(
     files.length >= 30,
     `only ${files.length} tracked files under .github/scripts; git ls-files scan broke`,
   );
-  const missed = files.filter(file => !everyScopeOn(file));
-  assert.deepEqual(missed, []);
+  const fileSet = new Set(files);
+  const missingExempt = [...EXEMPT_CI_SCRIPTS].filter(f => !fileSet.has(f));
+  assert.deepEqual(
+    missingExempt,
+    [],
+    'EXEMPT_CI_SCRIPTS names nonexistent tracked files',
+  );
+
+  for (const file of files) {
+    if (isExemptCiScript(file)) {
+      const result = scopes([file]);
+      assert.equal(result.jvm, false, `exempt script ${file} turned on jvm`);
+      assert.equal(
+        result.typescript,
+        file.endsWith('.mjs'),
+        `exempt script ${file} typescript scope mismatch`,
+      );
+      assert.deepEqual(
+        jvmShards([file]),
+        { checkShards: [], integrationShards: [] },
+        `exempt script ${file} selected JVM shards`,
+      );
+      assert.ok(
+        !file.endsWith('.sh'),
+        `shell script ${file} must not be exempt`,
+      );
+    } else {
+      assert.ok(
+        everyScopeOn(file),
+        `non-exempt script ${file} must turn every scope on`,
+      );
+    }
+  }
+});
+
+test('no exempt .github/scripts file is reachable from a gated ci.yml job, scope, or repo code', () => {
+  const files = tracked('.github/scripts');
+  const fileSet = new Set(files);
+  const stripComments = text =>
+    text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+
+  const deps = new Map();
+  for (const file of files) {
+    const source = stripComments(readFileSync(join(ROOT, file), 'utf8'));
+    const next = new Set();
+    for (const [, rel] of source.matchAll(
+      /(?:from|import)\s+['"](\.[^'"]+)['"]/g,
+    )) {
+      const target = posix.normalize(posix.join(posix.dirname(file), rel));
+      if (fileSet.has(target)) next.add(target);
+    }
+    for (const [, rel] of source.matchAll(
+      /new URL\(['"](\.[^'"]+)['"],\s*import\.meta\.url\)/g,
+    )) {
+      const target = posix.normalize(posix.join(posix.dirname(file), rel));
+      if (fileSet.has(target)) next.add(target);
+    }
+    for (const [, name] of source.matchAll(/\.github\/scripts\/([\w./-]+)/g)) {
+      const target = `.github/scripts/${name}`;
+      if (target !== file && fileSet.has(target)) next.add(target);
+    }
+    deps.set(file, [...next]);
+  }
+
+  // Seeds: every conditional ci.yml job (anything with an `if:`), plus `scope`.
+  // Always-on jobs (`ci-scripts`, `docs-layout`) run on every PR regardless of scope.
+  const jobs = workflowJobs('ci.yml');
+  const seeds = new Set();
+  for (const [name, { body }] of Object.entries(jobs)) {
+    const hasIf = /^ {4}if:/m.test(body);
+    if (!hasIf && name !== 'scope') continue;
+    const uncommented = body.replace(/#.*$/gm, '');
+    for (const [, scriptName] of uncommented.matchAll(
+      /\.github\/scripts\/([\w./-]+)/g,
+    )) {
+      const target = `.github/scripts/${scriptName}`;
+      if (fileSet.has(target)) seeds.add(target);
+    }
+  }
+  // Seeds from non-.github/scripts code (TypeScript packages, VitePress docs, examples, platform, Gradle).
+  const codeFiles = tracked(
+    'typescript',
+    'documentation',
+    'examples',
+    'platform',
+    '*.gradle.kts',
+  ).filter(file => /\.(?:[cm]?[jt]sx?|gradle\.kts)$/.test(file));
+  for (const file of codeFiles) {
+    const source = stripComments(readFileSync(join(ROOT, file), 'utf8'));
+    for (const [, scriptName] of source.matchAll(
+      /\.github\/scripts\/([\w./-]+)/g,
+    )) {
+      const target = `.github/scripts/${scriptName}`;
+      if (fileSet.has(target)) seeds.add(target);
+    }
+  }
+
+  const reachable = new Set();
+  const queue = [...seeds];
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    if (reachable.has(cur)) continue;
+    reachable.add(cur);
+    for (const dep of deps.get(cur) ?? []) {
+      if (!reachable.has(dep)) queue.push(dep);
+    }
+  }
+
+  // Controls: confirm the reachability scan catches real gated dependencies.
+  for (const control of [
+    '.github/scripts/ci-scope.mjs',
+    '.github/scripts/workflow-images.test.mjs',
+    '.github/scripts/test-support/workflow-jobs.mjs',
+    '.github/scripts/docs-samples.mjs',
+    '.github/scripts/docs-layout.mjs',
+    '.github/scripts/size-budget.mjs',
+    '.github/scripts/symbol-index.mjs',
+  ]) {
+    assert.ok(
+      reachable.has(control),
+      `reachability scan control missed ${control}`,
+    );
+  }
+
+  const violations = files.filter(
+    file => isExemptCiScript(file) && reachable.has(file),
+  );
+  assert.deepEqual(
+    violations,
+    [],
+    'exempt .github/scripts files must never be reachable from gated ci.yml jobs or repo code',
+  );
 });

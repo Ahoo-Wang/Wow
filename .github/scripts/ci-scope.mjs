@@ -58,17 +58,85 @@ const PACKAGE = 'package';
 // Wow modules, their tests and spikes, the examples (the eShop and
 // the quickstart), the end-to-end benchmark (test/benchmarks, D224; not its README or
 // reports), the migration rehearsal's host and scripts (test/migration-rehearsal), the platform
-// they import, the coverage reports ci.yml uploads (test/code-coverage-report:
+// JVM modules they import (excluding the frontend consoles and console-kit, which are not
+// Gradle projects and have their own console jobs; their READMEs run the lightweight
+// `architecture` job instead), the coverage reports ci.yml uploads (test/code-coverage-report:
 // coverageReport), and the root build and Gradle configuration every module
-// reads. Also every packaged file of the wow-service chart (Chart.yaml,
-// values.yaml, values.schema.json, .helmignore, README.md, templates/** — zipped
-// into the Gradle plugin by compiler/gradle-plugin/wow-service-chart.gradle.kts
+// reads. `examples/eshop/web/` stays in JVM_PATH only so ci.yml's `web` output
+// (`jvm || sdk`) runs eshop-web and eshop-web-e2e without changing ci.yml;
+// `jvmShards()` skips JVM shards for it (except READMEs). Also every packaged file of the
+// wow-service chart (Chart.yaml, values.yaml, values.schema.json, .helmignore, README.md,
+// templates/** — zipped into the Gradle plugin by compiler/gradle-plugin/wow-service-chart.gradle.kts
 // and checked by KubernetesChartTest and KubernetesManifestsFunctionalTest),
 // plus tests/deployment_test.yaml (read by core/runtime's ChartGracePeriodTest),
 // so a change to any of them runs the JVM checks before merge, not in the nightly.
 const JVM = 'jvm';
 const JVM_PATH =
-  /^(?:deploy\/helm\/wow-service\/(?:(?!(?:tests|ci)\/).+|tests\/deployment_test\.yaml)$|(?:api|bom|build-logic|compiler|core|query|backends|edge|host|extensions|migration|platform|test\/(?:architecture|code-coverage-report|routing-spike|lease-spike|test-dsl|test-query|test-spring-boot|tck|tck-containers|matrix|simulation|benchmarks\/(?:server|search-server|subscriptions-server|load|harness)|migration-rehearsal|spi-consumer|publication-consumer)|examples\/(?:eshop|quickstart)|gradle|config|\.github\/gradle)\/|(?:build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew|test\/benchmarks\/build-stamp\.gradle\.kts)$|\.github\/workflows\/ci\.yml$)/;
+  /^(?:deploy\/helm\/wow-service\/(?:(?!(?:tests|ci)\/).+|tests\/deployment_test\.yaml)$|platform\/(?!(?:ops\/console|analytics\/(?:catalog|insights)\/console|console-kit)\/)|(?:api|bom|build-logic|compiler|core|query|backends|edge|host|extensions|migration|test\/(?:architecture|code-coverage-report|routing-spike|lease-spike|test-dsl|test-query|test-spring-boot|tck|tck-containers|matrix|simulation|benchmarks\/(?:server|search-server|subscriptions-server|load|harness)|migration-rehearsal|spi-consumer|publication-consumer)|examples\/(?:eshop|quickstart)|gradle|config|\.github\/gradle)\/|(?:build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew|test\/benchmarks\/build-stamp\.gradle\.kts)$|\.github\/workflows\/ci\.yml$)/;
+// Non-test `.github/scripts/*.mjs` files that no conditional `ci.yml` job,
+// `scope` job, TypeScript package, or VitePress docs build reaches: they are
+// already covered by always-on `ci-scripts` (unit tests), always-on
+// `docs-layout` (docs/hygiene checks), and `quality` (ESLint + Prettier via
+// TYPESCRIPT). Any script not listed here (and every `.sh` or new script)
+// fails safe to every scope.
+export const EXEMPT_CI_SCRIPTS = new Set([
+  // Benchmark analysis/orchestration scripts (manual bench.yml, local pnpm
+  // bench:*, or always-on docs-layout via docs-performance.mjs).
+  '.github/scripts/bench.mjs',
+  '.github/scripts/bench-abba.mjs',
+  '.github/scripts/bench-calibration.mjs',
+  '.github/scripts/bench-common.mjs',
+  '.github/scripts/bench-compare.mjs',
+  '.github/scripts/bench-curves.mjs',
+  '.github/scripts/bench-headline.mjs',
+  '.github/scripts/bench-idle.mjs',
+  '.github/scripts/bench-idle-suites.mjs',
+  '.github/scripts/bench-measure.mjs',
+  '.github/scripts/bench-measure-suites.mjs',
+  '.github/scripts/bench-noise.mjs',
+  '.github/scripts/bench-raw.mjs',
+  '.github/scripts/bench-sink.mjs',
+  '.github/scripts/bench-walk.mjs',
+  // Docs/hygiene scripts run only by always-on docs-layout (not imported by
+  // documentation/docs/.vitepress/) or documentation-deploy.yml.
+  '.github/scripts/docs-capacity.mjs',
+  '.github/scripts/docs-consistency.mjs',
+  '.github/scripts/docs-hand-writes.mjs',
+  '.github/scripts/docs-performance.mjs',
+  '.github/scripts/docs-recovery.mjs',
+  '.github/scripts/docs-reference.mjs',
+  '.github/scripts/docs-reference-kotlin.mjs',
+  '.github/scripts/docs-reference-typescript.mjs',
+  '.github/scripts/dokka-reuse.mjs',
+  '.github/scripts/file-size-ratchet.mjs',
+  '.github/scripts/repo-hygiene.mjs',
+  // PR-labeler, PR-safety, and nightly-triage scripts (not run by ci.yml).
+  '.github/scripts/breaking-label.mjs',
+  '.github/scripts/nightly-issues.mjs',
+  '.github/scripts/patrol.mjs',
+  '.github/scripts/pr-guards.mjs',
+  '.github/scripts/pr-rules.mjs',
+  '.github/scripts/title-label.mjs',
+]);
+// `.github/scripts/` test files (except workflow-images.test.mjs, which
+// workflow-lint runs directly) and test fixtures: covered by always-on
+// `ci-scripts` (plus `quality` for `.mjs` linting/formatting).
+const EXEMPT_CI_SCRIPT_TEST_PATH =
+  /^\.github\/scripts\/(?!workflow-images\.test\.mjs$).+\.test\.mjs$/;
+const EXEMPT_CI_SCRIPT_FIXTURE_PATH = /^\.github\/scripts\/fixtures\//;
+const EXEMPT_CI_SCRIPT_PATH = new RegExp(
+  `^(?:${[...EXEMPT_CI_SCRIPTS]
+    .map(file => file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|')})$`,
+);
+
+export function isExemptCiScript(path) {
+  return (
+    EXEMPT_CI_SCRIPTS.has(path) ||
+    EXEMPT_CI_SCRIPT_TEST_PATH.test(path) ||
+    EXEMPT_CI_SCRIPT_FIXTURE_PATH.test(path)
+  );
+}
 // TypeScript fixtures read directly by Kotlin unit tests and Gradle test inputs:
 // a change to any of them must run the JVM check shard(s) of every reading module.
 export const KOTLIN_TS_FIXTURES = new Map([
@@ -447,10 +515,9 @@ const RULES = [
     /^skills\/wow-(?:view-definition|view-host|client)\/(?!evals\/).+\.md$/,
     [DOCS],
   ],
-  // The ops console, a pnpm workspace member under the
-  // platform: no package, story or site builds on it; the ops-console jobs
-  // check it (OPS_CONSOLE_PATH), and the JVM jobs run with the ops server that
-  // serves it (JVM_PATH).
+  // The ops console, a pnpm workspace member under the platform: no package,
+  // story, site or Gradle module builds on it; the ops-console jobs check it
+  // (OPS_CONSOLE_PATH), and its README runs `architecture` / `documentedQueries`.
   [/^platform\/ops\/console\//, []],
   // The analytics catalog console, the same way: the
   // catalog-console jobs check it (CATALOG_CONSOLE_PATH).
@@ -483,6 +550,13 @@ const RULES = [
     /^(?:test|config|deploy|docs|skills|scripts|\.(?:agents|claude)\/skills)\//,
     [],
   ],
+  // CI script tests (other than workflow-images.test.mjs, run by workflow-lint),
+  // test fixtures, and allowlisted non-JVM CI scripts: covered by always-on
+  // `ci-scripts` / `docs-layout` plus `quality` (ESLint + Prettier over
+  // `.github/scripts/**/*.mjs`).
+  [EXEMPT_CI_SCRIPT_TEST_PATH, [TYPESCRIPT]],
+  [EXEMPT_CI_SCRIPT_FIXTURE_PATH, []],
+  [EXEMPT_CI_SCRIPT_PATH, [TYPESCRIPT]],
   [/^\.github\/(?!scripts\/|workflows\/(?:ci|typescript[^/]*)\.yml$)/, []],
   [/^[^/]+\.(?:kts|md|properties)$/, []],
   [
@@ -854,12 +928,21 @@ export function jvmShards(paths, { fullShards = false } = {}) {
 
   for (const path of paths) {
     if (!scopes([path])[JVM]) {
-      // When JVM jobs run alongside a non-JVM deploy/ file, deployKeys is off
-      // because the JVM jobs own ConfigurationKeysTest and KeyLevelTest; ensure
-      // `:spring-boot`'s check shard runs them.
+      // When JVM jobs run alongside a non-JVM file that the standalone
+      // `architecture` job would otherwise check (deploy/ keys, READMEs or
+      // user docs read by DesignIdRule / DocumentedQueriesTest), that job is
+      // turned off because `jvm` is true; ensure the owning check shards run.
       if (DEPLOY_KEYS_PATH.test(path)) {
         const hostShard = graph.checkShardOf.get(':spring-boot');
         if (hostShard) selectedCheck.add(hostShard);
+      }
+      if (readsDesignIds(path)) {
+        const archShard = graph.checkShardOf.get(':architecture');
+        if (archShard) selectedCheck.add(archShard);
+      }
+      if (readsQueryExamples(path)) {
+        const httpShard = graph.checkShardOf.get(':http');
+        if (httpShard) selectedCheck.add(httpShard);
       }
       continue;
     }
@@ -878,6 +961,22 @@ export function jvmShards(paths, { fullShards = false } = {}) {
       for (const proj of crossModuleProjects) {
         const checkShard = graph.checkShardOf.get(proj);
         if (checkShard) selectedCheck.add(checkShard);
+      }
+      continue;
+    }
+    // examples/eshop/web/ stays in JVM_PATH only so ci.yml's `web` output
+    // (`jvm || sdk`) runs eshop-web and eshop-web-e2e without changing ci.yml.
+    // It is not a Gradle module, so avoid falling back to all 12 JVM shards;
+    // only a README there needs `:architecture` / `:http` check shards because
+    // the standalone `architecture` job stays off while `jvm` is true.
+    if (path.startsWith('examples/eshop/web/')) {
+      if (readsDesignIds(path)) {
+        const archShard = graph.checkShardOf.get(':architecture');
+        if (archShard) selectedCheck.add(archShard);
+      }
+      if (readsQueryExamples(path)) {
+        const httpShard = graph.checkShardOf.get(':http');
+        if (httpShard) selectedCheck.add(httpShard);
       }
       continue;
     }

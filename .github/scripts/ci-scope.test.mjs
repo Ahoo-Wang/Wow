@@ -513,7 +513,6 @@ test('the modules, their tests, the platform and the root build run the JVM jobs
     'host/spring-boot/src/main/kotlin/A.kt',
     'migration/migrate-data/build.gradle.kts',
     'platform/ops/ops-domain/src/main/kotlin/A.kt',
-    'platform/ops/console/src/main.tsx',
     'platform/view-store/view-store-server/manifest/baseline.json',
     'test/architecture/src/test/kotlin/A.kt',
     'test/routing-spike/src/integrationTest/kotlin/A.kt',
@@ -567,6 +566,12 @@ test('the modules, their tests, the platform and the root build run the JVM jobs
     'README.md',
     'codecov.yml',
     '.github/workflows/nightly.yml',
+    // Platform frontend consoles and console-kit are not Gradle projects; their
+    // own console jobs test them without triggering JVM shards.
+    'platform/ops/console/src/main.tsx',
+    'platform/analytics/catalog/console/src/main.tsx',
+    'platform/analytics/insights/console/src/main.tsx',
+    'platform/console-kit/src/index.ts',
   ])
     assert.ok(!scopes([path]).jvm, path);
   // A path keeps the scopes its rule gives it.
@@ -667,9 +672,13 @@ test('the ops console, the ops service and what the console builds with run the 
     '.github/workflows/package-deploy.yml',
   ])
     assert.ok(!scopes([path]).opsConsole, path);
-  // The console's own path turns on no TypeScript scope, and keeps the JVM's.
+  // The console's own path turns on no TypeScript scope and no JVM shards.
   assert.deepEqual(on(['platform/ops/console/src/main.tsx']), []);
-  assert.ok(scopes(['platform/ops/console/src/main.tsx']).jvm);
+  assert.ok(!scopes(['platform/ops/console/src/main.tsx']).jvm);
+  assert.deepEqual(jvmShards(['platform/ops/console/src/main.tsx']), {
+    checkShards: [],
+    integrationShards: [],
+  });
 });
 
 test('the catalog console, the catalog service and what the console builds with run the catalog-console jobs', () => {
@@ -694,9 +703,9 @@ test('the catalog console, the catalog service and what the console builds with 
     '.github/workflows/package-deploy.yml',
   ])
     assert.ok(!scopes([path]).catalogConsole, path);
-  // The console's own path turns on no TypeScript scope, and keeps the JVM's.
+  // The console's own path turns on no TypeScript scope and no JVM shards.
   assert.deepEqual(on(['platform/analytics/catalog/console/src/main.tsx']), []);
-  assert.ok(scopes(['platform/analytics/catalog/console/src/main.tsx']).jvm);
+  assert.ok(!scopes(['platform/analytics/catalog/console/src/main.tsx']).jvm);
   assert.ok(
     !scopes(['platform/analytics/catalog/console/src/main.tsx']).opsConsole,
   );
@@ -727,7 +736,7 @@ test('the insights console, the insights server and what the console builds with
     on(['platform/analytics/insights/console/src/main.tsx']),
     [],
   );
-  assert.ok(scopes(['platform/analytics/insights/console/src/main.tsx']).jvm);
+  assert.ok(!scopes(['platform/analytics/insights/console/src/main.tsx']).jvm);
   assert.ok(
     !scopes(['platform/analytics/insights/console/src/main.tsx']).opsConsole,
   );
@@ -1334,7 +1343,8 @@ test('a change the design-ID rule reads runs the architecture rules, unless the 
 
 test('a query example DocumentedQueriesTest reads runs it, unless the JVM jobs do', () => {
   // What the test reads that no JVM path covers: the user documentation, the
-  // skills (their evals too) and the READMEs under typescript/ and examples/.
+  // skills (their evals too), the platform console READMEs, and the READMEs
+  // under typescript/ and examples/.
   for (const path of [
     'documentation/docs/en/guide/query.md',
     'documentation/docs/zh/reference/typescript/wow-client/index.md',
@@ -1344,6 +1354,10 @@ test('a query example DocumentedQueriesTest reads runs it, unless the JVM jobs d
     'typescript/wow-client/README.md',
     'typescript/README.md',
     'examples/README.md',
+    'platform/ops/console/README.md',
+    'platform/analytics/catalog/console/README.md',
+    'platform/analytics/insights/console/README.md',
+    'platform/console-kit/README.md',
   ]) {
     assert.ok(scopes([path]).documentedQueries, path);
     assert.ok(!scopes([path]).jvm, path);
@@ -1367,11 +1381,11 @@ test('a query example DocumentedQueriesTest reads runs it, unless the JVM jobs d
   // examples alone.
   const skill = scopes(['skills/wow-data-query/SKILL.md']);
   assert.ok(skill.documentedQueries && !skill.architecture);
-  // `:check` runs it with the JVM jobs (a README under platform/ or the eShop
-  // is a JVM path), so the light job stays off.
+  // `:check` runs it with the JVM jobs (a README under a JVM platform service
+  // or the eShop is a JVM path), so the light job stays off.
   for (const paths of [
     ['core/runtime/src/main/kotlin/A.kt', 'skills/wow-client/SKILL.md'],
-    ['platform/ops/console/README.md'],
+    ['platform/ops/README.md'],
     ['examples/eshop/README.md'],
   ]) {
     const both = scopes(paths);
@@ -1897,4 +1911,232 @@ test('shared console-relay changes run JVM apps/platform shards and both console
     checkShards: ['apps', 'rest'],
     integrationShards: ['eshop', 'platform'],
   });
+});
+
+test('frontend console and eShop web directories never fall back to all 12 JVM shards', () => {
+  // Platform frontend consoles and console-kit run their own console jobs and
+  // select no JVM shards.
+  for (const [path, expectedScopes] of [
+    ['platform/ops/console/src/main.tsx', ['opsConsole']],
+    ['platform/analytics/catalog/console/src/main.tsx', ['catalogConsole']],
+    ['platform/analytics/insights/console/src/main.tsx', ['insightsConsole']],
+    [
+      'platform/console-kit/src/index.ts',
+      ['opsConsole', 'catalogConsole', 'insightsConsole'],
+    ],
+  ]) {
+    const result = scopes([path]);
+    assert.equal(result.jvm, false, path);
+    for (const key of expectedScopes) assert.equal(result[key], true, path);
+    assert.deepEqual(
+      jvmShards([path]),
+      { checkShards: [], integrationShards: [] },
+      path,
+    );
+  }
+
+  // Console READMEs trigger the lightweight architecture/documentedQueries job
+  // when edited alone, and add the owning check shards when paired with a JVM edit.
+  for (const path of [
+    'platform/ops/console/README.md',
+    'platform/analytics/catalog/console/README.md',
+    'platform/analytics/insights/console/README.md',
+    'platform/console-kit/README.md',
+  ]) {
+    const solo = scopes([path]);
+    assert.equal(solo.jvm, false, path);
+    assert.equal(solo.architecture, true, path);
+    assert.equal(solo.documentedQueries, true, path);
+    assert.deepEqual(
+      jvmShards([path]),
+      { checkShards: [], integrationShards: [] },
+      path,
+    );
+    const mixed = jvmShards([
+      path,
+      'platform/analytics/catalog/server/src/main/kotlin/Foo.kt',
+    ]);
+    assert.deepEqual(
+      mixed,
+      {
+        checkShards: ['host', 'apps', 'rest'],
+        integrationShards: ['platform'],
+      },
+      path,
+    );
+  }
+
+  // examples/eshop/web/ keeps jvm=true so ci.yml's `web` output runs eshop-web
+  // and eshop-web-e2e, but selects zero JVM check/integration shards.
+  for (const path of [
+    'examples/eshop/web/src/App.tsx',
+    'examples/eshop/web/src/generated/basket/index.ts',
+  ]) {
+    assert.equal(scopes([path]).jvm, true, path);
+    assert.deepEqual(
+      jvmShards([path]),
+      { checkShards: [], integrationShards: [] },
+      path,
+    );
+  }
+  assert.equal(
+    scopes(['examples/eshop/web/src/generated/basket/index.ts']).docs,
+    true,
+  );
+  // A README under examples/eshop/web/ (or root README paired with it) runs
+  // only the owning check shards (`host` for DocumentedQueriesTest, `rest` for :architecture).
+  assert.deepEqual(jvmShards(['examples/eshop/web/README.md']), {
+    checkShards: ['host', 'rest'],
+    integrationShards: [],
+  });
+  assert.deepEqual(jvmShards(['examples/eshop/web/src/App.tsx', 'README.md']), {
+    checkShards: ['rest'],
+    integrationShards: [],
+  });
+});
+
+test('exempt non-JVM .github/scripts files skip JVM shards while critical scripts fail safe', () => {
+  for (const path of [
+    '.github/scripts/ci-scope.test.mjs',
+    '.github/scripts/bench-calibration.test.mjs',
+    '.github/scripts/pr-rules.test.mjs',
+    '.github/scripts/bench.mjs',
+    '.github/scripts/bench-compare.mjs',
+    '.github/scripts/docs-reference.mjs',
+    '.github/scripts/docs-consistency.mjs',
+    '.github/scripts/repo-hygiene.mjs',
+    '.github/scripts/pr-rules.mjs',
+    '.github/scripts/nightly-issues.mjs',
+    '.github/scripts/patrol.mjs',
+  ]) {
+    const result = scopes([path]);
+    assert.equal(result.typescript, true, path);
+    assert.equal(result.jvm, false, path);
+    assert.equal(result.sdk, false, path);
+    assert.equal(result.docs, false, path);
+    assert.equal(result.workflows, false, path);
+    assert.equal(result.imagePins, false, path);
+    assert.deepEqual(
+      jvmShards([path]),
+      { checkShards: [], integrationShards: [] },
+      path,
+    );
+  }
+  const fixture = scopes(['.github/scripts/fixtures/l3-equal-rounds.json']);
+  assert.equal(fixture.jvm, false);
+  assert.equal(fixture.typescript, false);
+  assert.deepEqual(
+    jvmShards(['.github/scripts/fixtures/l3-equal-rounds.json']),
+    {
+      checkShards: [],
+      integrationShards: [],
+    },
+  );
+
+  // Workflow, scoping, JVM, coverage, package, VitePress/TS-imported, shell,
+  // image-pins, release, and unknown scripts under .github/scripts/ fail safe.
+  for (const path of [
+    '.github/scripts/ci-scope.mjs',
+    '.github/scripts/integration-shards.mjs',
+    '.github/scripts/workflow-images.test.mjs',
+    '.github/scripts/test-support/workflow-jobs.mjs',
+    '.github/scripts/jacoco-braces.mjs',
+    '.github/scripts/patch-coverage.mjs',
+    '.github/scripts/gradle-forget-missing.sh',
+    '.github/scripts/pr-safety.sh',
+    '.github/scripts/run-unpinned.sh',
+    '.github/scripts/docs-samples.mjs',
+    '.github/scripts/docs-layout.mjs',
+    '.github/scripts/docs-frozen-samples.mjs',
+    '.github/scripts/size-budget.mjs',
+    '.github/scripts/symbol-index.mjs',
+    '.github/scripts/publish-npm.mjs',
+    '.github/scripts/release-admission.mjs',
+    '.github/scripts/tools/unknown.mjs',
+  ]) {
+    assert.ok(all([path]), path);
+    assert.equal(scopes([path]).jvm, true, path);
+    assert.equal(scopes([path]).imagePins, true, path);
+    assert.ok(jvmShards([path]).checkShards.length === 7, path);
+    assert.ok(jvmShards([path]).integrationShards.length === 5, path);
+  }
+});
+
+test('deploy/helm/wow-service safety invariant: triggers all actual reader shards', () => {
+  // Readers: :gradle-plugin (gradle-plugin), :runtime (runtime), :spring-boot (host),
+  // :eshop-basket-server (apps), and publicationCheck (rest).
+  const expectedReaderShards = [
+    'host',
+    'apps',
+    'runtime',
+    'gradle-plugin',
+    'rest',
+  ];
+  for (const path of [
+    'deploy/helm/wow-service/templates/deployment.yaml',
+    'deploy/helm/wow-service/values.yaml',
+    'deploy/helm/wow-service/values.schema.json',
+    'deploy/helm/wow-service/tests/deployment_test.yaml',
+  ]) {
+    assert.equal(scopes([path]).jvm, true, path);
+    const { checkShards } = jvmShards([path]);
+    for (const shard of expectedReaderShards) {
+      assert.ok(
+        checkShards.includes(shard),
+        `${path} must trigger reader shard '${shard}'`,
+      );
+    }
+  }
+});
+
+test('src/test safety invariant: all 8 sourceSets.test-coupled modules still run their integrationTest shard', () => {
+  // Each of these 8 modules adds sourceSets.test output to integrationTestImplementation.
+  for (const [path, checkShard, integrationShard] of [
+    [
+      'backends/clickhouse/src/test/kotlin/me/ahoo/wow/clickhouse/Fixture.kt',
+      'rest',
+      'kafka-elasticsearch-clickhouse',
+    ],
+    [
+      'host/spring-boot/src/test/kotlin/me/ahoo/wow/spring/boot/Fixture.kt',
+      'host',
+      'host',
+    ],
+    [
+      'migration/migrate-data/src/test/kotlin/me/ahoo/wow/migrate/Fixture.kt',
+      'apps',
+      'mongo-postgres',
+    ],
+    [
+      'platform/analytics/catalog/client/src/test/kotlin/me/ahoo/wow/analytics/catalog/client/Fixture.kt',
+      'apps',
+      'platform',
+    ],
+    [
+      'platform/analytics/catalog/server/src/test/kotlin/me/ahoo/wow/analytics/catalog/server/Fixture.kt',
+      'apps',
+      'platform',
+    ],
+    [
+      'platform/console-relay/src/test/kotlin/me/ahoo/wow/platform/console/Fixture.kt',
+      'apps',
+      'platform',
+    ],
+    [
+      'platform/ops/ops-server/src/test/kotlin/me/ahoo/wow/ops/server/Fixture.kt',
+      'apps',
+      'platform',
+    ],
+    [
+      'platform/view-store/view-store-server/src/test/kotlin/me/ahoo/wow/viewstore/server/Fixture.kt',
+      'apps',
+      'platform',
+    ],
+  ]) {
+    assert.deepEqual(
+      jvmShards([path]),
+      { checkShards: [checkShard], integrationShards: [integrationShard] },
+      path,
+    );
+  }
 });
