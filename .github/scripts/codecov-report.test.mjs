@@ -104,12 +104,26 @@ test("Codecov notifies once, when ci.yml's coverage job triggers it after every 
     ['coverage'],
   );
   assert.deepEqual(needs('coverage').sort(), [...new Set(uploaders)].sort());
+  assert.deepEqual(
+    needs('patch-coverage').sort(),
+    [...new Set(uploaders)].sort(),
+  );
   const coverage = job('coverage');
-  for (const uploader of new Set(uploaders))
+  const patchCoverage = job('patch-coverage');
+  for (const uploader of new Set(uploaders)) {
     assert.match(
       coverage,
       new RegExp(`needs\\.${uploader}\\.result != 'skipped'`),
     );
+    assert.match(
+      patchCoverage,
+      new RegExp(`needs\\.${uploader}\\.result != 'skipped'`),
+    );
+  }
+  // patch-coverage runs only on pull requests, holds no OIDC token, and talks to no Codecov endpoint.
+  assert.match(patchCoverage, /github\.event_name == 'pull_request'/);
+  assert.doesNotMatch(patchCoverage, /id-token/);
+  assert.doesNotMatch(patchCoverage, /codecov\/codecov-action@/);
   // One send, after every upload; no Codecov step can fail the job.
   const steps = coverage.split('\n      - ').slice(1);
   const codecovSteps = steps.filter(step =>

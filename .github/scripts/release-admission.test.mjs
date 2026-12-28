@@ -191,14 +191,17 @@ test('the release commit needs a completed full (dispatch) run whose gate and re
       ),
     /Check \(host\): must pass in that run \(run https:\/\/x\/runs\/2; re-run its failed jobs/,
   );
-  // In ci.yml, coverage-trend is the only job outside ci-gate.needs.
+  // In ci.yml, only the informational Codecov jobs (`coverage`, `coverage-trend`) sit outside ci-gate.needs;
+  // `patch-coverage` and `check-runtime-springdoc` gate merges inside `ci-gate.needs`.
   const ciJobs = workflowJobs('ci.yml');
   const gateNeeds = new Set(ciJobs['ci-gate'].needs);
+  assert.ok(gateNeeds.has('patch-coverage'));
+  assert.ok(gateNeeds.has('check-runtime-springdoc'));
   assert.deepEqual(
     Object.keys(ciJobs).filter(
       name => name !== 'ci-gate' && !gateNeeds.has(name),
     ),
-    ['coverage-trend'],
+    ['coverage', 'coverage-trend'],
   );
 });
 

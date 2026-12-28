@@ -581,3 +581,76 @@ test('Helm chart validate caches schemas per Kubernetes version and retries only
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('gcp-cache-warm.yml does not cancel in-progress cache warms', () => {
+  const warm = readFileSync(
+    join(ROOT, '.github/workflows/gcp-cache-warm.yml'),
+    'utf8',
+  );
+  assert.match(
+    warm,
+    /^concurrency:\n(?: {2}#.*\n)* {2}group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: false$/m,
+    'gcp-cache-warm.yml must set cancel-in-progress: false to avoid wasting booted cache-writer VMs',
+  );
+});
+
+test('ci.yml runs :runtime:testOnSpringdocJackson in parallel on JDK 25 without skipping JDK 21 or other modules', () => {
+  const ci = workflowJobs('ci.yml');
+  const springdoc = ci['check-runtime-springdoc'];
+  assert.ok(springdoc, 'ci.yml has no check-runtime-springdoc job');
+  assert.match(
+    springdoc.body,
+    /^ {4}name: Check \(runtime-springdoc\)$/m,
+    'check-runtime-springdoc job name',
+  );
+  assert.match(
+    springdoc.body,
+    /^ {4}runs-on: ubuntu-latest$/m,
+    'check-runtime-springdoc must run on free ubuntu-latest',
+  );
+  assert.match(
+    springdoc.body,
+    /contains\(fromJSON\(needs\.scope\.outputs\.check-shards\), 'runtime'\)/,
+    'check-runtime-springdoc must trigger whenever runtime is in check-shards',
+  );
+  assert.match(
+    springdoc.body,
+    /cache-read-only: true/,
+    'check-runtime-springdoc must keep Gradle cache read-only',
+  );
+  assert.match(
+    springdoc.body,
+    /\.\/gradlew :runtime:testOnSpringdocJackson "-Pwow\.test\.java=25"[\s\S]*JAVA_HOME_25_X64/,
+    'check-runtime-springdoc must run :runtime:testOnSpringdocJackson on JDK 25',
+  );
+  assert.ok(
+    ci['ci-gate'].needs.includes('check-runtime-springdoc'),
+    'ci-gate must require check-runtime-springdoc',
+  );
+
+  // Check (runtime) excludes :runtime:testOnSpringdocJackson ONLY for the runtime shard on JDK 25.
+  const jdk25Step = ci.check.steps.find(step =>
+    step.includes("if: matrix.java == '25'"),
+  );
+  const jdk21Step = ci.check.steps.find(step =>
+    step.includes("if: matrix.java == '21'"),
+  );
+  assert.ok(jdk25Step && jdk21Step);
+  assert.match(
+    jdk25Step,
+    /if \[ "\$SHARD" = runtime \]; then\n\s+extra\+\=\(-x :runtime:testOnSpringdocJackson\)\n\s+fi/,
+    'JDK 25 check step must exclude :runtime:testOnSpringdocJackson only when SHARD is runtime',
+  );
+  assert.doesNotMatch(
+    jdk21Step,
+    /testOnSpringdocJackson/,
+    'JDK 21 check step must still run :runtime:testOnSpringdocJackson',
+  );
+
+  // Confirm build.gradle.kts disables JaCoCo on testOnSpringdocJackson (zero Codecov impact).
+  const build = readFileSync(join(ROOT, 'build.gradle.kts'), 'utf8');
+  assert.match(
+    build,
+    /tasks\.register<Test>\(SPRINGDOC_JACKSON_TEST\)[\s\S]*?extensions\.configure<JacocoTaskExtension>\s*\{\s*isEnabled = false\s*\}/,
+  );
+});

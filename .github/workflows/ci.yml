@@ -254,14 +254,21 @@ jobs:
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
           fi
       # setup-java leaves the JDK's home in JAVA_HOME_<major>_X64, where Gradle finds the test launcher.
+      # For the `runtime` shard on JDK 25, `:runtime:testOnSpringdocJackson` runs in parallel in
+      # `check-runtime-springdoc` (it disables JaCoCo, so coverageReport is unaffected); JDK 21
+      # dispatch runs and every other shard keep their own `testOnSpringdocJackson` inside `check`.
       - name: Check the modules with coverage, the tests on JDK ${{ matrix.java }}
         if: matrix.java == '25'
         env:
           SHARD: ${{ matrix.shard }}
           JAVA: ${{ matrix.java }}
-        run: >-
-          ./gradlew :check :code-coverage-report:coverageReport "-Pwow.check.shard=$SHARD" "-Pwow.test.java=$JAVA"
-          "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_${JAVA}_X64" --stacktrace
+        run: |
+          extra=()
+          if [ "$SHARD" = runtime ]; then
+            extra+=(-x :runtime:testOnSpringdocJackson)
+          fi
+          ./gradlew :check :code-coverage-report:coverageReport "-Pwow.check.shard=$SHARD" "-Pwow.test.java=$JAVA" \
+            "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_${JAVA}_X64" "${extra[@]}" --stacktrace
       # The toolchain's own JDK, 21, launches the tests when no other is named.
       - name: Check the modules, the tests on JDK ${{ matrix.java }}
         if: matrix.java == '21'
@@ -323,6 +330,55 @@ jobs:
       - name: Forget the artifacts a repository answered 404 for
         if: failure() && hashFiles('gradlew') != ''
         run: .github/scripts/gradle-forget-missing.sh
+
+  # Runs `:runtime:testOnSpringdocJackson` on JDK 25 in parallel with `Check (runtime)`
+  # (which passes `-x :runtime:testOnSpringdocJackson` on JDK 25 alone; JDK 21 dispatch runs
+  # keep it inside `Check (runtime) / JDK 21`). `testOnSpringdocJackson` disables JaCoCo
+  # (build.gradle.kts), so it uploads no coverage report and leaves Codecov's after_n_builds
+  # unchanged. Runs on free `ubuntu-latest` with read-only Gradle caches.
+  check-runtime-springdoc:
+    name: Check (runtime-springdoc)
+    needs: scope
+    if: needs.scope.outputs.jvm == 'true' && needs.scope.outputs.check-shards != '[]' && contains(fromJSON(needs.scope.outputs.check-shards), 'runtime')
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+      - name: Restore shared Gradle read-only dependency cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-ro-dep-cache/modules-2
+          key: gradle-ro-dep-v1-${{ runner.os }}-check-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'build.gradle.kts', 'settings.gradle.kts', 'build-logic/**/build.gradle.kts', 'build-logic/**/settings.gradle.kts') }}
+          restore-keys: |
+            gradle-ro-dep-v1-${{ runner.os }}-check-
+      - name: Enable shared Gradle read-only dependency cache
+        run: |
+          if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
+            echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
+          fi
+      - name: Run runtime tests on springdoc Jackson (JDK 25)
+        run: >-
+          ./gradlew :runtime:testOnSpringdocJackson "-Pwow.test.java=25"
+          "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64" --stacktrace
 
   # The container-backed tests of the modules, in shards that run in parallel, each on a runner and a Docker of
   # its own; the H2 and H6 spikes' suites skip themselves unless their flags are set. Each project of
@@ -1919,11 +1975,12 @@ jobs:
         if: failure() && hashFiles('gradlew') != ''
         run: .github/scripts/gradle-forget-missing.sh
 
-  # Judges a pull request's patch coverage from the run's own reports, then
-  # hands every report to Codecov. The test jobs keep their reports as
-  # artifacts. It runs when any of them ran, after a failed one too (its
-  # report is missing, and ci-gate fails on the failed job), and is skipped
-  # when none ran or the run was cancelled.
+  # Judges a pull request's patch coverage from the run's own reports, gating
+  # `ci-gate` without waiting for the asynchronous Codecov uploads in `coverage`.
+  # The test jobs keep their reports as artifacts. It runs on pull requests when
+  # any of them ran, after a failed one too (its report is missing, and ci-gate
+  # fails on the failed job), and is skipped when none ran, on pushes/dispatches,
+  # or when the run was cancelled.
   #
   # The patch verdict (.github/scripts/patch-coverage.mjs): the main-source
   # lines the pull request adds or changes in its merge commit (diffed against
@@ -1931,8 +1988,46 @@ jobs:
   # covered ÷ the ones some report instruments, at least 89% (codecov.yml's
   # target, 90%, less its threshold, 1%). Its outputs `patch` (pass, fail,
   # none) and `patch-message` are what ci-gate reads; the job summary lists
-  # the uncovered lines. A push to main judges no patch.
-  #
+  # the uncovered lines. Holds no OIDC token or write permission.
+  patch-coverage:
+    name: Patch coverage
+    needs: [check, integration, unit, view-engine]
+    if: >-
+      github.event_name == 'pull_request' && !cancelled() &&
+      (needs.check.result != 'skipped' || needs.integration.result != 'skipped' ||
+      needs.unit.result != 'skipped' || needs.view-engine.result != 'skipped')
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      patch: ${{ steps.patch.outputs.patch }}
+      patch-message: ${{ steps.patch.outputs.patch-message }}
+    steps:
+      # Two commits are enough: the checked-out merge commit (`HEAD`) and its
+      # parents (`HEAD^1`, `HEAD^2`) so `git diff HEAD^1 HEAD` sees the merged PR diff.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      # Each artifact holds its report under a directory of its own name, and they
+      # merge into `coverage/<artifact>/`: a run with a single artifact gets the
+      # same layout as one with many, which download-artifact otherwise
+      # unpacks into the path itself.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          path: coverage
+          merge-multiple: true
+      - name: Judge the patch coverage
+        id: patch
+        run: |
+          BASE=$(git rev-parse HEAD^1)
+          HEAD_SHA=$(git rev-parse HEAD)
+          export BASE HEAD_SHA
+          node .github/scripts/patch-coverage.mjs coverage
+
+  # Hands every coverage report to Codecov asynchronously outside `ci-gate`:
   # Codecov is informational (codecov.yml): its uploads and its one trigger
   # cannot fail this job, and none of its statuses blocks a pull request.
   # Codecov holds every notification until the trigger (codecov.yml:
@@ -1951,12 +2046,8 @@ jobs:
       contents: read
       # Codecov through OIDC.
       id-token: write
-    outputs:
-      patch: ${{ steps.patch.outputs.patch }}
-      patch-message: ${{ steps.patch.outputs.patch-message }}
     steps:
-      # The whole history: Codecov matches the reports' paths to the repository's
-      # files, and the patch diffs the checked-out merge commit against its first parent.
+      # The whole history: Codecov matches the reports' paths to the repository's files.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -1970,14 +2061,6 @@ jobs:
           pattern: coverage-*
           path: coverage
           merge-multiple: true
-      - name: Judge the patch coverage
-        id: patch
-        if: github.event_name == 'pull_request'
-        run: |
-          BASE=$(git rev-parse HEAD^1)
-          HEAD_SHA=$(git rev-parse HEAD)
-          export BASE HEAD_SHA
-          node .github/scripts/patch-coverage.mjs coverage
       - name: Upload jvm-unit-host
         if: hashFiles('coverage/coverage-jvm-unit-host/coverageReport.xml') != ''
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -2214,13 +2297,16 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node .github/scripts/coverage-trend.mjs
 
-  # The merge signal: every job above passed, or the scope skipped it.
+  # The merge signal: every gating job above passed, or the scope skipped it.
+  # Informational Codecov jobs (`coverage`, `coverage-trend`) run asynchronously
+  # outside `ci-gate`.
   ci-gate:
     name: ci-gate
     needs:
       [
         scope,
         check,
+        check-runtime-springdoc,
         architecture,
         integration,
         ci-scripts,
@@ -2253,7 +2339,7 @@ jobs:
         axon-server,
         migrate-data-image,
         image-platforms,
-        coverage,
+        patch-coverage,
       ]
     if: always()
     timeout-minutes: 5
@@ -2273,17 +2359,17 @@ jobs:
             esac
           done
       # Patch coverage is part of the merge signal: on a pull request whose run
-      # has coverage, the coverage job's verdict over the changed lines must
+      # has coverage, the patch-coverage job's verdict over the changed lines must
       # not fail (.github/scripts/patch-coverage.mjs). A run without coverage
       # leaves it out. Codecov blocks nothing.
       - name: Require the patch coverage
-        if: github.event_name == 'pull_request' && needs.coverage.result == 'success'
+        if: github.event_name == 'pull_request' && needs.patch-coverage.result == 'success'
         env:
-          PATCH: ${{ needs.coverage.outputs.patch }}
-          PATCH_MESSAGE: ${{ needs.coverage.outputs.patch-message }}
+          PATCH: ${{ needs.patch-coverage.outputs.patch }}
+          PATCH_MESSAGE: ${{ needs.patch-coverage.outputs.patch-message }}
         run: |
           echo "Patch coverage: $PATCH: $PATCH_MESSAGE"
           if [ "$PATCH" = fail ]; then
-            echo "::error::$PATCH_MESSAGE (the Coverage job's summary lists every uncovered line)"
+            echo "::error::$PATCH_MESSAGE (the Patch coverage job's summary lists every uncovered line)"
             exit 1
           fi

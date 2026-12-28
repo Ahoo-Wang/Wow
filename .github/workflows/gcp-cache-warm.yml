@@ -50,8 +50,10 @@ permissions:
   contents: read
 
 concurrency:
+  # Keep one warm running and at most one pending: cancelling mid-build wastes
+  # the GCP cache-writer VM already booted for main.
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CI: GITHUB_ACTIONS
