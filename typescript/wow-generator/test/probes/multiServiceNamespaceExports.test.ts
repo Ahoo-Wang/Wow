@@ -31,7 +31,6 @@ import { Project } from 'ts-morph';
 import { afterAll, describe, expect, it } from 'vitest';
 import { EXIT_CODES } from '../../src/api/errors';
 import { runGenerate } from '../../src/cli/runGenerate';
-import { CodeGenerator } from '../../src/pipeline/codeGenerator';
 import { PROJECT_SEAM } from '../../src/pipeline/seams';
 import {
   BUNDLER_OPTIONS,
@@ -401,16 +400,18 @@ export {
       },
     };
 
-    writeFileSync(input, JSON.stringify(manifestWithEnumsAndEmpty));
-    const gen = new CodeGenerator({
-      inputPath: input,
-      outputDir: output,
-      emitSchemas: true,
-      namespaceExports: true,
-      logger: recordingLogger(),
-    });
-    const generated = await gen.generate();
-    expect(generated.warnings).toBe(0);
+    const generated = await generateInto(
+      manifestWithEnumsAndEmpty,
+      input,
+      output,
+      {
+        emitSchemas: true,
+        namespaceExports: true,
+      },
+    );
+    expect(generated.exitCode).toBe(EXIT_CODES.success);
+    expect(generated.errors).toEqual([]);
+    expect(generated.logger.warnings).toEqual([]);
 
     const orderingSchemas = readFileSync(
       join(output, 'eshop-ordering', 'schemas.ts'),

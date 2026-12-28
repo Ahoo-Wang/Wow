@@ -17,7 +17,8 @@ description: '生成器 CLI — @ahoo-wang/wow-generator'
 | `-H, --header <header>`            | 无；可重复                    | 输入或配置为 HTTP/HTTPS URL 时发送的 `Name: value` 请求头                   |
 | `--timeout <ms>`                   | `30000`                       | 获取 HTTP/HTTPS 输入或配置的超时毫秒数，超时即放弃                          |
 | `--schema-docs <mode>`             | `summary`                     | OpenAPI 模型文档注释的内容：`summary`（标题、描述、约束）或 `full`（另含 JSON schema）；Manifest 输入下会被忽略 |
-| `--emit-schemas`                   | 关闭                          | 从 Wow Manifest 为每个上下文写出机器可读的 JSON Schema 到 `<context>/schemas.ts`；OpenAPI 文档下会被忽略 |
+| `--emit-schemas`                   | 关闭                          | 从 Wow Manifest 为每个上下文写出机器可读的 JSON Schema 与带类型的 `$defs` 枚举键（`<Context>Schemas`、`<Context>EnumDefKeys`、`<Context>EnumDefKey`、`<Context>EnumValue`）到 `<context>/schemas.ts`；OpenAPI 文档下会被忽略 |
+| `--namespace-exports`              | 关闭                          | 从 Wow Manifest 在根 `index.ts` 中将每个限界上下文按其 PascalCase 命名空间再导出（`export * as <Context>`），以避免跨服务 `TS2308` 冲突；OpenAPI 文档下会被忽略 |
 | `--strict`                         | 关闭                          | 本次运行有警告时以退出码 4 结束                                             |
 | `--check`                          | 关闭                          | 什么也不写：输出目录与本次运行要写的不同时，列出这些文件并以退出码 6 结束 |
 | `--verbose`                        | 关闭                          | 输出每一步（带时间戳），失败时输出原因和堆栈                                |

@@ -66,18 +66,24 @@ from what the run would write.
 ### Several services in one barrel
 
 Each service generates into a directory of its own. Since schema revision 3,
-enums and value types that aggregates share are `$defs` of their context, so two
-services often both export a `Status` or a `Money`, and a barrel that re-exports
-both services fails to compile with `TS2308`. Generate each service with
-`--namespace-exports` (`namespaceExports: true` in `CodeGenerator`), and its root
-`index.ts` re-exports each bounded context under its name, as
+every class, enum and union is emitted as a top-level `$defs` entry under its
+type's name even when only one property uses it (where a single-use type was
+previously written inline), so two services often both export a `Status` or a
+`Money`, and a barrel that re-exports both services fails to compile with
+`TS2308`. Generate each service with `--namespace-exports`
+(`namespaceExports: true` in `CodeGenerator`), and its root `index.ts`
+re-exports each bounded context under its name, as
 `export * as EshopOrdering from './eshop-ordering/index.js'`:
+
+<!-- typecheck: skip — illustrates a consumer barrel over two services generated with --namespace-exports -->
 
 ```ts
 // src/generated/index.ts, written by hand over the two services' directories
 export * from './ordering/index.js';
 export * from './payment/index.js';
 ```
+
+<!-- typecheck: skip — uses two services generated with --namespace-exports -->
 
 ```ts
 import { EshopOrdering, EshopPayment } from './generated/index.js';
@@ -87,14 +93,18 @@ const payment: EshopPayment.PaymentStatus = 'SUCCEEDED';
 ```
 
 Two contexts of one Manifest whose names give one namespace (`a-1` and `a1`,
-both `A1`) are numbered by directory: `A1` and `A12`. The `index.ts` of each
-context stays flat, and so does the root one without the option.
+both `A1`) are numbered by directory: `A1` and `A12`. A type that several
+contexts of one Manifest reach is declared in, and exported under, the first of
+them only. The `index.ts` of each context stays flat, and so does the root one
+without the option.
 
 ### Enum labels checked at compile time
 
-`--emit-schemas` (`emitSchemas: true`) also writes `schemas.ts` for each context:
-`<Context>Schemas`, the JSON Schemas of its Manifest, and the names that type its
-enums by their `$defs` keys. They replace the wording keys of the removed
+Since schema revision 3 lifts every enum to a `$defs` entry, old dotted
+`Aggregate.field` enum keys became `$defs` keys. `--emit-schemas`
+(`emitSchemas: true`) writes `schemas.ts` for each context: `<Context>Schemas`,
+the JSON Schemas of its Manifest, and the names that type its enums by their
+`$defs` keys. They replace the wording keys of the removed
 `<context>/enums.ts`:
 
 - `<Context>EnumDefKeys`: every key of `<Context>Schemas.$defs` that is an enum;
@@ -103,6 +113,8 @@ enums by their `$defs` keys. They replace the wording keys of the removed
 
 A label map typed by them fails to compile when an enum or a value is missing,
 renamed or unknown, an old `Aggregate.field` key among them:
+
+<!-- typecheck: skip — uses ordering schemas generated with --emit-schemas -->
 
 ```ts
 import type {

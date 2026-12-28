@@ -54,17 +54,22 @@ console.log(page.total);
 
 ### 多个服务共用一个 barrel
 
-每个服务生成到各自的目录。自 schema 修订 3 起，聚合共用的枚举与值类型是所在上下文的 `$defs`，
-两个服务因此常常都导出 `Status` 或 `Money`，同时再导出两者的 barrel 会以 `TS2308` 编译失败。
+每个服务生成到各自的目录。自 schema 修订 3 起，每个类、枚举与联合类型无论只被一处属性引用还是
+多处引用，一律作为顶层 `$defs` 条目以其类型名写出（此前仅引用一次的类型会内联写出），两个服务
+因此常常都导出 `Status` 或 `Money`，同时再导出两者的 barrel 会以 `TS2308` 编译失败。
 为每个服务加上 `--namespace-exports`（`CodeGenerator` 中为 `namespaceExports: true`），它的根
 `index.ts` 就把每个限界上下文放在自己的名字下再导出，即
 `export * as EshopOrdering from './eshop-ordering/index.js'`：
+
+<!-- typecheck: skip — 演示在两个以 --namespace-exports 生成的服务目录之上手写汇总 barrel -->
 
 ```ts
 // src/generated/index.ts，手写，汇总两个服务的目录
 export * from './ordering/index.js';
 export * from './payment/index.js';
 ```
+
+<!-- typecheck: skip — 依赖两个以 --namespace-exports 生成的服务客户端 -->
 
 ```ts
 import { EshopOrdering, EshopPayment } from './generated/index.js';
@@ -74,19 +79,23 @@ const payment: EshopPayment.PaymentStatus = 'SUCCEEDED';
 ```
 
 同一个 Manifest 中两个上下文的名字得到同一个命名空间时（`a-1` 与 `a1` 都是 `A1`），按目录顺序
-编号：`A1` 与 `A12`。每个上下文自己的 `index.ts` 仍平铺导出；不加这个选项时，根 `index.ts` 也是。
+编号：`A1` 与 `A12`。同一份 Manifest 中多个上下文共同引用的类型只声明并导出在排在最前的那个上
+下文的命名空间下。每个上下文自己的 `index.ts` 仍平铺导出；不加这个选项时，根 `index.ts` 也是。
 
 ### 编译期校验的枚举文案
 
-`--emit-schemas`（`emitSchemas: true`）为每个上下文另外写出 `schemas.ts`：`<Context>Schemas`
-是 Manifest 中的 JSON Schema，另有按 `$defs` 键为枚举提供类型的几个名字，取代已移除的
-`<context>/enums.ts` 中的文案键：
+由于 schema 修订 3 将所有枚举提升为顶层 `$defs` 条目，旧的 `Aggregate.field` 路径键随之变为
+`$defs` 键。`--emit-schemas`（`emitSchemas: true`）为每个上下文另外写出 `schemas.ts`：
+`<Context>Schemas` 是 Manifest 中的 JSON Schema，另有按 `$defs` 键为枚举提供类型的几个名字，
+取代已移除的 `<context>/enums.ts` 中的文案键：
 
 - `<Context>EnumDefKeys`：`<Context>Schemas.$defs` 中所有枚举的键；
 - `<Context>EnumDefKey`：这些键的联合类型；
 - `<Context>EnumValue<K>`：枚举 `K` 列出的字符串与数字。
 
 用它们标注的文案表，缺少、改名或写错枚举或枚举值时都无法编译，旧的 `Aggregate.field` 键也不例外：
+
+<!-- typecheck: skip — 依赖以 --emit-schemas 生成的 ordering schemas 模块 -->
 
 ```ts
 import type {
