@@ -20,16 +20,19 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessPolicy
+import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.read.datasets
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
@@ -77,6 +80,8 @@ import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.policy.DatasetPolicyDecision
+import me.ahoo.wow.query.policy.DatasetPolicyResolver
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.read.InProcessQueryApi
@@ -127,8 +132,8 @@ import java.time.Duration as JavaDuration
  * Principle L78 fail-closed matrix across all six entries (commands, reads, streams, datasets, custom routes, ops):
  * - Healthy positive control verifies every entry succeeds before fault injection.
  * - Each decider ([CallerResolver], [CommandAuthorizer], [ReadAuthorizer], [ServiceRouteAuthorizer], [QueryPolicy],
- *   [AccessPolicy]) fails in turn (throw, timeout, inconclusive where applicable) with per-decider call counters
- *   proving each refusal came from the injected decider.
+ *   [AccessPolicy], [DatasetPolicyResolver]) fails in turn (throw, timeout, inconclusive where applicable) with
+ *   per-decider call counters proving each refusal came from the injected decider.
  *   Non-applicable cells by design:
  *   - [CommandAuthorizer] governs commands, custom routes calling `call.commands`, and operational routes (not reads).
  *   - [ReadAuthorizer] governs reads, streams, datasets, and custom routes calling `call.queries` (not commands/ops).
@@ -136,9 +141,13 @@ import java.time.Duration as JavaDuration
  *   - [Authorization] is a closed two-case type (`Allowed`/`Denied`), so only non-operational [CommandAuthorizer] on
  *     ops produces an inconclusive decision.
  *   - [QueryPolicy] governs query-plane reads, streams, datasets, and `/via-query` (not aggregate commands/ops).
+ *   - [DatasetPolicyResolver] governs dataset queries, streams, describe, listing, and custom routes reading datasets
+ *     (not aggregate commands/state/snapshot reads/ops). An inconclusive `rowFilter` withholds rows while keeping
+ *     dataset metadata (`describe` and listing) available at 200; only `authorized = false` hides metadata.
  * - Post-accept deferral verifies an accepted command whose decider fails at intake is deferred and parked rather than
  *   committed or dropped.
  */
+@OptIn(WowSpi::class)
 class DeciderFailureMatrixTest {
     private enum class FailureMode { THROW, TIMEOUT, INCONCLUSIVE }
 
@@ -176,6 +185,7 @@ class DeciderFailureMatrixTest {
         val routeCalls = AtomicInteger()
         val queryPolicyCalls = AtomicInteger()
         val accessCalls = AtomicInteger()
+        val datasetPolicyCalls = AtomicInteger()
 
         val rig = buildRig(
             callers = CallerResolver { req ->
@@ -202,28 +212,21 @@ class DeciderFailureMatrixTest {
                 routeCalls.incrementAndGet()
                 Authorization.Allowed
             },
-            queryPolicies = listOf(
-                QueryPolicy { _, _ ->
-                    queryPolicyCalls.incrementAndGet()
-                    MatchAllFilter
+            queryPolicies = listOf(QueryPolicy { _, _ -> MatchAllFilter.also { queryPolicyCalls.incrementAndGet() } }),
+            accessPolicy = accessPolicy {
+                read { _ -> allowAll().also { accessCalls.incrementAndGet() } }
+                write { _ -> allowAll().also { accessCalls.incrementAndGet() } }
+            },
+            datasetPolicyResolvers = listOf(
+                DatasetPolicyResolver { _, _, _ ->
+                    DatasetPolicyDecision.ALLOW.also { datasetPolicyCalls.incrementAndGet() }
                 },
             ),
-            accessPolicy = accessPolicy {
-                read { _ ->
-                    accessCalls.incrementAndGet()
-                    allowAll()
-                }
-                write { _ ->
-                    accessCalls.incrementAndGet()
-                    allowAll()
-                }
-            },
         )
 
         assertHealthySixEntries(rig)
-        listOf(callerCalls, cmdCalls, readCalls, routeCalls, queryPolicyCalls, accessCalls).forEach {
-            it.get().assert().isGreaterThan(0)
-        }
+        listOf(callerCalls, cmdCalls, readCalls, routeCalls, queryPolicyCalls, accessCalls, datasetPolicyCalls)
+            .forEach { it.get().assert().isGreaterThan(0) }
     }
 
     private fun assertHealthySixEntries(rig: Rig) {
@@ -242,8 +245,21 @@ class DeciderFailureMatrixTest {
             it.status.assert().isEqualTo(200)
             it.body!!["list"].size().assert().isEqualTo(1)
         }
+        rig.stream("/wow/dataset/$CONTEXT/sales/query").let {
+            it.status.assert().isEqualTo(200)
+            it.rows.assert().hasSize(1)
+        }
+        rig.http.get("/wow/dataset/$CONTEXT/sales/query").status.assert().isEqualTo(200)
+        rig.http.get("/wow/dataset").let {
+            it.status.assert().isEqualTo(200)
+            it.body!!["datasets"].size().assert().isEqualTo(1)
+        }
         rig.http.get("/$CONTEXT/summary").status.assert().isEqualTo(200)
         rig.http.get("/$CONTEXT/via-query").status.assert().isEqualTo(200)
+        rig.http.get("/$CONTEXT/via-dataset").let {
+            it.status.assert().isEqualTo(200)
+            it.body!!.size().assert().isEqualTo(1)
+        }
         rig.http.post("/$CONTEXT/via-command", "{}").status.assert().isEqualTo(200)
         rig.opsList().status.assert().isEqualTo(200)
         rig.opsRetry().status.assert().isEqualTo(202)
@@ -573,6 +589,82 @@ class DeciderFailureMatrixTest {
     }
 
     @Test
+    fun `DatasetPolicyResolver failing across throw, timeout and inconclusive refuses dataset access`() {
+        verifyDatasetPolicyResolverThrowAndTimeout()
+        verifyDatasetPolicyResolverInconclusive()
+    }
+
+    private fun verifyDatasetPolicyResolverThrowAndTimeout() {
+        for (mode in listOf(FailureMode.THROW, FailureMode.TIMEOUT)) {
+            val calls = AtomicInteger()
+            val failingResolver = DatasetPolicyResolver { _, _, _ ->
+                calls.incrementAndGet()
+                failDecider(mode, "dataset-policy-resolver")
+            }
+            val rig = buildRig(datasetPolicyResolvers = listOf(failingResolver))
+
+            assertInvoked(calls, "DatasetPolicyResolver $mode dataset query") {
+                rig.http.post("/wow/dataset/$CONTEXT/sales/query", """{"kind":"list","filter":{"op":"match-all"}}""")
+                    .assertRefused5xx("DatasetPolicyResolver $mode dataset query")
+            }
+            assertInvoked(calls, "DatasetPolicyResolver $mode dataset stream") {
+                val sse = rig.stream("/wow/dataset/$CONTEXT/sales/query")
+                sse.status.assert().isBetween(500, 504)
+                sse.assertNoRows()
+            }
+            assertInvoked(calls, "DatasetPolicyResolver $mode dataset describe") {
+                rig.http.get("/wow/dataset/$CONTEXT/sales/query")
+                    .assertRefused5xx("DatasetPolicyResolver $mode dataset describe")
+            }
+            assertInvoked(calls, "DatasetPolicyResolver $mode dataset list") {
+                rig.http.get("/wow/dataset")
+                    .assertRefused5xx("DatasetPolicyResolver $mode dataset list")
+            }
+            assertInvoked(calls, "DatasetPolicyResolver $mode via-dataset") {
+                rig.http.get("/$CONTEXT/via-dataset")
+                    .assertRefused5xx("DatasetPolicyResolver $mode via-dataset")
+            }
+        }
+    }
+
+    private fun verifyDatasetPolicyResolverInconclusive() {
+        val calls = AtomicInteger()
+        val inconclusiveResolver = DatasetPolicyResolver { _, _, _ ->
+            calls.incrementAndGet()
+            DatasetPolicyDecision.of(rowFilter = AccessPredicate.Not(AccessPredicate.Unknown))
+        }
+        val rig = buildRig(datasetPolicyResolvers = listOf(inconclusiveResolver))
+
+        assertInvoked(calls, "DatasetPolicyResolver inconclusive dataset query") {
+            rig.http.post("/wow/dataset/$CONTEXT/sales/query", """{"kind":"list","filter":{"op":"match-all"}}""").let {
+                it.status.assert().isEqualTo(200)
+                it.body!!["list"].size().assert().isEqualTo(0)
+            }
+        }
+        assertInvoked(calls, "DatasetPolicyResolver inconclusive dataset stream") {
+            val sse = rig.stream("/wow/dataset/$CONTEXT/sales/query")
+            sse.status.assert().isEqualTo(200)
+            sse.assertNoRows()
+        }
+        assertInvoked(calls, "DatasetPolicyResolver inconclusive via-dataset") {
+            rig.http.get("/$CONTEXT/via-dataset").let {
+                it.status.assert().isEqualTo(200)
+                it.body!!.size().assert().isEqualTo(0)
+            }
+        }
+        // Inconclusive rowFilter withholds rows only; describe and listing remain 200 (metadata only, no rows).
+        assertInvoked(calls, "DatasetPolicyResolver inconclusive dataset describe") {
+            rig.http.get("/wow/dataset/$CONTEXT/sales/query").status.assert().isEqualTo(200)
+        }
+        assertInvoked(calls, "DatasetPolicyResolver inconclusive dataset list") {
+            rig.http.get("/wow/dataset").let {
+                it.status.assert().isEqualTo(200)
+                it.body!!["datasets"].size().assert().isEqualTo(1)
+            }
+        }
+    }
+
+    @Test
     fun `an accepted command whose authorizer fails post-accept is deferred and parked, never committed or dropped`():
         Unit = runBlocking {
         val prefix = "l78"
@@ -683,6 +775,7 @@ class DeciderFailureMatrixTest {
 
 private val summaryRoute = ServiceRouteManifest("summary", RouteManifest("GET", "/$CONTEXT/summary"))
 private val queryRoute = ServiceRouteManifest("viaQuery", RouteManifest("GET", "/$CONTEXT/via-query"))
+private val datasetRoute = ServiceRouteManifest("viaDataset", RouteManifest("GET", "/$CONTEXT/via-dataset"))
 private val commandRoute = ServiceRouteManifest("viaCommand", RouteManifest("POST", "/$CONTEXT/via-command"))
 
 private val salesDataset = QueryDataset.of(DatasetName.of(CONTEXT, "sales")) {
@@ -702,7 +795,9 @@ private val salesDataset = QueryDataset.of(DatasetName.of(CONTEXT, "sales")) {
 private fun matrixManifest(): Manifest {
     val base = queryManifest()
     val ctx = base.contexts.single()
-    return base.copyWith(contexts = listOf(ctx.copyWith(routes = listOf(summaryRoute, queryRoute, commandRoute))))
+    return base.copyWith(
+        contexts = listOf(ctx.copyWith(routes = listOf(summaryRoute, queryRoute, datasetRoute, commandRoute))),
+    )
 }
 
 private fun stockManifestOf(stockContext: String) = Manifest(
@@ -789,6 +884,8 @@ private fun Streamed.assertNoRows() {
     body.assert().doesNotContain("event:row").doesNotContain("\"aggregateId\":\"c-1\"")
 }
 
+@OptIn(WowSpi::class)
+@Suppress("LongParameterList") // Wires all seven deciders into one shared HTTP/query/ops test rig.
 private fun buildRig(
     callers: CallerResolver = headerCallers,
     commandAuthorizer: CommandAuthorizer = CommandAuthorizer.operational { _, _ -> Authorization.Allowed },
@@ -796,6 +893,7 @@ private fun buildRig(
     routeAuthorizer: ServiceRouteAuthorizer = ServiceRouteAuthorizer.ALLOW_ALL,
     queryPolicies: List<QueryPolicy> = emptyList(),
     accessPolicy: AccessPolicy<Cart>? = null,
+    datasetPolicyResolvers: List<DatasetPolicyResolver> = emptyList(),
 ): Rig {
     val manifest = matrixManifest()
     val snapshotStorage = seededSnapshots()
@@ -808,6 +906,7 @@ private fun buildRig(
         .datasets(datasets, datasetStorage)
         .policies(queryPolicies)
         .readAuthorizers(listOf(readAuthorizer))
+        .datasetPolicyResolvers(datasetPolicyResolvers)
         .apply {
             if (accessPolicy != null) {
                 accessPolicies(listOf(accessPolicy), { listOf(cartType) })
@@ -901,6 +1000,13 @@ private fun customHandlers(customCalled: AtomicBoolean): List<ServiceRouteHandle
         override val name: String = "viaQuery"
         override suspend fun handle(call: RouteCall, request: RouteRequest): Any =
             call.queries.snapshots(cartType).list(ListQuery(MatchAllFilter, limit = 10)).toList()
+    },
+    object : ServiceRouteHandler {
+        override val context: String = CONTEXT
+        override val name: String = "viaDataset"
+        override suspend fun handle(call: RouteCall, request: RouteRequest): Any =
+            call.queries.datasets<Map<String, Any?>>(salesDataset.name).list(ListQuery(MatchAllFilter, limit = 10))
+                .toList()
     },
     object : ServiceRouteHandler {
         override val context: String = CONTEXT

@@ -67,7 +67,9 @@ import org.junit.jupiter.api.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -295,6 +297,74 @@ class ReadFreshnessSamplerResilienceTest {
         } finally {
             node.stop()
         }
+    }
+
+    @Test
+    fun `failing shape check stays reported in loops health when a sibling type wakes and succeeds`(): Unit =
+        runBlocking {
+            val innerSnap = InMemorySnapshotStore()
+            val failCart = AtomicBoolean(true)
+            val orderCalls = AtomicInteger(0)
+            val flakySnap = object : SnapshotStore by innerSnap {
+                override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by innerSnap.rebuilds {
+                    override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean {
+                        if (type == cartType && failCart.get()) throw StorageUnavailableException("cart shape down")
+                        if (type == orderType) {
+                            orderCalls.incrementAndGet()
+                            return true
+                        }
+                        return innerSnap.rebuilds.outdated(type, fingerprint)
+                    }
+                }
+            }
+            val clock = AtomicLong(0L)
+            val targets = SnapshotTargets.single(flakySnap, ContextBackends.DEFAULT_STORE)
+            val node = testNode(
+                InMemoryEventLog(partitions = 1),
+                InMemoryCheckpointStore(),
+                InMemoryFailureLedger(),
+                targets,
+            )
+            val sampler = ReadFreshnessSampler(
+                node = node,
+                interval = 10.seconds,
+                shapeCheckInterval = 1.hours,
+                nanos = clock::get,
+            )
+            val shapeLoop = "node/freshness/freshness:shape:$CONTEXT:${ContextBackends.DEFAULT_STORE}"
+            try {
+                node.start()
+                awaitSignal { !node.snapshotStatus.rebuilding(cartType) && !node.snapshotStatus.rebuilding(orderType) }
+                sampler.start()
+                awaitSignal { node.fatals.failingLoops.any { it.name == shapeLoop } && orderCalls.get() == 1 }
+
+                // Order's table settles and wakes the loop while cart is still in retry backoff -> loop stays failing!
+                val maintenance = checkNotNull(node.contexts.getValue(CONTEXT).snapshotMaintenance)
+                bumpEpoch(innerSnap, orderType, maintenance)
+                sampler.snapshots(orderType)
+                awaitSignal { orderCalls.get() >= 2 }
+                node.fatals.failingLoops.map { it.name }.assert().contains(shapeLoop)
+
+                // Once cart recovers and its retry backoff elapses, waking clears the failing loop.
+                failCart.set(false)
+                clock.addAndGet(15.seconds.inWholeNanoseconds)
+                bumpEpoch(innerSnap, orderType, maintenance)
+                sampler.snapshots(orderType)
+                awaitSignal { node.fatals.failingLoops.none { it.name == shapeLoop } }
+            } finally {
+                sampler.close()
+                node.stop()
+            }
+        }
+
+    private suspend fun bumpEpoch(
+        innerSnap: InMemorySnapshotStore,
+        type: AggregateType,
+        maintenance: me.ahoo.wow.runtime.snapshot.SnapshotMaintenance,
+    ) {
+        val current = checkNotNull(innerSnap.rebuilds.table(type))
+        innerSnap.rebuilds.replace(type, current, current.copyWith(epoch = current.epoch + 1)).assert().isTrue()
+        maintenance.refreshTables(ContextBackends.DEFAULT_STORE)
     }
 
     private suspend fun awaitSignal(condition: () -> Boolean) {

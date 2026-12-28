@@ -28,6 +28,8 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.read.FreshnessSignal
+import me.ahoo.wow.runtime.health.RoundFailures
+import me.ahoo.wow.runtime.health.currentReport
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
@@ -35,6 +37,7 @@ import me.ahoo.wow.runtime.node.ContextNode
 import me.ahoo.wow.runtime.node.LogGroupNode
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.redacted
@@ -48,6 +51,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.toJavaDuration
 
 /**
  * Periodically samples every log group of a [ServiceNode] — including standby nodes, because they serve reads — so
@@ -103,8 +107,8 @@ class ReadFreshnessSampler(
         readTimeout = shapeReadTimeout,
         nanos = nanos,
         isStopped = ::isStopped,
-        read = { action, timeout, block ->
-            read(action, timeout, retry = "backs off up to $shapeCheckInterval", block = block)
+        read = { action, timeout, failures, block ->
+            read(action, timeout, retry = "backs off up to $shapeCheckInterval", failures = failures, block = block)
         },
     )
 
@@ -123,20 +127,23 @@ class ReadFreshnessSampler(
         running = scope.coroutineContext[Job]
         node.contexts.values.forEach { ctx ->
             ctx.logGroups.forEach { group ->
+                val action = "sample read freshness of ${ctx.context}/${group.store}"
                 scope.launchLoop("freshness:${ctx.context}:${group.store}") {
-                    reportRound("sample read freshness of ${ctx.context}/${group.store}") {
-                        sampleGroup(ctx, group)
-                    }
+                    reportRound(action, worked = { it }) { sampledRound(action) { sampleGroup(ctx, group, it) } }
                     delay(interval)
                 }
             }
             ctx.snapshotMaintenance?.let { maintenance ->
                 maintenance.stores().forEach { store ->
                     val hasQueryTypes = maintenance.queryTypesOf(store).isNotEmpty()
+                    val action = "sample standby snapshot tables of ${ctx.context}/$store"
                     scope.launchLoop("freshness:tables:${ctx.context}:$store") {
-                        reportRound("sample standby snapshot tables of ${ctx.context}/$store") {
-                            sampleStandbyTables(ctx, store)
-                            if (hasQueryTypes) shapeFreshness.notifyIfEnded(ctx.context, maintenance, store)
+                        reportRound(action, worked = { it }) {
+                            sampledRound(action) { failures ->
+                                sampleStandbyTables(ctx, store, failures).also {
+                                    if (hasQueryTypes) shapeFreshness.notifyIfEnded(ctx.context, maintenance, store)
+                                }
+                            }
                         }
                         delay(interval)
                     }
@@ -145,13 +152,20 @@ class ReadFreshnessSampler(
             }
         }
         replicaProbes.forEach { (store, probe) ->
+            val action = "sample replica status of $store"
             scope.launchLoop("freshness:replica:$store") {
-                reportRound("sample replica status of $store") {
-                    sampleReplica(store, probe)
-                }
+                reportRound(action, worked = { it }) { sampledRound(action) { sampleReplica(store, probe, it) } }
                 delay(interval)
             }
         }
+    }
+
+    private suspend fun sampledRound(action: String, block: suspend (RoundFailures) -> Boolean): Boolean {
+        val failures = RoundFailures()
+        val sampled = block(failures)
+        if (!sampled) currentReport(action).clear()
+        failures.throwAll()
+        return sampled
     }
 
     /** Stops periodic sampling. */
@@ -166,23 +180,17 @@ class ReadFreshnessSampler(
         if (isStopped()) return
         coroutineScope {
             node.contexts.values.forEach { ctx ->
-                ctx.logGroups.forEach { group ->
-                    launch { sampleGroup(ctx, group) }
-                }
-                ctx.snapshotMaintenance?.let { maintenance ->
-                    maintenance.stores().forEach { store ->
+                ctx.logGroups.forEach { group -> launch { sampleGroup(ctx, group) } }
+                ctx.snapshotMaintenance?.let { m ->
+                    m.stores().forEach { store ->
                         launch {
                             sampleStandbyTables(ctx, store)
-                            if (maintenance.queryTypesOf(store).isNotEmpty()) {
-                                shapeFreshness.sampleDue(maintenance, store)
-                            }
+                            if (m.queryTypesOf(store).isNotEmpty()) shapeFreshness.sampleDue(m, store)
                         }
                     }
                 }
             }
-            replicaProbes.forEach { (store, probe) ->
-                launch { sampleReplica(store, probe) }
-            }
+            replicaProbes.forEach { (store, probe) -> launch { sampleReplica(store, probe) } }
         }
     }
 
@@ -291,50 +299,48 @@ class ReadFreshnessSampler(
         return if (reachedProof) FreshnessSignal.CURRENT else FreshnessSignal.UNKNOWN
     }
 
-    private suspend fun sampleStandbyTables(ctx: ContextNode, store: String) {
-        if (isStopped() || !node.standby) return
-        val maintenance = ctx.snapshotMaintenance ?: return
-        val ok = read("read snapshot tables of ${ctx.context}/$store") {
+    private suspend fun sampleStandbyTables(ctx: ContextNode, store: String, failures: RoundFailures? = null): Boolean {
+        val maintenance = ctx.snapshotMaintenance?.takeIf { !isStopped() && node.standby } ?: return false
+        val ok = read("read snapshot tables of ${ctx.context}/$store", failures = failures) {
             maintenance.refreshTables(store)
         }
         standbyTables[GroupKey(ctx.context, store)] = SampleStatus(sampledAt = nanos(), readable = ok != null)
+        return true
     }
 
-    private suspend fun sampleReplica(store: String, probe: suspend () -> Boolean) {
-        if (isStopped()) return
-        val result = read("check replica status of store $store") { probe() }
+    private suspend fun sampleReplica(
+        store: String,
+        probe: suspend () -> Boolean,
+        failures: RoundFailures? = null,
+    ): Boolean {
+        if (isStopped()) return false
+        val result = read("check replica status of store $store", failures = failures) { probe() }
         val now = nanos()
-        if (result == null) {
-            replicaSamples[store] = SampleStatus(sampledAt = now, readable = false)
-            return
-        }
-        replicaSamples[store] = SampleStatus(sampledAt = now, readable = true)
-        if (result) {
-            lastReplicaTrue[store] = now
-        }
+        replicaSamples[store] = SampleStatus(sampledAt = now, readable = result != null)
+        if (result == true) lastReplicaTrue[store] = now
+        return true
     }
 
-    private suspend fun sampleGroup(ctx: ContextNode, group: LogGroupNode) {
-        if (isStopped()) return
+    private suspend fun sampleGroup(ctx: ContextNode, group: LogGroupNode, failures: RoundFailures? = null): Boolean {
+        if (isStopped()) return false
         val key = GroupKey(ctx.context, group.store)
         val partitions = group.log.partitions
         val (checkpointsStore, ledger) = portsOf(ctx, group)
         val checkpointGroup = CheckpointGroup.of(ctx.group)
 
-        val headsMap = read("read heads of ${ctx.context}/${group.store}") {
+        val headsMap = read("read heads of ${ctx.context}/${group.store}", failures = failures) {
             group.log.heads((0 until partitions).toList())
         }
         val headsAt = nanos()
         val window = headsMap?.let {
-            val heads = LongArray(partitions) { partition -> it[partition] ?: 0L }
-            recordHeads(key, headsAt, heads)
+            recordHeads(key, headsAt, LongArray(partitions) { partition -> it[partition] ?: 0L })
         }
-        val checkpointsList = read("read checkpoints of ${ctx.context}/${group.store}") {
+        val checkpointsList = read("read checkpoints of ${ctx.context}/${group.store}", failures = failures) {
             checkpointsStore.list(checkpointGroup)
         }
         if (window == null || checkpointsList == null) {
             groupSnapshots[key] = GroupSnapshot.unreadable(nanos())
-            return
+            return true
         }
 
         val bySubscription = HashMap<String, MutableMap<Int, Long>>()
@@ -343,7 +349,7 @@ class ReadFreshnessSampler(
         }
 
         val watched = watchedSubscriptions(ctx, group)
-        val parkedBySubscription = sampleParked(ctx, group, ledger, watched)
+        val parkedBySubscription = sampleParked(ctx, group, ledger, watched, failures)
 
         groupSnapshots[key] = GroupSnapshot(
             sampledAt = nanos(),
@@ -357,6 +363,7 @@ class ReadFreshnessSampler(
             parkedReadable = parkedBySubscription != null,
             parkedBySubscription = parkedBySubscription.orEmpty(),
         )
+        return true
     }
 
     private fun portsOf(ctx: ContextNode, group: LogGroupNode): Pair<CheckpointStore, FailureLedger> =
@@ -424,27 +431,26 @@ class ReadFreshnessSampler(
         group: LogGroupNode,
         ledger: FailureLedger,
         watched: Map<SubscriptionId, Set<AggregateType>>,
+        failures: RoundFailures?,
     ): Map<String, Set<AggregateType>>? {
         if (watched.isEmpty()) return emptyMap()
-        val candidates = read("list parked subscriptions of ${ctx.context}/${group.store}") {
+        val candidates = read("list parked subscriptions of ${ctx.context}/${group.store}", failures = failures) {
             ledger.parkedSubscriptions(watched.keys)
         } ?: return null
-        watched.keys.forEach { subscription ->
-            if (subscription !in candidates) {
-                failing.remove("check parked entries of ${subscription.context}/${subscription.name}")
-            }
+        watched.keys.forEach { sub ->
+            if (sub !in candidates) failing.remove("check parked entries of ${sub.context}/${sub.name}")
         }
         if (candidates.isEmpty()) return emptyMap()
         val parked = HashMap<String, Set<AggregateType>>()
         for (subscription in candidates) {
             val types = watched[subscription] ?: continue
-            val found = read("check parked entries of ${subscription.context}/${subscription.name}") {
-                parkedTypesOf(ledger, subscription, types)
-            } ?: return null
-            if (!found.readable) return null
-            if (found.types.isNotEmpty()) {
-                parked[subscription.name] = found.types
+            val action = "check parked entries of ${subscription.context}/${subscription.name}"
+            val found = read(action, failures = failures) { parkedTypesOf(ledger, subscription, types) } ?: return null
+            if (!found.readable) {
+                failures?.record(action, IllegalStateException("Parked seek did not advance."))
+                return null
             }
+            if (found.types.isNotEmpty()) parked[subscription.name] = found.types
         }
         return parked
     }
@@ -472,22 +478,19 @@ class ReadFreshnessSampler(
             }
             val jump = AggregateRef(type, HIGH_KEY, HIGH_KEY)
             val nextAfter = if (compareRefs(jump, entry.ref) > 0) jump else entry.ref
-            if (after != null && compareRefs(nextAfter, after) <= 0) {
-                return ParkedTypesResult(readable = false, types = emptySet())
-            }
+            if (after != null && compareRefs(nextAfter, after) <= 0) return ParkedTypesResult(false, emptySet())
             after = nextAfter
         }
-        if (steps >= MAX_PARKED_SEEK_STEPS) {
-            return ParkedTypesResult(readable = false, types = emptySet())
-        }
+        if (steps >= MAX_PARKED_SEEK_STEPS) return ParkedTypesResult(readable = false, types = emptySet())
         return ParkedTypesResult(readable = true, types = found)
     }
 
-    @Suppress("TooGenericExceptionCaught") // Sampled read failures degrade that group to UNKNOWN and retry next round.
+    @Suppress("TooGenericExceptionCaught") // Sampled read failures degrade to UNKNOWN and surface via RoundFailures.
     private suspend fun <T : Any> read(
         action: String,
         timeout: Duration = readTimeout,
         retry: String? = null,
+        failures: RoundFailures? = null,
         block: suspend () -> T,
     ): T? {
         val answer = try {
@@ -495,13 +498,16 @@ class ReadFreshnessSampler(
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
             Fatals.fatalIn(failure)?.let { throw it }
-            failed(action, timeout, retry, failure)
+            // Inside a loop, LoopReport owns the single WARN/INFO log; direct sample() calls log here.
+            if (failures != null) failures.record(action, failure) else failed(action, timeout, retry, failure)
             return null
         }
         if (answer == null) {
-            failed(action, timeout, retry, null)
+            val timedOut = StorageTimeoutException(timeout.toJavaDuration())
+            if (failures != null) failures.record(action, timedOut) else failed(action, timeout, retry, null)
             return null
         }
+        if (failures != null) return answer
         failing.remove(action)?.let { since ->
             logger.info { "Node ${node.node} can $action again, after ${(nanos() - since).nanoseconds}." }
         }
@@ -523,13 +529,9 @@ class ReadFreshnessSampler(
     }
 
     private data class GroupKey(val context: String, val store: String)
-
     private class HeadSample(val at: Long, val heads: LongArray)
-
     private class HeadWindow(val referenceHeads: LongArray, val proofHeads: LongArray?, val hasFullWindow: Boolean)
-
     private class ParkedTypesResult(val readable: Boolean, val types: Set<AggregateType>)
-
     private class SampleStatus(val sampledAt: Long, val readable: Boolean)
 
     private class GroupSnapshot(
