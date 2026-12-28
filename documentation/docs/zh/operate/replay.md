@@ -19,7 +19,7 @@ outline: deep
 | 快照表被误删或清空 | 提高 `.snapshot.generation` / `.query.snapshot.generation` | `auto`/`validate` 不停服；`none` 需短暂停节点 | [重新填充：提高它的代数](#fill-it-again-raise-its-generation) |
 | 新增访问属性或修改派生公式 | 自动触发访问遍历（改公式时提高 `accessRevision`） | 否 | [访问属性](#access-attributes) |
 | 重建 ClickHouse 数仓表 | 删除不匹配的表并调高 Sink 代数 | 否 | [数仓](#the-warehouse) |
-| 保留日志全量重建派生存储 | 删除快照/ES/ClickHouse 派生存储并调高各自代数（保留 `wow_log__*` 与 Saga/Reactor 检查点） | `auto`/`validate` 不停服；`none` 需短暂停节点 | [保留日志的全量派生存储重建](#log-preserving-full-derived-store-rebuild) |
+| 保留日志全量重建派生存储 | 删除快照/ES/ClickHouse 派生存储并调高各自代数（保留 `wow_log__*` 与 Saga/Reactor 检查点） | PostgreSQL/Elasticsearch/ClickHouse 在 `auto`/`validate` 下不停服；MongoDB 快照或 `ddl: none` 需短暂停节点 | [保留日志的全量派生存储重建](#log-preserving-full-derived-store-rebuild) |
 | 重放因处理失败被停放的聚合 | 修复根因后在 ops 控制台或 `/wow/ops/parked` 重试 | 否 | [停放的聚合](#parked-aggregates) |
 
 ## 读模型：一个新订阅 {#a-read-model-a-new-subscription}
@@ -185,23 +185,26 @@ ClickHouse Sink 同样是日志订阅：其表由事件日志派生，重复投�
 
 | 存储 / 数据 | 保留或重置 | 操作方式 |
 | --- | --- | --- |
-| 事件日志（`wow_log__*`、`wow_log_partition`、`wow_log_aggregate`、`wow_format`）、唯一键预留、创建认领、定时器、失败台账（`wow_ledger`） | **保留** | 严禁删除、清空或手工改行；事件日志是唯一事实来源 |
+| 事件日志（`wow_log__*`、`wow_log_partition__<context>`、`wow_log_aggregate`、`wow_format`）、唯一键预留、创建认领、定时器、失败台账（`wow_failure_ledger`）、快照表登记表（`wow_snapshot_table`、`[<prefix>_]wow_snapshot_table`） | **保留** | 严禁删除、清空或手工改行；事件日志是唯一事实来源，`wow_snapshot_table` 记录各快照代数 |
 | `wow_checkpoint` 中的 Saga、Reactor 与自定义处理器检查点 | **保留** | 保持原样，避免 Saga 与 Reactor 重复发出历史命令或副作用 |
-| 主快照与查询副本快照表/集合/索引 | **重置并回填** | 删除派生表/集合或具体索引 `<name>--1`，并调高 `snapshot.generation` / `query.snapshot.generation` |
+| 主快照与查询副本快照表/集合/索引（`wow_snapshot__*`） | **重置并回填** | 仅删除按聚合划分的快照表/集合（MongoDB 须先停节点）或具体索引 `<name>--1`，并调高 `snapshot.generation` / `query.snapshot.generation` |
 | Elasticsearch 事件索引（`[<prefix>_]wow_events__*`） | **重置并回填** | 删除具体索引 `<name>--1`，并调高 `wow.stores.<name>.sink.generation` |
 | ClickHouse Sink 表与视图（`_state_events`、`_state`、`_events`、`_state_mv`、`_events_mv`、`_state_flat`） | **重置并回填** | 删除派生 Sink 表与视图（保留 `wow_catalog` 与自定义视图所在独立库），并调高 `wow.clickhouse.sink.generation` |
 | 状态视图缓存（Redis `wow-cocache`） | **清理（如启用）** | 启动节点前清理对应缓存键（[恢复数据库后](../guide/extensions/cocache#after-a-restore)） |
 
 > [!WARNING]
-> **切勿为触发派生存储重建而手工删除 `wow_checkpoint` 或 `wow_ledger` 中的行。** 手工删检查点可能导致 Saga/Reactor 重放或丢失扣住的停放条目。调高快照与 Sink 代数会以全新订阅（`wow.snapshot:<store>#<aggregate>@<n>`、`wow.elasticsearch-sink@<n>.<aggregate>`、`wow.clickhouse-sink@<n>.<aggregate>`）从序号 `0` 开始回填，同时保持 Saga 与 Reactor 检查点毫发无损。
+> **切勿为触发派生存储重建而手工删除 `wow_checkpoint` 或 `wow_failure_ledger` 中的行。** 手工删检查点可能导致 Saga/Reactor 重放或丢失扣住的停放条目。调高快照与 Sink 代数会以全新订阅（`wow.snapshot:<store>#<aggregate>@<n>`、`wow.elasticsearch-sink@<n>.<aggregate>`、`wow.clickhouse-sink@<n>.<aggregate>`）从序号 `0` 开始回填，同时保持 Saga 与 Reactor 检查点毫发无损。
 
 按以下顺序逐服务执行：
 
-1. **先等待后台迁移静默：** 确认当前无进行中的 `stateRevision` 重建（已打印 `The snapshots of <type> in <store> are rebuilt at epoch <e> (state revision <n>).`），且待重建 Sink 所写各聚合类型的 `wow.access.walk.pending` 均为 `0`。若无法等待，或任一存储运行在 `ddl: none` 下，在第 2 步前先停止该服务的全部节点，不要滚动操作。
-2. **仅清理派生存储（保持 `wow_log__*`、`wow_checkpoint` 与 `wow_ledger` 不动）：**
-   - **快照：** 删除快照表/集合（PostgreSQL/MongoDB）或删除具体索引 `<name>--1`（Elasticsearch）。`ddl: validate` 或 `ddl: none` 下需预先手工建好替换的空表/集合（MongoDB 含 `owner_ix`）或 Elasticsearch 的 `<name>--1` 及写别名。
-   - **Elasticsearch 事件索引：** 删除具体索引 `[<prefix>_]wow_events__*--1`（`ddl: validate` 下预先建好空索引与别名对）。
-   - **ClickHouse 数仓：** 删除聚合 Sink 表与视图（除非重建共享该库的全部服务，否则保留 `wow_catalog`；`ddl: validate` 下预先建好空表与视图）。
+1. **先等待后台迁移静默（必要时停服）：** 确认当前无进行中的 `stateRevision` 重建（已打印 `The snapshots of <type> in <store> are rebuilt at epoch <e> (state revision <n>).`），且待重建 Sink 所写各聚合类型的 `wow.access.walk.pending` 均为 `0`。满足以下任一条件时，务必在第 2 步前**停止该服务的全部节点**：
+   - 任一待重建快照存储运行在 **MongoDB** 上（在节点运行时删除任何 Wow MongoDB 集合在任意 `wow.ddl` 下均不受支持且不安全：写入会静默重建缺少 `owner_ix` 与查询索引的集合，导致下次维护检查前查询残缺，见 [MongoDB](./mongodb#the-collections)）；
+   - 任一待重建存储运行在 **`ddl: none`** 下；或
+   - 无法等待进行中的访问遍历结束。
+2. **仅清理派生存储（保持 `wow_log__*`、`wow_snapshot_table`、`wow_checkpoint` 与 `wow_failure_ledger` 不动）：**
+   - **快照：** 删除按聚合划分的快照表/集合（`wow_snapshot__*`，切勿删除 `wow_snapshot_table`）或删除 Elasticsearch 具体索引 `<name>--1`。`ddl: validate` 或 `ddl: none` 下需预先手工建好替换的空表/集合（MongoDB 含 `owner_ix`）或 Elasticsearch 的 `<name>--1` 及写别名。
+   - **Elasticsearch 事件索引：** 删除具体索引 `[<prefix>_]wow_events__*--1`。`ddl: validate` 或 `ddl: none` 下预先建好替换的空 `<name>--1` 索引及其写别名 `<name>`。
+   - **ClickHouse 数仓：** 删除聚合 Sink 表与视图（集群部署含各分片 `_local` 表；除非重建共享该库的全部服务，否则保留 `wow_catalog`）。`ddl: validate` 或 `ddl: none` 下在启动节点前预先建好替换的空表与视图。
    - **Redis 状态视图缓存（`wow-cocache`）：** 若状态结构有变或存在旧缓存，清理对应聚合类型的缓存键。
 3. **调高每个派生存储的代数**至高于历史上运行过的最高代数（若此前调高过，可查看启动日志或 `GET /wow/ops/subscriptions` 中的 `orphans`）：
    - 主快照：`wow.aggregates.[<context>.<aggregate>].snapshot.generation`（默认 `1` → `2`+）
@@ -210,7 +213,7 @@ ClickHouse Sink 同样是日志订阅：其表由事件日志派生，重复投�
    - ClickHouse Sink：`wow.clickhouse.sink.generation`（默认 `2` → `3`+），并将所有 `wow.subscriptions.[…wow.clickhouse-sink…]` 覆盖项改名为 `wow.clickhouse-sink@<new>.<aggregate>`
 4. **滚动重启节点**（若第 1 步已停服则统一启动）。新一代订阅会从保留的事件日志开头回填全部派生存储，期间命令照常提交，Saga 与 Reactor 停留在既有检查点上；Sink 启动时会自动刷新其 `wow_catalog` 元数据行。
 5. **验收追平与清理旧代孤儿：**
-   - 确认 `GET /wow/ops/subscriptions` 中每个新一代回填与 Sink 订阅的 `backlog = 0` 且 `parked = 0`（`wow.subscription.backlog == 0`、`wow.subscription.progress == 1`）。
+   - 确认 `GET /wow/ops/subscriptions` 中每个新一代回填与 Sink 订阅的所有分区 `lag` 均为 `0` 且订阅的 `parked` 为 `0`（同时确认指标 `wow.subscription.backlog == 0`、`wow.subscription.progress == 1`）。
    - 确认快照、事件与数据集查询均由 `Wow-Freshness: rebuilding` / `behind` 恢复为 `Wow-Freshness: current`。
    - 在 Ops 控制台中跳过 `orphans` 所列、归属于已清空旧代的遗留停放条目（[改名与回卷](./ops-console#rename-and-rewind)）。
    - 若分析目录监视的 ClickHouse 表在重建后存在列类型变化，确认或重新发布受影响的数据集（[重建数仓](./clickhouse#rebuild-the-warehouse)）。

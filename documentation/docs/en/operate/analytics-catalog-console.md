@@ -106,11 +106,17 @@ Every action confirms before submitting, supports single or bulk selections, wai
 
 ## Export and restore dataset definitions {#export-and-restore-dataset-definitions}
 
-Dataset definitions are stored as ordinary `analytics-catalog.dataset` aggregates. To back up definitions, promote them across environments, or restore them into a rebuilt catalog over REST (using a `(platform)` token with `analytics.catalog.viewer` to export and `analytics.catalog.editor` to restore):
+Sources and dataset definitions are stored as ordinary `analytics-catalog.source` and `analytics-catalog.dataset` aggregates. To back up definitions, promote them across environments, or restore them into a rebuilt catalog over REST (using a `(platform)` token with `analytics.catalog.viewer` to export and `analytics.catalog.editor` / `analytics.catalog.approver` to restore):
 
-1. **Export dataset snapshots** via `POST /analytics-catalog/dataset/snapshot/query` (use `cursor` pagination when a catalog holds more than `1000` datasets), saving each record's `state.context`, `state.name`, `state.title`, `state.definition`, `state.status`, and `state.distribution`:
+1. **Export analyst sources and dataset snapshots** via `POST /analytics-catalog/source/snapshot/query` and `POST /analytics-catalog/dataset/snapshot/query` (use `cursor` pagination when a catalog holds more than `1000` records). For each dataset, save `state.context`, `state.name`, `state.title`, `state.status`, `state.current`, `state.versions` (the served definition lives in the entry whose version equals `state.current`, whereas `state.definition` holds the working draft), `state.definition`, `state.problems`, and `state.distribution`:
 
 ```bash
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/source/snapshot/query" \
+  -H "Authorization: Bearer $CATALOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"kind":"list","filter":{"op":"match-all"},"limit":1000}' \
+  > sources-backup.json
+
 curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/snapshot/query" \
   -H "Authorization: Bearer $CATALOG_TOKEN" \
   -H "Content-Type: application/json" \
@@ -118,12 +124,16 @@ curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/snapshot/query" \
   > datasets-backup.json
 ```
 
-2. **Prepare sources in the target catalog:** Wait for `CatalogWatcher` to sync upstream ClickHouse tables (and review/approve analyst sources or any required source approvals) before importing datasets that reference them.
-3. **Import and publish each definition:** For a dataset not yet present in the target catalog, call `DraftDataset` (`POST /analytics-catalog/dataset/draft-dataset`); for an existing dataset, call `ReviseDataset` (`POST /analytics-catalog/dataset/<context>.<name>/revise-dataset`); then publish via `PublishDataset` (`POST /analytics-catalog/dataset/<context>.<name>/publish-dataset`):
+2. **Prepare sources in the target catalog:** `CatalogWatcher` automatically adopts only Wow sink tables that carry a trusted `wow_catalog` row; it does **not** recreate analyst sources (`Source.onSync` is a no-op when a non-Wow source does not exist). Wait for Wow tables to sync, then recreate each exported analyst source on its ID-bearing route (`POST /analytics-catalog/source/<id>/draft-source`, where `<id>` is `<connection>:<database>:<table>`, or `POST /analytics-catalog/source/<id>/revise-source` if updating), restore column sensitivity reviews via `POST /analytics-catalog/source/<id>/review-source-sensitivity`, and have an `approver` or `admin` run `POST /analytics-catalog/source/<id>/mark-source-reviewed` with quoted `If-Match: "<n>"` (plus `POST /analytics-catalog/source/<id>/approve-source` when `wow.analytics.catalog.require-source-approval` is enabled).
+3. **Import and publish datasets by status:** Always send `DraftDataset` to the ID-bearing route `POST /analytics-catalog/dataset/<context>.<name>/draft-dataset` (calling `/analytics-catalog/dataset/draft-dataset` without `<context>.<name>` generates a random UUID that the domain rejects). Respect each exported dataset's `state.status`:
+   - **`PUBLISHED`:** Draft (or `revise-dataset` if existing) with the **served definition** from `state.versions` matching `state.current`, run `publish-dataset`, and only afterward apply `revise-dataset` with `state.definition` if an unpublished working draft differed from the served version.
+   - **`DRAFT`:** Run `draft-dataset` only; do **not** publish.
+   - **`RETIRED`:** Skip during restore (or draft without publishing if needed for audit).
+   - **`NEEDS_REVISION`:** Inspect `state.problems` and fix the definition before deciding whether to publish.
 
 ```bash
-# Create a new dataset from an exported record's state fields:
-curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/draft-dataset" \
+# Create a new dataset on its ID-bearing route (<context>.<name>):
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/shop.orders/draft-dataset" \
   -H "Authorization: Bearer $CATALOG_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Wow-Wait: snapshot" \
@@ -136,16 +146,23 @@ curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/shop.orders/revise-dat
   -H "Wow-Wait: snapshot" \
   -d '{"title":"Orders","definition":{...}}'
 
-# Compile the ClickHouse view and publish the next version:
+# Compile the ClickHouse view and publish the next version (for PUBLISHED datasets):
 curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/shop.orders/publish-dataset" \
   -H "Authorization: Bearer $CATALOG_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Wow-Wait: snapshot" \
   -d '{}'
+
+# Restore distribution targets, channels, and app overrides (replaces the whole distribution):
+curl -fsS -X POST "$CATALOG_URL/analytics-catalog/dataset/shop.orders/configure-dataset-distribution" \
+  -H "Authorization: Bearer $CATALOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Wow-Wait: snapshot" \
+  -d '{"distribution":{"targets":{"apps":["retail-web"],"contexts":["shop"],"tags":["retail"],"catalogHosted":true},"channels":{"stable":1},"appOverrides":{}}}'
 ```
 
-- **Approval gates:** When `wow.analytics.catalog.require-publication-approval` is enabled—or when a dataset triggers a high-risk approval rule ([Approvals](#approvals))—`PublishDataset` creates a pending publication request that an `analytics.catalog.approver` confirms with `POST /analytics-catalog/dataset/<context>.<name>/approve-dataset-publication` (`{}` with `If-Match` set to the dataset's current version).
-- **Distribution pins:** Reapply channel or app version pins afterward with `POST /analytics-catalog/dataset/<context>.<name>/configure-dataset-distribution` if needed (target versions must already be published in the target catalog).
+- **Approval gates & `If-Match`:** When `wow.analytics.catalog.require-publication-approval` is enabled—or when a dataset triggers a high-risk approval rule ([Approvals](#approvals))—`PublishDataset` creates a pending publication request that an `analytics.catalog.approver` confirms with `POST /analytics-catalog/dataset/<context>.<name>/approve-dataset-publication` (`{}` with quoted `If-Match: "<n>"` carrying the snapshot record's `version`, **not** the published `state.current` version number; omitting it fails with `428 analytics.catalog.version-required`, and an unquoted value fails with `400`).
+- **Distribution targets & version remapping:** `ConfigureDatasetDistribution` replaces the entire `distribution` object (`targets`, `channels`, `appOverrides`). Always restore `targets` (`apps`, `contexts`, `tags`, `catalogHosted`) whenever subscribing services filter by selectors—newly drafted datasets start with empty `targets` and are excluded from selector-filtered publication feeds until restored. Because rebuilt catalogs start published versions at `1`, remap exported version numbers in `channels` and `appOverrides` to the target catalog's newly published version numbers.
 
 ## Run it locally {#run-it-locally}
 

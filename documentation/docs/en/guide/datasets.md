@@ -103,7 +103,6 @@ PostgreSQL dataset serving is **off by default** (`wow.postgres.dataset.enabled:
 ```yaml
 wow:
   postgres:
-    operation-timeout: 5s
     dataset:
       enabled: true
       schema: analytics
@@ -112,11 +111,13 @@ wow:
       fetch-size: 128
 ```
 
-- **What they read:** Any existing read-only PostgreSQL table or view named in `"storage": { "table": "orders" }` (resolved in `wow.postgres.dataset.schema`, `public` by default) or schema-qualified as `"storage": { "table": "analytics.orders" }`. Unknown properties in `storage` are refused at binding.
+- **What they read:** Any existing read-only PostgreSQL table or view named in `"storage": { "table": "orders" }` (resolved in `wow.postgres.dataset.schema`, `public` by default) or schema-qualified as `"storage": { "table": "analytics.orders" }`. When both ClickHouse and PostgreSQL dataset backends are enabled on the same node, every dataset file must also declare `"backend": "postgres"` or `"backend": "clickhouse"` inside `storage` (other unknown `storage` properties are refused at binding).
+- **Lineage & masking:** PostgreSQL datasets have no automatic Manifest lineage lookup, so declare `"lineage": "none"` (otherwise the dataset is served as unavailable with `409 wow.query.dataset-unavailable`) and declare any `sensitive` masks explicitly on the dataset's fields.
 - **`wow.postgres.dataset.data-source`:** Optional Spring `DataSource` bean name; uses the sole `DataSource` bean when unset.
 - **`wow.postgres.dataset.metadata-ttl`:** How long column metadata read from `pg_catalog` is cached (default `1m`; `0` reloads on every read).
 - **`wow.postgres.dataset.max-offset-window`:** Maximum `offset + limit` reachable by an offset `paged` query (default `10000`; set to `0` to remove the storage bound so only the query budget applies). Prefer `cursor` pagination for deep scans.
 - **`wow.postgres.dataset.fetch-size`:** JDBC rows fetched per round trip for streamed lists (default `256`).
+- **`wow.postgres.operation-timeout`:** Default `30s`, shared with PostgreSQL event-sourcing stores (log, snapshots, leases, checkpoints). For datasets it bounds `pg_catalog` metadata reads, while dataset queries themselves are bounded by their query budget timeout.
 
 ## Enterprise dataset policies {#dataset-policy-resolver}
 
@@ -159,6 +160,7 @@ Every `DatasetPolicyDecision` is **strictly narrowing-only**—it can never loos
 - **Row filter (`rowFilter`):** Always intersected via `AND` with source aggregate policies (`DatasetPolicyDecisions.intersect`). Returning `DatasetPolicyDecision.deny(code)` rejects the read immediately (`403 wow.auth.forbidden` by default).
 - **Per-column actions (`columnActions`):** Applies `ALLOW`, `MASK` (non-comparable; preserves static mask shape or masks text to `***` / non-text to `null`), `REDACT` (`null` or omitted), or `DENY` (barred from projection, filtering, sorting, and aggregation). Composition always takes the stricter action (`DENY > REDACT > MASK > ALLOW`), static schema sensitivity stays underneath, and any non-`ALLOW` action targeting an unknown column fails closed by refusing the read.
 - **Minimum group size (`minGroupCount`):** Optional k-anonymity threshold (`>= 1`). Above `1`, it refuses row-level reads (`SINGLE`, `LIST`, `PAGED`, `CURSOR`, `STREAM`) and window metrics (`TOTAL`, `RUNNING`, `PREVIOUS`, `RANK`), normalizes `COUNT` answers below `minGroupCount` to `0` (`exact: false`), and hides any `AGGREGATION` group (or ungrouped row) computed from fewer than `minGroupCount` matching records (keep `minGroupCount` at or below `wow.query.budgets.*.count-limit`, or set `count-limit` to `0`). When multiple resolvers run, the effective threshold is `max` of their `minGroupCount` values.
+- **Services and trusted reads:** Reads under a service identity (`Caller.service`) and trusted callerless in-process reads do not invoke `DatasetPolicyResolver` (they bypass Layer 3 while retaining tenant scoping and static schema masking).
 
 ## Query it
 
@@ -176,7 +178,7 @@ Send any query in the [Query Language](../reference/query-language) (for example
 
 ## Subscribe to an analytics catalog {#subscribe-to-an-analytics-catalog}
 
-Datasets joining tables across multiple services—or authored and approved by analysts without shipping code—belong in the **Analytics Catalog**, which publishes each version as a ClickHouse view ([Datasets and the Analytics Catalog](../data/datasets)). Any service can serve published catalog datasets locally by adding `me.ahoo.wow:wow-analytics-catalog-client` *(experimental in 10.0)* and enabling `wow.query.dataset.catalog.enabled: true`:
+Datasets joining tables across multiple services—or authored and approved by analysts without shipping code—belong in the **Analytics Catalog**, which publishes each version as a ClickHouse view ([Datasets and the Analytics Catalog](../data/datasets)). A service with the `wow-clickhouse` dataset backend connected to the catalog's ClickHouse warehouse (with `SELECT` access on its published views) can serve catalog datasets locally by adding `me.ahoo.wow:wow-analytics-catalog-client` *(experimental in 10.0)* and enabling `wow.query.dataset.catalog.enabled: true` (a node with only the PostgreSQL dataset backend refuses ClickHouse catalog publications):
 
 <!-- sample: fragment -->
 
@@ -200,7 +202,7 @@ wow:
           Authorization: "Bearer ${CATALOG_FEED_TOKEN}"
 ```
 
-- **Selection (`channel`, `app`, `contexts`, `tags`):** Sent as query parameters on `GET /analytics-catalog/publications`. `channel` defaults to `stable`; `contexts` and `tags` are OR-matched selectors; `app` selects application-specific pinned versions when configured. Send credentials required by the catalog's publication route via `headers` ([The Analytics Catalog Console](../operate/analytics-catalog-console#who-may-do-what)).
+- **Selection (`channel`, `app`, `contexts`, `tags`):** Sent as query parameters on `GET /analytics-catalog/publications`. `channel` defaults to `stable`. `app`, `contexts`, and `tags` are all OR-matched selectors against each dataset's `distribution.targets` (with `app` additionally choosing any matching `appOverrides` version): omitting all three receives every published dataset, while setting any selector excludes datasets whose `distribution.targets` do not match it. Send credentials required by the catalog's publication route via `headers` ([The Analytics Catalog Console](../operate/analytics-catalog-console#who-may-do-what)).
 - **Polling & reconciliation (no SSE):** The subscriber polls `GET /analytics-catalog/publications` over HTTP every `poll-interval` (default `30s`, bounded by `request-timeout`, default `10s`) using incremental `since` cursors—incremental polls already deliver `RETIRED` withdrawal tombstones for retired, retargeted, or unmapped-channel datasets. Every `reconcile-interval` (default `5m`; `0` makes every poll a full one) it performs a full reconciliation without `since`.
 - **Cold-start fallback (`lkg-path`):** When set, each synced snapshot is persisted atomically at `<lkg-path>.<digest>` (where `<digest>` is the first 16 hex digits of the selection URL's SHA-256, excluding `headers` and endpoint user info). If the catalog is unreachable at startup, the node loads the last-known-good snapshot and serves those datasets immediately.
 - **Name conflicts (`wow.query.dataset.precedence`):** Controls collisions between local file datasets (`META-INF/wow/dataset/` or `config-directory`) and catalog publications of the same `<context>.<dataset>` name: `file-first` (default, file wins), `catalog-first` (catalog replaces file while published, restoring the file if the catalog withdraws it), or `reject-conflict` (refuses the duplicate catalog publication).
@@ -212,7 +214,7 @@ wow:
 
 ## Federated dataset BFF {#federated-dataset-bff}
 
-When a UI or analytical workspace queries datasets served by multiple Wow services (for example, local governed service datasets alongside the Analytics Catalog), the **Wow Insights** server provides a federated dataset BFF configured under `wow.bff.datasets.*` *(experimental in 10.0)*:
+When a UI or analytical workspace queries datasets served by multiple Wow services (for example, local governed service datasets alongside the Analytics Catalog), the **Wow Insights** server provides a federated dataset BFF configured under `wow.bff.datasets.*` *(experimental in 10.0; see [Wow Insights › Federated Dataset BFF](../data/insights#federated-dataset-bff) and [Module Configuration](../reference/module-configuration#wow-bff-datasets) for the full contract)*:
 
 <!-- sample: fragment -->
 
@@ -228,6 +230,6 @@ wow:
         catalog: http://analytics-catalog:8087
 ```
 
-- **Directory aggregation & path rewriting:** `GET /wow/dataset` (with optional `?tag=<tag>` and `ETag`/`304` support) queries every configured upstream concurrently and rewrites each entry's `path` to `{prefix}/{upstream}/wow/dataset/...` (`prefix` defaults to `/api/datasets`, starting with `/` and without a trailing `/`). Requests to `{prefix}/{upstream}/wow/dataset` and any subpath beneath it are proxied transparently to that upstream within `timeout` (default `30s`) and `connect-timeout` (default `5s`).
+- **Directory aggregation & path rewriting:** `GET /wow/dataset` (with optional `?tag=<tag>` and `ETag`/`304` support) queries every configured upstream concurrently and rewrites each entry's `path` to `{prefix}/{upstream}/wow/dataset/...` (`prefix` defaults to `/api/datasets`, starting with `/` and without a trailing `/`). Requests to `{prefix}/{upstream}/wow/dataset` and any subpath beneath it are proxied transparently; `connect-timeout` (default `5s`) bounds TCP connection establishment, and `timeout` (default `30s`) bounds each directory fetch, the wait for a proxied response's head, and each pause between reads of a streamed response body.
 - **Precedence on duplicate names:** `upstreams` is an ordered map—when two upstreams answer with the same dataset `name`, **the upstream listed first wins** among those that answered. Each upstream must be a Wow service itself (chaining another dataset BFF is not supported).
 - **Partial outages & caller refusals:** When some upstreams fail to answer while at least one succeeds, `GET /wow/dataset` returns the available datasets alongside a `missing` array naming the degraded upstreams and omits `ETag`. Upstreams that refuse the caller (`401`/`403`) are not placed in `missing`; if no upstream returns a listing, the BFF relays the refusal (`403` preferred over `401`), or answers `503 wow.peer.unavailable` when none refused. When `upstreams` is empty, `GET /wow/dataset` returns an empty dataset list.

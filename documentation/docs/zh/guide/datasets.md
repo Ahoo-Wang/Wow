@@ -103,7 +103,6 @@ PostgreSQL 数据集后端**默认关闭**（`wow.postgres.dataset.enabled: fals
 ```yaml
 wow:
   postgres:
-    operation-timeout: 5s
     dataset:
       enabled: true
       schema: analytics
@@ -112,11 +111,13 @@ wow:
       fetch-size: 128
 ```
 
-- **读取对象：** `"storage": { "table": "orders" }`（默认解析到 `wow.postgres.dataset.schema`，默认为 `public`）或带 schema 限定名 `"storage": { "table": "analytics.orders" }` 指向的任意已有只读表或视图。`storage` 中出现未知属性会在绑定时被拒绝。
+- **读取对象：** `"storage": { "table": "orders" }`（默认解析到 `wow.postgres.dataset.schema`，默认为 `public`）或带 schema 限定名 `"storage": { "table": "analytics.orders" }` 指向的任意已有只读表或视图。当同一节点同时启用 ClickHouse 与 PostgreSQL 数据集后端时，每份数据集文件还须在 `storage` 中显式声明 `"backend": "postgres"` 或 `"backend": "clickhouse"`（其他未知 `storage` 属性会在绑定时被拒绝）。
+- **血缘与脱敏：** PostgreSQL 数据集不自动继承 Manifest 敏感血缘，因此必须声明 `"lineage": "none"`（否则数据集会以 `409 wow.query.dataset-unavailable` 不可用状态暴露），并在数据集字段上显式声明所需 `sensitive` 脱敏规则。
 - **`wow.postgres.dataset.data-source`：** 可选指定 Spring `DataSource` Bean 名称；未配置时使用唯一的 `DataSource` Bean。
 - **`wow.postgres.dataset.metadata-ttl`：** 从 `pg_catalog` 读取的列元数据缓存时长（默认 `1m`；设为 `0` 则每次查询重新加载）。
 - **`wow.postgres.dataset.max-offset-window`：** 偏移分页（`paged`）可到达的最大位置 `offset + limit`（默认 `10000`；设为 `0` 移除存储上限，仅受查询预算约束）。深分页请优先使用 `cursor` 游标。
 - **`wow.postgres.dataset.fetch-size`：** 流式列表查询每次 JDBC 往返拉取的行数（默认 `256`）。
+- **`wow.postgres.operation-timeout`：** 默认 `30s`，与 PostgreSQL 事件溯源存储（日志、快照、租约、检查点）共用；对数据集仅约束 `pg_catalog` 元数据读取，数据集查询本身受各自查询预算超时约束。
 
 ## 企业级数据集策略 {#dataset-policy-resolver}
 
@@ -159,6 +160,7 @@ fun enterpriseDatasetPolicy(): DatasetPolicyResolver = DatasetPolicyResolver { c
 - **行过滤（`rowFilter`）：** 始终与源聚合策略按 `AND` 求交（`DatasetPolicyDecisions.intersect`）。返回 `DatasetPolicyDecision.deny(code)` 会立即拒绝读取（默认返回 `403 wow.auth.forbidden`）。
 - **按列动作（`columnActions`）：** 支持 `ALLOW`、`MASK`（禁止参与过滤/排序；保留静态脱敏形态，否则文本列脱敏为 `***`、非文本列返回 `null`）、`REDACT`（返回 `null` 或省略）与 `DENY`（禁止投影、过滤、排序与聚合）。多条策略合并时严格取更严动作（`DENY > REDACT > MASK > ALLOW`），底层静态敏感度不变；任何指向未知列的非 `ALLOW` 动作均按闭失败拒绝本次读取。
 - **最小分组数（`minGroupCount`）：** 可选 k-匿名最小分组阈值（`>= 1`）。大于 `1` 时，拒绝行级读取（`SINGLE`、`LIST`、`PAGED`、`CURSOR`、`STREAM`）与窗口指标（`TOTAL`、`RUNNING`、`PREVIOUS`、`RANK`），将小于 `minGroupCount` 的 `COUNT` 结果归零为 `0`（`exact: false`），并隐藏命中记录数不足 `minGroupCount` 的 `AGGREGATION` 分组（或未分组汇总行；请将 `minGroupCount` 保持在不大于 `wow.query.budgets.*.count-limit`，或将 `count-limit` 设为 `0`）。存在多个解析器时取所有 `minGroupCount` 的最大值 `max`。
+- **服务身份与受信任读取：** 以服务自身身份（`Caller.service`）发起的读取以及无调用方的受信任进程内读取不会调用 `DatasetPolicyResolver`（绕过第 3 层策略，仍保留租户隔离与静态 schema 脱敏）。
 
 ## 查询它 {#query-it}
 
@@ -176,7 +178,7 @@ fun enterpriseDatasetPolicy(): DatasetPolicyResolver = DatasetPolicyResolver { c
 
 ## 订阅分析目录 {#subscribe-to-an-analytics-catalog}
 
-需要关联多个服务数仓表、或由分析师评审发布而无需发版的数据集，应交由**分析目录**管理：分析目录将每个版本发布为 ClickHouse 视图（[数据集与分析目录](../data/datasets)）。任意服务引入 `me.ahoo.wow:wow-analytics-catalog-client`*（10.0 中为实验性）*并开启 `wow.query.dataset.catalog.enabled: true`，即可在本地同步并提供目录发布的数据集：
+需要关联多个服务数仓表、或由分析师评审发布而无需发版的数据集，应交由**分析目录**管理：分析目录将每个版本发布为 ClickHouse 视图（[数据集与分析目录](../data/datasets)）。具备 `wow-clickhouse` 数据集后端且已连接至目录所在 ClickHouse 数仓（拥有已发布视图 `SELECT` 权限）的服务，引入 `me.ahoo.wow:wow-analytics-catalog-client`*（10.0 中为实验性）*并开启 `wow.query.dataset.catalog.enabled: true`，即可在本地同步并提供目录发布的数据集（仅配置 PostgreSQL 数据集后端的节点会拒绝 ClickHouse 目录发布）：
 
 <!-- sample: fragment -->
 
@@ -200,7 +202,7 @@ wow:
           Authorization: "Bearer ${CATALOG_FEED_TOKEN}"
 ```
 
-- **筛选条件（`channel`、`app`、`contexts`、`tags`）：** 作为查询参数传给 `GET /analytics-catalog/publications`。`channel` 默认为 `stable`；`contexts` 与 `tags` 按逻辑或（OR）匹配；配置了应用级固定版本时通过 `app` 选定。目录发布流所需鉴权头通过 `headers` 发送（[分析目录控制台](../operate/analytics-catalog-console#who-may-do-what)）。
+- **筛选条件（`channel`、`app`、`contexts`、`tags`）：** 作为查询参数传给 `GET /analytics-catalog/publications`。`channel` 默认为 `stable`。`app`、`contexts` 与 `tags` 均按逻辑或（OR）匹配各数据集的 `distribution.targets`（`app` 还会同时选定匹配的 `appOverrides` 固定版本）：三者均未配置时接收全部已发布数据集；一旦配置任一选择器，未命中该目标的数据集会被排除。目录发布流所需鉴权头通过 `headers` 发送（[分析目录控制台](../operate/analytics-catalog-console#who-may-do-what)）。
 - **轮询与全量对账（非 SSE）：** 订阅客户端按 `poll-interval`（默认 `30s`，单次请求受 `request-timeout` 约束，默认 `10s`）通过 HTTP 携带增量游标 `since` 轮询 `GET /analytics-catalog/publications`——增量轮询已对下线、改投或移出通道的数据集下发 `RETIRED` 撤回墓碑；每 `reconcile-interval`（默认 `5m`；设为 `0` 则每次轮询均全量拉取）不带 `since` 做一次全量对账。
 - **冷启动兜底（`lkg-path`）：** 配置后，每次同步成功的快照会原子落盘到 `<lkg-path>.<digest>`（`<digest>` 为选定订阅 URL 的 SHA-256 前 16 位十六进制，排除 `headers` 与 endpoint 用户信息）。节点冷启动时若目录不可达，会自动加载最近一次有效（LKG）快照继续提供查询。
 - **同名优先级（`wow.query.dataset.precedence`）：** 控制本地文件数据集（`META-INF/wow/dataset/` 或 `config-directory`）与目录发布同名 `<context>.<dataset>` 冲突时的裁决策略：`file-first`（默认，本地文件优先）、`catalog-first`（目录覆盖本地文件；目录撤回后自动恢复本地文件）或 `reject-conflict`（拒绝同名目录发布）。
@@ -212,7 +214,7 @@ wow:
 
 ## 联邦数据集 BFF {#federated-dataset-bff}
 
-当界面或分析工作台需要同时查询多个 Wow 服务提供的数据集（例如服务本地受治理数据集与分析目录）时，**Wow Insights** 服务端提供由 `wow.bff.datasets.*` 配置的联邦数据集 BFF*（10.0 中为实验性）*：
+当界面或分析工作台需要同时查询多个 Wow 服务提供的数据集（例如服务本地受治理数据集与分析目录）时，**Wow Insights** 服务端提供由 `wow.bff.datasets.*` 配置的联邦数据集 BFF*（10.0 中为实验性；完整契约见 [Wow Insights › 联邦数据集 BFF](../data/insights#federated-dataset-bff) 与[模块配置参考](../reference/module-configuration#wow-bff-datasets)）*：
 
 <!-- sample: fragment -->
 
@@ -228,6 +230,6 @@ wow:
         catalog: http://analytics-catalog:8087
 ```
 
-- **目录聚合与路径改写：** `GET /wow/dataset`（支持可选 `?tag=<tag>` 与 `ETag`/`304`）并发请求全部上游，并将每条目录项的 `path` 改写为 `{prefix}/{upstream}/wow/dataset/...`（`prefix` 默认 `/api/datasets`，须以 `/` 开头且不以 `/` 结尾）。发往 `{prefix}/{upstream}/wow/dataset` 及其子路径的所有请求均在 `timeout`（默认 `30s`）与 `connect-timeout`（默认 `5s`）约束下透明转发至对应上游。
+- **目录聚合与路径改写：** `GET /wow/dataset`（支持可选 `?tag=<tag>` 与 `ETag`/`304`）并发请求全部上游，并将每条目录项的 `path` 改写为 `{prefix}/{upstream}/wow/dataset/...`（`prefix` 默认 `/api/datasets`，须以 `/` 开头且不以 `/` 结尾）。发往 `{prefix}/{upstream}/wow/dataset` 及其子路径的请求均透明转发至对应上游；`connect-timeout`（默认 `5s`）约束 TCP 建连，而 `timeout`（默认 `30s`）分别约束每次目录拉取、代理响应头等待以及流式响应体相邻读取之间的空闲间隔。
 - **同名上游优先级：** `upstreams` 为有序映射——当多个上游返回同一数据集 `name` 时，在**有应答的上游中按配置顺序排在最前者胜出**。每个上游都须是 Wow 服务本身（不支持级联代理另一个数据集 BFF）。
 - **部分故障与调用方拒绝：** 部分上游失败而至少一个上游成功时，`GET /wow/dataset` 返回可用数据集并在 `missing` 数组中列出降级上游名称，同时省略 `ETag`。拒绝调用方的上游（`401`/`403`）不计入 `missing`；若没有任何上游返回目录，BFF 透传拒绝（`403` 优先于 `401`），若均未拒绝则返回 `503 wow.peer.unavailable`。未配置 `upstreams` 时，`GET /wow/dataset` 返回空数据集列表。
