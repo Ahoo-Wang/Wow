@@ -1993,6 +1993,47 @@ test('frontend console and eShop web directories never fall back to all 12 JVM s
     checkShards: ['rest'],
     integrationShards: [],
   });
+
+  // If a Gradle module is ever placed under examples/eshop/web/, module lookup
+  // must take precedence over the frontend shortcut so its check shards still run.
+  const probeRoot = mkdtempSync(join(tmpdir(), 'ci-scope-eshop-web-mod-'));
+  try {
+    const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
+    mkdirSync(join(probeRoot, '.github/workflows'), { recursive: true });
+    writeFileSync(
+      join(probeRoot, 'settings.gradle.kts'),
+      `${readFileSync(join(repoRoot, 'settings.gradle.kts'), 'utf8')}\ninclude(":probe-bff")\nproject(":probe-bff").projectDir = file("examples/eshop/web/bff")\n`,
+    );
+    writeFileSync(
+      join(probeRoot, 'build.gradle.kts'),
+      readFileSync(join(repoRoot, 'build.gradle.kts'), 'utf8'),
+    );
+    writeFileSync(
+      join(probeRoot, '.github/workflows/ci.yml'),
+      readFileSync(join(repoRoot, '.github/workflows/ci.yml'), 'utf8'),
+    );
+    const out = execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { jvmShards } from ${JSON.stringify(new URL('./ci-scope.mjs', import.meta.url).href)};
+         console.log(JSON.stringify({
+           mod: jvmShards(['examples/eshop/web/bff/src/main/kotlin/A.kt']),
+           web: jvmShards(['examples/eshop/web/src/App.tsx']),
+         }));`,
+      ],
+      { env: { ...process.env, HEAD_ROOT: probeRoot }, encoding: 'utf8' },
+    );
+    const parsed = JSON.parse(out);
+    assert.ok(
+      parsed.mod.checkShards.includes('rest'),
+      `expected Gradle module under examples/eshop/web/ to select check shards, got ${JSON.stringify(parsed.mod)}`,
+    );
+    assert.deepEqual(parsed.web, { checkShards: [], integrationShards: [] });
+  } finally {
+    rmSync(probeRoot, { recursive: true, force: true });
+  }
 });
 
 test('exempt non-JVM .github/scripts files skip JVM shards while critical scripts fail safe', () => {
@@ -2053,6 +2094,8 @@ test('exempt non-JVM .github/scripts files skip JVM shards while critical script
     '.github/scripts/publish-npm.mjs',
     '.github/scripts/release-admission.mjs',
     '.github/scripts/tools/unknown.mjs',
+    '.github/scripts/tools/new.test.mjs',
+    '.github/scripts/tools/workflow-images.test.mjs',
   ]) {
     assert.ok(all([path]), path);
     assert.equal(scopes([path]).jvm, true, path);

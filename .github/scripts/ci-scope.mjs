@@ -118,11 +118,13 @@ export const EXEMPT_CI_SCRIPTS = new Set([
   '.github/scripts/pr-rules.mjs',
   '.github/scripts/title-label.mjs',
 ]);
-// `.github/scripts/` test files (except workflow-images.test.mjs, which
-// workflow-lint runs directly) and test fixtures: covered by always-on
-// `ci-scripts` (plus `quality` for `.mjs` linting/formatting).
+// Top-level `.github/scripts/*.test.mjs` files (except workflow-images.test.mjs,
+// which workflow-lint runs directly) and test fixtures: covered by always-on
+// `ci-scripts` (`node --test .github/scripts/*.test.mjs scripts/*.test.mjs`,
+// plus `quality` for `.mjs` linting/formatting). Nested `*.test.mjs` files are
+// not run by `test:ci-scripts` and fall back to every scope.
 const EXEMPT_CI_SCRIPT_TEST_PATH =
-  /^\.github\/scripts\/(?!workflow-images\.test\.mjs$).+\.test\.mjs$/;
+  /^\.github\/scripts\/(?!workflow-images\.test\.mjs$)[^/]+\.test\.mjs$/;
 const EXEMPT_CI_SCRIPT_FIXTURE_PATH = /^\.github\/scripts\/fixtures\//;
 const EXEMPT_CI_SCRIPT_PATH = new RegExp(
   `^(?:${[...EXEMPT_CI_SCRIPTS]
@@ -964,26 +966,27 @@ export function jvmShards(paths, { fullShards = false } = {}) {
       }
       continue;
     }
-    // examples/eshop/web/ stays in JVM_PATH only so ci.yml's `web` output
-    // (`jvm || sdk`) runs eshop-web and eshop-web-e2e without changing ci.yml.
-    // It is not a Gradle module, so avoid falling back to all 12 JVM shards;
-    // only a README there needs `:architecture` / `:http` check shards because
-    // the standalone `architecture` job stays off while `jvm` is true.
-    if (path.startsWith('examples/eshop/web/')) {
-      if (readsDesignIds(path)) {
-        const archShard = graph.checkShardOf.get(':architecture');
-        if (archShard) selectedCheck.add(archShard);
-      }
-      if (readsQueryExamples(path)) {
-        const httpShard = graph.checkShardOf.get(':http');
-        if (httpShard) selectedCheck.add(httpShard);
-      }
-      continue;
-    }
     const matched = graph.dirEntries.find(
       ([, dir]) => path === dir || path.startsWith(`${dir}/`),
     );
     if (!matched) {
+      // examples/eshop/web/ stays in JVM_PATH only so ci.yml's `web` output
+      // (`jvm || sdk`) runs eshop-web and eshop-web-e2e without changing ci.yml.
+      // It is not a Gradle module, so avoid falling back to all 12 JVM shards
+      // when no Gradle module matches; only a README there needs `:architecture`
+      // / `:http` check shards because the standalone `architecture` job stays
+      // off while `jvm` is true.
+      if (path.startsWith('examples/eshop/web/')) {
+        if (readsDesignIds(path)) {
+          const archShard = graph.checkShardOf.get(':architecture');
+          if (archShard) selectedCheck.add(archShard);
+        }
+        if (readsQueryExamples(path)) {
+          const httpShard = graph.checkShardOf.get(':http');
+          if (httpShard) selectedCheck.add(httpShard);
+        }
+        continue;
+      }
       // Root build files, gradle/, build-logic/, config/, .github/, deploy/, etc.
       return all();
     }
