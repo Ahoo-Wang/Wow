@@ -88,7 +88,7 @@ tasks.named<Test>("test") {
     // TypeScriptManifestDefinitionsTest holds the definitions wow-ai-tools' tests read to what the writer writes.
     inputs.file(root.resolve("typescript/wow-ai-tools/test/fixtures/manifest-definitions.json"))
         .withPropertyName("typeScriptManifestDefinitions").withPathSensitivity(PathSensitivity.RELATIVE)
-    systemProperty("wow-test.repository.root", root.path)
+    systemProperty("wow-test.repository.root", projectDir.toPath().relativize(root.toPath()).toString())
 }
 
 // A service's updateWowManifestBaseline writes the baseline.json these tests read (repositoryManifests, above), and

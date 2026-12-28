@@ -27,5 +27,5 @@ tasks.named<Test>("test") {
             )
         },
     ).withPropertyName("backendNumbers").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
-    systemProperty("wow-test.repository.root", root.path)
+    systemProperty("wow-test.repository.root", projectDir.toPath().relativize(root.toPath()).toString())
 }

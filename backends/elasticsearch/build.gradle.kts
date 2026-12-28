@@ -21,7 +21,7 @@ tasks.named<Test>("integrationTest") {
     // ElasticsearchImageTest holds the GA end-to-end cluster's Elasticsearch image to the tests' one.
     val gaE2e = rootProject.file(".github/ga-e2e/backends/elasticsearch.yaml")
     inputs.file(gaE2e).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("gaE2eYaml")
-    systemProperty("wow-test.elasticsearch.ga-e2e-yaml", gaE2e.absolutePath)
+    systemProperty("wow-test.elasticsearch.ga-e2e-yaml", projectDir.toPath().relativize(gaE2e.toPath()).toString())
     // ElasticsearchFrozenSamplesTest reads gradle.properties to distinguish pre-releases from released minors (#10425).
     inputs.file(rootProject.file("gradle.properties"))
         .withPathSensitivity(PathSensitivity.RELATIVE)

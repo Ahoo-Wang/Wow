@@ -20,5 +20,6 @@ tasks.named<Test>("test") {
         providers.gradleProperty(name).orNull?.let { systemProperty(name, it) }
     }
     // A run's report (its history, its tape, its shrunk scenario) is written under the build directory.
-    systemProperty("wow-test.sim.reports", layout.buildDirectory.dir("simulation").get().asFile.path)
+    val reportsDir = layout.buildDirectory.dir("simulation").get().asFile
+    systemProperty("wow-test.sim.reports", projectDir.toPath().relativize(reportsDir.toPath()).toString())
 }

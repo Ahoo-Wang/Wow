@@ -69,9 +69,102 @@ tasks.named<Test>("test") {
             exclude("**/build/**", "**/node_modules/**", "**/.*/**")
         },
     ).withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories().withPropertyName("configurationFiles")
-    inputs.files(rootProject.file("settings.gradle.kts"), rootProject.subprojects.map { it.buildFile })
+    inputs.files(
+        rootProject.file("settings.gradle.kts"),
+        rootProject.buildFile,
+        rootProject.subprojects.map { it.buildFile },
+    )
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("buildScripts")
+}
+
+// PortableTestInputsTest checks that no Test task embeds an absolute or machine-specific path in its configured
+// systemProperties or jvmArgs (which Gradle hashes into the build cache key). Capture a raw snapshot once every
+// project and afterEvaluate block (including testOnSpringdocJackson) has configured its tasks, redacting only
+// machine-specific directory prefixes so the snapshot stays identical across checkouts and runners. All violation
+// detection lives in PortableTestInputsRules (exercised on both real tasks and canary entries).
+val architectureTest = tasks.named<Test>("test")
+val portableTestInputsSnapshotFile = layout.buildDirectory.file("portable-test-inputs/snapshot.tsv")
+val portableTestInputsSnapshotContent = objects.property<String>()
+val writePortableTestInputsSnapshot = tasks.register("writePortableTestInputsSnapshot") {
+    inputs.property("snapshot", portableTestInputsSnapshotContent)
+    outputs.file(portableTestInputsSnapshotFile)
+    doLast {
+        portableTestInputsSnapshotFile.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(portableTestInputsSnapshotContent.get())
+        }
+    }
+}
+architectureTest.configure {
+    dependsOn(writePortableTestInputsSnapshot)
+    inputs.file(portableTestInputsSnapshotFile)
+        .withPathSensitivity(PathSensitivity.NONE)
+        .withPropertyName("portableTestInputsSnapshot")
+    systemProperty(
+        "wow-test.portable-inputs.snapshot",
+        projectDir.toPath().relativize(portableTestInputsSnapshotFile.get().asFile.toPath()).toString(),
+    )
+}
+gradle.projectsEvaluated {
+    val machinePrefixes = listOfNotNull(
+        "<rootDir>" to rootDir.absolutePath,
+        "<rootDir>" to rootDir.canonicalPath,
+        "<gradleUserHome>" to gradle.gradleUserHomeDir.absolutePath,
+        "<gradleUserHome>" to gradle.gradleUserHomeDir.canonicalPath,
+        gradle.gradleHomeDir?.let { "<gradleHome>" to it.absolutePath },
+        gradle.gradleHomeDir?.let { "<gradleHome>" to it.canonicalPath },
+        System.getProperty("java.home")?.takeIf { it.isNotBlank() }?.let { "<javaHome>" to it },
+        System.getProperty("user.home")?.takeIf { it.isNotBlank() }?.let { "<userHome>" to it },
+    ).filter { (_, prefix) -> prefix.length > 1 && File(prefix).parentFile != null }
+        .distinctBy { it.second }
+        .sortedByDescending { it.second.length }
+
+    val boundaryAfter = charArrayOf('/', '\\', ':', ';', ' ', '"', '\'')
+    fun redact(value: String): String = machinePrefixes.fold(value) { text, (label, prefix) ->
+        var result = text
+        var searchFrom = 0
+        while (true) {
+            val index = result.indexOf(prefix, searchFrom)
+            if (index < 0) break
+            val end = index + prefix.length
+            val beforeOk = index == 0 || !result[index - 1].isLetterOrDigit()
+            val afterOk = end == result.length || result[end] in boundaryAfter
+            if (beforeOk && afterOk) {
+                result = result.substring(0, index) + label + result.substring(end)
+                searchFrom = index + label.length
+            } else {
+                searchFrom = index + 1
+            }
+        }
+        result
+    }
+
+    fun escape(value: String): String =
+        value.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
+
+    val rows = mutableListOf<String>()
+    fun record(taskPath: String, kind: String, key: String, rawValue: String) {
+        rows += listOf(taskPath, kind, escape(key), escape(redact(rawValue))).joinToString("\t")
+    }
+
+    // Positive control canaries built from this checkout's real rootDir and gradleUserHomeDir: PortableTestInputsTest
+    // requires PortableTestInputsRules to catch both.
+    record("<canary>", "systemProperty", "canary.rootDir", rootDir.absolutePath)
+    record("<canary>", "systemProperty", "canary.gradleUserHome", gradle.gradleUserHomeDir.absolutePath)
+
+    rootProject.allprojects.sortedBy { it.path }.forEach { sub ->
+        sub.tasks.withType<Test>().sortedBy { it.name }.forEach { testTask ->
+            rows += listOf(testTask.path, "task", "", "").joinToString("\t")
+            testTask.systemProperties.toSortedMap().forEach { (key, rawValue) ->
+                record(testTask.path, "systemProperty", key, rawValue?.toString().orEmpty())
+            }
+            testTask.jvmArgs.orEmpty().forEachIndexed { index, arg ->
+                record(testTask.path, "jvmArg", index.toString(), arg)
+            }
+        }
+    }
+    portableTestInputsSnapshotContent.set(rows.joinToString("\n", postfix = "\n"))
 }
 
 // The Kotlin-signature closure rule (#7030) reads the compiled classes of every project with an ABI dump: the Kotlin

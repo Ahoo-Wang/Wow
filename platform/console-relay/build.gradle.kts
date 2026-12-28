@@ -18,5 +18,5 @@ val viewStoreLib = rootDir.resolve("platform/view-store/view-store-server/build/
 tasks.named<Test>("integrationTest") {
     dependsOn(":view-store-server:installDist")
     inputs.dir(viewStoreLib).withPropertyName("viewStoreLib").withPathSensitivity(PathSensitivity.RELATIVE)
-    systemProperty("test.view-store.lib", viewStoreLib.absolutePath)
+    systemProperty("test.view-store.lib", projectDir.toPath().relativize(viewStoreLib.toPath()).toString())
 }

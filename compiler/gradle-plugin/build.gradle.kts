@@ -273,12 +273,15 @@ tasks.test {
     val apiClasspath = files(tasks.jar, configurations.runtimeClasspath, functionalPluginClasspath)
     inputs.files(apiClasspath).withPropertyName("apiClasspath").withNormalizer(ClasspathNormalizer::class.java)
     systemProperty("wow-test.ksp.version", libs.versions.ksp.get())
-    // KubernetesManifestsFunctionalTest fetches the pinned Helm into this build's Gradle user home, once.
-    systemProperty("wow-test.gradle.userHome", gradle.gradleUserHomeDir.path)
+    // KubernetesManifestsFunctionalTest fetches the pinned Helm into this build's Gradle user home, once, and
+    // TestKitHomeFunctionalTest checks that its init.d scripts (tracked via `outerInitScripts` below) were copied.
+    // Passed via CommandLineArgumentProvider so the host-specific user home path stays out of the build cache key.
+    val gradleUserHome = gradle.gradleUserHomeDir.path
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dwow-test.gradle.userHome=$gradleUserHome") })
     // KubernetesChartTest holds the plugin's chart to the repository's, deploy/helm/wow-service.
     val chartDirectory = rootProject.file("deploy/helm/wow-service")
     inputs.dir(chartDirectory).withPropertyName("wowServiceChart").withPathSensitivity(PathSensitivity.RELATIVE)
-    systemProperty("wow-test.chart.directory", chartDirectory.path)
+    systemProperty("wow-test.chart.directory", projectDir.toPath().relativize(chartDirectory.toPath()).toString())
     // The JUnit and fluent-assert a fixture's own tests run on (PluginRolesFunctionalTest, IncrementalKspFunctionalTest).
     systemProperty("wow-test.junit.version", libs.versions.junit.get())
     systemProperty("wow-test.fluent-assert.version", libs.versions.fluent.assert.get())
