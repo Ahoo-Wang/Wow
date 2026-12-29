@@ -2599,7 +2599,11 @@ test("a runner VM's startup script holds no registration, and asks the dispatche
       env: { ...process.env, JIT_CONFIG: value },
       encoding: 'utf8',
     });
-    assert.equal(check.status, expectedStatus, `JIT_CONFIG=${JSON.stringify(value)}`);
+    assert.equal(
+      check.status,
+      expectedStatus,
+      `JIT_CONFIG=${JSON.stringify(value)}`,
+    );
   }
   for (const registrationUrl of [
     undefined,
@@ -2671,7 +2675,10 @@ test("an identity token names a runner VM only when Google signed it for this au
     ],
     expired: [sign(identityClaims(name, { exp: NOW - 120 })), [jwk]],
     'issued later': [sign(identityClaims(name, { iat: NOW + 600 })), [jwk]],
-    'not yet valid (nbf)': [sign(identityClaims(name, { nbf: NOW + 600 })), [jwk]],
+    'not yet valid (nbf)': [
+      sign(identityClaims(name, { nbf: NOW + 600 })),
+      [jwk],
+    ],
     'non-numeric nbf': [sign(identityClaims(name, { nbf: null })), [jwk]],
     'another account': [
       sign(
@@ -2983,7 +2990,10 @@ test("the dispatcher hands a launched runner VM its registration once, to that i
     });
     const prevFetch = globalThis.fetch;
     globalThis.fetch = async (url, init = {}) => {
-      if (String(url).includes('/instances') && (init.method ?? 'GET') === 'POST') {
+      if (
+        String(url).includes('/instances') &&
+        (init.method ?? 'GET') === 'POST'
+      ) {
         return new Response('quota exceeded', { status: 503 });
       }
       return prevFetch(url, init);
