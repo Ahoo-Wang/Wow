@@ -427,14 +427,21 @@ class RelayHardeningTest {
     }
 
     @Test
-    fun `RelayHttpClients rejects non-positive connectTimeout and accepts sub-millisecond durations`() {
+    fun `RelayHttpClients rejects non-positive connectTimeout and clamps sub-millisecond and oversized durations`() {
+        assertThrows<IllegalArgumentException> {
+            RelayHttpClients.connectTimeoutMillis(Duration.ZERO)
+        }
+        assertThrows<IllegalArgumentException> {
+            RelayHttpClients.connectTimeoutMillis(Duration.ofMillis(-1))
+        }
         assertThrows<IllegalArgumentException> {
             RelayHttpClients.connector(connectTimeout = Duration.ZERO)
         }
-        assertThrows<IllegalArgumentException> {
-            RelayHttpClients.connector(connectTimeout = Duration.ofMillis(-1))
-        }
-        RelayHttpClients.connector(connectTimeout = Duration.ofNanos(500)).assert().isNotNull()
+        RelayHttpClients.connectTimeoutMillis(Duration.ofNanos(500)).assert().isEqualTo(1)
+        RelayHttpClients.connectTimeoutMillis(Duration.ofMillis(1)).assert().isEqualTo(1)
+        RelayHttpClients.connectTimeoutMillis(Duration.ofSeconds(5)).assert().isEqualTo(5_000)
+        RelayHttpClients.connectTimeoutMillis(Duration.ofMillis(Int.MAX_VALUE.toLong() + 1L))
+            .assert().isEqualTo(Int.MAX_VALUE)
     }
 
     @Test
