@@ -12,9 +12,11 @@
  */
 
 import type { FocusEvent, KeyboardEvent } from 'react';
+import { cn } from 'cn';
 import type { FieldOption } from '../../model/index.js';
 import type { FilterEditorController } from '../../react/index.js';
 import { LineAlert } from '../kit/alerts.js';
+import { SPACE } from '../kit/layout.js';
 import { AlertTitle } from '../components/alert.js';
 import { AddEntry } from './AddEntry.js';
 import { isPlainEnter } from './enter.js';
@@ -146,7 +148,7 @@ export function FilterPanel({
         // tray's footer does (second review R1-P1-4: at 390 wide the band
         // scrolled whole, cut a condition in half and put Apply below the
         // fold with nothing to say it was there).
-        className="fve:flex fve:min-h-0 fve:flex-col fve:gap-3"
+        className={cn('fve:flex fve:min-h-0 fve:flex-col', SPACE.GROUPS)}
         // Auto-refresh holds while any control in here has focus. Focus events
         // bubble in React, so the root sees every input; a move from one
         // control to another inside the panel is not a leave and not an enter.

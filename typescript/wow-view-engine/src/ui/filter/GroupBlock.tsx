@@ -12,6 +12,7 @@
  */
 
 import { XIcon } from 'lucide-react';
+import { cn } from 'cn';
 import {
   FILTER_GROUP_OPERATORS,
   isFilterGroupOperator,
@@ -34,7 +35,10 @@ import { ConditionPill } from './ConditionPill.js';
 import { useConditionFocus } from './conditionFocus.js';
 import { PendingDot, PENDING_AT_CORNER } from '../kit/PendingDot.js';
 
-/** One group as a framed block: its operator, its children, room to add. */
+/**
+ * One group as a framed block: its operator, its children, room to add.
+ * Inside a condition's own frame it is `embedded` and draws none.
+ */
 export function GroupBlock({
   filter,
   group,
@@ -44,6 +48,7 @@ export function GroupBlock({
   scope,
   isPending,
   pick,
+  embedded = false,
 }: {
   filter: FilterTreeController;
   group: FilterGroup;
@@ -65,6 +70,12 @@ export function GroupBlock({
    * reader cannot tell apart.
    */
   scope?: string;
+  /**
+   * Whether the group is the body of a condition that holds a tree
+   * (`NestedPredicate`), which draws the box: the group then keeps only a
+   * rule down its side, rather than a second frame inside the first.
+   */
+  embedded?: boolean;
 }) {
   const nested = path.length > 0;
   const messages = useViewMessages();
@@ -77,7 +88,13 @@ export function GroupBlock({
       role="group"
       aria-label={messages.label(GROUP_OPERATOR_LABEL[group.op])}
       data-pending={pending || undefined}
-      className="fve:border-border fve:relative fve:flex fve:flex-col fve:gap-2 fve:rounded-md fve:border fve:p-2"
+      data-embedded={embedded ? '' : undefined}
+      className={cn(
+        'fve:relative fve:flex fve:flex-col',
+        embedded
+          ? 'fve:border-border/70 fve:gap-1.5 fve:border-l-2 fve:pl-2'
+          : 'fve:border-border fve:gap-2 fve:rounded-md fve:border fve:p-2',
+      )}
     >
       {pending && <PendingDot named className={PENDING_AT_CORNER} />}
       <div className="fve:flex fve:items-center fve:gap-1">
@@ -165,8 +182,9 @@ export function GroupBlock({
 
 /**
  * A group's conditions in one strip: a grid of equal columns, as many as
- * fit, so the pills line up and their fields, operators and values fall
- * under one another. A nested group, and a condition that holds a tree,
+ * fit, so the pills line up. What is inside them does not: each pill's
+ * operator starts where its own field name ends, and its value where the
+ * operator chosen ends. A nested group, and a condition that holds a tree,
  * takes a whole line of its own, since it holds conditions of its own.
  */
 export function ConditionStrip({
@@ -207,21 +225,23 @@ export function ConditionStrip({
   return (
     <div
       data-slot="filter-conditions"
-      // 27rem is the width one condition's sentence needs on one line across
-      // every built-in kind in English and Chinese, negated conditions
-      // included: the name (4rem), the optional negation badge (~2rem), the
-      // operator sizer (6–9rem for the longest operator a kind offers, e.g.
-      // 「不含其中任何一个」 or `does not exist`), the value at its floor
-      // (6rem), the negation switch and the ✕ (1.75rem each), gaps, pill
-      // chrome, and cross-platform font headroom. `min(27rem,100%)` rather
-      // than `27rem`: a bare floor is one the track keeps even when the band
-      // is narrower than it, so at a phone's width every column was pinned to
-      // it and the pills hung past the editor band they are in. Clamped to
-      // the band, the column is the floor where there is room for it and the
-      // band's own width where there is not. `ConditionPill`'s `data-wide`
-      // span-2 breakpoint (`54.375rem` = 2 × 27rem + 0.375rem gap) matches
-      // this track so a wide pill never creates an implicit second column.
-      className="fve:@container fve:grid fve:grid-cols-[repeat(auto-fill,minmax(min(27rem,100%),1fr))] fve:gap-1.5"
+      // 19.5rem (312px) is the compact floor of one column: a short field
+      // name, the operator chosen (~8rem for the longest, 「不含其中任何一个」),
+      // the value at its floor (3.75rem), the negation switch and the ✕
+      // (1.5rem each) stand on one line in it, negated or not. A longer name
+      // beside the longest operators does not fit, and then the answer takes
+      // a line of its own (`ConditionPill`). Three
+      // columns start at 59.25rem (3 × 19.5rem + 2 × 0.375rem of gap), which
+      // a ~1020px workbench holds, and two at 39.375rem (2 × 19.5rem +
+      // 0.375rem): the breakpoint `ConditionPill`'s `data-wide` spans two
+      // columns from, so a wide pill never creates an implicit second one.
+      // `min(19.5rem,100%)` rather than `19.5rem`: a bare floor is one the
+      // track keeps even when the band is narrower than it, so on a phone
+      // the pills hung past the editor band they are in. The pills are laid
+      // in the tree's order, and the room a wide one leaves at the end of a
+      // row stays empty: what is read and what Tab reaches are one order
+      // (WCAG 1.3.2, 2.4.3).
+      className="fve:@container fve:grid fve:grid-cols-[repeat(auto-fill,minmax(min(19.5rem,100%),1fr))] fve:gap-1.5"
     >
       {group.children.map((child, index) => {
         const pressed = negated.get(index);

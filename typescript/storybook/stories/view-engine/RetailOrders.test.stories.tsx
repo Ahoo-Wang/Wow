@@ -334,9 +334,9 @@ export const HostNavigation: Story = {
 };
 
 /**
- * The operator select is as wide as its longest word, whichever is chosen:
- * a fixed 6rem cut 「含有其中任一」 mid-glyph to 「含有其中仁」 (second review
- * R2-78), and the chosen values read as the chip under them does,
+ * The operator select is as wide as the word chosen, and no glyph of it is
+ * cut: a fixed 6rem cut 「含有其中任一」 mid-glyph to 「含有其中仁」 (second
+ * review R2-78). The chosen values read as the chip under them does,
  * 「礼品、加急」 rather than the library's 「礼品, 加急」.
  */
 export const OperatorReadsWhole: Story = {

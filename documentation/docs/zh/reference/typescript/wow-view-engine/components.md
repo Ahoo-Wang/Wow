@@ -41,18 +41,31 @@ description: 'DataWorkbench、DashboardWorkbench、EmbeddedView 与 EmbeddedDash
 | `expandable`                                | 是否提供铺满屏幕，缺省开                                                                                                                                                                                                                                                      |
 | `landmark`                                  | 工作列是什么地标：缺省 `main`；页面已经有自己的 `<main>` 时写 `region`                                                                                                                                                                                                        |
 | `defaultSidebarOpen`、`onSidebarOpenChange` | 侧栏起始状态：视图状态，不保存、离开确认也不问。缺省收起，按一下展开；给 `true` 则从展开开始                                                                                                                                                                                  |
-| `defaultEditorOpen`                         | 每个打开视图的编辑带起始展开状态：不传时新视图展开、已保存视图收起（作者留有空条件时除外）；给 `true` 或 `false` 覆盖缺省，读者仍可手动切换                                                                                                                                   |
+| `defaultEditorOpen`                         | 每个打开视图的编辑带起始展开状态：不传时已保存视图收起（作者留有空条件时除外）、新建视图展开、下钻或交来的未保存视图收起；给 `true` 或 `false` 对每个视图覆盖缺省，读者仍可手动切换。给函数则逐个视图回答（`EditorFoldTarget`），返回 `undefined` 沿用缺省；它在渲染时被问，只读不写          |
+| `editorOpen`                                | 由宿主掌管折叠：给了，编辑带就按它开合，每次变化经 `onEditorOpenChange` 向宿主提出；不传则由 `defaultEditorOpen` 与工作台自己管                                                                                                                                               |
+| `onEditorOpenChange`                        | 读者每次开合编辑带时告诉宿主，不论折叠归谁掌管；视图打开时的起始状态、编辑带已展开时再按打开它的按钮，都不告诉。第二个参数（`EditorOpenChangeDetail`）说是哪个视图（`view`）、由什么引起（`by`）：`toggle` 是标题栏的折叠按钮，`way-out` 是空结果或错误里打开编辑带的按钮     |
 | `headerBelow`                               | 紧贴标题栏下方渲染的宿主内容，在视图切换与加载过渡期间保持挂载不卸载                                                                                                                                                                                                          |
 | `colorMode`、`density`、`preset`、`tokens`  | 这个界面及其弹层的明暗、密度、固定的预设、宿主自己的 `--fve-*`                                                                                                                                                                                                                |
 | `onRenderFailure`                           | 某个边界接住渲染失败时告诉宿主；那部分照常原地显示可恢复的错误状态                                                                                                                                                                                                            |
 
 ```ts
+export interface EditorFoldTarget {
+  readonly instanceId: string | null;
+  readonly kind: DataViewKind;
+}
+export interface EditorOpenChangeDetail {
+  readonly by: 'toggle' | 'way-out';
+  readonly view: EditorFoldTarget;
+}
 export interface DataWorkbenchProps {
   colorMode?: ColorMode;
-  defaultEditorOpen?: boolean;
+  defaultEditorOpen?:
+    | boolean
+    | ((view: EditorFoldTarget) => boolean | undefined);
   defaultSidebarOpen?: boolean;
   definitionId: string;
   density?: ViewDensity;
+  editorOpen?: boolean;
   engine?: ViewEngine;
   expandable?: boolean;
   features?: WorkbenchFeatures;
@@ -62,6 +75,7 @@ export interface DataWorkbenchProps {
   landmark?: WorkbenchLandmark;
   locale?: string;
   messages?: ViewMessages;
+  onEditorOpenChange?(open: boolean, detail: EditorOpenChangeDetail): void;
   onInstanceChange?(id: string | null): void;
   onNavigate?(to: ViewNavigation): void;
   onRenderFailure?: RenderFailureHandler;
@@ -77,6 +91,8 @@ export declare function DataWorkbench(
   props: DataWorkbenchProps,
 ): import('react').JSX.Element;
 ```
+
+宿主要按视图记住读者的开合时，只在 `detail.view.instanceId !== null` 时保存 `onEditorOpenChange` 告诉它的结果，`defaultEditorOpen` 函数在 `view.instanceId === null` 时返回 `undefined`。从没保存过的视图都是这个 `null`——新建的、下钻出来的、别处交来的都一样——给它任何别的回答，都会一次覆盖全部这几种；确实要这样时才给。
 
 ### RecordViewOptions {#api-RecordViewOptions}
 

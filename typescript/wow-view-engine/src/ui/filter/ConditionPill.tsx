@@ -44,6 +44,7 @@ import {
   type MessageFormatters,
 } from '../kit/MessagesProvider.js';
 import { FilterValueEditor } from './FilterValueEditor.js';
+import { TEXT_UI } from '../kit/layout.js';
 import { PendingDot, PENDING_AT_CORNER } from '../kit/PendingDot.js';
 import { PillSelectTrigger } from '../kit/pills.js';
 import { rawValueText, UnsupportedValue } from './inputs/unsupported.js';
@@ -55,10 +56,15 @@ import { recordIssueNamer } from '../record/issueNames.js';
 /**
  * The pill's own frame, shared by the editable condition and the read-only
  * one, so a condition nothing can edit is still recognisably a condition and
- * sits in the same track as its neighbours.
+ * sits in the same track as its neighbours. The gap is 2px and not 4: at the
+ * track's floor (`ConditionStrip`) a negated condition with the longest
+ * operator has about 3px to spare, and 2px more between its parts would put
+ * its answer on a second line.
  */
-const PILL_FRAME =
-  'fve:border-border fve:bg-muted/40 fve:data-[blank]:border-dashed fve:data-[invalid]:border-destructive fve:data-[warning]:border-warning fve:@[54.375rem]:data-[wide]:col-span-2 fve:relative fve:flex fve:min-w-0 fve:flex-wrap fve:items-center fve:gap-1 fve:rounded-md fve:border fve:py-0.5 fve:pr-0.5 fve:pl-2 fve:text-sm';
+const PILL_FRAME = cn(
+  'fve:border-border fve:bg-muted/40 fve:data-[blank]:border-dashed fve:data-[invalid]:border-destructive fve:data-[warning]:border-warning fve:@[39.375rem]:data-[wide]:col-span-2 fve:relative fve:flex fve:min-w-0 fve:flex-wrap fve:items-center fve:gap-0.5 fve:rounded-md fve:border fve:py-0.5 fve:pr-0.5 fve:pl-1.5',
+  TEXT_UI,
+);
 
 /**
  * One condition: a field, an operator and whatever value editor the kind
@@ -169,13 +175,16 @@ export function ConditionPill({
     found => !found.code.startsWith('filter.operator.'),
   );
   const holdsTree = editor?.input === 'predicate';
-  // Two inputs (or a duration's four controls) need two cells' room; below
-  // two columns (`54.375rem` = 2 × 27rem + 0.375rem gap) there is only the
-  // one. A list of numbers asks for the same room: its values sit beside the
-  // field they are typed into, and in one cell they wrap after the first.
+  // Several controls side by side — a range's two ends, a duration's four, a
+  // date's shape and what that shape asks for — need two cells' room; below
+  // two columns (`39.375rem` = 2 × 19.5rem + 0.375rem gap) there is only the
+  // one. The input decides, never the value: a relative date whose amount is
+  // being retyped holds nothing for a moment, and the pill must not change
+  // width under the reader's hands. A list of numbers is one control: its
+  // values wrap in the one cell, which costs less than the row a second cell
+  // takes from its neighbours.
   const wide =
     editor?.range === true ||
-    (editor?.input === 'number' && editor.multiple === true) ||
     editor?.input === 'date' ||
     editor?.input === 'dateRange' ||
     editor?.input === 'relativeDate' ||
@@ -200,7 +209,13 @@ export function ConditionPill({
         })}
         aria-invalid={invalidOperator || undefined}
         size="sm"
-        className="fve:h-7 fve:w-full fve:px-1"
+        // The height is set under the registry's own `size=sm` condition: a
+        // bare `h-6` loses to it. The text and the gap to the chevron are
+        // what `filter-operator-sizer` measures below.
+        className={cn(
+          'fve:w-full fve:gap-0.5 fve:px-1 fve:data-[size=sm]:h-6',
+          TEXT_UI,
+        )}
       >
         <SelectValue />
       </PillSelectTrigger>
@@ -220,11 +235,38 @@ export function ConditionPill({
     </Select>
   );
 
+  // As wide as the operator chosen, and no wider: sized to the longest one
+  // on offer, a word of two characters held the room of eight, and a third
+  // column of conditions did not fit. So the value beside it moves when the
+  // reader changes the operator. The label is laid, unseen and
+  // unheard, in the select's own grid cell and sets the column, so that no
+  // word is cut mid-glyph (second review R2-78); the padding is the
+  // trigger's, its gap and its chevron's.
+  const operatorControl = (
+    <div data-slot="filter-operator" className="fve:grid fve:shrink-0">
+      <div className="fve:col-start-1 fve:row-start-1 fve:min-w-12">
+        {operatorSelect}
+      </div>
+      <span
+        aria-hidden
+        data-slot="filter-operator-sizer"
+        className={cn(
+          'fve:invisible fve:col-start-1 fve:row-start-1 fve:h-0 fve:overflow-hidden fve:pr-6 fve:pl-1 fve:whitespace-nowrap',
+          TEXT_UI,
+        )}
+      >
+        {operatorLabel(messages, leaf.operator, kind)}
+      </span>
+    </div>
+  );
+
+  // Both trailing buttons are 24px square, the least a target may be (WCAG
+  // 2.5.8).
   const remove = (
     <IconButton
       label={messages.label('label.filter.remove-of', { field: label })}
       variant="ghost"
-      size="icon-sm"
+      size="icon-xs"
       disabled={disabled}
       onClick={event => {
         focus.removing(event.currentTarget);
@@ -247,7 +289,7 @@ export function ConditionPill({
         <Toggle
           data-slot="filter-negate"
           size="sm"
-          className="fve:size-7 fve:min-w-7 fve:px-0"
+          className="fve:size-6 fve:min-w-6 fve:px-0"
           pressed={negated === true}
           disabled={disabled}
           onPressedChange={() => filter.negate(path)}
@@ -261,14 +303,14 @@ export function ConditionPill({
     <Badge
       data-slot="filter-negated"
       variant="secondary"
-      className="fve:shrink-0 fve:px-1.5"
+      className="fve:shrink-0 fve:px-1"
     >
       {messages.label('label.filter.negated')}
     </Badge>
   );
 
-  // The field's name is the one word on this row with a width of its own, so
-  // it is the one that truncates. The whole of it is one hover away — a
+  // The field's name is as wide as it is, up to 4rem, and the one word on
+  // this row that truncates past it. The whole of it is one hover away — a
   // `Tooltip` rather than the native `title` this used to be (D16), because
   // the ellipsis is just as final for a keyboard and a touch user, who never
   // get `title` at all.
@@ -276,7 +318,7 @@ export function ConditionPill({
     <Tooltip>
       <TooltipTrigger
         render={
-          <span className="fve:w-16 fve:shrink-0 fve:truncate fve:font-medium" />
+          <span className="fve:max-w-16 fve:shrink-0 fve:truncate fve:font-medium" />
         }
       >
         {label}
@@ -340,15 +382,15 @@ export function ConditionPill({
         data-blank={blank || undefined}
         data-pending={pending || undefined}
         data-negated={negated || undefined}
-        className="fve:border-border fve:data-[blank]:border-dashed fve:data-[invalid]:border-destructive fve:data-[warning]:border-warning fve:relative fve:col-span-full fve:flex fve:flex-col fve:gap-1 fve:rounded-md fve:border fve:p-2"
+        className="fve:border-border fve:bg-muted/30 fve:data-[blank]:border-dashed fve:data-[invalid]:border-destructive fve:data-[warning]:border-warning fve:relative fve:col-span-full fve:flex fve:flex-col fve:gap-1.5 fve:rounded-md fve:border fve:px-2 fve:py-1.5"
       >
         {pending && <PendingDot named className={PENDING_AT_CORNER} />}
-        <div className="fve:flex fve:items-center fve:gap-1">
-          <span className="fve:shrink-0 fve:text-sm fve:font-medium fve:whitespace-nowrap">
+        <div className={cn('fve:flex fve:items-center fve:gap-1', TEXT_UI)}>
+          <span className="fve:shrink-0 fve:font-medium fve:whitespace-nowrap">
             {label}
           </span>
           {negatedWord}
-          <div className="fve:w-44 fve:shrink-0">{operatorSelect}</div>
+          {operatorControl}
           {negate}
           {remove}
         </div>
@@ -380,36 +422,15 @@ export function ConditionPill({
       aria-describedby={errors.length > 0 ? reasonId : undefined}
       // `flex-wrap`: the answer (the value with its negation and its ✕) takes
       // a line of its own where the strip is too narrow to hold the whole
-      // sentence on one — see the definite floor on `filter-answer` below.
-      // Nothing wraps at a strip width the track was designed for
-      // (`GroupBlock`'s 27rem).
+      // sentence on one, and a wide pill's always below two columns — see
+      // the basis and the definite floor on `filter-answer` below, and what
+      // fits in one track on `ConditionStrip`.
       className={PILL_FRAME}
     >
       {pending && <PendingDot named className={PENDING_AT_CORNER} />}
       {name}
       {negatedWord}
-      {/* As wide as the longest operator it offers, whichever is chosen:
-          a fixed 6rem cut 「含有其中任一」 mid-glyph to 「含有其中仁」 (second
-          review R2-78), and a width that followed the chosen word would move
-          the value beside it each time the operator changed. Every label is
-          laid, unseen and unheard, in the select's own grid cell, and the
-          widest sets the column; the padding is the trigger's and its
-          chevron's. */}
-      <div data-slot="filter-operator" className="fve:grid fve:shrink-0">
-        <div className="fve:col-start-1 fve:row-start-1 fve:min-w-24">
-          {operatorSelect}
-        </div>
-        {operators.map(operator => (
-          <span
-            key={operator.value}
-            aria-hidden
-            data-slot="filter-operator-sizer"
-            className="fve:invisible fve:col-start-1 fve:row-start-1 fve:h-0 fve:overflow-hidden fve:pr-7 fve:pl-1 fve:text-sm fve:whitespace-nowrap"
-          >
-            {operator.label}
-          </span>
-        ))}
-      </div>
+      {operatorControl}
       {/* One border per condition (D12): the pill is the field, so the
           value control inside it draws none of its own — like the operator
           select beside it — and shows focus by the ring alone. That used to
@@ -418,19 +439,19 @@ export function ConditionPill({
           render; it is each control's own variant now (`ui/kit/variants.tsx`),
           so a registry rename cannot silently give the pill its borders
           back. */}
-      {/* The answer and what is done to it wrap as one: the value, the
-          negation and the ✕. The definite floor lives here (clamped to 100%
-          for narrow bands) rather than on `filter-value`: with `min-width:
-          auto`, any child's intrinsic `min-content` (such as a multi-selected
-          label or chip input) bubbled up and inflated the wrap threshold,
-          while a bare `min-w-0` here disabled wrapping altogether. A definite
-          floor on `filter-answer` plus pure `min-w-0 flex-1` on `filter-value`
-          keeps wrapping strictly at value floor + trailing buttons and lets
-          the value control shrink cleanly inside that budget. */}
+      {/* Value, negation and ✕ wrap as one. The definite floor (clamped to
+          100%) lives here rather than on `filter-value` so child `min-content`
+          never inflates wrapping while `filter-value` (`min-w-0 flex-1`) still
+          shrinks cleanly. Below two columns a wide pill's answer takes
+          `basis-full` directly, whatever the field name's width. */}
       <div
         data-slot="filter-answer"
         className={cn(
-          'fve:flex fve:flex-1 fve:items-center fve:gap-1',
+          // `grow shrink` with a basis of its own, not `flex-1`: that
+          // shorthand sets the basis too, and the order of the style sheet
+          // would decide which of the two holds.
+          'fve:flex fve:grow fve:shrink fve:items-center fve:gap-0.5',
+          wide ? 'fve:basis-full fve:@[39.375rem]:basis-0' : 'fve:basis-0',
           answerFloor(negatable, editor?.input === 'none', wide),
         )}
       >
@@ -539,11 +560,11 @@ function operatorLabel(
 }
 
 /**
- * Definite wrap floor for `[data-slot="filter-answer"]`: value floor (0 when
- * the operator takes no value, 6rem for a single input, 9rem for a wide
- * editor) plus the trailing buttons (`negate` + `✕` in simple mode, `✕` alone
- * in advanced mode) and their gaps, clamped to `100%` so narrow bands never
- * overflow.
+ * Definite wrap floor for `[data-slot="filter-answer"]`: value floor (0 /
+ * 3.75rem / 11.25rem) plus trailing buttons (`negate` + `✕` or `✕` alone,
+ * 1.5rem each) and gaps, clamped to `100%`. Decides single-cell wrapping and
+ * wide wrapping at >= `39.375rem`; below `39.375rem`, wide answers wrap via
+ * `basis-full` so short field names cannot leave date spans cut on phones.
  */
 function answerFloor(
   negatable: boolean | undefined,
@@ -552,15 +573,15 @@ function answerFloor(
 ): string {
   if (noValue)
     return negatable
-      ? 'fve:min-w-[min(4rem,100%)]'
-      : 'fve:min-w-[min(2rem,100%)]';
+      ? 'fve:min-w-[min(3.5rem,100%)]'
+      : 'fve:min-w-[min(1.75rem,100%)]';
   if (wide)
     return negatable
-      ? 'fve:min-w-[min(13rem,100%)]'
-      : 'fve:min-w-[min(11rem,100%)]';
+      ? 'fve:min-w-[min(14.5rem,100%)]'
+      : 'fve:min-w-[min(13rem,100%)]';
   return negatable
-    ? 'fve:min-w-[min(10rem,100%)]'
-    : 'fve:min-w-[min(8rem,100%)]';
+    ? 'fve:min-w-[min(7rem,100%)]'
+    : 'fve:min-w-[min(5.5rem,100%)]';
 }
 
 function samePath(a: FilterPath, b: FilterPath): boolean {

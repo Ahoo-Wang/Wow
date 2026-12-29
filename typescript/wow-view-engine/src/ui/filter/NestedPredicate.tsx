@@ -85,6 +85,8 @@ export function NestedPredicate({
         disabled={disabled}
         optionsFor={optionsFor}
         scope={messages.say(field?.label ?? leaf.field)}
+        // The condition's own block is the frame (`ConditionPill`).
+        embedded
       />
     </div>
   );

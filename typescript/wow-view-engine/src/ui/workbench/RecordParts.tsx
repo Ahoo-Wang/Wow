@@ -61,6 +61,10 @@ import {
 import { NO_PARTS, type RenderParts } from './parts.js';
 import { SearchBox } from './SearchBox.js';
 import {
+  type EditorOpenChangeDetail,
+  useLiftedEditorFold,
+} from './useEditorFold.js';
+import {
   useRecordDetail,
   type RecordDetailController,
 } from '../../react/useRecordDetail.js';
@@ -185,8 +189,8 @@ export interface RecordPartsProps extends RecordViewOptions {
   features?: WorkbenchFeatures;
   /** Controlled editor fold state forwarded from `DataWorkbench`. */
   editorOpen?: boolean;
-  /** Told whenever the editor fold opens or closes. */
-  onEditorOpenChange?(open: boolean): void;
+  /** Told whenever the editor fold opens or closes, of which view and by what. */
+  onEditorOpenChange?(open: boolean, detail: EditorOpenChangeDetail): void;
   /** Told of a render failure in a host's section of the record detail. */
   onRenderFailure?: RenderFailureHandler;
   /** Internal ref bridged to `DataWorkbench` tool registration when active. */
@@ -288,24 +292,19 @@ export function RecordParts({
   });
   useRecordPartsSurfaceBridge(surface, detail, table, detailBridgeRef);
 
-  // The condition fold, held here only so the empty result can open it.
-  //
-  // It is tagged with the runtime it was set for and handed straight back to
-  // the shell, which is the shell's own rule — a fold belongs to one opening
-  // of one view — so switching views falls back to the shell's default
-  // exactly as it did when the shell alone held it.
   const runtimeId = record?.id ?? null;
   // What the table's cap (D17-4) is not drawing right now, so the column
   // settings can say so beside the switch that still says "pinned".
   const [released, setReleased] = useState<ReleasedPins>(NO_RELEASE);
-  const [fold, setFold] = useState<{ id: string | null; open: boolean } | null>(
-    null,
-  );
-  const editorOpen =
-    controlledEditorOpen ?? (fold?.id === runtimeId ? fold.open : undefined);
-  const setEditorOpen = (open: boolean) => {
-    if (controlledEditorOpen === undefined) setFold({ id: runtimeId, open });
-    onHostEditorOpenChange?.(open);
+  // The condition fold, reached here so that the empty result can open it.
+  const fold = useLiftedEditorFold({
+    controlled: controlledEditorOpen,
+    runtimeId,
+    view: { instanceId: state?.saved?.id ?? null, kind: 'record' },
+    onChange: onHostEditorOpenChange,
+  });
+  const setEditorOpen = (open: boolean, detail?: EditorOpenChangeDetail) => {
+    fold.set(open, detail);
     // Spent: the list it opened is the fold's, and a fold opened again by
     // hand is not a request for a field.
     if (!open) setPick(null);
@@ -353,7 +352,7 @@ export function RecordParts({
         }
       />
     ),
-    editorOpen,
+    editorOpen: fold.open,
     onEditorOpenChange: setEditorOpen,
     search: shown.search && searchBox && <SearchBox search={searchBox} />,
     // The status line names every field, summary and operator a finding

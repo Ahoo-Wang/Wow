@@ -673,10 +673,11 @@ export const TheValueStaysInsideItsPill: Story = {
  * 20rem, four columns of 326px, and a simple-mode pill needs 328px of content
  * for its name, operator, value at its floor, negation and ✕. So every pill
  * was 70px tall with the ✕ alone on its second line, and a pill whose kind
- * offers a longer operator word put the negation there too. The floor is
- * 27rem now (covering every built-in kind in English and Chinese, negation
- * included), and what wraps below it is the answer as one: the value with its
- * two buttons.
+ * offers a longer operator word put the negation there too. The pill is
+ * tighter now and its operator only as wide as the word chosen, so a
+ * condition with a short field name fits the 19.5rem floor, negated or not,
+ * and what wraps where it does not fit is the answer as one: the value with
+ * its two buttons.
  */
 export const TheAnswerWrapsAsOne: Story = {
   ...DisplaySimple,
@@ -692,9 +693,10 @@ export const TheAnswerWrapsAsOne: Story = {
     const host = canvasElement.querySelector<HTMLElement>('[data-pill-host]')!;
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
 
-    // Mounted narrow and widened, as the story above: 940px lands right at
-    // the 2-column boundary where each column sits near the 27rem floor.
-    for (const width of [420, 640, 940, 1024, 1440]) {
+    // Mounted narrow and widened, as the story above: 690px and 1010px land
+    // just past the 2-column and 3-column boundaries, where each column sits
+    // near the 19.5rem floor.
+    for (const width of [420, 640, 690, 1010, 1440]) {
       host.style.width = `${width}px`;
       await waitFor(() =>
         expect(
@@ -728,7 +730,8 @@ export const TheAnswerWrapsAsOne: Story = {
         // At the floor and wider, a one-input condition is one line: its
         // name and its ✕ share it.
         const frame = pill.getBoundingClientRect();
-        if (frame.width < 27 * rem || pill.hasAttribute('data-wide')) continue;
+        if (frame.width < 19.5 * rem || pill.hasAttribute('data-wide'))
+          continue;
         const name = pill
           .querySelector<HTMLElement>('[data-slot="tooltip-trigger"]')!
           .getBoundingClientRect();
@@ -1163,7 +1166,7 @@ export const RejectedCondition: Story = {
 
 /**
  * A standalone `FilterPanel` in a fixed-width host, used to measure exact
- * strip widths (27rem track floor, 2-column / 3-column boundaries, and the
+ * strip widths (19.5rem track floor, 2-column / 3-column boundaries, and the
  * `data-wide` breakpoint) without workbench chrome ambiguity.
  */
 function StandaloneFilterPanel({
@@ -1295,8 +1298,8 @@ export const TypesAnIdPastWhatADoubleHolds: Story = {
  * #8984 (Root Cause 1): multi-select chip editors (`RemoteValue`, `ValueChips`,
  * `SuggestedList`) drop `<input>`'s default `size=20` intrinsic width and cap
  * selected chips with `max-w-full`, so non-wide chip pills stay on one line at
- * 27rem column widths (both 2-col and 3-col boundaries), never let long chips
- * spill over `negate`/`✕`, and wrap cleanly as one unit below 27rem.
+ * 19.5rem column widths (both 2-col and 3-col boundaries), never let long chips
+ * spill over `negate`/`✕`, and stay inside the pill as one unit below 19.5rem.
  */
 export const MultiSelectChipsFitAtTrackFloor: Story = {
   render: () => {
@@ -1357,10 +1360,10 @@ export const MultiSelectChipsFitAtTrackFloor: Story = {
   play: async ({ canvasElement }) => {
     const host = canvasElement.querySelector<HTMLElement>('[data-pill-host]')!;
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    const twoCol = Math.ceil(54.375 * rem);
-    const threeCol = Math.ceil(81.75 * rem);
+    const twoCol = Math.ceil(39.375 * rem);
+    const threeCol = Math.ceil(59.25 * rem);
 
-    // 2-col boundary (each column = 27rem) and 3-col boundary (each = 27rem)
+    // 2-col boundary and 3-col boundary: each column = 19.5rem at both.
     for (const width of [twoCol, threeCol]) {
       host.style.width = `${width}px`;
       await nextFrame();
@@ -1412,9 +1415,9 @@ export const MultiSelectChipsFitAtTrackFloor: Story = {
       }
     }
 
-    // Below 27rem (phone width): filter-answer wraps cleanly as one unit with
-    // zero horizontal overflow.
-    host.style.width = '360px';
+    // Below 19.5rem (narrower than one track): filter-answer stays one unit,
+    // on whichever line it lands, with zero horizontal overflow.
+    host.style.width = '280px';
     await nextFrame();
     await nextFrame();
     const strip = canvasElement.querySelector<HTMLElement>(
@@ -1424,7 +1427,7 @@ export const MultiSelectChipsFitAtTrackFloor: Story = {
     for (const pill of canvasElement.querySelectorAll<HTMLElement>(
       '[data-slot="filter-condition"]',
     )) {
-      const where = `${pill.getAttribute('aria-label')} @ 360`;
+      const where = `${pill.getAttribute('aria-label')} @ 280`;
       const frame = pill.getBoundingClientRect();
       await expect(pill.scrollWidth, where).toBeLessThanOrEqual(
         pill.clientWidth + 1,
@@ -1452,7 +1455,7 @@ export const MultiSelectChipsFitAtTrackFloor: Story = {
  * #8984 (Root Cause 2): negated conditions and long localized operators in
  * both `zh-CN` (`不含其中任何一个` / `含有其中任一`) and `en-US`
  * (`does not exist` / `has no entries` / `"Deleted included"`) stay on one
- * line at 27rem column widths with zero operator glyph clipping and zero
+ * line at 19.5rem column widths with zero operator glyph clipping and zero
  * value overflow.
  */
 export const NegatedAndLongOperatorsStayOnOneLine: Story = {
@@ -1556,8 +1559,8 @@ export const NegatedAndLongOperatorsStayOnOneLine: Story = {
   play: async ({ canvasElement }) => {
     const host = canvasElement.querySelector<HTMLElement>('[data-pill-host]')!;
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    const oneCol = Math.ceil(27 * rem);
-    const twoCol = Math.ceil(54.375 * rem);
+    const oneCol = Math.ceil(19.5 * rem);
+    const twoCol = Math.ceil(39.375 * rem);
 
     for (const width of [oneCol, twoCol]) {
       host.style.width = `${width}px`;
@@ -1591,7 +1594,7 @@ export const NegatedAndLongOperatorsStayOnOneLine: Story = {
         const firstTrailing = trailing[0];
         const cross = trailing[trailing.length - 1];
 
-        // Single line at >= 27rem.
+        // Single line at >= 19.5rem.
         await expect(
           name.top < cross.bottom && cross.top < name.bottom,
           `${where}: single line at ${Math.round(frame.width)}px`,
@@ -1627,7 +1630,7 @@ export const NegatedAndLongOperatorsStayOnOneLine: Story = {
 
 /**
  * #8984 (Root Cause 3): `data-wide` pills span 2 columns only once the strip
- * reaches `54.375rem` (`2 × 27rem + 0.375rem` gap), never spawning an implicit
+ * reaches `39.375rem` (`2 × 19.5rem + 0.375rem` gap), never spawning an implicit
  * 2nd column in the single-column band below it.
  */
 export const WidePillsSpanOnlyWithTwoColumns: Story = {
@@ -1668,7 +1671,7 @@ export const WidePillsSpanOnlyWithTwoColumns: Story = {
       ],
     };
     return (
-      <div data-pill-host style={{ width: 710 }}>
+      <div data-pill-host style={{ width: 560 }}>
         <StandaloneFilterPanel
           definition={definition}
           filter={filter}
@@ -1683,10 +1686,10 @@ export const WidePillsSpanOnlyWithTwoColumns: Story = {
       '[data-slot="filter-conditions"]',
     )!;
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    const breakpoint = 54.375 * rem;
+    const breakpoint = 39.375 * rem;
 
-    // Dead zone below 54.375rem: strictly 1 column, no implicit 2nd track.
-    for (const width of [710, Math.floor(breakpoint) - 10]) {
+    // Dead zone below 39.375rem: strictly 1 column, no implicit 2nd track.
+    for (const width of [560, Math.floor(breakpoint) - 10]) {
       host.style.width = `${width}px`;
       await nextFrame();
       await nextFrame();
@@ -1708,8 +1711,9 @@ export const WidePillsSpanOnlyWithTwoColumns: Story = {
       }
     }
 
-    // At and above 54.375rem: 2 explicit columns, wide pills span both.
-    for (const width of [Math.ceil(breakpoint) + 6, 1024]) {
+    // From 39.375rem up to the third column at 59.25rem: 2 explicit columns,
+    // wide pills span both.
+    for (const width of [Math.ceil(breakpoint) + 6, 940]) {
       host.style.width = `${width}px`;
       await nextFrame();
       await nextFrame();
@@ -1748,6 +1752,347 @@ export const WidePillsSpanOnlyWithTwoColumns: Story = {
           `plain ${pill.getAttribute('aria-label')} @ ${width}`,
         ).toBeLessThanOrEqual(stripWidth / 2);
       }
+    }
+  },
+};
+
+/**
+ * The conditions are read in the order Tab reaches them (WCAG 1.3.2, 2.4.3):
+ * down the strip row by row and along each row, whatever mix of one-cell and
+ * two-cell pills it holds. A dense grid put a later plain pill into the room
+ * a wide one leaves at the end of a row, so the eye met it before the wide
+ * one and the keyboard after. The mix here leaves such room in two columns
+ * and in three.
+ */
+export const PillsReadInTabOrder: Story = {
+  render: () => {
+    const filter: FilterTree = {
+      op: 'and',
+      children: [
+        { field: 'warehouse', operator: FilterOperator.IN, value: ['CN-EAST'] },
+        { field: 'amount', operator: FilterOperator.BETWEEN, value: [10, 500] },
+        { field: 'status', operator: FilterOperator.IN, value: ['PENDING'] },
+        { field: 'id', operator: FilterOperator.EQ, value: 'SO-1001' },
+        {
+          field: 'createdAt',
+          operator: FilterOperator.GTE,
+          value: { type: 'absolute', from: '2026-12-21T18:30' },
+        },
+        { field: 'note', operator: FilterOperator.EQ, value: '加急' },
+      ],
+    };
+    return (
+      <div data-pill-host style={{ width: 640 }}>
+        <StandaloneFilterPanel
+          definition={ordersDefinition}
+          filter={filter}
+          {...HOST_LANGUAGE}
+        />
+      </div>
+    );
+  },
+  play: async ({ canvasElement }) => {
+    const host = canvasElement.querySelector<HTMLElement>('[data-pill-host]')!;
+    const strip = canvasElement.querySelector<HTMLElement>(
+      '[data-slot="filter-conditions"]',
+    )!;
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+
+    for (const [columns, width] of [
+      [1, 390],
+      [2, Math.ceil(39.375 * rem)],
+      [2, 768],
+      [3, Math.ceil(59.25 * rem)],
+      [3, 1020],
+    ] as const) {
+      host.style.width = `${width}px`;
+      await nextFrame();
+      const where = `${columns} columns @ ${width}`;
+      await expect(
+        getComputedStyle(strip).gridTemplateColumns.trim().split(/\s+/).length,
+        where,
+      ).toBe(columns);
+
+      const pills = [
+        ...strip.querySelectorAll<HTMLElement>(
+          '[data-slot="filter-condition"]',
+        ),
+      ].map(pill => {
+        const { top, left, right } = pill.getBoundingClientRect();
+        return {
+          name: pill.getAttribute('aria-label'),
+          top: Math.round(top),
+          left: Math.round(left),
+          right,
+        };
+      });
+      await expect(pills.length, where).toBe(6);
+      const asSeen = [...pills].sort(
+        (a, b) => a.top - b.top || a.left - b.left,
+      );
+      await expect(
+        pills.map(pill => pill.name),
+        where,
+      ).toEqual(asSeen.map(pill => pill.name));
+
+      // Room is left at the end of a row before the last one: without it a
+      // dense grid would read in the same order, and this would prove nothing.
+      if (columns === 1) continue;
+      const stripRight = strip.getBoundingClientRect().right;
+      const rows = [...new Set(pills.map(pill => pill.top))].slice(0, -1);
+      const withRoom = rows.filter(
+        top =>
+          Math.max(
+            ...pills.filter(pill => pill.top === top).map(pill => pill.right),
+          ) <
+          stripRight - 19 * rem,
+      );
+      await expect(withRoom.length, `room left, ${where}`).toBeGreaterThan(0);
+    }
+  },
+};
+
+/**
+ * One panel in each language, over the same conditions: a date is a
+ * different length in each, and so is what is said around it.
+ */
+function DatesInBothLanguages({
+  filter,
+  width,
+  extraFields = [],
+}: {
+  filter: FilterTree;
+  width: number;
+  extraFields?: DataViewDefinition['fields'];
+}) {
+  return (
+    <div
+      data-pill-host
+      style={{ width, display: 'flex', flexDirection: 'column', gap: 16 }}
+    >
+      <StandaloneFilterPanel
+        slot="zh"
+        definition={{
+          ...ordersDefinition,
+          fields: [...ordersDefinition.fields, ...extraFields],
+        }}
+        filter={filter}
+        {...HOST_LANGUAGE}
+      />
+      <StandaloneFilterPanel
+        slot="en"
+        definition={{
+          ...ordersDefinition,
+          fields: [
+            ...ordersDefinition.fields.map(field =>
+              field.name === 'createdAt'
+                ? { ...field, label: 'Created' }
+                : field,
+            ),
+            ...extraFields,
+          ],
+        }}
+        filter={filter}
+        locale="en-US"
+      />
+    </div>
+  );
+}
+
+/** One date condition as it is laid out, its boxes measured. */
+interface DatePill {
+  where: string;
+  pill: HTMLElement;
+  /** The button that holds the date. */
+  date: DOMRect;
+  /** The words on it, which end in an ellipsis where it is too narrow. */
+  words: HTMLElement;
+  name: DOMRect;
+  answer: DOMRect;
+}
+
+/**
+ * Every date condition on screen at one width, each held to what they all
+ * keep: the date's button inside its pill and left of the negation and the
+ * ✕, and neither the pill nor the strip scrolling sideways.
+ */
+async function datePillsAt(
+  canvasElement: HTMLElement,
+  width: number,
+): Promise<DatePill[]> {
+  const host = canvasElement.querySelector<HTMLElement>('[data-pill-host]')!;
+  host.style.width = `${width}px`;
+  await nextFrame();
+
+  const found: DatePill[] = [];
+  for (const strip of canvasElement.querySelectorAll<HTMLElement>(
+    '[data-slot="filter-conditions"]',
+  )) {
+    const language = strip
+      .closest('[data-panel-probe]')!
+      .getAttribute('data-panel-probe');
+    await expect(
+      strip.scrollWidth,
+      `[${language}] strip @ ${width}`,
+    ).toBeLessThanOrEqual(strip.clientWidth + 1);
+
+    for (const pill of strip.querySelectorAll<HTMLElement>(
+      '[data-slot="filter-condition"]',
+    )) {
+      const where = `[${language}] ${pill.getAttribute('data-path')} @ ${width}`;
+      const answer = pill.querySelector<HTMLElement>(
+        '[data-slot="filter-answer"]',
+      )!;
+      const trigger = answer.querySelector<HTMLElement>(
+        '[data-slot="popover-trigger"]',
+      )!;
+      const date = trigger.getBoundingClientRect();
+      const frame = pill.getBoundingClientRect();
+      const trailing = [...answer.querySelectorAll('button')]
+        .filter(button => !button.closest('[data-slot="filter-value"]'))
+        .map(button => button.getBoundingClientRect());
+      // The negation and the ✕: both are there in simple mode.
+      await expect(trailing.length, where).toBe(2);
+      for (const button of trailing) {
+        await expect(date.right, `${where} vs buttons`).toBeLessThan(
+          button.left,
+        );
+        await expect(button.right, where).toBeLessThanOrEqual(frame.right);
+      }
+      await expect(date.left, where).toBeGreaterThanOrEqual(frame.left);
+      await expect(pill.scrollWidth, where).toBeLessThanOrEqual(
+        pill.clientWidth + 1,
+      );
+      const words = trigger.querySelector<HTMLElement>('span')!;
+      // Cut on screen, the date is still whole in the button's name.
+      await expect(trigger.getAttribute('aria-label'), where).toContain(
+        words.textContent,
+      );
+      found.push({
+        where,
+        pill,
+        date,
+        words,
+        name: pill
+          .querySelector<HTMLElement>('[data-slot="tooltip-trigger"]')!
+          .getBoundingClientRect(),
+        answer: answer.getBoundingClientRect(),
+      });
+    }
+  }
+  return found;
+}
+
+/** A condition, and the same one negated. */
+const plainAndNegated = (
+  leaf: FilterTree['children'][number],
+): FilterTree['children'] => [leaf, { op: 'nor', children: [leaf] }];
+
+/**
+ * One bound of time draws two controls, the shape and the date, so its pill
+ * takes two columns where there are two: given one, 「2026年12月21日 18:30」
+ * ran under the negation and the ✕. Plain and negated, in both languages, on
+ * a phone, a tablet and a ~1020px workbench.
+ */
+export const ADateStaysClearOfItsButtons: Story = {
+  render: () => (
+    <DatesInBothLanguages
+      width={390}
+      filter={{
+        op: 'and',
+        children: plainAndNegated({
+          field: 'createdAt',
+          operator: FilterOperator.GTE,
+          value: { type: 'absolute', from: '2026-12-21T18:30' },
+        }),
+      }}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    for (const width of [390, 768, 1020]) {
+      const pills = await datePillsAt(canvasElement, width);
+      await expect(pills.length).toBe(4);
+      for (const { where, pill, words, name, date } of pills) {
+        await expect(pill, where).toHaveAttribute('data-wide');
+        if (width < 39.375 * rem) continue;
+        // Two columns wide, the sentence is one line and the date is whole.
+        await expect(
+          name.top < date.bottom && date.top < name.bottom,
+          `${where}: one line`,
+        ).toBe(true);
+        await expect(words.scrollWidth, where).toBeLessThanOrEqual(
+          words.clientWidth,
+        );
+      }
+    }
+  },
+};
+
+/**
+ * A span of dates in the ~338px a 390px phone leaves the strip: the answer
+ * wraps under the name and the operator as one, and the button that says both
+ * dates stays inside the pill and clear of the negation and the ✕. Two
+ * moments on another zone's clock are longer than the strip itself, and
+ * there the words give way.
+ */
+export const ADateSpanWrapsOnAPhone: Story = {
+  render: () => (
+    <DatesInBothLanguages
+      width={338}
+      extraFields={[{ name: 'day', label: '日期', kind: 'date' }]}
+      filter={{
+        op: 'and',
+        children: [
+          ...plainAndNegated({
+            field: 'createdAt',
+            operator: FilterOperator.BETWEEN,
+            value: { type: 'absolute', from: '2026-12-21', to: '2026-12-31' },
+          }),
+          {
+            field: 'day',
+            operator: FilterOperator.BETWEEN,
+            value: { type: 'absolute', from: '2026-09-21', to: '2026-09-28' },
+          },
+          ...plainAndNegated({
+            field: 'createdAt',
+            operator: FilterOperator.BETWEEN,
+            value: {
+              type: 'absolute',
+              from: '2026-12-21T18:30',
+              to: '2026-12-31T09:15',
+              timeZone: 'America/St_Johns',
+            },
+          }),
+        ],
+      }}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    for (const width of [268, 338, 360, 362, 378, 388]) {
+      const pills = await datePillsAt(canvasElement, width);
+      await expect(pills.length).toBe(10);
+      for (const { where, name, answer } of pills)
+        await expect(
+          answer.top,
+          `${where}: the answer on its own line`,
+        ).toBeGreaterThanOrEqual(name.bottom);
+      // Plain date spans (including the 2-char 日期 field) read whole on 360–388px phone strips.
+      if (width >= 360) {
+        for (const { where, pill, words } of pills) {
+          const path = pill.getAttribute('data-path');
+          if (path === '0' || path === '1.0' || path === '2') {
+            await expect(
+              words.scrollWidth,
+              `${where}: whole date span`,
+            ).toBeLessThanOrEqual(words.clientWidth);
+          }
+        }
+      }
+      // The long timezone datetime spans are cut, which is what keeps them inside.
+      await expect(
+        pills.some(({ words }) => words.scrollWidth > words.clientWidth),
+      ).toBe(true);
     }
   },
 };

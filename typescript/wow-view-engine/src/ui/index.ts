@@ -186,6 +186,8 @@ export {
   type DataViewKind,
   DataWorkbench,
   type DataWorkbenchProps,
+  type EditorFoldTarget,
+  type EditorOpenChangeDetail,
 } from './DataWorkbench.js';
 export type { WorkbenchFeatures } from './kit/features.js';
 export {

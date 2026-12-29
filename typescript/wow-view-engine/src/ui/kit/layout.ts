@@ -62,6 +62,11 @@ export const LANDING_HEADING =
  * | `ROWS`    | rows inside one block (12px)                |
  * | `GROUPS`  | control groups inside one row (8px)         |
  * | `WITHIN`  | controls inside one group (4px)             |
+ *
+ * One place steps down a rung on purpose: `FilterPanel` puts `GROUPS`, not
+ * `ROWS`, between its condition tree and its actions row, which keeps the
+ * simple-mode tray compact above the rows it is about. The analysis tray's
+ * rows keep `ROWS`.
  */
 export const SPACE = {
   BLOCKS: 'fve:gap-4',
@@ -91,5 +96,7 @@ export const FIXED_BOARD_WIDTH = 1200;
  * The filter tray: a wash of the muted colour and no
  * border. The conditions inside it are the bordered things; a border around
  * a row of bordered pills was the box-in-box the layout was rebuilt to lose.
+ * Its padding (10px beside, 8px above and below) leaves a ~1020px workbench
+ * the 59.25rem that three columns of conditions take (`ConditionStrip`).
  */
-export const TRAY = 'fve:rounded-lg fve:bg-muted/40 fve:p-3';
+export const TRAY = 'fve:rounded-lg fve:bg-muted/40 fve:px-2.5 fve:py-2';

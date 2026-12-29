@@ -186,7 +186,18 @@ export function AbsoluteDate({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
-        render={<Button variant="outline" size="sm" disabled={disabled} />}
+        // No wider than what holds it: two dates, with their times or a zone,
+        // outgrow a phone's strip, and the button then ran under the negation
+        // and the ✕ beside it. Its text gives way; the name below still says
+        // the whole of it.
+        render={
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={disabled}
+            className="fve:max-w-full fve:min-w-0"
+          />
+        }
         // The field, then what the button shows: a name of the field alone
         // left out the value a reader sees on it, and the name has to hold
         // the visible text (WCAG 2.5.3) — 「创建时间：9月21日 – 9月28日」.
@@ -197,7 +208,7 @@ export function AbsoluteDate({
         aria-invalid={invalid}
       >
         <CalendarIcon data-icon="inline-start" />
-        {shown}
+        <span className="fve:truncate">{shown}</span>
       </PopoverTrigger>
       {/* Base UI gives a popover `role="dialog"`, and a dialog with no name
           is one axe reports and a screen reader announces as nothing at all.

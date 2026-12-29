@@ -77,9 +77,19 @@ import {
   RecordParts,
   type RecordViewOptions,
 } from './workbench/RecordParts.js';
+import {
+  defaultEditorFallback,
+  useEditorFold,
+  type DataViewKind,
+  type EditorFoldTarget,
+  type EditorOpenChangeDetail,
+} from './workbench/useEditorFold.js';
 
-/** The kinds of view a data definition holds; a dashboard is a definition of its own. */
-export type DataViewKind = 'record' | 'analysis';
+export type {
+  DataViewKind,
+  EditorFoldTarget,
+  EditorOpenChangeDetail,
+} from './workbench/useEditorFold.js';
 
 export interface DataWorkbenchProps {
   /** The engine; the `ViewHost`'s when left out. */
@@ -171,20 +181,31 @@ export interface DataWorkbenchProps {
   /** Told whenever the sidebar opens or closes, for a host that mirrors it. */
   onSidebarOpenChange?(open: boolean): void;
   /**
-   * The editor fold a view opens on. Left out, a new view opens with its
-   * editor out and a saved view opens folded unless its author left a
-   * condition blank (`leftBlank`); `true` or `false` overrides that default
-   * on every view opened here while still letting the reader toggle it.
+   * The editor fold a view opens on. Left out, a saved view opens folded
+   * unless its author left a condition blank (`leftBlank`), a new view opens
+   * with its editor out, and one drilled into or handed over unsaved opens
+   * folded; `true` or `false` overrides that default on every view opened
+   * here while still letting the reader toggle it. A function answers for one
+   * view at a time — `undefined` keeps the default, and an `instanceId` of
+   * `null` is every view never saved, new, drilled into or handed over — and
+   * is asked while rendering, so it only reads what the host already has.
    */
-  defaultEditorOpen?: boolean;
+  defaultEditorOpen?:
+    boolean | ((view: EditorFoldTarget) => boolean | undefined);
   /**
    * Controlled editor fold state. When passed, the host owns whether the
    * editor band is open and `onEditorOpenChange` is called on every toggle;
    * leave unset to let `defaultEditorOpen` and the shell manage it.
    */
   editorOpen?: boolean;
-  /** Told whenever the editor fold opens or closes. */
-  onEditorOpenChange?(open: boolean): void;
+  /**
+   * Told whenever the reader opens or closes the editor fold: of which view,
+   * and by what — the title bar's toggle, or a button that opens the editor
+   * from an empty result or an error. A fold that starts open or closed is
+   * no change, nor is such a button pressed over an open editor, and neither
+   * is told.
+   */
+  onEditorOpenChange?(open: boolean, detail: EditorOpenChangeDetail): void;
   /**
    * Optional host content rendered directly below the title bar, staying
    * mounted across view switches and loading transitions (for example,
@@ -446,6 +467,23 @@ function DataWorkbenchSurface({
   });
   useRegisterDatasetLeave(workbench.leave.request);
   const { runtime } = workbench;
+  // The one fold of the open view: the parts and the shell are both handed
+  // it, so a press on either is judged against what is on screen.
+  const editorFold = useEditorFold({
+    controlled: editorOpen,
+    hostDefault: defaultEditorOpen,
+    fallback: defaultEditorFallback(
+      workbench.state,
+      workbench.filter.fields,
+      workbench.filter.kinds,
+      workbench.held,
+    ),
+    runtime,
+    saved: workbench.state?.saved,
+    onChange: onEditorOpenChange,
+  });
+  const moveEditorFold = (next: boolean, detail: EditorOpenChangeDetail) =>
+    editorFold.set(next, detail.by);
   const savedId = workbench.state?.saved?.id ?? null;
   useLayoutEffect(() => {
     if (savedId !== null) lastSavedIdRef.current = savedId;
@@ -477,8 +515,8 @@ function DataWorkbenchSurface({
       locale={locale}
       optionsFor={optionsFor}
       features={effectiveFeatures}
-      editorOpen={editorOpen}
-      onEditorOpenChange={onEditorOpenChange}
+      editorOpen={editorFold.open}
+      onEditorOpenChange={moveEditorFold}
       onRenderFailure={onRenderFailure}
       detailBridgeRef={detailBridgeRef}
       {...record}
@@ -491,8 +529,8 @@ function DataWorkbenchSurface({
           locale={locale}
           optionsFor={optionsFor}
           features={effectiveFeatures}
-          editorOpen={editorOpen}
-          onEditorOpenChange={onEditorOpenChange}
+          editorOpen={editorFold.open}
+          onEditorOpenChange={moveEditorFold}
         >
           {analysisParts => (
             <WorkbenchShell
@@ -510,9 +548,8 @@ function DataWorkbenchSurface({
               optionsFor={optionsFor}
               defaultSidebarOpen={defaultSidebarOpen}
               onSidebarOpenChange={onSidebarOpenChange}
-              defaultEditorOpen={defaultEditorOpen}
-              editorOpen={editorOpen}
-              onEditorOpenChange={onEditorOpenChange}
+              editorOpen={editorFold.open}
+              onEditorOpenChange={moveEditorFold}
               headerBelow={headerBelow}
               expandable={expandable}
               landmark={landmark}

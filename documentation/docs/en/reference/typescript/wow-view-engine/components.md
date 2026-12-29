@@ -41,18 +41,31 @@ The workbench of one data definition: its record views and analysis views in one
 | `expandable`                                | Whether it offers to fill the screen; on by default                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `landmark`                                  | The landmark the work column is: `main` by default; `region` where the page already has its own `<main>`                                                                                                                                                                                                                                                                                                                                               |
 | `defaultSidebarOpen`, `onSidebarOpenChange` | Where the sidebar starts: view state, never saved and never asked about by the leave guard. Left out, the list starts folded, one press away; `true` starts with it open                                                                                                                                                                                                                                                                               |
-| `defaultEditorOpen`                         | Where the editor fold starts on each opened view: left out, a new view opens out and a saved view opens folded unless its author left a condition blank; `true` or `false` overrides that default while still letting the reader toggle it                                                                                                                                                                                                             |
+| `defaultEditorOpen`                         | Where the editor fold starts on each opened view: left out, a saved view opens folded unless its author left a condition blank, a new view opens out, and one drilled into or handed over unsaved opens folded; `true` or `false` overrides that for every view, and the reader can still toggle it. A function answers for one view (`EditorFoldTarget`), `undefined` keeping the default; asked while rendering, it only reads                      |
+| `editorOpen`                                | The fold held by the host: given, the editor is open or closed as it says, and `onEditorOpenChange` asks for each change; left out, `defaultEditorOpen` and the workbench manage it                                                                                                                                                                                                                                                                    |
+| `onEditorOpenChange`                        | Told whenever the reader opens or closes the editor, held by the host or not; not for the fold a view opens on, nor for a button that finds the editor already open. Its second argument (`EditorOpenChangeDetail`) says which view (`view`) and by what (`by`): `toggle`, the title bar's own fold, or `way-out`, a button that opens the editor from an empty result or an error                                                                     |
 | `headerBelow`                               | Optional host content rendered directly below the title bar, staying mounted across view switches and loading transitions                                                                                                                                                                                                                                                                                                                              |
 | `colorMode`, `density`, `preset`, `tokens`  | The mode, the density, a pinned preset, and the host's own `--fve-*` for this surface and its popups                                                                                                                                                                                                                                                                                                                                                   |
 | `onRenderFailure`                           | Told of a render failure one of its boundaries caught; the part shows a recoverable error state in place regardless                                                                                                                                                                                                                                                                                                                                    |
 
 ```ts
+export interface EditorFoldTarget {
+  readonly instanceId: string | null;
+  readonly kind: DataViewKind;
+}
+export interface EditorOpenChangeDetail {
+  readonly by: 'toggle' | 'way-out';
+  readonly view: EditorFoldTarget;
+}
 export interface DataWorkbenchProps {
   colorMode?: ColorMode;
-  defaultEditorOpen?: boolean;
+  defaultEditorOpen?:
+    | boolean
+    | ((view: EditorFoldTarget) => boolean | undefined);
   defaultSidebarOpen?: boolean;
   definitionId: string;
   density?: ViewDensity;
+  editorOpen?: boolean;
   engine?: ViewEngine;
   expandable?: boolean;
   features?: WorkbenchFeatures;
@@ -62,6 +75,7 @@ export interface DataWorkbenchProps {
   landmark?: WorkbenchLandmark;
   locale?: string;
   messages?: ViewMessages;
+  onEditorOpenChange?(open: boolean, detail: EditorOpenChangeDetail): void;
   onInstanceChange?(id: string | null): void;
   onNavigate?(to: ViewNavigation): void;
   onRenderFailure?: RenderFailureHandler;
@@ -77,6 +91,8 @@ export declare function DataWorkbench(
   props: DataWorkbenchProps,
 ): import('react').JSX.Element;
 ```
+
+A host that keeps the reader's choice of fold for each view stores what `onEditorOpenChange` tells it only when `detail.view.instanceId !== null`, and has its `defaultEditorOpen` function return `undefined` when `view.instanceId === null`. Every view never saved has that `null` — new, drilled into and handed over alike — so any other answer overrides all of them at once: return one only where that is what you want.
 
 ### RecordViewOptions {#api-RecordViewOptions}
 

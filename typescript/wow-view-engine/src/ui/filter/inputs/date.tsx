@@ -132,7 +132,7 @@ export function DateValue({
   ];
 
   return (
-    <div className="fve:flex fve:flex-wrap fve:items-center fve:gap-2">
+    <div className="fve:flex fve:min-w-0 fve:flex-wrap fve:items-center fve:gap-2">
       <ChoiceValue
         label={messages.label('label.date.shape-of', { field: label })}
         disabled={disabled}

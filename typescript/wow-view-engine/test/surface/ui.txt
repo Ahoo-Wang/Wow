@@ -37,6 +37,8 @@ type  DisplayContext
 type  DisplayField
 value EditorBand
 type  EditorBandProps
+type  EditorFoldTarget
+type  EditorOpenChangeDetail
 type  ElementField
 type  ElementTitleField
 type  EmbedBaseProps
