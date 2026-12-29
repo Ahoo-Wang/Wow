@@ -155,11 +155,13 @@ class WowProperties {
     var peer: PeerProperties = PeerProperties()
 
     /**
-     * The peer contexts called over HTTP, by context (`wow.peers.<context>.*`): a saga's synchronous calls to that
-     * context and the typed clients of it go to its service, at its `url` when one is set, else where `wow.peer.discovery`
-     * finds the service its contract names (DNS by default). A node whose saga calls a context it cannot reach does not
-     * start. A context this node serves is never called over HTTP: an entry for it, as in a file several services
-     * share, is ignored, a missing `url` included.
+     * Per-peer HTTP overrides and command opt-in, by context (`wow.peers.<context>.*`). `QueryApi` reads every peer
+     * whose contract is on the classpath over HTTP without an entry here, using `wow.peer.mode` and
+     * `wow.peer.discovery` (DNS by default); a saga's synchronous calls find their peers the same way (a node whose
+     * saga calls a context it cannot reach does not start). Adding an entry here overrides the peer's `mode`, `url`,
+     * `public-url`, `timeout` or `contract` source (`manifest`), and also switches `CommandClient` commands for that
+     * peer from its Kafka command topic to HTTP. A context this node serves is never called over HTTP: an entry for
+     * it, as in a file several services share, is ignored, a missing `url` included.
      */
     var peers: MutableMap<String, PeerTargetProperties> = LinkedHashMap()
 

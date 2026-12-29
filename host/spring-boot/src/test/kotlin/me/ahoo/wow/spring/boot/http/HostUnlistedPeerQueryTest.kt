@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandClient
+import me.ahoo.wow.api.client.send
 import me.ahoo.wow.api.client.wait
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.problem.WowProblemException
@@ -27,16 +28,28 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.snapshots
+import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Stage
+import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.client.PeerClients
-import me.ahoo.wow.client.RoutedCommandClient
 import me.ahoo.wow.client.RoutedQueryApi
+import me.ahoo.wow.http.ops.OpsPaths
 import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.query.read.InProcessQueryApi
+import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.node.BackendFactory
+import me.ahoo.wow.runtime.node.InMemoryBackends
+import me.ahoo.wow.runtime.node.SubscriptionFactory
+import me.ahoo.wow.runtime.subscription.Subscription
+import me.ahoo.wow.runtime.subscription.SubscriptionFilter
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.peer.PeerDiscovery
 import me.ahoo.wow.spi.peer.PeerDiscoveryConfig
 import me.ahoo.wow.spi.peer.PeerTargets
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spring.boot.Account
 import me.ahoo.wow.spring.boot.BANK
 import me.ahoo.wow.spring.boot.Host
@@ -55,12 +68,14 @@ import tools.jackson.databind.node.ObjectNode
 import java.io.File
 import java.net.URI
 import java.net.URLClassLoader
+import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Supplier
 
 /**
  * Real host verification of zero-config cross-service [NodeQueryApi] routing: a service carrying a peer's contract
  * on its class path with empty `wow.peers` routes reads to that peer over HTTP via discovery while keeping commands
- * off HTTP and failing cleanly on unreachable addresses or empty discovery.
+ * off HTTP, propagates peer visibility and outages on `/wow/ops/parked`, and fails cleanly on unreachable addresses
+ * or empty discovery.
  */
 class HostUnlistedPeerQueryTest {
     private val dave = Caller.of(scope = Scope("dave"), subject = "dave")
@@ -83,6 +98,7 @@ class HostUnlistedPeerQueryTest {
         dir: File,
         vararg extraProperties: Pair<String, Any>,
         discovery: PeerDiscovery? = null,
+        customize: GenericApplicationContext.() -> Unit = {},
     ): Host {
         val builder = SpringApplicationBuilder(HostTestApp::class.java)
             .resourceLoader(DefaultResourceLoader(libraryClassLoader(dir)))
@@ -92,22 +108,23 @@ class HostUnlistedPeerQueryTest {
                     "wow.contexts.include" to "library",
                 ) + extraProperties.toMap(),
             )
-        if (discovery != null) {
-            builder.initializers(
-                ApplicationContextInitializer<GenericApplicationContext> { ctx ->
+        builder.initializers(
+            ApplicationContextInitializer<GenericApplicationContext> { ctx ->
+                if (discovery != null) {
                     ctx.registerBean("testPeerDiscovery", PeerDiscovery::class.java, Supplier { discovery })
-                },
-            )
-        }
+                }
+                ctx.customize()
+            },
+        )
         return Host(builder.run())
     }
 
-    private fun discoveryOf(targets: List<URI>): PeerDiscovery = object : PeerDiscovery {
+    private fun discoveryOf(targets: () -> List<URI>): PeerDiscovery = object : PeerDiscovery {
         override val type: String = "test-dns"
 
         override fun open(config: PeerDiscoveryConfig): PeerTargets = object : PeerTargets {
             override suspend fun targetsOf(service: String, context: String): List<URI> =
-                if (service == "bank-service") targets else emptyList()
+                if (service == "bank-service") targets() else emptyList()
         }
     }
 
@@ -121,7 +138,7 @@ class HostUnlistedPeerQueryTest {
             startLibrary(
                 dir,
                 "wow.peer.discovery" to "test-dns",
-                discovery = discoveryOf(listOf(internalUri)),
+                discovery = discoveryOf { listOf(internalUri) },
             ).use { host ->
                 val peers = host.context.getBean(PeerClients::class.java)
                 peers.contexts.assert().isEmpty()
@@ -137,9 +154,76 @@ class HostUnlistedPeerQueryTest {
                 val events = api.of(dave).events(accountType).list(ListQuery(MatchAllFilter)).toList()
                 events.assert().isNotEmpty()
 
-                // Commands stay off HTTP when wow.peers does not list the peer.
-                val commands = host.context.getBean(CommandClient::class.java)
-                commands.assert().isNotInstanceOf(RoutedCommandClient::class.java)
+                // Commands to the unlisted peer go to its local/in-memory command topic (ACCEPTED), never to the
+                // peer's HTTP internal port (which would commit directly on bank and record in bank.decided.ids).
+                val sent = host.context.getBean(CommandClient::class.java).of(dave).send(OpenAccount("eve"))
+                sent.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+                sent.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
+                bank.decided.ids.assert().containsExactly(openedId)
+            }
+        }
+    }
+
+    @Test
+    fun `parked entries of an unlisted peer context should be shown when reachable and fail 503 when unavailable`(
+        @TempDir dir: File,
+    ): Unit = runBlocking {
+        startHost("wow.contexts.include" to BANK).use { bank ->
+            val openedId = bank.context.getBean(CommandClient::class.java).of(dave).wait(OpenAccount("dave")).ref.id
+            val targets = AtomicReference(listOf(URI.create("http://127.0.0.1:${bank.internalPort}")))
+            val backends = InMemoryBackends()
+            val subscription = SubscriptionId("library", "bank-sync")
+            startLibrary(
+                dir,
+                "wow.http.ops.enabled" to true,
+                "wow.peer.discovery" to "test-dns",
+                "wow.peer.retry.max-attempts" to 1,
+                "wow.subscription.parked.max-retries" to 0,
+                discovery = discoveryOf { targets.get() },
+            ) {
+                registerBean("testBackends", BackendFactory::class.java, Supplier { backends })
+                registerBean(
+                    "testOperators",
+                    CommandAuthorizer::class.java,
+                    Supplier { CommandAuthorizer.operational { _, _ -> Authorization.Allowed } },
+                )
+                registerBean(
+                    "testBankSync",
+                    SubscriptionFactory::class.java,
+                    Supplier {
+                        SubscriptionFactory { context ->
+                            if (context.context == "library") {
+                                listOf(Subscription(subscription.name, SubscriptionFilter("library")) {})
+                            } else {
+                                emptyList()
+                            }
+                        }
+                    },
+                )
+            }.use { host ->
+                val ref = accountType.ref(Caller.DEFAULT_TENANT, openedId)
+                backends.backends("library").ledger.replace(
+                    null,
+                    ParkedAggregate(subscription, ref, 0, 1, "peer sync failed", 1L),
+                )
+                val listing = """{"subscription":"$subscription"}"""
+                val daveHeaders = mapOf(DevelopmentHeaders.USER to "dave", DevelopmentHeaders.OWNER to "dave")
+                val bobHeaders = mapOf(DevelopmentHeaders.USER to "bob", DevelopmentHeaders.OWNER to "bob")
+
+                // Reachable peer: owner sees the parked entry; another owner does not.
+                val shown = host.post("${OpsPaths.PARKED}/${OpsPaths.LIST}", listing, daveHeaders)
+                shown.status.assert().describedAs("${shown.body}").isEqualTo(200)
+                shown.body!!["entries"].toList().map { it["aggregate"]["id"].asString() }
+                    .assert().containsExactly(openedId)
+
+                val hidden = host.post("${OpsPaths.PARKED}/${OpsPaths.LIST}", listing, bobHeaders)
+                hidden.status.assert().describedAs("${hidden.body}").isEqualTo(200)
+                hidden.body!!["entries"].toList().assert().isEmpty()
+
+                // Unavailable peer: listing fails with 503 rather than silently omitting entries.
+                targets.set(emptyList())
+                val unavailable = host.post("${OpsPaths.PARKED}/${OpsPaths.LIST}", listing, daveHeaders)
+                unavailable.status.assert().describedAs("${unavailable.body}").isEqualTo(503)
             }
         }
     }
@@ -162,7 +246,7 @@ class HostUnlistedPeerQueryTest {
             dir,
             "wow.peer.discovery" to "test-dns",
             "wow.peer.mode" to "user",
-            discovery = discoveryOf(listOf(URI.create("http://127.0.0.1:9090"))),
+            discovery = discoveryOf { listOf(URI.create("http://127.0.0.1:9090")) },
         ).use { host ->
             val api = host.context.getBean(NodeQueryApi::class.java)
             assertThrows<Misuse.State> {
@@ -177,7 +261,7 @@ class HostUnlistedPeerQueryTest {
             dir,
             "wow.peer.discovery" to "test-dns",
             "wow.peer.retry.max-attempts" to 1,
-            discovery = discoveryOf(emptyList()),
+            discovery = discoveryOf { emptyList() },
         ).use { host ->
             val api = host.context.getBean(NodeQueryApi::class.java)
             val problem = assertThrows<WowProblemException> {
