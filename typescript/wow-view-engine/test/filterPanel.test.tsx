@@ -370,16 +370,16 @@ describe('FilterPanel tree editing', () => {
       actions.compareDocumentPosition(conditions) &
         Node.DOCUMENT_POSITION_PRECEDING,
     ).toBeTruthy();
-    // A bare `minmax(27rem, …)` is a floor the track keeps even when the
+    // A bare `minmax(19.5rem, …)` is a floor the track keeps even when the
     // band is narrower than it, so at a phone's width every column stayed
     // at the floor and the pills hung past the editor band. Clamped to the
-    // band, the column is 27rem (one condition's sentence on one line across
-    // every built-in kind in English and Chinese, negation included) where
-    // there is 27rem and the band's width where there is not.
+    // band, the column is 19.5rem (a compact condition on one line, three
+    // of them in a ~1020px workbench) where there is 19.5rem and the band's
+    // width where there is not.
     // A **surviving class assertion**: how many condition columns fit is a
     // grid template, and the number of columns it comes to at a given width
     // is the browser story's to count.
-    expect(conditions.className).toContain('minmax(min(27rem,100%),1fr)');
+    expect(conditions.className).toContain('minmax(min(19.5rem,100%),1fr)');
   });
 
   it('sets a definite wrap floor on filter-answer and keeps filter-value shrinkable', () => {
@@ -406,25 +406,30 @@ describe('FilterPanel tree editing', () => {
     const wide = parts('Amount condition');
     expect(wide.pill.hasAttribute('data-wide')).toBe(true);
     expect(wide.pill.className).toContain(
-      'fve:@[54.375rem]:data-[wide]:col-span-2',
+      'fve:@[39.375rem]:data-[wide]:col-span-2',
     );
     expect(parts('Warehouse condition').answer.className).toContain(
-      'fve:min-w-[min(10rem,100%)]',
+      'fve:min-w-[min(7rem,100%)]',
     );
-    expect(wide.answer.className).toContain('fve:min-w-[min(13rem,100%)]');
+    expect(wide.answer.className).toContain('fve:min-w-[min(14.5rem,100%)]');
+    // A line of its own below two columns, and no `flex-1` beside it: the
+    // shorthand sets the basis as well and could win over `basis-full`.
+    expect(wide.answer.classList).toContain('fve:basis-full');
+    expect(wide.answer.classList).toContain('fve:@[39.375rem]:basis-0');
+    expect(wide.answer.classList).not.toContain('fve:flex-1');
     expect(parts('Order condition').answer.className).toContain(
-      'fve:min-w-[min(4rem,100%)]',
+      'fve:min-w-[min(3.5rem,100%)]',
     );
 
     act(() => filter().setMode('advanced'));
     expect(parts('Warehouse condition').answer.className).toContain(
-      'fve:min-w-[min(8rem,100%)]',
+      'fve:min-w-[min(5.5rem,100%)]',
     );
     expect(parts('Amount condition').answer.className).toContain(
-      'fve:min-w-[min(11rem,100%)]',
+      'fve:min-w-[min(13rem,100%)]',
     );
     expect(parts('Order condition').answer.className).toContain(
-      'fve:min-w-[min(2rem,100%)]',
+      'fve:min-w-[min(1.75rem,100%)]',
     );
   });
 

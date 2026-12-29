@@ -14,6 +14,8 @@ type  DatasetWorkbenchDefaultView
 type  DatasetWorkbenchProps
 value EditorBand
 type  EditorBandProps
+type  EditorFoldTarget
+type  EditorOpenChangeDetail
 type  EntityBinding
 type  EntityBindingOptions
 type  EntityChipContext

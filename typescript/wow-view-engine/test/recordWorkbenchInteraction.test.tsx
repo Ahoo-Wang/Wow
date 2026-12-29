@@ -1044,7 +1044,11 @@ describe('the record workbench layout', () => {
 
     // Controlled: clicking asks the host without mutating state internally.
     await user.click(toggle);
-    expect(onEditorOpenChange).toHaveBeenCalledWith(true);
+    const byToggle = {
+      view: { instanceId: 'orders-filtered', kind: 'record' },
+      by: 'toggle',
+    };
+    expect(onEditorOpenChange).toHaveBeenCalledWith(true, byToggle);
     expect(document.querySelector('[data-slot="editor-band"]')).toBeNull();
 
     // Host updates `editorOpen` to true: editor opens and folded badge hides.
@@ -1066,7 +1070,7 @@ describe('the record workbench layout', () => {
 
     // Clicking again notifies the host to close.
     await user.click(screen.getByRole('button', { name: 'Filter' }));
-    expect(onEditorOpenChange).toHaveBeenLastCalledWith(false);
+    expect(onEditorOpenChange).toHaveBeenLastCalledWith(false, byToggle);
   });
 
   it('notifies onEditorOpenChange in uncontrolled mode alongside defaultEditorOpen (#9482)', async () => {
@@ -1080,7 +1084,10 @@ describe('the record workbench layout', () => {
 
     expect(document.querySelector('[data-slot="editor-band"]')).toBeNull();
     await user.click(editorToggle());
-    expect(onEditorOpenChange).toHaveBeenCalledWith(true);
+    expect(onEditorOpenChange).toHaveBeenCalledWith(true, {
+      view: { instanceId: mine.id, kind: 'record' },
+      by: 'toggle',
+    });
     expect(document.querySelector('[data-slot="editor-band"]')).not.toBeNull();
   });
 

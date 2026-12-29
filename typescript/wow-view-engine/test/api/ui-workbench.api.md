@@ -1414,7 +1414,7 @@ export function DataWorkbench(props: DataWorkbenchProps): JSX.Element;
 // @public (undocumented)
 export interface DataWorkbenchProps {
     colorMode?: ColorMode;
-    defaultEditorOpen?: boolean;
+    defaultEditorOpen?: boolean | ((view: EditorFoldTarget) => boolean | undefined);
     defaultSidebarOpen?: boolean;
     // (undocumented)
     definitionId: string;
@@ -1429,7 +1429,7 @@ export interface DataWorkbenchProps {
     landmark?: WorkbenchLandmark;
     locale?: string;
     messages?: ViewMessages;
-    onEditorOpenChange?(open: boolean): void;
+    onEditorOpenChange?(open: boolean, detail: EditorOpenChangeDetail): void;
     onInstanceChange?(id: string | null): void;
     onNavigate?(to: ViewNavigation): void;
     onRenderFailure?: RenderFailureHandler;
@@ -1614,7 +1614,19 @@ interface EditorDescriptor {
 }
 
 // @public
+export interface EditorFoldTarget {
+    readonly instanceId: string | null;
+    readonly kind: DataViewKind;
+}
+
+// @public
 type EditorInput = (typeof EDITOR_INPUTS)[number];
+
+// @public
+export interface EditorOpenChangeDetail {
+    readonly by: 'toggle' | 'way-out';
+    readonly view: EditorFoldTarget;
+}
 
 // @public
 interface EditStep {

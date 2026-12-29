@@ -356,7 +356,10 @@ describe('the editor fold', () => {
     // Told, but not moved: a controlled fold is the host's to change, and a
     // shell that opened anyway would fight whoever owns it.
     expect(changed).toHaveBeenCalledTimes(1);
-    expect(changed).toHaveBeenCalledWith(true);
+    expect(changed).toHaveBeenCalledWith(true, {
+      view: { instanceId: 'mine', kind: 'record' },
+      by: 'toggle',
+    });
     expect(block('editor-band')).toBeNull();
   });
 

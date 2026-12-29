@@ -51,6 +51,8 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports, with its kind and the first 
 | `DisplayField` | interface | What a column knows about the field behind it. | — |
 | `EditorBand` | function | The fold the editor of a view lives in. | — |
 | `EditorBandProps` | interface | Props of `EditorBand`. | — |
+| `EditorFoldTarget` | interface | The view whose editor fold is being initialized or changed. | [Workbenches and Embeds](./components#api-DataWorkbench) |
+| `EditorOpenChangeDetail` | interface | Context passed to `onEditorOpenChange` describing which view changed and what triggered the change. | [Workbenches and Embeds](./components#api-DataWorkbench) |
 | `ElementField` | interface | One field of an element, by its name within the element. | — |
 | `ElementTitleField` | interface | The element field an array of objects is read by, one element each. | — |
 | `EmbedBaseProps` | interface | What both embeds take, the view or the board they show aside. | [Workbenches and Embeds](./components#api-EmbedBaseProps) |

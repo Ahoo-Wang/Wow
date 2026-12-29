@@ -48,7 +48,11 @@ import { resultBlockShown, ShellResult } from './ResultBlock.js';
 import type { StableHeader } from './stableHeader.js';
 import { StatusLine } from './StatusLine.js';
 import { TitleBar } from './TitleBar.js';
-import { filled, leftBlank, useEditorFold } from './useEditorFold.js';
+import {
+  defaultEditorFallback,
+  filled,
+  useEditorFold,
+} from './useEditorFold.js';
 import type { useWorkbenchFolds } from './useWorkbenchFolds.js';
 import type { WorkbenchShellProps } from './WorkbenchShell.js';
 
@@ -172,20 +176,15 @@ export function OpenViewColumn({
   const resetKeys = [runtime?.id ?? null];
   const editorIsOpen = useEditorFold({
     controlled: editorOpen,
-    // A new view opens with its editor out, since there is nothing in it yet
-    // — but not one opened from another's group, nor one a host handed over
-    // (a dashboard's follow-up, D22 H): its conditions are what it was
-    // opened with, the applied bar says them, and an editor unfolded over
-    // them says them twice more (2026-09-23 audit). A saved one opens folded,
-    // unless its author left a condition blank for the reader (`leftBlank`).
-    fallback:
-      defaultEditorOpen ??
-      (state?.saved
-        ? leftBlank(state.saved.config, filter.fields, filter.kinds)
-        : state?.saved === null &&
-          !workbench.held?.origin &&
-          !workbench.held?.handed),
-    runtimeId: runtime?.id ?? null,
+    hostDefault: defaultEditorOpen,
+    fallback: defaultEditorFallback(
+      state,
+      filter.fields,
+      filter.kinds,
+      workbench.held,
+    ),
+    runtime,
+    saved: state?.saved,
     onChange: onEditorOpenChange,
   });
   // The one query every kind of view has, read once for the two slots that
@@ -277,7 +276,7 @@ export function OpenViewColumn({
             editor={editor}
             folded={folded}
             editorOpen={editorIsOpen.open}
-            onShowConditions={() => editorIsOpen.set(true)}
+            onShowConditions={() => editorIsOpen.set(true, 'way-out')}
             errorAction={errorAction}
             editorId={editorId}
             resetKeys={resetKeys}
@@ -606,7 +605,7 @@ function useEditorKeyboard(
   const pressedOpen = useRef(false);
   const openEditor = (next: boolean) => {
     pressedOpen.current = next;
-    editorIsOpen.set(next);
+    editorIsOpen.set(next, 'toggle');
   };
   useLayoutEffect(() => {
     if (!editorIsOpen.open || !pressedOpen.current) return;

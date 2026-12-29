@@ -34,7 +34,7 @@ import { OpenViewColumn } from './OpenViewColumn.js';
 import { FoldedSidebar, SidebarColumn } from './Sidebar.js';
 import { useStableHeader } from './stableHeader.js';
 import { Unopenable } from './Unopenable.js';
-import { filled } from './useEditorFold.js';
+import { type EditorFoldProps, filled } from './useEditorFold.js';
 import { useNarrowSurface } from './useSidebarFold.js';
 import { useWorkbenchFolds } from './useWorkbenchFolds.js';
 import { useHostHeight } from './ViewEngineProvider.js';
@@ -48,7 +48,7 @@ import type { ViewDensity, ViewPreset } from '../kit/presets.js';
 export type WorkbenchLandmark = 'main' | 'region';
 
 /** Props of `WorkbenchShell`. */
-export interface WorkbenchShellProps {
+export interface WorkbenchShellProps extends EditorFoldProps {
   workbench: WorkbenchController;
   /** The definition id this shell is drawing, so switching definitions resets held header chrome. */
   definitionId?: string;
@@ -127,16 +127,6 @@ export interface WorkbenchShellProps {
    * editing this editor offers. Left out, the toggle stands alone.
    */
   editorModes?: ReactNode;
-  /** Controlled fold state; the shell holds its own when left out. */
-  editorOpen?: boolean;
-  /**
-   * The fold a view opens on. A view that was never saved opens out — there
-   * is nothing to look at until it has been told what to ask for — and a
-   * saved one opens folded, because its author already decided, unless the
-   * author left a condition blank for the reader to fill in (`leftBlank`).
-   */
-  defaultEditorOpen?: boolean;
-  onEditorOpenChange?(open: boolean): void;
   /**
    * How many nodes of the editor say something other than what ran. The
    * toggle carries the dot and the count, so the one credential for
@@ -332,7 +322,9 @@ export interface WorkbenchShellProps {
  * list: whether the sidebar is folded away, and whether the editor is. Both
  * belong to this screen at this moment — nothing about them is worth saving,
  * and the leave guard has nothing to ask about them — so the shell holds them
- * rather than handing every workbench the same two `useState` calls.
+ * rather than handing every workbench the same two `useState` calls. The data
+ * workbench alone holds the editor's itself and hands it in, since its parts
+ * open it too.
  *
  * The shell composes its columns and blocks rather than drawing them: the
  * sidebar in its two forms, the title bar, the status line, the condition

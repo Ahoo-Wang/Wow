@@ -66,6 +66,10 @@ import { AnalysisCaption } from './AnalysisCaption.js';
 import { AnalysisStrips } from './AnalysisStrips.js';
 import { NO_PARTS, type RenderParts } from './parts.js';
 import { SearchBox } from './SearchBox.js';
+import {
+  type EditorOpenChangeDetail,
+  useLiftedEditorFold,
+} from './useEditorFold.js';
 import { useSearchBox } from '../../react/useSearchBox.js';
 
 /**
@@ -117,8 +121,8 @@ export interface AnalysisPartsProps {
   visualizationBack?: string;
   /** Controlled editor fold state forwarded from `DataWorkbench`. */
   editorOpen?: boolean;
-  /** Told whenever the editor fold opens or closes. */
-  onEditorOpenChange?(open: boolean): void;
+  /** Told whenever the editor fold opens or closes, of which view and by what. */
+  onEditorOpenChange?(open: boolean, detail: EditorOpenChangeDetail): void;
   children: RenderParts;
 }
 
@@ -211,14 +215,14 @@ export function AnalysisParts({
       : null;
   useSentence(sentence, voice);
 
-  // The tray's fold, held here only so a config that will not run can open
-  // it from the status line (F11).
-  const [fold, setFold] = useViewScoped<boolean>(runtimeId);
-  const editorOpen = controlledEditorOpen ?? fold ?? undefined;
-  const setEditorOpen = (open: boolean) => {
-    if (controlledEditorOpen === undefined) setFold(open);
-    onHostEditorOpenChange?.(open);
-  };
+  // The tray's fold, reached here so that a config that will not run can
+  // open it from the status line (F11).
+  const { open: editorOpen, set: setEditorOpen } = useLiftedEditorFold({
+    controlled: controlledEditorOpen,
+    runtimeId,
+    view: { instanceId: state?.saved?.id ?? null, kind: 'analysis' },
+    onChange: onHostEditorOpenChange,
+  });
 
   // The first answer on its way: a question was sent and nothing is on
   // screen yet. A refresh with rows on screen is not this — those rows stay

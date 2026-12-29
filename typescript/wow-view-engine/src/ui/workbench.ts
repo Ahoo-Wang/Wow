@@ -53,6 +53,8 @@ export {
   type DataViewKind,
   DataWorkbench,
   type DataWorkbenchProps,
+  type EditorFoldTarget,
+  type EditorOpenChangeDetail,
 } from './DataWorkbench.js';
 export { DatasetPlaza, type DatasetPlazaProps } from './DatasetPlaza.js';
 export {
