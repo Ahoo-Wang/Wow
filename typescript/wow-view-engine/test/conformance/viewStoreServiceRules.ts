@@ -48,6 +48,35 @@ import {
  */
 const UNISSUED = ['not-a-revision', '01', '1.0', '+1', '-1', ''];
 
+/**
+ * An order whose preferences, nothing else set, are `bytes` of JSON as the
+ * service measures them (`ViewPreferences.sizeProblem`): 1010 ids of about
+ * 240 characters, and one whose characters are three bytes each.
+ */
+function orderMeasuring(definitionId: string, bytes: number): string[] {
+  const jsonBytes = (value: unknown) =>
+    new TextEncoder().encode(JSON.stringify(value)).length;
+  const bare = jsonBytes({
+    definitionId,
+    order: ['订单'],
+    defaultInstanceId: null,
+    autoRun: null,
+    lastTabs: null,
+  });
+  const count = 1010;
+  // Each id brings its two quotes and a comma.
+  const left = bytes - bare - count * 3;
+  return [
+    '订单',
+    ...Array.from({ length: count }, (_, i) =>
+      `v-${i}-`.padEnd(
+        Math.floor(left / count) + (i < left % count ? 1 : 0),
+        'x',
+      ),
+    ),
+  ];
+}
+
 /** Registers the service's rules for one subject, in one `describe`. */
 export function describeViewStoreServiceRules(
   subject: ViewStoreConformance,
@@ -90,7 +119,8 @@ export function describeViewStoreServiceRules(
     });
 
     it('answers preferences set to what is stored with them as they are, their revision unmoved', async () => {
-      // ViewPreferences.onSet records nothing for what is stored.
+      // ViewPreferences.onSet records nothing for what is stored, treating
+      // omitted and empty lastTabs as equivalent.
       const { alice, definitionId, create } = await setup();
       const made = await create('Mine');
       const first = await alice.setPreferences(
@@ -104,12 +134,219 @@ export function describeViewStoreServiceRules(
         write(),
       );
       expect(again.revision).toBe(first.revision);
-      const changed = await alice.setPreferences(
+      const emptyTabs = await alice.setPreferences(
         definitionId,
-        { ...first, defaultInstanceId: made.id },
+        { ...first, lastTabs: {} },
         write(),
       );
-      expect(changed.revision).not.toBe(first.revision);
+      expect(emptyTabs.revision).toBe(first.revision);
+      expect(emptyTabs.lastTabs).toBeUndefined();
+      const withTab = await alice.setPreferences(
+        definitionId,
+        { ...first, lastTabs: { [made.id]: 'tab-1', b: 'tab-2' } },
+        write(),
+      );
+      expect(withTab.revision).not.toBe(first.revision);
+      const reorderedKeys = await alice.setPreferences(
+        definitionId,
+        { ...withTab, lastTabs: { b: 'tab-2', [made.id]: 'tab-1' } },
+        write(),
+      );
+      expect(reorderedKeys.revision).toBe(withTab.revision);
+      const clearedWithEmpty = await alice.setPreferences(
+        definitionId,
+        { ...withTab, lastTabs: {} },
+        write(),
+      );
+      expect(clearedWithEmpty.revision).not.toBe(withTab.revision);
+      expect(clearedWithEmpty.lastTabs).toBeUndefined();
+      expect(await alice.getPreferences(definitionId)).toEqual(
+        clearedWithEmpty,
+      );
+      const clearedWithNone = await alice.setPreferences(
+        definitionId,
+        {
+          order: clearedWithEmpty.order,
+          defaultInstanceId: clearedWithEmpty.defaultInstanceId,
+          revision: clearedWithEmpty.revision,
+        },
+        write(),
+      );
+      expect(clearedWithNone.revision).toBe(clearedWithEmpty.revision);
+      const changed = await alice.setPreferences(
+        definitionId,
+        { ...clearedWithNone, defaultInstanceId: made.id },
+        write(),
+      );
+      expect(changed.revision).not.toBe(clearedWithNone.revision);
+    });
+
+    it('refuses preferences outside the service bounds as INVALID', async () => {
+      const { alice, definitionId } = await setup();
+      const long = 'x'.repeat(257);
+      const tooManyOrder = Array.from({ length: 6001 }, (_, i) => `v-${i}`);
+      const tooManyTabs = Object.fromEntries(
+        Array.from({ length: 6001 }, (_, i) => [`b-${i}`, 't-1']),
+      );
+      const oversizedOrder = Array.from(
+        { length: 1200 },
+        (_, i) => `v-${i}-${'x'.repeat(220)}`,
+      );
+      for (const bad of [
+        { order: tooManyOrder, defaultInstanceId: null, revision: '0' },
+        { order: ['a', ' '], defaultInstanceId: null, revision: '0' },
+        { order: ['\u001F'], defaultInstanceId: null, revision: '0' },
+        { order: ['\u00A0'], defaultInstanceId: null, revision: '0' },
+        { order: ['a', 'a'], defaultInstanceId: null, revision: '0' },
+        { order: [long], defaultInstanceId: null, revision: '0' },
+        { order: oversizedOrder, defaultInstanceId: null, revision: '0' },
+        { order: [], defaultInstanceId: ' ', revision: '0' },
+        { order: [], defaultInstanceId: long, revision: '0' },
+        {
+          order: [],
+          defaultInstanceId: null,
+          lastTabs: tooManyTabs,
+          revision: '0',
+        },
+        {
+          order: [],
+          defaultInstanceId: null,
+          lastTabs: { ' ': 't-1' },
+          revision: '0',
+        },
+        {
+          order: [],
+          defaultInstanceId: null,
+          lastTabs: { [long]: 't-1' },
+          revision: '0',
+        },
+        {
+          order: [],
+          defaultInstanceId: null,
+          lastTabs: { 'b-1': ' ' },
+          revision: '0',
+        },
+        {
+          order: [],
+          defaultInstanceId: null,
+          lastTabs: { 'b-1': long },
+          revision: '0',
+        },
+        {
+          order: ['a', null as unknown as string],
+          defaultInstanceId: null,
+          revision: '0',
+        },
+        {
+          order: [],
+          defaultInstanceId: null,
+          lastTabs: { 'b-1': null as unknown as string },
+          revision: '0',
+        },
+      ]) {
+        await refusal(
+          alice.setPreferences(definitionId, bad, write()),
+          'INVALID',
+        );
+      }
+      for (const control of [
+        '\u0000',
+        '\u0001',
+        '\u007f',
+        '\u0085',
+        '\u009f',
+      ]) {
+        await refusal(
+          alice.setPreferences(
+            `${definitionId}${control}`,
+            { order: [], defaultInstanceId: null, revision: '0' },
+            write(),
+          ),
+          'INVALID',
+        );
+      }
+      expect(await alice.getPreferences(definitionId)).toMatchObject({
+        order: [],
+        defaultInstanceId: null,
+        revision: '0',
+      });
+      // Control characters are refused only on a preferences' definitionId, not on order ids or a view's definitionId.
+      const withTabs = await alice.setPreferences(
+        definitionId,
+        {
+          order: ['\uFEFF', 'a\u0001b'],
+          defaultInstanceId: null,
+          lastTabs: { 'b-1': 't-1' },
+          revision: '0',
+        },
+        write(),
+      );
+      expect(withTabs.order).toEqual(['\uFEFF', 'a\u0001b']);
+      // Adding an absent key with a null value on an update must be refused, leaving stored preferences unchanged.
+      await refusal(
+        alice.setPreferences(
+          definitionId,
+          {
+            ...withTabs,
+            lastTabs: {
+              'b-1': 't-1',
+              ' ': null as unknown as string,
+              [long]: null as unknown as string,
+            },
+          },
+          write(),
+        ),
+        'INVALID',
+      );
+      expect(await alice.getPreferences(definitionId)).toEqual(withTabs);
+      const controlView = await alice.create(
+        {
+          definitionId: `${definitionId}\u0001`,
+          title: 'Control definition',
+          scope: own,
+          config: recordConfig(),
+        },
+        write(),
+      );
+      expect(controlView.definitionId).toBe(`${definitionId}\u0001`);
+    });
+
+    it('holds preferences to the byte of their JSON, and only to what a write changes', async () => {
+      const { alice, definitionId } = await setup();
+      const limit = 240 * 1024;
+      await refusal(
+        alice.setPreferences(
+          definitionId,
+          {
+            order: orderMeasuring(definitionId, limit + 1),
+            defaultInstanceId: null,
+            revision: '0',
+          },
+          write(),
+        ),
+        'INVALID',
+      );
+      const full = await alice.setPreferences(
+        definitionId,
+        {
+          order: orderMeasuring(definitionId, limit),
+          defaultInstanceId: null,
+          revision: '0',
+        },
+        write(),
+      );
+      // The order is as stored, so another member may still take it over.
+      const chosen = await alice.setPreferences(
+        definitionId,
+        { ...full, defaultInstanceId: '订单' },
+        write(),
+      );
+      expect(chosen.defaultInstanceId).toBe('订单');
+      // A stale revision is told before what is wrong with the body.
+      await refusal(
+        alice.setPreferences(definitionId, { ...full, order: [' '] }, write()),
+        'CONFLICT',
+      );
     });
 
     it('refuses a config whose kind is no view kind, and a blank definition id, as INVALID', async () => {
@@ -138,6 +375,28 @@ export function describeViewStoreServiceRules(
         ),
         'INVALID',
       );
+      await refusal(
+        alice.create(
+          {
+            definitionId: '\u001F',
+            title: 'Control blank',
+            scope: own,
+            config: recordConfig(),
+          },
+          write(),
+        ),
+        'INVALID',
+      );
+      const bomView = await alice.create(
+        {
+          definitionId: '\uFEFF',
+          title: 'BOM definition',
+          scope: own,
+          config: recordConfig(),
+        },
+        write(),
+      );
+      expect(bomView.definitionId).toBe('\uFEFF');
     });
 
     it('refuses a list cursor it did not issue as INVALID', async () => {

@@ -71,8 +71,9 @@ export function applyWriteEffect(
       return;
     }
     case 'delete':
-      // Preferences keep the id; a later reorder or default cleans it up.
-      host.dropInstance(payload.id, runtime);
+      // Preferences keep the id; the next write of them leaves out its tab,
+      // and the next reorder its place (`PreferenceCommands`).
+      host.dropInstance(payload.id, payload.definitionId, runtime);
       host.noteChange({
         definitionId: payload.definitionId,
         kind: 'delete',

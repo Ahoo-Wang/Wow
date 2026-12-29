@@ -18,12 +18,17 @@ import type {
 } from '../model/index.js';
 import { tabsOf } from '../dashboard/index.js';
 import { Generations } from './generations.js';
+import { pruneLastTabs } from './preferences.js';
 import { isViewWriteError, type WriteHandle } from './write.js';
 
 /** What the memory borrows of the engine: the preferences and their writes. */
 interface TabMemoryHost {
   /** The preferences a board opens on (`PreferenceCache.current`). */
   current(definitionId: string): Promise<ViewPreferences>;
+  /** The definition's view ids known to be gone (`SummaryCache.gone`). */
+  goneViewIds(definitionId: string): ReadonlySet<string> | undefined;
+  /** The board is being read, so it is not gone (`SummaryCache.noteSeen`). */
+  noteSeen(definitionId: string, id: string): void;
   /**
    * One preference change, written behind the reader's own writes and never
    * refusing one (`PreferenceCommands.quietly`).
@@ -62,6 +67,9 @@ export class TabMemory {
     instanceId: string,
     tabId: string,
   ): Promise<void> {
+    // Said at the switch, not at the write: a board deleted while its write
+    // waits its turn is gone all the same.
+    this.host.noteSeen(definitionId, instanceId);
     const key = `${definitionId}\u0000${instanceId}`;
     const { switches } = this;
     const before = this.turns.get(key) ?? Promise.resolve();
@@ -90,6 +98,7 @@ export class TabMemory {
    * come and the preferences are read: a switch made meanwhile is the one to
    * remember. Judged before the read only, a first switch to the tab already
    * remembered ended the burst and took the later switch with it (#5508).
+   * The tabs of views known to be gone are left out, but never this board's.
    */
   private async write(
     latest: () => boolean,
@@ -104,7 +113,14 @@ export class TabMemory {
           ? null
           : {
               ...current,
-              lastTabs: { ...current.lastTabs, [instanceId]: tabId },
+              lastTabs: {
+                ...pruneLastTabs(
+                  current.lastTabs,
+                  this.host.goneViewIds(definitionId),
+                  instanceId,
+                ),
+                [instanceId]: tabId,
+              },
             },
       );
     } catch (error) {

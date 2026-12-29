@@ -69,6 +69,7 @@ describe('the V10 store reads a failure', () => {
 
   it.each([
     [400, 'INVALID'],
+    [413, 'INVALID'],
     [422, 'INVALID'],
     [401, 'FORBIDDEN'],
     [403, 'FORBIDDEN'],
@@ -101,6 +102,7 @@ describe('the V10 store reads a failure', () => {
   it.each<[number, object, true | undefined]>([
     [400, { code: 'Request.Invalid' }, true],
     [404, { code: 'NOT_FOUND' }, true],
+    [413, {}, true],
     [422, {}, true],
     [401, { code: 'wow.auth.unauthenticated' }, true],
     // At admission, before the request id is looked up, and past it.

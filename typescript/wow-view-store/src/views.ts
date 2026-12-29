@@ -107,7 +107,8 @@ export function systemSummary(view: SystemView): ViewInstanceSummary {
 /**
  * The port's preferences. A member the server holds as `null` is one never
  * set: `defaultInstanceId` reads as `null`, and `autoRun` and `lastTabs` are
- * left out, as the port's own `emptyPreferences()` leaves them.
+ * left out, as the port's own `emptyPreferences()` leaves them. A `lastTabs`
+ * stored empty remembers no tab, and is left out alike (`preferencesInput`).
  */
 export function toPreferences(body: PreferencesBody): ViewPreferences {
   return preferencesAt(
@@ -121,7 +122,10 @@ export function toPreferences(body: PreferencesBody): ViewPreferences {
   );
 }
 
-/** What a preferences write sends: everything but the revision. */
+/**
+ * What a preferences write sends: everything but the revision, and no
+ * `lastTabs` when it remembers no tab, as the service keeps none.
+ */
 export function preferencesInput(
   preferences: Omit<ViewPreferences, 'revision'>,
 ): Omit<ViewPreferences, 'revision'> {
@@ -130,7 +134,9 @@ export function preferencesInput(
     order: [...order],
     defaultInstanceId: defaultInstanceId ?? null,
     ...(autoRun === undefined ? {} : { autoRun }),
-    ...(lastTabs === undefined ? {} : { lastTabs: { ...lastTabs } }),
+    ...(Object.keys(lastTabs ?? {}).length === 0
+      ? {}
+      : { lastTabs: { ...lastTabs } }),
   };
 }
 

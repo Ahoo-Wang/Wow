@@ -84,8 +84,8 @@ export function assembleEngine(
     store,
     newRequestId: options.newRequestId,
     noteInstance: instance => summaries.note(instance),
-    dropInstance: (id, owner) => {
-      summaries.drop(id);
+    dropInstance: (id, definitionId, owner) => {
+      summaries.drop(id, definitionId);
       for (const holder of runtimes.holders(id, owner)) runtimes.forget(holder);
     },
     notePreferences: (definitionId, preferences) =>
@@ -95,10 +95,14 @@ export function assembleEngine(
     referenceOf: readReferences(summaries, store, registry),
     noteChange: change => changes.emit(change),
   });
+  const goneViewIds = (definitionId: string) => summaries.gone(definitionId);
+  const noteSeen = (definitionId: string, id: string) =>
+    summaries.noteSeen(definitionId, id);
   const preferenceCommands = new PreferenceCommands({
     cache: preferenceCache,
     guard,
     permissions: (definitionId): ViewPermissions => guard.of(definitionId),
+    goneViewIds,
     begin: () => {
       const dispatch = ledger.begin();
       return payload => dispatch(payload, undefined);
@@ -106,6 +110,8 @@ export function assembleEngine(
   });
   const tabs = new TabMemory({
     current: definitionId => preferenceCache.current(definitionId),
+    goneViewIds,
+    noteSeen,
     update: (definitionId, change) =>
       preferenceCommands.quietly(definitionId, change),
     abandon: handle => {
@@ -146,6 +152,7 @@ export function assembleEngine(
     tabs,
     runtimes,
     factory,
+    noteSeen,
   });
   refs.opening = opening;
 

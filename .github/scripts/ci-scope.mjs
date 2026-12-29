@@ -464,8 +464,9 @@ const RULES = [
   // wow-client's query error codes and its register of query rules are held to
   // :query-api's sources and to the few beside them that state one, view-engine's
   // in-memory answers to the query TCK's FilterSemantics.kt and
-  // SnapshotAggregationCases.kt and its store limits to the view store
-  // service's ViewConfigs.kt, and
+  // SnapshotAggregationCases.kt, the store limits of view-engine and of
+  // wow-view-store's fake service to the view store service's ViewConfigs.kt
+  // and ViewPreferences.kt, and
   // wow-view-store's reserved ids to its ViewStoreContext.kt and to :api's
   // Caller.kt, whose platform tenant ViewStoreContext.kt names.
   [
@@ -481,8 +482,8 @@ const RULES = [
     [VIEW_ENGINE],
   ],
   [
-    /^platform\/view-store\/view-store-domain\/src\/main\/kotlin\/me\/ahoo\/wow\/viewstore\/domain\/view\/ViewConfigs\.kt$/,
-    [VIEW_ENGINE],
+    /^platform\/view-store\/view-store-domain\/src\/main\/kotlin\/me\/ahoo\/wow\/viewstore\/domain\/(?:view\/ViewConfigs|preferences\/ViewPreferences)\.kt$/,
+    [VIEW_ENGINE, SDK],
   ],
   [
     /^platform\/view-store\/view-store-api\/src\/main\/kotlin\/me\/ahoo\/wow\/viewstore\/api\/ViewStoreContext\.kt$/,
@@ -665,7 +666,7 @@ const UNIT_RULES = [
     () => ['wow-client'],
   ],
   [
-    /^platform\/view-store\/view-store-(?:server\/manifest\/baseline\.json|api\/src\/main\/kotlin\/me\/ahoo\/wow\/viewstore\/api\/ViewStoreContext\.kt)$/,
+    /^platform\/view-store\/view-store-(?:server\/manifest\/baseline\.json|api\/src\/main\/kotlin\/me\/ahoo\/wow\/viewstore\/api\/ViewStoreContext\.kt|domain\/src\/main\/kotlin\/me\/ahoo\/wow\/viewstore\/domain\/(?:view\/ViewConfigs|preferences\/ViewPreferences)\.kt)$/,
     () => ['wow-view-store'],
   ],
   [

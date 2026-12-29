@@ -439,6 +439,38 @@ abstract class ViewStoreContract {
     }
 
     @Test
+    fun `a null in the preferences' JSON should be refused, and nothing kept of it`() {
+        val definition = definition()
+        // Wow's strict JSON command reader refuses null elements in both lists and maps before deciding.
+        store.post(PREFERENCES, """{"definitionId":"$definition","order":["a",null]}""", ALICE, ifMatch(0))
+            .assertProblem(BAD_REQUEST, "wow.command.malformed")
+        store.post(PREFERENCES, """{"definitionId":"$definition","lastTabs":{"b-1":null}}""", ALICE, ifMatch(0))
+            .assertProblem(BAD_REQUEST, "wow.command.malformed")
+        val valid = """{"definitionId":"$definition","order":["a"],"lastTabs":{"b-1":"t-1"}}"""
+        store.post(PREFERENCES, valid, ALICE, ifMatch(0)).assertOk()
+        // Keys not stored, holding null, are refused and leave the stored version untouched.
+        val added = """{"b-1":"t-1"," ":null,"${"x".repeat(5000)}":null}"""
+        store.post(
+            PREFERENCES,
+            """{"definitionId":"$definition","order":["a"],"lastTabs":$added}""",
+            ALICE,
+            ifMatch(1),
+        ).assertProblem(BAD_REQUEST, "wow.command.malformed")
+        store.post(PREFERENCES, valid.replace("[\"a\"]", "[\"b\"]"), ALICE, ifMatch(1))
+            .assertOk().json["version"].asInt().assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `a control character in the preferences' definitionId should be refused`() {
+        val definition = definition()
+        store.post(PREFERENCES, """{"definitionId":"$definition\u0001"}""", ALICE, ifMatch(0))
+            .assertProblem(BAD_REQUEST, ViewStoreRejections.INVALID)
+        // Admission takes no NUL in any command, so this one does not reach the aggregate.
+        store.post(PREFERENCES, """{"definitionId":"$definition\u0000"}""", ALICE, ifMatch(0))
+            .assertProblem(BAD_REQUEST, "wow.command.malformed")
+    }
+
+    @Test
     fun `a tenant's wording should be written by the shared role and read by everyone of the tenant`() {
         val dataset = "sales-${UUID.randomUUID()}"
         val body = """{"dataset":"$dataset","title":"Sales","recordNoun":"order","fields":{"amount":{"label":"金额"}}}"""

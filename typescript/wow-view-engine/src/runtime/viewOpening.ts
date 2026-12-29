@@ -50,6 +50,8 @@ export interface ViewOpeningParts {
   readonly tabs: TabMemory;
   readonly runtimes: OpenRuntimes;
   readonly factory: RuntimeFactory;
+  /** An opened view was read, so it is not gone (`SummaryCache.noteSeen`). */
+  noteSeen?(definitionId: string, id: string): void;
 }
 
 export class ViewOpening {
@@ -61,8 +63,10 @@ export class ViewOpening {
     options: OpenOptions = {},
   ): Promise<AnyViewRuntime> {
     const { signal } = options;
+    const read = await this.readInstance(instanceId, signal);
+    this.parts.noteSeen?.(read.definitionId, read.id);
     const instance = this.parts.registry.ofDefinition(
-      await this.readInstance(instanceId, signal),
+      read,
       options.definitionId,
     );
     // What its sources admit is read before the first query, so that query

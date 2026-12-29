@@ -24,6 +24,8 @@ import {
   checkSeeds,
   configRefusal,
   definitionRefusal,
+  isKotlinBlank,
+  normalizePreferences,
   preferencesRefusal,
   titleRefusal,
   unservedRefusal,
@@ -279,15 +281,39 @@ function parseBundlePreferences(raw: unknown): Record<string, ViewPreferences> {
   if (raw === undefined) return {};
   if (!isRecord(raw))
     throw new Error('Invalid view bundle: preferences must be an object.');
-  for (const [definitionId, pref] of Object.entries(raw)) {
-    if (!isViewPreferences(pref))
-      throw new Error(
-        'Invalid view bundle: one or more preferences are malformed.',
-      );
-    const refused = preferencesRefusal(definitionId, pref);
-    if (refused) throw refused;
-  }
-  return raw as Record<string, ViewPreferences>;
+  return Object.fromEntries(
+    Object.entries(raw).map(([definitionId, pref]) => {
+      if (!isViewPreferences(pref))
+        throw new Error(
+          'Invalid view bundle: one or more preferences are malformed.',
+        );
+      const cleaned = withoutBlanks(pref);
+      const refused = preferencesRefusal(definitionId, cleaned);
+      if (refused) throw refused;
+      return [definitionId, cleaned];
+    }),
+  );
+}
+
+/**
+ * `preferences` without the ids that name nothing and the repeated ones,
+ * which a store before the service's checks could export: the views beside
+ * them still import.
+ */
+function withoutBlanks(preferences: ViewPreferences): ViewPreferences {
+  const { order, defaultInstanceId, lastTabs } = preferences;
+  return normalizePreferences({
+    ...preferences,
+    order: [...new Set(order)].filter(id => !isKotlinBlank(id)),
+    defaultInstanceId: isKotlinBlank(defaultInstanceId)
+      ? null
+      : defaultInstanceId,
+    lastTabs: Object.fromEntries(
+      Object.entries(lastTabs ?? {}).filter(
+        entry => !entry.some(isKotlinBlank),
+      ),
+    ),
+  });
 }
 
 function isViewInstance(value: unknown): value is ViewInstance {

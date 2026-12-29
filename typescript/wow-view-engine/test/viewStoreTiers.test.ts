@@ -204,7 +204,7 @@ describe('localViewStore (Tier 1)', () => {
     ]);
   });
 
-  it('rejects malformed bundles', () => {
+  it('rejects malformed bundles', async () => {
     const backing = fakeStorage();
     const portable = localViewStore('portable-ns', {
       storage: backing.storage,
@@ -364,6 +364,31 @@ describe('localViewStore (Tier 1)', () => {
       ),
     ).toEqual({ imported: 1, skipped: 0, replaced: false });
     sysStore.dispose();
+    // Legacy exported bundles with duplicate/blank order entries, blank defaultInstanceId,
+    // or empty/blank lastTabs import cleanly without failing the whole views bundle.
+    const legacyBacking = fakeStorage();
+    const legacyStore = localViewStore('legacy-import', {
+      storage: legacyBacking.storage,
+      events: null,
+    });
+    expect(
+      legacyStore.importBundle(
+        bundleOf([validInstance], {
+          [def.id]: {
+            order: ['v1', ' ', 'v2', 'v1'],
+            defaultInstanceId: ' ',
+            revision: '1',
+            lastTabs: { ' ': 'tab1', b1: ' ' },
+          },
+        }),
+      ),
+    ).toEqual({ imported: 1, skipped: 0, replaced: false });
+    expect(await legacyStore.getPreferences(def.id)).toEqual({
+      order: ['v1', 'v2'],
+      defaultInstanceId: null,
+      revision: '1',
+    });
+    legacyStore.dispose();
     // Nothing malformed was written to storage.
     expect(backing.map.get('wow.views:portable-ns')).toBeUndefined();
   });

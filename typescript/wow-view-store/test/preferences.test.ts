@@ -18,6 +18,9 @@
  * been answered, so the read is refused at the step the store takes it.
  */
 
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { WowRequestError } from '@ahoo-wang/wow-client';
 import {
@@ -40,6 +43,19 @@ const ALICE: Caller = {
   app: 'console',
 };
 
+// The view store service's ViewConfigs.kt and ViewPreferences.kt, and the fake
+// that stands for the service here.
+const HERE = dirname(fileURLToPath(import.meta.url));
+const VIEW_CONFIGS = resolve(
+  HERE,
+  '../../../platform/view-store/view-store-domain/src/main/kotlin/me/ahoo/wow/viewstore/domain/view/ViewConfigs.kt',
+);
+const VIEW_PREFERENCES = resolve(
+  HERE,
+  '../../../platform/view-store/view-store-domain/src/main/kotlin/me/ahoo/wow/viewstore/domain/preferences/ViewPreferences.kt',
+);
+const FAKE_VIEW_STORE = resolve(HERE, './support/fakeViewStore.ts');
+
 const PREFERENCES_QUERY = '/view-store/view_preferences/snapshot/query';
 const SET_PREFERENCES = '/set-view-preferences';
 
@@ -49,6 +65,21 @@ function storeOf(): WowViewStore {
 
 function write(): WriteOptions {
   return { requestId: `r-${crypto.randomUUID()}` };
+}
+
+/**
+ * The number a Kotlin `const val NAME = …` or a TypeScript `const NAME = …;`
+ * of the file at `path` holds, evaluated as the product it is written as.
+ */
+function numericConstant(path: string, name: string): number {
+  const found = new RegExp(`const (?:val )?${name} = ([\\d_ *]+)[;\\n]`).exec(
+    readFileSync(path, 'utf8'),
+  );
+  if (!found) throw new Error(`${path} declares no ${name}`);
+  return found[1]
+    .split('*')
+    .map(factor => Number(factor.trim().replace(/_/g, '')))
+    .reduce((product, factor) => product * factor, 1);
 }
 
 /**
@@ -203,5 +234,57 @@ describe('WowViewStore.getPreferences, via list query', () => {
     await expect(storeOf().getPreferences('orders')).rejects.toMatchObject({
       code: 'UNAVAILABLE',
     });
+  });
+
+  it('normalizes empty lastTabs on setPreferences and on historical snapshots returned by getPreferences', async () => {
+    const fake = installFake();
+    const store = storeOf();
+    const written = await store.setPreferences(
+      'orders',
+      { order: ['v1'], defaultInstanceId: null, lastTabs: {}, revision: '0' },
+      write(),
+    );
+    expect(written.lastTabs).toBeUndefined();
+    expect(await store.getPreferences('orders')).toEqual(written);
+
+    // Historical snapshot holding an empty lastTabs object still reads as undefined.
+    fake.failNext(
+      /\/view_preferences\/snapshot\/query$/,
+      () =>
+        new Response(
+          JSON.stringify({
+            list: [
+              {
+                version: 1,
+                state: {
+                  definitionId: 'orders',
+                  appId: 'console',
+                  order: ['v1'],
+                  defaultInstanceId: null,
+                  autoRun: null,
+                  lastTabs: {},
+                },
+              },
+            ],
+            limited: false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+    const loaded = await store.getPreferences('orders');
+    expect(loaded.lastTabs).toBeUndefined();
+    expect(loaded).toEqual(written);
+  });
+});
+
+describe("the fake service's limits on preferences", () => {
+  it.each([
+    ['MAX_ID_LENGTH', VIEW_CONFIGS],
+    ['MAX_PREFERENCE_ENTRIES', VIEW_PREFERENCES],
+    ['MAX_PREFERENCES_BYTES', VIEW_PREFERENCES],
+  ])("hold %s at the service's own", (name, service) => {
+    expect(numericConstant(FAKE_VIEW_STORE, name)).toBe(
+      numericConstant(service, name),
+    );
   });
 });

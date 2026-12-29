@@ -171,6 +171,13 @@ const KINDS = ['record', 'analysis', 'dashboard'];
 /** `ViewConfigs.MAX_TITLE_LENGTH` and `MAX_CONFIG_BYTES` of the service. */
 const MAX_TITLE = 120;
 const MAX_CONFIG_BYTES = 240 * 1024;
+/**
+ * `ViewConfigs.MAX_ID_LENGTH`, and `MAX_PREFERENCE_ENTRIES` and
+ * `MAX_PREFERENCES_BYTES` of `ViewPreferences`.
+ */
+const MAX_ID_LENGTH = 256;
+const MAX_PREFERENCE_ENTRIES = 6000;
+const MAX_PREFERENCES_BYTES = 240 * 1024;
 
 class Answer {
   constructor(readonly response: Response) {}
@@ -210,6 +217,161 @@ function fail(
   extra?: Record<string, unknown>,
 ): never {
   throw new Answer(problem(status, code, detail, extra));
+}
+
+/** Kotlin's `Char.isWhitespace`: the JDK's `isWhitespace` or `isSpaceChar`. */
+const isWhitespace = (code: number): boolean =>
+  (code >= 0x0009 && code <= 0x000d) ||
+  (code >= 0x001c && code <= 0x0020) ||
+  code === 0x00a0 ||
+  code === 0x1680 ||
+  (code >= 0x2000 && code <= 0x200a) ||
+  code === 0x2028 ||
+  code === 0x2029 ||
+  code === 0x202f ||
+  code === 0x205f ||
+  code === 0x3000;
+
+/** Kotlin's `String.isBlank`, which `trim()` is not: U+001F is blank, U+FEFF is not. */
+const isBlank = (value: unknown): boolean =>
+  typeof value !== 'string' ||
+  [...value].every(char => isWhitespace(char.charCodeAt(0)));
+
+/** The JDK's `Character.isISOControl`, of any character of `value`. */
+const holdsControlCharacter = (value: unknown): boolean =>
+  typeof value === 'string' && /\p{Cc}/u.test(value);
+
+const isTooLong = (value: unknown): boolean =>
+  typeof value === 'string' && value.length > MAX_ID_LENGTH;
+
+const sameOrder = (held: unknown, asked: unknown): boolean => {
+  const before = (held ?? []) as unknown[];
+  const after = (asked ?? []) as unknown[];
+  return (
+    before.length === after.length && before.every((id, i) => id === after[i])
+  );
+};
+
+/** By their entries, whatever their order; none and an empty record are the same. */
+const sameTabs = (held: unknown, asked: unknown): boolean => {
+  const before = (held ?? {}) as State;
+  const after = new Map(Object.entries((asked ?? {}) as State));
+  const keys = Object.keys(before);
+  return (
+    keys.length === after.size &&
+    keys.every(key => after.has(key) && before[key] === after.get(key))
+  );
+};
+
+/** Whether every tab `next` remembers is a string `stored` remembers alike. */
+const isLastTabsSubset = (next: unknown, stored: unknown): boolean => {
+  const before = (stored ?? {}) as State;
+  return Object.entries((next ?? {}) as State).every(
+    ([key, value]) =>
+      typeof value === 'string' &&
+      Object.prototype.hasOwnProperty.call(before, key) &&
+      before[key] === value,
+  );
+};
+
+/** Whether `next` is the state `held`, for which the service records no event. */
+const samePreferencesState = (held: State, next: State): boolean =>
+  held.definitionId === next.definitionId &&
+  held.appId === next.appId &&
+  sameOrder(held.order, next.order) &&
+  held.defaultInstanceId === next.defaultInstanceId &&
+  held.autoRun === next.autoRun &&
+  sameTabs(held.lastTabs, next.lastTabs);
+
+/**
+ * `ViewPreferences.problemOf` of the service, in its order and its words:
+ * `next` is the state the command asks for, and a member it leaves as `held`
+ * is not checked again, nor a `lastTabs` that only leaves out some of it. An
+ * id that is no string is refused as blank, though it is held.
+ */
+function preferencesProblem(next: State, held?: State): string | undefined {
+  const orderNeedsCheck =
+    !held ||
+    !sameOrder(held.order, next.order) ||
+    !((next.order as unknown[]) ?? []).every(item => typeof item === 'string');
+  const lastTabsNeedsCheck =
+    !held || !isLastTabsSubset(next.lastTabs, held.lastTabs);
+  const problem =
+    definitionIdProblem(next.definitionId) ??
+    (orderNeedsCheck ? orderProblem(next.order as unknown[]) : undefined) ??
+    (!held || held.defaultInstanceId !== next.defaultInstanceId
+      ? defaultInstanceIdProblem(next.defaultInstanceId)
+      : undefined) ??
+    (lastTabsNeedsCheck
+      ? lastTabsProblem((next.lastTabs ?? {}) as State)
+      : undefined);
+  if (problem !== undefined || (!orderNeedsCheck && !lastTabsNeedsCheck))
+    return problem;
+  const { definitionId, order, defaultInstanceId, autoRun, lastTabs } = next;
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({
+      definitionId,
+      order,
+      defaultInstanceId,
+      autoRun,
+      lastTabs,
+    }),
+  ).length;
+  return bytes > MAX_PREFERENCES_BYTES
+    ? `The preferences are ${bytes} bytes; the limit is ${MAX_PREFERENCES_BYTES}.`
+    : undefined;
+}
+
+/**
+ * Of preferences alone: their id is derived from it, so a control character is
+ * refused (`ScopedIds.partProblem`), as it is not in a view's definition id.
+ */
+function definitionIdProblem(definitionId: unknown): string | undefined {
+  if (isBlank(definitionId))
+    return "The preferences' definitionId must not be blank.";
+  if (holdsControlCharacter(definitionId))
+    return "The preferences' definitionId holds a control character (\\u0000 to \\u001f, \\u007f to \\u009f): the view store derives the id it is kept under from it, joined to the other parts by \\u0000.";
+  if (isTooLong(definitionId))
+    return `The preferences' definitionId holds an id longer than ${MAX_ID_LENGTH} characters.`;
+  return undefined;
+}
+
+function orderProblem(order: unknown[]): string | undefined {
+  if (order.length > MAX_PREFERENCE_ENTRIES)
+    return `The preferences' order holds ${order.length} entries; the limit is ${MAX_PREFERENCE_ENTRIES}.`;
+  if (order.some(isBlank))
+    return "The preferences' order must not hold a blank id.";
+  if (order.some(isTooLong))
+    return `The preferences' order holds an id longer than ${MAX_ID_LENGTH} characters.`;
+  if (new Set(order).size !== order.length)
+    return "The preferences' order must not hold duplicate ids.";
+  return undefined;
+}
+
+function defaultInstanceIdProblem(
+  defaultInstanceId: unknown,
+): string | undefined {
+  if (defaultInstanceId !== null && isBlank(defaultInstanceId))
+    return "The preferences' defaultInstanceId must not be blank.";
+  if (isTooLong(defaultInstanceId))
+    return `The preferences' defaultInstanceId holds an id longer than ${MAX_ID_LENGTH} characters.`;
+  return undefined;
+}
+
+function lastTabsProblem(lastTabs: State): string | undefined {
+  const keys = Object.keys(lastTabs);
+  if (keys.length > MAX_PREFERENCE_ENTRIES)
+    return `The preferences' lastTabs holds ${keys.length} entries; the limit is ${MAX_PREFERENCE_ENTRIES}.`;
+  if (keys.some(isBlank))
+    return "The preferences' lastTabs must not hold a blank key.";
+  if (keys.some(isTooLong))
+    return `The preferences' lastTabs holds a key longer than ${MAX_ID_LENGTH} characters.`;
+  const values = Object.values(lastTabs);
+  if (values.some(isBlank))
+    return "The preferences' lastTabs must not hold a blank value.";
+  if (values.some(isTooLong))
+    return `The preferences' lastTabs holds a value longer than ${MAX_ID_LENGTH} characters.`;
+  return undefined;
 }
 
 /** The value at a dotted path of a record. */
@@ -815,8 +977,7 @@ export function fakeViewStore(
           requestId,
         );
       invalid(
-        (typeof body.definitionId !== 'string' ||
-        body.definitionId.trim() === ''
+        (isBlank(body.definitionId)
           ? "A view's definitionId must not be blank."
           : undefined) ??
           titleProblem(body.title) ??
@@ -1007,28 +1168,23 @@ export function fakeViewStore(
         ref,
         requestId,
       );
-    if (typeof body.definitionId !== 'string' || body.definitionId === '')
-      invalid(
-        "The preferences' definitionId must not be blank.",
-        ref,
-        requestId,
-      );
+    const lastTabs = (body.lastTabs ?? {}) as State;
     const next = {
       definitionId: body.definitionId,
       appId: app,
       order: body.order ?? [],
       defaultInstanceId: body.defaultInstanceId ?? null,
       autoRun: body.autoRun ?? null,
-      lastTabs: body.lastTabs ?? null,
+      lastTabs: Object.keys(lastTabs).length === 0 ? null : lastTabs,
     };
+    invalid(preferencesProblem(next, aggregate?.state), ref, requestId);
     aggregate ??= create(
       'view_preferences',
       caller.tenantId,
       id,
       caller.ownerId,
     );
-    if (JSON.stringify(next) !== JSON.stringify(aggregate.state))
-      commit(aggregate, next);
+    if (!samePreferencesState(aggregate.state, next)) commit(aggregate, next);
     const answer = result(ref, requestId, aggregate.version);
     remember(caller, requestId, 'SetViewPreferences', answer);
     return json(answer);

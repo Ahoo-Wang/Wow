@@ -9,7 +9,7 @@ Built on Wow itself, `view-store-service` replaces ad-hoc JSON-blob tables with 
 | Aggregate | Stores | Visibility & isolation |
 | --- | --- | --- |
 | `View` (`ViewState`) | Personal, shared, and system saved views & dashboards | Scoped by `app_id`, `tenant`, `owner`, and `space`; shared/system writes gated by `view-store.shared-writer` and `view-store.system-writer` |
-| `ViewPreferences` (`ViewPreferencesState`) | Per-user, per-space column widths, default views, and UI preferences | Exact space + owner + `app_id` isolation via `AccessPolicy` |
+| `ViewPreferences` (`ViewPreferencesState`) | Per-user, per-space view order, default view, auto-run, and last-opened dashboard tabs (`order`, `defaultInstanceId`, `autoRun`, `lastTabs`) | Exact space + owner + `app_id` isolation via `AccessPolicy` |
 | `DatasetWording` (`DatasetWordingState`) | Per-space friendly labels and descriptions layered over dataset fields | Exact space + `app_id` isolation via `AccessPolicy` |
 
 ## Modules

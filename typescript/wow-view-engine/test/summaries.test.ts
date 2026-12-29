@@ -144,4 +144,42 @@ describe('SummaryCache', () => {
       ).toEqual({ items: [], failed });
     });
   });
+
+  /** What a preferences write may leave out: only a view deleted through this engine. */
+  describe('the views it knows are gone', () => {
+    const one = toSummary(savedInstance({ id: 'one' }));
+
+    it('never marks views gone from list absence alone', async () => {
+      const cache = new SummaryCache();
+      await listed(cache, [one]);
+      expect(cache.gone('orders')).toBeUndefined();
+      await listed(cache, []);
+      expect(cache.gone('orders')).toBeUndefined();
+    });
+
+    it('records a view deleted through drop and ignores system: ids', () => {
+      const cache = new SummaryCache();
+      cache.drop('one', 'orders');
+      cache.drop('system:orders:all', 'orders');
+      expect(cache.gone('orders')).toEqual(new Set(['one']));
+      expect(cache.gone('customers')).toBeUndefined();
+    });
+
+    it('no longer includes a view met again via noteSeen, note, or listing, and clears on forget', async () => {
+      const cache = new SummaryCache();
+      for (const meet of [
+        () => cache.noteSeen('orders', 'one'),
+        () => cache.note(savedInstance({ id: 'one' })),
+        () => listed(cache, [one]),
+      ]) {
+        cache.drop('one', 'orders');
+        expect(cache.gone('orders')).toEqual(new Set(['one']));
+        await meet();
+        expect(cache.gone('orders')).toBeUndefined();
+      }
+      cache.drop('one', 'orders');
+      cache.forget();
+      expect(cache.gone('orders')).toBeUndefined();
+    });
+  });
 });

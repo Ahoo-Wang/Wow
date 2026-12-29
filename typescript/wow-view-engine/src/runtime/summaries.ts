@@ -102,6 +102,8 @@ export class SummaryCache {
   private cache = new Map<string, ViewInstanceSummary>();
   /** Which listing may still say what a view is (`Generations.admit`). */
   private generations = new Generations<string>();
+  /** The view ids of each definition this engine deleted; see `gone`. */
+  private goneIds = new Map<string, Set<string>>();
 
   /**
    * A definition's list, read through and remembered: the views it declares
@@ -111,6 +113,8 @@ export class SummaryCache {
    * deleted. The listing began before that and says an older state; taken
    * as it came, the next rename went out against a revision this engine had
    * itself moved past and was refused as a conflict nobody caused (#5545).
+   *
+   * A view it holds is not gone (`gone`); one it lacks is not told gone.
    */
   listing<T extends { stored: ViewInstanceSummary[] }>(
     definitionId: string,
@@ -118,7 +122,7 @@ export class SummaryCache {
     read: () => Promise<T>,
   ): Promise<Omit<T, 'stored'> & { items: ViewInstanceSummary[] }> {
     // What a listing lands in is what it was issued for; see `forget`.
-    const { cache, generations } = this;
+    const { cache, generations, goneIds } = this;
     return generations.run(`list\u0000${definitionId}`, async ticket => {
       const { stored, ...told } = await read();
       const items = [...declared, ...stored].flatMap(listed => {
@@ -137,6 +141,7 @@ export class SummaryCache {
         const cached = cache.get(listed.id);
         return cached ? [cached] : [];
       });
+      for (const item of items) unmarkGone(goneIds, definitionId, item.id);
       return { items, ...told };
     });
   }
@@ -145,22 +150,67 @@ export class SummaryCache {
   forget(): void {
     this.cache = new Map();
     this.generations = new Generations();
+    this.goneIds = new Map();
   }
 
   /** Remembers the instance a write has just confirmed, as its summary. */
   note(instance: ViewInstance): void {
     this.cache.set(instance.id, toListedSummary(instance));
     this.generations.confirm(instance.id);
+    this.noteSeen(instance.definitionId, instance.id);
   }
 
-  /** Forgets a view that is gone; nothing may be written against it again. */
-  drop(id: string): void {
+  /** A view of the definition was just met, so it is not gone. */
+  noteSeen(definitionId: string, id: string): void {
+    unmarkGone(this.goneIds, definitionId, id);
+  }
+
+  /**
+   * Forgets a view that is gone; nothing may be written against it again.
+   * One never listed is known by the definition its delete names. A
+   * `system:` id is never marked gone: code declares its view, here or in
+   * another build of the frontend, and no delete ends it.
+   */
+  drop(id: string, definitionId?: string): void {
+    const resolvedDef = definitionId ?? this.cache.get(id)?.definitionId;
     this.cache.delete(id);
     this.generations.confirm(id);
+    if (resolvedDef !== undefined && !isSystemInstanceId(id))
+      markGone(this.goneIds, resolvedDef, id);
   }
 
   /** The last summary seen for `id`, or nothing when none ever was. */
   get(id: string): ViewInstanceSummary | undefined {
     return this.cache.get(id);
   }
+
+  /**
+   * The view ids of a definition known to be gone: those this engine deleted
+   * (`drop`) and has not met again since (`noteSeen`). An id missing from a
+   * list is not among them: the list may be read in parts a view moved
+   * between, lag behind, be cut short, or come from a build that does not
+   * declare the view.
+   */
+  gone(definitionId: string): ReadonlySet<string> | undefined {
+    return this.goneIds.get(definitionId);
+  }
+}
+
+function markGone(
+  goneIds: Map<string, Set<string>>,
+  definitionId: string,
+  id: string,
+): void {
+  const gone = goneIds.get(definitionId);
+  if (gone) gone.add(id);
+  else goneIds.set(definitionId, new Set([id]));
+}
+
+function unmarkGone(
+  goneIds: Map<string, Set<string>>,
+  definitionId: string,
+  id: string,
+): void {
+  const gone = goneIds.get(definitionId);
+  if (gone?.delete(id) && gone.size === 0) goneIds.delete(definitionId);
 }
