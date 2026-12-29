@@ -30,6 +30,7 @@ import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.replaying
+import me.ahoo.wow.runtime.snapshot.LeftOutFieldCollector
 import me.ahoo.wow.runtime.snapshot.LogProgress
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.subscription.RetryOutcome
@@ -398,8 +399,8 @@ class AccessWalking(
     private fun leftUnstamped(ref: AggregateRef, leftOut: Set<String>) {
         val message = {
             "The history of $ref keeps its access attributes: this node computes its state without the fields " +
-                "${leftOut.sorted().take(MAX_FIELDS)} of its events. A node that knows them stamps it; name a field no " +
-                "release is to read in @JsonIgnoreProperties."
+                "${leftOut.sorted().take(LeftOutFieldCollector.LOG_FIELDS)} of its events. A node that knows them " +
+                "stamps it; name a field no release is to read in @JsonIgnoreProperties."
         }
         if (partly.add(ref.type)) logger.warn(message) else logger.debug(message)
     }
@@ -517,15 +518,14 @@ class AccessWalking(
         run: PacedWalk,
         page: Stores.Page,
     ): WalkStampOutcome {
-        var outcome = WalkStampOutcome.STAMPED
+        var outcome: WalkStampOutcome = WalkStampOutcome.STAMPED
         val done = run.stamping {
             attempt(ref, resolves = { outcome == WalkStampOutcome.STAMPED }) {
-                outcome = when (
-                    stampCurrentInClaim(claimed, stamps, model, ref, Cause.WALK, epoch, skipped = true, page)
-                ) {
+                val result = stampCurrentInClaim(claimed, stamps, model, ref, Cause.WALK, epoch, skipped = true, page)
+                outcome = when (result) {
                     StampResult.ClaimLost -> WalkStampOutcome.ABORTED
                     // Neither stamped nor failed: the walk's record stays before it, and an entry that parks it stays.
-                    is StampResult.Partial -> WalkStampOutcome.PARTIAL
+                    is StampResult.Partial -> WalkStampOutcome.Partial(result.leftOut)
                     is StampResult.Done, StampResult.Empty -> WalkStampOutcome.STAMPED
                 }
             }
@@ -580,8 +580,5 @@ class AccessWalking(
     @InternalWowApi
     companion object {
         private val logger = KotlinLogging.logger {}
-
-        /** The left-out fields a line names at most. */
-        private const val MAX_FIELDS = 5
     }
 }

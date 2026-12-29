@@ -57,9 +57,9 @@ import kotlin.time.toKotlinDuration
  * - a [NodeHealth] of the node, sampling from the bean's start to its end (it samples nothing while the node does
  *   not run);
  * - the contributor `wow`: one indicator per component (`node`, `ownership`, `stores`, `topics`, `subscriptions`,
- *   `loops`, `executor`, `liveness`, plus `sinks` when the node runs sinks), each `UP`, `DEGRADED` (Spring Boot's
- *   status aggregation leaves it out, so it does not change a group's status) or `DOWN`, the parts of each in its
- *   details;
+ *   `schedules`, `maintenance`, `loops`, `executor`, `liveness`, plus `sinks` when the node runs sinks), each `UP`,
+ *   `DEGRADED` (Spring Boot's status aggregation leaves it out, so it does not change a group's status) or `DOWN`, the
+ *   parts of each in its details;
  *   and `queries`, each store's query bulkhead (its limit and write pressure), `DEGRADED` while an adaptive limit cannot
  *   be evaluated or a dataset's last change failed to commit, never `DOWN`, which no probe group reads;
  * - `wowReadiness`, [NodeHealth.readiness], and `wowLiveness`, [NodeHealth.liveness], which
@@ -173,6 +173,7 @@ class HealthAutoConfiguration {
             NodeHealth.TOPICS,
             NodeHealth.SUBSCRIPTIONS,
             NodeHealth.SCHEDULES,
+            NodeHealth.MAINTENANCE,
             NodeHealth.LOOPS,
             NodeHealth.EXECUTOR,
             NodeHealth.LIVENESS,

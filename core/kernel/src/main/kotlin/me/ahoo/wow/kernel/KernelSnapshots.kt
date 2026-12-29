@@ -392,6 +392,13 @@ fun SnapshotRecord.lacksLessThan(other: SnapshotRecord): Boolean =
     LeftOutFields.fewer(LeftOutFields.namesOf(schemaFingerprint), LeftOutFields.namesOf(other.schemaFingerprint))
 
 /**
+ * The event fields this snapshot's state was computed without ([LeftOutFields.namesOf]); empty when complete, or
+ * `setOf("*")` when more than [LeftOutFields.MAX_NAMES] were left out.
+ */
+@InternalWowApi
+fun SnapshotRecord.leftOutFields(): Set<String> = LeftOutFields.namesOf(schemaFingerprint)
+
+/**
  * The log of [ref] ends at version [head], before its stored snapshot's [version], as after a restore of the log to an
  * earlier point: the snapshot cannot be written again from it, for no store lets a lower version replace a higher one.
  * [message] names the aggregate and both versions, and nothing of its data; so does the reason it parks with

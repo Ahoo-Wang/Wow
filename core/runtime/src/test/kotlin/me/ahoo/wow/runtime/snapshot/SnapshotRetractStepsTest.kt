@@ -17,7 +17,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.runtime.access.ClaimEpochs
 import me.ahoo.wow.runtime.access.ModelMembership
@@ -37,7 +36,6 @@ import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.snapshot.SnapshotTag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.hours
 
 /**
@@ -48,7 +46,6 @@ class SnapshotRetractStepsTest {
     private val fixture = SnapshotRepairFixture()
     private val store get() = fixture.store
     private val model = fixture.model()
-    private val tables = ConcurrentHashMap<Pair<String, AggregateType>, SnapshotTable>()
 
     /** The store, with what it does at a mark, a retract or a save replaced. */
     private inner class Scripted(
@@ -74,7 +71,8 @@ class SnapshotRetractStepsTest {
         val membership = ModelMembership(GROUP, "node-1", listOf(model), fixture.leases, 2.hours)
         if (held) membership.heartbeat()
         val records = RebuiltSnapshots(Kernel(log, fixture.codec), fixture.codec, log)
-        return SnapshotTargetRebuild(fixture.targets(store), records, membership, ClaimEpochs(), tables) { _, _ -> own }
+        val targets = fixture.targets(store)
+        return SnapshotTargetRebuild(targets, records, membership, ClaimEpochs(), { _, _, _ -> }) { _, _ -> own }
     }
 
     private suspend fun SnapshotTargetRebuild.retried(ref: AggregateRef) = rebuildSingle(STORE, model, ref)

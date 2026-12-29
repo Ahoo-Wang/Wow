@@ -13,12 +13,18 @@
 
 package me.ahoo.wow.runtime.snapshot
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.health.RoundFailure
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.log.EventRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration
@@ -348,6 +354,98 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
             (ledger.parked(REWRITES, ref) != null).assert().isFalse()
             rebuilding().assert().isFalse()
         }
+
+    @JsonIgnoreProperties("discount")
+    data class GivingUpPlaced(val amount: Int)
+
+    @Test
+    fun `leftAlone should name store, type, count, fields and wait, leaveAlone should log fields, and sealing should clear it`():
+        Unit = runBlocking {
+        val n = Node("n", older)
+        val n1 = Node("n1", newer)
+        listOf(n, n1).forEach { it.maintenance.prepare() }
+        val first = placed("a")
+        val second = placed("b")
+        leftIncomplete(first)
+        leftIncomplete(second)
+        val expectedField = "OrderPlaced:${Placed::class.java.name}.discount"
+
+        LoggedEvents.of<SnapshotMaintenance>().use { logged ->
+            n.round()
+            val tables = n.maintenance.leftAlone()
+            tables.assert().hasSize(1)
+            val entry = tables.single()
+            entry.store.assert().isEqualTo(SnapshotTargets.DEFAULT_STORE)
+            entry.type.assert().isEqualTo(TYPE)
+            entry.incomplete.assert().isEqualTo(2)
+            entry.fields.assert().containsExactly(expectedField)
+            entry.wait.assert().isEqualTo(RebuildWaits.FIRST)
+            logged.messages.last().assert().contains(expectedField)
+        }
+
+        // Once node N+1 seals the table, node N's next round clears leftAlone.
+        n1.round()
+        rebuilding().assert().isFalse()
+        n.round()
+        n.maintenance.leftAlone().assert().isEmpty()
+    }
+
+    @Test
+    fun `a node that gives the field up in JsonIgnoreProperties should seal a table an older node left`(): Unit =
+        runBlocking {
+            val n = Node("n", older).also { it.maintenance.prepare() }
+            val ref = placed("a")
+            leftIncomplete(ref)
+            n.round()
+            n.maintenance.leftAlone().assert().hasSize(1)
+
+            val givingUp = aggregate<Order>(TYPE.context, TYPE.name) {
+                initial { Order(it.id) }
+                access(NUMBER) { it.number }
+                decide<Place>(Creation.ALLOWED) { _, body -> Decision.events(GivingUpPlaced(body.amount)) }
+                evolve<GivingUpPlaced>(PLACED) { total += it.amount }
+            }
+            val fixed = Node("n-fixed", givingUp).also { it.maintenance.prepare() }
+            fixed.round()
+
+            rebuilding().assert().isFalse()
+            pending().assert().isEmpty()
+            fixed.maintenance.leftAlone().assert().isEmpty()
+            n.round()
+            n.maintenance.leftAlone().assert().isEmpty()
+        }
+
+    @Test
+    fun `more than 128 distinct left-out fields across snapshots should collapse to star`(): Unit = runBlocking {
+        val n = Node("n", older).also { it.maintenance.prepare() }
+        // Commit 3 aggregates with 50 distinct unknown fields each (150 > 128).
+        repeat(3) { batch ->
+            val ref = placed("many-$batch", 0, by = older)
+            val stream = log.read(ref).let { flow ->
+                val list = mutableListOf<me.ahoo.wow.spi.log.EventStreamRecord>()
+                flow.collect { list += it }
+                list.last()
+            }
+            val extras = (1..50).joinToString(",") { "\"extra_${batch}_$it\":$it" }
+            val record = EventRecord(PLACED, 1, """{"amount":5,$extras}""")
+            log.append(
+                stream.copyWith(
+                    version = stream.version + 1,
+                    commandId = "c-extra-$batch",
+                    requestId = "r-extra-$batch",
+                    events = listOf(record),
+                ),
+            )
+            val snap = snapshotBy(older, ref).copyWith(epoch = 1)
+            store.save(snap).written.assert().isTrue()
+            leftStale(ref)
+        }
+
+        n.round()
+        val entry = n.maintenance.leftAlone().single()
+        entry.incomplete.assert().isEqualTo(3)
+        entry.fields.assert().containsExactly("*")
+    }
 
     /** The time between each two of these. */
     private fun List<Duration>.gaps(): List<Duration> = zipWithNext { earlier, later -> later - earlier }

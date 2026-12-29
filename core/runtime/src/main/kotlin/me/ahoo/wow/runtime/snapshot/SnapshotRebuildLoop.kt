@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.lacksLessThan
+import me.ahoo.wow.kernel.leftOutFields
 import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.runtime.access.ClaimedRun
 import me.ahoo.wow.runtime.access.ModelMembership
@@ -35,6 +36,8 @@ import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
@@ -50,7 +53,9 @@ import kotlin.time.TimeSource
  *   clears the mark. A node that stops between the two leaves the second to the next one, for the table is not sealed;
  * - never deletes a row the log holds no stream of: it is parked, for an operator to retry ([SnapshotTargetRebuild]);
  * - seals the table atomically via whole-record CAS `replace(type, claim, claim.finished())` only after a clean scan
- *   from key 0 (under unchanged `claim.epoch` and `claim.marks`) finds nothing unparked and no foreign member is alive.
+ *   from key 0 (under unchanged `claim.epoch` and `claim.marks`) finds nothing unparked and no foreign member is alive;
+ * - gives up its lease after each run of a scan that met incomplete snapshots, and goes on where it was under the next
+ *   one: nodes of one release that take the lease in turns each reach the last page.
  */
 internal class SnapshotRebuildLoop(
     private val node: String,
@@ -70,10 +75,33 @@ internal class SnapshotRebuildLoop(
     /** The tables this node leaves alone for now, by store and aggregate type, for a node that can complete them. */
     private val waits = RebuildWaits<Pair<String, AggregateType>>(time)
 
-    /** Clears locally held rebuild cursors and waits once the node stops and releases its rebuild leases. */
+    /** What this node left in one of those tables, the scan under way included, and when it first left it alone. */
+    private class LeftAloneEntry(
+        val store: String,
+        val type: AggregateType,
+        val incomplete: Int,
+        val fields: Set<String>,
+        val wait: Duration,
+        val since: TimeMark,
+    ) {
+        fun toTable(): LeftAloneTable = LeftAloneTable(store, type, incomplete, fields, wait, since.elapsedNow())
+    }
+
+    /** What this node left in each of those tables, by store and aggregate type. */
+    private val leftAlone = ConcurrentHashMap<Pair<String, AggregateType>, LeftAloneEntry>()
+
+    /** The tables this node leaves alone, by store and type, each until it is sealed, removed or claimed anew. */
+    fun leftAlone(): List<LeftAloneTable> {
+        val entries = ArrayList(leftAlone.values)
+        entries.sortWith(compareBy({ it.store }, { it.type.context }, { it.type.name }))
+        return entries.map(LeftAloneEntry::toTable)
+    }
+
+    /** Clears the cursors, waits and left-alone tables held here as the node stops, before it releases its leases. */
     fun clear() {
         cursors.clear()
         waits.clear()
+        leftAlone.clear()
     }
 
     /** Has the next run of [type]'s table in [store] start at once and from the first key. */
@@ -81,6 +109,20 @@ internal class SnapshotRebuildLoop(
         val key = store to type
         cursors -= key
         waits.end(key)
+        leftAlone -= key
+    }
+
+    /** Forgets [type]'s table in [store], removed, renewed or claimed anew: it is left alone no more. */
+    fun settled(store: String, type: AggregateType) = startOver(store, type)
+
+    /**
+     * Notes that [type]'s table in [store] was sealed under the claim it had: nothing there is left alone, yet its wait
+     * stands. In a rolling upgrade the next incomplete snapshot sets it rebuilding again, for a newer node once more.
+     */
+    fun sealed(store: String, type: AggregateType) {
+        val key = store to type
+        cursors -= key
+        leftAlone -= key
     }
 
     /** Rewrites up to [SnapshotOptions.rebuildMaxPages] pages of pending snapshots for [type] in [store]. */
@@ -97,10 +139,12 @@ internal class SnapshotRebuildLoop(
         val asked = time.markNow()
         val held = leases.acquire(lease, 0, node, options.leaseTtl)
         if (held == null) {
-            cursors.remove(key)
+            // A scan that met incomplete snapshots goes on under a later lease: dropped here, it would start over
+            // whenever another node of this release came first, and neither would reach the last page.
+            cursors.computeIfPresent(key) { _, cursor -> cursor.takeIf { it.incomplete > 0 } }
             return
         }
-        val scan = cursors[key]?.takeIf { it.resumesAt(held.epoch) } ?: RebuildCursor(held.epoch)
+        val scan = cursors[key]?.takeIf { it.resumesAt(held.epoch) } ?: RebuildCursor(held.epoch, time)
         cursors[key] = scan
         val walkLease = WalkLease(leases, node, lease, options.leaseTtl, time, asked)
         val accessSchema = AccessSchema.of(model)
@@ -109,8 +153,20 @@ internal class SnapshotRebuildLoop(
         var releaseLease = false
 
         val work = object : ClaimedRun.Work<SnapshotTable, PendingSnapshot> {
+            private fun isOwned(table: SnapshotTable): Boolean =
+                !table.removed && table.revision == model.stateRevision && table.accessSchema == accessSchema
+
+            /** The table's record as it stands: [settled] unless it is claimed at this node's model, or [sealed]. */
+            private suspend fun tableNow(): SnapshotTable? = rebuilds.table(type).also { table ->
+                if (table == null || !isOwned(table)) {
+                    settled(store, type)
+                } else if (!table.rebuilding) {
+                    sealed(store, type)
+                }
+            }
+
             override suspend fun claim(): SnapshotTable? {
-                val table = rebuilds.table(type)
+                val table = tableNow()
                 if (table == null) {
                     releaseLease = true
                     return null
@@ -136,6 +192,7 @@ internal class SnapshotRebuildLoop(
 
             override suspend fun visit(claim: SnapshotTable, row: PendingSnapshot): Boolean {
                 if (row.tag.epoch > claim.epoch) {
+                    settled(store, type)
                     releaseLease = true
                     return false
                 }
@@ -145,7 +202,7 @@ internal class SnapshotRebuildLoop(
 
             override suspend fun turned(claim: SnapshotTable, page: List<PendingSnapshot>): SnapshotTable? {
                 pages++
-                val current = rebuilds.table(type)
+                val current = tableNow()
                 if (current == null) {
                     releaseLease = true
                     return null
@@ -160,8 +217,13 @@ internal class SnapshotRebuildLoop(
                     current.revision != model.stateRevision ||
                     current.accessSchema != accessSchema
                 ) {
+                    settled(store, type)
                     releaseLease = true
                     logger.info { "The rebuild of $type in $store stops: its table claim moved." }
+                    return null
+                }
+                if (!current.rebuilding) {
+                    releaseLease = true
                     return null
                 }
                 return current
@@ -174,80 +236,124 @@ internal class SnapshotRebuildLoop(
                     releaseLease = true
                     return null
                 }
+                if (scan.parkedOnly) {
+                    // Nothing is left alone any more, though a foreign member may still keep the table from its seal.
+                    waits.end(key)
+                    leftAlone -= key
+                }
                 if (scan.cleanForeign && membership.foreign(type)) {
                     cursors.remove(key)
                     releaseLease = true
                     return null
                 }
-                if (scan.isCleanFor(claim)) {
-                    val latest = rebuilds.table(type)
-                    if (latest == null) {
-                        releaseLease = true
-                        return null
-                    }
-                    if (latest.removed) {
-                        recorded(latest)
-                        releaseLease = true
-                        logger.info { "The rebuild of $type in $store stops: its table was removed under its record." }
-                        return null
-                    }
-                    if (latest.epoch != claim.epoch ||
-                        latest.revision != model.stateRevision ||
-                        latest.accessSchema != accessSchema
-                    ) {
-                        releaseLease = true
-                        return null
-                    }
-                    if (latest == claim) {
-                        if (membership.foreign(type)) {
-                            cursors.remove(key)
-                            releaseLease = true
-                            return null
-                        }
-                        val finished = claim.finished()
-                        if (rebuilds.replace(type, claim, finished)) {
-                            cursors.remove(key)
-                            waits.end(key)
-                            recorded(finished)
-                            releaseLease = true
-                            logger.info {
-                                "The snapshots of $type in $store are rebuilt at epoch ${claim.epoch} " +
-                                    "(state revision ${claim.revision})."
-                            }
-                            return null
-                        }
-                    }
+                if (scan.isCleanFor(claim) && trySeal(claim)) {
+                    return null
                 }
                 pages++
                 scan.restart()
                 return claim()
             }
+
+            /** Attempts to finish or stop the rebuild after a clean scan; true when the run should end. */
+            private suspend fun trySeal(claim: SnapshotTable): Boolean {
+                val latest = tableNow()
+                if (latest == null) {
+                    releaseLease = true
+                    return true
+                }
+                if (latest.removed) {
+                    recorded(latest)
+                    releaseLease = true
+                    logger.info { "The rebuild of $type in $store stops: its table was removed under its record." }
+                    return true
+                }
+                if (latest.epoch != claim.epoch ||
+                    latest.revision != model.stateRevision ||
+                    latest.accessSchema != accessSchema
+                ) {
+                    settled(store, type)
+                    releaseLease = true
+                    return true
+                }
+                if (latest != claim) return false
+                if (membership.foreign(type)) {
+                    cursors.remove(key)
+                    releaseLease = true
+                    return true
+                }
+                val finished = claim.finished()
+                if (!rebuilds.replace(type, claim, finished)) return false
+                cursors.remove(key)
+                waits.end(key)
+                leftAlone.remove(key)
+                recorded(finished)
+                releaseLease = true
+                logger.info {
+                    "The snapshots of $type in $store are rebuilt at epoch ${claim.epoch} " +
+                        "(state revision ${claim.revision})."
+                }
+                return true
+            }
         }
 
         try {
-            val end = ClaimedRun(walkLease, work).run { pages < options.rebuildMaxPages }
-            if (end == ClaimedRun.End.LEASE_LOST) {
-                cursors.remove(key)
-                logger.info { "The rebuild of $type in $store stops: its lease was lost." }
-            } else if (end == ClaimedRun.End.MOVED || end == ClaimedRun.End.DONE) {
-                cursors.remove(key)
+            when (ClaimedRun(walkLease, work).run { pages < options.rebuildMaxPages }) {
+                ClaimedRun.End.DEADLINE -> Unit
+                ClaimedRun.End.LEASE_LOST -> {
+                    if (scan.incomplete == 0) cursors.remove(key)
+                    logger.info { "The rebuild of $type in $store stops: its lease was lost." }
+                }
+
+                ClaimedRun.End.MOVED, ClaimedRun.End.DONE -> cursors.remove(key)
             }
         } finally {
+            // The cursor stands only while the scan is to go on: not once it ended, nor of a table sealed or moved.
+            if (scan.incomplete > 0 && cursors[key] === scan) recordLeftAlone(store, type, scan)
             if (releaseLease || scan.incomplete > 0) {
                 withContext(NonCancellable) { leases.release(lease, 0, node) }
             }
         }
     }
 
+    /**
+     * Records what [scan], stopped before its last page, left alone so far: [leftAlone] tells it from the first run on,
+     * however many the table takes. Nothing waits for it: the next round goes on. Until the scan ends, what the last
+     * whole one left stands where it is more, for this one is still to meet the rest again.
+     */
+    private fun recordLeftAlone(store: String, type: AggregateType, scan: RebuildCursor) {
+        val key = store to type
+        val last = leftAlone[key]
+        val fields = LeftOutFieldCollector()
+        last?.let { fields.add(it.fields) }
+        fields.add(scan.fields())
+        val incomplete = maxOf(last?.incomplete ?: 0, scan.incomplete)
+        val wait = last?.wait ?: Duration.ZERO
+        leftAlone[key] = LeftAloneEntry(store, type, incomplete, fields.snapshot(), wait, leftSince(key, scan))
+    }
+
+    /** Since when the table [key] is left alone: the first incomplete snapshot met there, in whichever scan. */
+    private fun leftSince(key: Pair<String, AggregateType>, scan: RebuildCursor): TimeMark =
+        leftAlone[key]?.since ?: scan.firstIncomplete ?: time.markNow()
+
+    /** Leaves the table alone for a while, now that [scan] read its last page and met incomplete snapshots. */
     private fun leaveAlone(store: String, type: AggregateType, scan: RebuildCursor) {
-        val wait = waits.wait(store to type, scan.rewrote)
+        val key = store to type
+        val wait = waits.wait(key, scan.rewrote)
+        val fields = scan.fields()
+        val since = leftSince(key, scan)
+        leftAlone[key] = LeftAloneEntry(store, type, scan.incomplete, fields, wait, since)
+        val listed = LeftOutFieldCollector.formatForLog(fields, moreHint = "; see maintenance health")
         val told = {
             "The rebuild of $type in $store leaves ${scan.incomplete} snapshots to a node of a newer release: their " +
-                "events hold fields this node's classes do not know, which it warned of. The table stays rebuilding " +
-                "meanwhile; this node tries again in $wait. Finish the upgrade; or, when no release is to read a " +
-                "field, name it in @JsonIgnoreProperties."
+                "events hold fields this node's classes do not know ($listed). " +
+                "The table stays rebuilding meanwhile; this node tries again in $wait. Finish the upgrade; or, when " +
+                "no release is to read a field, name it in @JsonIgnoreProperties."
         }
-        if (wait == RebuildWaits.LONGEST) logger.warn(message = told) else logger.info(message = told)
+        if (wait == RebuildWaits.LONGEST || since.elapsedNow() >= RebuildWaits.LONGEST) {
+            logger.warn(message = told)
+        } else {
+            logger.info(message = told)
+        }
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -257,10 +363,10 @@ internal class SnapshotRebuildLoop(
         model: AggregateModel<*>,
         claim: SnapshotTable,
         pending: PendingSnapshot,
-    ): Rewrite {
+    ): RewriteOutcome {
         val ref = pending.ref
         val rebuilds = target.rebuilds
-        var ended = Rewrite.NO_STREAM
+        var ended = RewriteOutcome(Rewrite.NO_STREAM)
         val work: suspend () -> Unit = {
             withContext(SnapshotRebuildContext) {
                 val derived = if (pending.tag.staleVersion == null) {
@@ -271,22 +377,24 @@ internal class SnapshotRebuildLoop(
                     Rederivation.Replay
                 }
                 ended = when (derived) {
-                    Rederivation.Skip -> Rewrite.SKIPPED
-                    is Rederivation.Derived ->
-                        if (rebuilds.rewrite(derived.record, pending.tag)) Rewrite.WRITTEN else Rewrite.SKIPPED
+                    Rederivation.Skip -> RewriteOutcome(Rewrite.SKIPPED)
+                    is Rederivation.Derived -> {
+                        val written = rebuilds.rewrite(derived.record, pending.tag)
+                        RewriteOutcome(if (written) Rewrite.WRITTEN else Rewrite.SKIPPED)
+                    }
 
                     Rederivation.Replay -> replayAndRewrite(target, model, claim, pending)
                 }
             }
         }
         val storeSkips = skips[store]
-        val done = storeSkips?.attempt(ref, resolves = { ended.resolves }, work) ?: run {
+        val done = storeSkips?.attempt(ref, resolves = { ended.rewrite.resolves }, work) ?: run {
             work()
             true
         }
-        if (!done) return Rewrite.PARKED
-        if (ended == Rewrite.NO_STREAM) {
-            if (storeSkips?.absent(ref) == true) return Rewrite.PARKED
+        if (!done) return RewriteOutcome(Rewrite.PARKED)
+        if (ended.rewrite == Rewrite.NO_STREAM) {
+            if (storeSkips?.absent(ref) == true) return RewriteOutcome(Rewrite.PARKED)
             logger.warn { "The log holds no stream of $ref: its snapshot in $store is left as it is." }
         }
         return ended
@@ -315,9 +423,19 @@ internal class SnapshotRebuildLoop(
         model: AggregateModel<*>,
         claim: SnapshotTable,
         pending: PendingSnapshot,
+    ): RewriteOutcome {
+        val record = recordOf(model, pending.ref)?.copyWith(epoch = claim.epoch)
+            ?: return RewriteOutcome(Rewrite.NO_STREAM)
+        return RewriteOutcome(rewriteReplayed(target, pending, record), record.leftOutFields())
+    }
+
+    /** Writes [record], what the log of [pending] replays to on this node, over it where it may. */
+    private suspend fun rewriteReplayed(
+        target: SnapshotStore,
+        pending: PendingSnapshot,
+        record: SnapshotRecord,
     ): Rewrite {
         val rebuilds = target.rebuilds
-        val record = recordOf(model, pending.ref)?.copyWith(epoch = claim.epoch) ?: return Rewrite.NO_STREAM
         if (record.version < pending.tag.version) return retracted(rebuilds, pending, record)
         if (!record.incomplete) {
             return if (rebuilds.rewrite(record, pending.tag)) Rewrite.WRITTEN else Rewrite.SKIPPED
@@ -361,8 +479,13 @@ internal class SnapshotRebuildLoop(
         LEFT_INCOMPLETE(incomplete = true, resolves = false),
     }
 
-    /** Where a rebuild of a table is under lease [leaseEpoch]. */
-    private class RebuildCursor(private val leaseEpoch: Long) {
+    /** How a rewrite ended ([rewrite]), and the event fields its replayed state was computed without ([leftOut]). */
+    private class RewriteOutcome(val rewrite: Rewrite, val leftOut: Set<String> = emptySet())
+
+    /** Where a rebuild of a table is under lease [leaseEpoch], or a later one once it met [incomplete] snapshots. */
+    private class RebuildCursor(private val leaseEpoch: Long, private val time: TimeSource) {
+        private val leftOut = LeftOutFieldCollector()
+
         var after: AggregateRef? = null
             private set
 
@@ -370,6 +493,10 @@ internal class SnapshotRebuildLoop(
             private set
 
         var incomplete = 0
+            private set
+
+        /** When this scan met the first of the [incomplete] snapshots. */
+        var firstIncomplete: TimeMark? = null
             private set
 
         var rewrote = false
@@ -390,15 +517,25 @@ internal class SnapshotRebuildLoop(
         fun isCleanFor(table: SnapshotTable): Boolean =
             !cleanForeign && parkedOnly && cleanEpoch == table.epoch && cleanMarks == table.marks
 
-        fun met(ref: AggregateRef, ended: Rewrite) {
+        fun met(ref: AggregateRef, outcome: RewriteOutcome) {
+            val ended = outcome.rewrite
             after = ref
             parkedOnly = parkedOnly && ended == Rewrite.PARKED
-            if (ended.incomplete) incomplete++
+            if (ended.incomplete) {
+                if (firstIncomplete == null) firstIncomplete = time.markNow()
+                incomplete++
+                leftOut.add(outcome.leftOut)
+            }
             rewrote = rewrote || ended.rewrote
         }
 
+        /** The event fields the [incomplete] snapshots met lack. */
+        fun fields(): Set<String> = leftOut.snapshot()
+
         fun restart() {
             after = null
+            firstIncomplete = null
+            leftOut.clear()
             parkedOnly = true
             cleanEpoch = 0
             cleanMarks = -1L

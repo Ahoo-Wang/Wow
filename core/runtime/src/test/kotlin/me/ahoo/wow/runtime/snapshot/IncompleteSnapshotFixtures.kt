@@ -52,6 +52,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
@@ -139,12 +140,14 @@ abstract class IncompleteSnapshotFixtures {
 
     /**
      * One node of the context: its snapshot maintenance, and when it replayed which aggregate; the log is busy when it
-     * reads [unreadable].
+     * reads [unreadable]. It reaches the context's snapshots and leases through [store] and [leases].
      */
     protected inner class Node(
         name: String,
         model: AggregateModel<Order>,
         options: SnapshotOptions = SnapshotOptions(),
+        store: SnapshotStore = this@IncompleteSnapshotFixtures.store,
+        leases: LeaseStore = this@IncompleteSnapshotFixtures.leases,
     ) {
         val replays = CopyOnWriteArrayList<Pair<String, Duration>>()
         var unreadable: AggregateRef? = null

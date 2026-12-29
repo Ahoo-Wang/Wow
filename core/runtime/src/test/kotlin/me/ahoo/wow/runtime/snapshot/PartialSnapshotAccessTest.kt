@@ -37,7 +37,6 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.hours
 
 /**
@@ -149,7 +148,7 @@ class PartialSnapshotAccessTest {
             records = RebuiltSnapshots(Kernel(log, codec), codec, log),
             membership = membership,
             epochs = ClaimEpochs(),
-            tables = ConcurrentHashMap(),
+            recorded = { _, _, _ -> },
             matchesModel = { _, _ -> true },
         ).rebuildSingle(SnapshotTargets.DEFAULT_STORE, older, ref(id))
     }

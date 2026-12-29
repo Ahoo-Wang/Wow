@@ -183,6 +183,8 @@ chart 默认的 `javaOpts` 是 `-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemory
 
 按节点高峰时持有的东西确定堆的大小，而不是按平均值：状态缓存，除非 `wow.state-cache.capacity` 限定了它，否则是堆的十分之一，以及在节点的 Sink 中等待写出的提交连同状态，再占十分之一；大状态首次成批到来时，一个 Sink 可能短暂超出，至多同时持有 16 个最大的状态，单个状态大于份额时也会超出（[Wow 推导的值](./configuration#what-wow-derives)）；在途的命令，最多 `wow.executor.max-in-flight` 个，每个都带着它的聚合加载的状态（历史很长且近期没有快照的聚合要重放它的事件，按每页 512 次提交读取，而不是整段持有）；结果一直未返回的命令，保留五分钟，每个上下文最多最近的 4,096 条；以及每个订阅在它运行的每个分区中持有的条目，最多 `wow.subscription.max-in-flight` 个实时在途条目，加上至多同样数量的并发自动或请求的停放重试（每次流式持有至多 512 个条目的有界窗口，而不是聚合的整段历史）。如果内存上限在负载下装不下这些，过载就会变成重启。
 
+如果在限制了内存的 Pod 中选用 ZGC（`-XX:+UseZGC`），请把 `-XX:SoftMaxHeapSize` 设得低于 `-Xmx`。ZGC 会因此更早回收并归还未使用的堆，但仍可能增长到 `-Xmx`，所以容器的内存上限要容得下 `-Xmx`，再加上元空间、直接内存、代码缓存、线程栈与回收器自身的开销。低于 `-Xms` 的堆从不归还，所以 `-Xms` 要足够低，堆才能归还。Wow 按 `Runtime.maxMemory()`（即 `-Xmx`）而不是软上限确定各项缓存的大小（`StateCacheSizing`、`SinkHeap` 与 `LastSequences`）。请保留 `-XX:+ExitOnOutOfMemoryError`。
+
 **平台服务内存规格（`wow-ops-server` 与 `wow-analytics-catalog-server`）：** chart 默认配置（`deploy/helm/wow-service/values.yaml`、`deploy/ops/values.yaml` 与 `deploy/analytics-catalog/values.yaml`）为 `requests.memory: 768Mi`、`limits.memory: 1Gi`，适用于开发或小规模集群。在事件、停放台账条目或目录元数据/查询量达到 **10 万级及以上**的生产集群中，请为 `wow-ops-server` 与 `wow-analytics-catalog-server` 至少配置 **`limits.memory: 2Gi`**（例如 `requests.memory: 1536Mi`、`limits.memory: 2Gi`，配合 `-XX:MaxRAMPercentage=75.0`），`1Gi`–`1536Mi` 在持续查询、拓扑/目录同步或聚合峰值下可能触发 OOM：
 
 | 负载级别 | `resources.requests.memory` | `resources.limits.memory` | 适用场景 |
