@@ -123,11 +123,14 @@ export const engine = new ViewEngine({
 
 | 属性 | 端口 | 作用 |
 | --- | --- | --- |
-| `engine` | 数据 | 应用的引擎 |
+| `app` | 数据 | `createWowViewApp` 创建的一站式 `WowViewApp`，自动提供 `engine`、`bindings` 与 `entities` |
+| `engine` | 数据 | 应用的引擎（同时传入时优先于 `app.engine`） |
 | `router` | 路由 | 你的路由：`/react-router` 中的 `useReactRouter()`，或你自己的 [`ViewRouter`](../../reference/typescript/wow-view-engine/host.md#api-ViewRouter)（[见下](#router-port)） |
 | `navigate` | 路由 | 所有离开的方式都交到你手里；它优先于 `router` |
 | `locale`、`messages` | 语言 | 值以哪种语言显示，以及合并在引擎自带措辞之上的措辞（[见下](#messages)） |
 | `bindings` | 命令 | 每个资源一个 `bind(id, …)`：它的路由、操作和阅读方式（[见下](#bind)） |
+| `entities` | 命令 | 按实体类型注册的绑定（`bindEntity('context.aggregate', …)`），在所有记录视图中统一渲染实体标签 |
+| `rolePreset` | 权限 | 界面控件权限上限（`'viewer' \| 'analyst' \| 'admin'`），例如只读嵌入时设为 `'viewer'` |
 | `tokenSource`、`preset`、`brand` | 主题 | 取宿主自己的变量（它的 shadcn 主题），或使用引擎的某个预设（[主题](./theming)） |
 | `colorMode`、`rememberColorMode` | 主题 | 亮色、暗色或跟随系统，以及读者的选择保存在哪里 |
 

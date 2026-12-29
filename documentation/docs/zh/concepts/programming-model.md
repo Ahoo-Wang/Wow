@@ -87,7 +87,7 @@ fun `a withdrawal the balance does not cover is rejected`() = aggregateSpec(mode
 - **决定作用域（Decide Scope）**：用于在一次决定中跨聚合预留[唯一键](../guide/unique-keys)、登记追加失败时的补偿逻辑、[安排定时命令](../guide/scheduling)，或向调用方附带额外返回值。
 - **命令**：既可以只接收纯业务命令体，也可以接收准入后的完整命令，读取聚合引用、调用方作用域和请求事实。
 
-身份绝不放在命令体里；租户、所有者和聚合 ID 在准入阶段就已经确定（见[身份、租户与访问](./identity)）。
+租户、所有者、空间与操作人绝不从命令体读取——准入阶段会在进入决定之前统一确定它们（以及来自路由路径、`@AggregateId` 属性或自动生成的目标聚合 ID；见[身份、租户与访问](./identity)）。
 
 ### after 钩子 {#after-hooks}
 
@@ -95,7 +95,7 @@ after 钩子在命令函数之后、基于同一状态执行，可向同一次�
 
 ### 生命周期命令 {#lifecycle-commands}
 
-每个聚合无需写任何代码，默认即支持内置生命周期命令：**删除**、**恢复**、**转移所有者**、**转移空间**以及**定时任务管理**。它们的决定与元数据演化由内核提供，并自动体现在快照中。
+每个聚合无需写代码，默认即处理最多四条内置生命周期命令（`@AggregateRoot(lifecycle)`）：**删除**、**恢复**、**转移所有者**（所有者固定时如 `TENANT` 归属或 `idSource = OWNER` 自动省略）与**转移空间**，同时支持快照重建与 Saga 驱动的定时管理等系统命令。它们的决定与元数据演化由内核提供，并自动体现在快照中。
 
 ## 可变与不可变状态同样安全 {#safe-mutable-or-immutable-state}
 
@@ -135,3 +135,4 @@ after 钩子在命令函数之后、基于同一状态执行，可向同一次�
 - 定义结构化业务错误码：[拒绝与错误码](../guide/rejections)
 - 安全演进事件与状态：[演进事件](../guide/event-evolution)
 - 零基础设施测试领域代码：[测试领域代码](../guide/testing)
+- 查阅完整注解清单与载荷序列化规范：[注解](../reference/annotations)、[Schema 与序列化](../reference/schema-and-serialization)

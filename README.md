@@ -6,7 +6,7 @@
 
 <p align="center"><strong>Domain Model as a Service</strong></p>
 
-<p align="center">Write your Kotlin domain model once. Get event-sourced HTTP APIs, PostgreSQL or MongoDB persistence, typed TypeScript clients, interactive data workbenches, and safe AI tools — with zero drift.</p>
+<p align="center">Write only your domain — rules, access, and what you want to see — in Kotlin. Get an event-sourced system with HTTP APIs, PostgreSQL or MongoDB persistence, typed TypeScript clients, interactive data workbenches, and safe AI tools that goes live and evolves safely for years.</p>
 
 <p align="center">
   <a href="https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202-4EB1BA.svg" alt="License"/></a>
@@ -95,6 +95,7 @@ import { WaitPlan } from '@ahoo-wang/wow-client';
 import { EshopBasketContract } from './generated/basket/index.js';
 import { EshopOrderingContract } from './generated/ordering/index.js';
 
+// `baskets` is the generated BasketCommandClient from `wow-generator`
 const placed = await baskets.checkoutBasketOwn(
   {},
   {
@@ -115,9 +116,9 @@ const placed = await baskets.checkoutBasketOwn(
 
 Every mechanism in Wow serves one of three [constitutional values](documentation/designs/constitution.md):
 
-- **Write (At-most-once atomic facts):** Commands run in lock-free per-aggregate lanes and commit atomically to PostgreSQL or MongoDB with request-ID deduplication. Bindings are generated at compile time by KSP (coroutines-first, zero runtime reflection), and tenant/owner/access boundaries are enforced at admission.
-- **Deliver (Reliable, replayable subscriptions):** The event log is the bus — zero outbox tables or dual writes. Subscriptions track checkpoints, rebalance partitions automatically via store leases, and stream cross-context events over Kafka. A poison-pill failure **parks only the failing aggregate** in a failure ledger (managed in the Ops Console) without silently skipping events or stalling the partition.
-- **Use (One Manifest, zero drift):** Aggregate state is immediately queryable under adaptive query bulkheads. Every read model — snapshots, projections, Elasticsearch indexes, and ClickHouse datasets — is rebuildable from the log and inherits the domain's tenant, owner, access-lineage, and masking rules all the way into TypeScript clients, the View Engine, and AI tools.
+- **Write (At-most-once atomic facts):** Commands run in lock-free per-aggregate lanes against the latest state and commit atomically to PostgreSQL or MongoDB; retrying with the same request ID changes state at most once. Bindings are generated at compile time by KSP (coroutines-first, zero runtime reflection), and tenant/owner/access boundaries are enforced at admission.
+- **Deliver (Reliable, replayable subscriptions):** The event log is the bus — zero outbox tables or dual writes. Every subscription receives each committed fact at least once from its checkpoint, ordered per aggregate, while redelivered sagas derive deterministic command request IDs. A poison-pill failure **parks only the failing aggregate** in the failure ledger (managed in the Ops Console) without silently skipping events or stalling the partition.
+- **Use (One Manifest, zero drift):** What the domain model states is never written twice. Aggregate state is immediately queryable under adaptive query bulkheads, and every read model — snapshots, projections, Elasticsearch indexes, and ClickHouse datasets — is rebuildable from the log and carries tenant, owner, access-lineage, and masking rules into TypeScript clients, the View Engine, and AI tools.
 
 ## Architecture
 
@@ -153,10 +154,10 @@ Every number below is generated from committed benchmark reports on dedicated GC
 
 | Benchmark | Result | Notes |
 | --- | --- | --- |
-| **1-node PostgreSQL 17** (`pool=32`, Kafka on) | **50,259/s** E1 sustained (`p99 24.7 ms`) · **17,485/s** E3 saga | Zero errors across all closed-loop steps up to `c=4,096` |
-| **Multi-node horizontal scaling** (PG 17, Kafka on) | **81,136/s** 3-node round-robin LB (`p99 63.2 ms`) · **225,250/s** E1 / **66,322/s** E3 8-node single-PG ceiling | 8N hits single-PG WAL sync ceiling (~199k committed streams/s, 8N app 36% idle; partition-aware routing) |
+| **1-node PostgreSQL 17** (`22-vCPU`, `pool=32`, Kafka on) | **50,259/s** E1 sustained (`p99 24.7 ms`) · **17,485/s** E3 saga | Zero errors across all closed-loop steps up to `c=4,096` (`47,871/s` E1 on 8-vCPU PG) |
+| **Multi-node horizontal scaling** (PG 17, `pool=32`, Kafka on) | **81,136/s** 3-node round-robin LB (`p99 63.2 ms`) · **225,250/s** E1 / **66,322/s** E3 8-node single-PG ceiling | 8N on 44-vCPU PG (loadgen partition-aware routing) hits single-PG WAL sync ceiling (~199k committed streams/s, 8N app 36% idle) |
 | **Live failover & lease recovery** (3-node PG & MongoDB) | **0** timed-out saga waits on `SIGTERM` handover (`99.997–100%` ok) · **1.2–1.4 s** to re-acquire all 64 leases | Measured across 32 steady & handover runs and a 20.1 s MongoDB pause (`fdbd9dd709`) |
-| **vs. Axon Framework 4** (same GCP C3 VMs, PG 17, `--no-bus`) | **2.11–2.53×** writes · **2.38–3.21×** saga chain · **≥ 6.17–6.50×** single hot account | Alternating W-A-A-W batches; **54% less heap allocation/op** |
+| **vs. Axon Framework 4** (same GCP C3 VMs, PG 17, publishing off) | **2.11–2.53×** writes · **2.38–3.21×** saga chain · **≥ 6.17–6.50×** single hot account | Alternating W-A-A-W batches; **54% less heap allocation/op** |
 
 <sub>Full methodology, hardware specs, and raw reports in [Performance](https://wow.ahoo.me/guide/performance). Transparency note: throughput and Axon figures were measured on build `826f205a09`, which used a direct Reactor Netty ingress path since removed in favor of standard WebFlux (a paired 1-node run found no gain; peak and Axon ratios were not re-measured on WebFlux); handover/recovery figures are from `fdbd9dd709`.</sub>
 
@@ -216,6 +217,7 @@ Seven [Agent Skills](skills) (`wow-develop`, `wow-operate`, `wow-client`, `wow-d
 | Component | Version |
 | --- | --- |
 | Java | 21+ to build and run (JDK 25 recommended in production) |
+| Gradle | 9+ |
 | Kotlin | 2.3+ (built with 2.4.21) |
 | KSP | 2.3.14 |
 | Spring Boot | 4.2+ (4.2.1) |

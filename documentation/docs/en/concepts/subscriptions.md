@@ -41,6 +41,8 @@ Subscriptions guarantee **at-least-once** delivery. During partition hand-overs 
 - **Deterministic saga commands**: Every command a saga derives carries a deterministic `Request-Id` computed from its execution ID, target, and the command's stable wire name (its first `@Alias`, else its current or system name)—so re-running a saga never double-commits downstream commands, even after a command class is moved or renamed with `@Alias`.
 - **Version-guarded projections**: Projections check the applied aggregate version before updating read tables.
 
+See [Retry and Idempotency](../reference/retry-and-idempotency) for the exact key-derivation formulas across multi-command sagas, schedules, and retired events.
+
 ## Failures Park One Aggregate {#failures-park-one-aggregate}
 
 When a handler throws an exception, Wow **never skips the event** and **never stalls unrelated aggregates**:
@@ -84,9 +86,10 @@ Built-in **sinks** are standard subscriptions that replicate committed facts out
 
 | Sink | What it feeds |
 | --- | --- |
-| **Kafka** | Published state-event streams for other bounded contexts and external consumers (events upgraded to current revision before publishing) |
-| **ClickHouse** | The analytics warehouse (`_state` and per-event tables) powering cross-service datasets |
-| **Elasticsearch** | Full-text search copies of snapshots and event streams |
+| **Kafka** (`wow.transport-sink.<agg>`) | Published state-event streams for other bounded contexts and external consumers (events upgraded to current revision and `@Sensitive` values masked before publishing) |
+| **ClickHouse** (`wow.clickhouse-sink@2.<agg>`) | The analytics warehouse (`_state_events`, `_state` / `_state_flat`, and `_events` tables plus `wow_catalog`) powering cross-service datasets |
+| **Elasticsearch** (`wow.elasticsearch-sink.<agg>`) | Full-text search index of event streams for the `events` query model (snapshot copies in Elasticsearch are written by `wow.snapshot` / `wow.query-snapshot`) |
+| **CoCache** (`wow.cocache-sink.<agg>`) | Shared two-tier `<State>View` cache (`wow-cocache`) for cross-context reads by ID, masked before writing |
 
 ## Go Deeper
 

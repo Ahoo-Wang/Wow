@@ -60,7 +60,7 @@ export function onSignedIn(
 
 No header names the application: the service records as the commit's `app_id` the app CoSec decided the request in, the host's own, the one the token is issued for (its `aud`), or behind a CoSec gateway the app the gateway forwarded.
 
-A request the service refuses rejects with a `WowProblemError`: 401 `wow.auth.unauthenticated`, 403 `wow.auth.forbidden`, or 403 `wow.aggregate.forbidden` for a creation of an aggregate outside the caller's scope. Any other command on such an aggregate is answered 404 `wow.aggregate.not-found`, as a missing one is.
+A request the service refuses rejects with `401 wow.auth.unauthenticated`, `403 wow.auth.forbidden`, or `403 wow.aggregate.forbidden` (when the caller may read the aggregate under an access policy but may not change it, or when a command would create or move one outside the caller's reach; as `CommandRejectedError` when the refusal carries a rejected command result, otherwise `WowProblemError`). Any command on an existing aggregate outside the caller's read reach is answered `404 wow.aggregate.not-found`, indistinguishable from a missing aggregate.
 
 ## Spaces and scopes
 

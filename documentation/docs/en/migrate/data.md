@@ -265,7 +265,7 @@ Once initial `import` finishes and `tail` catches up, run full `compare` and `sn
 
 Before V10 commits anything, roll back simply by switching traffic back to 9.x. Once V10 has written, `export` writes V10-added streams back to 9.x for event types that have a 9.x mapping.
 
-**Point of no return:** Any V10 event written past its map's `toRevision`, any V10-only event/aggregate type, `wow.schedule.ScheduleSet`/`ScheduleCancelled` in an aggregate stream, or an unmapped deletion/restore (`default_aggregate_deleted` / `default_aggregate_recovered`) closes the `export` window immediately ([The point of no easy return](./cutover#the-point-of-no-easy-return)).
+**Point of no return:** Any V10 event written past its map's `toRevision`, any V10-only event/aggregate type, any V10 aggregate merged from multiple 9.x aggregates, any decimal exceeding BSON `Decimal128` precision (>34 significant digits or exponent outside `[-6176, 6111]`), `wow.schedule.ScheduleSet`/`ScheduleCancelled` in an aggregate stream, or an unmapped deletion/restore (`default_aggregate_deleted` / `default_aggregate_recovered`) closes the `export` window immediately ([The point of no easy return](./cutover#the-point-of-no-easy-return)).
 
 1. **Stop V10 writes** (keep 9.x stopped).
 2. **Run `export --dry-run`.** Prints missing stream counts per aggregate and a `VERDICT` per context (`switch back`, `export N streams`, or window closed with timestamp). Any `REFUSED` (V10-only type) or `CONFLICT` (same version, different content in 9.x) stops before writing.

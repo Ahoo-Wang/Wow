@@ -24,7 +24,7 @@ export const orders = new OrderCommandClient({ fetcher });
 ```
 
 - Without a `tokenRefresher` the configurer sends no token, only the device and request headers. A 401 is refreshed and retried once only for CoSec's `token-expired` (or a 401 without CoSec's problem); `token-invalid` and `token-revoked` remove the stored pair; only a 401 from the refresh route ends the session. A 403 `scope-rejected` (a token for another app, a space without a role) goes to `onScopeRejected`, else `onForbidden`. Confirm the options in the installed `@ahoo-wang/cosec-fetcher`.
-- A 401 `wow.auth.unauthenticated` is a missing or expired token; 403 `wow.auth.forbidden` the caller may not do it (a role, a tenant, a `Wow-Scope` it may not use), `wow.aggregate.forbidden` a creation of another owner's aggregate (any other command on one is 404 `wow.aggregate.not-found`, as a missing aggregate is).
+- A 401 `wow.auth.unauthenticated` is a missing or expired token; 403 `wow.auth.forbidden` the caller may not do it (a role, a tenant, a `Wow-Scope` it may not use); 403 `wow.aggregate.forbidden` a creating command outside the caller's reach, or a command on an existing aggregate that the caller may read (under an access policy) but may not change (an aggregate the caller cannot read answers 404 `wow.aggregate.not-found`, indistinguishable from a missing one).
 
 ## Acting elsewhere: scope and space
 

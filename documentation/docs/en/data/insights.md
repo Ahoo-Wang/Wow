@@ -7,7 +7,7 @@ description: Give business tenants a self-service BI portal with Wow Insights an
 
 An analytics platform serves two very different audiences: **platform data owners** who register warehouse tables, review sensitivity and publish ClickHouse views, and **business users** in each tenant who discover datasets, build charts and dashboards, and embed views into their own apps.
 
-Wow keeps those two roles in separate services so business tenants never sit inside a service that holds ClickHouse DDL credentials:
+Wow keeps those two roles in separate services (both incubating in 10.0) so business tenants never sit inside a service that holds ClickHouse DDL credentials:
 
 | Service | Module | Audience | Holds |
 | --- | --- | --- | --- |
@@ -91,7 +91,7 @@ All relay keys are documented in [Module Configuration Keys](../reference/module
 
 `platform/analytics/insights/server` is a stateless Spring Boot WebFlux server that bundles the Insights SPA in its `ui/` directory:
 
-1. Build the SPA (`pnpm --filter wow-analytics-insights-console... build`) and the server distribution (`:analytics-insights-server:installDist` or its container image).
+1. Build the SPA (`pnpm --filter 'wow-analytics-insights-console...' build`) and the server distribution (`:analytics-insights-server:installDist` or its container image).
 2. Configure `wow.bff.datasets.upstreams.*` with the internal URLs of your domain services and Analytics Catalog, and optionally `wow.console.view-store.*` for shared views.
 3. Run with the `cosec` Spring profile (`wow.cosec.mode: gateway`) behind your CoSec gateway so every request carries a verified caller identity.
 4. Open the portal through the CoSec gateway's route and sign in with an access token your CoSec issued (a CoSec single sign-on that stored its token in this browser signs the portal in too). Every dataset-reading page requires a signed-in caller (cookie-only gateway setups land on the sign-in form and cannot bypass it); when a token expires or is refused (`401`), the portal signs out and brings the sign-in form back with the reason. Browser-kept views and dashboards are isolated per tenant and user (earlier release-candidate local boards saved under the unkeyed `wow-insights` key are not carried over).

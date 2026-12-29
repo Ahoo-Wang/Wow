@@ -47,11 +47,11 @@ Routing decides which node executes the command.
 
 **Partitioned routing exists for speed and cache locality.** Keeping each aggregate on the owner of its log partition means hot aggregate states stay warm in memory and optimistic conflicts stay near zero—one internal hop over the cluster channel is far cheaper than cold database reads and retries.
 
-| Router | Behavior | Best for |
+| Router (`wow.routing`) | Behavior | Best for |
 | --- | --- | --- |
-| **Partitioned (default)** | Forwards to the node leasing the aggregate's log partition | Multi-node production clusters |
-| **Local** | Executes on the receiving node | Single-node deployments and tests |
-| **Kafka (per aggregate type)** | Writes to the context's command topic; partition owner consumes it | Durable async intake and burst absorption |
+| **Partitioned** (`partitioned`, default on persistent stores) | Forwards to the node leasing the aggregate's log partition | Multi-node production clusters |
+| **Local** (`local`, default on in-memory store) | Executes on the receiving node | Single-node deployments and tests |
+| **Command topic** (`topic`, global or per aggregate type) | Writes to `wow.<context>.commands`; partition owner consumes it | Durable async intake and burst absorption |
 
 If the partition owner is unreachable or undergoing hand-over, the receiving node falls back cleanly to local execution—except when a forward is already in flight (never re-run locally so Decide I/O is never duplicated blindly: with `wow.cluster.forward-timeout` unset, a waited command answers `504 wow.wait.timeout` when its wait expires, a wait-less command settles as `wow.command.unknown` after `wow.wait.default-timeout + 2 s`, and an explicit `wow.cluster.forward-timeout` ending sooner answers `503 wow.command.unknown`) or when the owner is overloaded (refused immediately with `429 wow.command.busy`). For exact forwarding timeouts, backpressure limits, and retry behavior, see [Retry and Idempotency](../reference/retry-and-idempotency), [Scaling and Capacity](../operate/scaling), and [Wire Protocols](../reference/protocols).
 
@@ -78,9 +78,9 @@ flowchart LR
     STORE -->|No| RUN[Run Decide → Evolve → Append]
 ```
 
-Each cached aggregate keeps its most recent committed request IDs (32 by default) for zero-read deduplication; cache misses check storage. Ultimately, the log's `(tenant, request_id)` unique constraint guarantees at-most-once commits even under concurrent retries.
+Each cached aggregate keeps its most recent committed request IDs (32 by default) so non-duplicate commands pay zero extra storage reads; on a cache miss, I/O-capable decisions check the log store before running Decide, while pure decisions rely directly on the log's `(tenant, request_id)` unique constraint per aggregate type (per partition on MongoDB).
 
-A request ID identifies one logical business intent: reusing the same ID for a different known command type or another aggregate is rejected (`wow.command.request-id-reused`), while an unknown command name on either side when the names differ during a rolling upgrade with `@Alias` answers `503 wow.command.unknown` instead of a final rejection. Retrying with the same type returns the original outcome without comparing request bodies, so always generate a new `Request-Id` when sending a modified command. For a command routed through a `CommandTransformer`, retries are matched by what the incoming request named (command type and aggregate, or none)—not by what the transformer produces—even if the transformer would now resolve another aggregate or command ([Reject in a transformer](../guide/rejections#reject-in-a-transformer)).
+A request ID identifies one logical business intent: reusing the same ID for a different known command type or another aggregate is rejected (`wow.command.request-id-reused`), while an unknown command name on either side when the names differ during a rolling upgrade with `@Alias` answers `503 wow.command.unknown` instead of a final rejection. Retrying with the same type returns the original outcome without comparing request bodies, so always generate a new `Request-Id` when sending a modified command. For a command routed through a `CommandTransformer`, retries are matched by what the incoming request named (command type and aggregate, or none)—not by what the transformer produces—even if the transformer would now resolve another aggregate or command ([Reject in a transformer](../guide/rejections#reject-in-a-transformer)). See [Retry and Idempotency](../reference/retry-and-idempotency) for exhaustive settlement, `CommandTransformer` retry matching, and `wow:` reserved-prefix rules.
 
 ## Inside the Kernel
 

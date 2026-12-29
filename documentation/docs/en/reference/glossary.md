@@ -83,7 +83,7 @@ Each term has one meaning across these pages. The second column is the term the 
 | Saga | Saga | A processor that turns commits into commands, in its own context or others. |
 | Scope | 作用域 | The owner and space of an aggregate, or the owner and space a caller acts in. See [Identity](../concepts/identity#who-an-aggregate-belongs-to). |
 | Service identity | 服务身份 | The identity a synchronous call or a read on the internal port has: the service it declares, subject `service:<name>`. |
-| Sink | Sink | A subscription that copies commits out of the service, to Kafka, ClickHouse or Elasticsearch. See [Subscriptions](../concepts/subscriptions#sinks). |
+| Sink | Sink | A subscription that copies commits out of the service, to Kafka, ClickHouse, Elasticsearch or CoCache. See [Subscriptions](../concepts/subscriptions#sinks). |
 | Slot | 槽位 | One of 4,096 fixed buckets an aggregate hashes to; a slot maps to a partition. See [The log is the bus](../concepts/event-log#partitions). |
 | Snapshot | 快照 | The latest committed state of an aggregate with its metadata; the default read model. See [Read models](../concepts/read-models). |
 | `SNAPSHOT` | `SNAPSHOT` | Short for `HANDLED(wow.snapshot)`: the built-in snapshot subscription has written the commit; the default wait plan. See [Waiting for outcomes](../concepts/waits#the-default-is-the-snapshot). |

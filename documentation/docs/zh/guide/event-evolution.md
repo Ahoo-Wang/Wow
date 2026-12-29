@@ -1,12 +1,12 @@
 ---
 title: 演进事件
-description: 无需重写历史事件日志，安全演进领域模型多年——快速决策表、@Revision + @Upgrade 升级器、重命名、事件退役与状态修订版。
+description: 无需重写历史事件日志，安全演进领域模型多年——快速决策表、@Revision + @Upgrade 升级函数、重命名、事件退役与状态修订号。
 outline: deep
 ---
 
 # 演进事件
 
-Wow 从不改写已提交的历史事实，今天写入的事件在聚合的整个生命周期里都必须可读。无需高风险的停机数据迁移，Wow 结合**编译期 Manifest 兼容检查（`checkWowManifest`）**、**原地 `@JsonAlias` / `@JsonIgnoreProperties` 演进**与**纯函数 `@Revision` + `@Upgrade` 升级器**，让服务在滚动升级中平滑演进。
+Wow 从不改写已提交的历史事实，今天写入的事件在聚合的整个生命周期里都必须可读。无需高风险的停机数据迁移，Wow 结合**编译期 Manifest 兼容检查（`checkWowManifest`）**、**原地 `@JsonAlias` / `@JsonIgnoreProperties` 演进**与**纯函数 `@Revision` + `@Upgrade` 升级函数**，让服务在滚动升级中平滑演进。
 
 ## 这次变更该怎么做？ {#which-evolution-change-do-i-need}
 
@@ -20,26 +20,26 @@ Wow 从不改写已提交的历史事实，今天写入的事件在聚合的整�
 | 仅重构 Kotlin 类名、不改线上/存储名 | 类上保留 `@Name("OldName")` | 否 |
 | 修改命令或事件的线上/存储名 | 加 `@Alias("OldName")`（事件改名破坏下游消费，需在下一个主版本发布） | 否 |
 | 永久退役某类事件 | 版本 N 停止产生；版本 N+1 删除类并加入 `@AggregateRoot(retiredEvents = [...])` | 否 |
-| 调整快照状态结构或演化逻辑 | 提升 `@AggregateRoot(stateRevision = n)`（后台从日志自动重建快照） | 仅升状态修订版 |
+| 调整快照状态结构或演化逻辑 | 提升 `@AggregateRoot(stateRevision = n)`（后台从日志自动重建快照） | 仅升状态修订号 |
 
 CI 校验的兼容、破坏与不可读变更完整清单，见[兼容性规则参考](../reference/compatibility-rules)。
 
 ## 无需额外处理的变更 {#changes-that-need-nothing}
 
-在普通 Jackson 类上新增带默认值的可选字段无需升级修订版：旧记录会自动按默认值反序列化。
+在普通 Jackson 类上新增带默认值的可选字段无需升级修订号：旧记录会自动按默认值反序列化。
 
 有两种情况例外，必须提升 `@Revision`：
-1. **向发布事件流的聚合新增 `@Sensitive` 值：** 滚动升级时旧节点不认识新脱敏标记，会把它原样发布；`checkWowManifest` 会要求升级修订版，使旧节点停止发布而不是泄露明文。
+1. **向发布事件流的聚合新增 `@Sensitive` 值：** 滚动升级时旧节点不认识新脱敏标记，会把它原样发布；`checkWowManifest` 会要求升级修订号，使旧节点停止发布而不是泄露明文。
 2. **向非普通 Jackson 类新增字段**（含 `@JsonUnwrapped`、`@JsonIncludeProperties`、`@JsonAnySetter`、自定义反序列化器/转换器，或原本带 `@JsonIgnore` / `READ_ONLY` 的属性）。
 
 ### 放弃或重命名字段 {#a-field-given-up-or-renamed}
 
-直接删除或原地重命名已存储字段会在重放时静默丢数据，`checkWowManifest` 在任何版本都会拒绝。若希望保持在同一修订版，必须显式声明：
+直接删除或原地重命名已存储字段会在重放时静默丢数据，`checkWowManifest` 在任何版本都会拒绝。若希望保持在同一修订号，必须显式声明：
 
 - **放弃字段：** 在类上标注 `@JsonIgnoreProperties("note")`（若改为计算属性，加 `allowGetters = true`）。`ignoreUnknown = true` 未点名字段，不能替代。
 - **重命名字段（同类型、普通类）：** 在新属性上标注 `@JsonAlias("note")`（若保留旧名的 getter 给内部调用，须标 `@get:JsonIgnore`；但 Java record 与含 `@JsonAnySetter` 的类上被忽略的属性会遮蔽该名称，须直接删去该 getter）。
 
-一旦声明，被放弃的名称不得复用，别名在该修订版内不得撤回或挪动；后续如需再改请升 `@Revision` + `@Upgrade`。完整的 Jackson 扫描、已放弃与已失字段名规则见[Schema 与序列化参考](../reference/schema-and-serialization)和[兼容性规则参考](../reference/compatibility-rules)。
+一旦声明，被放弃的名称不得复用，别名在该修订号内不得撤回或挪动；后续如需再改请升 `@Revision` + `@Upgrade`。完整的 Jackson 扫描、已放弃与已失字段名规则见[Schema 与序列化参考](../reference/schema-and-serialization)和[兼容性规则参考](../reference/compatibility-rules)。
 
 聚合或 Saga 调度的命令同样只有这两种方式，因为定时器存储着它的命令体；但命令没有修订号：声明之后，只要命令还在就一直有效，其他任何改变的出路都是为新的结构使用一个新命令（[Manifest 与兼容](./manifest#the-compatibility-check)）。
 
@@ -66,9 +66,9 @@ WHERE schema_fingerprint LIKE '% without %'
 
 若业务不能接受这段短暂的滚动窗口，请提升 `@Revision` 并附带透传 `@Upgrade`，让旧节点直接拒绝新事件直至升级完成（[升级部署](../operate/upgrades#your-code-events)）。
 
-## 提升修订版 {#raise-the-revision}
+## 提升修订号 {#raise-the-revision}
 
-用 `@Revision(n)` 声明当前修订版（未标注默认为 `1`）。下方 `ViewCreated` 在修订版 `2` 中新增了 `kind`：
+用 `@Revision(n)` 声明当前修订号（未标注默认为 `1`）。下方 `ViewCreated` 在修订号 `2` 中新增了 `kind`：
 
 <!-- sample: platform/view-store/view-store-api/src/main/kotlin/me/ahoo/wow/viewstore/api/view/ViewEvents.kt#view-created -->
 
@@ -99,7 +99,7 @@ data class ViewCreated(
 
 ## 升级旧记录 {#upgrade-the-older-records}
 
-为 `1` 到 `n - 1` 的每个旧修订版提供一个纯函数 `@Upgrade(event = X::class, from = n)`（缺口或重复会在编译期报错）。读取日志加载聚合与分发订阅时，记录会自动逐级升级，业务代码永远只面对最新的 Kotlin 类：
+为 `1` 到 `n - 1` 的每个旧修订号提供一个纯函数 `@Upgrade(event = X::class, from = n)`（缺口或重复会在编译期报错）。读取日志加载聚合与分发订阅时，记录会自动逐级升级，业务代码永远只面对最新的 Kotlin 类：
 
 <!-- sample: platform/view-store/view-store-api/src/main/kotlin/me/ahoo/wow/viewstore/api/view/ViewEvents.kt#view-saved -->
 

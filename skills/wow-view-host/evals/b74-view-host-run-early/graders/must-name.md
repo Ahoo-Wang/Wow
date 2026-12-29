@@ -1,8 +1,8 @@
 ---
 type: regex
-pattern: 'wait\.snapshot\(\)|Wow-Wait'
+pattern: 'WaitPlan\.SNAPSHOT|Hop\.snapshot\(\)|Wow-Wait'
 match: contains
 target: last_message
 ---
 
-The answer names `wait.snapshot()` or the `Wow-Wait` header.
+The answer names `WaitPlan.SNAPSHOT`, `Hop.snapshot()`, or the `Wow-Wait` header.

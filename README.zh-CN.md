@@ -6,7 +6,7 @@
 
 <p align="center"><strong>领域模型即服务（Domain Model as a Service）</strong></p>
 
-<p align="center">用 Kotlin 写一次领域模型，自动获得事件溯源 HTTP API、PostgreSQL / MongoDB 持久化、强类型 TypeScript 客户端、可配置数据工作台与安全 AI 工具——全栈零漂移。</p>
+<p align="center">用 Kotlin 只写你的业务（领域规则、访问权限与想看的数据），直接获得能上线并安全演进多年的事件溯源系统：HTTP API、PostgreSQL / MongoDB 持久化、强类型 TypeScript 客户端、可配置数据工作台与安全 AI 工具——全栈零漂移。</p>
 
 <p align="center">
   <a href="https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202-4EB1BA.svg" alt="License"/></a>
@@ -95,6 +95,7 @@ import { WaitPlan } from '@ahoo-wang/wow-client';
 import { EshopBasketContract } from './generated/basket/index.js';
 import { EshopOrderingContract } from './generated/ordering/index.js';
 
+// `baskets` 为 wow-generator 生成的 BasketCommandClient
 const placed = await baskets.checkoutBasketOwn(
   {},
   {
@@ -115,9 +116,9 @@ const placed = await baskets.checkoutBasketOwn(
 
 Wow 的每一项机制都服务于[宪法](documentation/designs/constitution.md)中的三条核心价值：
 
-- **写（至多一次的原子事实）：** 命令在无锁的单聚合通道内按序执行，凭借请求 ID 唯一键原子追加至 PostgreSQL 或 MongoDB；KSP 编译期生成绑定（协程优先、零运行时反射），租户、归属与访问权限在准入层统一守卫。
-- **传（可靠、可重放的订阅流）：** 事件日志即总线，无需事务外箱或额外消息双写。订阅依托存储租约自动扩缩与接管分区，跨上下文事件经 Kafka 投递。单条“毒丸”失败仅将**出错的那一个聚合隔离挂起（停放）**并记入异常台账（可在 Ops Console 查看与重试），绝不静默跳过事件，也不阻塞同分区其他聚合。
-- **用（一份契约，全栈零漂移）：** 聚合最新状态天然可查询，并受自适应查询舱壁保护。快照、投影、Elasticsearch 检索与 ClickHouse 数据集全部可从日志重建，且自动继承领域模型的租户隔离、访问血缘与字段脱敏规则，贯穿 TypeScript 客户端、视图引擎与 AI 工具。
+- **写（至多一次的原子事实）：** 命令在无锁的单聚合车道内基于最新状态按序执行，原子追加至 PostgreSQL 或 MongoDB；携带同一请求 ID 重试多少次，状态都至多变更一次。KSP 在编译期生成绑定（协程优先、零运行时反射），租户、归属与访问权限在准入层统一守卫。
+- **传（可靠、可重放的订阅流）：** 事件日志即总线，无需事务外箱或额外消息双写。每个订阅从各自检查点起按聚合先后至少一次收到所订事实，Saga 重投时派生命令的请求 ID 保持确定不变。单条“毒丸”失败仅**停放出错的那一个聚合**并记入失败台账（可在 ops 控制台查看与重试），绝不静默跳过事件，也不阻塞同分区其他聚合。
+- **用（一份契约，全栈零漂移）：** 模型说过的不用再写。聚合最新状态天然可查询并受自适应查询舱壁保护；快照、投影、Elasticsearch 检索与 ClickHouse 数据集全部可从日志重建，且自动继承领域模型的租户隔离、访问血缘与字段脱敏规则，贯穿 TypeScript 客户端、视图引擎与 AI 工具。
 
 ## 架构总览
 
@@ -127,7 +128,7 @@ flowchart TB
         MODEL[Kotlin 领域模型] --> KSP[wow-compiler / KSP] --> MAN[(Manifest)]
     end
     subgraph Write["写入与事件日志"]
-        GW[准入 · 身份 · 授权] --> RT[分区路由] --> K[内核 · 无锁单聚合通道] --> LOG[(事件日志<br/>PostgreSQL / MongoDB)]
+        GW[准入 · 身份 · 授权] --> RT[分区路由] --> K[内核 · 无锁单聚合车道] --> LOG[(事件日志<br/>PostgreSQL / MongoDB)]
     end
     subgraph Deliver["订阅层（检查点 · 租约 · 失败停放）"]
         LOG --> SUB[订阅运行时]
@@ -153,10 +154,10 @@ flowchart TB
 
 | 测试场景 | 实测结果 | 说明 |
 | --- | --- | --- |
-| **单节点 PostgreSQL 17**（`pool=32`，开启 Kafka） | **50,259/s** E1 持续写入（`p99 24.7 ms`）· **17,485/s** E3 Saga 链 | 直到 `c=4,096` 并发全程零错误 |
-| **多节点水平扩展**（PG 17，开启 Kafka） | **81,136/s** 三节点轮询负载均衡（`p99 63.2 ms`）· **225,250/s** E1 / **66,322/s** E3 八节点单库上限 | 八节点触达单台 44 vCPU PG 的 WAL 同步上限（约 199k 事件流/秒，应用 CPU 尚余 36% 空闲；分区感知路由） |
+| **单节点 PostgreSQL 17**（`22-vCPU`，`pool=32`，开启 Kafka） | **50,259/s** E1 持续写入（`p99 24.7 ms`）· **17,485/s** E3 Saga 链 | 直到 `c=4,096` 并发全程零错误（8-vCPU PG 下 E1 为 `47,871/s`） |
+| **多节点水平扩展**（PG 17，`pool=32`，开启 Kafka） | **81,136/s** 三节点轮询负载均衡（`p99 63.2 ms`）· **225,250/s** E1 / **66,322/s** E3 八节点单库上限 | 八节点对单台 44 vCPU PG（压测端分区感知路由）触达 WAL 同步上限（约 199k 事件流/秒，应用 CPU 尚余 36% 空闲） |
 | **在线故障切换与租约恢复**（三节点 PG & MongoDB） | `SIGTERM` 优雅下线 **0** 次 Saga 等待超时（`99.997–100%` 成功）· **1.2–1.4 s** 全部 64 个租约恢复 | 覆盖 32 轮稳态与切换实测及 20.1 秒 MongoDB 暂停恢复（`fdbd9dd709`） |
-| **对比 Axon Framework 4**（同配 GCP C3，PG 17，`--no-bus`） | **2.11–2.53×** 写入吞吐 · **2.38–3.21×** Saga 链 · **≥ 6.17–6.50×** 单热点账户 | 交替 W-A-A-W 批次；**单命令堆内存分配减少 54%** |
+| **对比 Axon Framework 4**（同配 GCP C3，PG 17，关闭发布） | **2.11–2.53×** 写入吞吐 · **2.38–3.21×** Saga 链 · **≥ 6.17–6.50×** 单热点账户 | 交替 W-A-A-W 批次；**单命令堆内存分配减少 54%** |
 
 <sub>完整方法、机器配置与原始报告见[性能评测](https://wow.ahoo.me/zh/guide/performance)。透明说明：吞吐与 Axon 对比数据采自构建 `826f205a09`，该版本使用了直连 Reactor Netty 入口（后续已移除并统一走标准 WebFlux；单节点配对验证未见收益，峰值与 Axon 对比未在 WebFlux 路径上重测）；切换与恢复数据采自 `fdbd9dd709`。</sub>
 
@@ -216,6 +217,7 @@ git clone https://github.com/Ahoo-Wang/Wow.git && cd Wow
 | 组件 | 版本 |
 | --- | --- |
 | Java | 构建与运行需 JDK 21+（生产环境推荐 JDK 25） |
+| Gradle | 9+ |
 | Kotlin | 2.3+（构建版本 2.4.21） |
 | KSP | 2.3.14 |
 | Spring Boot | 4.2+（4.2.1） |

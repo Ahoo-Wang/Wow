@@ -122,14 +122,12 @@ export async function loadItem(baseURL: string): Promise<Item> {
 }
 ```
 
-Calling `loadItem(yourApiOrigin)` requires an application server implementing `GET /items/42`, JSON `{"id":"42"}`, and any required authentication/CORS configuration. Generation and type checking do not make that remote request. Catch the returned promise at the application boundary.
-
-For a local runtime check, mock fetch with `Response.json({ id: '42' })`, call the function, assert the final URL and returned ID, and restore fetch in `finally`.
+Calling `loadItem(yourApiOrigin)` expects a server serving `GET /items/42` with JSON `{"id":"42"}` (plus any required auth or CORS headers). Generation and type-checking never make network requests. Handle rejections at your application boundary; for a local unit test, stub `globalThis.fetch` to return `Response.json({ id: '42' })`, assert the requested URL and returned `id`, and restore `fetch` in `finally`.
 
 ## 5. Regenerate and review
 
-Edit the source document and rerun the same command. Review changed models, method signatures and the ownership manifest before accepting the diff. Do not put application code into `src/generated`: files generated again at the same path are overwritten. Unchanged stale owned files can be deleted; modified stale files are preserved. Generation is not an atomic directory transaction, so inspect partial output after a failure.
+When the OpenAPI document changes, rerun the same `generate` command and review the diff before committing. Never edit files inside `src/generated`: regenerating overwrites owned files, deletes unchanged files that are no longer emitted, and leaves locally modified stale files untouched so work is not lost silently (use `--check` in CI to fail on any drift).
 
-Missing methods usually require checking tags and operation IDs, and the warnings of the run name the operations it skipped (`--strict` fails on them); missing return types require checking the success response (`200`, else the lowest other 2xx) and its media type. The method name comes from the operationId (`getItem`); see [method names](../reference/typescript/wow-generator/generated-output#api-client-methods). A schema compiler is not a server validator. No runtime resource is allocated by this caller until it is invoked; the JSON response is consumed on success.
+If an expected method is missing, check the operation's `tags` and `operationId`—warnings name every skipped operation, and `--strict` turns warnings into exit code 4. If a return type is `void`, verify the `200` (or lowest `2xx`) JSON response schema; see [API client methods](../reference/typescript/wow-generator/generated-output#api-client-methods).
 
-See [CLI options](../reference/typescript/wow-generator/cli), [output and regeneration](../reference/typescript/wow-generator/generated-output), and [OpenAPI documents](https://fetcher.ahoo.me/reference/openapi/documents-and-operations), or return to [TypeScript overview](./index.md).
+See [CLI options](../reference/typescript/wow-generator/cli), [Generated output](../reference/typescript/wow-generator/generated-output), and [OpenAPI documents](https://fetcher.ahoo.me/reference/openapi/documents-and-operations), or return to [TypeScript overview](./index.md).

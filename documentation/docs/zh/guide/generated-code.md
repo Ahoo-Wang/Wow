@@ -79,8 +79,8 @@ wow {
 | 成员 | 内容 |
 | --- | --- |
 | `NAME` | 上下文名称 |
-| `<Aggregate>.TYPE`、`<Aggregate>.ref(tenant, id)` | 聚合类型与强类型引用构建器 |
-| `<Aggregate>.Errors.*` | 完整错误码常量（如 `EshopOrderingContract.Order.Errors.WRONG_STATUS`） |
+| `<Aggregate>.QUALIFIED_NAME`、`<Aggregate>.TYPE`、`<Aggregate>.ref(tenant, id)` | `"<context>.<aggregate>"` 完整名（用于 `@OnEvent(aggregates = […])`）、聚合类型与强类型引用构建器 |
+| `<Aggregate>.Errors.*`、`Errors.*` | 聚合级与上下文级完整错误码常量（如 `EshopOrderingContract.Order.Errors.WRONG_STATUS`） |
 | `<Aggregate>.STATE__*` | 状态查询字段常量（引入 `wow-query-api` 时生成） |
 | `Wait.*` | `ACCEPTED`、`COMMITTED`、`SNAPSHOT`、`QUERYABLE` 及 `<PROCESSOR>__<FUNCTION>` 跳点（与 TypeScript 契约一致） |
 

@@ -135,7 +135,7 @@ data class Withdrawn(val amount: Long)
 
 ### 3. 编写状态与聚合 {#_3-write-the-state-and-the-aggregate}
 
-`AccountState` 在纯函数 `onSourcing` 中根据事件演化状态；`Account` 在 `onCommand` 中基于最新状态做出决定，返回事件——若业务规则不满足，则调用 `reject(...)` 抛出声明过的 `@ErrorCode`：
+`AccountState` 在纯函数 `onSourcing` 中根据事件演化状态；`Account` 在 `onCommand` 中基于最新状态做出决定，返回事件——若业务规则不满足，则调用 `reject(...)` 以声明过的 `@ErrorCode` 拒绝命令：
 
 <!-- sample: examples/quickstart/src/main/kotlin/me/ahoo/wow/example/quickstart/Account.kt -->
 
@@ -320,7 +320,7 @@ curl -X POST localhost:8080/bank/account/snapshot/query \
   -d '{"kind":"list","filter":{"op":"gte","field":"state.balance","value":100}}'
 ```
 
-第一条请求返回版本与状态 `{"balance":100,"owner":"Alice"}`；第二条返回符合条件的快照列表。更多过滤、排序、分页与聚合指标见[查询快照](../guide/queries)。接入 PostgreSQL 或 MongoDB 后，这些查询由数据库原生执行（内存后端默认开启内存查询，可通过 `wow.query.memory.enabled: false` 关闭）。
+第一条请求返回聚合状态信封（含 `state`: `{"balance":100,"owner":"Alice"}`、`version`: `2` 及元数据）；第二条在 `list` 下返回符合条件的快照记录。更多过滤、排序、分页与聚合指标见[查询快照](../guide/queries)。接入 PostgreSQL 或 MongoDB 后，这些查询由数据库原生执行（内存后端默认开启内存查询，可通过 `wow.query.memory.enabled: false` 关闭）。
 
 ## 你还免费获得了什么 {#see-what-else-you-got-for-free}
 
@@ -389,4 +389,4 @@ fun main() = runWowLocal {
 - **多模块拆分与老项目接入：** 见[多模块布局与接入已有服务](./existing-project)。
 - **理解核心心智模型：** 阅读[架构总览](../concepts/)与[从模型到视图、数据集与 AI](../concepts/views-datasets-ai)。
 - **部署上线：** 查阅[运行 Wow](../operate/)与 [Kubernetes](../operate/kubernetes)。
-- **示例源码：** 本页对应 [`examples/quickstart`](https://github.com/Ahoo-Wang/Wow/tree/main/examples/quickstart)。在 Wow 仓库之外独立建项目时，请直接使用上方的 `settings.gradle.kts` 与 `build.gradle.kts`，并为 `wow-bom` 与 Spring Boot BOM 之外的可选第三方依赖指定明确版本（例如 `org.springdoc:springdoc-openapi-starter-webflux-ui:3.2.1`）。
+- **示例源码：** 本页对应 [`examples/quickstart`](https://github.com/Ahoo-Wang/Wow/tree/main/examples/quickstart)。在 Wow 仓库之外独立建项目时，请直接使用上方的 `settings.gradle.kts` 与 `build.gradle.kts`，并为 `wow-bom` 与 Spring Boot BOM 之外的可选第三方依赖指定明确版本（例如 `org.springdoc:springdoc-openapi-starter-webflux-ui:3.3.0`）。

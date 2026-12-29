@@ -143,6 +143,7 @@ tasks.test {
 | `service` | 无 | 写入契约的服务名，并由合并后的服务 Manifest 继承 |
 | `context` | 模块内的 `@BoundedContext` | 需要时显式指定所属上下文 |
 | `alignJackson` | `true` | 自动把类路径上的 Jackson 3（`tools.jackson.*`）对齐到 Spring Boot BOM 版本；显式声明 Jackson BOM 时自动退让（[Jackson 升级说明](../operate/upgrades#jackson)） |
+| `detektPurity` | `true` | 模块启用 Detekt 时自动挂载聚合 `decide` 纯度规则（拦截非确定性的时钟或随机数调用） |
 | `queryLeaves` / `schemaOverrides` | 空 | 为自定义序列化类型指定查询路径终止类或自定义 JSON Schema（[查询字段](../guide/generated-code#query-fields)、[Manifest](../guide/manifest#a-type-written-by-a-custom-serializer)） |
 
 ### 4. 配置服务端模块（`catalog-server/build.gradle.kts`） {#_4-configure-the-server-module-catalog-server-build-gradle-kts}
@@ -188,6 +189,7 @@ dependencies {
 | 属性 | 默认值 | 用途 |
 | --- | --- | --- |
 | `manifestBaseline` | `manifest/baseline.json` | 兼容性检查对照的基线文件路径 |
+| `autoInitializeBaseline` | `true` | 本地构建发现基线缺失时自动写出初始 `manifest/baseline.json`（并报错提醒你评审后提交） |
 | `kubernetes { values; namespace }` | 无 | 渲染 `build/wow/k8s/` 所用的部署 values 与命名空间（[配合 Kustomize](../operate/kubernetes#with-kustomize)） |
 | `docker { baseImage; applicationName; javaOpts; appJarPatterns; outputFile }` | JDK 25、分发包名、`-XX:+ExitOnOutOfMemoryError` | 覆盖 `generateWowDockerfile` 的默认镜像参数（[容器镜像](../operate/kubernetes#container-image)） |
 

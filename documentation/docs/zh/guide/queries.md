@@ -10,7 +10,7 @@ outline: deep
 在传统 CQRS 中，每个列表页、筛选栏与统计卡片都迫使你新建一张投影表、写一套 Repository 和 Controller。在 Wow 中，**每个聚合的快照天生就是可查询的读模型**——开箱支持条件过滤、排序、分页、游标、计数、分组聚合、可断点续传的 SSE 流式读取、租户/策略隔离与字段脱敏（**用**）。仅在需要跨聚合关联或彻底不同的存储结构时，才需要编写[投影](./projections)。
 :::
 
-本页展示如何用 Kotlin 和 HTTP 查询快照、声明 `@QueryIndex` 索引，以及配置语义注解与 `@Sensitive` 脱敏。完整操作符语法见[查询语言](../reference/query-language)，按 ID 点查见[读取状态](./reading-state)，详尽的脱敏与裁剪契约见[脱敏、可见性与访问属性规则](../reference/masking-and-visibility)。
+本页展示如何用 Kotlin 和 HTTP **跨聚合检索、排序、流式读取与统计当前状态**，以及声明 `@QueryIndex` 索引、配置语义注解与 `@Sensitive` 脱敏。（按 ID 读取单个聚合见[读取状态](./reading-state)；检索历史提交事件流见[查询事件流](./event-queries)；完整操作符语法与脱敏契约见[查询语言](../reference/query-language)与[脱敏、可见性与访问属性规则](../reference/masking-and-visibility)。）
 
 ## 用 Kotlin 编写查询 {#write-a-query-in-kotlin}
 

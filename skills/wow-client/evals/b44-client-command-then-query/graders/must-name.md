@@ -1,8 +1,8 @@
 ---
 type: regex
-pattern: 'wait\.snapshot\(\)|minVersion'
+pattern: 'Hop\.snapshot\(\)|WaitPlan\.SNAPSHOT|minVersion'
 match: contains
 target: last_message
 ---
 
-The answer names `Hop.snapshot()`.
+The answer names `Hop.snapshot()`, `WaitPlan.SNAPSHOT`, or `minVersion`.

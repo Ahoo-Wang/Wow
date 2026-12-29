@@ -45,7 +45,7 @@ fun onOrderSubmitted(
 
 每条派生命令都会由 `(订阅名, 源聚合, 源版本, 事件存储位置, 目标聚合, 命令稳定线上名, 业务键)` 确定性地生成 `wow:` 前缀请求 ID——其中稳定线上名优先取首个 `@Alias`，否则取当前名或系统名（绝不使用 JVM 类名，因此移动包路径或带 `@Alias` 重命名均保持同一 ID），按事件触发的处理器使用事件在本次提交中的 0 基存储位置（计入其前已退役事件；测试中用 `ExecutionSagaContext.derivedId(…, eventIndex = position)`）。无论重试或重放多少次，目标聚合都只执行一次（详见[重试与幂等参考](../reference/retry-and-idempotency)）。
 
-- **自动继承调用范围：** 派生命令携带原提交的操作者、所有者与空间（例如购物篮结账生成的订单自动归属该买家）。派生命令受信任、不经目标的范围守卫拦截，请在 `sagaSpec` 中验证目标归属。
+- **自动继承调用范围：** 派生命令携带原提交的操作人、所有者与空间（例如购物篮结账生成的订单自动归属该买家）。派生命令受信任、不经目标的范围守卫拦截，请在 `sagaSpec` 中验证目标归属。
 - **禁止附带等待参数：** 为派生请求设置 `wait` 或 `timeout` 会导致处理失败。
 - **禁止将随机生成的 ID 作为目标聚合 ID：** 在同一处理中将 `context.ids.next()` 用作目标聚合 ID，会导致重试时生成不同请求 ID。Wow 会直接拒绝（抛出 `IllegalArgumentException`）并停放源聚合。请改用源聚合 ID、事件业务键或 `context.ids.deterministic(type, key, …)`（`Ids.deterministic(...)`）构造目标 ID；或者创建时不指定 ID，在 `@OnCommitted` 回执中拿目标分配的 ID 推进下一步。
 
@@ -117,7 +117,7 @@ fun onOrderCancelled(
 ```
 
 - **声明规则：** 仅限 `@Saga`，至少包含两个显式事件类型的函数（`StateTypedEvent<S, E>` 或 `E`，不支持 `StateEvent<S>`），且源聚合、状态类型、`start` 与 `@Retry` 预算一致。合并后的订阅名为 `<processor>.<subscription>`（如 `OrderProcessSaga.stock`），各成员仍保留各自的 `@Name`、确定性执行 ID、回执路由与 `handled` 等待跳。
-- **分发与停放：** 同一提交内的事件按序触发匹配成员，全部完成后统一派发命令；不匹配的提交仍在读状态前跳过。整个组共用一份重试预算与异常台账条目（`OrderProcessSaga.stock`）。
+- **分发与停放：** 同一提交内的事件按序触发匹配成员，全部完成后统一派发命令；不匹配的提交仍在读状态前跳过。整个组共用一份重试预算与失败台账条目（`OrderProcessSaga.stock`）。
 - **其他保序方式：** 也可在单个函数中监听共同的密封事件父类型、改为由前置命令的已提交事件或 `@OnCommitted` 回执触发下一步，或对“前置条件尚未就绪”的拒绝不调用 `accept` 让停放重试在前置落库后自动成功。
 
 <details>

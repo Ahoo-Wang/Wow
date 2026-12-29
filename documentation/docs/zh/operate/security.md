@@ -140,7 +140,7 @@ fun serviceRoutes(): ServiceRouteAuthorizer = ServiceRouteAuthorizer.ALLOW_ALL
 
 Wow 内置聚合的系统命令在公开端口上遵循同一规则：定时任务的命令（`POST /<context>/schedule/{id}/wow.schedule.enable-job`、`wow.schedule.reschedule-job` 和 `wow.schedule.disable-job`）以及聚合类型的快照重建（`POST /<context>/<aggregate>/wow.snapshot.rebuild-snapshot`）。除非服务的某个授权器决定它们，公开端口对所有调用方（包括匿名调用方）都拒绝它们（403 `wow.auth.forbidden`），宿主在启动时说明这一点。只管别的事、对不认识的命令不提异议的授权器不会放开它们：决定它们的授权器要说明这一点（`CommandAuthorizer.decidesOperational`）。CoSec 的授权器（`wow.cosec.authorizer.enabled`）决定它们，由策略把它们的动作（[见下文](#action-names)）授予运维人员。网关模式的服务没有 CoSec 授权器，用 `CommandAuthorizer.operational` 给出自己的授权器。公开端口拒绝它们，内部端口对经调用发出的调用方请求也同样拒绝：任务自己的命令、Saga 发出的命令，以及服务自己在内部端口上的调用（如 ops 的）照常发送。聚合的生命周期命令（`wow.lifecycle.*`）作用于聚合本身，与它的领域命令一样授权并检查作用域。
 
-`CommandAuthorizer.operational` 构造决定它们的授权器：它只被问到 Wow 的运维命令（`CommandAction.isOperational`：定时任务的命令、快照重建，以及运维人员对停放条目的操作和对它们的读取，`wow.ledger.*`），对其他动作不提异议。服务身份（`caller.service`）不会被问到：服务之间的调用是受信的，内部端口只把系统命令交给 `wow.callers.<service>.commands` 为它列出的服务。调用方的角色是 `caller.roles`、`caller.hasRole("operator")`，不论由哪个解析器给出：开发调用方取自 `Wow-Roles`，CoSec 的取自主体在请求作用域中的角色，应用自己的解析器放在属性 `Caller.ROLES` 下。服务的其他授权器也会被询问，各管各的事；授权器按框架对命令的了解来区分它们，而不是按名字的前缀。`CommandAction.isSystem` 对每个系统命令为真，生命周期命令也在其中，所以把「只有员工能发」这类规则放在 `isSystem` 上，会连所有者删除自己的聚合也一起挡住；`action.commandIs<ShipOrder>()` 比较命令的类，多个命令共有的标记接口也算：
+`CommandAuthorizer.operational` 构造决定它们的授权器：它只被问到 Wow 的运维命令（`CommandAction.isOperational`：定时任务的命令、快照重建、运维人员对停放条目的操作和对它们的读取 `wow.ledger.*`，以及 `wow.query.DropUnplannedIndexes`、`wow.schedule.RunJob` 和 `wow.schedule.FireTimer`），对其他动作不提异议。服务身份（`caller.service`）不会被问到：服务之间的调用是受信的，内部端口只把系统命令交给 `wow.callers.<service>.commands` 为它列出的服务。调用方的角色是 `caller.roles`、`caller.hasRole("operator")`，不论由哪个解析器给出：开发调用方取自 `Wow-Roles`，CoSec 的取自主体在请求作用域中的角色，应用自己的解析器放在属性 `Caller.ROLES` 下。服务的其他授权器也会被询问，各管各的事；授权器按框架对命令的了解来区分它们，而不是按名字的前缀。`CommandAction.isSystem` 对每个系统命令为真，生命周期命令也在其中，所以把「只有员工能发」这类规则放在 `isSystem` 上，会连所有者删除自己的聚合也一起挡住；`action.commandIs<ShipOrder>()` 比较命令的类，多个命令共有的标记接口也算：
 
 <!-- sample: fragment -->
 
@@ -189,13 +189,14 @@ fun shipping(): CommandAuthorizer = CommandAuthorizer { caller, action ->
 | 对象 | 动作 | 资源 |
 | --- | --- | --- |
 | 命令 | `<context>:<command>`，命令在 Manifest 中列出的名字：`eshop-ordering:CreateOrder`、`shop:wow.lifecycle.DeleteAggregate` | `<aggregate>/<id>`：`order/o-1` |
-| 不带聚合 ID 的命令路由，例如创建或挂载命令 | `<context>:<command>` | `<aggregate>`：`order` |
+| 路径不带聚合 ID 的命令路由（创建命令、挂载或 `@Unaddressed` 命令，以及 `@AggregateId` 写在请求体中的命令） | `<context>:<command>` | `<aggregate>`：`order` |
 | 一个聚合类型的快照重建 | `<context>:wow.snapshot.RebuildSnapshot` | `snapshot/<aggregate>` |
 | 定时任务的命令 | `<context>:wow.schedule.EnableJob` 及其他任务命令 | `schedule/<job>` |
 | 服务路由 | `<context>:<route>`：`analytics-catalog:publications` | `route/<route>`：`route/publications` |
 | 查询或状态路由 | `http:<METHOD>` | 它的路径 |
+| 单服务 `/wow/ops/*` 运维路由（`wow.http.ops.enabled: true`，不在路由映射内） | HTTP 管道：`/wow/ops/…` 上的 `http:<METHOD>`；进程内（`wow.cosec.authorizer.enabled` / `CommandAuthorizer` / `ServiceRouteAuthorizer`）：`<context>:wow.ledger.*`（含 `wow.ledger.Read`）、`<context>:wow.query.DropUnplannedIndexes`、`<context>:wow.schedule.RunJob`、`<context>:wow.schedule.FireTimer`、`wow:ops.subscriptions` | HTTP 管道：`/wow/ops/…`；进程内：`<aggregate>/<id>`（`wow.ledger.*`、`FireTimer`）、`<aggregate>/(none)`（`DropUnplannedIndexes`）、`schedule/<job>`（`RunJob`）、`route/ops.subscriptions` |
 
-不带聚合 ID 的路由把 ID 留给服务端选择，所以它的 HTTP 请求只作用于聚合类型，而进程内的命令作用于它指向的聚合，在服务端选定 ID 之前作用于 `<aggregate>/(none)`：不带 ID 的创建命令在获得 ID 之前就被授权，所以授权器拒绝的请求不会读写存储。这种命令的策略要同时写出带 ID 和不带 ID 的聚合类型。`http:` 动作上的策略从不覆盖命令路由和服务路由：它们处于各自上下文的命名空间。
+路径不带聚合 ID 的路由在 HTTP 路由准入时只按聚合类型 `<aggregate>` 评估，而进程内的命令则按目标聚合 `<aggregate>/<id>` 评估（请求体 `@AggregateId` 字段指明的 ID，或服务端选定创建 ID 之前的 `<aggregate>/(none)`：不带 ID 的创建命令在获得 ID 之前即完成授权，被拒绝的请求不会读写存储）。这类命令的策略都要同时写出带 ID 和不带 ID 的聚合类型。`http:` 动作上的策略从不覆盖命令路由和服务路由：它们处于各自上下文的命名空间。
 
 谁能做什么，由 CoSec 的文档决定：平台的文档、每个应用的文档和每个租户的文档。编写它们请参考 CoSec 的指南，而不是本页：[策略语言](https://cosec.ahoo.me/policies/language)、[角色权限](https://cosec.ahoo.me/policies/role-permissions)、[测试策略](https://cosec.ahoo.me/policies/testing)。
 
@@ -582,7 +583,7 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:orderin
 
 ## 平台角色 {#platform-roles}
 
-平台角色是服务凭其名称授予全平台权力的角色：分析目录的四个角色（`analytics.catalog.admin`、`analytics.catalog.approver`、`analytics.catalog.editor`、`analytics.catalog.viewer`），视图存储的 `view-store.system-writer`（它写每个租户都读的系统视图），ops 服务的 `ops.operator` 与 `ops.viewer`（它们对每个服务、每个租户的停放条目执行操作和读取，见[运维控制台](./ops-console)），以及 CoSec 的跨作用域角色（`wow.cosec.cross-scope.roles`）。身份服务可能允许租户的管理员授予任意名称的角色，所以角色的名称本身证明不了什么：平台角色只对平台租户 `(platform)`（`Caller.PLATFORM_TENANT`）的调用方有效。
+平台角色是服务凭其名称授予全平台权力的角色：分析目录的四个角色（`analytics.catalog.admin`、`analytics.catalog.approver`、`analytics.catalog.editor`、`analytics.catalog.viewer`），视图存储的 `view-store.system-writer`（它写每个租户都读的系统视图），ops 服务的 `ops.operator` 与 `ops.viewer`（它们对每个服务、每个租户的停放条目执行操作和读取，见[ops 服务与控制台](./ops-console)），以及 CoSec 的跨作用域角色（`wow.cosec.cross-scope.roles`）。身份服务可能允许租户的管理员授予任意名称的角色，所以角色的名称本身证明不了什么：平台角色只对平台租户 `(platform)`（`Caller.PLATFORM_TENANT`）的调用方有效。
 
 - **在边缘拒绝。** 别的租户的调用方持有平台角色时，它的请求在每个路由上都答 403 `wow.auth.forbidden`，不论调用方来自哪个调用方解析器，并且在路由读取请求之前。详情说明这条规则（"The caller of tenant acme holds view-store.system-writer, a platform role, which counts only for a caller of tenant (platform)."）。角色被拒绝而不是被丢弃，持有者因此知道原因。
 - **在接收处同样拒绝。** 另一个服务经本服务的命令主题转发来的调用方请求，在本服务的命令接收处按本服务的平台角色判定，与端口上一样：别的租户的调用方持有其中之一时被拒绝，码与详情相同，在本服务准入这个调用方、询问它的授权器之前，经命令的等待答复；止于 `ACCEPTED` 的等待看不到它，命令也不执行。判定的是本服务的平台角色，不论转发服务声明了什么：本服务声明的角色凭它自己的授权器和访问策略授予权力。没有被转发服务标为调用方请求的记录（本服务自己经主题路由的命令也在其中）在那里不按它们判定；这个标记是写入者的一面之词（[限制命令主题](#restrict-the-command-topics)）。服务在内部端口上为之担保的调用方不带角色；服务自己的代码为 `CommandClient` 构造的调用方不按它们判定：这条规则立在调用方进入服务的地方，即它的边缘和接收处。

@@ -32,7 +32,7 @@ description: 为 Wow 添加一个存储后端：存储要实现的 SPI 端口、
 
 前两条在 Wow 自己的后端中各有一个例外，写在 `Store` 的注释里。
 
-存储可以保存日志、快照或两者：Elasticsearch 存储保存快照，从不保存日志。在存储之外，`Sink` 把提交复制到别处（`SinkSpec`），topic 传输在上下文之间传递发布的事件流和命令（`TopicTransportSpec`），查询后端提供某个模型的查询（`:query-tck` 中的 `QueryBackendSpec`、`EventQueryBackendSpec` 和 `DatasetQueryBackendSpec`）。
+存储可以保存日志、快照或两者：Elasticsearch 存储保存快照，从不保存日志。在存储之外，`Sink` 把提交复制到别处（`SinkSpec`），主题传输在上下文之间传递发布的事件流和命令（`TopicTransportSpec`），查询后端提供某个模型的查询（`:query-tck` 中的 `QueryBackendSpec`、`EventQueryBackendSpec` 和 `DatasetQueryBackendSpec`）。
 
 ## 提供者 {#the-provider}
 
@@ -137,7 +137,7 @@ private inner class AcmeIndexes(private val ddl: Ddl) : StoreQueryIndexes {
 
 ## 传输与 Sink 的提供者 {#transport-and-sink-providers}
 
-topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:spi`，`me.ahoo.wow.spi.transport`）打开承载发布事件流、发往其他上下文的命令及其回执的消息代理：它的 `open` 返回一个 `TopicTransport`，即节点使用的 `TopicProducer`、`PartitionedSource` 和 `TopicAdmin`，并且可以在节点就绪后对节点拥有的主题（命令、回执和已发布状态主题）给出警告。`TopicProducer.send` 把每条消息恰好写到它指明的分区（`TopicMessage.partition`，由 Wow 按日志算出），从不写到消息代理客户端按键选出的分区；主题没有该分区时，以 `TransportUnavailableException` 失败，什么都不写。`PartitionedSource.read(topic, partition, from: ReadPosition, until: Long? = null)` 产出 `SourceSignal`（`SourceMessage`、`AdvancedTo`、`SourceGap`），在无法保持连续性时以 `SourceGapException`（`OffsetGapException`、`TruncatedPartitionException`、`RecreatedTopicException`）结束读取（`OffsetGapPolicy` 仅决定 `ReadPosition.Resume` 的保留期缺口）。`SinkProvider`（`me.ahoo.wow.spi.sink`）打开一个目的地的 Sink：`open` 返回一个 `StreamSinks`，每个发布的事件流一个 `Sink`，其订阅命名为 `<processor>.<aggregate>`。`SinkProvider` 打开的每个 `Sink` 收到的都是提交时的原始 `StateEventRecord`（`@Sensitive` 和只写值均未脱敏），因为 Sink 按属主自己的存储对待（与节点用于发布事件流的传输 Sink 不同）；写入外部目的地的第三方 `Sink` 若不自行遮蔽或剔除，就会发布原始值（[脱敏止步之处](../guide/queries#where-masking-stops)）。宿主通过 `ServiceLoader` 从 `META-INF/services/me.ahoo.wow.spi.transport.TransportProvider` 和 `META-INF/services/me.ahoo.wow.spi.sink.SinkProvider` 中找到它们，也会在应用的 bean 中寻找；宿主自己不构建任何消息代理或数据仓库专有的东西。Wow 的 Kafka 传输（`kafka`）和 ClickHouse Sink（`clickhouse`）与其他提供者没有区别。
+主题传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:spi`，`me.ahoo.wow.spi.transport`）打开承载发布事件流、发往其他上下文的命令及其回执的消息代理：它的 `open` 返回一个 `TopicTransport`，即节点使用的 `TopicProducer`、`PartitionedSource` 和 `TopicAdmin`，并且可以在节点就绪后对节点拥有的主题（命令、回执和已发布状态主题）给出警告。`TopicProducer.send` 把每条消息恰好写到它指明的分区（`TopicMessage.partition`，由 Wow 按日志算出），从不写到消息代理客户端按键选出的分区；主题没有该分区时，以 `TransportUnavailableException` 失败，什么都不写。`PartitionedSource.read(topic, partition, from: ReadPosition, until: Long? = null)` 产出 `SourceSignal`（`SourceMessage`、`AdvancedTo`、`SourceGap`），在无法保持连续性时以 `SourceGapException`（`OffsetGapException`、`TruncatedPartitionException`、`RecreatedTopicException`）结束读取（`OffsetGapPolicy` 仅决定 `ReadPosition.Resume` 的保留期缺口）。`SinkProvider`（`me.ahoo.wow.spi.sink`）打开一个目的地的 Sink：`open` 返回一个 `StreamSinks`，每个发布的事件流一个 `Sink`，其订阅命名为 `<processor>.<aggregate>`。`SinkProvider` 打开的每个 `Sink` 收到的都是提交时的原始 `StateEventRecord`（`@Sensitive` 和只写值均未脱敏），因为 Sink 按属主自己的存储对待（与节点用于发布事件流的传输 Sink 不同）；写入外部目的地的第三方 `Sink` 若不自行遮蔽或剔除，就会发布原始值（[脱敏止步之处](../guide/queries#where-masking-stops)）。宿主通过 `ServiceLoader` 从 `META-INF/services/me.ahoo.wow.spi.transport.TransportProvider` 和 `META-INF/services/me.ahoo.wow.spi.sink.SinkProvider` 中找到它们，也会在应用的 bean 中寻找；宿主自己不构建任何消息代理或数据仓库专有的东西。Wow 的 Kafka 传输（`kafka`）和 ClickHouse Sink（`clickhouse`）与其他提供者没有区别。
 
 类型为 `<type>` 的提供者声明它读取的选项（`options`，与存储提供者相同），宿主把 `wow.<type>` 下它声明的键以相对于该前缀的选项交给它（`bootstrap-servers`、`properties.linger.ms`）；没有任何提供者声明的键会使启动失败。由它的 `available` 说明这些键是否配置了它。主题传输只声明自己的选项：每个主题传输都有的设置（`TopicTransportOptions`：`topics.prefix`、`command-intake.enabled`、`ddl`、`topics.partition-refresh-interval`）会与之合并。一个节点最多运行一个传输，并运行所有已配置的 Sink。提供者以 `IllegalArgumentException` 拒绝的设置会使启动失败，并指出对应的键。`TopicTransportSpec` 和 `SinkSpec` 检查提供者只读取它声明的选项。
 
@@ -169,7 +169,7 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 
    这些测试套件带来的是 JUnit 的 API，不是它的引擎：构建要像上面那样在 JUnit Platform 上运行这些 spec，用 `./gradlew test`（或放置它们的那个源码集）运行。
 
-2. **通过 `StoreTck` 运行整个存储。** 给它一个存储的配置，测试工具会通过你的 `StoreProvider` 打开它（按类型经 `ServiceLoader` 找到，和宿主的做法一样），并对存储打开的每个端口运行对应的 spec：存储保存日志时运行 `EventLogSpec`，保存快照时运行 `SnapshotStoreSpec`，只要保存日志就运行控制面（定时器、检查点、租约、失败账本、预留）。不保存日志的存储必须以一个点出它名字的 `UnsupportedOperationException` 拒绝日志和控制面，测试工具会检查这一点。提供者忘记打开或打开错的端口会在这里失败，而以后端自己的类来喂的单端口 spec 看不到这种错误。对 `durable` 的存储，测试工具还检查单个实例显示不出来的东西：每个端口写下的内容，在第一个存储仍然打开时由第二个存储读回，在两者都关闭之后再由第三个存储读回；以更新的格式记录的结构，在每种 `ddl` 下都会被拒绝并点出它的名字，或在启动时，或在每次使用它时。测试工具通过存储读取时间（`StoreConfig.clock`），所以要把 `config.clock` 传给每个读取当前时间的端口。报告以后端的类和端口命名，例如 `PostgresStoreTck > EventLog > ...`。
+2. **通过 `StoreTck` 运行整个存储。** 给它一个存储的配置，测试工具会通过你的 `StoreProvider` 打开它（按类型经 `ServiceLoader` 找到，和宿主的做法一样），并对存储打开的每个端口运行对应的 spec：存储保存日志时运行 `EventLogSpec`，保存快照时运行 `SnapshotStoreSpec`，只要保存日志就运行控制面（定时器、检查点、租约、失败台账、预留）。不保存日志的存储必须以一个点出它名字的 `UnsupportedOperationException` 拒绝日志和控制面，测试工具会检查这一点。提供者忘记打开或打开错的端口会在这里失败，而以后端自己的类来喂的单端口 spec 看不到这种错误。对 `durable` 的存储，测试工具还检查单个实例显示不出来的东西：每个端口写下的内容，在第一个存储仍然打开时由第二个存储读回，在两者都关闭之后再由第三个存储读回；以更新的格式记录的结构，在每种 `ddl` 下都会被拒绝并点出它的名字，或在启动时，或在每次使用它时。测试工具通过存储读取时间（`StoreConfig.clock`），所以要把 `config.clock` 传给每个读取当前时间的端口。报告以后端的类和端口命名，例如 `PostgresStoreTck > EventLog > ...`。
 
    <!-- sample: fragment -->
 
@@ -283,6 +283,8 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 | `DatasetQueryBackendSpec` | `wow-query-tck` | `createDatasetBindings()`、`createTable(table)` | `semanticDivergences`、`matrixColumn`、`storesInfiniteTimes`、`storesNonFiniteDecimals` |
 | `AccessFilterSpec` | `wow-query-tck` | `store(type, records)`、`binding(type)` | `keepsUnstamped` |
 | `DatasetAccessSpec` | `wow-query-tck` | `createDatasetBindings()`、`createTable(table)`、`storeAccess(…)` | |
+| `DatasetAccessSourcesSpec` | `wow-query-tck` | `createDatasetBindings()`、`createTable(table)` | |
+| `QueryIndexManagementSpec` | `wow-query-tck` | `queries(ddl)`、`holdBuild()`、`holdWrites()`、`interrupt(name)`、`operatorIndex()`、`indexNames()`、`identity(name)` | `sameSpecification(name)`、`heldWritesBound` |
 | `RemovedSnapshotTableSpec` | `wow-query-tck` | `open(ddl)`、`openUnused()`、`structures(unused)`、`recordLater(unused)`、`remove(type)`、`record(type)`：表的记录，按其存储的样子 | `refusing` |
 
 三个查询 spec 的最后是后端矩阵的各行：每行是一个每个后端都应同样回答的查询。每个单元格给出该行期望的回答：对每个后端都相同，或者在回答取决于存储所说的事实时，从后端自己的 binding 或 `semanticDivergences` 读出（例如字段的 `SORT` binding 说 `indexed == false` 时，没有索引领头的排序会被拒绝；不能规划 OR 之下的搜索的存储声明 `SnapshotMatrixCases.SEARCH_UNDER_OR_REFUSED`）。`matrixColumn` 仅在 `QueryBackendSpec` 与 `DatasetQueryBackendSpec` 中标识 Wow 自己的后端，用于对照仓库内查询语言参考表的舍入声明；你的后端保持默认的类名即可，参考表校验会跳过，而矩阵的每一行仍会运行并必须通过。

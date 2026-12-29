@@ -17,7 +17,7 @@ description: 按角色划分的七条 Wow 文档阅读路径，每条给出最�
 
 ## 用 Kotlin 构建服务 {#building-a-service-in-kotlin}
 
-1. [快速开始](./quickstart)，或[多模块布局与接入已有服务](./existing-project)。
+1. [快速开始](./quickstart)、[端到端教程](./tutorial)，或[多模块布局与接入已有服务](./existing-project)。
 2. [开发指南](../guide/)：聚合与业务拒绝、Saga、投影、查询、归属与访问策略、测试与 Spring Boot 宿主。
 3. [Agent Skills](./skills)：借助 `wow-develop` 让编程 Agent 遵循 Wow 10 规范并自动验证改动。
 

@@ -5,7 +5,7 @@ title: 领域模型即服务
 hero:
   name: "Wow"
   text: "领域模型即服务"
-  tagline: "用 Kotlin 写一次领域模型，自动获得事件溯源 API、读模型、强类型 TypeScript 客户端、可配置数据工作台与安全 AI 工具——全栈零漂移。"
+  tagline: "用 Kotlin 只写你的业务领域，直接获得能上线并安全演进多年的事件溯源系统：API、读模型、强类型 TypeScript 客户端、可配置数据工作台与安全 AI 工具。"
   image:
     src: /images/logo.svg
     alt: Wow
@@ -43,9 +43,9 @@ features:
   icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>'
   details: "租户、归属、访问策略与字段脱敏声明一次，贯穿写入、查询、ClickHouse 数据集、AI 工具与七个 Agent Skills 一致执行。"
   link: /zh/typescript/ai-tools
-- title: 单聚合异常停放与实测性能
+- title: 单聚合停放与实测性能
   icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>'
-  details: "毒丸故障仅隔离挂起出错的那一个聚合，由 Ops 控制台统一处置；GCP C3 实测单节点持续 50k+/s，八节点触达单 PG 225k/s 上限。"
+  details: "毒丸故障仅停放出错的那一个聚合，记入失败台账并由 ops 控制台统一处置；GCP C3 实测单节点持续 50k+/s，八节点触达单 PG 225k/s 上限。"
   link: /zh/guide/performance
 ---
 
@@ -101,6 +101,7 @@ import { WaitPlan } from '@ahoo-wang/wow-client';
 import { EshopBasketContract } from './generated/basket/index.js';
 import { EshopOrderingContract } from './generated/ordering/index.js';
 
+// `baskets` 为 wow-generator 生成的 BasketCommandClient
 const placed = await baskets.checkoutBasketOwn(
   {},
   {

@@ -82,7 +82,7 @@ pnpm add @ahoo-wang/fetcher @ahoo-wang/fetcher-eventstream \
 | `view_query` | 只读 | 读取已挂载视图的数据行、汇总或聚合结果 |
 | `field_lookup_values` | 只读 | 查询字段可用的枚举选项或远程引用标签 |
 | `view_explore` | 草稿 / 界面 | 在当前工作台上调整筛选、排序、列、下钻或临时分析，不改动已保存的视图 |
-| `view_export` | 需确认 | 经用户确认后，调用宿主 `onExportCsv` 回调导出当前视图的数据行 |
+| `view_export` | 需确认 | 经用户确认后，调用宿主 `onExportCsv` 回调导出当前视图的数据行（配置了 `onExportCsv` 时注册） |
 | `dashboard_control` | 只读 / 草稿 | 读取仪表盘筛选与面板；开启 `allowDashboardDraftEdit` 后可编辑仪表盘草稿（保存仍需走 `view_manage`） |
 | `view_manage` | 写入（默认关） | 保存、重命名、分享、删除视图或处理保存冲突（需开启 `viewManagePolicy.enabled: true`；共享与系统视图另有独立开关） |
 | `form_inspect` | 只读 | 读取当前打开的宿主表单字段、约束、修改标记与校验状态 |
@@ -97,9 +97,9 @@ pnpm add @ahoo-wang/fetcher @ahoo-wang/fetcher-eventstream \
 | 档位 | 包含的工具 |
 | --- | --- |
 | `'readonly'` | 仅只读发现、查看与查询（`catalog_discover`、`field_lookup_values`、`view_inspect`、`view_query`、只读 `dashboard_control`；`/client` 仅含只读工具） |
-| `'analyst'` | `'readonly'` + `view_explore` + 可编辑草稿的 `dashboard_control` + `view_export`（配置了 `onExportCsv` 时）+ `view_manage`（开启策略时） |
-| `'operator'` | `'readonly'` + `view_explore` + `view_export` + `form_inspect` + `form_prefill` + 各自策略显式设置 `enabled: true` 的写入工具 |
-| `'full'` | 包含全部工具并开启仪表盘草稿编辑；所有写入工具仍必须各自显式设置 `enabled: true` |
+| `'analyst'` | `'readonly'` + `view_explore` + 可编辑草稿的 `dashboard_control` + `view_export`（配置了 `onExportCsv` 时）+ `view_manage`（开启 `viewManagePolicy.enabled: true` 时）；`/client` 仅含只读工具 |
+| `'operator'` | `'readonly'` + `view_explore` + `view_export`（配置了 `onExportCsv` 时）+ `form_inspect` + `form_prefill` + 各自策略显式设置 `enabled: true` 的写入工具（含 `/client` 的 `wow_command_execute` 与 `wow_service_route`） |
+| `'full'` | `'operator'` + 可编辑草稿的 `dashboard_control`；所有写入工具仍必须各自显式设置 `enabled: true` |
 
 ## 宿主必须做到什么 {#what-the-host-must-do}
 
@@ -117,7 +117,10 @@ pnpm add @ahoo-wang/fetcher @ahoo-wang/fetcher-eventstream \
 
 ```ts
 import { Fetcher } from '@ahoo-wang/fetcher';
-import type { ToolJsonObject } from '@ahoo-wang/wow-ai-tools';
+import type {
+  ToolConfirmationPrompt,
+  ToolJsonObject,
+} from '@ahoo-wang/wow-ai-tools';
 import {
   createWowClientTools,
   runWowToolWithApproval,
@@ -175,7 +178,9 @@ export async function invokeTool(
   );
 }
 
-declare function askUser(prompt: unknown): Promise<boolean>;
+declare function askUser(
+  prompt: ToolConfirmationPrompt | null,
+): Promise<boolean>;
 ```
 
 ## 模式二：在浏览器应用中嵌入视图引擎 AI 助手 {#mode-2-in-app-react-copilot-over-view-engine}
@@ -185,7 +190,7 @@ declare function askUser(prompt: unknown): Promise<boolean>;
 `ToolRegistryProvider` 会自动接入视图引擎中立的 `ViewSurfaceHostContext`：已挂载的工作台、嵌入视图、仪表盘与操作对话框无需手写胶水代码就会自动注册。
 
 ```tsx
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   createViewToolRegistry,
   ToolRegistryProvider,
@@ -193,10 +198,9 @@ import {
 import type { WowViewApp } from '@ahoo-wang/wow-view-engine/ui';
 import { ViewHost } from '@ahoo-wang/wow-view-engine/ui/workbench';
 
-// 每个应用实例创建一个登记表（切勿在 SSR 中做成全局单例）。
-const registry = createViewToolRegistry();
-
 export function AppShell({ app, children }: { app: WowViewApp; children: ReactNode }) {
+  // 每个应用实例创建一个登记表（切勿在 SSR 中做成全局单例）。
+  const [registry] = useState(() => createViewToolRegistry());
   return (
     <ToolRegistryProvider registry={registry}>
       <ViewHost app={app}>{children}</ViewHost>

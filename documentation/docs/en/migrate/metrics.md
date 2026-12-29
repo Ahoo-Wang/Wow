@@ -20,7 +20,7 @@ Three structural changes govern the new naming:
 | `wow.operation`, `component=command_handler`, `operation=handle` | `context`, `aggregate`, `outcome`, `exception` | `wow.command.duration` (`wow.context`, `wow.aggregate.name`, `wow.outcome`); pre-kernel refusals: `wow.command.refusals` (`error.type`); aggregate rejections: `wow.command.rejections` (`error.type` = rejection code) |
 | `wow.operation`, `component=event_store`, `operation=append` | `context`, `aggregate`, `outcome` | Included in `wow.command.duration`; queued appends: `wow.log.append_queue.depth` |
 | `wow.operation`, `component=event_store`, `operation=last` or `single` | `context`, `aggregate` | `wow.state_cache.lookups` (`wow.outcome=miss` reads the store), `wow.log.tail.reads` |
-| `wow.operation`, `component=snapshot_store`, `operation=save` or `load` | `context`, `aggregate` | Saving: `wow.subscription.lag` and `wow.subscription.backlog` for `wow.snapshot`; loading: `wow.state_cache.lookups` |
+| `wow.operation`, `component=snapshot_store`, `operation=save` or `load` | `context`, `aggregate` | Saving: `wow.subscription.lag` and `wow.subscription.backlog` for `wow.snapshot`; loading: `wow.state_cache.lookups` and `wow.snapshot.load.duration` |
 | `wow.operation`, `component=snapshot_strategy` | `context`, `aggregate` | No equivalent: snapshots run as a standard subscription |
 | `wow.operation`, `component=domain_event_handler`, `projection_handler`, `stateless_saga_handler`, or `snapshot_handler`, `operation=handle` | `processor`, `subscriber`, `outcome`, `exception` | `wow.subscription.lag` (`wow.subscription`); failures: `wow.subscription.parked.notices` and `wow.subscription.parked.aggregates` |
 | `wow.operation`, `operation=send` or `send_if_subscribed` (the buses) | `component`, `message` | Commands: `wow.command.duration`, `wow.command.forward.failures`; events: no metric, trace via `send <topic>` span |
@@ -31,7 +31,7 @@ Three structural changes govern the new naming:
 | `wow.batch.write`, `wow.batch.write.items`, `wow.batch.queue.wait` | `coordinator`, `lane`, `window` | No equivalent: append queuing is internal; monitor `wow.log.append_queue.depth` and `wow.command.duration` |
 | `wow.batch.admission.rejected` | `coordinator`, `reason` | `wow.command.refusals` with `error.type=wow.command.busy` |
 | `wow.batch.close`, `wow.batch.coordinator.failed` | `coordinator` | No equivalent: monitor node health at `/actuator/health/wow` |
-| `wow.query` | `context`, `aggregate`, `outcome` | `wow.query.duration` (`wow.context`, `wow.aggregate.name`, `wow.query.type`, `wow.outcome`) |
+| `wow.query` | `context`, `aggregate`, `outcome` | `wow.query.duration` (`wow.context`, `wow.aggregate.name`, `wow.query.type`, `wow.outcome`); dataset queries: `wow.query.dataset.duration` (`wow.context`, `wow.dataset`, `wow.query.type`, `wow.outcome`) |
 | `wow.query.rows` | `context`, `aggregate` | No equivalent |
 | `wow.query.schema.refresh`, `wow.query.schema.version.changes` | | No equivalent |
 

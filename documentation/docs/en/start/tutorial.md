@@ -189,6 +189,7 @@ import { WaitPlan } from '@ahoo-wang/wow-client';
 import { EshopBasketContract } from './generated/basket/index.js';
 import { EshopOrderingContract } from './generated/ordering/index.js';
 
+// `baskets` is a generated BasketCommandClient
 const placed = await baskets.checkoutBasketOwn(
   {},
   {

@@ -39,6 +39,8 @@ The components:
 | `sinks` | Never | Present when the node runs sinks: a sink failed startup preparation, has tables whose `wow_catalog` rows could not be written (naming the sink, the tables, and either the missing columns or the failure's exception class; a database without `wow_catalog` stays `UP`), or has a superseded `_state_flat` view lacking columns expected by this version (naming the view and the missing columns; not part of readiness) |
 | `queries` | Never | Present when the node queries stores or serves datasets: a store's last adaptive query limit evaluation failed (`evaluationFailures` and `lastEvaluationFailure`, class name only) or a `QueryDatasets` listener failed during commit (`datasetCommitFailures` and `failedDatasetCommits`, dataset name to failure class name); returns to `UP` once a subsequent evaluation or commit succeeds. When a `QueryObserver` throws, `observerFailures` and `lastObserverFailure` (class name only) are also listed in details without changing status |
 | `executor` | | The executor runs at `saturation` (90 %) of its in-flight bound, or a context has failed `accepted` commands waiting to write the failure ledger (`accepted.waitingForLedger > 0`) or dropped past the pending limit (`accepted.overflow > 0`) |
+| `wowDatasetCatalog` | Never fails readiness (`OUT_OF_SERVICE` while initial catalog sync is pending; `DOWN` beside `wow` if polls fail before initial sync with no LKG snapshot) | Separate Actuator component beside `wow` (not inside `/actuator/health/wow`) when `wow.query.dataset.catalog.enabled: true`: polls fail while already synced or serving a last-known-good (LKG) snapshot (`degraded=catalog-unreachable`; `UP` once synced) |
+| `queryIndexes` | Part of readiness (`/actuator/health/readiness`) when the host manages query indexes under `ddl: auto`: any planned query index is still missing, invalid, building in the background, or refused ([Query indexes](./ops-console#query-indexes)) | (Counts `unplanned` indexes without failing readiness) |
 | `liveness` | The node is stuck for `wow.health.liveness.stall-timeout` (3 min): its dispatcher does not tick, the threads of its backends' driver calls run nothing, a reconcile of its partitions finishes no step, or commands in flight do not finish while every log answers. A node that is starting fails it only when a reconcile of its partitions has finished no step for that long, a call that never returns (a store call that fails is a step, and fails the start instead), with `stalled: reconcile`, the `group` and `stalledMillis`. Or the node met a [fatal error](#fatal-errors), or one of its loops ended ([below](#a-loop-that-ends)): then until the process ends. This alone fails liveness | |
 
 A degraded component does not change a group's status: it is there to be seen and alerted on (`sinks` included, which never fails readiness). Liveness never fails for a storage outage or while the node drains, so an outage does not restart every node at once. The node samples what a probe must not wait for (the logs' heads, the subscriptions' lag, the parked entries) every `wow.node.sample-interval` (10 s), so a probe answers at once. One sample serves the health and the gauges alike, each subscription by its group and name: every context's `snapshot` subscription is its own, with its own parked count, up to `wow.node.max-parked`.
@@ -75,12 +77,12 @@ Put `wow-observability` on the class path. The spans go through the application'
 | Stage | Span |
 | --- | --- |
 | Admission | `admit <context>.<aggregate>`, an internal span, the child of the request's server span |
-| Execution, decision, append | `execute`, `decide`, `append <context>.<aggregate>` |
+| Execution, decision, append | `execute <context>.<aggregate>`, `decide <context>.<aggregate>`, `append <context>.<aggregate>` |
 | A subscription handling an entry of the log | `handle <subscription>`; none for an entry its filter passes over |
 | A subscription handling a message of a topic | `process <topic>`, a consumer span |
 | A timer firing | `fire <command type>` |
-| A query | A span per query |
-| A Kafka send | A producer span per send |
+| A query | `query <context>.<aggregate>` (for a dataset query: `query <context>.<dataset>`) |
+| A Kafka send | `send <topic>`, a producer span per send |
 
 The spans carry the context, aggregate, tenant, command and subscription as attributes (`wow.context`, `wow.aggregate.name`, `wow.tenant.id`, `wow.command.name`, `wow.subscription`, …), so a trace follows a command through its sagas across services. A failure is on its span by its class alone; its message and stack trace stay in the node's log ([Observability](../reference/observability#spans)).
 
@@ -107,7 +109,7 @@ The spans carry the context, aggregate, tenant, command and subscription as attr
 | `wow.reservation.losses` | Counter | Unique keys a commit reserved and no longer holds; each parks its aggregate under `wow.reservation` |
 | `wow.timer.delay` | Timer | How late a timer fires after its due time |
 | `wow.timer.overdue` | Gauge | How long, in seconds, the oldest due timer this node could read has waited to be sent (including retries in backoff), 0 while none is overdue and reads succeed |
-| `wow.query.duration` | Timer | A query, from its admission to its end |
+| `wow.query.duration` | Timer | A snapshot or event query, from its admission to its end (dataset queries: `wow.query.dataset.duration`) |
 | `wow.query.limit.current` | Gauge | A store's current bound on concurrent queries |
 | `wow.subscription.offset.gaps` | Counter | Offset gaps on another context's topic ([Kafka](./kafka#reading-other-contexts-streams)) |
 | `wow.subscription.trimmed.starts` | Counter | Partitions of a topic whose first read started past records already deleted, no offset gap ([Kafka](./kafka#reading-other-contexts-streams)) |

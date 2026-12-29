@@ -39,6 +39,8 @@ outline: deep
 | `sinks` | 从不 | 节点运行 Sink 时出现：某个 Sink 启动准备失败，有表的 `wow_catalog` 行未能写入（列出 Sink、表以及缺少的列或失败的异常类名；没有 `wow_catalog` 的数据库保持 `UP`），或者被更新写入者替换的 `_state_flat` 视图缺少当前版本期望的列（列出视图与缺少的列；不计入就绪检查） |
 | `queries` | 从不 | 节点提供存储查询或数据集服务时出现：某个存储最近一次自适应查询上限评估失败（`evaluationFailures` 与 `lastEvaluationFailure`，仅异常类名），或某个 `QueryDatasets` 监听器在提交阶段失败（`datasetCommitFailures` 与 `failedDatasetCommits`，数据集名映射到异常类名）；下一次评估或提交成功后恢复 `UP`。若 `QueryObserver` 抛出异常，详情中还会列出 `observerFailures` 与 `lastObserverFailure`（仅异常类名），不改变状态 |
 | `executor` | | 执行器的在途量达到其上限的 `saturation`（90%），或者某个上下文有失败的 `accepted` 命令正在等待写入失败台账（`accepted.waitingForLedger > 0`），或因超出待写上限而丢失（`accepted.overflow > 0`） |
+| `wowDatasetCatalog` | 从不让就绪检查失败（首次目录同步未完成前为 `OUT_OF_SERVICE`；首次同步前轮询失败且无 LKG 快照时在与 `wow` 并列的独立组件上为 `DOWN`） | 开启 `wow.query.dataset.catalog.enabled: true` 时作为独立 Actuator 组件与 `wow` 并列暴露（不在 `/actuator/health/wow` 内）：已完成同步或正在以最近一次可用快照（LKG）提供服务期间轮询失败（`degraded=catalog-unreachable`；同步正常后为 `UP`） |
+| `queryIndexes` | 宿主在 `ddl: auto` 下管理查询索引时计入就绪检查（`/actuator/health/readiness`）：任一计划查询索引缺失、无效、正在后台构建或构建被拒（[查询索引](./ops-console#query-indexes)） | （统计 `unplanned` 废弃索引数量，不阻塞就绪） |
 | `liveness` | 节点卡住超过 `wow.health.liveness.stall-timeout`（3 分钟）：它的调度器没有运转，后端驱动调用的线程什么也不运行，分区的一次协调没有完成任何一步，或者在每个日志都有响应的情况下在途的命令没有完成。正在启动的节点只在它分区的一次调和这么久没有完成任何一步时失败，也就是一次永不返回的调用（失败的存储调用算一步，它让启动失败），详情为 `stalled: reconcile`、`group` 和 `stalledMillis`。或者节点遇到了[致命错误](#fatal-errors)，或者它的某个循环结束了（[见下文](#a-loop-that-ends)）：此后直到进程结束。只有这一项会让存活探针失败 | |
 
 降级的组件不会改变分组的状态：它的作用是让人看到并据此报警（包括 `sinks`，它从不让就绪探针失败）。存活探针从不因存储故障而失败，节点排空期间也不会失败，所以一次故障不会让所有节点同时重启。探针不能等待的东西（日志的头部、订阅的落后量、停放的条目），节点每隔 `wow.node.sample-interval`（10 秒）采样一次，所以探针能立即得到回答。同一次采样同时供健康与 gauge 使用，每个订阅按它的组和名字区分：每个上下文的 `snapshot` 订阅各自独立，有自己的停放计数，最多计到 `wow.node.max-parked`。
@@ -75,12 +77,12 @@ outline: deep
 | 阶段 | Span |
 | --- | --- |
 | 准入 | `admit <context>.<aggregate>`，一个 internal span，是请求的 server span 的子 Span |
-| 执行、决定、追加 | `execute`、`decide`、`append <context>.<aggregate>` |
+| 执行、决定、追加 | `execute <context>.<aggregate>`、`decide <context>.<aggregate>`、`append <context>.<aggregate>` |
 | 订阅处理日志的一个条目 | `handle <subscription>`；订阅的过滤条件跳过的条目没有 |
 | 订阅处理主题的一条消息 | `process <topic>`，一个 consumer span |
 | 定时器触发 | `fire <command type>` |
-| 查询 | 每个查询一个 span |
-| Kafka 发送 | 每次发送一个 producer span |
+| 查询 | `query <context>.<aggregate>`（数据集查询为 `query <context>.<dataset>`） |
+| Kafka 发送 | `send <topic>`，每次发送一个 producer span |
 
 span 以属性的形式带着上下文、聚合、租户、命令和订阅（`wow.context`、`wow.aggregate.name`、`wow.tenant.id`、`wow.command.name`、`wow.subscription` 等），所以一条追踪可以跨服务跟随一条命令经过它的 Saga。失败只以它的类名记录在 Span 上；它的消息和堆栈留在节点的日志中（[可观测性](../reference/observability#spans)）。
 
@@ -107,7 +109,7 @@ span 以属性的形式带着上下文、聚合、租户、命令和订阅（`wo
 | `wow.reservation.losses` | Counter | 某次提交预留了、现在却已不再持有的唯一键；每个都会让它的聚合停放在 `wow.reservation` 下 |
 | `wow.timer.delay` | Timer | 定时器在到期时间之后延迟多久触发 |
 | `wow.timer.overdue` | Gauge | 本节点能读到的最早到期定时器已等待发送多少秒（含退避重试中的定时器），读正常且没有逾期的则为 0 |
-| `wow.query.duration` | Timer | 一个查询，从准入到结束 |
+| `wow.query.duration` | Timer | 快照或事件查询从准入到结束的耗时（数据集查询为 `wow.query.dataset.duration`） |
 | `wow.query.limit.current` | Gauge | 存储当前的并发查询上限 |
 | `wow.subscription.offset.gaps` | Counter | 另一个上下文主题上的偏移量缺口（[Kafka](./kafka#reading-other-contexts-streams)） |
 | `wow.subscription.trimmed.starts` | Counter | 第一次读主题时，从已删除的记录之后开始的分区数，不算偏移量缺口（[Kafka](./kafka#reading-other-contexts-streams)） |

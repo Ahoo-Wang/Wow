@@ -6,7 +6,7 @@ outline: deep
 
 # Test Domain Code
 
-With most frameworks, testing business logic means booting Spring, wiring mocks, or spinning up containers just to verify a state transition. Wow's `wow-test` DSL runs your domain **directly on the real kernel with an in-memory log** in milliseconds — checking event determinism, state purity, Manifest schema conformance, and saga idempotency automatically on every test run.
+With most frameworks, testing business logic means booting Spring, wiring mocks, or spinning up containers just to verify a state transition. Wow's `wow-test` DSL runs your domain **directly on the real kernel with an in-memory log** in milliseconds — checking event determinism, state purity, Manifest schema conformance, and saga idempotency automatically on every test run. Use this page for fast in-memory domain tests; to test HTTP routes, Spring wiring, and real database or broker containers, see [Test a Service](./testing-services).
 
 For the exhaustive step and expectation API tables across every spec, see [Test DSL Reference](../reference/test-dsl).
 

@@ -168,7 +168,7 @@ fun onEvent(event: StateEvent<OrderState>) {
 }
 ```
 
-若投影处理某个订单时持续失败，Wow 重试后仅**隔离停放该单个订单**并记入异常台账，其他订单照常处理（[投影](../guide/projections)）。因为投影源自事件日志，摘要表随时可以清空并从头重建。
+若投影处理某个订单时持续失败，Wow 重试后仅**停放该单个订单**并记入失败台账，其他订单照常处理（[投影](../guide/projections)）。因为投影源自事件日志，摘要表随时可以清空并从头重建。
 
 直接通过快照路由查询 Alice 已支付的订单：
 
@@ -189,6 +189,7 @@ import { WaitPlan } from '@ahoo-wang/wow-client';
 import { EshopBasketContract } from './generated/basket/index.js';
 import { EshopOrderingContract } from './generated/ordering/index.js';
 
+// `baskets` 为自动生成的 BasketCommandClient
 const placed = await baskets.checkoutBasketOwn(
   {},
   {

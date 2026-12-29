@@ -6,7 +6,7 @@ outline: deep
 
 # 查询事件流
 
-无需构建定制 ETL 或专门的审计投影表，直接基于事件日志即可回答聚合时间线、“谁在何时改了什么”以及按事件维度的统计分析。除快照外，每个聚合类型都会自动提供第二个查询模型 `events`，沿用与快照完全一致的统一查询语言（[查询快照](./queries)），同时开箱强制执行当前调用方可见性与 `@Sensitive` 脱敏。
+无需构建定制 ETL 或专门的审计投影表，直接基于事件日志即可回答聚合时间线、“谁在何时改了什么”以及按事件维度的统计分析。除检索当前状态的快照查询（[查询快照](./queries)）和单聚合状态/轨迹点查（[读取状态](./reading-state)）外，每个聚合类型都会自动提供 `events` 查询模型，沿用统一的[查询语言](../reference/query-language)，同时强制执行当前调用方可见性与 `@Sensitive` 脱敏。
 
 ## 每次提交一行 {#one-row-per-commit}
 
@@ -56,11 +56,11 @@ perEvent.values().map { it["event"].asString() to it["n"].asLong() }.assert().co
 - **事件条件过滤：** 在 `events` 上使用 `element-match`——只要提交中存在任一事件满足谓词即命中（谓词字段相对于事件本身书写，如 `name` 或事件体字段）。
 - **逐事件分析：** 先通过 `"elements":[{"path":"events"}]` 展开事件，使每个事件独立成行，再执行 `groupBy` 与 `metrics`。因单次提交可能包含多个事件，不展开即对事件字段计算指标会被拒绝。
 
-事件演进、开放对象与脱敏在事件查询中的规则（另见[Schema 与序列化](../reference/schema-and-serialization)与[脱敏与可见性](../reference/masking-and-visibility)）：
+事件演进与字段脱敏在 `events` 查询中的规则：
 
-- **升级读取与原始体过滤限制：** 返回的事件会自动升级到当前修订号；但日志中存储的是写入时的原始事件体，因此只要声明某事件体字段的事件里存在修订号大于 `1` 的事件，该字段就不支持过滤、排序、分组和指标计算（`UNSUPPORTED_CAPABILITY`），对声明同名字段的其他事件同样适用。已在使用这些字段的客户端和已保存视图会在提升修订号的该版本起被拒绝；`checkWowManifest` 保持该变更为兼容并在首次提升时告警，列出受影响的字段及共享这些字段的其他事件（[提升修订版](./event-evolution#raise-the-revision)）。若需继续对这些字段执行过滤、排序或统计分析，请改用[投影](./projections)或[数据集](./datasets)。
+- **升级读取与原始体过滤限制：** 返回的事件会自动升级到当前修订号；但日志中存储的是写入时的原始事件体，因此只要声明某事件体字段的事件里存在修订号大于 `1` 的事件，该字段就不支持过滤、排序、分组和指标计算（`UNSUPPORTED_CAPABILITY`），对声明同名字段的其他事件同样适用。已在使用这些字段的客户端和已保存视图会在提升修订号的该版本起被拒绝；`checkWowManifest` 保持该变更为兼容并在首次提升时告警，列出受影响的字段及共享这些字段的其他事件（[提升修订号](./event-evolution#raise-the-revision)）。若需继续对这些字段执行过滤、排序或统计分析，请改用[投影](./projections)或[数据集](./datasets)。
 - **按事件限定字段与开放结构：** 对事件体字段执行过滤、分组、聚合或数组展开时，仅作用于本节点 Manifest 已知修订号下声明了该字段的事件。Map、未知形态值或自由对象（`{"type": "object"}`，即 `ObjectNode`）下的路径视为已声明（整个事件体本身为自由对象的未描述事件则不声明任何字段），但开放路径类型未封闭，即使其他事件声明了该路径类型，所有存储均拒绝在其上执行比较、排序、分组或存在性检查（`UNSUPPORTED_CAPABILITY`），列表读取仍照实返回存储值。未知事件、高于 Manifest 修订号的事件（`body` 返回 `null`）及不再声明该字段的旧修订按无此字段处理：`eq`/范围/字符串运算符不匹配，`ne`/`not-in`/`is-null`/`not-exists` 匹配，`groupBy`/`sum`/`avg` 仅统计声明该字段的事件（`null`/`missingKey` 仅含其中无值者），多字段 `search` 仅在声明各字段的事件内检索对应字段。对展开后的事件计数会计入全部事件。
-- **按最严事件脱敏：** 每个事件的 `body` 按自身 schema 脱敏（两个事件甚至可对同名字段采用不同脱敏规则）。对共享字段的过滤与分组遵循所有声明事件中的最严保护级别：任一事件标为 `CONFIDENTIAL` 则全部禁止比较；若一方标为 `DISPLAY` 而另一方未标注，仅在开启 `wow.query.sensitivity.display-comparable: true` 时允许比较，且两方均禁止分组。
+- **按最严事件脱敏：** 每个事件的 `body` 按自身 schema 脱敏（两个事件甚至可对同名字段采用不同脱敏规则）。对共享字段的过滤与分组遵循所有声明事件中的最严保护级别：任一事件标为 `CONFIDENTIAL` 则全部禁止比较；若一方标为 `DISPLAY` 而另一方未标注，仅在开启 `wow.query.sensitivity.display-comparable: true` 时允许比较，且两方均禁止分组。完整运算符与脱敏规则见[查询语言](../reference/query-language)与[脱敏与可见性](../reference/masking-and-visibility)。
 
 ## 谁能看到什么 {#who-sees-what}
 
@@ -74,7 +74,7 @@ perEvent.values().map { it["event"].asString() to it["n"].asLong() }.assert().co
 
 ## 未固定聚合的查询 {#unpinned-queries}
 
-指定聚合 ID 的查询直接按键定位，开销极低。在 PostgreSQL 与 MongoDB 上，日志还会为访问属性（所有者、空间及声明属性）建立索引，使访问策略下的查询可命中索引。其他未固定聚合的查询会扫描写侧事件日志（受查询预算与存储舱壁保护）。若需防止写存储承受全日志扫描，可在任意粒度拒绝此类查询：
+指定聚合 ID 的查询直接按键定位，开销极低。在 PostgreSQL 与 MongoDB 上，日志还会为访问属性（所有者、空间及声明属性）建立索引，使访问策略下的查询可命中索引。其他未固定聚合的查询会扫描写侧事件日志（受查询预算与存储舱壁保护）。若需防止写存储承受全日志扫描，可在任意粒度拒绝此类查询（[配置项](../reference/configuration#wow-query-events)）：
 
 | 配置项 | 作用范围 |
 | --- | --- |
@@ -82,4 +82,4 @@ perEvent.values().map { it["event"].asString() to it["n"].asLong() }.assert().co
 | `wow.stores.<name>.query.events.unpinned` | 指定存储上的所有聚合类型 |
 | `wow.aggregates.[<context>.<aggregate>].query.events.unpinned` | 单个聚合类型 |
 
-被拒绝的未固定查询返回 `400 wow.query.invalid`（`aggregateId` 上的 `storage-unsupported`），模型能力描述也会声明 `aggregate-required` 提示客户端固定聚合。在 MongoDB 上，可通过 `wow.mongo.query-read-preference` 将事件查询路由至从节点（[配置项](../reference/configuration#wow-query-events)）。
+被拒绝的未固定查询返回 `400 wow.query.invalid`（`aggregateId` 上的 `storage-unsupported`），模型能力描述也会声明 `aggregate-required` 提示客户端固定聚合。在 MongoDB 上，可通过 [`wow.mongo.query-read-preference`](../reference/configuration#wow-mongo) 将事件查询路由至从节点。

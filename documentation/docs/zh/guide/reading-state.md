@@ -6,7 +6,7 @@ outline: deep
 
 # 读取状态
 
-无需编写任何查询处理器或仓储代码，每个聚合开箱即支持通过 HTTP 与 Kotlin `QueryApi` 读取最新状态、回溯任意历史版本或时刻、查看完整提交轨迹、使用 ETag 缓存，并保证“写后即可查”一致性。（按字段条件检索多个聚合见[查询快照](./queries)。）
+无需编写任何查询处理器或仓储代码，每个聚合开箱即支持通过 HTTP 与 Kotlin `QueryApi` **按 ID 读取单个已知聚合**——获取最新状态、回溯任意历史版本或时刻、查看完整提交轨迹、使用 ETag 缓存，并保证“写后即可查”一致性。（跨聚合按字段筛选、排序与分组见[查询快照](./queries)；按页检索或统计已提交事件流见[查询事件流](./event-queries)。）
 
 ## 经 HTTP {#over-http}
 
@@ -39,11 +39,11 @@ outline: deep
 
 ## 写后即可查 {#read-your-own-write}
 
-将命令结果返回的版本号传入 `GET …/state?minVersion=7`，节点会等待最新状态达到该版本（必要时用日志追赶落后快照）。可见性按以下严格顺序判定：
+将命令结果返回的版本号传入 `GET …/state?minVersion=7`，节点会等待最新状态达到该版本（必要时用日志追赶落后快照）：
 
-1. **先校验最新状态：** 调用方可见且版本已不低于 `minVersion` 时立即返回。
-2. **隐藏且落后于 `minVersion`：** 若最新状态为落后快照且对调用方隐藏，节点不等待并立即用日志追赶一次后重检（使转让归属等授权变更立刻生效）。若仍隐藏——或已达 `minVersion`、无快照、或追赶超 `wow.query.state.max-replay`——立即返回 `404 wow.aggregate.not-found`，既不等待也不泄露日志长度。
-3. **可见但落后于 `minVersion`：** 最多等待 `wow.query.state.min-version-wait`，结束后在到达的状态上重检。若仍未达到版本，返回 `409 wow.query.min-version-not-reached` 并附带当前 `version` 与 `Retry-After`（若调用方已失去可见性则返回 `404`）。尚无任何提交的聚合会让所有调用方等待，因此响应耗时可能区分不存在与被隐藏的聚合（[见上文](#who-sees-a-state)）。
+- **可见且已达 `minVersion`：** 立即返回。
+- **不可见：** 立即返回 `404 wow.aggregate.not-found`，不等待（若快照落后，会先用日志追赶一次以反映刚生效的归属或权限转移）。
+- **可见但低于 `minVersion`：** 最多等待 `wow.query.state.min-version-wait`（默认 `2 秒`）；仍未达标时返回 `409 wow.query.min-version-not-reached`，附带当前 `version` 与 `Retry-After`（[HTTP API](../reference/http)）。
 
 使用默认 `snapshot` 等待的命令在快照更新后才返回（[等待结果](../concepts/waits)）。经命令主题或内部端口在 `committed` 返回的对端命令（[等待能跟到哪里](./calling-services#how-far-a-wait-goes)），点查请配合 `minVersion`，列表查询则待对端写入快照后可见。
 

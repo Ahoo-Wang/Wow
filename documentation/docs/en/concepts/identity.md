@@ -19,7 +19,7 @@ context.aggregate / tenant / id
 ```
 
 - **Tenant is baked into identity**: Two tenants using the exact same aggregate ID (`ord-42`) have different references, hash to different log partitions, and never collide on version constraints, request IDs, or reserved unique keys—unless a key is explicitly reserved across tenants (`ReservationTenancy.SYSTEM`).
-- **Command bodies never carry identity**: Payloads hold pure business data; routes, headers, and the authenticated principal supply identity.
+- **Command bodies never carry tenant or caller identity**: Payloads hold pure business data (only a property marked `@AggregateId` may name the target aggregate ID when it is naturally part of the payload); tenant, owner, space, and operator always come from the authenticated principal and admission.
 
 ## Who an Aggregate Belongs To {#who-an-aggregate-belongs-to}
 
@@ -83,10 +83,11 @@ Every node separates external traffic from cluster traffic using two ports:
 - **Public port**: serves the HTTP API behind your gateway/CoSec authentication layer.
 - **Internal port**: serves intra-service command forwarding, cross-service wait signals, synchronous calls (`Wow-Call`), and service-to-service reads.
 
-Because wait signals complete caller waits and internal calls carry inherited scopes, **the internal port must never be exposed outside the cluster**. Network policy restricting access exclusively to platform pods is its trust boundary. Every internal request declares its origin in `Wow-Service` (a configuration guard, not a cryptographic token). Operators can restrict which commands or `DISPLAY`-level sensitive fields another service may access via configuration; `CONFIDENTIAL` values always stay masked.
+Because wait signals complete caller waits and internal calls carry inherited scopes, **the internal port must never be exposed outside the cluster**. Network policy restricting access exclusively to platform pods is its trust boundary. Every internal request declares its origin in `Wow-Service` (a configuration guard, not a cryptographic token). Operators can restrict which commands and models each service may access (`wow.callers.<service>`) and whether `DISPLAY`-level sensitive fields may be shared outside the service (`wow.query.sensitivity.display-shared`); `CONFIDENTIAL` values always stay masked.
 
 ## Go Deeper
 
 - Write ownership rules, `@Access` attributes, and custom policies: [Ownership and Access](../guide/ownership)
 - Harden public/internal ports, CoSec, and Kafka ACLs: [Secure a Deployment](../operate/security)
 - See how access policies and masking flow into analytics & AI: [From Model to Views, Analytics & AI](./views-datasets-ai)
+- Look up `Wow-Scope` header syntax and masking rules: [HTTP API (`Wow-Scope`)](../reference/http#wow-scope), [Masking and Visibility](../reference/masking-and-visibility)

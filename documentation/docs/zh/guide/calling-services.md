@@ -6,7 +6,7 @@ outline: deep
 
 # 调用其他服务
 
-借助 Wow 的强类型 `CommandClient`，控制器、定时任务和集成代码无论目标聚合位于本服务进程内、对端 Kafka 命令主题之后还是 HTTP 远端，都只需编写完全相同的 Kotlin 代码。无需手写 URL、序列化胶水或传输分支：客户端会根据本服务模型和类路径上的对端 `*-api` 契约自动路由。（在 Saga 中则通过派生命令协作，见[编写 Saga](./sagas)。）
+在 Wow 服务内部，服务路由、自定义控制器和后台任务使用宿主提供的强类型 `CommandClient`，即可用完全相同的 Kotlin API 向任意聚合发送命令——无论目标聚合位于本服务进程内、对端 Kafka 命令主题之后还是 HTTP 远端。客户端直接根据本服务模型和类路径上的对端 `*-api` 契约自动路由，无需手写 URL 或序列化胶水。（在 Saga 中请改用声明式派生命令：[编写 Saga](./sagas)；从非 Wow 应用接入见[从其他服务调用 Wow](./calling-from-other-services)。）
 
 ## 发送命令 {#send-a-command}
 
@@ -44,8 +44,8 @@ submitted.ref.assert().isEqualTo(ref)
 | `CommandRejectedException` | 聚合拒绝或准入拒绝（命令未知、格式错误、校验失败或无权操作）。提供 `code`、`error` 与字段 `violations` | 不可原样重试。请确认是否[失败发生在命令之后的下游步骤](#when-what-failed-came-after-the-command) |
 | `WowProblemException` | 技术故障（节点繁忙或关闭、存储/Broker 不可用、等待超时等）。提供 `code`、`status` 及对端校验 `violations`（如 `wow.request.invalid`） | 按 `retry` 与 `retryAfter` 指示处理（`SAME_REQUEST`、`NEW_REQUEST` 或 `NONE`） |
 
-- **重试与结果定论：** 需同时结合异常类型与 `retry` 字段判断。`retry == SAME_REQUEST` 的 `WowProblemException`（如 `wow.command.unknown`、`wow.wait.timeout`）可能已经提交，必须沿用同一 `requestId` 重试；`NEW_REQUEST` 未产生副作用；`NONE`（如 `wow.command.failed`）重试仍会失败。自行重试前务必显式设置 `requestId`（未设置时每次发送都会生成新 ID）。对于经 HTTP 发送的命令，异常的 `requestId` 也会带上该次实际使用的请求 ID（进程内或命令主题发送时为 `null`）；若其以 `wow:` 开头，说明是由服务路由或决策函数派生的内部 ID，对端会拒绝直接传入——请沿用外层调用或决策自身的 `Wow-Request-Id` 整体重试（[服务路由](./service-routes#parameters)）。修改命令内容后必须更换新 `requestId`，因为对端仅按命令类型识别复用的 ID，不会比对命令体。在结果未知之后，应继续保留原 `requestId`，直到异常来自命令处理阶段（`COMMITTED` 且 `retry != SAME_REQUEST`，含 `403`，或 `wow.command.request-voided`）——仅停留在准入阶段的拒绝（`ACCEPTED`）以及不含结果的异常（登录过期、`wow.peer.unavailable`、`wow.request.rate-limited`、网关 `http.<status>`）都无法定论先前的未知尝试。完整的跨层重试矩阵见[重试与幂等性](../reference/retry-and-idempotency)。
-- **命令主题上的对端拒绝：** 经对端 Kafka 命令主题发送的命令在 `send` 返回 `ACCEPTED` 后才异步决策。仅对端能作出的拒绝可在 `wait(COMMITTED)` 期间收到（但若对端关闭 `wow.kafka.command-intake.enabled` 仅运行台账摄入，命令会被跳过且不发回执与信号，导致 `wait` 超时）。无论是否有等待方，对端都会按聚合与错误码递增 `wow.command.refusals` 指标（[可观测性](../operate/observability)）并记录 `WARN` 日志。若对端授权器发生瞬态故障，命令会被保留并重试，持续失败后停放至失败台账（[主题上的命令](../reference/protocols#commands-on-a-topic)）。
+- **重试与结果定论：** 需同时结合异常类型与 `retry` 字段判断。`SAME_REQUEST`（如 `wow.command.unknown`、`wow.wait.timeout`）表示命令可能已提交——自行重试前务必显式指定 `requestId` 并持续沿用，直到收到命令处理阶段的定论（`COMMITTED` 且 `retry != SAME_REQUEST`，或 `wow.command.request-voided`）；`NEW_REQUEST` 未提交任何状态；`NONE`（如 `wow.command.failed`）重试仍会同样失败。修改命令体后必须更换新 `requestId`；若 HTTP 异常携带的 `requestId` 以 `wow:` 开头（由服务路由或决定函数自动派生），请沿用外层路由或决定自身的 `Wow-Request-Id` 整体重试，切勿将该派生 ID 直接发往对端（[服务路由](./service-routes#parameters)、[重试与幂等性](../reference/retry-and-idempotency)）。
+- **命令主题上的对端拒绝：** 经对端 Kafka 命令主题发送的命令在 `send` 返回 `ACCEPTED` 后才异步决定。仅对端能作出的拒绝可在 `wait(COMMITTED)` 期间收到（但若对端关闭 `wow.kafka.command-intake.enabled` 仅运行台账摄入，命令会被跳过且不发回执与信号，导致 `wait` 超时）。无论是否有等待方，对端都会按聚合与错误码递增 `wow.command.refusals` 指标（[可观测性](../operate/observability)）并记录 `WARN` 日志。若对端授权器发生瞬态故障，命令会被保留并重试，持续失败后停放至失败台账（[主题上的命令](../reference/protocols#commands-on-a-topic)）。
 - **流式结果：** `stream` 会发出每一跳结果，无论成功与否；仅当该客户端先前的尝试结果未知且本次重试返回“未提交任何数据”的尝试级失败时，`stream` 会以先前尝试的问题失败。按错误码捕获拒绝的示例见[拒绝与错误码](./rejections#what-the-caller-receives)。
 
 ### 失败的是命令之后的一步 {#when-what-failed-came-after-the-command}
@@ -103,7 +103,7 @@ peers:
 
 关键的对端配置与授权规则：
 
-- **`service` 模式下的调用方透传与授权：** 客户端通过 `Wow-Call` 声明代为发送的调用方信息（租户、所有者、空间、主体、应用、跨作用域权限）及显式目标（`targetScope`、`QueryApi.of(caller, target)` 或 `Wow-Scope`）。对端按自身规则校验作用域、固定租户、`(platform)` 及框架保留主体（`service:`、`system:`），记录该调用方但不带因果链，并沿用公开端口拒绝规则（无授权器认领的运维命令返回 `403`、内部命令返回 `404`、调用方自填 `wow:` 命名空间请求 ID 返回 `400`）。由于 `Wow-Call` 不携带角色和扩展属性，依赖角色的访问策略不会匹配，CoSec 的 `CommandAuthorizer` 也会拒绝这类调用（默认关闭 `wow.cosec.authorizer.enabled` 时，调用不经过 CoSec 边缘过滤器，对端改由准入规则、`wow.callers`、自定义 `CommandAuthorizer` 含 `CommandAuthorizer.operational`、内核守卫与访问策略裁决）。若对端必须按调用方角色或 CoSec 逐动作鉴权，请改用 `user` 模式转发调用方凭据，或在对端实现自定义 `CommandAuthorizer`。
+- **`service` 模式下的调用方透传与授权：** 客户端通过 `Wow-Call`（[线上协议](../reference/protocols#wow-call)）声明代为发送的调用方信息（租户、所有者、空间、主体、应用、跨作用域权限）及显式目标（`targetScope`、`QueryApi.of(caller, target)` 或 `Wow-Scope`）。对端按自身规则校验作用域、固定租户、`(platform)` 及框架保留主体（`service:`、`system:`），记录该调用方但不带因果链，并沿用公开端口拒绝规则（无授权器认领的运维命令返回 `403`、内部命令返回 `404`、调用方自填 `wow:` 命名空间请求 ID 返回 `400`）。由于 `Wow-Call` 不携带角色和扩展属性，依赖角色的访问策略不会匹配，CoSec 的 `CommandAuthorizer` 也会拒绝这类调用（默认关闭 `wow.cosec.authorizer.enabled` 时，调用不经过 CoSec 边缘过滤器，对端改由准入规则、`wow.callers`、自定义 `CommandAuthorizer` 含 `CommandAuthorizer.operational`、内核守卫与访问策略裁决）。若对端必须按调用方角色或 CoSec 逐动作鉴权，请改用 `user` 模式转发调用方凭据，或在对端实现自定义 `CommandAuthorizer`。
 - **受信任的服务调用与普通请求：** 仅有两类调用保留在根租户与作用域内的受信任派生命令语义：Saga 的同步调用，以及显式以本服务名（`wow.service` 或 `spring.application.name`）调用的 `commands.of(Caller.ofService(name))`。其余所有调用——其他服务身份、传入的普通调用方或未指定调用方的 `commands`（匿名）——均按公开端口请求处理（匿名调用方处于默认租户、无主体/所有者/空间，在默认或非 `(platform)` 固定租户中，对不记录所有者的聚合，除非被访问策略拒绝否则放行，在未保留目标或 `(platform)` 返回 `403`，受策略限制时返回 `404 wow.aggregate.not-found` 或 `403`）。`@InternalCommand` 仅允许以本服务自身身份发送，否则客户端在发送前直接拒绝。在 `user` 模式下，目标作用域通过 `Wow-Scope` 传递；决定函数自动派生的 `wow:` 请求 ID（[决定函数里的远程调用](./rejections#remote-calls-in-a-decide-function)）无法通过公开端口，会被 `user` 模式客户端在发送前拒绝——此时请传入确定的业务 `requestId` 或改用 `service` 模式。
 - **已认证的服务根身份：** 对端仅将内部端口上通过 `Wow-Service` 认证的 `service:<名称>`（取自 `wow.service` 或 `spring.application.name`，与 Manifest 名称无关）视为调用方服务自身。订阅处理函数与 `context.queries.revealed()` 均以此身份在当前提交所属租户内读取对端。
 - **对端条目命名与环境变量绑定：** YAML 中应按上下文原名书写键（如 `eshop-ordering`）。由于 Spring 宽松绑定会忽略连字符且环境变量无法书写连字符（`WOW_PEERS_ESHOPORDERING_URL` 会绑定为 `eshopordering`），若未知对端键经宽松归一化后命中某个已知上下文，节点将拒绝启动并指明冲突项。请先在 YAML 中定义该条目，再通过旧式下划线环境变量（`WOW_PEERS_ESHOP_ORDERING_URL`）或 `SPRING_APPLICATION_JSON`（Helm `settings` 的传递方式）覆盖；指向本服务自身上下文的条目请直接删除（本服务从不经 HTTP 调用自身）。

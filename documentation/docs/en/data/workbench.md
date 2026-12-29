@@ -62,9 +62,9 @@ A change that would leave the question incomplete says what it took out and offe
 
 **Export.** **Export data…** writes the groups as CSV; a chart also exports as PNG or SVG.
 
-## Boards: several views on one page
+## Dashboards: several views on one page {#boards-several-views-on-one-page}
 
-A board puts saved views, analyses, headings, text, images and links on one page, filtered together.
+A dashboard (also called a board) puts saved views, analyses, headings, text, images and links on one page, filtered together.
 
 **Read a board.** **Tabs** split a large board into pages. **Filters** at the top narrow every panel at once; a board may also have a fixed scope its author set. Pressing a chart does what the author chose: open the follow-up menu, set a board filter, or go to another view. A panel that fails keeps its last result and offers to try again.
 

@@ -20,7 +20,7 @@ V10 重命名了 9.x 的全部指标与 Span，且不保留兼容别名。沿用
 | `wow.operation`，`component=command_handler`，`operation=handle` | `context`、`aggregate`、`outcome`、`exception` | `wow.command.duration`（`wow.context`、`wow.aggregate.name`、`wow.outcome`）；准入前拒绝看 `wow.command.refusals`（`error.type`）；聚合拒绝看 `wow.command.rejections`（`error.type` 为拒绝码） |
 | `wow.operation`，`component=event_store`，`operation=append` | `context`、`aggregate`、`outcome` | 已计入 `wow.command.duration`；排队等待追加看 `wow.log.append_queue.depth` |
 | `wow.operation`，`component=event_store`，`operation=last` 或 `single` | `context`、`aggregate` | `wow.state_cache.lookups`（`wow.outcome=miss` 表示回源读取）、`wow.log.tail.reads` |
-| `wow.operation`，`component=snapshot_store`，`operation=save` 或 `load` | `context`、`aggregate` | 写入看 `wow.snapshot` 订阅的 `wow.subscription.lag` 与 `wow.subscription.backlog`；读取看 `wow.state_cache.lookups` |
+| `wow.operation`，`component=snapshot_store`，`operation=save` 或 `load` | `context`、`aggregate` | 写入看 `wow.snapshot` 订阅的 `wow.subscription.lag` 与 `wow.subscription.backlog`；读取看 `wow.state_cache.lookups` 与 `wow.snapshot.load.duration` |
 | `wow.operation`，`component=snapshot_strategy` | `context`、`aggregate` | 无对应项：快照已作为标准订阅运行并度量 |
 | `wow.operation`，`component=domain_event_handler`、`projection_handler`、`stateless_saga_handler` 或 `snapshot_handler`，`operation=handle` | `processor`、`subscriber`、`outcome`、`exception` | `wow.subscription.lag`（`wow.subscription`）；失败看 `wow.subscription.parked.notices` 与 `wow.subscription.parked.aggregates` |
 | `wow.operation`，`operation=send` 或 `send_if_subscribed`（总线） | `component`、`message` | 命令看 `wow.command.duration`、`wow.command.forward.failures`；事件无单独指标，通过 `send <topic>` Span 追踪 |
@@ -31,7 +31,7 @@ V10 重命名了 9.x 的全部指标与 Span，且不保留兼容别名。沿用
 | `wow.batch.write`、`wow.batch.write.items`、`wow.batch.queue.wait` | `coordinator`、`lane`、`window` | 无对应项：追加队列为内部实现，关注 `wow.log.append_queue.depth` 与 `wow.command.duration` |
 | `wow.batch.admission.rejected` | `coordinator`、`reason` | `wow.command.refusals`（`error.type=wow.command.busy`） |
 | `wow.batch.close`、`wow.batch.coordinator.failed` | `coordinator` | 无对应项：关注节点健康端点 `/actuator/health/wow` |
-| `wow.query` | `context`、`aggregate`、`outcome` | `wow.query.duration`（`wow.context`、`wow.aggregate.name`、`wow.query.type`、`wow.outcome`） |
+| `wow.query` | `context`、`aggregate`、`outcome` | `wow.query.duration`（`wow.context`、`wow.aggregate.name`、`wow.query.type`、`wow.outcome`）；数据集查询看 `wow.query.dataset.duration`（`wow.context`、`wow.dataset`、`wow.query.type`、`wow.outcome`） |
 | `wow.query.rows` | `context`、`aggregate` | 无对应项 |
 | `wow.query.schema.refresh`、`wow.query.schema.version.changes` | | 无对应项 |
 

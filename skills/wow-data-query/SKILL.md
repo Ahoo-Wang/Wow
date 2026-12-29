@@ -13,7 +13,7 @@ The job: someone asks a business question ("how many orders shipped late last we
 | --- | --- | --- | --- |
 | `snapshot` | One aggregate's current state | `/{context}/{aggregate}/snapshot/query` | "How many orders are paid now", "which carts are open" |
 | `events` | One commit: the events one command appended | `/{context}/{aggregate}/events/query` | "When did this order change", history and timelines |
-| Dataset | A row of a wide or warehouse table the service publishes | `/wow/dataset/{context}/{dataset}/query`, listed by `GET /wow/dataset` | Questions across aggregates or contexts (orders by customer segment) |
+| Dataset | A row of a wide or warehouse table the service publishes | `entry.path` from `GET /wow/dataset` (`/wow/dataset/{context}/{dataset}/query` on a single service) | Questions across aggregates or contexts (orders by customer segment) |
 
 `POST` on a route queries (the body's `kind` names the operation); **`GET` on the same route is its capability descriptor**, with its version as the `ETag`. One aggregate's state at a version or a time is `GET /{context}/{aggregate}/{id}/state?version=` or `?at=`, only when the user asked about that aggregate.
 
@@ -34,16 +34,17 @@ No reachable service is no reason to stop: give the exact request bodies and the
 5. **Events:** a condition on an event's payload is one `element-match` on `events` holding the event's `name` and the payload condition (paths relative to the event: `name`, `body.<field>`). Only payload fields of events still at revision 1 can be filtered or grouped (the descriptor says so). A record is a commit: say whether a number counts commits or events.
 6. **Time:** relative-time operators (`today`, `recent-days`, `last-month`, …) and `date-histogram` read their days in UTC unless the query gives `timeZone`. Ask or infer the business's zone, set it, and state it in the answer.
 7. Build the smallest query: `count` for "how many", `aggregate` for breakdowns and trends, `list`, `paged` or `cursor` with a projection for examples. Only the read-only routes above; never a command route, the snapshot rebuild route, the ops routes, or anything that writes.
-8. Run it. On a refusal, read the problem's `code` and its `violations` (`code`, `path`, `message`), fix the query within the descriptor and retry once. A 429 `wow.query.busy` waits for `Retry-After`; a 409 `wow.query.dataset-unavailable` means the dataset is being revised (try later or another source); a 504 `wow.query.timeout` means narrow the query. A second refusal, a 5xx, or a result that contradicts the data is a diagnosis for `wow-develop`.
+8. Run it and inspect response headers (`ETag`, `Wow-Freshness`, `Retry-After`) alongside the JSON body. On a refusal, read the problem's `code` and its `violations` (`code`, `path`, `message`), fix the query within the descriptor and retry once. A 429 `wow.query.busy` waits for `Retry-After`; a 409 `wow.query.dataset-unavailable` means the dataset is being revised (try later or another source); a 504 `wow.query.timeout` means narrow the query. A second refusal, a 5xx, or a result that contradicts the data is a diagnosis for `wow-develop`.
 9. Answer in business terms first, then the evidence.
 
 ## Answer checklist
 
 - The direct answer, with units, the time zone of any date grouping and the period covered.
 - Caveats that change the meaning:
-  - a count or a paged total with `exact: false` is a lower bound ("at least 10000");
+  - `Wow-Freshness` other than `current` (`rebuilding`, `behind`, or `unknown`) in the response headers means the snapshot or dataset read model is rebuilding, lagging behind, or of unknown freshness (numbers may be incomplete or provisional);
+  - a count or a paged total with `exact: false` is a lower bound ("at least 10000") or provisional;
   - metrics listed in `analysis.approximate` are estimates;
-  - masked fields show masked values;
+  - masked fields (and `access.maskedColumns`) show masked or nulled values, and `access.scoped: true` restricts rows to the caller's policy;
   - a `limit` or top N may have cut the rows;
   - the default deletion scope hides deleted aggregates unless the query selects them;
   - snapshots lag commits by moments; a dataset lags its sources by its refresh.

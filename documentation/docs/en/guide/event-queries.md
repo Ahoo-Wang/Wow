@@ -6,7 +6,7 @@ outline: deep
 
 # Query Event Streams
 
-Answer audit timelines, "who changed what and when," and per-event analytics directly from your event log—with zero custom ETL pipelines or read-model projections. Alongside snapshots, every aggregate type automatically exposes a second query model, `events`, speaking the exact same unified Query Language ([Query Snapshots](./queries)) while enforcing current caller visibility and `@Sensitive` masking out of the box.
+Answer audit timelines, "who changed what and when," and per-event analytics directly from your event log—with zero custom ETL pipelines or read-model projections. Alongside `snapshot` queries over current state ([Query Snapshots](./queries)) and point state/trace reads ([Read State](./reading-state)), every aggregate type exposes an `events` query model speaking the same unified [Query Language](../reference/query-language) while enforcing current caller visibility and `@Sensitive` masking.
 
 ## One row per commit
 
@@ -56,11 +56,11 @@ Core query patterns:
 - **Event predicate:** `element-match` over `events`—a commit matches when any of its events satisfies the predicate (written relative to the event, e.g. `name` or a body field).
 - **Per-event analytics:** Expand events first via `"elements":[{"path":"events"}]` so each event becomes its own row for `groupBy` and `metrics`. Aggregating an event field without expanding is refused because one commit can hold multiple events.
 
-How event schema evolution, open objects, and field masking apply to event queries (see also [Schema and Serialization](../reference/schema-and-serialization) and [Masking and Visibility](../reference/masking-and-visibility)):
+How event evolution and field masking apply to `events` queries:
 
 - **Upgraded reads vs. stored-body filters:** Events are returned upcast to their current revision. Because the log stores raw written bodies, any body field declared by an event past revision `1` refuses filters, sorts, groups, and metrics (`UNSUPPORTED_CAPABILITY`)—even across other events declaring the same field name. Existing clients and saved views querying those fields are refused from the release that raises the revision onward; `checkWowManifest` keeps the raise additive and warns on the first raise with the affected fields and any sharing events ([Raise the revision](./event-evolution#raise-the-revision)). To keep filtering, sorting, or aggregating those fields, query a [projection](./projections) or a [dataset](./datasets) instead.
 - **Per-event field scoping & open shapes:** Filtering, grouping, aggregating, or array-expanding a body field reads only events whose known Manifest schema declares that field. Fields under a map, unknown-shape value, or free object (`{"type": "object"}`, `ObjectNode`) count as declared (except when the entire event body is a free object, which declares none), but open paths refuse comparison, sorting, grouping, and presence checks (`UNSUPPORTED_CAPABILITY`) even when another event types that path; list reads still return stored values. Unknown events, newer-revision events (whose `body` returns `null`), and older revisions missing the field behave as if the field is absent: `eq`/range/string operators never match them, `ne`/`not-in`/`is-null`/`not-exists` do match them, `groupBy`/`sum`/`avg` include only declaring events (`null`/`missingKey` only for declaring events with no value), and multi-field `search` checks each field only on events that declare it. Counting expanded events counts every event.
-- **Strictest-event masking:** Each event's `body` is masked according to its own schema (two events can even apply different masks to a same-named field). Filters and groups over a shared field enforce the strictest sensitivity among all declaring events: if any marks it `CONFIDENTIAL`, no event allows comparing it; if one marks it `DISPLAY` and another leaves it plain, comparison requires `wow.query.sensitivity.display-comparable: true` and grouping is refused on both.
+- **Strictest-event masking:** Each event's `body` is masked according to its own schema (two events can even apply different masks to a same-named field). Filters and groups over a shared field enforce the strictest sensitivity among all declaring events: if any marks it `CONFIDENTIAL`, no event allows comparing it; if one marks it `DISPLAY` and another leaves it plain, comparison requires `wow.query.sensitivity.display-comparable: true` and grouping is refused on both. See [Query Language](../reference/query-language) and [Masking and Visibility](../reference/masking-and-visibility) for complete operator and masking rules.
 
 ## Who sees what
 
@@ -74,7 +74,7 @@ Event queries expose only commits of aggregates the caller is permitted to read 
 
 ## Unpinned queries
 
-Queries pinned to specific aggregate ids are inexpensive direct key lookups. On PostgreSQL and MongoDB, logs also index access attributes (owner, space, and declared attributes) so access-policy queries hit indexes. Any other unpinned query scans the aggregate type's write-side event log (bounded by query budgets and the store's bulkhead). To protect write stores from log scans, disable unpinned queries at any scope:
+Queries pinned to specific aggregate ids are inexpensive direct key lookups. On PostgreSQL and MongoDB, logs also index access attributes (owner, space, and declared attributes) so access-policy queries hit indexes. Any other unpinned query scans the aggregate type's write-side event log (bounded by query budgets and the store's bulkhead). To protect write stores from log scans, disable unpinned queries at any scope ([Configuration Keys](../reference/configuration#wow-query-events)):
 
 | Key | Applies to |
 | --- | --- |
@@ -82,4 +82,4 @@ Queries pinned to specific aggregate ids are inexpensive direct key lookups. On 
 | `wow.stores.<name>.query.events.unpinned` | Aggregate types on one store |
 | `wow.aggregates.[<context>.<aggregate>].query.events.unpinned` | One aggregate type |
 
-Refused unpinned queries return `400 wow.query.invalid` (`storage-unsupported` on `aggregateId`), and the model descriptor advertises `aggregate-required` so clients know to pin queries. On MongoDB, set `wow.mongo.query-read-preference` to route event queries to secondaries ([Configuration Keys](../reference/configuration#wow-query-events)).
+Refused unpinned queries return `400 wow.query.invalid` (`storage-unsupported` on `aggregateId`), and the model descriptor advertises `aggregate-required` so clients know to pin queries. On MongoDB, set [`wow.mongo.query-read-preference`](../reference/configuration#wow-mongo) to route event queries to secondaries.

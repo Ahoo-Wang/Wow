@@ -52,7 +52,7 @@ The default way a saga triggers work in another context is writing to its Kafka 
 
 The target's intake executes each command on its partition owner with full deduplication (`Request-Id` derived from the triggering commit), Decide, and atomic Append.
 
-- **Business rejections travel back cleanly**: A rejection (such as insufficient stock or declined payment) is a business outcome, not a crash. Before advancing its checkpoint, the target writes a **rejection receipt** to the sender's receipts topic (`wow.<context>.receipts`). The sending saga handles it via `@OnRejected` to compensate—or parks only that saga aggregate if unhandled.
+- **Business rejections travel back cleanly**: A rejection (such as insufficient stock or declined payment) is a business outcome, not a crash. Before advancing its checkpoint, the target writes a **rejection receipt** (and an optional success receipt when `@OnCommitted` is declared) to the sender's receipts topic (`wow.<context>.receipts`). The sending saga handles rejections via `@OnRejected` to compensate—or parks only that saga aggregate if unhandled.
 - **Technical failures stay isolated**: Transient execution errors go to the target's failure ledger (parking only that target aggregate), never masquerading as business rejections.
 - **Safe security boundaries**: Commands relayed on behalf of an external caller are re-admitted and re-authorized at the target; Kafka topic ACLs control which services may write command and receipt topics ([Secure a Deployment](../operate/security)).
 
@@ -69,16 +69,17 @@ Use synchronous calls only when target availability is already a hard preconditi
 
 ## Typed Clients {#typed-clients}
 
-Non-saga code (such as custom service routes or scheduled jobs) uses Wow's **typed command client** and **query API**. Whether the target context lives in the same JVM or across the cluster, your calling code is identical—in-process calls run locally with zero serialization, while remote calls route automatically from the upstream API module's `contract` jar. No hand-written URL paths or raw HTTP boilerplate required.
+Non-saga code (such as custom service routes or scheduled jobs) uses Wow's **typed command client** and **query API** (or shared `<State>View` caches via `wow-cocache`). Whether the target context lives in the same JVM or across the cluster, your calling code is identical—in-process calls run locally with zero serialization, while remote calls discover peers automatically via Kubernetes headless Service DNS SRV from the upstream API module's `contract` jar (overridable via `wow.peers.<context>.url` or `wow-spring-cloud`). No hand-written URL paths or raw HTTP boilerplate required.
 
 Errors arrive as typed problem codes indicating retry safety: transient busy (`429`) and unavailable (`503`) errors are retryable, query timeouts (`504`) are never retried blindly, and streamed queries resume from their last cursor.
 
 ## Cross-Context Wait Chains
 
-A caller's wait plan can span seamlessly across contexts—for example, waiting until `ordering` commits, `payment`'s saga processes the event, and `inventory` commits the stock reservation. Each downstream hop reads `(service, nodeId)` from the message's transport metadata and signals the originating node directly ([Waiting for Outcomes](./waits)).
+A caller's wait plan can span seamlessly across contexts—for example, waiting until `ordering` commits, `payment`'s saga processes the event, and `inventory` commits the stock reservation. Each downstream hop reads `(service, nodeId)` from the message's transport data and signals the originating node directly ([Waiting for Outcomes](./waits)).
 
 ## Go Deeper
 
 - Publish and consume state-event streams: [Publish and Consume Streams](../guide/published-streams)
 - Call other services asynchronously or synchronously: [Call Other Services](../guide/calling-services)
 - Build a two-context system end to end: [Tutorial: Two Contexts End to End](../start/tutorial)
+- Inspect Kafka envelopes, topic naming, and receipt payloads: [Wire Protocols (`Kafka envelope`)](../reference/protocols#kafka-envelope)

@@ -31,7 +31,7 @@ for skill in wow-develop wow-operate wow-client wow-data-query wow-view-definiti
 done
 ```
 
-Each installed Skill is self-contained inside its own directory (`SKILL.md`, `agents/`, `references/`, and optional `assets/` or `scripts/`). When you upgrade Wow, refresh the plugin or re-copy from the new tag so every Skill stays aligned.
+Each installed Skill is self-contained inside its own directory (`SKILL.md`, `agents/`, `references/`, and optional `assets/` or `scripts/`; copy into `.claude/skills/` or `.agents/skills/` depending on your agent). When you upgrade Wow, refresh the plugin or re-copy from the new tag so every Skill stays aligned.
 
 ## What you can ask
 

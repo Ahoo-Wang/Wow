@@ -133,7 +133,7 @@ var appId: String = ""
 - **纯粹且强类型**：非私有、非 `suspend`、非 `@Blocking`；类型为 `String`、`Int`、`Long`、`Boolean`、枚举、标量 `value class`，或元素不可空的不可空 `List`/`Set`/`Collection`（字符串上限 2,048 UTF-8 字节）。
 - **严禁 `@Sensitive` 或 `writeOnly`**：访问属性会以 `access.<name>` 公开读取与查询，编译器和 Manifest 插件会拒绝敏感或只写成员上的 `@Access`（详见[脱敏与可见性](../reference/masking-and-visibility#access-attribute-validation-rules)）。
 - **自动生成常量**：编译器生成 `<State>Access`（如 `ViewStateAccess.APP_ID`，以及内置的 `OWNER` 与 `SPACE`）。
-- **演进**：新增 `@Access` 属性是增量的（后台 `wow.access` 回刷自动补齐历史）；移除、重命名或改类型是破坏性的。若仅修改已有属性的*派生逻辑*而签名未变，请提升 `@AggregateRoot(accessRevision = n)` 触发历史重刷（[重建与重放](../operate/replay#access-attributes)）。
+- **演进**：新增 `@Access` 属性是增量的（后台访问遍历自动为历史记录补齐属性）；移除、重命名或改类型是破坏性的。若仅修改已有属性的*派生逻辑*而签名未变，请提升 `@AggregateRoot(accessRevision = n)` 触发历史重刷（[重建与重放](../operate/replay#access-attributes)）。
 
 ## 编写访问策略 {#write-an-access-policy}
 
@@ -245,7 +245,7 @@ private val documentRuleAccess = accessPolicy<Document> {
 - **状态读取、历史与追溯**：按聚合属性判定（无权读取的聚合返回 `404 wow.aggregate.not-found`）；最新状态读取在存在快照时读取已存快照，历史与追溯读取会先追平到日志头（[谁能看到状态](./reading-state#who-sees-a-state)）。
 - **事件查询**：按事件流上标记的 `access` 属性过滤，归属或属性变更后由 `wow.access` 异步回刷历史（订阅正常运行时通常在秒级内追平）。
 - **数据集**：绑定聚合的数据集按 ClickHouse 中该聚合的最新属性执行 `read`（[发布数据集](./datasets#rows-of-an-aggregate-with-an-access-policy)）。
-- **命令**：**决策前**先验 `write`（不可读返回 `404`，可读或创建命令返回 `403`）；创建命令或修改了 `@Access` 属性的决策在**决策后**再次校验（防止调用方将聚合改出自己可写范围，违反则不追加并返回 `403`；`TransferOwner`/`TransferSpace` 仅决策前校验）。
+- **命令**：**决定前**先验 `write`（不可读返回 `404`，可读或创建命令返回 `403`）；创建命令或修改了 `@Access` 属性的决定在**决定后**再次校验（防止调用方将聚合改出自己可写范围，违反则不追加并返回 `403`；`TransferOwner`/`TransferSpace` 仅决定前校验）。
 
 `ReadAuthorizer` / `CommandAuthorizer` 在策略之前运行；`@Sensitive` 脱敏在读取返回时生效。
 

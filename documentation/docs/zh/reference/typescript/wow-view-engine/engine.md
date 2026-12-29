@@ -9,7 +9,7 @@ description: 'ViewEngine、它的选项与 resources、ViewSource 与 RuntimeEnv
 
 直接构造它，不要继承：它标了 `@sealed`。
 
-相关指南：视图引擎入门（第 6 步建出引擎与资源）、[把视图引擎接进宿主](../../../typescript/view-engine/host.md)（为什么整个应用只有一个引擎）、[视图引擎的核心概念](../../../typescript/view-engine/index.md)（引擎管理的视图与运行时）。
+相关指南：[Storybook 接入导览](/storybook/?path=/docs/view-engine-接入导览--docs)（第 2 步建出引擎与资源）、[把视图引擎接进宿主](../../../typescript/view-engine/host.md)（为什么整个应用只有一个引擎）、[视图引擎的核心概念](../../../typescript/view-engine/index.md)（引擎管理的视图与运行时）。
 
 ## 建一个引擎
 

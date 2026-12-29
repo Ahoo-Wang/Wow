@@ -180,7 +180,7 @@ for (;;) {
 没有成功的调用会 reject，按结果的状态区分，与 Kotlin 的 `CommandClient` 一致：
 
 - 被拒绝的命令，无论是聚合拒绝的（领域的错误码），还是在准入时拒绝的（未知的命令、无效的命令、授权方禁止的调用方），以 `CommandRejectedError` reject：它的 `code`、它的 `error`（`ErrorInfo`）、它的 `violations`、它的 `result`（尚未决定聚合 ID 时 `ref.id` 为 `null`），以及服务回答了 problem 时的 `problem`。用同一个请求 ID 再次发送，仍会被拒绝。等待越过提交时，处理函数或派生的命令被拒绝，也以它 reject，而命令本身已经提交：[由 `result` 区分](../guide/calling-services#when-what-failed-came-after-the-command)。
-- 其他情况以 `WowProblemError` reject：在准入之前被拒绝的请求（无法解析的请求体、边缘拒绝的调用方）、技术性故障（繁忙或正在关闭的节点、宕掉的存储、用完时间的等待）、失败的结果。它带着 RFC 9457 problem、它的 `status`、Wow `code`（4xx 上可能是网关自己的码，例如它不提供的路由的 404；这时没有 `serviceCode`）、`violations`，服务发送了结果时的 `result`，以及 `retry`。
+- 其他情况以 `WowProblemError` reject：在准入之前被拒绝的请求（无法解析的请求体、边缘拒绝的调用方）、技术性故障（繁忙或正在关闭的节点、宕掉的存储、用完时间的等待）或失败的结果。它带着 RFC 9457 problem、它的 `status`、Wow `code`（4xx 上可能是网关自己的码，例如它不提供的路由的 404；这时没有 `serviceCode`）、`violations`、服务发送了结果时的 `result`，以及 `retry`。在命令选项中传入 `throwOnFailed: true` 时，不可重试的 `status: 'failed'` 结果（`retry: 'none'`）会改为以 `CommandFailedError`（含 `code`、`error`、`violations`、`result`、`problem` 与 `requestId`）reject。
 
 领域的拒绝与生成的契约中的 `<Context>Contract.<Aggregate>.Errors` 比较，框架的拒绝与 `FrameworkErrorCodes` 比较：
 
@@ -263,4 +263,4 @@ await orders.shipOrder('order-1', {}, { requestId, expectedVersion: 4 });
 > [!NOTE] 从 10.0.0 预发布版升级（`applyTags` → `access`）
 > 预发布版客户端曾提供 `applyTags` 与 `tags`。升级到 10.0.0 时：（1）用当前版本的 `wow-generator` 重新生成客户端；（2）将 `applyTags` 改为调用聚合自身更新 `@Access` 属性的命令；（3）将读取 `tags` 改为读取 `access.<name>`（整型属性为精确数字 `string`）；（4）将按 `tags` 过滤改为按 `access.<name>` 过滤（事件流上还可按 `access.owner` 与 `access.space` 过滤）。
 
-每个方法的最后一个参数都是请求选项。`space` 选择调用方的一个空间（默认 `Wow-Space`，或客户端配置的 `spaceHeader`，例如 CoSec 服务的 `'CoSec-Space-Id'`）；`targetScope`（`{ tenantId?, ownerId?, spaceId? }`）在另一个租户、所有者或空间中行事（`Wow-Scope`），供被允许跨作用域行事的调用方使用：只写租户时保留调用方自己的所有者与空间，上一个版本的节点把它读作没有所有者、没有空间，`null` 表示没有（`{ tenantId: 't2', ownerId: null, spaceId: null }`），按 [Wow-Scope](../reference/http#wow-scope) 的读法；`headers` 加上你自己的请求头，客户端由请求自身字段写出的请求头（`Wow-Request-Id`、`Wow-Wait`、`Wow-Wait-Timeout`、`Wow-Scope`、`Wow-Space`、配置的 `spaceHeader`、`If-Match`、`If-None-Match`、`Last-Event-ID`，不分大小写）在发送任何内容之前即被拒绝：请设置对应字段，这样 `requestIdOf` 交回的请求 ID 就是实际发送的那个；`signal` 取消请求。请求是哪个调用方、能做什么，由服务根据它的凭据决定（[身份](../concepts/identity)）。
+每个方法的最后一个参数都是请求选项：`space` 选择调用方的一个空间（默认 `Wow-Space`，或客户端配置的 `spaceHeader`，例如 `'CoSec-Space-Id'`），`targetScope`（`{ tenantId?, ownerId?, spaceId? }`）通过 `Wow-Scope` 在另一个租户、所有者或空间中行事（详见[空间与作用域](./authentication#spaces-and-scopes)），`headers` 附加自定义请求头（客户端自身管理的 `Wow-Request-Id`、`Wow-Wait`、`Wow-Wait-Timeout`、`Wow-Scope`、`Wow-Space`、`spaceHeader`、`If-Match`、`If-None-Match`、`Last-Event-ID` 不分大小写均在发出前直接拒绝，请改传对应选项字段以确保 `requestIdOf` 与实际发出的请求 ID 一致），`signal` 用于取消请求。请求代表哪个调用方、允许执行什么操作，均由服务根据凭据裁决（[身份](../concepts/identity)）。

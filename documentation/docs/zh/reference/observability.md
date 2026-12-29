@@ -89,11 +89,11 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 | `wow.query.limit.evaluation_failures` | Counter | `wow.store` | 自适应上限的周期评估失败的次数：在下一次评估成功之前，上限保持不变，`queries` 健康组件为 `DEGRADED` |
 | `wow.query.dataset.commit_failures` | Counter | | 监听器（例如数据集网关）提交数据集变更（运行时加入、替换或移除）失败的次数：在该数据集之后的变更提交成功之前，查询的健康组件为降级状态并列出该数据集 |
 
-节点的 Gauge，即执行器、追加队列和订阅的 Gauge，每隔 `wow.node.sample-interval`（10 s）采样一次；对象已不存在的 Gauge，例如已经移到另一个节点的订阅，会被移除。某次采样读不到的 Gauge，即账本的计数或日志的头部读取失败或超过读取超时，会保持上一次的值，直到之后的采样重新读到；读取开始失败时节点记录一条警告，恢复读取时再记录一行。查询上限的 Gauge，`wow.query.limit.current` 和 `wow.query.pressure`，是实时读取的。
+节点的 Gauge，即执行器、追加队列和订阅的 Gauge，每隔 `wow.node.sample-interval`（10 s）采样一次；对象已不存在的 Gauge，例如已经移到另一个节点的订阅，会被移除。某次采样读不到的 Gauge，即失败台账的计数或日志的头部读取失败或超过读取超时，会保持上一次的值，直到之后的采样重新读到；读取开始失败时节点记录一条警告，恢复读取时再记录一行。查询上限的 Gauge，`wow.query.limit.current` 和 `wow.query.pressure`，是实时读取的。
 
 ### 分析目录服务器 {#analytics-catalog-server}
 
-分析目录服务器在提供数据集时报告它自己的两个 Gauge，单位为秒。
+分析目录服务器在提供数据集时报告它自己的三个 Gauge（前两个单位为秒）。
 
 | 指标 | 类型 | 标签 | 度量 |
 | --- | --- | --- | --- |
@@ -147,5 +147,7 @@ tracer 名为 `me.ahoo.wow`，版本为 Wow 的版本。从到达的东西开始
 | `executor` | `wow.health.executor.*`：`saturation` |
 | `liveness` | `wow.health.liveness.*`：`stall-timeout` |
 | `queries` | 每个存储的查询上限及其压力；自适应上限最近一次评估失败（`lastEvaluationFailure`，次数见 `evaluationFailures`），或有监听器未能跟上某个数据集最近一次变更（`failedDatasetCommits` 按数据集列出，次数见 `datasetCommitFailures`）时为 `DEGRADED`（从不 `DOWN`，不计入就绪），均只给出失败的异常类名。`QueryObserver` 抛出异常时，详情还列出 `observerFailures` 与 `lastObserverFailure`（仅异常类名），不改变状态 |
+| `queryIndexes` | 宿主以 `auto` 管理查询索引时计入 `wowReadiness`（`/actuator/health/readiness`，[配置](./configuration#wow-query)）；任一计划内的查询索引缺失、无效、仍在后台构建或被拒绝期间为 `DOWN`，并统计 `unplanned` 索引而不阻塞就绪 |
+| `wowDatasetCatalog` | 启用 `wow-analytics-catalog-client` 时作为独立 Actuator 组件与 `wow` 并列暴露（不在 `/actuator/health/wow` 内，[配置](./module-configuration#wow-query-dataset-catalog)）；首次同步前为 `OUT_OF_SERVICE`，已同步或提供上次已知良好快照期间轮询失败为 `DEGRADED`，首次同步前无可用快照且轮询失败为 `DOWN`（不计入就绪检查） |
 
 `DEGRADED` 从不改变分组的状态。[健康](../operate/observability#health)说明每个组件何时为 down 或 degraded，以及哪些会让就绪或存活检查失败。处于待机的节点把它的租约分组和 topic 报告为 `standby`，而不是 down。

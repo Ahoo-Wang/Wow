@@ -40,12 +40,9 @@ fun onEvent(event: StateEvent<OrderState>) {
 }
 ```
 
-- `StateEvent<OrderState>` 会在每个订单的每次提交时触发一次，`state` 为提交后的最新状态。如果只需监听特定事件类型，请改用 `StateTypedEvent<S, E>`，框架会针对每个 `E` 类型事件调用一次。
-- 删除同样是一次提交：除非收窄了 `lifecycle`，每个聚合都支持 `DeleteAggregate`，接收 `StateEvent<S>` 的处理函数会收到该提交（`state` 保持删除前的状态，`event.events` 包含 `AggregateDeleted`）。不希望展示已删除聚合的读模型应将该行标记为已删除，而不是直接物理删除，以确保版本守卫继续生效；收到 `AggregateRestored` 时再清除标记。
-- 接收 `StateEvent<S>` 的处理函数会对每次提交执行解码与状态读取；而明确指定事件类型的处理函数（`E` 或 `StateTypedEvent<S, E>`）在提交不包含目标事件时会直接跳过解码并推进位点。因此只关注特定事件时务必显式声明事件类型——运维侧也不会为无关提交产生多余的 `handle <subscription>` span 或 `wow.subscription.lag` 指标样本。
-- `scope.ownerId` 是提交后聚合的所有者（此处即买家）；`commitTime` 为事件提交时间。
-- `@Blocking` 会将处理函数调度到虚拟线程上运行，适合写入外部阻塞存储。处理函数也可以是 `suspend` 函数，或返回 Reactor `Mono`。
-- 每个处理函数都会注册为一个独立订阅，此处名为 `OrderSummaryProjection.onEvent`。
+- **全流与按事件类型处理：** `StateEvent<OrderState>` 在每个订单每次提交时触发一次，`state` 为提交后的最新状态。若只关注特定事件，优先使用 `StateTypedEvent<S, E>`（或直接写 `E`）——无关提交会在解码状态前直接跳过，不会产生多余的 `handle <subscription>` span 或 `wow.subscription.lag` 指标样本。
+- **处理删除提交：** 除非收窄了 `lifecycle`，`DeleteAggregate` 会提交 `AggregateDeleted`（`state` 保留删除前状态）。请将读模型行标记为已删除而非物理删除，以确保版本守卫继续生效；收到 `AggregateRestored` 时再清除标记。
+- **元数据与执行模式：** `scope.ownerId` 是提交后的所有者（此处即买家），`commitTime` 为提交时间戳。写入外部阻塞存储时标注 `@Blocking`（虚拟线程），也可使用 `suspend` 或返回 Reactor `Mono`。每个处理函数注册为独立订阅（`OrderSummaryProjection.onEvent`）。
 
 ## 保持幂等 {#keep-it-idempotent}
 

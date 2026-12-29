@@ -265,7 +265,7 @@ MISSING view-store.view t0/0VZwlu3X00016xF v4: 9.x stream 0VZwlu3X00016xG (comma
 
 V10 产生任何提交之前，直接把流量切回 9.x 即可。一旦 V10 有写入，`export` 可把具备 9.x 映射的新增事件流反向写回 9.x 存储。
 
-**不可回头边界：** 只要 V10 写出了超出映射 `toRevision` 的升级事件、V10 新增的事件或聚合类型、聚合流中的 `wow.schedule.ScheduleSet`/`ScheduleCancelled`，或未映射的删除/恢复事件（`default_aggregate_deleted` / `default_aggregate_recovered`），`export` 回滚窗口即刻关闭（[不再轻易回头的那一刻](./cutover#the-point-of-no-easy-return)）。
+**不可回头边界：** 只要 V10 写出了超出映射 `toRevision` 的升级事件、V10 新增的事件或聚合类型、由多个 9.x 聚合合并而成的 V10 聚合、超出 BSON `Decimal128` 精确范围的小数（超过 34 位有效数字或指数超出 `[-6176, 6111]`）、聚合流中的 `wow.schedule.ScheduleSet`/`ScheduleCancelled`，或未映射的删除/恢复事件（`default_aggregate_deleted` / `default_aggregate_recovered`），`export` 回滚窗口即刻关闭（[不再轻易回头的那一刻](./cutover#the-point-of-no-easy-return)）。
 
 1. **停止 V10 写入**（保持 9.x 停止）。
 2. **运行 `export --dry-run`。** 输出各聚合 9.x 缺少的流数量及每个上下文的 `VERDICT`（直接切回、导出 N 条流，或窗口已关闭及关闭时刻）。出现 `REFUSED`（V10 独有类型）或 `CONFLICT`（9.x 同版本内容冲突）会直接中止且不写数据。

@@ -96,7 +96,7 @@ PostgreSQL、MongoDB、ClickHouse 与 Kafka 都用同步的客户端，每次调
 
 ### 拒绝了插入，不等于没写
 
-驱动会自己重试失败的插入，只抛最后一次的错。“没有权限”“不是主节点”的背后，前一次可能已经写成；当作没写，内核就会放掉预留键。所以撞上唯一键，要去读是谁占着再答：版本键撞了、多数派却还没有那一版，就再读一次主节点，占着的是本请求自己的，答 `Unknown`，不是才答 `Conflict`；存不下的文档答 `Rejected`；此外只有证明没写的（`MongoFailures.wroteNothing`）才答 `Unwritable`，其余答 `Unknown`，由内核读那个版本来定。代价：缺授权时答的也是“结果不明”，每条命令多读一次多数派。
+驱动会重试失败的插入而只抛末次异常，“无权限”“非主节点”背后前一次可能已落盘；误当未写会让内核放掉预留键。故撞唯一键要先读谁占着：撞版本键而多数派尚无该版，再读主节点，是本请求就答 `Unknown`，否则答 `Conflict`；装不下的文档答 `Rejected`；其余仅确证未写的（`MongoFailures.wroteNothing`）答 `Unwritable`，否则一律答 `Unknown` 交内核按版本核实。代价：缺授权也答“结果不明”，多读一次多数派。
 
 - 没取：按错误码当场报失败；成组写入失败后，把没看到的流逐条重发，会撞上自己那次写入，误答冲突
 - 守住：`MongoAppendAppliedTest` `MongoAppendRetryTest` `MongoVersionKeyHolderTest`

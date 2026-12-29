@@ -26,7 +26,7 @@ Migration steps:
 2. **Pass the 9.x compensation database to `migrate-data`** when migrating each service's data. It imports every unresolved execution (`FAILED` or `PREPARED`) as a parked aggregate on the mapped V10 subscription, starting at the failed version with its retry state preserved ([Migrate the Data](./data)).
 3. **Stop the 9.x compensation service alongside the 9.x application**—before `import` on the offline path, or before `import --final` on the online path.
 
-After cut-over, each V10 service drives its own retries. Move 9.x failure alert webhooks to the ops service's webhook, which fires when an aggregate parks or exhausts its retries.
+After cut-over, each V10 service drives its own retries. Move 9.x failure alert webhooks to each service's own webhook (`wow.ops.webhook.*`), which fires when an aggregate parks or exhausts its retries ([Webhooks](../operate/ops-console#webhooks)).
 
 ## View store → V10 view store
 
@@ -51,4 +51,4 @@ In 9.x, the dataset registry described datasets for the analytics service. In V1
 - It defines datasets as wide tables over those sources and publishes each version as a ClickHouse view.
 - Both catalog nodes and subscribed services (with `wow-analytics-catalog-client` and `wow.query.dataset.catalog.enabled: true`) serve published datasets under `/wow/dataset/<context>/<name>/query`, enforcing caller scope on rows and source field masking on columns.
 
-The analytics catalog is incubating: each release publishes its server image and the client a service subscribes with (`wow-analytics-catalog-client`), while its other modules are not published as Maven artifacts. Because V10 ClickHouse warehouse tables differ from 9.x's, 9.x dataset definitions are redefined rather than migrated. Services that do not need the catalog can also declare datasets over their own tables in `META-INF/wow/dataset/` ([ClickHouse](../operate/clickhouse#datasets)).
+The analytics catalog is incubating: each release publishes its server image and the client a service subscribes with (`wow-analytics-catalog-client`), while its other modules are not published as Maven artifacts (the companion **Wow Insights** console explores published datasets and builds dashboards on top of the view store, also shipped as a container image). Because V10 ClickHouse warehouse tables differ from 9.x's, 9.x dataset definitions are redefined rather than migrated. Services that do not need the catalog can also declare datasets over their own tables in `META-INF/wow/dataset/` ([ClickHouse](../operate/clickhouse#datasets)).

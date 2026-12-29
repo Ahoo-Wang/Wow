@@ -63,7 +63,7 @@ fun onCommand(command: ConfirmOrderStock, paymentPolicy: PaymentPolicy, scope: D
 
 ## Schedule from a saga
 
-Any saga handler can schedule or cancel timers on a target aggregate via `context.schedule(key, rule, request)` and `context.cancelSchedule(key, target)` (declaring scheduled classes in `@Sends(schedules = [...])`, [Write a Saga](./sagas#schedule-a-command)).
+Any saga handler can schedule or cancel timers on a target aggregate via `context.schedule(key, rule, command, id)` (or `context.schedule(key, rule, request)`) and `context.cancelSchedule(key, target)` (`import me.ahoo.wow.api.subscribe.schedule`, declaring scheduled classes in `@Sends(schedules = [...])`, [Write a Saga](./sagas#schedule-a-command)).
 
 - Schedules execute after returned commands via `wow.schedule.SetSchedule` and `wow.schedule.CancelSchedule`.
 - Scheduling on a missing or deleted aggregate rejects (`wow.aggregate.not-found` / `wow.aggregate.deleted`, routed to `@OnRejected`); cancelling on a deleted aggregate is a safe no-op so lagging sagas never park.

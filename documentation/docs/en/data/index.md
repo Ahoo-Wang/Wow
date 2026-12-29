@@ -44,12 +44,11 @@ A query never names its caller's scope; the service applies it. Each caller read
 
 ## Where to go next
 
-| Task | Read |
-| --- | --- |
-| Filter, group, window and measure as an analyst | [Query for Analysis](./querying) |
-| Define, govern, review and publish cross-service wide tables | [Datasets and the Analytics Catalog](./datasets) |
-| Give business tenants a self-service BI portal & federated BFF | [Wow Insights & Federated Datasets](./insights) |
-| Explore data, build charts and save dashboards with no code | [The Workbench](./workbench) |
-| Query with an external AI agent or embed an in-app AI copilot | [AI Agents & Assistants](./agents) & [AI Tools](../typescript/ai-tools) |
-| Look up every operator, query kind or error code | [Query Language](../reference/query-language) |
-| Query from TypeScript or Kotlin | [Read and Query](../typescript/queries), [Query Snapshots](../guide/queries), [Query Event Streams](../guide/event-queries) |
+| Role | Task | Read |
+| --- | --- | --- |
+| Business user / ops | Explore data, build charts and save dashboards with no code | [The Workbench](./workbench) & [Wow Insights](./insights) |
+| Data analyst | Filter, group, window and measure with the JSON query language | [Query for Analysis](./querying) |
+| Platform data steward | Define, govern, review and publish cross-service ClickHouse wide tables | [Datasets and the Analytics Catalog](./datasets) |
+| Platform / app architect | Deploy the self-service BI portal and unify datasets behind one BFF | [Wow Insights & Federated Datasets](./insights) |
+| AI / product engineer | Query from a CLI/IDE agent or embed an in-app AI copilot / MCP server | [AI Agents & Assistants](./agents) & [AI Tools](../typescript/ai-tools) |
+| Backend / frontend dev | Query from TypeScript or Kotlin, or look up every operator and error code | [Read and Query](../typescript/queries), [Query Snapshots](../guide/queries), [Query Event Streams](../guide/event-queries), [Query Language](../reference/query-language) |

@@ -6,7 +6,7 @@ outline: deep
 
 # 测试服务
 
-领域单元测试可以验证决策与处理器逻辑（[测试领域代码](./testing)），但生产故障往往隐藏在服务装配、HTTP 序列化、跨服务契约以及真实数据库查询中。`wow-test-spring-boot` 能在随机回环端口上快速拉起完整服务，并提供类型化客户端、基于契约的对端模拟器以及 Testcontainers 集成，让你在发布前一次性验证路由、Saga、定时任务、真实存储与 Manifest 兼容性。本页以 eShop 的 ordering 服务为例，演示三个层次的服务测试。
+领域单元测试可以验证决定与处理器逻辑（[测试领域代码](./testing)），但生产故障往往隐藏在服务装配、HTTP 序列化、跨服务契约以及真实数据库查询中。`wow-test-spring-boot` 能在随机回环端口上快速拉起完整服务，并提供类型化客户端、基于契约的对端模拟器以及 Testcontainers 集成，让你在发布前一次性验证路由、Saga、定时任务、真实存储与 Manifest 兼容性。本页以 eShop 的 ordering 服务为例，演示三个层次的服务测试。
 
 | 层次 | 运行方式 | 验证内容 |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ private val server = wowServer<OrderingServer>(
 - 它会缩短节点关闭时的等待超时（`wow.cluster.drain-timeout`、`wow.subscription.stop-timeout`）以加快测试类切换，并将 `wow.wait.max-timeout` 设为 15 秒（`TEST_PROPERTIES`）——因此等待较长 Saga 链的命令超过 15 秒会返回 `wow.wait.timeout`，必要时可在 `properties` 中调大。`properties` 也可覆盖测试专用配置，例如这里用 `wow.timers.poll-interval=200ms` 让定时命令迅速触发。
 - 同时可以缩短业务自身的等待时间，例如此处将支付宽限期从 30 分钟缩短为 2 秒。
 
-ordering 的 Saga 会向 inventory 发送命令，因此节点需要命令传输层。在开发 profile 下无需额外配置：除非应用显式配置了传输层，否则 `wow.transport=auto` 会将命令主题与发布流保留在 JVM 内存中。测试套件不会擅自追加 profile，因此未启用开发 profile 时不会自动开启内存主题。如果测试需要在节点启动前预先向主题写入消息（例如让 Saga 从头消费另一个上下文的发布流），或让多个服务器共享主题，可通过 `topics` 参数传入：
+由于 ordering 的 Saga 会向 inventory 发送命令，节点需要命令传输层。在开发 profile 下，`wow.transport=auto` 默认将命令主题与发布流保留在 JVM 内存中。若需在节点启动前预写主题消息，或让多个测试服务器共享主题，可通过 `topics` 传入 `InMemoryTopics`：
 
 <!-- sample: test/test-spring-boot/src/test/kotlin/me/ahoo/wow/test/server/TestTopicsTest.kt#topics -->
 
@@ -80,7 +80,7 @@ fun `an order not paid within its grace period should cancel itself`() {
 
 - **公开端口**：`commands(caller)` 返回 `CommandClient`，`queries(caller)` 返回 `Queries`，底层均为用户模式下的 `wow-client`。
 - **内部端口**：`serviceCommands(serviceName, caller)` 与 `serviceQueries(serviceName, caller)` 以另一个服务的身份调用内部端口，受 `wow.callers.<service>` 权限约束。
-- **开发身份请求头**：调用方身份通过 `Wow-User`、`Wow-Owner`、`Wow-Roles`、`Wow-Tenant`、`Wow-App`（`UserCredential.DEVELOPMENT`）传递；在开发 profile（如 `dev`）下，当应用未配置 `CallerResolver` 且未启用 CoSec 时，宿主会自动解析这些请求头（[调用者是谁](./http#who-the-caller-is)）。
+- **开发身份请求头**：调用方身份通过 `Wow-User`、`Wow-Owner`、`Wow-Roles`、`Wow-Tenant`、`Wow-App`（`UserCredential.DEVELOPMENT`）传递；在开发 profile（如 `dev`）下，当应用未配置 `CallerResolver` 且未启用 CoSec 时，宿主会自动解析这些请求头（[调用方是谁](./http#who-the-caller-is)）。
 
 以快速入门中的 bank 服务为例：
 
@@ -105,11 +105,11 @@ fun `the typed clients should send commands and read states as the caller`() {
 }
 ```
 
-- `wait` 返回命令等待计划的最终结果（可以一直等到 Saga 链完成）。无论是聚合业务拒绝还是准入阶段拒绝（参数无效、未知命令、无权限调用方），都会抛出带错误码的 `CommandRejectedException`；其他异常则抛出 `WowProblemException`。使用 `assertRejected { … }` 可断言拒绝并返回异常对象（若命令未按预期被拒则断言失败），代码块内支持直接调用 `suspend` 函数。
-- 系统命令同样按类型发送到指定聚合：例如生命周期命令（`DeleteAggregate().toCommandRequest(id) { type(…) }`）、快照重建（`RebuildSnapshot.of(ids)`），或定时作业命令（`DisableJob`，按作业名发往 `<context>.schedule`）。
-- 如果服务器通过 CoSec 或自定义 `CallerResolver` 认证调用方，可传入对应的凭据编码器：`commands(caller, credential)` 与 `queries(caller, credential)`，其中 `UserCredential` 负责将调用方写入目标服务器识别的请求头。在 CoSec 网关后（`wow.cosec.mode: gateway`），可使用 `wow-cosec` 的 `CoSecIdentity` 生成网关转发头：`UserCredential { caller -> CoSecIdentity(caller.subject!!, listOf("buyer"), tenant = caller.tenantId).headers() }`，它会携带调用方的主体、租户，以及应用与空间信息（`app = caller.app.orEmpty()`、`space = caller.scope.spaceId.orEmpty()`）。该能力随模块处于实验阶段（需标注 `@OptIn(ExperimentalWowApi::class)`）。
-- 对于等待计划无法覆盖的异步结果（如定时命令触发、外部服务收到调用），可用 `eventually("描述") { 条件 }` 轮询，默认每 100 毫秒检查一次，超时 20 秒。条件块中抛出的异常（包括断言失败）会被视为尚未满足；超时失败时会输出未达成的描述、附加的 `detail`（例如服务日志）以及最后一次失败原因。
-- `server.http` 适合直接验证 HTTP 协议细节：路由结构、请求头和 Problem 响应字段。请求同样支持指定调用方（`server.http.post(path, json, caller = alice)`，自动附带开发身份头）。`Answer.problem` 将 `application/problem+json` 响应反序列化为类型化的 `Problem`（包含状态码、错误码、违规字段、被拒命令结果、聚合版本与重试建议）；`Answer.result` 则读取命令结果（无论成功还是来自 Problem）。
+- **等待与拒绝断言：** `wait` 返回命令等待计划的最终结果（含跨 Saga 等待链），业务或准入拒绝抛出 `CommandRejectedException`，技术故障抛出 `WowProblemException`。使用支持 `suspend` 调用的 `assertRejected { … }` 断言拒绝。
+- **系统命令：** 生命周期命令（`DeleteAggregate().toCommandRequest(id) { type(…) }`）、快照重建（`RebuildSnapshot.of(ids)`）与定时作业命令（`DisableJob`，按作业名发往 `<context>.schedule`）均通过同一客户端发送。
+- **自定义认证（CoSec / 自定义 `CallerResolver`）：** 通过 `commands(caller, credential)` 与 `queries(caller, credential)` 传入 `UserCredential` 写入目标请求头。在 CoSec 网关模式下（`wow.cosec.mode: gateway`），使用 `CoSecIdentity`（`@OptIn(ExperimentalWowApi::class)`）：`UserCredential { caller -> CoSecIdentity(caller.subject!!, listOf("buyer"), tenant = caller.tenantId, app = caller.app.orEmpty(), space = caller.scope.spaceId.orEmpty()).headers() }`。
+- **异步轮询（`eventually`）：** 等待计划覆盖不到的异步结果（定时命令触发或外部副作用）使用 `eventually("描述") { 条件 }` 轮询（默认每 100 ms 检查一次，最长 20 s；抛出断言异常视为条件尚未满足）。
+- **原始 HTTP（`server.http`）：** 使用 `server.http.post(path, json, caller = alice)` 验证底层路由、请求头与 RFC 9457 响应。`Answer.problem` 将 `application/problem+json` 解析为强类型 `Problem`（`status`、`code`、`violations`、`result`、`version`、`retry`），`Answer.result` 读取成功或错误响应中的命令结果。
 
 <!-- sample: test/test-spring-boot/src/test/kotlin/me/ahoo/wow/test/server/TypedClientsTest.kt#problem -->
 
@@ -135,7 +135,7 @@ fun `a problem the server answered should be typed`() {
 
 ## 模拟所调用的对端服务 {#fake-the-services-it-calls}
 
-当 Saga 同步调用另一个服务（向其内部端口发命令）时，测试无需真正启动该对端服务：使用 `fakePeer(context)` 即可根据测试类路径上对端 API 模块的契约启动模拟对端，再通过 `wowServer(…, peers = listOf(peer))` 将服务器指向它（自动配置 `wow.peers.<context>.url`）。模拟对端会记录每次收到的调用，包括解码后的命令对象、发起调用的服务名，以及所代表的根命令及其租户、作用域与操作者。以下是 basket 结账调用 ordering 的示例：
+当 Saga 同步调用另一个服务（向其内部端口发命令）时，测试无需真正启动该对端服务：使用 `fakePeer(context)` 即可根据测试类路径上对端 API 模块的契约启动模拟对端，再通过 `wowServer(…, peers = listOf(peer))` 将服务器指向它（自动配置 `wow.peers.<context>.url`）。模拟对端会记录每次收到的调用，包括解码后的命令对象、发起调用的服务名，以及所代表的根命令及其租户、作用域与操作人。以下是 basket 结账调用 ordering 的示例：
 
 <!-- sample: fragment -->
 
@@ -155,7 +155,7 @@ fakePeer("eshop-ordering").use { ordering ->
 
 - `called<C>()` 取出类型为 `C` 且尚未消费的首条调用（默认最多等待 20 秒）；`calls` 返回全部记录。
 - 模拟对端通过 `answer { call -> … }` 定义响应行为：
-  - 默认的 `PeerAnswer.succeeded(id, version, results)` 将命令视为版本 1 提交成功（未指定聚合 ID 的创建命令会分配新 ID），并携带决策返回值；
+  - 默认的 `PeerAnswer.succeeded(id, version, results)` 将命令视为版本 1 提交成功（未指定聚合 ID 的创建命令会分配新 ID），并携带决定返回值；
   - `PeerAnswer.rejected(code, message, status, violations, extensions)` 按对端契约错误表对应的状态码返回拒绝（未声明的领域拒绝默认 422）；
   - `PeerAnswer.failed(code, message)` 按错误目录中的状态码与重试建议模拟对端节点故障；
   - `PeerAnswer.timedOut()` 返回 504 `wow.wait.timeout`，调用方可使用同一请求 ID 重试。
@@ -201,11 +201,11 @@ runBlocking { reserve(inventory, "x") }.assert().isEqualTo("refused: inventory.s
 runBlocking { reserve(inventory, "cup") }.assert().isEqualTo("try again later")
 ```
 
-- `call.committed(version, ref, results)` 返回成功结果及其决策返回值。
+- `call.committed(version, ref, results)` 返回成功结果及其决定返回值。
 - `call.rejected(code, message, ref, violations, extensions)` 会让 `send` 与 `wait` 像真实客户端一样抛出 `CommandRejectedException`。
 - `call.failed(code, message)` 会让 `send` 与 `wait` 抛出代表调用失败的 `WowProblemException`（使用同一请求 ID 重试可能恢复）。如需自定义状态码或重试策略，可直接在 lambda 中抛出自定义的 `WowProblemException`。
 - `stream` 会将每种结果（包括拒绝和失败）原样发到流中，与真实客户端的行为完全一致。
-- `call.requestId` 为调用携带的请求 ID。决策函数发出的未指定请求 ID 的调用，会自动获得与真实节点一致的确定性推导 ID：每次重试保持相同，若后续重试改变了调用内容则令命令失败（[撤销对外部的操作](./aggregates#undo-an-outside-act)）；其他位置发出的调用则保留其原有请求 ID（或为空）。两种异常也会记录该请求 ID（`requestId`），未提供时为 `null`，而经 HTTP 的客户端会记录其自行生成的 ID：如需测试带 ID 重试，请为请求指定一个 ID。
+- `call.requestId` 为调用携带的请求 ID。决定函数发出的未指定请求 ID 的调用，会自动获得与真实节点一致的确定性推导 ID：每次重试保持相同，若后续重试改变了调用内容则令命令失败（[撤销对外部的操作](./aggregates#undo-an-outside-act)）；其他位置发出的调用则保留其原有请求 ID（或为空）。两种异常也会记录该请求 ID（`requestId`），未提供时为 `null`，而经 HTTP 的客户端会记录其自行生成的 ID：如需测试带 ID 重试，请为请求指定一个 ID。
 
 在完整服务测试中，`fakePeer` 会通过 HTTP 返回同样的三种响应，由服务端的客户端自动解析还原：
 
@@ -280,7 +280,7 @@ private val server = wowServer<OrderingServer>(
 
 ## 检查契约 {#check-the-contract}
 
-Gradle 插件 `me.ahoo.wow.service` 会合并服务各模块的 Manifest，并在 `checkWowManifest` 任务（随 `check` 运行）中将其与提交的基线文件 `manifest/baseline.json` 对比。如果在同一兼容线（服务的主版本）内引入了破坏客户端的变更，构建会失败并列出每处破坏性变更及其路径；存在未录入基线的变更或缺少基线文件同样会失败（未设置 `CI` 环境变量时，`checkWowManifest` 会自动写出缺失的基线文件但仍使构建失败，以便你审阅并提交后重跑；设置了 `CI` 时则直接失败而不写文件）。导致服务无法读取自身历史数据的变更（如直接删除未停用的事件）在任何兼容线和版本下都会被拒绝。确认是有意变更后，运行 `updateWowManifestBaseline` 更新基线（基线记录兼容线而非具体小版本）；该任务同样拒绝记录兼容线内的破坏性变更以及不可读历史变更（除非传入 `-Pwow.manifest.discardHistory` 明确放弃历史数据；而改变[已存储事件的反序列化结构](./event-evolution#a-field-given-up-or-renamed)则一律拒绝）。请将更新后的基线随代码一同提交，方便评审清晰看到面向客户端的契约变化。破坏性变更的判定规则见[一份契约](../concepts/contract#compatibility)。
+运行 `./gradlew check` 会自动执行 `me.ahoo.wow.service` 插件的 `checkWowManifest` 任务，将服务合并出的 Manifest 与已提交的基线 `manifest/baseline.json` 比对。任何未记录的增量变更、主版本兼容线内的破坏性契约变更，或导致自身历史事件/定时器不可读的变更，都会在合并前令构建失败。有意引入增量变更后，运行 `./gradlew updateWowManifestBaseline` 更新 `manifest/baseline.json` 并随代码一并提交；完整的日常 CI 处置流程见 [Manifest 与兼容](./manifest#the-compatibility-check)。
 
 ## 跨服务测试 {#test-across-services}
 

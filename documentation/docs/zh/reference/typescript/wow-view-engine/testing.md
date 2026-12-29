@@ -193,7 +193,7 @@ describeViewStoreConformance({
 | `owners` | 为两个 owner 打开的存储是两个用户：各自看到对方的共享视图、看不到对方的个人视图，偏好各自独立。单用户存储为 `false`，关于两个用户的用例跳过 |
 | `personalViews` | 能否创建个人视图（没人登录的宿主没有） |
 | `changeAudience` | 存储实现了可选的 `changeAudience` |
-| `idempotentCreate` | 以同一个 `requestId` 重放的 `create` 答第一次的结局而不是再建一个。Wow 服务端不对 `create` 去重（由它生成 id），`WowViewStore` 在同一个存储内靠先问重放路由来守住它；连这都守不住的存储声明 `false`，该用例跳过，其他写入的重放仍是必需 |
+| `idempotentCreate` | 以同一个 `requestId` 重放的 `create` 答第一次的结局而不是再建一个。Wow V10 视图存储服务端按 `requestId` 对每次写入（含 `create`）跨存储实例与标签页去重；无法对 `create` 去重的自定义后端声明 `false`，该用例跳过，其他写入的重放仍是必需 |
 | `systemViews` | 后端为之提供至少一个只读系统视图的定义；没有就省略，「写系统视图被拒」的用例跳过 |
 | `storedSystemViews` | 存储保存自己的系统视图：`create` 带 `scope: 'system'` 创建一个，以 `stored: true` 回答和列出 |
 | `pageSize` | 存储一次至多答这么多条列表，并给出下一页的游标：这个用例造出两页多一个视图，再全部读回。不写时跳过这个用例 |

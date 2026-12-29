@@ -7,6 +7,9 @@ description: Run Wow queries from React components with wow-react, through a gen
 
 `@ahoo-wang/wow-react` keeps a Wow query in a component: the query, its result, whether it is loading, and the error it failed with. A hook runs the query on mount and again whenever the query changes, cancels a request a newer query replaces, and cancels it on unmount. The queries are the ones of [Read and Query](./queries), run through a generated query client.
 
+> [!TIP] Custom markup vs ready-made views
+> Use `@ahoo-wang/wow-react` when you render your own React components over Wow queries. If you want configurable tables, charts, filter builders, workbenches or dashboards out of the box, use [`@ahoo-wang/wow-view-engine`](./view-engine/) instead.
+
 <!-- typecheck-generated: examples/eshop/web/src/generated -->
 
 ## Install
@@ -187,5 +190,17 @@ export function SalesPage({ page }: { page: number }) {
   return <p>{result?.total ?? '…'} rows</p>;
 }
 ```
+
+### Dataset directory and capability descriptors
+
+Two metadata hooks support dynamic dataset UIs and custom query builders:
+
+| Hook | Purpose | Returns |
+| --- | --- | --- |
+| `useDatasets(client, options?)` | Lists the datasets visible to the caller (`GET /wow/dataset`, using ETag caching via `listTagged` when supported; filter by `options.tag` or gate with `options.enabled`) | `{ datasets, missing, version, loading, error, problem, reload }` |
+| `useQueryDescriptor(client, options?)` | Loads a query model's live capability descriptor (`GET …/query`) and pre-binds `readyClient` (`client.withDescriptor(descriptor)`) so subsequent dataset queries skip a redundant descriptor fetch | `{ descriptor, readyClient, version, loading, error, problem, reload }` |
+
+> [!NOTE] Two `useDatasets` hooks
+> `useDatasets(client)` from `@ahoo-wang/wow-react` takes a `DatasetClient` for custom React UIs. If you are hosting View Engine's `<DatasetWorkbench />`, use `useDatasets(resources)` from `@ahoo-wang/wow-view-engine/react` instead ([Host the Engine](./view-engine/host)).
 
 The [Storybook](/storybook/?path=/docs/react-hooks-wow-queries--docs) runs every hook against in-memory data.

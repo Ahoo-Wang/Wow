@@ -1,6 +1,6 @@
 # Choices
 
-In depth: [Define views](https://wow.ahoo.me/typescript/view-engine/definitions) (facts, capabilities and choices, words, narrowing, `rowFields`, system views, boards, `admit`) and the [definitions reference](https://wow.ahoo.me/reference/typescript/wow-view-engine/definitions.html). Confirm members against the installed typings (`DefineViewSpec`, `FieldSpec`): a release candidate may change any of them; from 10.0.0 on a release may add some, and only a major one breaks the public surface. This page is about deciding what to write.
+In depth: [Define views](https://wow.ahoo.me/typescript/view-engine/definitions) (facts, capabilities and choices, words, narrowing, `rowFields`, system views, boards, `admit`) and the [definitions reference](https://wow.ahoo.me/reference/typescript/wow-view-engine/definitions.html). Confirm members against the installed typings (`DefineViewSpec`, `FieldSpec`): a release candidate may change any of them; from 10.0.0 on a release may add some, and only a major one breaks the frozen public surface, while `@experimental` declarations (such as `defineView` / `DefineViewSpec`) may change in a minor release. This page is about deciding what to write.
 
 ## A definition, choice by choice
 
@@ -193,9 +193,9 @@ export const orders = defineView(orderDescriptor, {
     aggregateId: { label: text('orders.id'), cell: 'copyable', analysis: false },
   },
   record: {
-    // Looked up (and linked, `?id=`) by the order number.
+    // Looked up (and linked, `?id=`) by the order number (`rowName` names a human label when `rowKey` stays an opaque id).
     rowKey: 'state.orderNo',
-    layouts: ['table', 'card'],
+    layouts: ['table', 'card'], // `'kanban'` too when grouped by a status/stage field
     // What the host's actions read whatever columns a view shows.
     rowFields: ['aggregateId', 'state.status', 'state.warehouse'],
   },

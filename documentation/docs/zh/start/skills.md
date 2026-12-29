@@ -31,7 +31,7 @@ for skill in wow-develop wow-operate wow-client wow-data-query wow-view-definiti
 done
 ```
 
-每个 Skill 都在各自目录内完全自包含（`SKILL.md`、`agents/`、`references/`，以及可选的 `assets/` 或 `scripts/`）。升级 Wow 版本后，记得同步刷新插件或从新 tag 重新复制，以获取最新校验与修复。
+每个 Skill 都在各自目录内完全自包含（`SKILL.md`、`agents/`、`references/`，以及可选的 `assets/` 或 `scripts/`；可按所用 Agent 放入 `.claude/skills/` 或 `.agents/skills/`）。升级 Wow 版本后，记得同步刷新插件或从新 tag 重新复制，以获取最新校验与修复。
 
 ## 你可以这样提问 {#what-you-can-ask}
 

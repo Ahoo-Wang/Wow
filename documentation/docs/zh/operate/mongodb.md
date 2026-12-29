@@ -191,7 +191,7 @@ The tail of partition 3 of shop has waited at sequence 1041, which no open block
 - 连接所用的用户需要分片权限（除服务数据库上的 `readWrite` 之外）：`clusterManager` 角色，或一个自定义角色，授予服务数据库上的 `enableSharding`（授权 `shardCollection`）、`splitChunk` 和 `moveChunk`，`config` 数据库（`config.collections` 和 `config.chunks`）上的 `find`，以及集群资源上的 `listShards`。
 - `wow.mongo.sharding: none`（或某个存储的 `sharding: none`）不给集合分片，留给自行分片的运维；`wow.ddl: validate` 和 `none` 也不分片。在 `auto` 和 `validate` 下，若集合上已存在分片键的索引，会将其与 Wow 的定义（键、方向或 `hashed` 以及选项）比对。键和选项都一致就接受，不论叫什么名字，例如 Wow 的 `shard_key` 或 MongoDB 默认的 `tenant_id_1_key_digest_hashed`。名为 `shard_key` 而定义不一致的，或在旁边没有选项一致的索引时键相同而选项不同的，则拒绝。没有该索引的未分片集合放行。
 - **分区是迁移的最小单位。** 数据块只能在两个分区之间切分，不能在一个分区内切分，所以分区可能增长到超过块大小，此后均衡器不再移动它。增加分片时，用 `split` 切出分区，再用 `moveChunk`（带 `forceJumbo`）迁移，或打开均衡器的 `attemptToBalanceJumboChunks`。默认 64 个分区时，S 个分片各得约 64 / S 个；热点分区就是热点分片。
-- **不指定聚合 ID 的创建命令会向全部分片广播查询。** 当创建命令未提供聚合 ID 时，准入层在分配或认领 ID 之前，会跨全部分区按 `(tenant_id, request_id)` 查找该请求是否已经提交（`findByRequestId`）。由于日志集合按 `{partition: 1}` 分片且此时分区尚未确定，这次查询会以 scatter-gather 方式广播到持有 `wow_log__<context>__<aggregate>` 的每一个分片（每个分片对其下的各个分区做索引查找），即使该类型的 ID 生成器能瞄准请求所在分区也不例外（[#8929](https://github.com/Ahoo-Wang/Wow/issues/8929)）。在分片集群上遇到高吞吐创建场景时，请在创建命令上显式提供聚合 ID（例如客户端生成的 UUIDv7，或由调用方的请求 ID 确定性派生的 ID），使准入直接路由到单个分片上的单个分区。
+- **非瞄准创建 ID 与 `CommandTransformer` 查找会向全部分片广播查询。** 使用 Wow 默认的 UUIDv7 生成器（或任何实现了 `AggregateIdGenerator.nextIn` 的生成器）时，不指定聚合 ID 的创建命令会先瞄准请求的 4,096 槽位分区，只在该单分片单分区内检查 `(tenant_id, request_id)`，且不写入认领。只有当该类型使用**瞄不准分区**的生成器（如 `wow-cosid` 或未实现 `nextIn` 的自定义生成器），或 `CommandTransformer` 跨分区按请求 ID 查找时，由于分区尚未确定，准入才会跨全部分区查找 `(tenant_id, request_id)`（`findByRequestId`，向持有 `wow_log__<context>__<aggregate>` 的每个分片广播，对各自分区做索引定位），并为非瞄准创建写入认领。在分片集群的高吞吐创建场景下，请保持使用能瞄准分区的生成器或在创建命令上显式提供聚合 ID，使准入直接路由到单分片单分区。
 - 要让各服务使用各自的分片，在服务启动之前设定每个数据库的主分片（`enableSharding` 带 `primaryShard`）。
 
 后端的集成测试和 TCK 每晚也在两分片、每分片三成员的分片集群上运行（`test/mongo-cluster/cluster.sh test sharded`）。
@@ -227,10 +227,10 @@ db.getCollection("wow_log__<context>__<aggregate>").countDocuments({ void: true 
 
 声明了访问属性的聚合类型，其快照集合在持有显式 `null` 声明属性的快照文档上还会保存 `access_null`（按名称排序的数组，无显式 `null` 时移除该字段），并维护一个部分多键索引，名为 `access_null_marker` 加指纹（`{tenant_id: 1, access_null: 1, _id: 1}`，部分过滤 `{deleted: false, access_null: {$exists: true}}`）。访问策略对声明属性的 `isNull()` 编译为 `{access_null: "<name>"}`，使计数查询走纯索引覆盖（`COUNT_SCAN`，读取 0 份文档），不受缺失键比例影响。
 
-**创建命令的 ID。** 日志的请求键以分区开头，所以一个请求只在分区内唯一。不指定聚合 ID 的创建命令在准入时取 ID，同一请求的两次尝试（第一次尝试还在决策时发出的重试）可能取到两个分区的 ID，并且都提交。因此这样的创建命令取请求所在分区的 ID；请求所在的分区只由聚合类型、租户和请求 ID 决定：该请求的每次尝试都在请求键上相遇，请求只提交一次。已提交的请求（第一次尝试提交之后的重试，由 `migrate-data` 导入的日志）会先被找到，因为准入在取 ID 之前会先在日志中查找该请求——在分片集群上，这次查找会向所有分片广播（[分片集群](#sharded-clusters)）。
+**创建命令的 ID。** 日志的请求键以分区开头，所以一个请求只在分区内唯一。不指定聚合 ID 的创建命令在准入时取 ID，同一请求的两次尝试（第一次尝试还在决策时发出的重试）可能取到两个分区的 ID，并且都提交。因此这样的创建命令取请求所在分区（经 4,096 槽位哈希）的 ID；请求所在的分区只由聚合类型、租户和请求 ID 决定：该请求的每次尝试都在请求键上相遇，请求只提交一次。准入在分配新 ID 前会先在日志中查找该请求：
 
-- **能瞄准分区的生成器**：Wow 默认的 UUIDv7 生成器（没有 `wow.aggregates.[…].id-generator` 为该类型指定别的生成器，`GlobalIdGenerator` 与 `wowAggregateIdGenerator` 两个 Bean 也都没有被替换），或应用自己实现了 `AggregateIdGenerator.nextIn` 的生成器：准入向它要一个落在请求所在分区的 ID，不写入任何东西。Wow 的生成器选定 ID 末尾的四个十六进制字符，使 ID 落进该分区，除 ID 本身外不分配任何对象（仅在 65,536 个候选均未命中的极罕见情况下重抽前缀）；ID 仍是 UUIDv7，74 位随机位中有 58 位随机。它不多一次往返，PostgreSQL 与 MongoDB 都一样。
-- **瞄不准分区的生成器**（`id-generator` 指定的，例如 CosId 的，或替换后的生成器 Bean 没有实现 `nextIn`）：准入在路由命令之前先为请求认领 ID。第一次尝试的认领生效，该请求之后的每次尝试都取用这个 ID，于是它们落到同一个聚合上。认领与追加一样，在追加超时内由多数节点确认写入：被故障切换回滚的认领会让重试重新抽取 ID。Wow 不删除任何认领，因为没有什么限制一次尝试能决策多久；每个约 120 字节。没有认领而已提交的请求仍然能被之前的查找找到。PostgreSQL 按表为请求建键，不保存认领。
+- **能瞄准分区的生成器**：Wow 默认的 UUIDv7 生成器（没有 `wow.aggregates.[…].id-generator` 为该类型指定别的生成器，`GlobalIdGenerator` 与 `wowAggregateIdGenerator` 两个 Bean 也都没有被替换），或应用自己实现了 `AggregateIdGenerator.nextIn` 的生成器：准入先瞄准请求的 4,096 槽位分区，只在该单个分区内查找 `(tenant_id, request_id)`（分片集群上只访问单个分片；此前瞄准到该分区的 V10 提交会被直接找到，而 `migrate-data` 导入的 9.x 流位于其原 9.x ID 所在分区），且不写入任何认领。Wow 的生成器选定 ID 末尾的四个十六进制字符，使 ID 落进该槽位，除 ID 本身外不分配任何对象（仅在 65,536 个候选均未命中的极罕见情况下重抽前缀）；ID 仍是 UUIDv7，74 位随机位中有 58 位随机。
+- **瞄不准分区的生成器**（`id-generator` 指定的，例如 CosId 的，或替换后的生成器 Bean 没有实现 `nextIn`）：准入先跨该类型的全部分区查找该请求（分片集群上向所有分片广播，因此也能找到 `migrate-data` 导入的日志：[分片集群](#sharded-clusters)），再在路由命令之前为请求认领 ID。第一次尝试的认领生效，该请求之后的每次尝试都取用这个 ID，于是它们落到同一个聚合上。认领与追加一样，在追加超时内由多数节点确认写入：被故障切换回滚的认领会让重试重新抽取 ID。Wow 不删除任何认领，因为没有什么限制一次尝试能决策多久；每个约 120 字节。PostgreSQL 按表为请求建键，不保存认领。
 
 不指定 ID 的创建命令建出的聚合落在其请求所在的分区，因此它们的分布跟着请求 ID 走。Wow 自己生成的请求 ID 是 UUIDv7，而且分区哈希以 MurmurHash3 的 `fmix64` 为 64 位 FNV-1a 收尾，因此调用方自带的请求 ID 无论差异在哪一位，都会均匀分布到各分区，与聚合 ID 相同。
 

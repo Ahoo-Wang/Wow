@@ -10,7 +10,7 @@ outline: deep
 
 ## 拒绝，还是失败 {#reject-or-fail}
 
-决定函数可以通过以下方式干净地拒绝命令而不写入任何数据（除非拒绝显式附带事件，[见下文](#reject-with-events)）。通过 `onAppendFailure` 登记的补偿会被执行，调用方收到错误码与消息，且无论命令来源如何，拒绝永远不会触发重试或停放。使用同一请求 ID 重发不带事件的拒绝会重新决策（状态未变时再次拒绝）；带事件的拒绝则直接返回已记录的结果。*（经 Kafka 命令主题到达的命令，其摄入端会等待检查点越过拒绝后再处理该聚合的下一条主题命令，确保崩溃重读看到一致状态；但经端口、进程内 Saga/定时器或节点转发到达的提交不受此限制，见[持久的命令摄入](../operate/kafka#durable-command-intake)。）* 拒绝消息面向人类展示，请编写清晰易懂的文案。
+决定函数可以通过以下方式干净地拒绝命令而不写入任何数据（除非拒绝显式附带事件，[见下文](#reject-with-events)）。通过 `onAppendFailure` 登记的补偿会被执行，调用方收到错误码与消息，且无论命令来源如何，拒绝永远不会触发重试或停放。使用同一请求 ID 重发不带事件的拒绝会重新决定（状态未变时再次拒绝）；带事件的拒绝则直接返回已记录的结果。*（经 Kafka 命令主题到达的命令，其摄入端会等待检查点越过拒绝后再处理该聚合的下一条主题命令，确保崩溃重读看到一致状态；但经端口、进程内 Saga/定时器或节点转发到达的提交不受此限制，见[持久的命令摄入](../operate/kafka#durable-command-intake)。）* 拒绝消息面向人类展示，请编写清晰易懂的文案。
 
 | 决定函数的行为 | 调用方收到 |
 | --- | --- |
@@ -19,7 +19,7 @@ outline: deep
 | 在领域代码中调用 `require` / `requireNotNull`，或直接抛出精确的 `IllegalArgumentException` | `wow.command.invalid`（`400`） |
 | 调用 `check`、`checkNotNull`、`error`（`IllegalStateException`），或抛出其他任意异常 | 命令以 `wow.command.failed`（`500`）**失败**：不写入任何数据、异常原因记入日志且不透传内部消息，重试同样失败 |
 
-- **仅限领域包根内抛出的精确 `IllegalArgumentException`：** 异常类型与抛出源同时决定归类。只有在应用领域代码（决定函数、后置钩子、状态或命令所在包及子包、共享服务或 `.domain`/`.api` 层根包、组织共享值对象根包）内直接抛出的精确 `IllegalArgumentException` 才归为 `wow.command.invalid`（`400`）。其子类（如 `NumberFormatException`、库自定义异常、Wow API 误用校验如含 `null` 事件、空 `Decision.events()`、空白或 `wow.` 拒绝码、非法定时配置）、任何 `IllegalStateException`（`check`/`checkNotNull`/`error`）、协程取消，以及在领域根包外抛出的 `IllegalArgumentException`（JDK `URI.create`/`UUID.fromString`、Kotlin `Duration.parse`、框架或第三方库）一律导致命令以 `wow.command.failed`（`500`）失败，绝不泄漏内部消息。
+- **仅限领域包内抛出的精确 `IllegalArgumentException`：** 只有在应用的领域或 API 包内直接抛出的精确 `IllegalArgumentException` 才归为 `wow.command.invalid`（`400`）。其子类（如 `NumberFormatException`、API 误用校验）、任何 `IllegalStateException`（`check`/`checkNotNull`/`error`）、协程取消，以及由 JDK 或第三方库抛出的异常一律导致命令以 `wow.command.failed`（`500`）失败，绝不泄漏内部消息。
 - **不要吞掉拒绝：** 切勿用宽泛的 `catch (e: Exception)` 包裹 `reject` 或 `require`，否则会吞掉拒绝让命令继续执行。决定函数中调用外部系统时，应显式捕获外部异常并以聚合错误码拒绝；应用的 Problem 映射器（[HTTP API](../reference/http#mapped-failures)）不会拦截命令失败。
 - **格式校验与状态拒绝的分工：** 仅依赖命令自身数据的校验（数量为正、非空字符串、非空列表）应使用命令类上的 Jakarta Bean Validation 约束，在准入阶段直接拦截（[编写聚合](./aggregates#check-its-shape)）。需要结合聚合状态或调用方上下文的规则，才使用声明式 `@ErrorCode` 拒绝（仅需简单消息的入参守卫适合 `require`）。
 
@@ -94,9 +94,9 @@ fun onCommand(command: Unlock): Unlocked =
     }
 ```
 
-- **一等聚合事件：** 这些事件会由聚合溯源并与拒绝在同一事件流、下一版本号下原子提交，状态、投影与 Saga 均可感知。须在 `@OnCommand(produces = [...])` 中声明除返回类型外的拒绝事件——未声明事件或生命周期事件（如 `AggregateDeleted`）会使命令以 `wow.command.undeclared-event` 失败且不写入数据（缺少溯源函数同样导致失败）。已存有此类事件的历史日志重放不受影响。
-- **调用方响应与版本号：** 调用方依然收到带有错误码与状态码的拒绝，结果中的 `version` 为拒绝事件推进后的新版本（纯拒绝则返回决策时看到的版本）。
-- **副作用回滚：** 被拒决策中设置的定时调度不会提交，预留键自动释放，`onAppendFailure` 补偿照常执行。
+- **一等聚合事件：** 这些事件会由聚合演化并与拒绝在同一事件流、下一版本号下原子提交，状态、投影与 Saga 均可感知。须在 `@OnCommand(produces = [...])` 中声明除返回类型外的拒绝事件——未声明事件或生命周期事件（如 `AggregateDeleted`）会使命令以 `wow.command.undeclared-event` 失败且不写入数据（缺少演化函数同样导致失败）。已存有此类事件的历史日志重放不受影响。
+- **调用方响应与版本号：** 调用方依然收到带有错误码与状态码的拒绝，结果中的 `version` 为拒绝事件推进后的新版本（纯拒绝则返回决定时看到的版本）。
+- **副作用回滚：** 被拒决定中设置的定时调度不会提交，预留键自动释放，`onAppendFailure` 补偿照常执行。
 - **重试幂等：** 使用同一请求 ID 重试会作为重复请求直接返回事件流中记录的同一拒绝与版本号。
 - **等待终点：** 等待快照、投影或 Saga 的调用方会在拒绝提交（`committed`）后立即收到该拒绝（由执行节点或处理拒绝事件的被等订阅先到达者返回）。这些事件派生的下游 Saga 命令仍会继续执行，但调用方的等待不再追踪它们。
 - **创建命令禁止携带事件：** 创建命令对应的聚合尚不存在，因此附带事件会被丢弃（每种命令类型记录一次告警；测试会直接失败并指明命令）。拒绝创建命令时请勿附带事件。
@@ -118,12 +118,12 @@ override suspend fun transform(input: CommandInput): CommandTarget {
 ```
 
 - **错误码限定：** 本地名会按目标/挂载聚合自动限定（如 `eshop-payment.payment.unknown-payment`）。请在对应聚合根中用 `@ErrorCode` 声明以同步 HTTP 状态码到 Manifest（未声明码默认返回 `422`）。
-- **响应与副作用：** 准入层直接返回携带错误码、消息、扩展字段及状态码的拒绝。因未执行聚合决策，附带的事件会被丢弃并记录一次告警；转换器抛出的其他异常均返回不暴露原因的 `500`。
-- **已提交请求的重试不会被拒绝：** 转换器在每次尝试时都会运行，即使它查询的目标此后已变化。同一命令类型（指明同一聚合或不指明聚合）沿用同一请求 ID 重试时，无论转换器现在拒绝、查无结果还是选中了另一聚合/命令，只要发送方仍有权触及原已提交聚合，都会以原提交作为重复应答。由于不比对命令体，两条不指明聚合的请求若共用同一请求 ID，后者会直接返回首次提交（`SUCCEEDED`、`duplicate: true`），请为每条请求分配独立请求 ID。以下两种重试无法识别、可能重复提交：转换器改选了另一*类型*的聚合；或在 MongoDB（请求键按分区唯一）上于首次提交落盘前改选了另一*分区*的聚合——请依据命令本身不会改变的标识来定位聚合。
+- **响应与副作用：** 准入层直接返回携带错误码、消息、扩展字段及状态码的拒绝。因未执行聚合决定，附带的事件会被丢弃并记录一次告警；转换器抛出的其他异常均返回不暴露原因的 `500`。
+- **已提交请求的重试保持幂等：** 即使转换器在每次尝试时都会运行，同一命令类型（指明同一聚合或不指明聚合）沿用同一 `Wow-Request-Id` 重试时，只要发送方仍有权触及原已提交聚合，就会返回原提交作为重复应答。请为每条独立请求分配各自的 `Wow-Request-Id`，并依据不可变的命令标识而非易变查询定位目标；跨聚合类型与 MongoDB 分区边界见[重试与幂等性](../reference/retry-and-idempotency)。
 
 ## 调用方收到什么 {#what-the-caller-receives}
 
-- **HTTP 客户端：** 返回错误码对应的 HTTP 状态码及 `application/problem+json` 响应体，包含 `type: "urn:wow:error:<code>"`、完整 `code` 与 `version`（拒绝事件推进后的版本或决策版本；创建命令拒绝无 `version`）。完整格式见[线上协议](../reference/protocols)。
+- **HTTP 客户端：** 返回错误码对应的 HTTP 状态码及 `application/problem+json` 响应体，包含 `type: "urn:wow:error:<code>"`、完整 `code` 与 `version`（拒绝事件推进后的版本或决定版本；创建命令拒绝无 `version`）。完整格式见[线上协议](../reference/protocols)。
 - **Kotlin 客户端（`CommandClient`）：** 聚合拒绝、准入拒绝以及下游处理函数/Saga 派生命令拒绝均抛出 `CommandRejectedException`，暴露完整 `code`、`error` 与字段 `violations`（[通过结果区分命令本身还是下游失败](./calling-services#when-what-failed-came-after-the-command)）：
 
 <!-- sample: examples/eshop/e2e/src/integrationTest/kotlin/me/ahoo/wow/example/eshop/e2e/EshopClientTest.kt#rejected -->
@@ -156,12 +156,10 @@ rejected.violations.single().path.assert().isEqualTo("items")
 
 ## 决定函数里的远程调用 {#remote-calls-in-a-decide-function}
 
-决定函数在乐观锁版本冲突或未提交命令重试时会重新执行，因此其中的远程调用必须要么**幂等**，要么在 `onAppendFailure` 中**撤销**（[撤销对外部的操作](./aggregates#undo-an-outside-act)）。实践中通常更建议在决策之前获取外部事实——通过 `CommandTransformer` 补全命令，或交由 Saga 调用后再发送结果。
+决定函数在乐观锁版本冲突或未提交命令重试时会重新执行，因此其中的远程调用必须要么**幂等**，要么在 `onAppendFailure` 中**撤销**（[撤销外部动作](./aggregates#undo-an-outside-act)）。实践中通常更建议在决定之前获取外部事实——通过 `CommandTransformer` 补全命令，或交由 Saga 调用后再发送结果。
 
-- **Wow 客户端自动派生幂等请求 ID：** Wow 客户端会根据当前决定命令的聚合类型、租户、请求 ID（而非每次重试都会变的命令 ID）及调用序号自动推导发出命令的 `requestId`。只要各次尝试调用顺序稳定即可自动去重（即使无 ID 创建命令重试分配了新聚合 ID 亦然）。在同一次执行内（跨版本冲突重试），重放时改动目标、命令类型或命令体会令命令失败；而在调用方重试时，目标仅比对命令类型并返回首次提交结果，因此目标或命令体可能变化的调用应显式传入独立的 `CommandRequest.requestId`。完整推导规则见[重试与幂等性](../reference/retry-and-idempotency)。
-- **可撤销、并发及第三方调用的显式幂等键：** 在 `onAppendFailure` 中撤销的调用应将 `scope.attemptKey()` 设为 `CommandRequest.requestId`（或第三方幂等键），避免下一次尝试被已撤销的调用结果命中。同一决策中并发发出的命令序号不稳定，请改为顺序发送或显式传入 `CommandRequest.requestId`。
-- **响应式与 `@Blocking` 上下文传播：** 返回或等待 `mono { … }` / `flux { … }` 的响应式决定函数，以及在自身线程运行 `runBlocking { … }` 的 `@Blocking` 决定函数均自动传播派生 ID；切换到其他协程作用域或调度器时无法自动传播，需显式传入 `requestId`。
-- **错误映射：** Wow 客户端抛出的 `CommandRejectedException` 若为领域错误码、`wow.command.invalid` 或 `wow.command.refused`，会直接作为当前命令的拒绝透传；其他框架错误码转为 `wow.command.failed`（`500`，目标错误码记入 `rejectedCode` 扩展）。目标故障、超时、未知结果、I/O 错误以及第三方抛出的 `IllegalStateException`/`IllegalArgumentException` 一律导致当前命令失败。
+- **Wow 客户端自动派生幂等请求 ID：** Wow 客户端会根据当前决定命令的聚合类型、租户、`requestId` 及顺序调用序号自动推导发出命令的 `requestId`，使重试自动去重。请保持外部调用按稳定的顺序串行执行（若目标、命令体、并发方式或协程调度器在重试间会改变，则显式传入 `CommandRequest.requestId`）。在 `onAppendFailure` 中撤销的调用应将 `scope.attemptKey()` 设为幂等键，避免下一次尝试命中已撤销调用的缓存结果。完整推导规则见[重试与幂等性](../reference/retry-and-idempotency#derived-request-ids-in-decide-functions-and-service-routes)。
+- **错误映射：** Wow 客户端抛出的 `CommandRejectedException` 若为领域错误码、`wow.command.invalid` 或 `wow.command.refused`，会直接作为当前命令的拒绝透传；其他框架错误码转为 `wow.command.failed`（`500`，目标错误码记入 `rejectedCode` 扩展）。目标故障、超时、未知结果、I/O 错误以及第三方异常一律导致当前命令失败。
 
 ## 框架用来拒绝的错误码 {#codes-the-framework-rejects-with}
 

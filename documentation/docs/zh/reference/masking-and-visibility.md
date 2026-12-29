@@ -45,7 +45,7 @@ outline: deep
 | `migrate-data compare` 报告 | 9.x 与 V10 存在差异的字段原值 | 报告读取权限 |
 | 声明 `"lineage": "none"` 的数据集 | 除数据集自行声明 `sensitive` 外的全部原值 | 作者声明的血缘边界 |
 | 节点日志 | 应用异常及其消息；存储、客户端与编解码失败只有原因、类名与堆栈，不含其消息（[失败与重试](../guide/failures)） | 日志访问权限 |
-| `10.0.0-beta.16` 之前的失败账本/Webhook/运维事件 | 历史停放原因中可能引用的原始失败消息 | 存储/Webhook/运维服务权限 |
+| `10.0.0-beta.16` 之前的失败台账/Webhook/运维事件 | 历史停放原因中可能引用的原始失败消息 | 存储/Webhook/运维服务权限 |
 
 应用代码自行构造的输出——未通过 `call.queries` 读取的 `@ServiceRoute` 返回值、命令 `putResult`、拒绝消息以及 Bean Validation 校验消息（含 `${validatedValue}`）——均按原样返回，不会自动脱敏。
 

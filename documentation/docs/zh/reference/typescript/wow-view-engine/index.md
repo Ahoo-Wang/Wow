@@ -9,7 +9,7 @@ description: '@ahoo-wang/wow-view-engine 包的入口、概念、持久化端口
 `@ahoo-wang/wow-view-engine` 从 Wow 9.2.0 起在 npm 上，与 Wow 同一个 tag、同一个版本号发布。从 10.0.0 起，只有主版本才会破坏冻结的公开接口面：视图定义、正在使用的宿主导出及其所带出的类型（包括 `ViewStore` 端口）、CSS 合同，以及 `wow-view-engine` 命令（`theme-check --json` 所打印的形状除外）。`/spi`（不含同时从根入口导出的 `MetricFunction` 与 `NewFilter`）、消息键、issue code、图表所画的数据以及其他未冻结的导出均带有 `@experimental`：次版本可能改动或移除它们，并逐条写进发布说明（[兼容规则](../../../typescript/compatibility.md#experimental-declarations)）。模型以[设计文档](https://github.com/Ahoo-Wang/Wow/tree/main/typescript/wow-view-engine/docs/design)为准。宿主常用的符号在下面的[专题页](#topics)里手写说明；每个入口导出的全部名字见生成的[符号索引](/reference/typescript/wow-view-engine/symbols)（英文）。
 :::
 
-引擎做什么，见[视图引擎指南](../../../typescript/view-engine/index.md)；从零接入一个业务对象的完整走读，见视图引擎入门。
+引擎做什么，见[视图引擎指南](../../../typescript/view-engine/index.md)；从零接入一个业务对象的可运行五步走读，见 [Storybook 接入导览](/storybook/?path=/docs/view-engine-接入导览--docs)。
 
 ## 入口
 
@@ -17,10 +17,16 @@ description: '@ahoo-wang/wow-view-engine 包的入口、概念、持久化端口
 |---|---|
 | `@ahoo-wang/wow-view-engine` | 模型类型、纯内核（`validate*`、`compile*`、`project*`）、运行时、`ViewStore` 端口、`MemoryViewStore`、`localStorageSnapshot` |
 | `/react` | `useCreateViewEngine`、`useEngine`、`useOpenView`、`useViewRuntime`、`useViewList`、`useViewManager`、`useWorkbench`、`useLeaveGuard`、`useFilterEditor`、`useRecordTable`、`useAnalysisEditor`、`useAnalysisResult`、`useDashboard`、`useSaveCommands`、`useRecordActions`、`RecordActionSlots` |
-| `/ui` | 工作台（`DataWorkbench`、`DashboardWorkbench`）、嵌入（`EmbeddedView`、`EmbeddedDashboard`）、宿主接线（`ViewHost`、`bind`、`useViewNavigation`、`useColorMode`）、视图管理（`ViewHeader`、`SaveActions`、`ViewManager`、`LeaveDialog`）、编辑与结果（`FilterPanel`、`RecordTable`、`RecordCards`、`RecordPagination`、`AnalysisTable`、`AnalysisChart`、`DashboardGrid`）、内容面板以及 `MessagesProvider` |
+| `/react/surface-host` | `ViewSurfaceHostContext`、`SurfaceScope`、`useSurfaceHost`、`useRegisterMountedSurface`、`useRegisterMountedActionController` 及相关类型；与 `/react` 和 `/ui` 共享的零引擎 React 入口 |
+| `/spi` | 面向 `@ahoo-wang/wow-ai-tools` 等配套包的 `@experimental` 内核、筛选、操作与账本原语（[`/spi` 符号索引](/reference/typescript/wow-view-engine/symbols-spi)，英文） |
+| `/ui` | 完整 UI 汇总入口：工作台（`DataWorkbench`、`DashboardWorkbench`、`DatasetWorkbench`）、嵌入（`EmbeddedView`、`EmbeddedDashboard`、`QuickTable`、`QuickAnalysis`）、宿主接线（`ViewHost`、`createWowViewApp`、`bind`、`useViewNavigation`、`useColorMode`）、视图管理（`ViewHeader`、`SaveActions`、`ViewManager`、`LeaveDialog`）、编辑与结果（`FilterPanel`、`RecordTable`、`RecordCards`、`RecordKanban`、`RecordPagination`、`AnalysisTable`、`AnalysisChart`、`DashboardGrid`）、内容面板以及 `MessagesProvider` |
+| `/ui/embed` | 轻量嵌入子入口（`QuickTable`、`QuickAnalysis`、`EmbeddedView`、表格、卡片、图表、`FilterPanel`、`MessagesProvider`），不引入仪表盘网格或拖拽依赖 |
+| `/ui/workbench` | 数据与数据集工作台子入口（`createWowViewApp`、`DataWorkbench`、`DatasetWorkbench`、`DatasetPlaza`、`RecordKanban`、`ViewHost`、`bind`、`useViewNavigation`、`useColorMode`） |
+| `/ui/dashboard` | 仪表盘子入口（`DashboardWorkbench`、`EmbeddedDashboard`、`DashboardGrid`、`useDashboardExtensions`、内容面板） |
 | `/testing` | 给宿主的测试：`memorySource` 与 `matches`（带 Wow 查询语义的内存 `ViewSource`）、`resolveNavigation`、`admit`、`actionHarness` |
 | `/react-router` | `useReactRouter`：把 React Router 作为路由端口交给宿主的 `ViewHost` |
-| `/styles.css` | 主题。需要显式导入；任何 JavaScript 入口都不导入 CSS |
+| `/styles.css` | 完整工作台与仪表盘主题。需要显式导入；任何 JavaScript 入口都不导入 CSS |
+| `/embed.css` | 与 `/ui/embed` 配套的轻量样式表（不含工作台与仪表盘外壳样式） |
 | `/themes.css` | 可选的预设，由 `data-fve-preset` 选中 |
 | `/themes/<名>.css` | 单独一套可选的预设 |
 | `/shadcn-bridge.css` | 可选：把宿主的 shadcn token 读进视图的变量，`input`、`ring`、状态色与图表色除外 |
@@ -111,4 +117,4 @@ flowchart LR
 
 ## 源码
 
-[typescript/wow-view-engine](https://github.com/Ahoo-Wang/Wow/tree/main/typescript/wow-view-engine) · [README](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/README.md) · [设计文档](https://github.com/Ahoo-Wang/Wow/tree/main/typescript/wow-view-engine/docs/design) · [Storybook](/storybook/?path=/docs/view-engine-首页--docs)
+[typescript/wow-view-engine](https://github.com/Ahoo-Wang/Wow/tree/main/typescript/wow-view-engine) · [README](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/README.zh-CN.md) · [设计文档](https://github.com/Ahoo-Wang/Wow/tree/main/typescript/wow-view-engine/docs/design) · [Storybook](/storybook/?path=/docs/view-engine-首页--docs)

@@ -31,7 +31,7 @@ Search this page for the message you see.
 | --- | --- | --- |
 | `Failed to parse URL from /eshop-ordering/…` | The client has no `fetcher`, and the default Fetcher has no base URL | Create the clients with `{ fetcher }` ([Send Commands](./commands#create-the-clients-once)) |
 | `404` with an `about:blank` problem | The route does not exist where the request went: a gateway that does not route the context's prefix, or a `basePath` it does not expect | Send to the service or the gateway that serves `/<context>/…` |
-| `TypeError: The path … needs id.` | A command on an existing aggregate was sent with an empty id | Pass the aggregate's id |
+| `WowRequestError` (`TypeError`): `The path … of … needs id.` | A command on an existing aggregate was sent with an empty id | Pass the aggregate's id |
 | `TypeError: Failed to fetch` in a browser, a CORS message in the console | The service does not allow the page's origin | Configure CORS on the service or the gateway, or serve the API from the page's origin |
 | `401` `wow.auth.unauthenticated` on every request | No token, or the token is not sent by the Fetcher the clients use | Apply CoSec to that Fetcher and sign in ([Authentication](./authentication)) |
 
@@ -62,7 +62,7 @@ A command rejected by its aggregate or at admission (`wow.command.invalid` among
 | A command stream ends before the last hop of its plan | A saga on the way sent nothing further: the last result has `chainEnded`, and `pending` lists the hops that will not come | Treat it as the chain's end, as the eShop's checkout does when a payment is declined |
 | A command stream rejects with `wow.command.unknown` after its results | It ended without the service's `end` event: a node that stopped, a connection lost or a proxy closed, or no event within the wait and 5 seconds | Send the command again with the same request id (`requestIdOf(error)`); a command that committed is answered as its duplicate |
 | A `wait` or `send` rejects with `wow.command.unknown` | No answer within its wait and 5 seconds (a minute and 5 seconds when it states none), an answer lost or unreadable after it began, or an answer of a newer service or node whose status this client, or the node it asked, does not know | Send the command again with the same request id (`requestIdOf(error)`), or read the state. For an unknown status, which the message names, also upgrade the older side |
-| A command stream's last result is not `SUCCEEDED` | The command, or a command the chain led to, was rejected or failed after admission | Read the result's `status` and `error` |
+| A command stream's last result is not `'succeeded'` | The command, or a command the chain led to, was rejected or failed after admission | Read the result's `status` and `error` |
 | A query stream errors with a `WowProblemError` | The service failed midway with a problem the client cannot resume past | Handle it like a failed request |
 | The connection stays open after the component is gone | The stream was never read to its end or cancelled | Pass a `signal` and abort it on cleanup, or cancel the reader |
 

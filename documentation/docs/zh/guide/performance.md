@@ -20,7 +20,7 @@ outline: deep
 
 一条命令发往拥有其聚合所在分区的节点。正在使用的聚合在其所属节点的缓存里，所以它的命令对着内存做决定，途中不从数据库读任何东西；节点第一次遇到的聚合会加载一次，来自它的快照和其后的事件。
 
-- **一个聚合的命令在它自己的通道里按序执行，不加锁。** 排在一条命令之后的命令与它一起提交，多个分区的追加合并成一条语句，所以一次写入至多一次数据库往返、一次提交，速率越高，命令共用得越多。
+- **一个聚合的命令在它自己的车道里按序执行，不加锁。** 排在一条命令之后的命令与它一起提交，多个分区的追加合并成一条语句，所以一次写入至多一次数据库往返、一次提交，速率越高，命令共用得越多。
 - **不在命令的路径上：** 快照、Saga 与 Sink 在提交之后跟随日志。
 - **调用方要求什么时候应答，就什么时候应答**（`Wow-Wait`）：写入用 `committed`，读自己的写用 `snapshot`，列表必须看到它时用 `queryable`，或 Saga 的下一步。
 
@@ -85,7 +85,7 @@ outline: deep
 
 ## 一个热点聚合 {#a-hot-aggregate}
 
-一个聚合的命令在它的所有者上一条接一条地执行，所以无论集群多大，一个热点账户都限定了单个聚合能承受的速率。在 GCP 独立虚拟机上，单个热点账户在零错误下持续达到 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:value -->15,606.7/s<!-- /perf -->（PostgreSQL）与 <!-- perf:gcp-snapshot/sweep.mongo.1.e1-hot-sweep:value -->13,440.6/s<!-- /perf -->（MongoDB）（越过拐点进入 `429` 准入控制后仍可应答 25,126–30,261/s）；按 Zipf 分布取键时达到 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-zipf-sweep:value -->19,457.7/s<!-- /perf --> 与 <!-- perf:gcp-snapshot/sweep.mongo.1.e1-zipf-sweep:value -->19,024.4/s<!-- /perf -->。模型允许时，把负载分散到多个聚合上。
+一个聚合的命令在其分区属主上一条接一条地执行，所以无论集群多大，一个热点账户都限定了单个聚合能承受的速率。在 GCP 独立虚拟机上，单个热点账户在零错误下持续达到 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:value -->15,606.7/s<!-- /perf -->（PostgreSQL）与 <!-- perf:gcp-snapshot/sweep.mongo.1.e1-hot-sweep:value -->13,440.6/s<!-- /perf -->（MongoDB）（越过拐点进入 `429` 准入控制后仍可应答 25,126–30,261/s）；按 Zipf 分布取键时达到 <!-- perf:gcp-snapshot/sweep.postgres.1.e1-zipf-sweep:value -->19,457.7/s<!-- /perf --> 与 <!-- perf:gcp-snapshot/sweep.mongo.1.e1-zipf-sweep:value -->19,024.4/s<!-- /perf -->。模型允许时，把负载分散到多个聚合上。
 
 ## 越过峰值 {#past-the-peak}
 
@@ -202,7 +202,7 @@ GCP 独立虚拟机上的单 PostgreSQL 水平扩展上限（4、6、8 个 `c3-s
 - **E3 双聚合 Saga 一路扩展至 8N 零错误峰值 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e3-pa:value -->66,322.2/s<!-- /perf -->（约 `199k` 已提交事件流/秒、约 `265k` 领域事件/秒）：** 由于每笔 E3 转账需跨两个聚合追加 3 条已提交事件流（日志行，共 4 个领域事件），E3 从 4N（<!-- perf:gcp-snapshot/scaleout.postgres.4.4-node-e3-pa:value -->39,121.2/s<!-- /perf -->）→ 6N（<!-- perf:gcp-snapshot/scaleout.postgres.6.6-node-e3-pa:value -->55,230.5/s<!-- /perf -->）持续增长到 8N `c=16,384` 零错误峰值 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e3-pa:value -->66,322.2/s<!-- /perf -->（相对 1N <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e3-pa:speedup -->3.79×<!-- /perf -->；`c=8,192` 为 `64,255.1/s`、`3.67×`；可持续速率在 `c=4,096` 达 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e3-pa:sustainable.value -->59,517.7/s<!-- /perf -->、p99 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e3-pa:sustainable.p99Ms -->143.4 ms<!-- /perf -->），精准贴近同一 `~200–225k` 单库已提交事件流物理包络线。全部 8 轮扩展测试（6 轮饱和扫描 + 2 轮开环）均保持精确 `wow_lease` 分区切分（`16×4`、`11/10/11/11/10/11`、`8×8`）、0 次空库并发冷启动竞态、0 次 Hikari 连接池等待，以及全部 E1 与 6N/8N E3 轮次 0 `stateRebuilt` / 0 `overflow`。
 - **8N 在 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-open-100k:targetRate -->100,000/s<!-- /perf --> 与 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-open-150k:targetRate -->150,000/s<!-- /perf --> 下的持续开环：** 8N 实达 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-open-100k:value -->98,841.4/s<!-- /perf -->（中位秒 p99 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-open-100k:medianSecP99Ms -->30.2 ms<!-- /perf -->，39/45 s `≤ 100 ms`，应用 CPU `37.6%`，Kafka 追赶 `1.0 s`）与 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-open-150k:value -->147,981.2/s<!-- /perf -->（全局 p99 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-open-150k:p99Ms -->184.3 ms<!-- /perf -->，中位秒 p99 <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-open-150k:medianSecP99Ms -->60.9 ms<!-- /perf -->，38/45 s `≤ 100 ms`，应用 CPU `46.1%`，`37.4 KiB/op`，0 FGC，Kafka 追赶 `1.1 s`），全程 0 次 5xx、0 `stateRebuilt`/`overflow`；两轮均因压测端 G1 GC 停顿（`maxSendLagMs` <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-open-100k:maxSendLagMs -->73.6 ms<!-- /perf --> / <!-- perf:gcp-snapshot/scaleout.postgres.8.8-node-e1-open-150k:maxSendLagMs -->101.7 ms<!-- /perf -->）引发了 2 次持续 1 秒的 `429` 准入突发（`1.16%` / `1.35%`）。
 
-### 负载下的计划移交 {#handover}
+### 负载下的计划交接 {#handover}
 
 在 3 台独立虚拟机上以低速率与生产速率分别测量稳定运行，以及在负载运行期间优雅停止节点 2（`SIGTERM`）并在 15 s 后重启：
 
@@ -232,7 +232,7 @@ Xeon 8481C，JDK 25.0.5.1+2，构建 `fdbd9dd709`；GCP 独立虚拟机：每个
 | MongoDB | E3 Saga 一步 | 750/s | 停止并重启节点 2 | 2 | 5.09 ms | 577.53–2,719.74 ms | 1,212.41–3,833.86 ms | 0 | 0–1 |
 <!-- performance:end -->
 
-全部 32 轮稳定与移交测试中，Saga 等待超时次数均为零（750–3,000/s 移交重复测试中出现的 3 次单条失败均为被停节点关闭套接字导致的 `EOFException`，成功率 99.997–100%）。
+全部 32 轮稳定与交接测试中，Saga 等待超时次数均为零（750–3,000/s 交接重复测试中出现的 3 次单条失败均为被停节点关闭套接字导致的 `EOFException`，成功率 99.997–100%）。
 
 ### 分布式高可用 {#ha}
 
@@ -290,7 +290,7 @@ GCP 独立虚拟机（单可用区 VPC）上的解耦分布式高可用对比：
 ### 集群怎样恢复 {#recovery}
 
 - **失去全部租约的集群**（3 节点 MongoDB 暂停 20.1 s）在存储恢复后 <!-- perf:gcp-recovery/lost-leases.head:lastBackSeconds.1 -->1.4<!-- /perf --> s 内重新取得全部 64 个分区租约（全部 64 个在同一次调和周期内恢复），并在 <!-- perf:gcp-recovery/lost-leases.head:commandRecoveryMs.0 -->1,805 ms<!-- /perf -->–<!-- perf:gcp-recovery/lost-leases.head:commandRecoveryMs.1 -->2,072 ms<!-- /perf -->（1.81–2.07 s）内恢复 100% 实时服务（`500/500 ok/s`）。
-- **一次计划内的 `SIGTERM` 移交**在实测构建（<!-- perf:gcp-recovery/handover.postgres.head:commit -->`fdbd9dd709`<!-- /perf -->）上，PostgreSQL 与 MongoDB 各轮均录得零次 Saga 等待超时。
+- **一次计划内的 `SIGTERM` 交接**在实测构建（<!-- perf:gcp-recovery/handover.postgres.head:commit -->`fdbd9dd709`<!-- /perf -->）上，PostgreSQL 与 MongoDB 各轮均录得零次 Saga 等待超时。
 
 完整方法与每一轮结果见[恢复报告](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-recovery.md)。
 

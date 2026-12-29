@@ -16,12 +16,12 @@
 
 **决定**可能重来（版本冲突、调用方重试），所以它对外做的事要么幂等，要么能撤。`DecideScope.onAppendFailure` 登记怎么撤，确知没提交或命令被拒绝就跑（带着事件提交的拒绝也算，[02](02-write-path.md)）；结局不明、进程死了都不跑，不许漏的事还得自带过期，[预留键](01-reservations.md)就是这样。撤与 `afterAppend` 动作只试一次，失败记日志并计数。`putResult` 的附加结果只随这一次提交答给调用方，不存，重复的请求拿不到；要能再取的，写进事件。
 
-**after 钩子**（`@AfterCommand`）是决定的一部分：看到的状态与命令函数相同，还没演化；它的事件接在后面，同一条流一起提交；它拒绝或失败，命令函数的事件也不写。内置的生命周期与定时命令，点了名才跑它。
+**after 钩子**（`@AfterCommand`）属决定的一部分：读演化前的状态，事件接在后面同流提交；它拒绝或失败，整条流不写。内置生命周期与定时命令须点名才触发它。
 
-**订阅处理函数**的第一个参数定它被叫几次：`StateEvent<S>` 每次提交一次，`StateTypedEvent<S, E>` 或 `E` 每个这样的事件一次。编译器从这个类型得出读哪些聚合与事件，写进 Manifest。状态都是整次提交之后的，不给逐个事件的中间状态。
+**订阅处理函数**按首参定调用次数：`StateEvent<S>` 每次提交一次，`StateTypedEvent<S, E>` 或 `E` 每个匹配事件一次；编译器据此写出 Manifest 的订阅过滤。状态一律是整次提交后的，不给中间状态。
 
-- 对外调用的幂等键是 `invocationKey`；`executionId` 在同一提交的几个事件里相同。
-- Saga 引出的命令都提交了，这次处理才算完；跨上下文的，broker 收下就算。被拒绝的交给 `@OnRejected`，没有就停放（[04](04-subscriptions.md)）。
+- 对外调用的幂等键是 `invocationKey`；`executionId` 在同次提交内相同。
+- Saga 派生的命令全提交（跨上下文的为 broker 收下）才算处理完；被拒交 `@OnRejected`，无则停放（[04](04-subscriptions.md)）。
 
 ### 拒绝可以抛出；`check` 与 `error` 是故障，不是拒绝
 
@@ -53,11 +53,11 @@
 
 ## 3. 从注解到模型
 
-服务的领域用注解写。编译器给每个模块生成三样：各聚合的模型工厂与订阅的绑定（`ProcessorBinding`）、列出它们的 `ModelProvider`、Manifest 片段。宿主只从 `ModelProvider` 找模型，不用反射（[00](00-architecture.md)）。
+服务的领域用注解写。编译器按模块生成三样：各聚合的模型工厂与订阅绑定（`ProcessorBinding`）、汇总它们的 `ModelProvider`、Manifest 片段。宿主只从 `ModelProvider` 取模型，不用反射（[00](00-architecture.md)）。
 
-- 领域服务是工厂函数的参数，宿主建模型时绑一次，执行时不再按类型找。
-- 生成的代码不认识运行时，领域模块依赖内核就够。它调用的声明改了，就抬高 `ModelProvider.BINDING`：别的版本编出来的模块启动时就被拒绝。
-- `aggregate { }`（Decider DSL）造出的是同一个 `AggregateModel`，给测试、内置的聚合与直接嵌入内核用。编译器读不到它，没有 Manifest，也就没有路由与客户端，所以服务的领域不用它写。
+- 领域服务作工厂参数，建模型时绑一次，执行时不按类型查找。
+- 生成代码不引运行时，领域模块只依赖内核；所调声明变了就升 `ModelProvider.BINDING`，旧版编出的模块启动即拒。
+- `aggregate { }`（Decider DSL）产出同样的 `AggregateModel`，供测试、内置聚合与直接嵌入内核用；无 Manifest、路由与客户端，服务的领域不用它。
 
 ### Kotlin 是唯一推荐的语言，Java 不作支持
 

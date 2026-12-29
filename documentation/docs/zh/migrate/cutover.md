@@ -146,7 +146,8 @@ The service's contracts do not hold together:
 V10 产生写入后若想通过 `export` 回退，V10 写下的每条流都必须具备对应的 9.x 形态。请对照映射与 Manifest 提前梳理会关闭回退窗口的写入类型，交给切换决策人拍板：
 
 - **超出映射 `toRevision` 的升级事件：** 例如 9.x `OrderCreated` 按修订号 `1` 导入，而 V10 按修订号 `2` 写入——V10 创建的第一笔新订单即关闭回退窗口。
-- **V10 新增的事件或聚合类型**（无 9.x 对应映射）。
+- **V10 新增的事件或聚合类型**（无 9.x 对应映射），或**由多个 9.x 聚合合并而成的 V10 聚合**（多对一映射没有唯一的 9.x 导出目标）。
+- **超出 BSON `Decimal128` 精确范围的小数**（超过 34 位有效数字或指数超出 `[-6176, 6111]`）：V10 JSON / PostgreSQL 可无损保存，而 9.x MongoDB `Decimal128` 无法精确表示。
 - **聚合流中写入的 `wow.schedule.ScheduleSet` / `ScheduleCancelled`**（检查 Manifest 中该聚合的 `schedules`；`@OnSchedule` 任务的 `<context>.schedule` 留在 V10，不阻断 `export`）。
 - **未映射的删除或恢复事件：** 若 9.x 历史上从未产生过删除/恢复，`draft-map` 不会自动生成映射，务必在导入前手动映射 `default_aggregate_deleted` 与 `default_aggregate_recovered`（`check` 对此仅报警告）。
 

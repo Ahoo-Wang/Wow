@@ -93,7 +93,7 @@ The node's gauges, the executor's, the append queue's and the subscriptions', ar
 
 ### Analytics catalog server
 
-The analytics catalog server reports two gauges of its own, in seconds, while it serves datasets.
+The analytics catalog server reports three gauges of its own (the first two in seconds) while it serves datasets.
 
 | Metric | Type | Tags | Measures |
 | --- | --- | --- | --- |
@@ -147,5 +147,7 @@ With Actuator's health support on the class path, the host contributes three hea
 | `executor` | `wow.health.executor.*`: `saturation` |
 | `liveness` | `wow.health.liveness.*`: `stall-timeout` |
 | `queries` | Each store's query bound and its pressure; `DEGRADED` (never `DOWN`, never part of readiness) while the last evaluation of an adaptive bound failed (`lastEvaluationFailure`, counted in `evaluationFailures`) or a listener has not followed a dataset's last change (`failedDatasetCommits`, by dataset, counted in `datasetCommitFailures`), each named by the failure's class. Also lists `observerFailures` and `lastObserverFailure` (class name only) when a `QueryObserver` threw, without changing its status |
+| `queryIndexes` | Part of `wowReadiness` (`/actuator/health/readiness`) when the host manages query indexes under `auto` ([configuration](./configuration#wow-query)); `DOWN` while any planned query index is missing, invalid, building in the background, or refused, and counts `unplanned` indexes without failing readiness |
+| `wowDatasetCatalog` | Separate Actuator component beside `wow` (not inside `/actuator/health/wow`) when `wow-analytics-catalog-client` is enabled ([configuration](./module-configuration#wow-query-dataset-catalog)); `OUT_OF_SERVICE` while initial sync is pending, `DEGRADED` when polls fail while already synced or serving a last-known-good snapshot, `DOWN` if polls fail before initial sync with no snapshot (never part of readiness) |
 
 `DEGRADED` never changes a group's status. [Health](../operate/observability#health) says when each component is down or degraded, and which fail readiness or liveness. A node on standby reports its lease groups and topics as `standby`, not down.

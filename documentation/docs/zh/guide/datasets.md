@@ -62,12 +62,10 @@ outline: deep
 
 启动时强制执行的数据集保护规则：
 
-- **声明只能收紧，不能放宽：** 字段可提高敏感级别或减少保留字符数；若声明比来源更宽松，节点将拒绝启动并指明状态路径。服务自身数据集没有独立审批流，放宽保护须随代码评审修改 `@Sensitive`，或改用[分析目录](../data/datasets#sources)。
-- **`identity` 与 `eventTime` 严禁受保护：** 两列均按原值参与过滤、决胜排序和 `FIRST`/`LAST` 指标计算。若指向敏感列（或包含/嵌套于敏感字段的列），节点将拒绝启动；若自定义 `QuerySchemaSource` Bean 保护了这两列之一，查询将以 `500 wow.query.failed` 失败并指明列名。分析目录执行相同规则（[数据集与分析目录](../data/datasets)）。
-- **受保护的租户列仍参与跨租户决胜排序：** 因 `identity` 仅在租户内唯一，跨租户列表、分页以及 `any`/`first`/`last` 在并列行间仍按租户列排序。其原值不会暴露，针对该列的过滤、排序和游标也会被拒绝，但并列行的先后次序仍可能反映哪些行归属同一租户。
-- **禁止暴露含敏感值的文档列：** 脱敏只能整列生效而无法遮蔽文档内部单个字段，因此读取含受保护值文档列的数据集会被拒绝——请改读 `_state_flat` 中的独立标量列。
-- **事件文档列始终按保密级处理：** 任意决策都可通过 `wow.schedule.ScheduleSet` 调度任意命令（含跨上下文命令），其载荷不受单一 schema 约束。因此 `_state_events` 的 `events` 与 `_events` 的 `body` 始终视为 `confidential`，读取这两列的数据集一律被拒绝。
-- **非状态表须声明 `"lineage": "none"`：** 对于自建视图、联表结果或非 Wow 表，Wow 无法推断敏感血缘；声明 `"lineage": "none"` 即由作者断言表内不含状态 `@Sensitive` 值（仅执行数据集自身声明的 `sensitive` 脱敏）。在存在受保护列的已知 Sink 表上声明 `none` 会导致启动失败（在 ClickHouse 后端存在 Manifest 时生效；若无 Manifest 或使用自定义数据集绑定，`none` 将不经上述及下文校验直接提供，并在启动时记录一次日志）。未声明 `lineage` 的未知表会以不可用状态暴露（查询返回 `409 wow.query.dataset-unavailable`）并在启动日志中说明原因。
+- **声明只能收紧，不能放宽：** 字段可提高敏感级别或减少保留字符数；若比来源更宽松，节点拒绝启动。放宽保护须随代码评审修改 `@Sensitive`，或改用[分析目录](../data/datasets#sources)。
+- **`identity` 与 `eventTime` 严禁受保护：** 两列均按原值参与过滤、决胜排序和 `FIRST`/`LAST` 指标计算，指向敏感列会导致节点拒绝启动。
+- **禁止暴露含敏感值的文档列：** 脱敏只能整列生效而无法遮蔽 JSON 文档内部字段。请改读 `_state_flat` 中的独立标量列；`_state_events` 的 `events` 与 `_events` 的 `body` 始终按 `confidential` 拒绝读取。
+- **非状态表须声明 `"lineage": "none"`：** 由作者断言自建视图或非 Wow 表不含状态 `@Sensitive` 值（在含受保护列的已知 Sink 表上声明 `none` 会被拒绝；未知表未声明 `lineage` 时返回 `409 wow.query.dataset-unavailable`）。完整血缘不变量见[脱敏与可见性](../reference/masking-and-visibility#dataset-and-ai-tool-visibility-alignment)。
 
 ## 有访问策略的聚合的行 {#rows-of-an-aggregate-with-an-access-policy}
 

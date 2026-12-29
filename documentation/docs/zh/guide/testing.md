@@ -6,7 +6,7 @@ outline: deep
 
 # 测试领域代码
 
-在多数框架中，验证一条业务规则往往需要拉起 Spring 容器、堆砌大量 Mock 甚至启动外部数据库。Wow 的 `wow-test` DSL 让你的领域代码**直接在真实内核与内存日志上毫秒级运行**——并在每次测试时自动校验事件确定性、状态纯净度、Manifest Schema 一致性与 Saga 幂等性。
+在多数框架中，验证一条业务规则往往需要拉起 Spring 容器、堆砌大量 Mock 甚至启动外部数据库。Wow 的 `wow-test` DSL 让你的领域代码**直接在真实内核与内存日志上毫秒级运行**——并在每次测试时自动校验事件确定性、状态纯净度、Manifest Schema 一致性与 Saga 幂等性。本页介绍极速内存领域测试；如需验证 HTTP 路由、Spring 装配及真实数据库或消息容器，见[测试服务](./testing-services)。
 
 全部测试步骤与断言 API 的完整速查表，见[测试 DSL 参考](../reference/test-dsl)。
 
@@ -72,7 +72,7 @@ class AccountSpec {
 
 `aggregateSpec` 的核心步骤（完整参数列表见[测试 DSL 参考](../reference/test-dsl)）：
 
-- **前置准备：** `given(vararg events)`（提交前置事件）、`givenState(version) { … }`（跳过重放直接设初始状态）、`givenRecords(...)`（重放旧修订版或已退役事件）、`givenReservation(namespace, key, owner)`、`givenCommands(...)`。
+- **前置准备：** `given(vararg events)`（提交前置事件）、`givenState(version) { … }`（跳过重放直接设初始状态）、`givenRecords(...)`（重放旧修订号或已退役事件）、`givenReservation(namespace, key, owner)`、`givenCommands(...)`。
 - **发送命令：** `whenCommand(command, caller = …, target = …) { … }`、`whenConflicted(command, competing = …, conflicts = 1) { … }`（验证 `onAppendFailure` 补偿与乐观锁重试）、`asCaller(caller) { … }`。
 - **时钟与分支：** `advanceTime(duration) { … }`、`expectNothingDue(within)`、`ref(name)` 与 `fork(name, from) { … }`。
 - **事件升级：** `expectUpgradesReadPublishedRecords(record)` 验证事件升级函数在存储记录与脱敏发布记录上结果一致（[随事件流转的升级函数](./event-evolution#an-upgrade-that-travels)）。
@@ -225,7 +225,7 @@ Cron 规则遵循与运行时相同的合并策略；发送失败默认重试 10
 
 ### 命令校验约束 {#command-constraints}
 
-`aggregateSpec` 直接运行内核决策，不执行 Bean Validation（`@NotBlank`、`@Positive`）、HTTP JSON 反序列化与请求头检查——这些由服务端测试覆盖（[测试服务](./testing-services)）。若要在领域模块内单独测试 Jakarta 校验注解，可在 `testImplementation` 引入 Hibernate Validator：
+`aggregateSpec` 直接运行内核决定，不执行 Bean Validation（`@NotBlank`、`@Positive`）、HTTP JSON 反序列化与请求头检查——这些由服务端测试覆盖（[测试服务](./testing-services)）。若要在领域模块内单独测试 Jakarta 校验注解，可在 `testImplementation` 引入 Hibernate Validator：
 
 <!-- sample: fragment -->
 
