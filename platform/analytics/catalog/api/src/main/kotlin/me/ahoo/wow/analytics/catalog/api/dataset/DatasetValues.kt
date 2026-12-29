@@ -28,6 +28,9 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
  * - [identity] and [eventTime] name columns of the dataset: the one that identifies a row (must be non-null and
  *   non-array), and when it last changed; neither may read, directly or through another join, a `LEFT`
  *   `MASK_COLUMNS` governed source.
+ * - Every element of one of [unnests] is a row of its own, so [identity] reads a value of each unnest, or is omitted.
+ *   That alone does not make it unique: `cursor` and `stream` queries fail when they meet two rows that still share
+ *   one (a value repeated within an array, a plain 1:N join).
  */
 data class DatasetDefinition(
     val sources: List<DatasetSource>,
@@ -46,6 +49,10 @@ data class DatasetDefinition(
 /**
  * Expands a JSON array at [from] (`<parentAlias>.<column>.<path>`) into one row per element under [alias]
  * (`LEFT ARRAY JOIN JSONExtractArrayRaw(...)`), reusing the parent source's declared paths and sensitivity lineage.
+ *
+ * A [DatasetDefinition.identity] that reads nothing of one of [DatasetDefinition.unnests] is refused: it names every
+ * row of the array. An empty array keeps one row whose element is null, so the identity reads it as a value that is
+ * never null, such as `ifNull(toString(<alias>.id), '')`. [DatasetRollup.unnests] add no rows and need none.
  */
 data class DatasetUnnest(
     val alias: String,

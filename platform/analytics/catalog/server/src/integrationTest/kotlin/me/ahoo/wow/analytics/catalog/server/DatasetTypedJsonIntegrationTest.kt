@@ -153,7 +153,7 @@ class DatasetTypedJsonIntegrationTest {
                 DatasetColumn("amount_2dp", expression = "toDecimal64(item.amount, 2)"),
                 DatasetColumn("cost_mul", expression = "item.qty * item.unitCost"),
             ),
-            identity = "inv_id",
+            identity = null,
         )
         val compiled = DatasetCompiler.compile(definition, SOURCES, "billing", "typed_ch", 1, database = VIEW_OUT_DB)
             as DatasetCompilation.Compiled
@@ -453,7 +453,7 @@ class DatasetTypedJsonIntegrationTest {
             DatasetColumn("pre_amount", from = "bline.amount"),
             DatasetColumn("tag_code", from = "btag.code"),
         ),
-        identity = "inv_id",
+        identity = null,
     )
 
     private fun creditRollup(): DatasetRollup = DatasetRollup(

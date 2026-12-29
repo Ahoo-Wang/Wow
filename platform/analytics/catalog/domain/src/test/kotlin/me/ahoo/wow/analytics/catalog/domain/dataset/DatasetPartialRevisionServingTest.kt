@@ -225,6 +225,7 @@ class DatasetPartialRevisionServingTest {
     )
     private val nested = DEFINITION.copy(
         unnests = listOf(DatasetUnnest("line", "o.document.lines"), DatasetUnnest("tag", "line.tags")),
+        identity = null,
     )
     private val grouped = DEFINITION.copy(
         rollups = listOf(
@@ -760,6 +761,7 @@ class DatasetPartialLineageServingTest {
             unnests = listOf(DatasetUnnest("item", "m.state.items")),
             columns = DEFINITION.columns.filter { it.name != "member_phone" } +
                 DatasetColumn("item_name", from = "item.name"),
+            identity = null,
         )
         val unchangedLostUnnest = undeclaredUnnestMembers(tightenElement = false).apply {
             onSourcing(WowEnrichmentLost(emptyList()))

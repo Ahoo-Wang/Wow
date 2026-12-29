@@ -201,7 +201,8 @@ internal suspend fun QueryBackend.paged(
  * next page exists. The next token encodes the native position of the page's last row: its value of each field of
  * the effective sort, the unique key's among them, readable by whoever holds the token. The caller keeps a position from
  * one who may not read those fields. A token that does not decode for this model and effective sort is
- * rejected as `Invalid cursor.` before any I/O.
+ * rejected as `Invalid cursor.` before any I/O. Two rows of the page, the look-ahead among them, that share a position
+ * fail it with a [QueryExecutionException]: the next page would skip one of them ([keysetRows]).
  */
 @WowSpi
 suspend fun QueryBackend.cursor(query: AdmittedQuery<CursorQuery>): CursorPage<ObjectNode> {
@@ -209,12 +210,10 @@ suspend fun QueryBackend.cursor(query: AdmittedQuery<CursorQuery>): CursorPage<O
     val sort = cursor.sort.map { Sort(query.field(it.field).logicalField, it.direction) }
     val after = cursor.cursor?.let { CursorTokens.decode(it, ref, query.schema, sort, cursorPositions) }
     val size = cursor.admittedSize()
-    val page = executing(query.timeout) { page(query, PageWindow.Keyset(after, size + 1)) }
-    val rows = page.rows.take(size).map(ObjectNode::requireStandardRecord)
-    val next = if (page.rows.size > size) {
-        val positions = page.positions
-            ?: throw QueryExecutionException("Backend keyset page must carry each row's position.")
-        CursorTokens.encode(positions[size - 1], ref, query.schema, sort, cursorPositions)
+    val page = keysetRows(query, after, size)
+    val rows = page.rows.map(ObjectNode::requireStandardRecord)
+    val next = if (page.more) {
+        CursorTokens.encode(page.positions[size - 1], ref, query.schema, sort, cursorPositions)
     } else {
         null
     }

@@ -107,7 +107,7 @@ class DatasetTypedJsonTest {
             DatasetColumn("tags_len", expression = "length(item.tags)"),
         ),
         filters = listOf("item.qty != 0"),
-        identity = "id",
+        identity = null,
     )
 
     private fun partialCompileWithAbsent(def: DatasetDefinition, invoice: SourceState = invoiceSource()) =
@@ -139,7 +139,7 @@ class DatasetTypedJsonTest {
                 DatasetColumn("amount", from = "item.amount"),
                 DatasetColumn("wallet_bal", from = "inv.state.wallets.usd.balance"),
             ),
-            identity = "id",
+            identity = null,
         )
         val untyped = DatasetCompiler.compile(
             definition,
@@ -190,7 +190,7 @@ class DatasetTypedJsonTest {
                 DatasetColumn("id", from = "inv.aggregate_id"),
                 DatasetColumn("amount", from = "item.amount"),
             ),
-            identity = "id",
+            identity = null,
         )
         val typed = DatasetCompiler.compile(
             definition,

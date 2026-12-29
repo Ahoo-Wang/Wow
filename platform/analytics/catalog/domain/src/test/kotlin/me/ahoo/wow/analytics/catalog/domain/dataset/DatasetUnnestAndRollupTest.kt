@@ -196,7 +196,7 @@ class DatasetUnnestAndRollupTest {
                 DatasetColumn("recipient_phone", from = "item.recipientPhone"),
                 DatasetColumn("product_title", from = "p.title"),
             ),
-            identity = "order_id",
+            identity = null,
         )
         val compiled = DatasetCompiler.compile(definition, sources, "shop", "order_items", 1)
             as DatasetCompilation.Compiled
@@ -439,7 +439,7 @@ class DatasetUnnestAndRollupTest {
             metrics = listOf(
                 DatasetMetric("p95_min", DatasetMetricKind.PERCENTILE, field = "min_paid", quantile = 0.95),
             ),
-            identity = "order_id",
+            identity = null,
         )
         val compiled = DatasetCompiler.compile(definition, sources, "shop", "nested_unnest", 1)
             as DatasetCompilation.Compiled

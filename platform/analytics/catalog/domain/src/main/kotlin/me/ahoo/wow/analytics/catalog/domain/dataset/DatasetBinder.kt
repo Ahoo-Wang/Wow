@@ -261,6 +261,11 @@ internal object DatasetBinder {
         }
         definition.identity?.let { identity ->
             maskLineage.identityProblem(identity, identityRefs)?.let { problems += it }
+            // A column that does not parse has said so already: what it leaves out is not known.
+            columnExpressions.firstOrNull { it.first == identity }?.let { (_, read) ->
+                DatasetUnnestIdentityGuard.problem(identity, read.refs(), definition.unnests, maskLineage)
+                    ?.let { problems += it }
+            }
         }
         definition.eventTime?.let { eventTime ->
             maskLineage.eventTimeProblem(eventTime, eventTimeRefs)?.let { problems += it }

@@ -87,7 +87,7 @@ flowchart LR
 
 - **租户安全关联：** 除非关联表是经审批的共享维表，否则必须配对整列租户键（`<alias>.<column>`）；其他关联键可在任意一侧引用整列（`<alias>.<column>`）、已声明的 JSON 子路径（`<alias>.<column>.<path>`）或已展开的数组字段（遵循 `wow_catalog.declared_paths` 与敏感血缘校验）。当关联键右侧引用该源的展开数组别名时，编译器会先把右表包成子查询，在 `ON` 匹配前用内联 `ARRAY JOIN` 展开祖先链（空数组直接丢弃，不产生空白关联行）。关联键仅在两侧同为整型时使用强类型提取；其余 JSON 文本键（含来自 JSON 文本的汇总分组键）均包以 `nullIf(..., '')`，避免缺失键因 `'' = ''` 误匹配。`kind` 默认为 `INNER`，`LEFT` 缺失侧为 `null`。
 - **受限左关联的未匹配行（`allowUnmatched`）：** 关联上的 `allowUnmatched`（默认 `true`）仅对关联到 Wow 来源或其汇总且 `accessMode: RESTRICT` 的 `LEFT` 关联生效：`true` 保留右表无匹配的主表行、仅丢弃右表匹配到但调用方无权读取的行；`false` 同时丢弃未匹配行与无权查看的匹配行。对分析师来源无效（需要丢弃未匹配行时改用 `INNER`）。
-- **数组展开（`unnests`）：** 以 `{ "alias", "from": "<alias>.<column>[.<path>]" }` 将 JSON 数组按元素展开为多行；`from` 可引用来源或先前的数组展开，不能引用汇总（`rollup`）。顶层 `unnests` 编译为 `LEFT ARRAY JOIN`（空数组仍保留一行空字段，并对 `LEFT` 关联产生的可空父列包裹 `ifNull(..., '')`）；位于 `rollups` 内或右表预展开子查询中的数组展开编译为内联 `ARRAY JOIN`，直接丢弃空数组。ClickHouse 旧分析器（`enable_analyzer = 0`）拒绝同一 `SELECT` 含两个 `ARRAY JOIN`，因此某层 `SELECT` 本会出现两个时，改由来源的嵌套子查询逐层展开，结果行不变。存在 `wow_catalog.path_types` 时，禁止未展开数组直接穿越其内部字段（引用数组容器本身如 `length(o.state.items)` 仍允许），也禁止会产生笛卡尔积的平行数组展开（除非通过关联键或顶层 `AND` 等值过滤相连）。
+- **数组展开（`unnests`）：** 以 `{ "alias", "from": "<alias>.<column>[.<path>]" }` 将 JSON 数组按元素展开为多行；`from` 可引用来源或先前的数组展开，不能引用汇总（`rollup`）。顶层 `unnests` 编译为 `LEFT ARRAY JOIN`（空数组仍保留一行空字段，并对 `LEFT` 关联产生的可空父列包裹 `ifNull(..., '')`）；位于 `rollups` 内或右表预展开子查询中的数组展开编译为内联 `ARRAY JOIN`，直接丢弃空数组。ClickHouse 旧分析器（`enable_analyzer = 0`）拒绝同一 `SELECT` 含两个 `ARRAY JOIN`，因此某层 `SELECT` 本会出现两个时，改由来源的嵌套子查询逐层展开，结果行不变。存在 `wow_catalog.path_types` 时，禁止未展开数组直接穿越其内部字段（引用数组容器本身如 `length(o.state.items)` 仍允许），也禁止会产生笛卡尔积的平行数组展开（除非通过关联键或顶层 `AND` 等值过滤相连）。每个元素自成一行，因此 `identity` 遗漏任何一个顶层展开时绑定即拒绝：请把主体的键与每个展开中永不为空的值组合起来（见下方示例），或不声明 `identity`（汇总内的展开不受此限）。绑定看不到数据：若数组内有重复值，或直接的一对多关联重复了主体行，多行仍会共用一个 `identity`；`cursor` 或 `stream` 读到其中排序值也相同的两行时会失败，而不是漏掉其中一行。
 - **预汇总（`rollups`）：** 在关联到主体之前先对一对多来源做预聚合，避免一对多关系让主表合计翻倍：包含 `groupBy`（除非来源是无租户列的共享维表，否则必须包含来源的租户列）、`metrics`（`SUM`、`COUNT`、`MIN` 或 `MAX`，可指定 `from` 或标量 `expression` 如 `if(item.kind = 'CREDIT', -item.amount, item.amount)`；只有 `COUNT` 可两者皆省；`SUM` 拒绝非数值列、无类型 JSON 文本路径与非数值表达式）、作用于自身来源（或其内部 `unnests`）的可选 `filters`，以及可选内部 `unnests`。关联汇总时，关联键必须取自其 `groupBy` 分组键。汇总内 `unnests`、`groupBy`、`filters` 与 `metrics`（含条件分支及 `COUNT` 参数）读取的全部敏感引用均沿血缘传播并触发审批。汇总为 `groupBy` 键的每一种组合产出一行：若关联汇总时遗漏了某个 `groupBy` 分组键，主体每一行都会按该遗漏键的每个取值重复成多行——针对主体的求和或计数会被重复计入，`identity` 也不再对应唯一一行（直接关联一对多来源同样会重复主体行）。请按全部 `groupBy` 键关联，或把不需要的键移出 `groupBy`；确实遗漏键时，除非未声明 `identity` 或 `identity` 引用了全部遗漏分组键（`LEFT` 关联时需产出非空值如 `ifNull(toString(pay.region), '')`；受策略管控的汇总需改用 `INNER`，或 `LEFT` 配 `accessMode: RESTRICT` 加非空表达式如 `ifNull(...)`），否则绑定拒绝，允许时发布须经审批并点名遗漏的分组键。
 - **预定义 KPI 指标（`metrics`）：** 在数据集上按名称提供的业务指标（`name`、`kind`，以及可选的 `field`、`quantile`、`filter`、`title`、`description`、`semantic`、`group`）。`kind` 支持 `DatasetMetricKind` 的九种聚合：`COUNT`、`SUM`、`AVG`、`MIN`、`MAX`、`DISTINCT_COUNT`、`STDDEV`、`VARIANCE` 与 `PERCENTILE`。`COUNT` 不接受 `field`；其余八种必须指定数据集已声明列 `field`。`PERCENTILE` 必须提供严格介于 `0` 与 `1` 之间的 `quantile`（其他类型禁止提供 `quantile`）。可选的 `filter` 指定列 `field` 及 `value` 或 `values` 二选一。`field` 与 `filter.field` 均不得引用敏感列。
 
@@ -156,7 +156,7 @@ flowchart LR
 }
 ```
 
-顶层 `unnests` 示例（将订单明细数组展开为每个条目一行）：
+顶层 `unnests` 示例（将订单明细数组展开为每个条目一行，其中 `item.id` 在订单内唯一；`ifNull` 保证空数组保留的那一行 `identity` 也非空）：
 
 <!-- sample: fragment -->
 
@@ -166,10 +166,12 @@ flowchart LR
     { "alias": "item", "from": "o.state.items" }
   ],
   "columns": [
+    { "name": "order_item_id", "expression": "concat(o.aggregate_id, ':', ifNull(toString(item.id), ''))" },
     { "name": "order_id", "from": "o.aggregate_id" },
     { "name": "sku", "from": "item.sku" },
     { "name": "item_amount", "from": "item.amount" }
-  ]
+  ],
+  "identity": "order_item_id"
 }
 ```
 

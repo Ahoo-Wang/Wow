@@ -39,6 +39,7 @@ import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.admission.QueryBulkhead
 import me.ahoo.wow.query.admission.under
 import me.ahoo.wow.query.backend.BackendPage
+import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.PositionedRecord
 import me.ahoo.wow.query.backend.QueryBackend
@@ -120,8 +121,9 @@ class QueryStreamsTest {
         val streamed = gateway.stream(ListQuery(MatchAllFilter, sort = byTotal), caller, chunkSize = 2).toList()
         streamed.map { it.record["aggregateId"].asString() }.assert()
             .containsExactly("o-1", "o-2", "o-3", "o-4", "o-5")
-        pages.map { (it as PageWindow.Keyset).limit }.assert().containsExactly(2, 2, 2)
-        pages.first().assert().isEqualTo(PageWindow.Keyset(null, 2))
+        // Each page reads one row more than it emits: whether another follows.
+        pages.map { (it as PageWindow.Keyset).limit }.assert().containsExactly(3, 3, 3)
+        pages.first().assert().isEqualTo(PageWindow.Keyset(null, 3))
         // A position is the token a cursor query of the same sort gives for the same record.
         val cursor = gateway.cursor(CursorQuery(MatchAllFilter, sort = byTotal, size = 2), caller)
         cursor.nextCursor.assert().isEqualTo(streamed[1].position)
@@ -143,14 +145,78 @@ class QueryStreamsTest {
         )
         gateway.stream(ListQuery(MatchAllFilter, sort = byTotal, limit = 3), caller, chunkSize = 2).ids().toList()
             .assert().containsExactly("o-1", "o-2", "o-3")
-        pages.map { (it as PageWindow.Keyset).limit }.assert().containsExactly(2, 1)
+        pages.map { (it as PageWindow.Keyset).limit }.assert().containsExactly(3, 2)
         // No limit: every record, beyond the list cap and the cursor page size.
         gateway.stream(ListQuery(MatchAllFilter, sort = byTotal), caller, chunkSize = 4).ids().toList().assert()
             .hasSize(5)
-        // An exact fit ends with one empty page.
+        // An exact fit reads no page after it: the look-ahead has said that no row follows.
         pages.clear()
         gateway.stream(ListQuery(MatchAllFilter, sort = byTotal), caller, chunkSize = 5).toList().assert().hasSize(5)
-        pages.assert().hasSize(2)
+        pages.assert().hasSize(1)
+    }
+
+    /** The in-memory backend, where the records [ids] share one position, as those of one identity do. */
+    private fun sharing(vararg ids: String): QueryBackend = object : QueryBackend by backend {
+        override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage {
+            val page = backend.page(query, window)
+            val positions = page.rows.zip(page.positions!!) { row, position ->
+                if (row["aggregateId"].asString() in ids) CursorPosition(listOf("shared")) else position
+            }
+            return BackendPage(page.rows, page.total, positions)
+        }
+    }
+
+    /** What a stream of [backend] emits before it fails, and how it fails, if it does (#11665). */
+    private suspend fun readOf(
+        backend: QueryBackend,
+        chunkSize: Int,
+        limit: Int? = null,
+    ): Pair<List<String>, Throwable?> {
+        val query = CursorQuery(MatchAllFilter, sort = byTotal, size = chunkSize)
+        val admitted = QueryAdmission.Trusted.cursor(query, ManifestFixtures.orderSchema())
+        val read = mutableListOf<String>()
+        val failure = runCatching { backend.chunks(admitted, limit).ids().collect { read += it } }.exceptionOrNull()
+        return read to failure
+    }
+
+    @Test
+    fun `a stream fails on two records that share a position before it emits any of their chunk`(): Unit = runTest {
+        (1..5).forEach { save("o-$it", it) }
+        // Both in the second chunk: the first one was whole.
+        readOf(sharing("o-3", "o-4"), chunkSize = 2).let { (read, failure) ->
+            read.assert().containsExactly("o-1", "o-2")
+            failure.assert().isInstanceOf(QueryExecutionException::class.java)
+                .hasMessageContaining("share one cursor position")
+        }
+        // The first chunk's last record and its look-ahead, which the next chunk would have skipped.
+        readOf(sharing("o-2", "o-3"), chunkSize = 2).let { (read, failure) ->
+            read.assert().isEmpty()
+            failure.assert().isInstanceOf(QueryExecutionException::class.java)
+        }
+        // The last two of all: no chunk would have followed, yet a stream resumed between them would skip one.
+        readOf(sharing("o-4", "o-5"), chunkSize = 3).let { (read, failure) ->
+            read.assert().containsExactly("o-1", "o-2", "o-3")
+            failure.assert().isInstanceOf(QueryExecutionException::class.java)
+        }
+        readOf(sharing("o-1"), chunkSize = 2).let { (read, failure) ->
+            read.assert().hasSize(5)
+            failure.assert().isNull()
+        }
+    }
+
+    @Test
+    fun `a stream's limit is held to the record after it, as a chunk is`(): Unit = runTest {
+        (1..5).forEach { save("o-$it", it) }
+        // Resumed after the second record, the stream would skip the third.
+        readOf(sharing("o-2", "o-3"), chunkSize = 5, limit = 2).let { (read, failure) ->
+            read.assert().isEmpty()
+            failure.assert().isInstanceOf(QueryExecutionException::class.java)
+        }
+        // What lies beyond that record is not read, and says nothing about these.
+        readOf(sharing("o-2", "o-3"), chunkSize = 5, limit = 1).let { (read, failure) ->
+            read.assert().containsExactly("o-1")
+            failure.assert().isNull()
+        }
     }
 
     @Test

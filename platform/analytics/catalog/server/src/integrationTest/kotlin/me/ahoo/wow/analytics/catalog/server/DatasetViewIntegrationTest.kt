@@ -235,7 +235,7 @@ class DatasetViewIntegrationTest {
             DatasetColumn("paid_total", from = "pay.paid_total"),
             DatasetColumn("paid_count", from = "pay.paid_count"),
         ),
-        identity = "order_id",
+        identity = null,
     )
 
     @Test
