@@ -64,8 +64,8 @@ internal class MappingCheckStoreTest : MappingCheckFixtures() {
         report.warnings.filter { "mark their instance deleted" in it }.assert().containsExactly(
             "example-service.order: 2 9.x snapshots mark their instance deleted, but no event of the map deletes in " +
                 "V10, so V10 holds them alive: map the 9.x event that deleted them with \"lifecycle\": " +
-                "{ \"to\": \"wow.lifecycle.AggregateDeleted\" }, or to wow.lifecycle.AggregateDeleted when its " +
-                "class is gone",
+                "{ \"to\": \"wow.lifecycle.AggregateDeleted\" }, or directly to wow.lifecycle.AggregateDeleted " +
+                "when its class is gone and its payload is empty",
         )
         counted.assert().containsExactlyInAnyOrder(order, NineXAggregate("example-service", "cart"))
         // A map that deletes the order does not count its deleted snapshots.

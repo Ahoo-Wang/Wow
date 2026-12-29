@@ -143,8 +143,57 @@ class SnapshotWriterTest {
             warnings.single().assert()
                 .contains("example-service.cart", "2", "CartItemAdded:${CartItemAdded::class.java.name}.coupon")
                 .contains("rebuilding", "@JsonIgnoreProperties")
+                .doesNotContain("@Access")
                 .containsOnlyOnce("CartItemAdded:${CartItemAdded::class.java.name}.coupon")
             reports.last().incomplete.assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `an @Upgrade leftover field writes a complete snapshot with no incomplete warning`() = runTest {
+        val source = InMemoryNineXEventSource(
+            streams.map { stream ->
+                if (stream.aggregate != order || stream.version > 1) return@map stream
+                val created = stream.events.single()
+                val body = (created.body as ObjectNode).deepCopy().put("channel", "app")
+                stream.copy(events = listOf(created.copy(body = body)))
+            },
+        )
+        imported(source)
+        val done = writer(source).writeAll(order)
+        done.written.assert().isEqualTo(1)
+        done.incomplete.assert().isEqualTo(0)
+        printed.filter { it.startsWith("WARNING ") }.assert().isEmpty()
+        val id = streams.first { it.aggregate == order }.aggregateId
+        store.load(NineXExample.orderModel.type.ref(id.tenantId, id.id))!!.incomplete.assert().isFalse()
+    }
+
+    @Test
+    fun `a second snapshot run warns when pending snapshots from an earlier run remain on a type without access`() =
+        runTest {
+            val source = InMemoryNineXEventSource(
+                streams.map { stream ->
+                    if (stream.aggregate != cart || stream.version > 1) return@map stream
+                    val added = stream.events.single()
+                    val body = (added.body as ObjectNode).deepCopy().put("coupon", "C-1")
+                    stream.copy(events = listOf(added.copy(body = body)))
+                },
+            )
+            imported(source)
+            writer(source).also { first ->
+                first.recordWalks(listOf(first.writeAll(order), first.writeAll(cart)))
+            }
+            printed.clear()
+
+            writer(source).also { second ->
+                val done = listOf(second.writeAll(order), second.writeAll(cart))
+                done.sumOf { it.incomplete }.assert().isEqualTo(0)
+                second.recordWalks(done)
+            }
+            val warnings = printed.filter { it.startsWith("WARNING ") }
+            warnings.assert().hasSize(1)
+            warnings.single().assert()
+                .contains(NineXExample.cartModel.type.toString(), "pending", "rebuilding")
+                .doesNotContain("@Access")
         }
 
     @Test

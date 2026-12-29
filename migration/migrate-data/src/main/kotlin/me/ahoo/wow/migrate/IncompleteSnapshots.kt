@@ -50,7 +50,7 @@ internal class IncompleteSnapshots {
     }
 
     /** What a person has to know of those of [aggregate], written as snapshots of [type]; null when there are none. */
-    fun warning(aggregate: NineXAggregate, type: AggregateType): String? {
+    fun warning(aggregate: NineXAggregate, type: AggregateType, hasAccess: Boolean = false): String? {
         if (count == 0L) {
             return null
         }
@@ -59,16 +59,30 @@ internal class IncompleteSnapshots {
             more -> "${names.joinToString()} and more"
             else -> names.joinToString()
         }
+        val access = if (hasAccess) ", and @Access attributes are withheld," else ""
         return "WARNING $aggregate: $count V10 snapshots of $type are incomplete, as no class of the V10 model reads " +
             "these fields of their events: $fields. The snapshot table stays rebuilding: true (Wow-Freshness: " +
-            "rebuilding), and @Access attributes are withheld, until each field is read by a property or named in " +
-            "@JsonIgnoreProperties on its class."
+            "rebuilding)$access until each field is read by a property or named in @JsonIgnoreProperties on its class."
     }
 
-    private companion object {
-        const val MAX_NAMES = 128
+    companion object {
+        private const val MAX_NAMES = 128
 
         /** What the kernel names in place of the fields of a state that lacks too many to name. */
-        const val MANY = "*"
+        private const val MANY = "*"
+
+        /** Warning when this run wrote no incomplete snapshot itself, yet pending rows from an earlier run remain. */
+        fun pendingWarning(
+            type: AggregateType,
+            hasAccess: Boolean,
+            incomplete: Long,
+            hasPending: Boolean,
+        ): String? {
+            if (incomplete != 0L || !hasPending) return null
+            val access = if (hasAccess) ", and @Access attributes may remain withheld," else ""
+            return "WARNING $type: its snapshot table still holds pending snapshots from an earlier run. " +
+                "The snapshot table stays rebuilding: true (Wow-Freshness: rebuilding)$access until V10 nodes " +
+                "rewrite them."
+        }
     }
 }

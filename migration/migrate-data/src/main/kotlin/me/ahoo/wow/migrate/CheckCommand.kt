@@ -177,14 +177,29 @@ internal class CheckCommand(
             out.println("Decode check passed: the V10 models read every 9.x event.")
             return true
         }
+        val unreadEntries = failed.flatMap { it.unread.values }
         val unreadTypes = failed.flatMap { it.unread.keys }.distinct().size
+        val unreadAdvice = buildString {
+            if (unreadEntries.any { it.hasCurrent }) {
+                append(" Read each unread field or name it in @JsonIgnoreProperties on its class.")
+            }
+            if (unreadEntries.any { it.hasUpgraded }) {
+                append(" Remove each @Upgrade leftover in @Upgrade, read it, or name it in @JsonIgnoreProperties.")
+            }
+            if (unreadEntries.any { it.hasLifecycle }) {
+                append(
+                    " Map any 9.x event with extra fields to a V10 domain event composed with lifecycle instead of " +
+                        "directly to a wow.lifecycle.* event.",
+                )
+            }
+        }
         out.println(
             "Decode check failed: ${failed.sumOf { it.failed.values.sum() }} 9.x events of " +
                 "${failed.flatMap { it.failed.keys }.distinct().size} types do not read, and " +
                 "${failed.sumOf { it.unconverted }} streams do not convert" +
                 (if (unreadTypes == 0) "." else ", and $unreadTypes event types hold unread fields.") +
                 (if (failed.all { it.failed.isEmpty() }) "" else " Give each type an @Upgrade that cleans its old shape.") +
-                if (unreadTypes == 0) "" else " Read each unread field or name it in @JsonIgnoreProperties on its class.",
+                unreadAdvice,
         )
         return false
     }

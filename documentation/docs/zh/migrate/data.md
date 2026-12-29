@@ -132,10 +132,15 @@ Job 重试策略可依据退出码：校验失败、参数错误与比对差异�
   1. *新增访问权限：* 9.x 曾拒绝用户路径访问这类无所有者实例；若实例 ID 恰与另一真实用户 ID 撞号（如共用序列），该用户会获得访问权，务必逐条核查警告列表。
   2. *回滚写回：* `export` 会把补填的所有者写回 9.x，回滚后该用户仍可访问。
 - **全量解码校验（`check --decode`）。** V10 使用 Jackson 3 Kotlin 模块，拒绝非空集合中的 `null` 元素（如含 `null` 的 `List<String>`）。运行 `check --decode` 用 V10 模型一次扫完所有 9.x 事件。切勿为旧数据放宽领域模型类型：请从 `toRevision`（9.x 形状为 `1`）编写 `@Upgrade` 清洗 `null` 元素、补全缺失默认值或转换旧 Wow 查询类型（[事件与状态](./source#events-and-state)），并将 `@Revision` 提升到其上，重跑直至零错误。
-- **V10 不读取的字段（`check --decode`）。** 对读得出的事件，`check --decode` 还会列出 V10 模型中没有任何类读取的字段，`@Upgrade` 留下的也包括在内：每个 9.x 事件类型打印一行 `PROBLEM decode:`，每个字段连同它的类只列一次，并且检查失败（退出码 `1`）。导入会完整保存载荷，但缺少字段算出的状态是不完整的：它的快照表一直处于重建中（查询答复 `Wow-Freshness: rebuilding`），也不会从它推导 `@Access` 属性（[写入快照](#_6-write-the-snapshots)）。导入之前逐个决定：在类上增加一个读取它的属性，或者在那个类上用 `@JsonIgnoreProperties("field")` 点名它；点名后它不再列出，这个名称以后也不会被挪作他用（[放弃或重命名字段](../guide/event-evolution#a-field-given-up-or-renamed)）。`@JsonIgnoreProperties(ignoreUnknown = true)` 没有点名任何字段，所以仍会列出。有两种字段 Jackson 不会说明，需要自己查找：V10 的类改为计算得出的属性在 9.x 存储的值；以及通过构造函数读取的类中，与 `@JsonUnwrapped` 成员并列的字段。
+- **V10 不读取的字段（`check --decode`）。** 对读得出的事件，`check --decode` 还会列出 V10 模型中没有任何类读取的字段，`@Upgrade` 留下的也包括在内：每个 9.x 事件类型按类别打印一行 `PROBLEM decode:`，每个字段连同它的类只列一次，并且检查失败（退出码 `1`）。导入会完整保存载荷，具体后果视记录而定：
+  - *当前修订号事件：* 缺少字段算出的状态是不完整的，快照表一直处于重建中（查询答复 `Wow-Freshness: rebuilding`）；若类型声明了 `@Access` 属性，还会暂不推导 `@Access` 属性（[写入快照](#_6-write-the-snapshots)）。
+  - *旧修订号 `@Upgrade` 留下的字段：* 重放升级旧记录时不会把快照标为不完整，快照按完整计，但每次读取都会静默丢弃这些多余字段的值。请在 `@Upgrade` 中移除该字段、增加读取它的属性，或在对应类上用 `@JsonIgnoreProperties("field")` 点名。
+  - *直接映射到 `wow.lifecycle.*` 事件且带多余字段：* Wow 自带的生命周期事件类无法自行加注解——请改为将该 9.x 事件映射到 V10 领域事件类（读取这些字段或在类上用 `@JsonIgnoreProperties` 点名），再用 `lifecycle: { "to": "wow.lifecycle.<Event>" }` 组合生命周期事件。
+
+  导入之前逐个决定：在类上增加一个读取它的属性、在 `@Upgrade` 中移除它，或者在那个类上用 `@JsonIgnoreProperties("field")` 点名它；点名后它不再列出，这个名称以后也不会被挪作他用（[放弃或重命名字段](../guide/event-evolution#a-field-given-up-or-renamed)）。`@JsonIgnoreProperties(ignoreUnknown = true)` 没有点名任何字段，所以仍会列出。有两种字段 Jackson 不会说明，需要自己查找：V10 的类改为计算得出的属性在 9.x 存储的值；以及通过构造函数读取的类中，与 `@JsonUnwrapped` 成员并列的字段。
 - **9.x 代码已删除的历史。** 按事件当年实际产生的作用映射（`draft-map` 无法自动分辨）：
   - *已删聚合（9.x 从不加载）：* 在 `excluded` 中排除（连同其 `PrepareKey`）。
-  - *删除聚合事件（`AggregateDeleted` 或移除事件）：* 加上 `lifecycle: { "to": "wow.lifecycle.AggregateDeleted" }`（类已删除时直接映射到 `wow.lifecycle.AggregateDeleted`）。绝不可 `retire`，否则聚合会保持存活。
+  - *删除聚合事件（`AggregateDeleted` 或移除事件）：* 加上 `lifecycle: { "to": "wow.lifecycle.AggregateDeleted" }`（仅当类已删除且存储载荷为空时才直接映射到 `wow.lifecycle.AggregateDeleted`；若该 9.x 删除事件带有多余字段，请映射到只读历史 V10 领域事件并组合 `lifecycle: { "to": "wow.lifecycle.AggregateDeleted" }`）。绝不可 `retire`，否则聚合会保持存活。
   - *不改状态的事件（失败/通知）：* 标 `retire`。
   - *曾改状态但类已删的事件：* 在 V10 聚合加一个只读历史事件及 `onSourcing`（不由任何命令产出），保证快照比对一致。
   - *已删命令：* 映射到最接近的 V10 命令（仅作元数据保存）。
@@ -206,7 +211,7 @@ MISSING view-store.view t0/0VZwlu3X00016xF v4: 9.x stream 0VZwlu3X00016xG (comma
 
 - **增量追赶：** 首次遍历完成后，再次运行仅重写 V10 日志新增条目的实例（`snapshot --restart` 强制全量）。两者都不会覆盖已有同版本快照（模型变更需另行重建）。MongoDB 上若在读水位时有在途追加落在该位置之下，旧快照保持不变，节点加载时自动重放尾部日志。
 - **单实例失败追踪：** 重建失败或超存储限制的实例输出 `FAILED` 并记录（每聚合最多 1,000 条），命令以 `1` 退出且不标记访问遍历完成；下次运行先重试失败实例再追赶（超 1,000 条或 PG 检查点遇含 `\u0000` ID 时触发全量重扫）。存储/客户端级故障直接中止并支持续跑。
-- **含未读取字段的快照：** 事件里有 V10 模型中没有任何类读取的字段时，`snapshot` 仍会写入快照并标为不完整，没有其他失败时以 `0` 退出。每个聚合打印一行 `WARNING`，给出不完整快照的数量和字段名称（最多 128 个）。在每个字段都由属性读取，或在它的类上用 `@JsonIgnoreProperties("field")` 点名，并且使用该模型的 V10 节点重写这些快照之前，快照表一直处于重建中（`Wow-Freshness: rebuilding`）。`check --decode` 会在导入之前列出同样的字段（[检查映射文件](#_2-check-the-map)）。
+- **含未读取字段的快照：** 当前修订号事件里有 V10 模型中没有任何类读取的字段时，`snapshot` 仍会写入快照并标为不完整，没有其他失败时以 `0` 退出。每个聚合打印一行 `WARNING`，给出不完整快照的数量和字段名称（最多 128 个）；后续追赶运行即便本轮没有新的不完整快照，只要快照表中仍留有早先的待重建行，也会按类型打印一行 `WARNING`。在每个字段都由属性读取，或在它的类上用 `@JsonIgnoreProperties("field")` 点名，并且使用该模型的 V10 节点重写这些快照之前，快照表一直处于重建中（`Wow-Freshness: rebuilding`）。`check --decode` 会在导入之前找出这些字段（以及不会把快照标为不完整的 `@Upgrade` 残留字段，见[检查映射文件](#_2-check-the-map)）。
 - **百万级实例并发调优：** 每个长耗时步骤都会输出速率、进度/ETA 及 `worker time:` 分阶段耗时：
   - *`snapshot` 与 `compare`：* `read log` / `save snapshot` 占大头且目标库有余量时，调高 `concurrency`（PostgreSQL `target.poolSize` 至少设为 `concurrency` 的 2 倍）；`replay` 占大头时增加工具 JVM CPU 核数。
   - *预留键：* 网络往返主导 `tenants 9.x`、`lookup V10` 或 `confirm V10` 时，增大 `pageSize`（如 `500`–`1000`）。
@@ -218,8 +223,8 @@ MISSING view-store.view t0/0VZwlu3X00016xF v4: 9.x stream 0VZwlu3X00016xG (comma
 `import` 已将打上的标签写入对应领域事件，但导入的原始事件流本身不带访问属性盖章，直到 `snapshot` 按各实例最新状态为整段历史盖章（与 V10 节点的访问遍历一致，见[重建与重放](../operate/replay#access-attributes)）：
 
 - **标记遍历完成：** 映射到同一 V10 类型的全部 9.x 聚合零失败完成 `snapshot` 后，工具为当前访问模式登记遍历完成（`wow.access.walk.pending` 为 `0`）。V10 节点启动后无需重复全扫（除非模型访问模式改变），后续零星未盖章流由内置 `wow.access` 订阅补盖。
-- **字段未读取时暂不推导：** 对声明了 `@Access` 属性的类型，`snapshot` 不会从不完整快照的状态推导属性：快照保留它最后一条流已有的属性，没有则为空，它的流也不盖章。随后 `snapshot` 不登记该类型的访问遍历完成，并打印原因；表中仍有之前运行留待重建的快照时也是如此。每个字段都已读取或点名之后，V10 节点会重写这些快照并遍历该类型。没有 `@Access` 属性的类型照常盖上所有者与空间，并登记遍历完成。
-- **未盖章期间的查询可见性：** 未盖章的导入流暂不出现在受访问策略约束的 `events` 查询、无策略时按所有者/空间维度的 `events` 查询，以及未声明租户级的无所有者调用方查询中（已声明租户级的整租户 `events` 查询、状态读取、快照查询及按版本/时间/trace 查询均不受影响）。
+- **字段未读取时暂不推导：** 对声明了 `@Access` 属性的类型，`snapshot` 不会从不完整快照的状态推导属性：快照保留它最后一条流已有的属性，没有则为空，它的流也不盖章。随后 `snapshot` 不登记该类型的访问遍历完成，并打印原因；表中仍有之前运行留待重建的快照时也是如此；若此前干净的运行已为当前访问模式登记过遍历完成，`snapshot` 会输出告警，说明未盖章的流将留待 V10 节点读全字段后由 `wow.access` 补盖。每个字段都已读取或点名之后，V10 节点会重写这些快照并补盖历史。没有 `@Access` 属性的类型照常盖上所有者与空间，并登记遍历完成。
+- **未盖章期间的查询可见性：** 未盖章的导入流暂不出现在受访问策略约束的 `events` 查询、无策略时按所有者/空间维度的 `events` 查询，以及未声明租户级的无所有者调用方查询中（已声明租户级的整租户 `events` 查询、状态读取、完整快照查询及按版本/时间/trace 查询均不受影响；声明了 `@Access` 的类型若有不完整快照且其最后一条流没有访问属性，该快照不带任何访问属性，在 V10 节点重写前不会出现在受访问策略约束的快照查询中）。
 - **开销与跳过 `snapshot` 时的回退：** 盖章随 `snapshot` 同并发执行（演练时一并计时）。若未完成 `snapshot`，V10 节点在启动/激活后由单节点按 `wow.access.walk-share`（默认占用日志库 25% 时间）后台补盖（完成前 `wow.access.walk.pending` 为 `1`；例如 50,000 个订单在单 PostgreSQL 不限速时约需 3–4 分钟）。建议运行 `snapshot` 避免切流后节点背负补盖负担。
 
 ## 8. 启动 V10 并切换流量 {#_8-start-v10-and-switch-traffic}

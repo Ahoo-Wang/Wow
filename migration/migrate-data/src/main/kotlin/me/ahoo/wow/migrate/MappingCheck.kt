@@ -284,7 +284,8 @@ internal class MappingCheck(private val plan: MigrationPlan) {
         val count = deleted(aggregate.source).takeIf { it > 0 } ?: return null
         return "${aggregate.source}: $count 9.x snapshots mark their instance deleted, but no event of the map " +
             "deletes in V10, so V10 holds them alive: map the 9.x event that deleted them with \"lifecycle\": " +
-            "{ \"to\": \"${Lifecycle.AGGREGATE_DELETED}\" }, or to ${Lifecycle.AGGREGATE_DELETED} when its class is gone"
+            "{ \"to\": \"${Lifecycle.AGGREGATE_DELETED}\" }, or directly to ${Lifecycle.AGGREGATE_DELETED} when its " +
+            "class is gone and its payload is empty"
     }
 
     private fun compensationProblems(

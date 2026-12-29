@@ -13,12 +13,17 @@
 
 package me.ahoo.wow.migrate
 
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.AccessAttributeManifest
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.migrate.example.CartItem
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.node.ObjectNode
 
 /** What a snapshot run says of the snapshots it computed without a field of their events. */
 internal class IncompleteSnapshotsTest : MigrateDataFixtures() {
@@ -46,6 +51,12 @@ internal class IncompleteSnapshotsTest : MigrateDataFixtures() {
 
         incomplete.count.assert().isEqualTo(2)
         warning().assert().isEqualTo(
+            "WARNING example-service.cart: 2 V10 snapshots of example.cart are incomplete, as no class of the V10 " +
+                "model reads these fields of their events: E:C.a, E:C.b. The snapshot table stays rebuilding: true " +
+                "(Wow-Freshness: rebuilding) until each field is read by a property or named in " +
+                "@JsonIgnoreProperties on its class.",
+        )
+        incomplete.warning(cart, cartType, hasAccess = true).assert().isEqualTo(
             "WARNING example-service.cart: 2 V10 snapshots of example.cart are incomplete, as no class of the V10 " +
                 "model reads these fields of their events: E:C.a, E:C.b. The snapshot table stays rebuilding: true " +
                 "(Wow-Freshness: rebuilding), and @Access attributes are withheld, until each field is read by a " +
@@ -93,4 +104,88 @@ internal class IncompleteSnapshotsTest : MigrateDataFixtures() {
         store.load(cartType.ref(id.tenantId, id.id))!!.incomplete.assert().isTrue()
         store.rebuilds.table(cartType)!!.rebuilding.assert().isTrue()
     }
+
+    private fun regionPlan(): MigrationPlan = MigrationPlan(
+        NineXExample.map,
+        NineXExample.manifest.copyWith(
+            contexts = NineXExample.manifest.contexts.map { ctx ->
+                ctx.copyWith(
+                    aggregates = ctx.aggregates.map { agg ->
+                        if (agg.name != "cart") {
+                            agg
+                        } else {
+                            agg.copyWith(
+                                access = listOf(AccessAttributeManifest("region", AccessAttributeManifest.Type.STRING)),
+                            )
+                        }
+                    },
+                )
+            },
+        ),
+    )
+
+    @Test
+    fun `a catch-up with unread fields on an already-completed access walk warns that unstamped streams go to wow_access`(): Unit =
+        runBlocking {
+            val order = NineXAggregate("example-service", "order")
+            val streams = NineXExample.streams()
+            val cartRef = streams.first { it.aggregate == cart }.aggregateId.let { cartType.ref(it.tenantId, it.id) }
+            val regionPlan = regionPlan()
+            val checkpoints = InMemoryCheckpointRepository()
+            val initial = InMemoryNineXEventSource(streams)
+            EventStreamImporter(initial, regionPlan, { log }, checkpoints).also {
+                it.importAll(order)
+                it.importAll(cart)
+            }
+            val regionModel = NineXExample.cartModelWithRegion { "east" }
+            val regionModels = MigrationModels(listOf(NineXExample.orderModel, regionModel))
+            val reported = mutableListOf<String>()
+            fun regionWriter(src: NineXEventSource) = SnapshotWriter(
+                src,
+                regionPlan,
+                regionModels,
+                { log },
+                { store },
+                checkpoints,
+                report = reported::add,
+            )
+
+            // Clean dual run completes the access walk for cart.
+            regionWriter(initial).also { first ->
+                first.recordWalks(listOf(first.writeAll(order), first.writeAll(cart)))
+            }
+            log.accessWalks.walk(cartType)!!.also {
+                it.completed.assert().isTrue()
+                it.schema.assert().isEqualTo(AccessSchema.of(regionModel))
+            }
+
+            // Tail imports v5 with an unread field; final snapshot catch-up leaves v5 unstamped and warns.
+            val added = streams.first { it.aggregate == cart }
+            val late = added.copy(
+                id = "late-coupon",
+                version = streams.last { it.aggregate == cart }.version + 1,
+                commandId = "late-coupon",
+                requestId = "late-coupon",
+                createTime = System.currentTimeMillis(),
+                events = listOf(
+                    added.events.single().copy(
+                        body = (added.events.single().body as ObjectNode).deepCopy().put("coupon", "C-2"),
+                    ),
+                ),
+            )
+            val tailed = InMemoryNineXEventSource(streams + late)
+            EventStreamImporter(tailed, regionPlan, { log }, checkpoints).tailOnce(cart)
+            reported.clear()
+
+            regionWriter(tailed).also { catchUp ->
+                catchUp.recordWalks(listOf(catchUp.writeAll(order), catchUp.writeAll(cart)))
+            }
+
+            log.read(cartRef).toList().last().access.assert().isNull()
+            log.accessWalks.walk(cartType)!!.completed.assert().isTrue()
+            val warnings = reported.filter { it.startsWith("WARNING ") }
+            warnings.assert().hasSize(2)
+            warnings.first().assert().contains("example-service.cart", "@Access", "coupon")
+            warnings.last().assert().contains(cartType.toString(), "already recorded as completed", "wow.access")
+        }
 }

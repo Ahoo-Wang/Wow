@@ -738,7 +738,10 @@ class SnapshotWriterClaimTest {
             next.recordWalks(done)
         }
         log.accessWalks.walk(cartType)!!.schema.assert().isEqualTo(IMPORTING)
-        reported.assert().containsExactly(
+        reported.filter { it.startsWith("WARNING ") }.assert().hasSize(1)
+        reported.single { it.startsWith("WARNING ") }.assert()
+            .contains(cartType.toString(), "pending", "rebuilding", "@Access")
+        reported.last().assert().isEqualTo(
             "$cartType: its access walk is left open for the V10 nodes, as its snapshot table holds snapshots that a " +
                 "rebuild is still to write again.",
         )

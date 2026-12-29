@@ -16,7 +16,10 @@ package me.ahoo.wow.migrate
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.manifest.AccessAttributeManifest
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.migrate.example.AddressChanged
 import me.ahoo.wow.migrate.example.CartItem
 import me.ahoo.wow.migrate.example.CartItemAdded
@@ -91,7 +94,7 @@ class DecodeCheckTest {
 
     /** What the report lists as unread fields, a line for each 9.x event type holding a field no class reads. */
     private val DecodeReport.unreadProblems: List<String>
-        get() = render().lines().filter { it.startsWith("PROBLEM decode: no class") }
+        get() = render().lines().filter { it.startsWith("PROBLEM decode:") }
 
     @Test
     fun `every 9x event of the example should read with the V10 models`() = runTest {
@@ -125,8 +128,8 @@ class DecodeCheckTest {
             report.unreadProblems.assert().hasSize(2)
             report.unreadProblems.single { "cart_item_added@0.0.1" in it }.assert()
                 .containsOnlyOnce("$item.gift").containsOnlyOnce("${CartItemAdded::class.java.name}.source")
-                .contains("rebuilding", "@Access", "@JsonIgnoreProperties")
-                .doesNotContain("$item.note", "loses their values without a word")
+                .contains("rebuilding", "@JsonIgnoreProperties")
+                .doesNotContain("$item.note", "@Access", "loses their values without a word")
             report.unreadProblems.single { "cart_quantity_changed@0.0.1" in it }.assert()
                 .containsOnlyOnce("$item.note").doesNotContain("gift", "source")
             // The names alone, as a failure gives them (#8115).
@@ -136,6 +139,34 @@ class DecodeCheckTest {
             ).doesNotContain("secret", "cart_item_removed")
             report.passed.assert().isFalse()
             reported.assert().isEmpty()
+
+            // A model declaring @Access attributes states that @Access derivation is also withheld.
+            val regionManifest = NineXExample.manifest.copyWith(
+                contexts = NineXExample.manifest.contexts.map { ctx ->
+                    ctx.copyWith(
+                        aggregates = ctx.aggregates.map { agg ->
+                            if (agg.name != "cart") {
+                                agg
+                            } else {
+                                agg.copyWith(
+                                    access = listOf(
+                                        AccessAttributeManifest("region", AccessAttributeManifest.Type.STRING),
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                },
+            )
+            val regionPlan = MigrationPlan(NineXExample.map, regionManifest)
+            val regionModels = MigrationModels(
+                listOf(NineXExample.orderModel, NineXExample.cartModelWithRegion { "east" }),
+            )
+            val regionReport = decoding(InMemoryNineXEventSource(streams), plan = regionPlan, models = regionModels)
+                .check(cart)
+            regionReport.passed.assert().isFalse()
+            regionReport.unreadProblems.single { "cart_item_added@0.0.1" in it }.assert()
+                .contains("rebuilding", "@Access", "@JsonIgnoreProperties")
         }
 
     @Test
@@ -175,11 +206,64 @@ class DecodeCheckTest {
             it.passed.assert().isFalse()
             it.unreadProblems.assert().hasSize(1)
             it.unreadProblems.single().assert()
-                .contains("order_created@0.0.1", "${OrderCreated::class.java.name}.channel")
-                // `totalPrice` the item computes, as 9.x did.
-                .doesNotContain("orderId", "totalPrice")
+                .contains(
+                    "order_created@0.0.1",
+                    "${OrderCreated::class.java.name}.channel",
+                    "left over by @Upgrade",
+                    "snapshots count as complete",
+                    "silently drops",
+                    "remove each in @Upgrade",
+                )
+                // `totalPrice` the item computes, as 9.x did; an upgraded record does not leave tables rebuilding.
+                .doesNotContain("orderId", "totalPrice", "rebuilding", "@Access")
         }
     }
+
+    @Test
+    fun `a 9x event with extra fields mapped directly to a wow lifecycle event advises composing a domain event`() =
+        runTest {
+            val last = NineXExample.stream("order-stream-v4.json")
+            val deleted = last.copy(
+                id = "order-deleted-stream",
+                version = last.version + 1,
+                commandId = "cmd-del",
+                requestId = "req-del",
+                events = listOf(
+                    NineXEvent(
+                        "ev-del",
+                        "order_deleted",
+                        NineXStream.DEFAULT_REVISION,
+                        WowJson.mapper.readTree("""{"reason":"spam"}"""),
+                    ),
+                ),
+            )
+            val map = NineXExample.map.copy(
+                aggregates = NineXExample.map.aggregates.map { aggregate ->
+                    if (aggregate.source() != order) {
+                        aggregate
+                    } else {
+                        aggregate.copy(
+                            events = aggregate.events + EventMapping("order_deleted", to = Lifecycle.AGGREGATE_DELETED),
+                        )
+                    }
+                },
+            )
+            val plan = MigrationPlan(map, NineXExample.manifest)
+            val source = InMemoryNineXEventSource(NineXExample.streams() + deleted)
+            decoding(source, plan).check(order).also {
+                it.passed.assert().isFalse()
+                it.unreadProblems.assert().hasSize(1)
+                it.unreadProblems.single().assert()
+                    .contains(
+                        "order_deleted@0.0.1",
+                        Lifecycle.AGGREGATE_DELETED,
+                        "reason",
+                        "V10 domain event",
+                        "\"lifecycle\": { \"to\": \"${Lifecycle.AGGREGATE_DELETED}\" }",
+                    )
+                    .doesNotContain("name it in @JsonIgnoreProperties on its class")
+            }
+        }
 
     /** A class that has the keys of a map as its fields leaves out as many names as the map has keys. */
     @Test

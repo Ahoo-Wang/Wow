@@ -19,6 +19,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import me.ahoo.wow.api.lifecycle.AggregateDeleted
+import me.ahoo.wow.api.lifecycle.AggregateRestored
+import me.ahoo.wow.api.lifecycle.Lifecycle
+import me.ahoo.wow.api.lifecycle.OwnerTransferred
+import me.ahoo.wow.api.lifecycle.SpaceTransferred
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.FailureReasons
@@ -52,29 +57,91 @@ internal data class DecodeFailure(
  * The fields that no class of the V10 model reads of the events of one 9.x type, each as its class's full name and its own
  * (`shop.Item.gift`), sorted: the first [MAX_NAMES], and whether there are more, as of a class that has the keys of a map
  * as its fields.
+ *
+ * Separates current-revision domain events ([hasCurrent]), older-revision `@Upgrade` leftovers ([hasUpgraded]), and
+ * direct mappings to Wow's own lifecycle events ([hasLifecycle]) so each reports its true runtime consequence and remedy.
  */
-internal class UnreadFields {
-    private val names = TreeSet<String>()
-    private var more = false
+internal class UnreadFields(private val hasAccess: Boolean = false) {
+    private val current = BoundedNames()
+    private val upgraded = BoundedNames()
+    private val lifecycle = BoundedNames()
+    private var lifecycleEvent: String? = null
 
-    /** These with [fields]; the caller adds to them from one thread at a time. */
-    fun plus(fields: Set<UnreadField>): UnreadFields = apply {
-        fields.forEach { names += "${it.owner.name}.${it.name}" }
-        while (names.size > MAX_NAMES) {
-            names.pollLast()
-            more = true
+    val hasCurrent: Boolean get() = current.isNotEmpty()
+    val hasUpgraded: Boolean get() = upgraded.isNotEmpty()
+    val hasLifecycle: Boolean get() = lifecycle.isNotEmpty()
+
+    /** These with [fields] from [recordName] ([isUpgraded] when older than its model revision); single-threaded per key. */
+    fun plus(fields: Set<UnreadField>, recordName: String, isUpgraded: Boolean): UnreadFields = apply {
+        fields.forEach { field ->
+            val name = "${field.owner.name}.${field.name}"
+            when {
+                field.owner in LIFECYCLE_EVENTS -> {
+                    lifecycle.add(name)
+                    if (lifecycleEvent == null) lifecycleEvent = recordName
+                }
+                isUpgraded -> upgraded.add(name)
+                else -> current.add(name)
+            }
         }
     }
 
-    /** The names a class has to say something of, never a value. */
-    fun render(type: NineXEventType): String =
-        "PROBLEM decode: no class of the V10 model reads these fields of the 9.x event $type: ${names.joinToString()}" +
-            "${if (more) " and more" else ""}. The import stores them whole, but unread fields leave snapshot tables " +
-            "rebuilding (Wow-Freshness: rebuilding) and withhold @Access attribute derivation until resolved. Before " +
-            "the import, give each a property that reads it, or name it in @JsonIgnoreProperties on its class."
+    /** One `PROBLEM decode:` line per non-empty category; the names a class has to say something of, never a value. */
+    fun render(type: NineXEventType): String = buildList {
+        val accessClause = if (hasAccess) " and withhold @Access attribute derivation" else ""
+        if (current.isNotEmpty()) {
+            add(
+                "PROBLEM decode: no class of the V10 model reads these fields of the 9.x event $type: " +
+                    "${current.render()}. The import stores them whole, but unread fields leave snapshot tables " +
+                    "rebuilding (Wow-Freshness: rebuilding)$accessClause until resolved. Before the import, give " +
+                    "each a property that reads it, or name it in @JsonIgnoreProperties on its class.",
+            )
+        }
+        if (upgraded.isNotEmpty()) {
+            add(
+                "PROBLEM decode: no class of the V10 model reads these fields left over by @Upgrade for the 9.x " +
+                    "event $type: ${upgraded.render()}. The import stores them whole, and although snapshots count " +
+                    "as complete, every read silently drops their values. Before the import, remove each in " +
+                    "@Upgrade, give its class a property that reads it, or name it in @JsonIgnoreProperties on its class.",
+            )
+        }
+        if (lifecycle.isNotEmpty()) {
+            val target = lifecycleEvent ?: Lifecycle.AGGREGATE_DELETED
+            add(
+                "PROBLEM decode: Wow's lifecycle event $target reads none of these fields of the 9.x event $type: " +
+                    "${lifecycle.render()}. The import stores them whole, but unread fields leave snapshot tables " +
+                    "rebuilding (Wow-Freshness: rebuilding)$accessClause until resolved. Because $target is Wow's " +
+                    "own lifecycle class, map the 9.x event to a V10 domain event class (reading the fields or naming " +
+                    "them in @JsonIgnoreProperties) composed with \"lifecycle\": { \"to\": \"$target\" }.",
+            )
+        }
+    }.joinToString("\n")
+
+    private class BoundedNames {
+        private val names = TreeSet<String>()
+        private var more = false
+
+        fun isNotEmpty(): Boolean = names.isNotEmpty()
+
+        fun add(name: String) {
+            names += name
+            if (names.size > MAX_NAMES) {
+                names.pollLast()
+                more = true
+            }
+        }
+
+        fun render(): String = "${names.joinToString()}${if (more) " and more" else ""}"
+    }
 
     private companion object {
         const val MAX_NAMES = 128
+        val LIFECYCLE_EVENTS: Set<Class<*>> = setOf(
+            AggregateDeleted::class.java,
+            AggregateRestored::class.java,
+            OwnerTransferred::class.java,
+            SpaceTransferred::class.java,
+        )
     }
 }
 
@@ -137,8 +204,10 @@ internal data class DecodeReport(
  * cleans its old shape.
  *
  * The fields of the events that read which no class of the model does ([UnreadFields]) are listed by 9.x type once all are
- * read, what an upgrade leaves over among them, and fail the check too: the import stores the payload whole, but a state
- * computed without a field leaves its snapshot table rebuilding, and derives no access attribute. A field its class
+ * read, what an upgrade leaves over among them, and fail the check too: the import stores the payload whole, while
+ * current-revision unread fields leave snapshot tables rebuilding (and withhold `@Access` derivation when declared),
+ * `@Upgrade` leftovers are silently dropped on read while snapshots count as complete, and extra fields mapped directly
+ * to a `wow.lifecycle.*` event require mapping to a V10 domain event composed with `lifecycle`. A field its class
  * names in `@JsonIgnoreProperties` is not listed. Two kinds are missed, as Jackson tells of neither: a value 9.x stored of a
  * property the V10 class computes, and a field beside an `@JsonUnwrapped` member of a class read through its constructor.
  *
@@ -283,7 +352,11 @@ internal class DecodeCheck(
     ): RuntimeException? = try {
         val unread = codec.unreadFields(model, record)
         if (unread.isNotEmpty()) {
-            stats.unread.compute(type) { _, held -> (held ?: UnreadFields()).plus(unread) }
+            val isUpgraded = model.findEventType(record.name)?.let { record.revision < it.revision } == true
+            val hasAccess = model.accessAttributes.isNotEmpty()
+            stats.unread.compute(type) { _, held ->
+                (held ?: UnreadFields(hasAccess)).plus(unread, record.name, isUpgraded)
+            }
         }
         null
     } catch (@Suppress("TooGenericExceptionCaught") unreadable: RuntimeException) {

@@ -305,7 +305,8 @@ internal class MigrateDataCheckTest : MigrateDataFixtures() {
         ).doesNotContain("Decode check passed").doesNotContain("loses their values without a word")
         unreadProblems().assert().hasSize(1)
         unreadProblems().single().assert()
-            .contains("${CartItem::class.java.name}.note", "rebuilding", "@Access", "@JsonIgnoreProperties")
+            .contains("${CartItem::class.java.name}.note", "rebuilding", "@JsonIgnoreProperties")
+            .doesNotContain("@Access")
 
         // Naming the field in @JsonIgnoreProperties resolves the failure and lets check --decode pass.
         @JsonIgnoreProperties("note")
@@ -335,5 +336,49 @@ internal class MigrateDataCheckTest : MigrateDataFixtures() {
             ", and 1 event types hold unread fields. Give each type an @Upgrade that cleans its old shape. Read each " +
                 "unread field or name it in @JsonIgnoreProperties on its class.",
         )
+    }
+
+    @Test
+    fun `check --decode tailors summary advice for @Upgrade leftovers and direct wow lifecycle mappings`() {
+        val created = NineXExample.stream("order-stream-v1.json")
+        val leftoverBody = (created.events.single().body as tools.jackson.databind.node.ObjectNode)
+            .deepCopy().put("channel", "app")
+        source.add(
+            created.copy(
+                id = "order-leftover",
+                aggregateId = NineXAggregateId("order-leftover", "(0)"),
+                commandId = "cmd-leftover",
+                requestId = "req-leftover",
+                events = listOf(created.events.single().copy(body = leftoverBody)),
+            ),
+        )
+        val deleted = NineXExample.stream("order-stream-v4.json").let {
+            it.copy(
+                id = "order-deleted",
+                version = it.version + 1,
+                commandId = "cmd-del",
+                requestId = "req-del",
+                events = listOf(
+                    NineXEvent(
+                        "ev-del",
+                        "order_deleted",
+                        NineXStream.DEFAULT_REVISION,
+                        WowJson.mapper.readTree("""{"reason":"spam"}"""),
+                    ),
+                ),
+            )
+        }
+        source.add(deleted)
+        val mapWithDelete = NineXExample.MAP_TEXT.replace(
+            """{ "from": "order_received", "to": "OrderReceived" }""",
+            """{ "from": "order_received", "to": "OrderReceived" }, { "from": "order_deleted", "to": "wow.lifecycle.AggregateDeleted" }""",
+        )
+        val cfg = config(mapWithDelete).toString()
+
+        run("check", "--config", cfg, "--decode").assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
+        printed.assert()
+            .contains("2 event types hold unread fields.")
+            .contains("Remove each @Upgrade leftover in @Upgrade")
+            .contains("composed with lifecycle instead of directly to a wow.lifecycle.* event.")
     }
 }

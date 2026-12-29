@@ -142,7 +142,7 @@ internal class SnapshotWriter(
             return walkAll(target, saved, startedAt, stats)
         } finally {
             // A run that stops half-way warns too: the next one goes on after the pages this one wrote.
-            target.incomplete.warning(aggregate, model.type)?.let(report)
+            target.incomplete.warning(aggregate, model.type, model.accessAttributes.isNotEmpty())?.let(report)
         }
     }
 
@@ -433,7 +433,10 @@ internal class SnapshotWriter(
      * subscription `wow.access`'s, which stamps its aggregate when it reads it. A walk already recorded but the import's
      * own ([IMPORTING]) is left as it is, and a node whose model has another access schema walks the type again. No
      * walk completes for a type of which a snapshot does not have the access attributes of its whole state yet
-     * ([openBecause]): the V10 nodes walk it.
+     * ([openBecause]): the V10 nodes walk it; when an earlier clean run already completed the walk for this schema, a
+     * warning states that unstamped streams remain for `wow.access` once nodes read every field. When this run wrote
+     * no incomplete snapshot itself but pending snapshots from an earlier run remain, a warning reports that the table
+     * stays rebuilding until V10 nodes rewrite them.
      */
     suspend fun recordWalks(progress: List<SnapshotProgress>) {
         val clean = progress.filter { it.done && it.failed == 0L }.associateBy { it.aggregate }
@@ -445,20 +448,21 @@ internal class SnapshotWriter(
     }
 
     private suspend fun recordWalk(type: AggregateType, done: List<SnapshotProgress>) {
+        val model = models.of(type)
+        val incomplete = done.sumOf { it.incomplete }
+        val hasPending = incomplete > 0L || SnapshotTableClaims.hasPending(storeOf(type.context), type)
+        IncompleteSnapshots.pendingWarning(type, model.accessAttributes.isNotEmpty(), incomplete, hasPending)
+            ?.let(report)
         val walks = logOf(type.context).accessWalks ?: return
         if (!walks.holds(type)) {
             return
         }
-        val model = models.of(type)
         val schema = AccessSchema.of(model)
         val walked = done.sumOf { it.written + it.skipped }
         // In place of the walk the import claimed ([IMPORTING]), or of none.
         val current = walks.walk(type)
-        if (current == null || current.schema == IMPORTING) {
-            openBecause(model, done.sumOf { it.incomplete })?.let { why ->
-                report("$type: its access walk is left open for the V10 nodes, as $why.")
-                return
-            }
+        if (withholdWalkCompletion(type, current, schema, openBecause(model, incomplete, hasPending))) {
+            return
         }
         val next = when {
             current == null -> AccessWalk.first(schema, emptyMap(), completed = true).copy(walked = walked)
@@ -480,16 +484,37 @@ internal class SnapshotWriter(
         }
     }
 
+    private fun withholdWalkCompletion(
+        type: AggregateType,
+        current: AccessWalk?,
+        schema: String,
+        openReason: String?,
+    ): Boolean {
+        if (openReason == null) return false
+        if (current == null || current.schema == IMPORTING) {
+            report("$type: its access walk is left open for the V10 nodes, as $openReason.")
+            return true
+        }
+        if (current.schema == schema) {
+            report(
+                "WARNING $type: its access walk was already recorded as completed for the schema [$schema], so it " +
+                    "stays completed, even though $openReason: unstamped streams are left to the wow.access " +
+                    "subscription once V10 nodes read every field.",
+            )
+            return true
+        }
+        return false
+    }
+
     /**
      * Why the access walk of [model]'s type is not to complete: this run computed [incomplete] of its snapshots without
      * a field of their events, or a run left one to a rebuild, so not every one has the access attributes of its whole
      * state. Null when every one has, or the model declares none: the owner and the space need no field.
      */
-    private suspend fun openBecause(model: AggregateModel<Any>, incomplete: Long): String? = when {
+    private fun openBecause(model: AggregateModel<Any>, incomplete: Long, hasPending: Boolean): String? = when {
         model.accessAttributes.isEmpty() -> null
         incomplete > 0 -> "$incomplete of its snapshots were computed without fields that no class of its model reads"
-        SnapshotTableClaims.hasPending(storeOf(model.type.context), model.type) ->
-            "its snapshot table holds snapshots that a rebuild is still to write again"
+        hasPending -> "its snapshot table holds snapshots that a rebuild is still to write again"
         else -> null
     }
 
