@@ -22,7 +22,10 @@ import com.mongodb.event.CommandStartedEvent
 import com.mongodb.event.CommandSucceededEvent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -104,23 +107,35 @@ class MongoForeignBlockRetireTest : MongoLogFixtures() {
                 val first = owner.append(stream("mine", 1, aggregate = order)) as AppendOutcome.Committed
                 // Its sequence allocated from the owner's block, its insert held before it reaches the server.
                 val held = async(Dispatchers.IO) { owner.append(stream(HELD, 1, aggregate = order)) }
-                withTimeout(TAIL_MS) { gate.held.await() }
-                val foreign = foreignAppend(other, order, "theirs")
-                owner.appendedElsewhere(mapOf(0 to first.position.sequence)).assert().containsExactly(0)
-                val next = owner.append(stream("mine", 2, aggregate = order)) as AppendOutcome.Committed
-                val seen = Channel<LogEntry>(Channel.UNLIMITED)
-                val tail = launch(Dispatchers.IO) { owner.tail(0, first.position.sequence).collect { seen.send(it) } }
-                // A read of the tail made while the commit is in flight, with both later entries in the store.
-                withTimeout(TAIL_MS) { gate.readWhile { tail.isActive }.await() }
-                gate.release()
-                (held.await() as AppendOutcome.Committed).position.sequence.assert()
-                    .isEqualTo(first.position.sequence + 1)
-                withTimeout(TAIL_MS) { List(3) { seen.receive().position.sequence } }.assert().containsExactly(
-                    first.position.sequence + 1,
-                    foreign.position.sequence,
-                    next.position.sequence,
-                )
-                tail.cancel()
+                var tail: Job? = null
+                try {
+                    withTimeout(TAIL_MS) { gate.held.await() }
+                    val foreign = foreignAppend(other, order, "theirs")
+                    owner.appendedElsewhere(mapOf(0 to first.position.sequence)).assert().containsExactly(0)
+                    val next = owner.append(stream("mine", 2, aggregate = order)) as AppendOutcome.Committed
+                    val seen = Channel<LogEntry>(Channel.UNLIMITED)
+                    val running = launch(Dispatchers.IO) {
+                        owner.tail(0, first.position.sequence).collect { seen.send(it) }
+                    }
+                    tail = running
+                    // A read of the tail made while the commit is in flight, with both later entries in the store.
+                    withTimeout(TAIL_MS) { gate.readWhile { running.isActive }.await() }
+                    gate.release()
+                    (held.await() as AppendOutcome.Committed).position.sequence.assert()
+                        .isEqualTo(first.position.sequence + 1)
+                    withTimeout(TAIL_MS) { List(3) { seen.receive().position.sequence } }.assert().containsExactly(
+                        first.position.sequence + 1,
+                        foreign.position.sequence,
+                        next.position.sequence,
+                    )
+                } finally {
+                    // The client closes as this block ends: release any held insert and stop both coroutines first.
+                    gate.release()
+                    withContext(NonCancellable) {
+                        tail?.cancelAndJoin()
+                        held.cancelAndJoin()
+                    }
+                }
             }
         }
 
