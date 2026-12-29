@@ -22,10 +22,10 @@
 
 ### 状态修订号或访问模式变了才重建，在原表上就地改写
 
-改演化语义、字段类型或访问模式时升 `stateRevision` 或 `accessRevision`，触发原表就地重建。每个快照存储都实现 `rebuilds`：表控制行以 `(stateRevision, accessSchema, epoch, marks)` 整行 CAS 推进；快照行带 `claim_epoch` 与 `stale_version`，保存后留有 `stale_version` 答 `WrittenPending`，拒绝留重建答 `RefusedPending`。后台按租约扫 `pending`（纯访问变化走状态重算 `Derived | Replay | Skip`），四字段 `SnapshotTag` CAS 改写，起止均无异质成员且 `(epoch, marks)` 未变后收尾。表名不变，查询与 CDC 不断；指纹只判能否当起点，不触发重建。
+改演化语义、字段类型或访问模式时升 `stateRevision` 或 `accessRevision`，原表就地重建。存储以 `(stateRevision, accessSchema, epoch, marks)` CAS 推表控制行；快照带 `claim_epoch` 与 `stale_version`。后台按租约扫 `pending`（纯访问走 `Derived | Replay | Skip`），四字段 `SnapshotTag` CAS 改写，起止无异质成员且 `(epoch, marks)` 未变后收尾。表名不变，查询与 CDC 不断；指纹只判起点不触发重建，未升修订号而指纹变动且无字段级提示时构建只告警（`Wow-Freshness: behind`），不拒绝。
 
-- 没取：指纹一变就重建；另建新表切换；访问遍历耦合改写快照，或无纪元护栏盲收尾
-- 守住：`SnapshotStoreSpec` `SnapshotMaintenanceTest` `SnapshotEpochFenceTest`
+- 没取：指纹一变就重建或构建拒绝（基线按 PR 动、一版合升一次即可）；新表切换；访问遍历耦合改写快照；无纪元护栏盲收尾
+- 守住：`SnapshotStoreSpec` `SnapshotMaintenanceTest` `SnapshotEpochFenceTest` `SnapshotsStayCompatibilityTest`
 - 来历：D172，改 D54
 
 ### 少读了事件字段的快照自己写明，只有同样不读的节点接着用

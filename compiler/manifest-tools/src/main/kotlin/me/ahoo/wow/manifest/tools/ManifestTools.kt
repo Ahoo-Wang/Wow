@@ -390,12 +390,12 @@ object ManifestTools {
      * to [report]. Neither flag stands for the other, and neither records a change to what a stored event reads at its
      * revision, or a command that timers hold (#10338). [warn] is also told of each state field added, renamed or
      * narrowed from `null` that stored snapshots stay behind on, with the state revision that has them written again
-     * (#10332, #10798), of each field added to a command the current build schedules that an earlier node leaves out
-     * until the rollout finishes (#10339), of each stored name that an earlier generator's baseline does not say
-     * was read by `@JsonAlias` already (#10338), and of the events-query body fields and sharing events affected when
-     * an event first raises its revision past 1 (#10390).
+     * (#10332, #10798), of a snapshotted state whose fingerprint moved at an unchanged state revision, with the next
+     * one, where no field-level change already names it, of each field added to a command the current build schedules
+     * that an earlier node leaves out until the rollout finishes (#10339), of each stored name that an earlier
+     * generator's baseline does not say was read by `@JsonAlias` already (#10338), and of the events-query body fields
+     * and sharing events affected when an event first raises its revision past 1 (#10390). [BaselineGate] runs it.
      * [classpath] is the class path the Manifest was merged from, read as [checkCompatibility] reads it.
-     * [BaselineGate] runs it.
      */
     @JvmStatic
     fun recordBaseline(

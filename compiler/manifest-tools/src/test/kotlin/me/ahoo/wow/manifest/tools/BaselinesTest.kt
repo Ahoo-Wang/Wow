@@ -24,7 +24,10 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.CART
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.TRANSFER_SPACE
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
+import me.ahoo.wow.manifest.tools.ManifestTools.ALLOW_BREAKING
+import me.ahoo.wow.manifest.tools.ManifestTools.DISCARD_HISTORY
 import me.ahoo.wow.manifest.tools.compat.Baseline
 import me.ahoo.wow.manifest.tools.compat.UnreadableBaselineException
 import me.ahoo.wow.manifest.tools.schema.MalformedSchemaException
@@ -464,5 +467,120 @@ class BaselinesTest {
         recordOver(BASELINE, retyped)
         Baseline.read(baseline).generatorRevision.assert().isEqualTo(SchemaIntrospector.REVISION)
         report.readText().assert().contains("Schema generator revision changed from", "not its \$defs schemas")
+    }
+
+    @Test
+    @Suppress("LongMethod") // Every version line, flag and generator revision the notice is told on.
+    fun `a moved state fingerprint warns on check and record across version lines, flags, and earlier generator revisions`(
+        @TempDir directory: File,
+    ) {
+        val owner = "project ':shop-server'"
+        val moved = BASELINE.cart { it.copyWith(state = it.state.copyWith(fingerprint = "b")) }
+        val expectedNotice = "$CART.snapshot.stateRevision: the state's JSON shape changed at state revision 1: " +
+            "stored snapshots keep the earlier shape until their aggregates commit again or are loaded past the " +
+            "cache, and snapshot queries answer Wow-Freshness: behind while any is left; leave it if that will do, " +
+            "or write @AggregateRoot(stateRevision = 2) to have them written again"
+        val versions = listOf("10.1.0", "10.0.0-SNAPSHOT", "11.0.0")
+        val flagCombos = listOf(false to false, true to false, false to true, true to true)
+
+        versions.forEach { version ->
+            flagCombos.forEach { (allowBreaking, discardHistory) ->
+                val caseDir = File(directory, "$version-$allowBreaking-$discardHistory")
+                val baseline = File(caseDir, "manifest/baseline.json")
+                val current = File(caseDir, "build/manifest.json")
+                val report = File(caseDir, "build/report/compatibility.txt")
+                val recordReport = File(caseDir, "build/report/baseline.txt")
+                Baseline.of(BASELINE, 10).write(baseline)
+                ManifestJson.write(moved.copyWith(service = ServiceInfo("shop-service", version)), current)
+
+                assertThrows<IllegalStateException> {
+                    ManifestTools.checkCompatibility(baseline, current, report, owner)
+                }.message.orEmpty().assert()
+                    .describedAs("check on $version allowBreaking=$allowBreaking discardHistory=$discardHistory")
+                    .contains("does not record the Manifest", "Warnings:\n  - $expectedNotice")
+
+                val warnings = mutableListOf<String>()
+                ManifestTools.recordBaseline(
+                    current,
+                    baseline,
+                    allowBreaking,
+                    recordReport,
+                    owner,
+                    discardHistory = discardHistory,
+                    warn = { warnings += it },
+                )
+                warnings.assert()
+                    .describedAs("record on $version allowBreaking=$allowBreaking discardHistory=$discardHistory")
+                    .containsExactly(expectedNotice)
+                ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+            }
+        }
+
+        // What one flag alone records comes beside the notice: a break of the state, and an event's history given up.
+        val stateBroken = moved.def("shop.CartState", schema())
+        val eventRemoved = moved.cart { it.copyWith(events = emptyList()) }
+        listOf(
+            Triple(ALLOW_BREAKING, stateBroken, "1 breaking change(s) within the line"),
+            Triple(DISCARD_HISTORY, eventRemoved, "$CART.events[ItemAdded]: event removed"),
+        ).forEach { (flag, built, recorded) ->
+            assertNoticeBesideFlag(File(directory, flag), flag, built, recorded, expectedNotice)
+        }
+
+        // Earlier generator revision with a moved fingerprint: check reports generator mismatch; record warns of both.
+        val earlierDir = File(directory, "earlier-generator")
+        val baseline = File(earlierDir, "manifest/baseline.json")
+        val current = File(earlierDir, "build/manifest.json")
+        val report = File(earlierDir, "build/report/compatibility.txt")
+        val recordReport = File(earlierDir, "build/report/baseline.txt")
+        Baseline.of(BASELINE, 10, generatorRevision = SchemaIntrospector.REVISION - 1).write(baseline)
+        ManifestJson.write(moved.copyWith(service = ServiceInfo("shop-service", "10.2.0")), current)
+
+        assertThrows<IllegalStateException> {
+            ManifestTools.checkCompatibility(baseline, current, report, owner)
+        }.message.orEmpty().assert().contains("was recorded by schema generator revision")
+
+        val warnings = mutableListOf<String>()
+        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner, warn = { warnings += it })
+        warnings.assert().anyMatch { it.startsWith("Schema generator revision changed from") }
+            .contains(expectedNotice)
+        ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+    }
+
+    /** At 10.1.0, only [flag] records [built]: the record reports what it [recorded] and still warns of [notice]. */
+    private fun assertNoticeBesideFlag(
+        directory: File,
+        flag: String,
+        built: Manifest,
+        recorded: String,
+        notice: String,
+    ) {
+        val owner = "project ':shop-server'"
+        val baseline = File(directory, "manifest/baseline.json")
+        val current = File(directory, "build/manifest.json")
+        val report = File(directory, "build/report/compatibility.txt")
+        val recordReport = File(directory, "build/report/baseline.txt")
+        val warnings = mutableListOf<String>()
+        fun record(given: String) = ManifestTools.recordBaseline(
+            current,
+            baseline,
+            allowBreaking = given == ALLOW_BREAKING,
+            report = recordReport,
+            owner = owner,
+            discardHistory = given == DISCARD_HISTORY,
+            warn = { warnings += it },
+        )
+        Baseline.of(BASELINE, 10).write(baseline)
+        ManifestJson.write(built.copyWith(service = ServiceInfo("shop-service", "10.1.0")), current)
+
+        val other = if (flag == ALLOW_BREAKING) DISCARD_HISTORY else ALLOW_BREAKING
+        assertThrows<IllegalStateException> { record(other) }.message.orEmpty().assert()
+            .describedAs("record with $other").contains("refuses to record 1 ")
+        warnings.assert().describedAs("record with $other").isEmpty()
+
+        record(flag)
+        val flagged = "With -P$flag: recorded $recorded"
+        recordReport.readText().assert().describedAs("report with $flag").contains(flagged, "ADDITIVE $notice")
+        warnings.filterNot { it.startsWith(flagged) }.assert().describedAs("warned with $flag").containsExactly(notice)
+        ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
     }
 }

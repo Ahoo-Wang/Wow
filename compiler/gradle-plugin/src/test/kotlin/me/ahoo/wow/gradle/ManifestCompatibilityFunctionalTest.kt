@@ -58,6 +58,7 @@ class ManifestCompatibilityFunctionalTest {
         itemAdded: String,
         event: String = "ItemAdded",
         named: String = "",
+        extraState: String = "",
         dir: File = projectDir,
     ) {
         write(
@@ -85,6 +86,7 @@ class ManifestCompatibilityFunctionalTest {
 
             class CartState(val id: String) {
                 var productId: String? = null
+                $extraState
 
                 fun onSourcing(event: $event) { productId = event.productId }
             }
@@ -279,6 +281,27 @@ class ManifestCompatibilityFunctionalTest {
         updatedRevision.task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
         updatedRevision.output.assert().contains("Schema generator revision changed from 4 to 3")
         baseline.readText().assert().contains("\"generatorRevision\" : 3")
+
+        // Adding a nullable field to the aggregate's state without raising stateRevision warns on check and record
+        // that untouched snapshots keep the earlier shape and report Wow-Freshness: behind until rewritten.
+        writeCart(
+            addItem = "val productId: String",
+            itemAdded = "val productId: String",
+            event = "ItemPut",
+            extraState = "var note: String? = null",
+        )
+        val shapeNotice = "contexts[shop].aggregates[cart].snapshot.stateRevision: the state's JSON shape changed " +
+            "at state revision 1: stored snapshots keep the earlier shape until their aggregates commit again or " +
+            "are loaded past the cache, and snapshot queries answer Wow-Freshness: behind while any is left; leave " +
+            "it if that will do, or write @AggregateRoot(stateRevision = 2) to have them written again"
+        runner("check").buildAndFail().output.assert().contains(
+            "The Manifest baseline of project ':' does not record the Manifest this build produces",
+            "Warnings:\n  - $shapeNotice",
+        )
+        val recordedShape = runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
+        recordedShape.task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        recordedShape.output.assert().contains(shapeNotice)
+        File(projectDir, "build/wow/manifest-baseline.txt").readText().assert().contains("ADDITIVE $shapeNotice")
     }
 
     @Test

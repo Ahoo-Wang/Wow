@@ -66,14 +66,21 @@ class ManifestCompatibilityTest {
         fun table(): List<Arguments> = listOf(
             row("no change", BASELINE),
             row(
-                "descriptions, fingerprints, schedules and start positions are not contract",
+                "descriptions, schedules and start positions are not contract",
                 BASELINE.cart {
                     it.copyWith(
                         description = "a cart",
-                        state = it.state.copyWith(fingerprint = "b"),
-                        schedules = listOf("x")
+                        schedules = listOf("x"),
                     )
                 }.subscription { it.copyWith(start = SubscriptionStart.END) },
+            ),
+            row(
+                "state fingerprint changed at unchanged state revision warns that snapshots keep the earlier shape",
+                BASELINE.cart { it.copyWith(state = it.state.copyWith(fingerprint = "b")) },
+                "ADDITIVE $CART.snapshot.stateRevision: the state's JSON shape changed at state revision 1: stored " +
+                    "snapshots keep the earlier shape until their aggregates commit again or are loaded past the " +
+                    "cache, and snapshot queries answer Wow-Freshness: behind while any is left; leave it if that " +
+                    "will do, or write @AggregateRoot(stateRevision = 2) to have them written again",
             ),
             row(
                 "format changed",

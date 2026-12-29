@@ -105,6 +105,7 @@ outline: deep
 
 - **计算属性（`readOnly`）**：Wow 总会写出、输入时忽略。在命令、值类型或状态上新增计算属性属于**增量**（旧快照不含该字段，需等重写——`checkWowManifest` 会提示应提升的 `stateRevision`）。将计算属性改为必填字段或删除属于**破坏性**。
 - **不可空状态字段**：状态新增带默认值的不可空构造参数属于**增量**（请提升 `stateRevision` 让旧快照重写以供查询）；类体 `var` 或无默认值的构造参数在 schema 中为必填，无论是否提升 `stateRevision` 均属**破坏性**。
+- **未升 `stateRevision` 时的状态指纹（`state.fingerprint`）变动**：不属于线上契约，也不会被拒绝；但在两侧均启用快照、`stateRevision` 未变、`state.fingerprint` 发生变动（如新增默认值为 `null` 的可空字段、枚举新增常量或重命名自定义序列化类型）且无字段级变更已点名重写修订号时，`checkWowManifest` 会在 `snapshot.stateRevision` 记一条**增量**提示，且 `checkWowManifest` 与 `updateWowManifestBaseline` 均会告警提示未重写快照将保持旧形态并报告 `Wow-Freshness: behind`，同时给出 `@AggregateRoot(stateRevision = n + 1)`。若同一发布包含多个 PR，发布前合升一次即可。
 - **只写属性（`writeOnly`）**：通过 `schemaOverrides` 给状态/事件加 `writeOnly` 属于**破坏性**（等同移除字段）；移除 `writeOnly` 属于**增量**（已发布事件在同修订号下除外，属破坏性）。两侧均为 `writeOnly` 的属性内部不作比对。
 - **开放 vs 封闭对象 Schema（`additionalProperties`）**：列出类名或属性且未允许 `additionalProperties` 的对象为封闭，Map 和自由对象（`{"type":"object"}`）为开放。开放类（`@JsonAnyGetter`、`@JsonAppend`）改为封闭会破坏命令、路由请求、事件与状态；封闭类改为开放会破坏响应、状态与事件的读取方。
 

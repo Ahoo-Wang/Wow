@@ -380,4 +380,209 @@ class SnapshotsStayCompatibilityTest {
         record(after)
         warnings.assert().containsExactly(breaks("urgent").removePrefix("BREAKING "))
     }
+
+    private fun Manifest.fingerprint(value: String?): Manifest =
+        cart { it.copyWith(state = it.state.copyWith(fingerprint = value)) }
+
+    private fun keepShape(revision: Int = 2): String =
+        "the state's JSON shape changed at state revision ${revision - 1}: stored snapshots keep the earlier shape " +
+            "until their aggregates commit again or are loaded past the cache, and snapshot queries answer " +
+            "Wow-Freshness: behind while any is left; leave it if that will do, or " +
+            "write @AggregateRoot(stateRevision = $revision) to have them written again"
+
+    private fun keepShapeLine(revision: Int = 2): String =
+        "ADDITIVE $CART.snapshot.stateRevision: ${keepShape(revision)}"
+
+    @TestFactory
+    @Suppress("LongMethod") // Full state-fingerprint warning matrix.
+    fun `a moved state fingerprint warns unless another state change already names a state revision or snapshots stay off`():
+        List<DynamicTest> {
+        val before = service()
+        val withNullable = service("note" to nullable).fingerprint("b")
+        val withUrgent = service("urgent" to urgent).fingerprint("b")
+        val removed = BASELINE.def("shop.CartState", schema()).fingerprint("b")
+        val readers =
+            "the state read's clients and the snapshot query's clients and the subscribers of its published stream"
+        return listOf(
+            Triple(
+                "nullable field added with moved fingerprint at revision 1",
+                before to withNullable,
+                listOf(plain("note"), keepShapeLine(2)),
+            ),
+            Triple(
+                "nullable field added with moved fingerprint at revision 4",
+                before.snapshots(revision = 4) to withNullable.snapshots(revision = 4),
+                listOf(plain("note"), keepShapeLine(5)),
+            ),
+            Triple(
+                "never-null field added with moved fingerprint keeps only its existing rewrite notice",
+                before to withUrgent,
+                listOf(stays("urgent")),
+            ),
+            Triple(
+                "field removed with moved fingerprint reports the break and the shape notice",
+                BASELINE to removed,
+                listOf(
+                    "BREAKING $CART.state.items: field removed: $readers read the state, which a new state revision " +
+                        "does not change",
+                    keepShapeLine(2),
+                ),
+            ),
+            Triple(
+                "state revision raised suppresses the shape notice",
+                before to withNullable.snapshots(revision = 2),
+                listOf(
+                    "ADDITIVE $CART.snapshot.stateRevision: state revision raised from 1 to 2",
+                    plain("note"),
+                ),
+            ),
+            Triple(
+                "state revision lowered suppresses the shape notice",
+                before.snapshots(revision = 2) to withNullable,
+                listOf(
+                    "BREAKING $CART.snapshot.stateRevision: state revision lowered from 2 to 1",
+                    plain("note"),
+                ),
+            ),
+            Triple(
+                "snapshots disabled on both sides suppresses the shape notice",
+                before.snapshots(enabled = false) to withNullable.snapshots(enabled = false),
+                listOf(plain("note")),
+            ),
+            Triple(
+                "snapshots disabled now suppresses the shape notice",
+                before to withNullable.snapshots(enabled = false),
+                listOf("BREAKING $CART.snapshot: snapshots disabled", plain("note")),
+            ),
+            Triple(
+                "snapshots enabled now suppresses the shape notice",
+                before.snapshots(enabled = false) to withNullable,
+                listOf("ADDITIVE $CART.snapshot: snapshots enabled", plain("note")),
+            ),
+            Triple(
+                "null baseline fingerprint suppresses the shape notice",
+                before.fingerprint(null) to withNullable,
+                listOf(plain("note")),
+            ),
+            Triple(
+                "null current fingerprint suppresses the shape notice",
+                before to withNullable.fingerprint(null),
+                listOf(plain("note")),
+            ),
+            Triple(
+                "null fingerprints on both sides suppress the shape notice",
+                before.fingerprint(null) to withNullable.fingerprint(null),
+                listOf(plain("note")),
+            ),
+        ).map { (name, sides, expected) ->
+            dynamicTest(name) {
+                ManifestCompatibility.compare(sides.first, sides.second).changes.map { it.toString() }
+                    .assert().containsExactlyInAnyOrderElementsOf(expected)
+            }
+        }
+    }
+
+    class NotelessState {
+        var count: Int = 0
+    }
+
+    class NotedState {
+        var count: Int = 0
+        var note: String? = null
+    }
+
+    enum class StatusV1 { OPEN }
+
+    enum class StatusV2 { OPEN, CLOSED }
+
+    class StatusV1State {
+        var status: StatusV1 = StatusV1.OPEN
+    }
+
+    class StatusV2State {
+        var status: StatusV2 = StatusV2.OPEN
+    }
+
+    class NullableToNonNullBefore {
+        var note: String? = null
+    }
+
+    class NullableToNonNullAfter {
+        var note: String = ""
+    }
+
+    class ReorderedA {
+        var first: String = ""
+        var second: Int = 0
+    }
+
+    class ReorderedB {
+        var second: Int = 0
+        var first: String = ""
+    }
+
+    private fun introspected(type: Class<*>): Manifest =
+        SchemaIntrospector(javaClass.classLoader).complete(SchemaIntrospectorFixtures.stateFragment(type))
+
+    private fun Manifest.planFingerprint(): String? = contexts.single().aggregates.single().state.fingerprint
+
+    @Test
+    fun `real state classes through SchemaIntrospector emit the shape notice only when their fingerprint moves`() {
+        val planRevision = "contexts[shop].aggregates[plan].snapshot.stateRevision"
+        val planNotice = "ADDITIVE $planRevision: ${keepShape(2)}"
+
+        // Nullable field added -> fingerprint moves, no field-level rewrite notice -> emits shape notice.
+        ManifestCompatibility.compare(
+            introspected(NotelessState::class.java),
+            introspected(NotedState::class.java),
+        ).changes.map { it.toString() }.assert().contains(planNotice)
+
+        // Enum constant added -> fingerprint moves, breaking for readers -> emits shape notice too.
+        ManifestCompatibility.compare(
+            introspected(StatusV1State::class.java),
+            introspected(StatusV2State::class.java),
+        ).changes.map { it.toString() }.assert().contains(planNotice)
+
+        // Polymorphic subtype added -> fingerprint moves -> emits shape notice.
+        ManifestCompatibility.compare(
+            introspected(GrowPropertyOneHolder::class.java),
+            introspected(GrowPropertyTwoHolder::class.java),
+        ).changes.map { it.toString() }.assert().contains(planNotice)
+
+        // Reference nullability narrowed (String? -> String): fingerprint stays the same and snapshotsKeepNull names it.
+        val nullableNote = introspected(NullableToNonNullBefore::class.java)
+        val nonNullNote = introspected(NullableToNonNullAfter::class.java)
+        nullableNote.planFingerprint().assert().isNotNull()
+        nonNullNote.planFingerprint().assert().isEqualTo(nullableNote.planFingerprint())
+        ManifestCompatibility.compare(nullableNote, nonNullNote).changes.map { it.toString() }.assert()
+            .anyMatch { "aggregates[plan].state.note: " in it && "write @AggregateRoot(stateRevision = 2)" in it }
+            .noneMatch { it.startsWith("ADDITIVE $planRevision:") }
+
+        // Properties reordered: fingerprint stays the same, no changes at all.
+        ManifestCompatibility.compare(
+            introspected(ReorderedA::class.java),
+            introspected(ReorderedB::class.java),
+        ).changes.assert().isEmpty()
+    }
+
+    @Test
+    fun `recording a nullable field added to a state's class warns that snapshots keep the earlier shape`(
+        @TempDir directory: File,
+    ) {
+        val baseline = File(directory, "manifest/baseline.json")
+        val current = File(directory, "build/manifest.json")
+        val warnings = mutableListOf<String>()
+        listOf(NotelessState::class.java, NotedState::class.java).forEach { type ->
+            ManifestJson.write(introspected(type), current)
+            ManifestTools.recordBaseline(
+                current,
+                baseline,
+                false,
+                File(directory, "build/baseline.txt"),
+                "shop-server",
+                warn = { warnings += it },
+            )
+        }
+        warnings.assert().containsExactly("contexts[shop].aggregates[plan].snapshot.stateRevision: ${keepShape(2)}")
+    }
 }

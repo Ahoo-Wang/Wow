@@ -194,9 +194,12 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   updates do not break service baselines.
  * - A marker of `requires` added breaks, on the Manifest, on a context or on an aggregate, a new context's or
  *   aggregate's included: a reader that does not understand it refuses the whole Manifest. One removed is additive.
- * - Descriptions, the state fingerprint (of its JSON's shape), query indexes, retry budgets, start positions,
- *   schedule job rule defaults (`job.cron`, `job.timeZone`, `job.misfire`, overridable by host configuration), and
- *   internal read metadata (`source.eventSchemas`, `source.nullableState`) are not wire contract and are not compared.
+ * - Descriptions, query indexes, retry budgets, start positions, schedule job rule defaults (`job.cron`,
+ *   `job.timeZone`, `job.misfire`, overridable by host configuration), and internal read metadata
+ *   (`source.eventSchemas`, `source.nullableState`) are not wire contract and are not compared. Nor is the state
+ *   fingerprint (of its JSON's shape) wire contract, but one that moves at an unchanged `stateRevision` with snapshots
+ *   enabled, where no field-level change already names a revision, is an additive notice: snapshots not written again
+ *   keep the earlier shape, and snapshot queries answer `Wow-Freshness: behind` while any is left.
  *   An aggregate's, a subscription's or a shared handler's `schedules` are not compared
  *   as wire contract either, but every command the baseline schedules has its body persisted by pending timers, so
  *   removing it, dropping one of its aliases, or narrowing its stored body schema is [ChangeKind.UNREADABLE] (#8482),
