@@ -23,7 +23,7 @@ Do not start a write with an unknown writer, an unknown owner or an untested bac
 
 From an end-to-end rehearsal on an isolated target (`data.md`):
 
-1. `check` passing on the production-shaped map, and `check --decode`: every 9.x event reads with the V10 models, and each field of its `WARNING decode:` lines is read or named by its class.
+1. `check` passing on the production-shaped map, and `check --decode`: every 9.x event reads with the V10 models, and no `PROBLEM decode:` line is left, as it fails until each unread field is read by a property, removed in `@Upgrade`, named in `@JsonIgnoreProperties` on its class, or mapped through a V10 domain event composed with `lifecycle`. Current-revision unread fields keep snapshot tables rebuilding (and withhold `@Access` attributes on types declaring `@Access`), while `@Upgrade` leftovers are silently dropped on read.
 2. An interrupted `import` resumed without duplicates, and a re-run that writes nothing.
 3. `compare` with every kind of difference explained and signed off, and the share of instances compared.
 4. The V10 services started on the target: a command on a migrated aggregate appends at the next version, reads and queries return the migrated state, projections rebuilt, parked entries listed.

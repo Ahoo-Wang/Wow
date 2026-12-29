@@ -41,6 +41,13 @@ internal object SnapshotTableClaims {
     /** How often a snapshot table's record is read again when a node changed it meanwhile, as the nodes do. */
     private const val MAX_CAS_ATTEMPTS = 64
 
+    /** Per-run claim state tracked across aggregates of a single [SnapshotWriter] invocation. */
+    class RunClaims {
+        val reclaimed: MutableSet<AggregateType> = HashSet()
+        val newlyClaimed: MutableSet<AggregateType> = HashSet()
+        val hadPriorCheckpoint: MutableMap<AggregateType, Boolean> = HashMap()
+    }
+
     /** Context for resolving a V10 aggregate type's snapshot claim epoch during a `snapshot` run. */
     class ClaimInput(
         val store: SnapshotStore,
@@ -49,7 +56,7 @@ internal object SnapshotTableClaims {
         val plan: MigrationPlan,
         val recorded: ImportCheckpoints,
         val fingerprint: String?,
-        val reclaimed: MutableSet<AggregateType>,
+        val claims: RunClaims = RunClaims(),
         val checkpointStore: (suspend () -> CheckpointStore)? = null,
         val report: (String) -> Unit = {},
     )
@@ -68,11 +75,14 @@ internal object SnapshotTableClaims {
     suspend fun resolveEpoch(input: ClaimInput): Int {
         val type = input.model.type
         val sameType = input.plan.aggregates.keys.filter { input.plan.of(it).target == type }
-        val reclaim = input.fingerprint != null && type !in input.reclaimed &&
+        val hadPrior = input.claims.hadPriorCheckpoint.getOrPut(type) {
+            sameType.any { input.recorded.snapshotsOf(it)?.let { cp -> cp.written > 0L || cp.skipped > 0L } == true }
+        }
+        val reclaim = input.fingerprint != null && type !in input.claims.reclaimed &&
             sameType.any { input.recorded.snapshotsOf(it)?.fingerprint?.let { fp -> fp != input.fingerprint } == true }
         if (reclaim) {
             return reclaim(input.store, input.model).also { epoch ->
-                input.reclaimed += type
+                input.claims.reclaimed += type
                 if (epoch > 0) {
                     input.report(
                         "$type: model classpath, manifest, or tool changed since the last snapshot run; raised " +
@@ -83,10 +93,16 @@ internal object SnapshotTableClaims {
         }
         val first = sameType.none { input.recorded.snapshotsOf(it) != null }
         val canClaim = first && onlyImported(input.log, type.context, input.checkpointStore)
-        return epochOf(input.store, input.model, canClaim)
+        return epochOf(input.store, input.model, canClaim, hadPrior, input.claims.newlyClaimed)
     }
 
-    private suspend fun epochOf(store: SnapshotStore, model: AggregateModel<*>, claims: Boolean): Int {
+    private suspend fun epochOf(
+        store: SnapshotStore,
+        model: AggregateModel<*>,
+        claims: Boolean,
+        hadPrior: Boolean,
+        newlyClaimed: MutableSet<AggregateType>,
+    ): Int {
         val type = model.type
         val rebuilds = store.rebuilds
         val first = SnapshotTable.of(
@@ -109,6 +125,9 @@ internal object SnapshotTableClaims {
             }
             rebuilds.prepare(type)
             if (rebuilds.replace(type, null, first)) {
+                if (!hadPrior) {
+                    newlyClaimed += type
+                }
                 return first.epoch
             }
         }
@@ -189,6 +208,52 @@ internal object SnapshotTableClaims {
             "The snapshot table of $type kept changing for $MAX_CAS_ATTEMPTS attempts to mark it rebuilding: run " +
                 "snapshot again.",
         )
+    }
+
+    /**
+     * Whether [store] holds a snapshot of [model]'s type that a rebuild is to write again: one marked stale, as an
+     * incomplete one is, whichever run wrote it, or one of another claim epoch than the table's.
+     *
+     * Short-circuits in O(1) without scanning `rebuilds.pending` (and without touching absent collections/tables under
+     * `ddl: validate`) when:
+     * - no table record exists and no earlier snapshot checkpoint recorded any written or skipped snapshot;
+     * - the table is already sealed (`!rebuilding`);
+     * - this run itself newly created the epoch-1 claim with no prior written/skipped checkpoint and zero rebuild
+     *   marks (`marks == 0`).
+     *
+     * Otherwise invokes `rebuilds.pending(..., limit = 1)` (at `epoch = 1` when `table == null` with prior written or
+     * skipped snapshots, catching pre-claim epoch-0 rows; or at `table.epoch` when rebuilding, catching standby-claimed
+     * epoch-1 tables over earlier epoch-0 rows, marked tables, and reclaimed epochs). Note that when no row is pending,
+     * `PendingSnapshots.scan` steps through the table in `STEP`-sized batches (`O(N)`).
+     */
+    suspend fun hasPending(store: SnapshotStore, model: AggregateModel<*>, claims: RunClaims): Boolean = hasPending(
+        store,
+        model,
+        hasPriorCheckpoint = claims.hadPriorCheckpoint[model.type] == true,
+        newlyClaimed = model.type in claims.newlyClaimed,
+    )
+
+    suspend fun hasPending(
+        store: SnapshotStore,
+        model: AggregateModel<*>,
+        hasPriorCheckpoint: Boolean = false,
+        newlyClaimed: Boolean = false,
+    ): Boolean {
+        val type = model.type
+        val rebuilds = store.rebuilds
+        val table = rebuilds.table(type)
+        if (table == null) {
+            return hasPriorCheckpoint && rebuilds.pending(type, epoch = 1, limit = 1).isNotEmpty()
+        }
+        if (!table.rebuilding) return false
+        val cleanFirstClaim = newlyClaimed &&
+            !hasPriorCheckpoint &&
+            table.epoch == 1 &&
+            table.marks == 0L &&
+            table.revision == model.stateRevision &&
+            table.accessSchema == AccessSchema.of(model)
+        if (cleanFirstClaim) return false
+        return rebuilds.pending(type, epoch = table.epoch, limit = 1).isNotEmpty()
     }
 
     private fun requireNotRemoved(type: AggregateType, table: SnapshotTable) {

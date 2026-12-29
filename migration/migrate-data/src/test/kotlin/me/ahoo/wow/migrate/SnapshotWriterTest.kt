@@ -124,6 +124,139 @@ class SnapshotWriterTest {
     }
 
     @Test
+    fun `writing incomplete snapshots reports a WARNING with incomplete count, field names, and consequence`() =
+        runTest {
+            val extra = NineXExample.cartAs("cart-2", ownerId = "customer-2")
+            val source = InMemoryNineXEventSource(
+                (streams + extra).map { stream ->
+                    if (stream.aggregate != cart || stream.version > 1) return@map stream
+                    val added = stream.events.single()
+                    val body = (added.body as ObjectNode).deepCopy().put("coupon", "C-1")
+                    stream.copy(events = listOf(added.copy(body = body)))
+                },
+            )
+            imported(source)
+            writer(source).writeAll(cart).written.assert().isEqualTo(2)
+
+            val warnings = printed.filter { it.startsWith("WARNING ") }
+            warnings.assert().hasSize(1)
+            warnings.single().assert()
+                .contains("example-service.cart", "2", "CartItemAdded:${CartItemAdded::class.java.name}.coupon")
+                .contains("rebuilding", "@JsonIgnoreProperties")
+                .doesNotContain("@Access")
+                .containsOnlyOnce("CartItemAdded:${CartItemAdded::class.java.name}.coupon")
+            reports.last().incomplete.assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `an @Upgrade leftover field writes a complete snapshot with no incomplete warning`() = runTest {
+        val source = InMemoryNineXEventSource(
+            streams.map { stream ->
+                if (stream.aggregate != order || stream.version > 1) return@map stream
+                val created = stream.events.single()
+                val body = (created.body as ObjectNode).deepCopy().put("channel", "app")
+                stream.copy(events = listOf(created.copy(body = body)))
+            },
+        )
+        imported(source)
+        val done = writer(source).writeAll(order)
+        done.written.assert().isEqualTo(1)
+        done.incomplete.assert().isEqualTo(0)
+        printed.filter { it.startsWith("WARNING ") }.assert().isEmpty()
+        val id = streams.first { it.aggregate == order }.aggregateId
+        store.load(NineXExample.orderModel.type.ref(id.tenantId, id.id))!!.incomplete.assert().isFalse()
+    }
+
+    @Test
+    fun `a second snapshot run warns when pending snapshots from an earlier run remain on a type without access`() =
+        runTest {
+            val source = InMemoryNineXEventSource(
+                streams.map { stream ->
+                    if (stream.aggregate != cart || stream.version > 1) return@map stream
+                    val added = stream.events.single()
+                    val body = (added.body as ObjectNode).deepCopy().put("coupon", "C-1")
+                    stream.copy(events = listOf(added.copy(body = body)))
+                },
+            )
+            imported(source)
+            writer(source).also { first ->
+                first.recordWalks(listOf(first.writeAll(order), first.writeAll(cart)))
+            }
+            printed.clear()
+
+            writer(source).also { second ->
+                val done = listOf(second.writeAll(order), second.writeAll(cart))
+                done.sumOf { it.incomplete }.assert().isEqualTo(0)
+                second.recordWalks(done)
+            }
+            val warnings = printed.filter { it.startsWith("WARNING ") }
+            warnings.assert().hasSize(1)
+            warnings.single().assert()
+                .contains(NineXExample.cartModel.type.toString(), "pending", "rebuilding")
+                .doesNotContain("@Access")
+        }
+
+    @Test
+    fun `a catch-up warns of the incomplete snapshots it writes`() = runTest {
+        imported()
+        writer().writeAll(cart).incomplete.assert().isEqualTo(0)
+        printed.assert().isEmpty()
+
+        val added = streams.first { it.aggregate == cart }
+        val late = added.copy(
+            id = "late",
+            version = streams.last { it.aggregate == cart }.version + 1,
+            commandId = "late",
+            requestId = "late",
+            createTime = System.currentTimeMillis(),
+            events = added.events.map { it.copy(body = (it.body as ObjectNode).deepCopy().put("coupon", "C-1")) },
+        )
+        val source = InMemoryNineXEventSource(streams + late)
+        EventStreamImporter(source, NineXExample.plan, { log }, checkpoints).tailOnce(cart)
+
+        writer(source).writeAll(cart).also {
+            it.caughtUp.assert().isTrue()
+            it.incomplete.assert().isEqualTo(1)
+        }
+        printed.single().assert().startsWith("WARNING example-service.cart: 1 V10 snapshots of example.cart ")
+            .contains("CartItemAdded:${CartItemAdded::class.java.name}.coupon")
+    }
+
+    @Test
+    fun `a walk that stops half-way warns of what it wrote, and the next of the rest`() = runTest {
+        val carts = (NineXExample.cartAs("cart-a") + NineXExample.cartAs("cart-b")).map { stream ->
+            if (stream.version > 1) return@map stream
+            val added = stream.events.single()
+            stream.copy(
+                events = listOf(added.copy(body = (added.body as ObjectNode).deepCopy().put("coupon", "C-1"))),
+            )
+        }
+        val source = InMemoryNineXEventSource(carts)
+        EventStreamImporter(source, NineXExample.plan, { log }, checkpoints).importAll(cart)
+        val stopping = SnapshotWriter(
+            source,
+            NineXExample.plan,
+            models,
+            { log },
+            { store },
+            checkpoints,
+            ImportOptions(pageSize = 1),
+            report = { printed += it },
+            running = { false },
+        )
+
+        assertThrows<RunStopped> { stopping.writeAll(cart) }
+        printed.single().assert().startsWith("WARNING example-service.cart: 1 V10 snapshots of example.cart ")
+
+        printed.clear()
+        writer(source).writeAll(cart).also {
+            it.written.assert().isEqualTo(2)
+            it.incomplete.assert().isEqualTo(1)
+        }
+        printed.single().assert().startsWith("WARNING example-service.cart: 1 V10 snapshots of example.cart ")
+    }
+
+    @Test
     fun `each instance's history is stamped with its state's attributes as of its last version, a later stamp kept`() =
         runTest {
             imported()
