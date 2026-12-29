@@ -38,10 +38,14 @@ import kotlin.time.TimeSource
  *   `cursorBatch` and decaying maximum document size (`recentMaxBytes`) against the next burst of large documents.
  * - Partial non-cut reads at the head (`!cutByBudget && !reachedEnd`) keep the full sequence window (`maxWindow`)
  *   while still shrinking `cursorBatch` from `recentMaxBytes`.
- * - Full or budget-cut reads size `window` from the observed average entry size (`byteBudget / avgBytes`, shrinking
- *   immediately or doubling back toward `maxWindow`) and size `cursorBatch` from the decaying maximum entry size
- *   (`byteBudget / recentMaxBytes`), never raising `cursorBatch` on a budget cut. On steady small streams `cursorBatch`
+ * - Full or budget-cut reads size `window` from the average bytes a sequence brought (`byteBudget / avgSequenceBytes`,
+ *   shrinking immediately or doubling back toward `maxWindow`): the average entry size where each sequence is an entry,
+ *   and less for a filtered tail that passes most of them. They size `cursorBatch` from the decaying maximum entry
+ *   size (`byteBudget / recentMaxBytes`), never raising it on a budget cut. On steady small streams `cursorBatch`
  *   ramps `16 -> 32 -> 64 -> 128 -> 256 -> maxWindow` so small-event catch-up returns to one `find` with zero `getMore`.
+ *
+ * A tail of some aggregates adapts apart from the partition's unfiltered one, and from one of other aggregates (#11619):
+ * it transfers other documents, so what the one learns of their size says nothing of the other's.
  *
  * Also emits a rate-limited `WARN` (at most once per collection per [warnRepeat], logging no business values) when an
  * individual event stream document exceeds [largeDocumentBytes] in estimated UTF-8 bytes.
@@ -71,8 +75,17 @@ internal class TailWindowBudget(
         val recentMaxBytes: Long = 0L,
     )
 
+    /** A partition as a tail of [aggregates] reads it. */
+    private data class FilteredKey(val partition: Int, val aggregates: Set<String>)
+
     /** Current adapted limits per partition; bounded by the context's partition count (at most 4,096). */
     private val limits = ConcurrentHashMap<Int, Limits>()
+
+    /**
+     * Those of the filtered tails, about [MAX_FILTERED_KEYS] of them at most: past it a new one keeps its cold limits,
+     * which the byte budget still bounds, so sets of aggregates made up as a node runs never hold more memory.
+     */
+    private val filteredLimits = ConcurrentHashMap<FilteredKey, Limits>()
 
     /** When this log last warned of an oversized stream document in each aggregate log collection. */
     private val largeDocumentWarned = ConcurrentHashMap<String, TimeMark>()
@@ -82,18 +95,46 @@ internal class TailWindowBudget(
         cursorBatch = initialCursorBatch.coerceIn(1, maxWindow),
     )
 
-    /** The sequence window and wire cursor `batchSize` to request for [partition]'s next tail read. */
-    fun limitsFor(partition: Int): Limits = limits[partition] ?: coldLimits
+    /** The window and wire cursor `batchSize` of [partition]'s next read by a tail of [aggregates]; of all when empty. */
+    fun limitsFor(partition: Int, aggregates: Set<String> = emptySet()): Limits {
+        val adapted = if (aggregates.isEmpty()) {
+            limits[partition]
+        } else {
+            filteredLimits[FilteredKey(partition, aggregates)]
+        }
+        return adapted ?: coldLimits
+    }
 
-    /** The sequence window size to request for [partition]'s next tail read. */
-    fun windowFor(partition: Int): Int = limitsFor(partition).window
+    /** The sequence window size of [limitsFor]. */
+    fun windowFor(partition: Int, aggregates: Set<String> = emptySet()): Int = limitsFor(partition, aggregates).window
 
-    /** The wire cursor `batchSize` to request for [partition]'s next tail read. */
-    fun cursorBatchFor(partition: Int): Int = limitsFor(partition).cursorBatch
+    /** The wire cursor `batchSize` of [limitsFor]. */
+    fun cursorBatchFor(partition: Int, aggregates: Set<String> = emptySet()): Int =
+        limitsFor(partition, aggregates).cursorBatch
+
+    /** How many filtered tails' limits are kept: for the tests. */
+    internal val filteredKeys: Int get() = filteredLimits.size
+
+    /** Keeps [adapted] for the next read of [partition] by a tail of [aggregates], and returns it. */
+    private fun adapt(partition: Int, aggregates: Set<String>, adapted: Limits): Limits {
+        if (aggregates.isEmpty()) {
+            limits[partition] = adapted
+            return adapted
+        }
+        val known = filteredLimits.replace(FilteredKey(partition, aggregates), adapted) != null
+        if (!known && filteredLimits.size < MAX_FILTERED_KEYS) {
+            // A copy of the set: a key must not change under the map.
+            filteredLimits[FilteredKey(partition, aggregates.toSet())] = adapted
+        }
+        return adapted
+    }
 
     /**
-     * Records a completed window read of [partition] holding [entryCount] stream entries totaling [totalBytes]
-     * estimated UTF-8 bytes (with largest entry [maxEntryBytes]), returning the updated limits for the next read.
+     * Records a completed window read of [partition] by a tail of [aggregates] holding [entryCount] stream entries
+     * totaling [totalBytes] estimated UTF-8 bytes (with largest entry [maxEntryBytes]), returning the updated limits
+     * for that tail's next read. Streams read by position alone are not counted among them, but the read went through
+     * them: [sequencesCovered] counts every sequence it did, at least its entries, and sizes the window, a number of
+     * sequences. The cursor batch, a number of entries, stays sized by the largest entry whatever they are spread over.
      */
     fun record(
         partition: Int,
@@ -102,24 +143,25 @@ internal class TailWindowBudget(
         maxEntryBytes: Long = if (entryCount > 0) (totalBytes / entryCount).coerceAtLeast(1L) else 0L,
         cutByBudget: Boolean = false,
         reachedEnd: Boolean = true,
+        aggregates: Set<String> = emptySet(),
+        sequencesCovered: Long = entryCount.toLong(),
     ): Limits {
-        val current = limitsFor(partition)
+        val current = limitsFor(partition, aggregates)
         if (entryCount <= 0) {
             if (current.window < maxWindow) {
-                val widened = current.copy(window = maxWindow)
-                limits[partition] = widened
-                return widened
+                return adapt(partition, aggregates, current.copy(window = maxWindow))
             }
             return current
         }
-        val avgBytes = (totalBytes / entryCount).coerceAtLeast(1L)
-        val peakBytes = maxEntryBytes.coerceAtLeast(avgBytes)
+        val avgEntryBytes = (totalBytes / entryCount).coerceAtLeast(1L)
+        val avgSequenceBytes = (totalBytes / sequencesCovered.coerceAtLeast(entryCount.toLong())).coerceAtLeast(1L)
+        val peakBytes = maxEntryBytes.coerceAtLeast(avgEntryBytes)
         val nextRecentMax = if (peakBytes >= current.recentMaxBytes) {
             peakBytes
         } else {
             maxOf(peakBytes, current.recentMaxBytes / 2L)
         }
-        val targetWindow = (byteBudget / avgBytes).coerceIn(1L, maxWindow.toLong()).toInt()
+        val targetWindow = (byteBudget / avgSequenceBytes).coerceIn(1L, maxWindow.toLong()).toInt()
         val nextWindow = when {
             !cutByBudget && !reachedEnd -> maxWindow
             targetWindow < current.window -> targetWindow
@@ -132,9 +174,7 @@ internal class TailWindowBudget(
             targetCursor < current.cursorBatch -> targetCursor
             else -> minOf((current.cursorBatch.toLong() * 2L).coerceAtMost(maxWindow.toLong()).toInt(), targetCursor)
         }
-        val updated = Limits(nextWindow, nextCursor, nextRecentMax)
-        limits[partition] = updated
-        return updated
+        return adapt(partition, aggregates, Limits(nextWindow, nextCursor, nextRecentMax))
     }
 
     /**
@@ -179,6 +219,9 @@ internal class TailWindowBudget(
 
         /** Individual stream document threshold above which a rate-limited WARN is emitted (256 KiB). */
         const val DEFAULT_LARGE_DOCUMENT_BYTES: Long = 256L * 1024
+
+        /** The most filtered tails whose limits are kept: two a partition at the most partitions a log has. */
+        const val MAX_FILTERED_KEYS: Int = 8_192
 
         /** How often a log warns again of oversized stream documents in one collection. */
         val LARGE_DOCUMENT_WARN_REPEAT: Duration = 1.minutes

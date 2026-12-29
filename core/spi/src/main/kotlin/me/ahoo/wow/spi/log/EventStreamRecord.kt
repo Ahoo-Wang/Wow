@@ -284,8 +284,8 @@ data class LogPosition(val partition: Int, val sequence: Long) {
 
 /**
  * A committed event stream at its [position] in the log, with the [transport] section appended with it, if any.
- * Only [EventLog.tail] and [EventLog.readEntries] return entries: the transport serves the subscriptions and signals
- * that read the log, never the domain.
+ * Only [EventLog.tail], [FilteredTailLog.tail] and [EventLog.readEntries] return entries: the transport serves the
+ * subscriptions and signals that read the log, never the domain. It is itself the [TailSignal] of a filtered tail.
  *
  * [transport] is the bytes [TransportCodec] wrote, which a backend stores as they are and gives back unchanged:
  * it never reads them, so a field a newer version added survives a backend that does not know it.
@@ -295,10 +295,10 @@ data class LogPosition(val partition: Int, val sequence: Long) {
  */
 @WowSpi
 class LogEntry @InternalWowApi constructor(
-    val position: LogPosition,
+    override val position: LogPosition,
     val stream: EventStreamRecord,
     val transport: ByteArray? = null,
-) {
+) : TailSignal {
     /** [transport] decoded, once per entry however many subscriptions read it: Wow's own reading. */
     @InternalWowApi
     val decodedTransport: Transport? by lazy(LazyThreadSafetyMode.PUBLICATION) {

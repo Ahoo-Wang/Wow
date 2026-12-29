@@ -15,11 +15,13 @@ package me.ahoo.wow.runtime.wait
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.DecideTimeoutException
@@ -34,6 +36,7 @@ import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.ExecutorBusyException
 import me.ahoo.wow.runtime.ExecutorClosedException
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.wait.Origin
@@ -56,7 +59,8 @@ internal class LocalExecution(
     /**
      * Executes [command] on [model]'s aggregate on this node, with the [wait] context it arrived with, and settles
      * what it reaches at once: its result at COMMITTED, then its next HANDLED hop when that is already reached (a
-     * command that changed nothing appended no entry to handle; a duplicate whose subscription is past it).
+     * command that changed nothing appended no entry to handle; a duplicate whose subscription is past it; a commit
+     * of an aggregate type its subscription leaves out, [uncoveredHop]).
      * The node a command arrived at runs it so when its router chooses this node, and the owner of its
      * partition runs it so for a forward.
      *
@@ -152,14 +156,18 @@ internal class LocalExecution(
     ): Settlement {
         val committed = outcome.toResult(command, function, Hop.committed(command.ref.type.context), clock.millis())
         val after = wait?.afterCommitted()?.remaining.orEmpty()
+        val next = after.firstOrNull()
         val reached = when (outcome) {
-            is CommandOutcome.Unchanged -> after.firstOrNull()?.let {
+            is CommandOutcome.Unchanged -> next?.let {
                 committed.copyWith(
                     hop = it,
                     signalTime = clock.millis()
                 )
             }
-            is CommandOutcome.AlreadyCommitted -> handledBefore(command, outcome, after.firstOrNull(), after.size == 1)
+            is CommandOutcome.Committed -> uncoveredHop(outcome.stream, next)
+            is CommandOutcome.AlreadyCommitted ->
+                uncoveredHop(outcome.stream, next)?.copyWith(commandId = command.id, duplicate = true)
+                    ?: handledBefore(command, outcome, next, after.size == 1)
             else -> null
         }
         return Settlement(committed, listOfNotNull(reached), outcome)
@@ -267,6 +275,61 @@ internal class LocalExecution(
         return handledResult(outcome.stream, handled, subscriptionFunction(kind, context, subscription), clock.millis())
             .copyWith(commandId = command.id, duplicate = true)
     }
+
+    /**
+     * The result at [handled], the hop after its commit, of the command that committed [stream], when the commit is
+     * all that hop needs: its subscription reads the log of [stream]'s context and its filter leaves [stream]'s type
+     * out, so there is nothing for it to handle ([passesOver]). Null otherwise, and for a stream that holds a
+     * rejection's events, which ends the wait at COMMITTED.
+     *
+     * Such a hop follows a saga's, whose derived commands may be of several types; for a root command [WaitChain]
+     * refuses it. The subscription signals it as it passes the entry over ([me.ahoo.wow.runtime.subscription.WaitHops]),
+     * but only where it reads the entry whole: one catching up reads the position alone
+     * ([me.ahoo.wow.spi.log.FilteredTailLog]), and with it no wait to signal. So the node that ran the command answers
+     * the hop here, a duplicate's too, however far the subscription has come. Where the subscription signals it as
+     * well, the wait takes the first of the two: a command reaches a hop once ([WaitState]).
+     */
+    private fun uncoveredHop(stream: EventStreamRecord, handled: Hop?): CommandResult? {
+        val subscription = handled?.subscription ?: return null
+        val type = stream.ref.type
+        if (stream.rejection != null || (handled.context ?: type.context) != type.context) {
+            return null
+        }
+        if (!passesOver(subscription, type)) {
+            return null
+        }
+        val kind = directory.kindOf(type.context, subscription) ?: return null
+        return handledResult(stream, handled, subscriptionFunction(kind, type.context, subscription), clock.millis())
+    }
+
+    /**
+     * Whether [subscription], of [type]'s context, reads the log and passes over the streams of [type].
+     *
+     * `wow.snapshot` and `wow.queryable` do so for a type that keeps no snapshots: its placement is the targets'
+     * fallback ([me.ahoo.wow.runtime.snapshot.SnapshotTargets.placementOf]), whose subscriptions answer the two hops as
+     * they pass the type's entries over on the shared tail.
+     *
+     * That [subscription] does not cover [type] ([SubscriptionDirectory.covers]) is not enough, though. The directory
+     * says the same of three that signal no hop as they pass an entry over, and that are not answered here: an
+     * `@OnCommitted` receipt handler, whose hop is reached once the command's receipt was handled, with what that
+     * derived; a subscription known only as a reader of another context's published streams, which this log never
+     * reaches; and the subscription of a snapshot store other than the default, `wow.snapshot:<store>`, which answers
+     * by the two names above and never by its own.
+     */
+    private fun passesOver(subscription: String, type: AggregateType): Boolean {
+        val context = type.context
+        val apart = when (directory) {
+            is SourcedHops ->
+                directory.isReceiptHandler(context, subscription) || directory.isSourcedOnly(context, subscription)
+            is ReceiptHops -> directory.isReceiptHandler(context, subscription)
+            else -> false
+        }
+        return !apart && !isStoreSubscription(subscription) && !directory.covers(subscription, type)
+    }
+
+    /** Whether [subscription] is the one of a snapshot store other than the default: `wow.snapshot:<store>`. */
+    private fun isStoreSubscription(subscription: String): Boolean =
+        subscription.startsWith("${SystemSubscriptions.SNAPSHOT}:")
 
     private companion object {
         /** How the node's log takes a failure, and what a line names of one it takes without its messages. */

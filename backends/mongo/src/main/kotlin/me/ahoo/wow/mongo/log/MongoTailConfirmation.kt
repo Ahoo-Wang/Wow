@@ -36,8 +36,11 @@ internal class MongoTailConfirmation(
     private val budget: TailWindowBudget,
 ) {
     /**
-     * Confirms any final seal placeholders in `last + 1 until next` that [found] has no entry for, updating [found]
+     * Confirms any final seal placeholders in `last + 1 until next` that [found] has no stream for, updating [found]
      * with recovered entries and any byte-budget narrowing. Returns `true` when [found] changed.
+     *
+     * With [aggregates] named, only their collections are confirmed: a stream of another aggregate that a lagging shard
+     * hides behind the placeholder is stepped over either way, so its payload is never read (#11619).
      */
     fun confirm(
         partition: Int,
@@ -47,12 +50,14 @@ internal class MongoTailConfirmation(
         cursorBatch: Int,
         known: List<AggregateCollection>,
         session: ClientSession,
+        aggregates: Set<String> = emptySet(),
     ): Boolean {
         val unconfirmed = unconfirmedSealed(found, last, next)
         if (unconfirmed.isEmpty()) {
             return false
         }
-        return confirmBounded(partition, unconfirmed, cursorBatch, known, session, found)
+        val asked = known.filter { aggregates.isEmpty() || it.aggregate in aggregates }
+        return confirmBounded(partition, unconfirmed, cursorBatch, asked, session, found)
     }
 
     /**
@@ -128,13 +133,16 @@ internal class MongoTailConfirmation(
     }
 
     /**
-     * The sequences of final seal placeholders that this run (`last + 1 until next`) would step over without an entry.
+     * The sequences of final seal placeholders that this run (`last + 1 until next`) would step over without a stream:
+     * neither an entry nor a stream not asked for, which holds its sequence already.
      */
     private fun unconfirmedSealed(found: TailWindow, last: Long, next: Long): List<Long> =
         if (found.finalSealed.isEmpty()) {
             emptyList()
         } else {
-            found.finalSealed.filter { it in (last + 1) until next && it !in found.entries }
+            found.finalSealed.filter {
+                it in (last + 1) until next && it !in found.entries && it !in found.skipped
+            }
         }
 
     /**

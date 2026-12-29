@@ -59,6 +59,18 @@ internal class MongoWindow(
     /** The window's streams and placeholders in [collection], in ascending `_id` (sequence) order. */
     fun of(collection: AggregateCollection): FindIterable<Document> =
         collection.committed.find(range).hint(ID_HINT).sort(ID_ASC).limit(size).batchSize(batchSize)
+
+    /**
+     * [of] by position alone ([POSITION_PROJECTION]), for a collection a filtered tail passes over: no payload is sent,
+     * so the whole window fits one batch, whatever [batchSize] the partition's documents adapted it to (#11619).
+     */
+    fun ofPositionOnly(collection: AggregateCollection): FindIterable<Document> =
+        collection.committed.find(range)
+            .projection(POSITION_PROJECTION)
+            .hint(ID_HINT)
+            .sort(ID_ASC)
+            .limit(size)
+            .batchSize(size)
 }
 
 /** The open blocks and the sequence of [partition]'s counter, read in [session] when given; null without a counter. */
@@ -87,5 +99,8 @@ private val COUNTER_PROJECTION: Bson =
 /** Ascending `_id` index order: satisfies `IXSCAN { _id: 1 }` with zero blocking sort. */
 internal val ID_ASC: Bson = Sorts.ascending(ID)
 
-/** Position-only projection for [MongoFrontier] and [MongoTailReads]'s done-block read-through: no event payload. */
+/**
+ * Position-only projection for [MongoFrontier], [MongoTailReads]'s done-block read-through and the collections a
+ * filtered tail passes over: no event payload.
+ */
 internal val POSITION_PROJECTION: Bson = Projections.include(SEQUENCE, GAP, GAP_TO)

@@ -668,6 +668,16 @@ public final class me/ahoo/wow/spi/log/EventStreamRecord$Companion {
 	public static synthetic fun of$default (Lme/ahoo/wow/spi/log/EventStreamRecord$Companion;Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/Integer;Lme/ahoo/wow/spi/log/KeyChanges;IILjava/lang/Object;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 }
 
+public abstract interface class me/ahoo/wow/spi/log/FilteredTailLog {
+	public abstract fun tail (ILjava/lang/Long;Ljava/util/Set;)Lkotlinx/coroutines/flow/Flow;
+	public static synthetic fun tail$default (Lme/ahoo/wow/spi/log/FilteredTailLog;ILjava/lang/Long;Ljava/util/Set;ILjava/lang/Object;)Lkotlinx/coroutines/flow/Flow;
+}
+
+public final class me/ahoo/wow/spi/log/FilteredTailLogKt {
+	public static final fun tailFiltered (Lme/ahoo/wow/spi/log/EventLog;ILjava/lang/Long;Ljava/util/Set;)Lkotlinx/coroutines/flow/Flow;
+	public static synthetic fun tailFiltered$default (Lme/ahoo/wow/spi/log/EventLog;ILjava/lang/Long;Ljava/util/Set;ILjava/lang/Object;)Lkotlinx/coroutines/flow/Flow;
+}
+
 public final class me/ahoo/wow/spi/log/KeyChanges {
 	public static final field Companion Lme/ahoo/wow/spi/log/KeyChanges$Companion;
 	public fun equals (Ljava/lang/Object;)Z
@@ -693,10 +703,10 @@ public final class me/ahoo/wow/spi/log/KeyChanges$Companion {
 	public final fun ofText (Ljava/lang/String;)Lme/ahoo/wow/spi/log/KeyChanges;
 }
 
-public final class me/ahoo/wow/spi/log/LogEntry {
+public final class me/ahoo/wow/spi/log/LogEntry : me/ahoo/wow/spi/log/TailSignal {
 	public static final field Companion Lme/ahoo/wow/spi/log/LogEntry$Companion;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getPosition ()Lme/ahoo/wow/spi/log/LogPosition;
+	public fun getPosition ()Lme/ahoo/wow/spi/log/LogPosition;
 	public final fun getStream ()Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public final fun getTransport ()[B
 	public fun hashCode ()I
@@ -800,6 +810,23 @@ public final class me/ahoo/wow/spi/log/TailPolling {
 }
 
 public final class me/ahoo/wow/spi/log/TailPolling$Companion {
+}
+
+public abstract interface class me/ahoo/wow/spi/log/TailSignal {
+	public abstract fun getPosition ()Lme/ahoo/wow/spi/log/LogPosition;
+}
+
+public final class me/ahoo/wow/spi/log/TailSignal$Advanced : me/ahoo/wow/spi/log/TailSignal {
+	public static final field Companion Lme/ahoo/wow/spi/log/TailSignal$Advanced$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getPosition ()Lme/ahoo/wow/spi/log/LogPosition;
+	public fun hashCode ()I
+	public static final fun of (Lme/ahoo/wow/spi/log/LogPosition;)Lme/ahoo/wow/spi/log/TailSignal$Advanced;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/log/TailSignal$Advanced$Companion {
+	public final fun of (Lme/ahoo/wow/spi/log/LogPosition;)Lme/ahoo/wow/spi/log/TailSignal$Advanced;
 }
 
 public final class me/ahoo/wow/spi/log/Transport {

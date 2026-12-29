@@ -118,12 +118,16 @@ internal class MongoTailReads(
      * instead of stepped over. A closing's placeholder and a fill's are final as they are: their node wrote them for
      * sequences none of its appends can still take. On a replica set, or when no final seal placeholder is stepped
      * over, the check costs no round trip: the counter is this read's own, and the driver knows the primary.
+     *
+     * With [aggregates] named, the batch holds their entries alone, and the collections of the others are read by
+     * position, never by payload (#11619). Every rule above still holds over every collection: a stream not asked for
+     * is stepped over as an entry is, and a sequence neither holds is missing, whatever aggregate it is of.
      */
-    fun read(partition: Int, last: Long): TailBatch {
+    fun read(partition: Int, last: Long, aggregates: Set<String> = emptySet()): TailBatch {
         val known = collections.known()
-        val limits = budget.limitsFor(partition)
+        val limits = budget.limitsFor(partition, aggregates)
         val requestedEnd = last + limits.window
-        val (found, run, next) = readWindow(partition, last, requestedEnd, limits.cursorBatch, known)
+        val (found, run, next) = readWindow(partition, last, requestedEnd, limits.cursorBatch, known, aggregates)
         val end = found.end
         budget.record(
             partition = partition,
@@ -132,8 +136,11 @@ internal class MongoTailReads(
             maxEntryBytes = found.maxEntryBytes,
             cutByBudget = found.cutByBudget,
             reachedEnd = next > end,
+            aggregates = aggregates,
+            // A filtered read went through more sequences than it holds entries: its window is sized by those.
+            sequencesCovered = if (aggregates.isEmpty()) found.entries.size.toLong() else next - 1 - last,
         )
-        val pastRun = pastRun(next, found.entries, found.gaps, found.notFinal)
+        val pastRun = pastRun(next, found.entries, found.skipped, found.gaps, found.notFinal)
         val missing = next.takeIf { pastRun || pastWindow(found.counter, next, end, partition, known) }
         val again = again(partition, next, end, found.blocks, known.map { it.name }.toSet(), missing)
         // A listed block wholly at or below the run this read went through is done, whoever's it is. A grace after a
@@ -144,7 +151,7 @@ internal class MongoTailReads(
             block.from > last || readThrough(partition, block, known)
         }.forEach { sequencer.remove(partition, it) }
         val sealing = missing != null && missing in found.notFinal
-        return TailBatch(run, through = next - 1, missing, again, sealing)
+        return TailBatch(run, through = next - 1, found.streamThrough(last, next), missing, again, sealing)
     }
 
     /**
@@ -158,26 +165,28 @@ internal class MongoTailReads(
         end: Long,
         cursorBatch: Int,
         known: List<AggregateCollection>,
+        aggregates: Set<String>,
     ): ReadRun {
         if (!mongos) {
-            val found = window(partition, last, end, cursorBatch, known, session = null)
-            val limit = windowSize(last, found.end)
-            val (run, next) = finalRun(found.entries, found.gaps, last, limit)
+            val found = window(partition, last, end, cursorBatch, known, aggregates, session = null)
+            val (run, next) = finalRunOf(found, last)
             return ReadRun(found, run, next)
         }
         return client.startSession(CAUSAL_SESSION).use { session ->
-            val found = window(partition, last, end, cursorBatch, known, session)
-            var limit = windowSize(last, found.end)
-            var (run, next) = finalRun(found.entries, found.gaps, last, limit)
-            if (confirmation.confirm(partition, found, last, next, cursorBatch, known, session)) {
-                limit = windowSize(last, found.end)
-                val updated = finalRun(found.entries, found.gaps, last, limit)
+            val found = window(partition, last, end, cursorBatch, known, aggregates, session)
+            var (run, next) = finalRunOf(found, last)
+            if (confirmation.confirm(partition, found, last, next, cursorBatch, known, session, aggregates)) {
+                val updated = finalRunOf(found, last)
                 run = updated.first
                 next = updated.second
             }
             ReadRun(found, run, next)
         }
     }
+
+    /** The final run of [found], read after [last], up to its window's end as it now stands ([finalRun]). */
+    private fun finalRunOf(found: TailWindow, last: Long): Pair<List<LogEntry>, Long> =
+        finalRun(found.entries, found.gaps, found.skipped, last, windowSize(last, found.end))
 
     private fun windowSize(last: Long, end: Long): Int =
         (end - last).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
@@ -190,6 +199,9 @@ internal class MongoTailReads(
      * without its counter document is refused, as [headOf] refuses it, before any collection is read. Once each
      * sequence of the window has its entry, no other collection is read; a placeholder does not count, as another
      * collection may hold a stream at a sealed sequence.
+     *
+     * With [aggregates] named, their collections are read first, whole, and the others after them by position alone:
+     * what the first cut or fill, the others are not asked for.
      */
     private fun window(
         partition: Int,
@@ -197,6 +209,7 @@ internal class MongoTailReads(
         end: Long,
         cursorBatch: Int,
         known: List<AggregateCollection>,
+        aggregates: Set<String>,
         session: ClientSession? = null,
     ): TailWindow {
         val elected = primary()
@@ -204,9 +217,16 @@ internal class MongoTailReads(
             "The log of $context has no counter of partition $partition."
         }
         val state = TailWindowState(partition, last, end, cursorBatch)
-        for (collection in known) {
+        val (whole, passed) = known.partition { aggregates.isEmpty() || it.aggregate in aggregates }
+        for (collection in whole) {
+            if (state.filled) break
             readCollectionWindow(collection, state)
-            if (state.entries.size >= state.positions.size) break
+        }
+        for (collection in passed) {
+            if (state.filled) break
+            state.positions.ofPositionOnly(collection).forEachClosing {
+                sortPosition(it, state.skipped, state.gaps, state.sealed)
+            }
         }
         val finality = resolveSealFinality(partitionCounter, elected, state.sealed, state.gaps)
         return TailWindow(
@@ -214,6 +234,7 @@ internal class MongoTailReads(
             blocks = finality.blocks,
             entries = state.entries,
             entrySizes = state.entrySizes,
+            skipped = state.skipped,
             gaps = state.gaps,
             notFinal = finality.notFinal,
             finalSealed = finality.finalSealed,
@@ -284,13 +305,8 @@ internal class MongoTailReads(
         val gaps = HashMap<Long, Long>()
         val sealed = HashSet<Long>()
         for (collection in known) {
-            positions.of(collection).projection(POSITION_PROJECTION).forEachClosing { document ->
-                val sequence = document.getLong(SEQUENCE)
-                when {
-                    document.getString(GAP) == GAP_SEALED -> sealed += sequence
-                    document.containsKey(GAP) -> gaps.merge(sequence, document.getLong(GAP_TO) ?: sequence, ::maxOf)
-                    else -> streams += sequence
-                }
+            positions.of(collection).projection(POSITION_PROJECTION).forEachClosing {
+                sortPosition(it, streams, gaps, sealed)
             }
             if (streams.size >= positions.size) break
         }
@@ -420,16 +436,20 @@ internal class MongoTailReads(
         sealed.filterTo(HashSet()) { sequence -> blocks.sealing(sequence, reserved) }
 
     /**
-     * Whether anything lies past [next], the run's end: an entry or a final placeholder after it, or a seal's
-     * placeholder not final at or after it ([notFinal]), which the tail waits at as a missing sequence, so that it seals
-     * the block again.
+     * Whether anything lies past [next], the run's end: an entry, a stream not asked for ([skipped]) or a final
+     * placeholder after it, or a seal's placeholder not final at or after it ([notFinal]), which the tail waits at as a
+     * missing sequence, so that it seals the block again.
      */
     private fun pastRun(
         next: Long,
         entries: Map<Long, LogEntry>,
+        skipped: Set<Long>,
         gaps: Map<Long, Long>,
         notFinal: Set<Long>,
-    ): Boolean = entries.keys.any { it > next } || gaps.keys.any { it > next } || notFinal.any { it >= next }
+    ): Boolean = entries.keys.any { it > next } ||
+        skipped.any { it > next } ||
+        gaps.keys.any { it > next } ||
+        notFinal.any { it >= next }
 
     /**
      * Reads the registry again: whether it lists other collections than [names]. When an open block of [blocks] names
@@ -507,14 +527,23 @@ internal class MongoTailReads(
     fun headsOf(partitions: Collection<Int>): Map<Int, Long?> = heads.headsOf(partitions)
 
     internal companion object {
+        /** The final run of a read that asked for every aggregate, so skipped no stream. */
+        fun finalRun(
+            entries: Map<Long, LogEntry>,
+            gaps: Map<Long, Long>,
+            last: Long,
+            limit: Int,
+        ): Pair<List<LogEntry>, Long> = finalRun(entries, gaps, emptySet(), last, limit)
+
         /**
          * The entries of the final run after [last], at most [limit]: each sequence from `last + 1` is an entry of
-         * [entries] or a placeholder of [gaps] (its first sequence to its last), until one is neither; and the first
-         * sequence the run did not reach.
+         * [entries], a stream not asked for ([skipped]) or a placeholder of [gaps] (its first sequence to its last),
+         * until one is none of them; and the first sequence the run did not reach.
          */
         fun finalRun(
             entries: Map<Long, LogEntry>,
             gaps: Map<Long, Long>,
+            skipped: Set<Long>,
             last: Long,
             limit: Int,
         ): Pair<List<LogEntry>, Long> {
@@ -524,6 +553,7 @@ internal class MongoTailReads(
                 val entry = entries[next]
                 when {
                     entry != null -> run += entry
+                    next in skipped -> Unit
                     next in gaps -> next = gaps.getValue(next)
                     else -> break
                 }
@@ -541,6 +571,8 @@ internal class MongoTailReads(
 internal class TailBatch(
     val entries: List<LogEntry>,
     val through: Long,
+    /** The last stream of the run, asked for or not, so never past the partition's head ([TailWindow.streamThrough]). */
+    val streamThrough: Long,
     val missing: Long?,
     val again: Boolean,
     /** Whether [missing] is a seal's placeholder not final yet: a seal begun that did not reach every collection. */

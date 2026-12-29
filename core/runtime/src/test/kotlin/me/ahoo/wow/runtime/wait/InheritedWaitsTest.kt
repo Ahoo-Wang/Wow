@@ -97,6 +97,7 @@ class InheritedWaitsTest {
     private val executor = mockk<Executor> { coEvery { execute(any(), any(), any()) } coAnswers { outcome() } }
     private val directory = mockk<SubscriptionDirectory> {
         every { kindOf(any(), any()) } returns FunctionKind.SYSTEM
+        every { covers(any(), any()) } returns true
         coEvery { hasHandled(any(), any()) } returns false
     }
     private val clock = Clock.systemUTC()

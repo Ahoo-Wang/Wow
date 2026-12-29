@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -31,9 +32,12 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.KeyChanges
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.TailSignal
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
+import me.ahoo.wow.spi.log.tailFiltered
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import me.ahoo.wow.tck.ExactJson
@@ -386,5 +390,48 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
             log.read(other.ref("tenant", "w1")).toList().map { it.ref.type }.distinct().assert().containsExactly(other)
             log.readEntries(type.ref("tenant", "w1")).toList().map { it.position }
                 .assert().isEqualTo(entries.filter { it.stream.ref == type.ref("tenant", "w1") }.map { it.position })
+        }
+
+    /**
+     * What a subscription of one type catches up by ([tailFiltered]), whether the log has a filtered tail of its own
+     * ([me.ahoo.wow.spi.log.FilteredTailLog]) or it is derived from [EventLog.tail]: a checkpoint that stayed behind the
+     * trailing run of other types would have that run read again at each restart, and one past the head, where a
+     * hand-off may leave sequences unused, would be refused by the next start.
+     */
+    @Test
+    fun `a filtered tail gives the types asked for as tail does, and advances past the others to the head`(): Unit =
+        runBlocking {
+            val log = createLog(partitions = 1)
+            // The other type leads, interleaves and trails.
+            val types = listOf(other, other, type, other, type, type, other, other)
+            val transport = TransportCodec.encode(Transport(trace = mapOf("traceparent" to "t")))
+            types.forEachIndexed { index, aggregate ->
+                log.append(stream("f-$index", 1, aggregate = aggregate), transport.takeIf { index % 2 == 0 })
+                    .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            }
+            // A log that gives its sequences out ahead finalizes those it did not use, behind the last entry.
+            log.handedOff(0)
+            val all = withTimeout(tailTimeout) { log.tail(0).take(types.size).toList() }
+            val asked = all.filter { it.stream.ref.type == type }
+            val head = checkNotNull(log.head(0))
+
+            listOf(null, asked.first().position.sequence).forEach { after ->
+                val signals = withTimeout(tailTimeout) {
+                    log.tailFiltered(0, after, setOf(type.name)).transformWhile {
+                        emit(it)
+                        it.position.sequence < head
+                    }.toList()
+                }
+                signals.map { it.position.sequence }.assertIncreasingAfter(after ?: 0L)
+                signals.filterIsInstance<LogEntry>()
+                    .assert().isEqualTo(asked.filter { it.position.sequence > (after ?: 0L) })
+                // Nothing asked for lies at the head: the tail tells it came there without waiting for a next entry.
+                signals.last().assert().isInstanceOf(TailSignal.Advanced::class.java)
+                // It came to the head exactly: the signals end with the first at or past it.
+                signals.last().position.sequence.assert().isEqualTo(head)
+            }
+
+            withTimeout(tailTimeout) { log.tailFiltered(0, aggregates = emptySet()).take(types.size).toList() }
+                .assert().isEqualTo(all)
         }
 }

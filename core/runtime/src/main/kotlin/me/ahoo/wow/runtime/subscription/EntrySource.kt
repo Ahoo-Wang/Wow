@@ -32,9 +32,11 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.FilteredTailLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.TailSignal
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.state.StateEventRecord
@@ -132,6 +134,13 @@ internal interface EntrySource {
     fun tail(partition: Int, from: ReadPosition): Flow<SourcedEntry>
 
     /**
+     * [tail] for a reader that takes the entries of [aggregates] alone, every one's when empty: a source that can may
+     * leave the others out, a [PassedOverMessage] at the last of each run it left out telling how far it read. By
+     * default, the whole [tail]. A reader calls it through [tailOf].
+     */
+    fun tail(partition: Int, from: ReadPosition, aggregates: Set<String>): Flow<SourcedEntry> = tail(partition, from)
+
+    /**
      * The checkpoint a subscription without one starts from in [partition], as [start] says. A
      * [me.ahoo.wow.spi.transport.TransportUnavailableException] says that the source cannot tell it now: it is asked
      * again before the partition is read ([WorkerStarts.opening]). An instant may take reading the whole partition to
@@ -226,6 +235,36 @@ internal interface EntrySource {
     /** The ordinal ([ordinalOf]) of the entry [parked] is parked from. */
     fun ordinalOf(parked: ParkedAggregate): Long = parked.fromVersion.toLong()
 }
+
+/**
+ * What [worker] catches up on in [partition], from where it stands: the entries of the aggregates its filter names. One
+ * whose filter names none reads the plain [EntrySource.tail], so a source that wraps another (`EntrySource by inner`)
+ * and overrides that alone is not read past.
+ */
+internal fun EntrySource.tailOf(worker: SubscriptionWorker, partition: Int): Flow<SourcedEntry> {
+    val aggregates = worker.subscription.filter.aggregates
+    val from = worker.readPosition()
+    return if (aggregates.isEmpty()) tail(partition, from) else tail(partition, from, aggregates)
+}
+
+/**
+ * Whether a reader of the log now at [position] went past the shared tail's [head] in one step from [before], null when
+ * it took none: a filtered tail tells a run of other aggregates as its last position alone, so its reader may never
+ * stand at [head].
+ *
+ * Never on a topic, with leader epochs or without: a first read goes past a retention gap there that the shared tail of
+ * a resuming reader is stopped at, so joining it would stop the first read too. The log has no such gap: what stops one
+ * of its tails, a missing sequence, stops them all.
+ */
+internal fun EntrySource.steppedPast(position: ReadPosition, head: ReadPosition, before: Long?): Boolean =
+    topic == null &&
+        before != null &&
+        before <= head.offset &&
+        position.offset > head.offset &&
+        position.resumesWithoutEpoch() &&
+        head.resumesWithoutEpoch()
+
+private fun ReadPosition.resumesWithoutEpoch(): Boolean = this is ReadPosition.Resume && leaderEpoch == null
 
 /**
  * The source no longer holds what a parked aggregate is retried from: it can only be skipped.
@@ -481,6 +520,16 @@ internal class LogSource(private val log: EventLog) : EntrySource {
 
     override fun tail(partition: Int, from: ReadPosition): Flow<SourcedEntry> =
         log.tail(partition, from.offset.takeIf { it > 0L }).map(::entryOf)
+
+    override fun tail(partition: Int, from: ReadPosition, aggregates: Set<String>): Flow<SourcedEntry> {
+        if (aggregates.isEmpty() || log !is FilteredTailLog) return tail(partition, from)
+        return log.tail(partition, from.offset.takeIf { it > 0L }, aggregates).map { signal ->
+            when (signal) {
+                is LogEntry -> entryOf(signal)
+                is TailSignal.Advanced -> PassedOverMessage.entryOf(signal.position, leaderEpoch = null)
+            }
+        }
+    }
 
     override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long = start.checkpointIn(
         log,
