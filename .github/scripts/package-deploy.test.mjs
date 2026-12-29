@@ -1038,29 +1038,67 @@ test('what a release publishes is admitted once: only package-deploy.yml starts 
       );
 });
 
-test('every release publishing secret is scoped to the release environment and pinned per job', () => {
+test('every secret a job reads is named and pinned per job, and a release publishing secret is read in the release environment', () => {
   const text = file =>
     readFileSync(join(ROOT, '.github/workflows', file), 'utf8');
-  const RELEASE_SECRET =
-    /secrets(?:\.|\[\s*['"])(?:DOCKERHUB_|ALIYUN_CR_|SIGNING_|SONATYPE_)/i;
+  const RELEASE_SECRET = /^(?:DOCKERHUB_|ALIYUN_CR_|SIGNING_|SONATYPE_)/;
   const RELEASE_ENV =
     /^ {4}environment:\s*(?:['"]?release['"]?(?:\s*#.*)?|\n {6}name:\s*['"]?release['"]?(?:\s*#.*)?)$/m;
-  // Whole-context reads such as `toJSON(secrets)` or passing `secrets` without a named key.
-  const WHOLE_SECRETS = /\bsecrets\b(?!\s*(?:\.|\[\s*['"]|:))/i;
+  // What may follow `secrets` to read one secret by its name: the only forms
+  // readSecrets reads, so WHOLE_SECRETS refuses every other one.
+  const NAME = String.raw`(?:\.([A-Za-z_]\w*)|\[\s*'([A-Za-z_]\w*)'\s*\]|\[\s*"([A-Za-z_]\w*)"\s*\])`;
+  const NAMED_SECRET = new RegExp(`secrets${NAME}`, 'i');
+  // Any other use of the word but the key `secrets:`: the whole context
+  // (`toJSON(secrets)`, `secrets.*`), a computed name, or a spelling
+  // readSecrets would miss (`secrets .X`). Prose counts too (a step's name, an
+  // echo), since a text search cannot tell it from an expression: reword it.
+  const WHOLE_SECRETS = new RegExp(
+    String.raw`\bsecrets\b(?!${NAME}|:(?:\s|$))`,
+    'i',
+  );
+  /** The secrets `body` reads by name, but the GITHUB_TOKEN every job has. */
   const readSecrets = body =>
     [
       ...new Set(
-        [
-          ...body.matchAll(
-            /secrets(?:\.([A-Za-z_]\w*)|\[\s*'([A-Za-z_]\w*)'\s*\]|\[\s*"([A-Za-z_]\w*)"\s*\])/gi,
-          ),
-        ].map(([, dotted, single, double]) =>
-          (dotted ?? single ?? double).toUpperCase(),
+        [...body.matchAll(new RegExp(NAMED_SECRET, 'gi'))].map(
+          ([, dotted, single, double]) =>
+            (dotted ?? single ?? double).toUpperCase(),
         ),
       ),
     ]
       .filter(name => name !== 'GITHUB_TOKEN')
       .sort();
+  for (const form of [
+    '${{ secrets }}',
+    '${{ toJSON(secrets) }}',
+    '${{ toJSON( SECRETS ) }}',
+    '${{ toJSON(secrets.*) }}',
+    "${{ join(secrets.*, ',') }}",
+    '${{ secrets[inputs.x] }}',
+    "${{ secrets[format('{0}', inputs.x)] }}",
+    "${{ secrets['SIGNING_KEYID' || inputs.x] }}",
+    "${{ secrets[''] }}",
+    '${{ secrets .SIGNING_KEYID }}',
+    '${{ secrets. SIGNING_KEYID }}',
+    "${{ secrets ['SIGNING_KEYID'] }}",
+    '${{ secrets ["SIGNING_KEYID"] }}',
+    // Keys INHERIT does not read.
+    '    secrets : inherit',
+    '    "secrets": inherit',
+  ])
+    assert.match(form, WHOLE_SECRETS, form);
+  for (const form of [
+    '${{ secrets.SIGNING_KEYID }}',
+    '${{ SECRETS.signing_keyid }}',
+    "${{ secrets['SIGNING_KEYID'] }}",
+    "${{ secrets[ 'SIGNING_KEYID' ] }}",
+    '${{ secrets["SIGNING_KEYID"] }}',
+  ]) {
+    assert.doesNotMatch(form, WHOLE_SECRETS, form);
+    assert.deepEqual(readSecrets(form), ['SIGNING_KEYID'], form);
+  }
+  for (const form of ['    secrets: inherit', '    secrets:\n      inherit'])
+    assert.doesNotMatch(form, WHOLE_SECRETS, form);
 
   // Only package-deploy.yml's two v*-tag release callers may use `secrets: inherit`,
   // because GitHub Actions requires it for called workflow jobs to resolve `environment: release`
@@ -1086,42 +1124,57 @@ test('every release publishing secret is scoped to the release environment and p
   ])
     assert.doesNotMatch(form, INHERIT, form);
 
-  const secretReadsByJob = {};
-  for (const file of WORKFLOWS) {
-    const raw = text(file);
-    const jobsIndex = raw.indexOf('\njobs:\n');
-    const header = jobsIndex >= 0 ? raw.slice(0, jobsIndex) : raw;
-    const cleanHeader = header.replace(/^[ \t]*#.*\n?/gm, '');
+  /** Checks how one job reads secrets, and returns the names it reads. */
+  const checkedReads = (id, body) => {
+    const cleanBody = body.replace(/^[ \t]*#.*\n?/gm, '');
     assert.doesNotMatch(
-      cleanHeader,
-      /\bsecrets\b(?:\.|\[|\s*\))/i,
-      `${file} must not reference secrets before jobs:`,
+      cleanBody,
+      WHOLE_SECRETS,
+      `${id} must read each secret by its name`,
     );
-    for (const [name, { body }] of Object.entries(workflowJobs(file))) {
-      const id = `${file}:${name}`;
-      const cleanBody = body.replace(/^[ \t]*#.*\n?/gm, '');
-      assert.doesNotMatch(
-        cleanBody,
-        WHOLE_SECRETS,
-        `${id} must not reference the whole secrets context`,
+    if (INHERIT.test(body))
+      assert.ok(
+        INHERIT_ALLOWED.has(id),
+        `${id} passes every secret with secrets: inherit`,
       );
-      if (INHERIT.test(body)) {
-        assert.ok(
-          INHERIT_ALLOWED.has(id),
-          `${id} passes every secret with secrets: inherit`,
-        );
-      }
-      if (!RELEASE_SECRET.test(cleanBody)) continue;
+    const names = readSecrets(cleanBody);
+    if (names.some(name => RELEASE_SECRET.test(name)))
       assert.match(
         body,
         RELEASE_ENV,
         `${id} reads a release secret outside environment: release`,
       );
-      secretReadsByJob[id] = readSecrets(cleanBody);
-    }
+    return names;
+  };
+  /** The names each job reads, for every job that reads any. */
+  const readsByJob = bodies =>
+    Object.fromEntries(
+      Object.entries(bodies)
+        .map(([id, body]) => [id, checkedReads(id, body)])
+        .filter(([, names]) => names.length > 0),
+    );
+
+  const bodies = {};
+  for (const file of WORKFLOWS) {
+    const raw = text(file);
+    const jobsIndex = raw.indexOf('\njobs:\n');
+    const header = jobsIndex >= 0 ? raw.slice(0, jobsIndex) : raw;
+    const cleanHeader = header.replace(/^[ \t]*#.*\n?/gm, '');
+    for (const read of [WHOLE_SECRETS, NAMED_SECRET])
+      assert.doesNotMatch(
+        cleanHeader,
+        read,
+        `${file} must not reference secrets before jobs:`,
+      );
+    for (const [name, { body }] of Object.entries(workflowJobs(file)))
+      bodies[`${file}:${name}`] = body;
   }
-  assert.deepEqual(secretReadsByJob, {
+  // Every job of the repository that reads a secret, a release's or not:
+  // `secrets: inherit` offers all of them to every job of image-deploy.yml and
+  // chart-deploy.yml, the anonymous read-backs included.
+  const SECRET_READS = {
     'chart-deploy.yml:chart-deploy': ['DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME'],
+    'gitee-sync.yml:build': ['SSH_PRIVATE_KEY'],
     'image-deploy.yml:image-deploy': [
       'ALIYUN_CR_TOKEN',
       'ALIYUN_CR_USERNAME',
@@ -1137,7 +1190,18 @@ test('every release publishing secret is scoped to the release environment and p
       'SIGNING_PASSWORD',
       'SIGNING_SECRETKEY',
     ],
+    'renovate.yml:renovate': ['RENOVATE_TOKEN'],
+  };
+  assert.deepEqual(readsByJob(bodies), SECRET_READS);
+  // A job that reads only a secret no release publishes with is not passed over.
+  const imageCheck = 'image-deploy.yml:image-check';
+  assert.ok(bodies[imageCheck], `no job ${imageCheck}`);
+  const planted = readsByJob({
+    ...bodies,
+    [imageCheck]: `${bodies[imageCheck]}    env:\n      TOKEN: \${{ secrets.RENOVATE_TOKEN }}\n`,
   });
+  assert.deepEqual(planted[imageCheck], ['RENOVATE_TOKEN']);
+  assert.notDeepEqual(planted, SECRET_READS);
 
   // Called release workflows take no workflow_call.secrets declarations: their push jobs
   // read their pinned credentials directly from `environment: release` via `secrets: inherit`.
