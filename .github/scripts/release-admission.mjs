@@ -752,6 +752,17 @@ export function requirePatrol(patrols, commits, now) {
   );
 }
 
+/** Actor login of the workflow runs that nightly.yml dispatches on main. */
+export const NIGHTLY_ACTOR = 'github-actions[bot]';
+
+/**
+ * Keeps only runs dispatched by `nightly.yml` (`github-actions[bot]`).
+ * Filtered client-side because GitHub's `actor=github-actions[bot]` query
+ * parameter intermittently drops days of recent runs from its index.
+ */
+export const nightlyRuns = runs =>
+  runs.filter(run => run?.actor?.login === NIGHTLY_ACTOR);
+
 /**
  * No commit of main has waited two days for a nightly run to finish. Whether
  * that run passed is not asked here. `runs` are those nightly.yml started on
@@ -956,10 +967,12 @@ export async function admit({
   if (kind === 'x.Y.0') {
     await ask('the nightly', async () => {
       const asked = async () => {
+        // Omit `&actor=github-actions[bot]` from the query and filter client-side:
+        // GitHub's server-side actor index intermittently stalls days behind.
         const { workflow_runs: runs } = await json(
-          `repos/${repo}/actions/runs?branch=main&event=workflow_dispatch&status=completed&actor=github-actions%5Bbot%5D&per_page=20`,
+          `repos/${repo}/actions/runs?branch=main&event=workflow_dispatch&status=completed&per_page=100`,
         );
-        requireNightly(runs, commitsOfMain(), now());
+        requireNightly(nightlyRuns(runs), commitsOfMain(), now());
       };
       // GitHub's first answer now and then lacks the runs of the last days.
       await asked().catch(() => sleep(30_000).then(asked));
