@@ -72,6 +72,7 @@ import me.ahoo.wow.spi.transport.PartitionedSource
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -92,6 +93,36 @@ class FailingLoopsTest : NodeHealthFixtures() {
 
     private fun failWhileDown() {
         if (down.get()) throw StorageUnavailableException("The store fails its calls.")
+    }
+
+    @Test
+    fun `reading failingLoops while the sole failing loop recovers concurrently never throws`() {
+        val report = LoopReport.open(fatals.contextOf(Component.NODE, "worker"), "scan")
+        val done = AtomicBoolean(false)
+        val failure = AtomicReference<Throwable?>(null)
+        val writer = Thread {
+            try {
+                repeat(1_000_000) {
+                    fatals.loopFailing(report)
+                    fatals.loopWorks(report)
+                }
+            } catch (error: Throwable) {
+                failure.compareAndSet(null, error)
+            } finally {
+                done.set(true)
+            }
+        }
+        writer.start()
+        try {
+            while (!done.get() && failure.get() == null) {
+                if (fatals.failingLoops.size > 1) {
+                    failure.compareAndSet(null, IllegalStateException("Expected at most one failing loop."))
+                }
+            }
+        } finally {
+            writer.join(10_000)
+        }
+        failure.get().assert().isNull()
     }
 
     @Test

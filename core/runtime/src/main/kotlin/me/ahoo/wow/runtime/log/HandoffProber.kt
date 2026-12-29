@@ -125,7 +125,7 @@ internal class HandoffProber(
         try {
             while (tails.isNotEmpty()) {
                 delay(options.probeInterval / 2)
-                val open = tails.toList()
+                val open = ArrayList(tails)
                 if (open.isEmpty()) break
                 // A backstop that could not run, the probe or its read failing, is due again at the next round.
                 if (round(open, backstop.elapsedNow() >= options.backstopInterval)) backstop = time.markNow()

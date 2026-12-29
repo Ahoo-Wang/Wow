@@ -377,7 +377,7 @@ class Executor(
         }
         logger.warn {
             "The executor closes with ${inFlight.get()} commands still in flight, in ${lanes.size} lanes: " +
-                lanes.keys.take(LOGGED_LANES).joinToString() + if (lanes.size > LOGGED_LANES) ", ..." else ""
+                ArrayList(lanes.keys).take(LOGGED_LANES).joinToString() + if (lanes.size > LOGGED_LANES) ", ..." else ""
         }
         return false
     }

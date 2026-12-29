@@ -32,6 +32,9 @@ import me.ahoo.wow.spi.observation.Observer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -224,4 +227,46 @@ class NodeFatalsTest {
             }.join()
             eventually { fatals.count == 2 }
         }
+
+    @Test
+    fun `unlistening a listener while the first fatal error notifies another should skip the removed listener`() {
+        val seen = ArrayList<String>()
+        lateinit var second: (NodeFatal) -> Unit
+        second = { seen += "second" }
+        fatals.listen {
+            seen += "first"
+            fatals.unlisten(second)
+        }
+        fatals.listen(second)
+
+        fatals.record(Component.EXECUTOR, "shop", OutOfMemoryError("heap"))
+
+        seen.assert().containsExactly("first")
+        fatals.listenerCount.assert().isZero()
+    }
+
+    @Test
+    fun `recording the first fatal error while the sole listener unlistens concurrently never throws`() {
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            repeat(200) {
+                val listener: (NodeFatal) -> Unit = {}
+                lateinit var fresh: NodeFatals
+                var removing: Future<*>? = null
+                val releaseOnObserve = object : Observer {
+                    override fun observed(event: ObservedEvent) {
+                        // Fires immediately before NodeFatals copies listeners to notify them.
+                        removing = executor.submit { fresh.unlisten(listener) }
+                    }
+                }
+                fresh = NodeFatals("node-race", releaseOnObserve, clockOf { 1_000 })
+                fresh.listen(listener)
+                fresh.record(Component.EXECUTOR, "shop", OutOfMemoryError("heap"))
+                checkNotNull(removing).get(5, TimeUnit.SECONDS)
+                fresh.isFatal.assert().isTrue()
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
 }

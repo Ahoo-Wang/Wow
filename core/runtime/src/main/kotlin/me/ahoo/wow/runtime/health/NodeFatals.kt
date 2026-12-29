@@ -95,7 +95,7 @@ class NodeFatals(
     private val failing: MutableSet<LoopReport> = ConcurrentHashMap.newKeySet()
 
     /** The reports of the node's loops whose last round failed; a loop that works holds none. */
-    internal val failingLoops: List<LoopReport> get() = failing.toList()
+    internal val failingLoops: List<LoopReport> get() = ArrayList(failing)
 
     /** Keeps [report], whose loop's last round failed, until one works or the loop stops ([loopWorks]). */
     internal fun loopFailing(report: LoopReport) {
@@ -159,7 +159,7 @@ class NodeFatals(
         }
         quietly { observer.observed(ObservedEvent.Fatal(component, name, fatal.error)) }
         if (isFirst) {
-            listeners.toList().forEach { listener -> if (listeners.remove(listener)) tell(listener, fatal) }
+            ArrayList(listeners).forEach { listener -> if (listeners.remove(listener)) tell(listener, fatal) }
         }
     }
 

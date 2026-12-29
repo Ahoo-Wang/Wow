@@ -415,7 +415,7 @@ class SubscriptionRuntime internal constructor(
         running = null
         run.restarting.clear()
         try {
-            halts.halt(run.partitions.values.toList())
+            halts.halt(ArrayList(run.partitions.values))
         } finally {
             try {
                 run.stopping.values.forEach { it.join() }

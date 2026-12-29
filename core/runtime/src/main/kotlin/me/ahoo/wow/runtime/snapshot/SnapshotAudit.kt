@@ -115,7 +115,7 @@ internal class SnapshotAudit(
 
     private suspend fun round() {
         val failures = RoundFailures()
-        pending.keys.toList().forEach { (store, type) -> failures.attempt("$type in $store") { audit(store, type) } }
+        ArrayList(pending.keys).forEach { (store, type) -> failures.attempt("$type in $store") { audit(store, type) } }
         failures.throwAll()
     }
 

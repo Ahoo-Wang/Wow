@@ -72,12 +72,15 @@ class IntakeRecreatedParkingTest {
     @Volatile
     private var failing = setOf<String>()
 
-    /** What the ledger was asked of [ref]'s entry, in order: `read`, `resolve` and `park`. */
+    /**
+     * What the ledger was asked of [ref]'s entry, in order: `read`, `resolve`, `park`, which an entry there refuses, and
+     * `replace` once A's entry gave way to B's in one write.
+     */
     private val calls = CopyOnWriteArrayList<String>()
 
-    /** Run once right after the next resolve of [ref]'s entry: a test holds the park that follows it there. */
+    /** Run once right before the write that replaces A's entry, read by then, by B's: a test holds the park there. */
     @Volatile
-    private var afterResolve: (suspend () -> Unit)? = null
+    private var beforeReplace: (suspend () -> Unit)? = null
 
     private val ledger = object : FailureLedger by inner {
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
@@ -87,16 +90,18 @@ class IntakeRecreatedParkingTest {
             inner.row(subscription, ref).also { if (ref == this@IntakeRecreatedParkingTest.ref) calls += "read" }
 
         override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+            val overEarlier = before?.fromIncarnation == A && after?.fromIncarnation == B
+            if (overEarlier) {
+                beforeReplace?.let { hold ->
+                    beforeReplace = null
+                    hold()
+                }
+            }
             val ok = inner.replace(before, after)
             when {
                 before == null && after != null -> if (after.ref == ref) calls += "park"
-                before != null && after == null -> {
-                    calls += "resolve"
-                    afterResolve?.let { hold ->
-                        afterResolve = null
-                        hold()
-                    }
-                }
+                before != null && after == null -> calls += "resolve"
+                ok && overEarlier -> calls += "replace"
             }
             return ok
         }
@@ -155,6 +160,12 @@ class IntakeRecreatedParkingTest {
     private fun elsewhere() =
         ParkedAggregate.of(ID, ref, partition, 1, "elsewhere", System.currentTimeMillis(), 0, fromIncarnation = B)
 
+    /** Another node of incarnation B puts its own parking in the place of A's entry. */
+    private suspend fun replacedElsewhere() {
+        inner.parked(ID, ref)?.let { ParkedAggregates(inner).resolve(it.token) }
+        ParkedAggregates(inner).park(elsewhere())
+    }
+
     private suspend fun parked(): ParkedAggregate? = inner.parked(ID, ref)
 
     /** c-1 parked in incarnation A, read by an intake stopped since, as the topic is deleted and created again. */
@@ -175,8 +186,8 @@ class IntakeRecreatedParkingTest {
         val inB = intake(b, B, options)
         failing = setOf("c-2")
         send(b, "c-2", "c-3")
-        // c-2's park written, in A and in B: the ledger then holds the parking of B, not the entry of A.
-        eventually { calls.count { it == "park" } >= 2 }
+        // c-2's park written over the entry of A: the ledger then holds the parking of B.
+        eventually { "replace" in calls }
         parked()!!.fromIncarnation.assert().isEqualTo(B)
         return b to inB
     }
@@ -191,10 +202,11 @@ class IntakeRecreatedParkingTest {
         entry.fromVersion.assert().isEqualTo(1)
         entry.fromPosition.assert().isEqualTo(0L)
         entry.reason.assert().doesNotContain("earlier incarnation")
+        // The warning comes once the write is answered, and the notice after it.
+        eventually { notices.any { it.entry.fromIncarnation == B } }
         warnings.messages.single { "is replaced" in it }.assert()
             .contains(ref.toString()).contains("incarnation $B of").contains("earlier incarnation $A")
             .contains("what it held back of that topic went with it")
-        eventually { notices.any { it.entry.fromIncarnation == B } }
         notices.single { it.entry.fromIncarnation == B }.kind.assert().isEqualTo(ParkedNotice.Kind.PARKED)
         handled.assert().isEmpty()
 
@@ -254,20 +266,23 @@ class IntakeRecreatedParkingTest {
     }
 
     @Test
-    fun `another writer's park landing between the earlier entry's resolve and this park is kept, nothing lost`(): Unit =
+    fun `another writer's park landing between this park's read of the earlier entry and its write is kept, nothing lost`(): Unit =
         runBlocking {
             parkedInA()
-            // Between the resolve and the park, another writer parks the aggregate, as an earlier owner would.
-            afterResolve = { ParkedAggregates(inner).park(elsewhere()) }
+            beforeReplace = { replacedElsewhere() }
 
             val b = topic()
             val inB = intake(b, B)
             failing = setOf("c-2")
             send(b, "c-2", "c-3")
-            eventually { calls.count { it == "park" } == 2 }
-            // A source that tells incarnations reads the entry before parking; in B, it found A's to resolve.
-            calls.filter { it != "read" }.assert().containsExactly("park", "resolve", "park")
-            calls.count { it == "read" }.assert().isGreaterThanOrEqualTo(3)
+            // c-2's park ended, refused, and c-3 is held back too: the checkpoint is past both.
+            eventually {
+                (checkpoints.loadCheckpoint(CheckpointGroup.of(testLeaseGroup("stock"), B), NAME, partition)?.position ?: 0L) == 2L
+            }
+            // It met A's entry and lost the race for it: it replaced none, and says so of none.
+            (beforeReplace == null).assert().isTrue()
+            calls.filter { it != "read" }.assert().containsExactly("park", "park")
+            warnings.messages.filter { "is replaced" in it }.assert().isEmpty()
 
             // Its entry stays; the aggregate is held back all the same, and a retry takes what it held back in order.
             parked()!!.reason.assert().isEqualTo("elsewhere")
@@ -282,17 +297,13 @@ class IntakeRecreatedParkingTest {
         val b = topic()
         val inB = intake(b, B)
         // Another node of this incarnation replaced A's entry with its own parking first.
-        onFailure = {
-            inner.parked(ID, ref)?.let { ParkedAggregates(inner).resolve(it.token) }
-            ParkedAggregates(inner).park(elsewhere())
-        }
+        onFailure = { replacedElsewhere() }
         failing = setOf("c-2")
         send(b, "c-2", "c-3")
         eventually { calls.count { it == "park" } == 2 }
 
         // Not another incarnation's: the park leaves it, holding the aggregate back from where it names.
         calls.filter { it != "read" }.assert().containsExactly("park", "park")
-        calls.count { it == "read" }.assert().isGreaterThanOrEqualTo(2)
         parked()!!.reason.assert().isEqualTo("elsewhere")
         failing = emptySet()
         inB.retry(NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
@@ -300,30 +311,30 @@ class IntakeRecreatedParkingTest {
     }
 
     @Test
-    fun `a stop between the earlier entry's resolve and this park leaves the record for the next start to park`(): Unit =
+    fun `a stop before the write over the earlier entry leaves that entry, and the record for the next start to park`(): Unit =
         runBlocking {
             parkedInA()
-            val resolved = CompletableDeferred<Unit>()
-            afterResolve = {
-                resolved.complete(Unit)
+            val reached = CompletableDeferred<Unit>()
+            beforeReplace = {
+                reached.complete(Unit)
                 awaitCancellation()
             }
             val b = topic()
             val inB = intake(b, B)
             failing = setOf("c-2")
             send(b, "c-2")
-            // Bounded: a park that resolves nothing first (as on main) never reaches the gate.
-            withTimeout(10.seconds) { resolved.await() }
+            // Bounded: a park that does not write over the earlier entry never reaches the gate.
+            withTimeout(10.seconds) { reached.await() }
 
-            // Stopped between the two: the earlier entry is gone, this one is not parked, and c-2 was neither handled
-            // nor parked, so the checkpoint is still before it.
+            // Stopped before the write: the ledger still shows the earlier entry, and c-2 was neither handled nor
+            // parked, so the checkpoint is still before it.
             inB.stop()
-            parked().assert().isNull()
+            parked()!!.fromIncarnation.assert().isEqualTo(A)
             (checkpoints.loadCheckpoint(CheckpointGroup.of(testLeaseGroup("stock"), B), NAME, partition)?.position ?: 0L).assert().isEqualTo(
                 0L
             )
 
-            // The next start reads c-2 again, and parks it with no earlier entry left.
+            // The next start reads c-2 again, and parks it over the earlier entry.
             val restarted = intake(b, B)
             eventually { parked()?.fromIncarnation == B }
             send(b, "c-3")

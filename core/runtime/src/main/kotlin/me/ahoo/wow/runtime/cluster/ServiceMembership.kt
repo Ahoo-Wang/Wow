@@ -264,7 +264,7 @@ class ServiceMembership(
         if (heartbeatsEnded) {
             return
         }
-        val groups = joined.keys - stuckGroups
+        val groups = joined.keys.filterNotTo(LinkedHashSet()) { it in stuckGroups }
         if (groups.isEmpty() && joined.isNotEmpty()) {
             if (listed != null) {
                 leases.leave(service, node)
