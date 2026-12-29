@@ -21,7 +21,8 @@ import kotlin.time.Duration
 /**
  * The snapshot table of [type] in [store] whose rebuild this node leaves to a node of a newer release: it holds
  * [incomplete] snapshots whose events have the [fields] this node's classes do not know, each named
- * `Event:Class.field`, or [MANY] once there were more than [MAX_FIELDS]. This node tries again after [wait].
+ * `Event:Class.field`, or [MANY] once there were more than [MAX_FIELDS]. This node tries again after [wait], and has
+ * kept leaving the table alone for [stuckFor] without it settling.
  */
 @InternalWowApi
 data class LeftAloneTable(
@@ -30,6 +31,7 @@ data class LeftAloneTable(
     val incomplete: Int,
     val fields: Set<String>,
     val wait: Duration,
+    val stuckFor: Duration = wait,
 ) {
     @InternalWowApi
     companion object {
@@ -66,11 +68,18 @@ internal class LeftOutFieldCollector {
     }
 
     companion object {
-        /** [fields] as a line of the log names them. */
-        fun formatForLog(fields: Set<String>): String = if (fields == LeftAloneTable.MANY) {
-            "more than ${LeftAloneTable.MAX_FIELDS} fields (*)"
-        } else {
-            fields.joinToString(", ")
+        /** The left-out fields a repeated log line names at most. */
+        const val LOG_FIELDS: Int = 5
+
+        /** [fields] as a line of the log names them, bounded to [LOG_FIELDS] names. */
+        fun formatForLog(fields: Set<String>, moreHint: String = ""): String = when {
+            fields == LeftAloneTable.MANY -> "more than ${LeftAloneTable.MAX_FIELDS} fields (*)"
+            fields.size <= LOG_FIELDS -> fields.sorted().joinToString(", ")
+            else -> {
+                val shown = fields.sorted().take(LOG_FIELDS).joinToString(", ")
+                val rest = fields.size - LOG_FIELDS
+                "$shown, and $rest more$moreHint"
+            }
         }
     }
 }

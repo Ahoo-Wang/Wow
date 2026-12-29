@@ -166,4 +166,38 @@ class IncompleteSnapshotMetricsTest {
             node.stop()
         }
     }
+
+    @Test
+    fun `wow snapshot incomplete gauge should be removed when the node stops`(): Unit = runBlocking {
+        val telemetry = Telemetry()
+        val codec = EventCodec()
+        val log = InMemoryEventLog(partitions = 1)
+        val snapshots = InMemorySnapshotStore()
+        val olderModel = orderModel()
+        val node = nodeFor(log, snapshots, olderModel)
+        val sampler = NodeSampler(node)
+        val metrics = NodeMetrics(node, telemetry.meters, sampler)
+        try {
+            node.start()
+            val ref = ORDER.ref("t", "o-stop")
+            Kernel(log, codec).execute(newerModel, Command("c-stop", "r-stop", ref, PlaceWithNote(3, "vip")))
+            val maintenance = checkNotNull(node.context(SALES).snapshotMaintenance)
+            val epoch = snapshots.table(ORDER)?.epoch ?: 1
+            snapshots.save(snapshotFor(log, codec, olderModel, ref, epoch)).written.assert().isTrue()
+            snapshots.markStale(ref).assert().isTrue()
+            val tableBefore = checkNotNull(snapshots.table(ORDER))
+            snapshots.replace(ORDER, tableBefore, tableBefore.marked()).assert().isTrue()
+
+            maintenance.maintain()
+            metrics.sample()
+            telemetry.meters.find(WowMetrics.SNAPSHOT_INCOMPLETE.name).gauges().assert().hasSize(1)
+
+            node.stop()
+            metrics.sample()
+            telemetry.meters.find(WowMetrics.SNAPSHOT_INCOMPLETE.name).gauges().assert().isEmpty()
+        } finally {
+            sampler.close()
+            node.stop()
+        }
+    }
 }

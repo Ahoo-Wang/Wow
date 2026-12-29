@@ -139,7 +139,7 @@ outline: deep
 节点的类不认识已存事件的某个字段时，会略过它计算状态，并把快照标为不完整。只有认识该字段的节点才会重写它，在此之前快照表一直处于重建中（`Wow-Freshness: rebuilding`）。滚动升级期间，新版本节点会自动完成重写。全量回滚之后，或导入的字段没有任何版本读取时，没有节点能重写，三个信号会一直存在：
 
 - `wow.snapshot.incomplete > 0`：按聚合与存储统计这样的快照。
-- `maintenance` 健康在本节点两次尝试之间的等待达到 15 分钟后变为 `DEGRADED`，并在 `fields` 中列出不认识的字段，各写作 `<Event>:<class>.<field>`。
+- `maintenance` 健康在本节点持续将该表留置满 15 分钟仍未收尾后变为 `DEGRADED`，并在 `fields` 中列出不认识的字段，各写作 `<Event>:<class>.<field>`。
 - 节点日志重复打印 `The rebuild of … leaves … snapshots to a node of a newer release`，写明同样的字段，此后为 `WARN` 级别。
 
 事件日志仍保有每个值。先在该类型的已存事件中核对所列的每个字段是否存有非空值，再决定：

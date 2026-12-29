@@ -47,6 +47,7 @@ import me.ahoo.wow.runtime.node.NODE_SERVICE
 import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.fastNodeOptions
+import me.ahoo.wow.runtime.snapshot.LeftAloneTable
 import me.ahoo.wow.runtime.snapshot.LogProgress
 import me.ahoo.wow.runtime.snapshot.RebuildWaits
 import me.ahoo.wow.runtime.snapshot.RebuiltSnapshots
@@ -64,8 +65,9 @@ import kotlin.time.TestTimeSource
 
 /**
  * The `maintenance` component of a node's health ([MaintenanceHealth]): stays `UP` during normal short rolling-upgrade
- * waits below [RebuildWaits.LONGEST], turns `DEGRADED` once a table's wait reaches [RebuildWaits.LONGEST], never turns
- * `DOWN`, never affects readiness, collapses overflowed field lists to `"many"`, and clears once sealed.
+ * windows below [RebuildWaits.LONGEST], turns `DEGRADED` once stuck for at least [RebuildWaits.LONGEST] even when
+ * interim tries rewrite rows (resetting backoff to 1m), never turns `DOWN`, never affects readiness, collapses >128
+ * field lists to `"many"`, and clears once sealed.
  */
 class MaintenanceHealthTest {
     data class Placed(val amount: Int)
@@ -134,6 +136,16 @@ class MaintenanceHealthTest {
             time = time,
         )
 
+        suspend fun seedIncomplete(id: String) {
+            val ref = type.ref("t", id)
+            Kernel(log, codec).execute(newer, Command("c-$id", "r-$id", ref, Place(10, 3)))
+            val incomplete = checkNotNull(RebuiltSnapshots(Kernel(log, codec), codec, log).recordOf(older, ref))
+            val epoch = snapshots.table(type)?.epoch ?: 1
+            snapshots.save(incomplete.copyWith(epoch = epoch)).written.assert().isTrue()
+            snapshots.markStale(ref).assert().isTrue()
+            SnapshotTableMarks.markTable(snapshots, type).assert().isNotNull()
+        }
+
         suspend fun advanceToLongest() {
             listOf(1.minutes, 2.minutes, 4.minutes, 8.minutes).forEach { wait ->
                 MaintenanceHealth.of(maintenance.leftAlone()).status.assert().isEqualTo(HealthStatus.UP)
@@ -196,34 +208,38 @@ class MaintenanceHealthTest {
     }
 
     @Test
-    fun `maintenance should stay UP below LONGEST, turn DEGRADED at LONGEST with details, and recover on seal`():
+    fun `maintenance turns DEGRADED at LONGEST, stays DEGRADED when a fixable row rewrites, and recovers on seal`():
         Unit = runBlocking {
         val h = MaintenanceHarness()
         h.maintenance.prepare()
+        h.seedIncomplete("o-1")
         val ref = type.ref("t", "o-1")
-        Kernel(h.log, h.codec).execute(newer, Command("c-1", "r-1", ref, Place(10, 3)))
-        val incomplete = checkNotNull(RebuiltSnapshots(Kernel(h.log, h.codec), h.codec, h.log).recordOf(older, ref))
         val epoch = h.snapshots.table(type)?.epoch ?: 1
-        h.snapshots.save(incomplete.copyWith(epoch = epoch)).written.assert().isTrue()
-        h.snapshots.markStale(ref).assert().isTrue()
-        SnapshotTableMarks.markTable(h.snapshots, type).assert().isNotNull()
 
         h.maintenance.maintain()
-        h.maintenance.leftAlone().single().wait.assert().isEqualTo(RebuildWaits.FIRST)
-
-        // UP for 1m, 2m, 4m, 8m; DEGRADED once wait reaches 15m (LONGEST).
         h.advanceToLongest()
-        h.maintenance.leftAlone().single().wait.assert().isEqualTo(RebuildWaits.LONGEST)
 
         val maintHealth = MaintenanceHealth.of(h.maintenance.leftAlone())
         maintHealth.status.assert().isEqualTo(HealthStatus.DEGRADED)
         val entry = maintHealth.component("${SnapshotTargets.DEFAULT_STORE}/${type.context}.${type.name}")!!
-        entry.status.assert().isEqualTo(HealthStatus.DEGRADED)
         entry.details["store"].assert().isEqualTo(SnapshotTargets.DEFAULT_STORE)
         entry.details["type"].assert().isEqualTo("shop.order")
         entry.details["incomplete"].assert().isEqualTo(1)
         entry.details["fields"].assert().isEqualTo(listOf("OrderPlaced:${Placed::class.java.name}.discount"))
+        (entry.details["stuckMillis"] as Long).assert().isGreaterThanOrEqualTo(RebuildWaits.LONGEST.inWholeMilliseconds)
         entry.details["waitMillis"].assert().isEqualTo(RebuildWaits.LONGEST.inWholeMilliseconds)
+
+        // Marking a fixable row stale causes scan.rewrote=true (resetting wait to 1m), yet health stays DEGRADED.
+        val fixable = type.ref("t", "fixable")
+        Kernel(h.log, h.codec).execute(older, Command("c-fix", "r-fix", fixable, Place(10, 0)))
+        val fixSnap = checkNotNull(RebuiltSnapshots(Kernel(h.log, h.codec), h.codec, h.log).recordOf(older, fixable))
+            .copyWith(epoch = epoch)
+        h.snapshots.save(fixSnap).written.assert().isTrue()
+        h.snapshots.markStale(fixable).assert().isTrue()
+        h.time += RebuildWaits.LONGEST + 1.seconds
+        h.maintenance.maintain()
+        h.maintenance.leftAlone().single().wait.assert().isEqualTo(RebuildWaits.FIRST)
+        MaintenanceHealth.of(h.maintenance.leftAlone()).status.assert().isEqualTo(HealthStatus.DEGRADED)
 
         // Seal the table with a whole snapshot and verify health returns to UP.
         val whole = checkNotNull(RebuiltSnapshots(Kernel(h.log, h.codec), h.codec, h.log).recordOf(newer, ref))
@@ -233,14 +249,48 @@ class MaintenanceHealthTest {
         h.snapshots.replace(type, current, current.finished()).assert().isTrue()
 
         h.maintenance.maintain()
-        val recovered = MaintenanceHealth.of(h.maintenance.leftAlone())
-        recovered.status.assert().isEqualTo(HealthStatus.UP)
-        recovered.components.assert().isEmpty()
+        MaintenanceHealth.of(h.maintenance.leftAlone()).status.assert().isEqualTo(HealthStatus.UP)
     }
 
     @Test
-    fun `maintenance health should report many when more than 128 left-out fields are encountered`(): Unit =
+    fun `maintenance still reaches DEGRADED when an incomplete row lags behind the log on every try`(): Unit =
         runBlocking {
+            val h = MaintenanceHarness()
+            h.maintenance.prepare()
+            h.seedIncomplete("o-lag")
+            val ref = type.ref("t", "o-lag")
+
+            h.maintenance.maintain()
+            // Every minute, commit a new event so the incomplete row rewrites (WRITTEN_INCOMPLETE -> wait stays 1m).
+            repeat(15) { i ->
+                Kernel(h.log, h.codec).execute(newer, Command("c-lag-$i", "r-lag-$i", ref, Place(10, 3)))
+                h.time += RebuildWaits.FIRST + 1.seconds
+                h.maintenance.maintain()
+                h.maintenance.leftAlone().single().wait.assert().isEqualTo(RebuildWaits.FIRST)
+            }
+
+            val maintHealth = MaintenanceHealth.of(h.maintenance.leftAlone())
+            maintHealth.status.assert().isEqualTo(HealthStatus.DEGRADED)
+            val entry = maintHealth.components.single()
+            entry.details["waitMillis"].assert().isEqualTo(RebuildWaits.FIRST.inWholeMilliseconds)
+            (entry.details["stuckMillis"] as Long).assert()
+                .isGreaterThanOrEqualTo(RebuildWaits.LONGEST.inWholeMilliseconds)
+        }
+
+    @Test
+    fun `maintenance health reports sorted fields and collapses more than 128 fields to many`(): Unit =
+        runBlocking {
+            val unsorted = LeftAloneTable(
+                SnapshotTargets.DEFAULT_STORE,
+                type,
+                2,
+                linkedSetOf("E:C.z", "E:C.a"),
+                RebuildWaits.FIRST,
+                RebuildWaits.LONGEST,
+            )
+            MaintenanceHealth.of(listOf(unsorted)).components.single().details["fields"]
+                .assert().isEqualTo(listOf("E:C.a", "E:C.z"))
+
             val h = MaintenanceHarness()
             h.maintenance.prepare()
             val epoch = h.snapshots.table(type)?.epoch ?: 1

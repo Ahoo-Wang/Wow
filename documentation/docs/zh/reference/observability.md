@@ -143,7 +143,7 @@ tracer 名为 `me.ahoo.wow`，版本为 Wow 的版本。从到达的东西开始
 | `topics` | `wow.health.topics.*`：`required`；命令主题的分区数与日志不同时为 `DEGRADED`（从不 `DOWN`），并带 `partitions`、`expectedPartitions` 和 `since` |
 | `subscriptions` | `wow.health.subscriptions.*`：`lag-degraded-at`、`parked-degraded-at`；停滞的分区：订阅的 stalled-after（[配置](./configuration#wow-subscription)）；`catchUpWaitingPartitions`（有分区等待时才出现在组件与各订阅上）：正在排队等待追赶的分区数（订阅的 `max-catch-ups`），仅排队不会降级 |
 | `schedules` | 本节点持续重试未声明的 `SYSTEM` 或 `TENANT` 任务触发时为 `DEGRADED`（从不 `DOWN`，不计入就绪；`unknownJobs` 列 `<context>.<job>`） |
-| `maintenance` | 某张快照表的不完整快照只有更新版本的节点才能重写，本节点两次尝试之间已要等 15 分钟时为 `DEGRADED`（从不 `DOWN`，不计入就绪；`<store>/<context>.<aggregate>` 带 `store`、`type`、`incomplete`、`fields`、`waitMillis`） |
+| `maintenance` | 某张快照表的不完整快照只有更新版本的节点才能重写，本节点已持续将其留置满 15 分钟时为 `DEGRADED`（从不 `DOWN`，不计入就绪；`<store>/<context>.<aggregate>` 带 `store`、`type`、`incomplete`、`fields`、`stuckMillis`、`waitMillis`） |
 | `loops` | `wow.health.stores.*`：`down-after`、`window`；某个后台循环的每一轮都在失败时为 `DEGRADED`（从不 `DOWN`，不计入就绪；`<component>/<name>/<loop>` 带 `failingMillis`、`failures`、`lastError`） |
 | `sinks` | 节点运行 Sink 时出现；某个 Sink 未准备完成、有表的 `wow_catalog` 行未能写入，或被更新写入者替换的 `_state_flat` 视图缺少当前版本期望的列（不计入就绪检查）时为 `DEGRADED`（从不 `DOWN`） |
 | `executor` | `wow.health.executor.*`：`saturation` |

@@ -36,6 +36,8 @@ import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
@@ -71,12 +73,27 @@ internal class SnapshotRebuildLoop(
     /** The tables this node leaves alone for now, by store and aggregate type, for a node that can complete them. */
     private val waits = RebuildWaits<Pair<String, AggregateType>>(time)
 
+    /** What this node left in each of those tables when it last tried, with when it first left it alone. */
+    private class LeftAloneEntry(
+        val store: String,
+        val type: AggregateType,
+        val incomplete: Int,
+        val fields: Set<String>,
+        val wait: Duration,
+        val since: TimeMark,
+    ) {
+        fun toTable(): LeftAloneTable = LeftAloneTable(store, type, incomplete, fields, wait, since.elapsedNow())
+    }
+
     /** What this node left in each of those tables when it last tried. */
-    private val leftAlone = ConcurrentHashMap<Pair<String, AggregateType>, LeftAloneTable>()
+    private val leftAlone = ConcurrentHashMap<Pair<String, AggregateType>, LeftAloneEntry>()
 
     /** The tables this node leaves alone, by store and type, each until it is sealed, removed or claimed anew. */
-    fun leftAlone(): List<LeftAloneTable> =
-        leftAlone.values.sortedWith(compareBy({ it.store }, { it.type.context }, { it.type.name }))
+    fun leftAlone(): List<LeftAloneTable> {
+        val entries = ArrayList(leftAlone.values)
+        entries.sortWith(compareBy({ it.store }, { it.type.context }, { it.type.name }))
+        return entries.map(LeftAloneEntry::toTable)
+    }
 
     /** Clears locally held rebuild cursors and waits once the node stops and releases its rebuild leases. */
     fun clear() {
@@ -160,6 +177,7 @@ internal class SnapshotRebuildLoop(
 
             override suspend fun visit(claim: SnapshotTable, row: PendingSnapshot): Boolean {
                 if (row.tag.epoch > claim.epoch) {
+                    settled(store, type)
                     releaseLease = true
                     return false
                 }
@@ -184,6 +202,7 @@ internal class SnapshotRebuildLoop(
                     current.revision != model.stateRevision ||
                     current.accessSchema != accessSchema
                 ) {
+                    settled(store, type)
                     releaseLease = true
                     logger.info { "The rebuild of $type in $store stops: its table claim moved." }
                     return null
@@ -233,6 +252,7 @@ internal class SnapshotRebuildLoop(
                     latest.revision != model.stateRevision ||
                     latest.accessSchema != accessSchema
                 ) {
+                    settled(store, type)
                     releaseLease = true
                     return true
                 }
@@ -273,16 +293,23 @@ internal class SnapshotRebuildLoop(
     }
 
     private fun leaveAlone(store: String, type: AggregateType, scan: RebuildCursor) {
-        val wait = waits.wait(store to type, scan.rewrote)
+        val key = store to type
+        val wait = waits.wait(key, scan.rewrote)
         val fields = scan.fields()
-        leftAlone[store to type] = LeftAloneTable(store, type, scan.incomplete, fields, wait)
+        val since = leftAlone[key]?.since ?: time.markNow()
+        leftAlone[key] = LeftAloneEntry(store, type, scan.incomplete, fields, wait, since)
+        val listed = LeftOutFieldCollector.formatForLog(fields, moreHint = "; see maintenance health")
         val told = {
             "The rebuild of $type in $store leaves ${scan.incomplete} snapshots to a node of a newer release: their " +
-                "events hold fields this node's classes do not know (${LeftOutFieldCollector.formatForLog(fields)}). " +
+                "events hold fields this node's classes do not know ($listed). " +
                 "The table stays rebuilding meanwhile; this node tries again in $wait. Finish the upgrade; or, when " +
                 "no release is to read a field, name it in @JsonIgnoreProperties."
         }
-        if (wait == RebuildWaits.LONGEST) logger.warn(message = told) else logger.info(message = told)
+        if (wait == RebuildWaits.LONGEST || since.elapsedNow() >= RebuildWaits.LONGEST) {
+            logger.warn(message = told)
+        } else {
+            logger.info(message = told)
+        }
     }
 
     @Suppress("UNCHECKED_CAST")

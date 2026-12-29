@@ -30,7 +30,7 @@
 
 ### 少读了事件字段的快照自己写明，只有同样不读的节点接着用
 
-旧节点读不到新事件带默认值的新字段，状态不同，指纹一样。略过的字段记在指纹后，发布的也是；类点名放弃的，读时去掉。也略过每个的节点才从它开始，否则读日志。类不读这名就算略过；类说不清（如 Map）或事件有升级函数，要先略过一次。写下就标过时，由读得全的节点重写；读不全的，访问属性不同也不盖同版本里略得更少的，不收尾，让出租约，隔 1–15 分钟再试；`leftAlone()` 与 `wow.snapshot.incomplete` 报出，到 15 分钟 `maintenance` 为 `DEGRADED`。
+旧节点读不到新事件带默认值的新字段，状态不同、指纹一样。略过字段记在指纹后，发布亦然；类点名放弃的读时去掉。也略过每个的节点才从它开始，否则读日志。类不读此名即算略过；说不清（如 Map）或有升级函数则先略过一次。写下即标过时，由全读节点重写；读不全的不盖更全快照、不收尾、让租约，隔 1–15 分钟再试；`leftAlone()` 与 `wow.snapshot.incomplete` 报出，持续留置满 15 分钟 `maintenance` 为 `DEGRADED`。
 
 - 没取：事件一变就弃用快照，可加默认值字段本就兼容；旧节点不写快照，默认等待落空，新聚合查不到
 - 守住：`IncompleteSnapshotRebuildTest` `LeftOutFieldSnapshotTest` `ReadFieldsTest` `MaintenanceHealthTest` `IncompleteSnapshotMetricsTest`

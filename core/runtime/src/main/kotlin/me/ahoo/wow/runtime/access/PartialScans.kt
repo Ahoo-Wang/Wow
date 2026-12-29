@@ -76,12 +76,7 @@ internal class PartialScans(time: TimeSource) {
     fun done(type: AggregateType, walk: AccessWalk): Boolean = of(type, walk)?.done == true
 
     /** The scan of [walk], [type]'s, started at [first] unless one is under way; [first] lacks the fields [leftOut]. */
-    fun start(
-        type: AggregateType,
-        walk: AccessWalk,
-        first: AggregateRef,
-        leftOut: Set<String> = emptySet(),
-    ): PartialScan {
+    fun start(type: AggregateType, walk: AccessWalk, first: AggregateRef, leftOut: Set<String>): PartialScan {
         val scan = of(type, walk) ?: PartialScan(walk, first).also { scans[type] = it }
         scan.addFields(leftOut)
         return scan
@@ -110,10 +105,10 @@ internal class PartialScans(time: TimeSource) {
             } else {
                 "This node stamps the rest in $wait."
             }
-            "The access walk of $type leaves ${scan.first} (whose events hold fields this node's classes do not " +
-                "know: ${LeftOutFieldCollector.formatForLog(scan.fields())}) to a node of a newer release, and stays " +
-                "open for it. $next Finish the upgrade; or, when no release is to read a field, name it in " +
-                "@JsonIgnoreProperties."
+            "The access walk of $type leaves ${scan.first} and any later partial aggregates to a node of a newer " +
+                "release (their events hold fields this node's classes do not know: " +
+                "${LeftOutFieldCollector.formatForLog(scan.fields())}), and stays open for it. $next Finish the " +
+                "upgrade; or, when no release is to read a field, name it in @JsonIgnoreProperties."
         }
         if (wait == RebuildWaits.LONGEST) logger.warn(message = told) else logger.info(message = told)
     }

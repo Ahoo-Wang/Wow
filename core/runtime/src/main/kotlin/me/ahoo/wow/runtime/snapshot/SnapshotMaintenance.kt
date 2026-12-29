@@ -349,16 +349,12 @@ class SnapshotMaintenance(
         audit.stop()
         loop?.cancelAndJoin()
         loop = null
-        if (ownsMembership) {
-            membership.endHeartbeats()
-        }
+        rebuilds.clear()
+        if (ownsMembership) membership.endHeartbeats()
         stored.forEach { (store, types) ->
             types.forEach { type -> leases.release(rebuildGroup(store, type), 0, node) }
         }
-        rebuilds.clear()
-        if (ownsMembership) {
-            membership.leave()
-        }
+        if (ownsMembership) membership.leave()
     }
 
     /**
@@ -529,15 +525,17 @@ class SnapshotMaintenance(
             backfills.firstFill(store)
         }
 
-    /** Notes [type]'s [table] in [store], which is left alone no more once it is not this node's to rebuild. */
+    /** Notes [type]'s [table] in [store], clearing left-alone state when it settles, moves claim, or renews. */
     private fun recorded(store: String, type: AggregateType, table: SnapshotTable) {
+        val key = store to type
+        val previous = tables[key]
         val own = matchesModel(type, table)
-        epochs.learn(store to type, table.epoch, own)
-        tables.see(store to type, table)
-        if (!own || !table.rebuilding || table.removed) rebuilds.settled(store, type)
-        if (table.removed) {
-            generations.removed(store, type, table)
-        }
+        epochs.learn(key, table.epoch, own)
+        tables.see(key, table)
+        val advanced = previous != null && (table.epoch > previous.epoch || table.generation > previous.generation)
+        val rebuildingHere = own && table.rebuilding && !table.removed
+        if (!rebuildingHere || advanced) rebuilds.settled(store, type)
+        if (table.removed) generations.removed(store, type, table)
     }
 
     /** Marks [type]'s table in [store] backfilled at [generation]; null when removed or renewed. */

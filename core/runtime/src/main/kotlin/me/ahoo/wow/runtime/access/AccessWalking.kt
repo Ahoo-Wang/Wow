@@ -30,6 +30,7 @@ import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.replaying
+import me.ahoo.wow.runtime.snapshot.LeftOutFieldCollector
 import me.ahoo.wow.runtime.snapshot.LogProgress
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.subscription.RetryOutcome
@@ -398,8 +399,8 @@ class AccessWalking(
     private fun leftUnstamped(ref: AggregateRef, leftOut: Set<String>) {
         val message = {
             "The history of $ref keeps its access attributes: this node computes its state without the fields " +
-                "${leftOut.sorted().take(MAX_FIELDS)} of its events. A node that knows them stamps it; name a field no " +
-                "release is to read in @JsonIgnoreProperties."
+                "${leftOut.sorted().take(LeftOutFieldCollector.LOG_FIELDS)} of its events. A node that knows them " +
+                "stamps it; name a field no release is to read in @JsonIgnoreProperties."
         }
         if (partly.add(ref.type)) logger.warn(message) else logger.debug(message)
     }
@@ -579,8 +580,5 @@ class AccessWalking(
     @InternalWowApi
     companion object {
         private val logger = KotlinLogging.logger {}
-
-        /** The left-out fields a line names at most. */
-        private const val MAX_FIELDS = 5
     }
 }

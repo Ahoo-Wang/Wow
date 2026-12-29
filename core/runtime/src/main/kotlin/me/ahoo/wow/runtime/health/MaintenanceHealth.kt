@@ -20,9 +20,9 @@ import me.ahoo.wow.runtime.snapshot.RebuildWaits
 /**
  * The `maintenance` component of a node's health ([NodeHealth]): the snapshot tables whose rebuild this node keeps
  * leaving to a node of a newer release, their events holding fields its classes do not know ([LeftAloneTable]). A table
- * is listed, `DEGRADED`, once this node waits [RebuildWaits.LONGEST] between two tries; in a rolling upgrade the newer
- * node takes it in one of the shorter waits. `UP` with no entry otherwise; never `DOWN`, and never part of readiness or
- * liveness: the node serves meanwhile, and a restart teaches it no field.
+ * is listed, `DEGRADED`, once this node has kept leaving it alone for at least [RebuildWaits.LONGEST] without it
+ * settling; in a rolling upgrade the newer node seals it before then. `UP` with no entry otherwise; never `DOWN`, and
+ * never part of readiness or liveness: the node serves meanwhile, and a restart teaches it no field.
  */
 internal object MaintenanceHealth {
     fun of(node: ServiceNode): ComponentHealth =
@@ -30,7 +30,7 @@ internal object MaintenanceHealth {
 
     fun of(tables: Iterable<LeftAloneTable>): ComponentHealth {
         val stuck = tables
-            .filter { it.wait >= RebuildWaits.LONGEST }
+            .filter { it.stuckFor >= RebuildWaits.LONGEST }
             .sortedWith(compareBy({ it.store }, { it.type.context }, { it.type.name }))
         return ComponentHealth.of(NodeHealth.MAINTENANCE, stuck.map(::entry))
     }
@@ -44,7 +44,8 @@ internal object MaintenanceHealth {
                 "store" to table.store,
                 "type" to type,
                 "incomplete" to table.incomplete,
-                "fields" to if (table.fields == LeftAloneTable.MANY) "many" else table.fields.toList(),
+                "fields" to if (table.fields == LeftAloneTable.MANY) "many" else table.fields.sorted(),
+                "stuckMillis" to table.stuckFor.inWholeMilliseconds,
                 "waitMillis" to table.wait.inWholeMilliseconds,
             ),
         )
