@@ -49,7 +49,7 @@ Otherwise say this Skill does not apply and stop using it.
 | Ops Console, failure ledger, parked aggregate retry/skip, webhooks, subscription lag/pause/stall/rename/rewind, on-demand schedules, dropping unplanned query indexes | `references/ops-and-subscriptions.md` |
 | Rolling upgrades (`10.N` + `10.N+1`), snapshot `stateRevision` rebuilds, targeted rebuild requests, removed snapshot table `generation` renewal, access walks, projection replay, backups | `references/upgrades-and-rebuilds.md` |
 | Backend operations and store-specific troubleshooting: PostgreSQL, MongoDB (replica sets, sharding), Kafka (topics, partitions, command intake, offset gaps), ClickHouse, Elasticsearch | `references/backends-triage.md` |
-| Scaling, partition sizing, backpressure limits, Actuator health groups, fatal JVM errors, ended loops, Micrometer/OTel metrics, OTel Collector sizing, alerting | `references/scaling-and-observability.md` |
+| Scaling, partition sizing, backpressure limits, Actuator health groups, fatal JVM errors, ended loops, Micrometer/OTel metrics, OTel Collector sizing, alerting, `Wow-Freshness: behind` triage | `references/scaling-and-observability.md` |
 
 Load the one reference the job needs first, and a second only when the task spans both areas.
 
