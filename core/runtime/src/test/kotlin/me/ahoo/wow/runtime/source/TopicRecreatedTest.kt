@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.source
 
+import ch.qos.logback.classic.Level
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +25,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.fastOptions
+import me.ahoo.wow.runtime.health.LoopReport
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.SubscriptionWorker
 import me.ahoo.wow.runtime.subscription.eventually
@@ -393,7 +395,8 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
     @Test
     fun `a refresh that fails to read the topic tries again, and a topic created again without partitions yet waits`():
         Unit = runBlocking {
-        val warnings = warningsOf<TopicSubscriptions>()
+        val loopLogs = warningsOf<LoopReport>()
+        val subscriptionLogs = warningsOf<TopicSubscriptions>()
         reading(refresh = 20.milliseconds).also {
             it.start()
             it.awaitStarted()
@@ -401,8 +404,28 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
         write("o-1")
         eventually { handled.size == 1 }
         source.failing = true
-        eventually { warnings.messages.any { "failed to read the partitions or the incarnation" in it } }
+        val failingAsked = source.partitionsAsked.get()
+        eventually { source.partitionsAsked.get() >= failingAsked + 5 }
+        val refreshWarnings = loopLogs.events.filter {
+            it.level == Level.WARN && "partition refresh of $ORDER_TOPIC" in it.formattedMessage
+        }
+        refreshWarnings.size.assert().isEqualTo(1)
+        refreshWarnings.single().formattedMessage.assert()
+            .contains("read the partitions or the incarnation of $ORDER_TOPIC")
+        subscriptionLogs.events.filter {
+            it.level == Level.WARN && "failed to read the partitions or the incarnation" in it.formattedMessage
+        }.assert().isEmpty()
         source.failing = false
+        eventually {
+            loopLogs.events.any {
+                it.level == Level.INFO && "partition refresh of $ORDER_TOPIC" in it.formattedMessage
+            }
+        }
+        val refreshRecoveries = loopLogs.events.filter {
+            it.level == Level.INFO && "partition refresh of $ORDER_TOPIC" in it.formattedMessage
+        }
+        refreshRecoveries.size.assert().isEqualTo(1)
+        refreshRecoveries.single().formattedMessage.assert().contains("works again")
 
         // Created again, and its partitions not seen yet: the refresh waits for them.
         source.recreate(B, visible = false)
