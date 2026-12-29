@@ -14,8 +14,6 @@
 name: Example Docker Image Deploy
 on:
   push:
-    branches:
-      - v9
     # A release tag pushes `X.Y.Z` and `X.Y`, and `latest` when it is the
     # highest stable release (docker-latest.mjs). A pre-release tag
     # (`v9.2.0-rc.0`) pushes no image: an rc ships npm only
@@ -23,25 +21,6 @@ on:
     tags:
       - 'v*.*.*'
       - '!v*.*.*-*'
-    paths:
-      - '.github/workflows/example-deploy.yml'
-      - '.github/scripts/docker-latest.mjs'
-      - '.github/scripts/publish-npm.mjs'
-      - '.github/scripts/project-version.mjs'
-      - 'build.gradle.kts'
-      - 'settings.gradle.kts'
-      - 'gradle.properties'
-      - 'gradlew'
-      - 'gradle/**'
-      - 'config/**'
-      - 'wow-*/**'
-      - 'test/wow-mock/**'
-      - 'view-store/wow-view-store-api/**'
-      - 'view-store/wow-view-store-domain/**'
-      - 'view-store/wow-view-store-starter/**'
-      - 'example/example-api/**'
-      - 'example/example-domain/**'
-      - 'example/example-server/**'
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -51,6 +30,7 @@ jobs:
   example-docker-deploy:
     name: Push Docker image
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: read
       packages: write
