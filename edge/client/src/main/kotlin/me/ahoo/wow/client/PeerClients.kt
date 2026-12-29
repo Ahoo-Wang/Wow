@@ -28,10 +28,12 @@ import me.ahoo.wow.api.read.EventQueries
 import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Queries
+import me.ahoo.wow.api.read.StateView
 import me.ahoo.wow.api.read.SubscriptionQueries
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.api.read.TrustedQueries
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.config.bindingForm
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.config.peerContextKey
@@ -51,10 +53,17 @@ enum class PeerMode {
 }
 
 /**
- * The peer contexts the service reaches over HTTP (routing moved here from the host):
- * each context of [modes] by the client of its mode, [service] or [user]. Every context of [modes] must be a peer the contracts on the class path declare
- * ([contracts]), not one of the service's own, unless it is one of [described], the peers described by
- * their Manifest alone (`contract: manifest`), which no contract on the class path may declare.
+ * The peer contexts the service reaches over HTTP (routing moved here from the host), each by the client of its mode,
+ * [service] or [user]. Commands and reads are routed apart:
+ *
+ * - a **command** goes over HTTP only to a context of [modes], the entries of `wow.peers` ([reaches]): any other peer
+ *   takes it from its command topic;
+ * - a **read** has no topic to go to, so it goes over HTTP to every peer ([reads]): each context a contract on the
+ *   class path declares ([contracts]), listed or not, and each of [modes]. One not listed is read in [defaultMode].
+ *
+ * Every context of [modes] must be a peer the contracts on the class path declare, not one of the service's own, unless
+ * it is one of [described], the peers described by their Manifest alone (`contract: manifest`), which no contract on
+ * the class path may declare.
  */
 @InternalWowApi
 class PeerClients(
@@ -65,7 +74,7 @@ class PeerClients(
     contracts: Set<String>,
     private val service: Lazy<WowClient>,
     private val user: Lazy<WowClient>,
-    /** The mode of [client], the one the application uses directly. */
+    /** The mode of [client], the one the application uses directly, and of a peer [modes] does not list. */
     private val defaultMode: PeerMode,
     /**
      * The service's own name, the one its service-mode client states on a peer's internal port (`Wow-Service`): the
@@ -75,6 +84,8 @@ class PeerClients(
     val serviceName: String,
     /** The contexts of [modes] described by their Manifest alone. */
     val described: Set<String> = emptySet(),
+    /** The Manifests of the contracts on the class path, which name the aggregate of a state class ([stateTypeOf]). */
+    private val manifests: List<Manifest> = emptyList(),
 ) {
     init {
         val unknown = modes.keys.filterNot { it in described || it in contracts && it !in local }
@@ -104,17 +115,37 @@ class PeerClients(
         }
     }
 
-    /** The peer contexts reached over HTTP. */
+    /** The peer contexts commands go to over HTTP: the entries of `wow.peers`. */
     val contexts: Set<String> get() = modes.keys
+
+    /** Peer contexts read over HTTP: every peer declared by a class-path contract and every entry of `wow.peers`. */
+    val readContexts: Set<String> = modes.keys + (contracts - local)
+
+    /** The aggregates by their state classes; built for the first state class no [StateView] marks. */
+    private val models by lazy { PeerModels.of(manifests) }
 
     /** The client in [defaultMode]. */
     val client: WowClient get() = clientOf(defaultMode)
 
-    /** Whether [context] is reached over HTTP. */
+    /** Whether commands to [context] go over HTTP: `wow.peers` lists it. */
     fun reaches(context: String): Boolean = context in modes
 
-    /** The client of [context]'s mode; the default one for a context not reached over HTTP. */
+    /** Whether [context] is read over HTTP. */
+    fun reads(context: String): Boolean = context in readContexts
+
+    /** The client of [context]'s mode; the default one for a context `wow.peers` does not list. */
     fun clientOf(context: String): WowClient = clientOf(modes[context] ?: defaultMode)
+
+    /**
+     * The aggregate type whose state is of [stateType], found without opening a client, whose mode it decides: the one
+     * its [StateView] names, else the one the Manifests give; null when there are no Manifests to look in.
+     *
+     * @throws IllegalArgumentException when no contract has an aggregate of that state, or several aggregates share it.
+     */
+    internal fun stateTypeOf(stateType: Class<*>): AggregateType? {
+        StateView.typeOf(stateType)?.let { return it }
+        return if (manifests.isEmpty()) null else models.typeOf(stateType)
+    }
 
     private fun clientOf(mode: PeerMode): WowClient = when (mode) {
         PeerMode.SERVICE -> service.value
@@ -214,15 +245,22 @@ class RoutedCommandClient(
 }
 
 /**
- * The service's [NodeQueryApi]: the models of a peer context [peers] reach over HTTP, any other
- * in process through [local]; a state class of none of the node's models ([localStates]) is a peer's, found by its
- * contract. Trusted queries are in process alone: a peer reads for a caller.
+ * The service's [NodeQueryApi]: the models of a peer context over HTTP ([PeerClients.reads]), any other in process
+ * through [local]; a state class of none of the node's models ([localStates]) is a peer's, found by its [StateView] or
+ * its contract. Trusted queries are in process alone: a peer reads for a caller.
+ *
+ * The contract alone decides the route, whether `wow.peers` lists the peer or not. Whether the peer has an address is
+ * not asked here: a query of one without fails when it runs, naming the key to set, and not as a model this node lacks.
+ * A dataset the node holds itself ([holdsDataset]) is read in process under a peer's context too, unless `wow.peers`
+ * lists that context.
  */
 @InternalWowApi
 class RoutedQueryApi(
     private val local: NodeQueryApi,
     private val peers: PeerClients,
     private val localStates: Set<Class<*>>,
+    /** Whether the node serves the dataset of a name itself, from its files or a catalog. */
+    private val holdsDataset: (DatasetName) -> Boolean = { false },
 ) : TenantQueryApi {
     override fun of(caller: Caller): Queries = Routed(local.of(caller), caller)
 
@@ -298,8 +336,8 @@ class RoutedQueryApi(
         )
 
         override fun <S : Any> snapshots(stateType: Class<S>): TenantSnapshotQueries<S> {
-            if (stateType in localStates || peers.contexts.isEmpty()) return local.snapshots(stateType)
-            val type = peers.client.queries.of(caller).snapshots(stateType).type
+            if (stateType in localStates || peers.readContexts.isEmpty()) return local.snapshots(stateType)
+            val type = peers.stateTypeOf(stateType) ?: peers.client.queries.of(caller).snapshots(stateType).type
             return peerOf(type.context)?.snapshots(stateType) ?: local.snapshots(stateType)
         }
 
@@ -308,11 +346,13 @@ class RoutedQueryApi(
 
         override fun events(type: AggregateType): EventQueries = peerOf(type.context)?.events(type) ?: local.events(type)
 
-        override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> =
-            peerOf(name.context)?.datasets(name, rowType) ?: local.datasets(name, rowType)
+        override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> {
+            if (!peers.reaches(name.context) && holdsDataset(name)) return local.datasets(name, rowType)
+            return peerOf(name.context)?.datasets(name, rowType) ?: local.datasets(name, rowType)
+        }
 
         private fun peerOf(context: String): Queries? {
-            if (!peers.reaches(context)) return null
+            if (!peers.reads(context)) return null
             val queries = peers.clientOf(context).queries
             val base = when {
                 target != null -> queries.of(caller, target)

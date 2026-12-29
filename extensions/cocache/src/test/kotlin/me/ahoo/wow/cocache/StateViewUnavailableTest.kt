@@ -47,6 +47,7 @@ import me.ahoo.cocache.core.policy.LoadPolicy
 import me.ahoo.cocache.core.policy.ReadFailureMode
 import me.ahoo.cocache.test.HookedBackend
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.read.StateView
@@ -207,6 +208,23 @@ class StateViewUnavailableTest {
             StateViewCaches(CoCacheFactory(runtime)) { noRoute }.of<OrderView>().get(key)
         }
         (failure as StateViewUnavailableException).message.assert().contains("no route")
+    }
+
+    @Test
+    fun `a miss whose unlisted peer has no reachable address should be unavailable`() {
+        val noAddress = Misuse.State(
+            "No URL calls context shop on its internal port: set wow.peers.shop.url, " +
+                "or give the client an EndpointResolver that finds it.",
+        )
+        coEvery { snapshots.state("o-1") } throws noAddress
+        val single = readFailure { caches.of<OrderView>().get(key) }
+        (single as StateViewUnavailableException).message.assert().contains("no route")
+        single.cause.assert().isSameAs(noAddress)
+
+        every { snapshots.list(any()) } throws noAddress
+        val batch = readFailure { caches.of<OrderView>().getAll(listOf(key, StateKey("t", "o-2"))) }
+        (batch as StateViewUnavailableException).message.assert().contains("no route")
+        batch.cause.assert().isSameAs(noAddress)
     }
 
     @Test

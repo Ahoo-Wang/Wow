@@ -170,7 +170,7 @@ A Kotlin domain may hold a library's Java type in its commands, events or state;
 | A Maven build | Not supported: move the build to Gradle or stay on 9.x. |
 | A domain written in Java, its tests (`AggregateVerifier`) included | Not supported: rewritten in Kotlin ([Java domains](#java-domains)). |
 | Request-header aliases (`CoSec-Request-Id`, `CoSec-Space-Id`) | Read only on a CoSec host, as CoSec's request id and space ([Request headers](v9-to-v10-host-and-tests.md#request-headers)). |
-| `wow-apiclient` | Replaced by `wow-client`: `CommandClient` and `QueryApi` over HTTP, configured by `wow.peers` ([Clients of other services](v9-to-v10-clients-and-queries.md#clients-of-other-services)). |
+| `wow-apiclient` | Replaced by `wow-client`: `QueryApi` over HTTP to any peer whose `*-api` is on the class path, `CommandClient` over HTTP to the peers `wow.peers` lists and to the command topic of any other ([Clients of other services](v9-to-v10-clients-and-queries.md#clients-of-other-services)). |
 | Jackson modules discovered on the class path, any-visibility fields | Not applied by `WowJson` ([JSON](v9-to-v10-host-and-tests.md#json)). |
 | State-event resend and per-version re-dispatch | None until 10.x (#8879); parked entries are retried instead. A backfill of one handler is an `@OnSchedule` job run on demand, since a saga or a reactor passes over imported history, or a new projection for a read model ([Sagas, projections, reactors](v9-to-v10-processes-and-access.md#sagas-projections-reactors)). |
 | A `MessageFunction` registered at runtime | No counterpart; an annotated processor ([Custom message functions](v9-to-v10-host-and-tests.md#custom-message-functions)). |

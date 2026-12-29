@@ -31,6 +31,7 @@ import me.ahoo.cocache.core.suspendingVersionedLoader
 import me.ahoo.cocache.core.versionedCacheSpec
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.naming.Escapes
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.DeletionState
@@ -347,8 +348,9 @@ private class StatesLoader(private val states: StateViewLoader) : SuspendingCach
  * resurrects), one never created `null` (a negative cache).
  *
  * An owner it cannot read is a [StateViewUnavailableException]: the node has no route to it (it neither serves the
- * aggregate nor reaches it as a peer), the owner is unreachable (an I/O failure), or it answers a problem a retry may
- * get past (a 5xx, a 429). Any other failure, a refusal or an error, is thrown as it is.
+ * aggregate nor has a peer's contract of it, or the configuration gives that peer no address, a [Misuse.State] of the
+ * read itself), the owner is unreachable (an I/O failure), or it answers a problem a retry may get past (a 5xx, a 429).
+ * Any other failure, a refusal or an error, any other [IllegalStateException] included, is thrown as it is.
  */
 internal class StateViewLoader(
     private val type: AggregateType,
@@ -380,6 +382,8 @@ internal class StateViewLoader(
         read()
     } catch (unreachable: IOException) {
         throw unavailable(keys, "its owner is unreachable", unreachable)
+    } catch (noRoute: Misuse.State) {
+        throw unavailable(keys, "the node has no route to their owner", noRoute)
     } catch (problem: WowProblemException) {
         if (!problem.retryable && problem.status < SERVER_ERROR) throw problem
         throw unavailable(keys, "its owner answered ${problem.status} ${problem.code}", problem)
@@ -391,7 +395,7 @@ internal class StateViewLoader(
     /**
      * The untyped snapshots of [type], as this service reads them for a commit of [tenantId]: a
      * [StateViewUnavailableException] naming [keys] when the node has no route to their owner, whose type no model of
-     * the node nor any peer it reaches has.
+     * the node nor any peer contract on its class path has.
      */
     private fun snapshots(tenantId: String, keys: Collection<StateKey>): TenantSnapshotQueries<ObjectNode> = try {
         queriesOf(tenantId).snapshots(type)

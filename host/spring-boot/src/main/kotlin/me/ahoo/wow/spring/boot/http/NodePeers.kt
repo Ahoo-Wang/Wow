@@ -142,10 +142,11 @@ internal class NodePeers {
         SilentPeers(Observer.of(observers.orderedStream().toList()))
 
     /**
-     * The peer contexts reached over HTTP, `wow.peers`, and their clients in either mode, each
+     * The peer contexts reached over HTTP and their clients in either mode, each
      * built when first used: the service mode naming this node's service, the user mode forwarding the request's
-     * `wow.peer.forwarded-headers`. A context of `wow.peers` the node serves itself is reached by its sagas' calls
-     * alone: its commands and queries stay in the node.
+     * `wow.peer.forwarded-headers`. Commands go over HTTP to the contexts `wow.peers` lists alone; reads to every peer
+     * a contract on the class path declares, one `wow.peers` does not list in `wow.peer.mode`. A context of `wow.peers`
+     * the node serves itself is reached by its sagas' calls alone: its commands and queries stay in the node.
      */
     @Bean
     @InternalWowApi
@@ -193,12 +194,14 @@ internal class NodePeers {
             // which a peer trusts as the calling service itself, and no other (#7509).
             identity.service,
             described,
+            contracts.fragments.map { it.manifest },
         )
     }
 
     /**
      * The typed clients of the peers over HTTP in `wow.peer.mode`, for the application that calls a
-     * peer explicitly; the [CommandClient] and [me.ahoo.wow.api.read.QueryApi] beans route to them on their own.
+     * peer explicitly. On their own, the [CommandClient] bean routes to them for the peers `wow.peers` lists, and the
+     * [me.ahoo.wow.api.read.QueryApi] bean for every peer whose contract is on the class path.
      * An application replaces it by declaring a [WowClient] bean, not by calling this method.
      */
     @Bean
@@ -218,10 +221,10 @@ internal class NodePeers {
     /**
      * The service's [CommandClient]: command objects sent through the node's gateway, in
      * process to the aggregates it serves, to its peers' command topics for the contexts their api jars declare, and
-     * over HTTP to the peer contexts `wow.peers` lists ([PeerClients]). It sends as an anonymous caller;
-     * [CommandClient.of] gives it another. An application replaces it by declaring a [CommandClient] bean, not by
-     * calling this method. It is built on its first use ([DeferredCommandClient]), so a transformer, validator,
-     * authorizer or subscription the node is assembled with may take it.
+     * over HTTP to the peer contexts `wow.peers` lists ([PeerClients]), an entry the reads of a peer do not need. It
+     * sends as an anonymous caller; [CommandClient.of] gives it another. An application replaces it by declaring a
+     * [CommandClient] bean, not by calling this method. It is built on its first use ([DeferredCommandClient]), so a
+     * transformer, validator, authorizer or subscription the node is assembled with may take it.
      */
     @Bean
     @ConditionalOnMissingBean

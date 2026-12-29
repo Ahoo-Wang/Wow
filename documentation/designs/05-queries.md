@@ -13,7 +13,7 @@
 - **上限**：各入口有预算（`QueryBudget`），管条数、页深、过滤大小与耗时，进程内也有。计数与分页总数默认数到上限并标不精确。关昂贵算子时 `constraints` 标 `nor-refused`，无索引排序也算昂贵且存储标 `sort.indexed: false` 时标 `sort-starts-indexed`（#10439）。固定维度统计用投影或数据集，不反复数快照表。
 - **服务端新加或放宽查询拒绝**，同 PR 改 `typescript/wow-client/test/dsl/conformance/`；漏改无测试会红。
 - **计数有缓存**：快照检查点未动则复用（他节点新写最多晚 30 秒），ES 欠重写期间跳过缓存；分页总数默认不走。
-- **一套 Kotlin 接口**：进程内与跨服务都用 `QueryApi`，先明调用方，可见范围同公开端口。订阅与 Saga 用 `SubscriptionQueries`（受信、钉在本次租户）。查询写法与准入同一套，受信读见[数据权限与敏感值](10-data-access.md)。
+- **一套 Kotlin 接口**：进程内与跨服务都用 `QueryApi`，先明调用方，可见范围同公开端口。对端凭类路径上的契约认出，经 HTTP 读，不用写 `wow.peers`（[怎样找到节点](02-routing-and-leases.md)）；没列出的上下文，本节点自己持有的数据集仍在进程内读。订阅与 Saga 用 `SubscriptionQueries`（受信、钉在本次租户）。查询写法与准入同一套，受信读见[数据权限与敏感值](10-data-access.md)。
 - **系统键与游标校验**：数据集 `tenant`/`owner`/`space`/`access.id` 仅接受非时间字符串或整数，整数过滤按规范 ASCII 整数匹配；游标按 `CursorKey` 校标量种类、位数与非空约束，失配拒为 `400 invalid-cursor`。
 - [准则](principles.md)第八条要求近似、截断与落后都判得出。`analysis.rounding` 按字段与函数声明有限精度聚合（ES `double`、ClickHouse `avg`/浮点列、PG 浮点列、Mongo `decimal128` 34 位 `sum`/`avg`），`constraints` 声明 `overlong-keyword-skipped` 与 `computed-overflow-omitted`，浮点数据集列 `exactNumber` 为 `false`，契约双向守住声明与实测（#10333、#10354）。查询、描述符、304、SSE 与 `single` 404 均带 `Wow-Freshness`（`current`/`rebuilding`/`behind`/`unknown`），按 1 分钟滞后、停放、旧形态快照、副本与 ES 欠重写判定（#10343、#10373）。
 

@@ -83,6 +83,6 @@ basket.bean<QueryApi>().of(bob).snapshots<OrderStateView>().state("client-alice-
 - **强类型与动态读取：** 本地聚合用 `snapshots<ProductState>()`，对端聚合用 `snapshots<OrderStateView>()`（生成的 `<State>View`，自由结构字段为 `ObjectNode`），无类型读取用 `snapshots(type)`。带字段投影的查询必须通过 `dynamic<ObjectNode>()`（或 `Map`/自定义投影类）读取，避免缺失必填字段导致视图反序列化失败。
 - **可见性与 `minVersion`：** 聚合不存在或不可见时 `state(id)` 均返回 `null`。`state(id, minVersion)` 遵循 `?minVersion=` 规则（[见上文](#read-your-own-write)）：对应 `404` 时返回 `null`，对应 `409` 时抛出 `MinVersionNotReachedException`。
 - **受信任模式与处理器上下文：** `NodeQueryApi.trusted()`（仅宿主 Bean 提供，远程 `QueryApi` 客户端无此方法）绕过租户、作用域与调用方策略——仅限系统任务，严禁用于带调用方的请求。在 Saga、投影和反应器中，`context.queries` 可读取当前提交所属租户的全部数据，不受所有者、空间、属性或角色限制。
-- **对端读取：** 配置在 `wow.peers` 中的对端使用完全相同的 API 透明经 HTTP 读取（[配置经 HTTP 访问的对端](./calling-services#configure-a-peer-over-http)）。
+- **对端读取：** 类路径上带有 `*-api` 契约的对端，使用同一个 `QueryApi` 透明经 HTTP 读取，无需 `wow.peers` 条目；可选的 `wow.peers.<context>` 用于覆盖模式、URL 或超时（[配置经 HTTP 访问的对端](./calling-services#configure-a-peer-over-http)）。
 
 同一个 `QueryApi` 也支持完整的快照条件查询：见[查询快照](./queries)。

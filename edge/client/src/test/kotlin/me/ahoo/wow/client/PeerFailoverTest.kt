@@ -15,7 +15,11 @@ package me.ahoo.wow.client
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.result.FrameworkCodes
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -150,4 +154,65 @@ class PeerFailoverTest {
         one.reaches("box", Port.INTERNAL).assert().isFalse()
         one.unreachable("mail", Port.INTERNAL)
     }
+
+    @Test
+    fun `an unlisted peer context read should rotate through targets and fail over across nodes`(): Unit =
+        runBlocking {
+            val countReply = Reply(200, body = """{"count":1,"exact":true}""".toByteArray())
+            val standby = Reply.problem(503, mapOf("code" to FrameworkCodes.NODE_STANDBY, "status" to 503))
+            FakePeer().reply(countReply).use { a ->
+                FakePeer().reply(countReply).use { b ->
+                    val endpoints = object : EndpointResolver {
+                        override suspend fun resolve(context: String, port: Port): URI? = a.base
+                        override suspend fun resolveAll(context: String, port: Port): List<URI> =
+                            if (context == "mail" && port == Port.INTERNAL) listOf(a.base, b.base) else emptyList()
+                    }
+                    val client = WowClient.openService(
+                        "basket-service",
+                        endpoints,
+                        WowClientOptions(retry = RetryPolicy.NONE),
+                    )
+                    val peers = PeerClients(
+                        modes = emptyMap(),
+                        local = setOf("shop"),
+                        contracts = setOf("mail"),
+                        service = lazyOf(client),
+                        user = lazy { error("user client should not be opened") },
+                        defaultMode = PeerMode.SERVICE,
+                        serviceName = "basket-service",
+                    )
+                    val localQueries = object : me.ahoo.wow.api.read.Queries {
+                        override fun observing(listener: me.ahoo.wow.api.read.FreshnessListener) = this
+                        override fun <S : Any> snapshots(stateType: Class<S>) =
+                            error("unlisted peer read should not fall back to local")
+                        override fun snapshots(type: AggregateType) =
+                            error("unlisted peer read should not fall back to local")
+                        override fun events(type: AggregateType) =
+                            error("unlisted peer read should not fall back to local")
+                        override fun <R : Any> datasets(
+                            name: me.ahoo.wow.api.read.DatasetName,
+                            rowType: Class<R>,
+                        ) = error("unlisted peer read should not fall back to local")
+                    }
+                    val local = object : NodeQueryApi {
+                        override fun of(caller: Caller) = localQueries
+                        override fun of(caller: Caller, target: me.ahoo.wow.api.caller.TargetScope) = localQueries
+                        override fun trusted() = error("unused")
+                    }
+                    val routed = RoutedQueryApi(local, peers, emptySet())
+                    val mailBox = AggregateType("mail", "box")
+                    repeat(2) {
+                        routed.of(Caller.ANONYMOUS).snapshots(mailBox).count(CountQuery(MatchAllFilter)).count
+                            .assert().isEqualTo(1L)
+                    }
+                    a.taken.assert().hasSize(1)
+                    b.taken.assert().hasSize(1)
+                    // Fail over when node a answers standby.
+                    a.reply(standby)
+                    routed.of(Caller.ANONYMOUS).snapshots(mailBox).count(CountQuery(MatchAllFilter)).count
+                        .assert().isEqualTo(1L)
+                    b.taken.assert().hasSize(2)
+                }
+            }
+        }
 }

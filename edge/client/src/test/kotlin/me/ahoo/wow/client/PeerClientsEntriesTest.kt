@@ -22,7 +22,8 @@ import org.junit.jupiter.api.assertThrows
  * The entries of `wow.peers` against the contexts the service knows of: its own, its peer contracts' and those
  * described by their Manifest (#7515). Spring's binding compares an entry's name by its letters, in any case, and its
  * digits, and an environment variable writes no dash or dot: `WOW_PEERS_ESHOPORDERING_URL` gives the entry
- * `eshopordering`, which is the context `eshop-ordering` misspelt.
+ * `eshopordering`, which is the context `eshop-ordering` misspelt. And what an entry decides: commands go over HTTP to
+ * the entries alone, reads to every peer a contract declares.
  */
 class PeerClientsEntriesTest {
     private val service = PeerMode.SERVICE
@@ -128,5 +129,45 @@ class PeerClientsEntriesTest {
             described = setOf("orders")
         )
             .described.assert().containsExactly("orders")
+    }
+
+    @Test
+    fun `a peer no entry lists is read over HTTP by its contract, and its commands are not sent there`() {
+        val unlisted = peers(emptySet(), contracts = setOf("eshop-ordering"))
+        unlisted.readContexts.assert().containsExactly("eshop-ordering")
+        unlisted.reads("eshop-ordering").assert().isTrue()
+        unlisted.contexts.assert().isEmpty()
+        unlisted.reaches("eshop-ordering").assert().isFalse()
+        // Neither a context of this service nor one no contract declares is.
+        unlisted.reads("shop").assert().isFalse()
+        unlisted.reads("orders").assert().isFalse()
+    }
+
+    @Test
+    fun `a context of this service is never read over HTTP, though the contracts given declare it`() {
+        val peers = peers(emptySet(), contracts = setOf("shop", "eshop-ordering"))
+        peers.readContexts.assert().containsExactly("eshop-ordering")
+        peers.reads("shop").assert().isFalse()
+    }
+
+    @Test
+    fun `an entry is read and commanded over HTTP, one described by its Manifest too`() {
+        val listed = peers(
+            setOf("eshop-ordering", "orders"),
+            contracts = setOf("eshop-ordering", "eshop-payment"),
+            described = setOf("orders"),
+        )
+        listed.contexts.assert().containsExactlyInAnyOrder("eshop-ordering", "orders")
+        listed.readContexts.assert().containsExactlyInAnyOrder("eshop-ordering", "eshop-payment", "orders")
+        listOf("eshop-ordering", "orders").forEach { context ->
+            listed.reaches(context).assert().isTrue()
+            listed.reads(context).assert().isTrue()
+        }
+        listed.reaches("eshop-payment").assert().isFalse()
+    }
+
+    @Test
+    fun `without an entry or a contract nothing is read over HTTP`() {
+        peers(emptySet()).readContexts.assert().isEmpty()
     }
 }

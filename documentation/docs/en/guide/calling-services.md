@@ -68,6 +68,8 @@ In the last two cases, never resend under a new `requestId` (it would execute tw
 
 The client discovers peers automatically from `*-api` contracts on the class path—your application only needs the peer's `*-api` dependency.
 
+Commands and reads are routed apart. `CommandClient` puts a peer's command on its Kafka command topic unless `wow.peers` lists the peer. `QueryApi` reads every peer whose `*-api` contract is on the class path over HTTP, with no `wow.peers` entry; `wow.peers.<context>` is there to override the mode, URL, or timeout. An entry added for the reads sends that peer's commands over HTTP too.
+
 ### How far a wait goes
 
 | Transport | Default wait return point | Permitted wait plans |
@@ -81,7 +83,7 @@ Requesting an unsupported stage (`snapshot`, `queryable`, `handled(…)`, or a c
 
 ## Configure a peer over HTTP
 
-Peers configured under `wow.peers.<context>` are called over HTTP in one of two modes (`wow.peer.mode` or per-peer `mode`):
+Peers are called over HTTP, for reads and for the commands of peers configured under `wow.peers.<context>`, in one of two modes (`wow.peer.mode` or per-peer `mode`). Discovery finds internal ports only, so a peer in `user` mode needs its `public-url`:
 
 | Mode | Target port & URL | Caller identity | Wait reach |
 | --- | --- | --- | --- |
