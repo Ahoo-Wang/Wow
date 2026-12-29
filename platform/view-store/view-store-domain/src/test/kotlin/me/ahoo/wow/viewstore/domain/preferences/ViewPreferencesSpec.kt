@@ -252,7 +252,7 @@ class ViewPreferencesSpec {
                 order = listOf("v2", "v2"),
                 defaultInstanceId = "v1",
                 autoRun = false,
-                lastTabs = legacyTabs
+                lastTabs = legacyTabs,
             ),
         ) {
             expectRejected(ViewStoreRejections.INVALID) {
@@ -260,6 +260,53 @@ class ViewPreferencesSpec {
             }
         }
     }
+
+    @Test
+    fun `preferences should allow pruning lastTabs to a pure subset even when remaining legacy entries exceed limits`() =
+        spec {
+            val long = "x".repeat(ViewConfigs.MAX_ID_LENGTH + 1)
+            val storedTabs = mapOf("live" to long, "dead" to "t1")
+            given(
+                ViewPreferencesSet("orders", APP, listOf("live"), null, null, storedTabs),
+                scope = owner(ALICE),
+            )
+            val prunedTabs = mapOf("live" to long)
+            // Removing "dead" leaves a pure subset of stored lastTabs: autoRun, default, and order updates all pass.
+            whenCommand(
+                SetViewPreferences("orders", order = listOf("live"), autoRun = false, lastTabs = prunedTabs),
+            ) {
+                expectEvents(
+                    ViewPreferencesSet("orders", APP, listOf("live"), null, false, prunedTabs),
+                )
+            }
+            whenCommand(
+                SetViewPreferences(
+                    "orders",
+                    order = listOf("live"),
+                    defaultInstanceId = "live",
+                    autoRun = false,
+                    lastTabs = prunedTabs,
+                ),
+            ) {
+                expectEvents(
+                    ViewPreferencesSet("orders", APP, listOf("live"), "live", false, prunedTabs),
+                )
+            }
+            // Adding a new invalid entry is still rejected.
+            whenCommand(
+                SetViewPreferences(
+                    "orders",
+                    order = listOf("live"),
+                    defaultInstanceId = "live",
+                    autoRun = false,
+                    lastTabs = mapOf("live" to long, "other" to long),
+                ),
+            ) {
+                expectRejected(ViewStoreRejections.INVALID) {
+                    message.assert().contains("lastTabs").contains("${ViewConfigs.MAX_ID_LENGTH}")
+                }
+            }
+        }
 
     @Test
     fun `preferences should treat emptyMap and null lastTabs as equivalent`() = spec {

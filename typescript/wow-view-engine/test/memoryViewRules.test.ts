@@ -53,8 +53,14 @@ function create(
 }
 
 describe("MemoryViewStore answers the view store service's checks", () => {
-  it('refuses a definition id longer than the service indexes', async () => {
+  it('refuses a definition id blank in Kotlin or longer than the service indexes', async () => {
     const store = new MemoryViewStore();
+    expect(await refusalOf(create(store, '\u001F', recordConfig()))).toBe(
+      "INVALID: A view's definitionId must not be blank.",
+    );
+    expect(await refusalOf(create(store, '\uFEFF', recordConfig()))).toBe(
+      'resolved',
+    );
     expect(await refusalOf(create(store, LONG_ID, recordConfig()))).toBe(
       "INVALID: A view's definitionId is longer than 256 characters.",
     );
@@ -358,6 +364,41 @@ describe("MemoryViewStore answers the view store service's checks", () => {
         ),
       ),
     ).toBe("INVALID: The preferences' order must not hold duplicate ids.");
+
+    // Shrinking lastTabs to a pure subset of stored entries must not re-fail legacy entries.
+    const legacyTabsStore = new MemoryViewStore({
+      preferences: {
+        overview: {
+          order: ['live'],
+          defaultInstanceId: null,
+          lastTabs: { live: LONG_ID, dead: 't1' },
+          revision: '1',
+        },
+      },
+    });
+    const pruned = await legacyTabsStore.setPreferences(
+      'overview',
+      {
+        order: ['live'],
+        defaultInstanceId: 'live',
+        autoRun: false,
+        lastTabs: { live: LONG_ID },
+        revision: '1',
+      },
+      write(),
+    );
+    expect(pruned.lastTabs).toEqual({ live: LONG_ID });
+    expect(
+      await refusalOf(
+        legacyTabsStore.setPreferences(
+          'overview',
+          { ...pruned, lastTabs: { live: LONG_ID, other: LONG_ID } },
+          write(),
+        ),
+      ),
+    ).toBe(
+      "INVALID: The preferences' lastTabs holds a value longer than 256 characters.",
+    );
   });
 
   it('spends a revision on preferences only when something set changes', async () => {

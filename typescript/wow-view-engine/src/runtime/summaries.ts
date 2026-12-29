@@ -102,7 +102,7 @@ export class SummaryCache {
   private cache = new Map<string, ViewInstanceSummary>();
   /** Which listing may still say what a view is (`Generations.admit`). */
   private generations = new Generations<string>();
-  /** The view ids of each definition known to be gone; see `gone`. */
+  /** The view ids of each definition this engine deleted; see `gone`. */
   private goneIds = new Map<string, Set<string>>();
 
   /**
@@ -114,21 +114,16 @@ export class SummaryCache {
    * as it came, the next rename went out against a revision this engine had
    * itself moved past and was refused as a conflict nobody caused (#5545).
    *
-   * `candidates` are ids this engine knew before the read began: views that
-   * existed by then, so one a whole list lacks is gone (`gone`). An id met
-   * later may be of a view made after the list was read, and is no candidate.
+   * A view it holds is not gone (`gone`); one it lacks is not told gone.
    */
-  listing<
-    T extends { stored: ViewInstanceSummary[]; failed?: unknown; cut?: number },
-  >(
+  listing<T extends { stored: ViewInstanceSummary[] }>(
     definitionId: string,
     declared: readonly ViewInstanceSummary[],
     read: () => Promise<T>,
-    candidates: readonly string[] = [],
   ): Promise<Omit<T, 'stored'> & { items: ViewInstanceSummary[] }> {
     // What a listing lands in is what it was issued for; see `forget`.
     const { cache, generations, goneIds } = this;
-    return generations.run(listKey(definitionId), async ticket => {
+    return generations.run(`list\u0000${definitionId}`, async ticket => {
       const { stored, ...told } = await read();
       const items = [...declared, ...stored].flatMap(listed => {
         if (generations.admit(ticket, listed.id)) {
@@ -146,17 +141,7 @@ export class SummaryCache {
         const cached = cache.get(listed.id);
         return cached ? [cached] : [];
       });
-      // What says a view may still be there counts whatever was written while
-      // the list was out: every view it holds, and all of them when it did
-      // not come whole. Only what says one is gone has to be admitted.
       for (const item of items) unmarkGone(goneIds, definitionId, item.id);
-      if (told.failed != null || told.cut !== undefined)
-        goneIds.delete(definitionId);
-      else if (generations.admit(ticket)) {
-        const listed = new Set(items.map(item => item.id));
-        for (const id of candidates)
-          if (!listed.has(id)) markGone(goneIds, definitionId, id);
-      }
       return { items, ...told };
     });
   }
@@ -168,40 +153,30 @@ export class SummaryCache {
     this.goneIds = new Map();
   }
 
-  /**
-   * Forgets which views of a definition are gone: it was registered anew, or
-   * retired, and the views it declares may be others.
-   */
-  forgetList(definitionId: string): void {
-    this.goneIds.delete(definitionId);
-    this.generations.confirm(listKey(definitionId));
-  }
-
-  /**
-   * Remembers the instance a write has just confirmed, as its summary. A
-   * listing still out may lack it, so that one never tells a view is gone.
-   */
+  /** Remembers the instance a write has just confirmed, as its summary. */
   note(instance: ViewInstance): void {
     this.cache.set(instance.id, toListedSummary(instance));
     this.generations.confirm(instance.id);
-    this.generations.confirm(listKey(instance.definitionId));
     this.noteSeen(instance.definitionId, instance.id);
   }
 
-  /** A view of the definition was just met, whatever a list said before. */
+  /** A view of the definition was just met, so it is not gone. */
   noteSeen(definitionId: string, id: string): void {
     unmarkGone(this.goneIds, definitionId, id);
   }
 
   /**
    * Forgets a view that is gone; nothing may be written against it again.
-   * One never listed is known by the definition its delete names.
+   * One never listed is known by the definition its delete names. A
+   * `system:` id is never marked gone: code declares its view, here or in
+   * another build of the frontend, and no delete ends it.
    */
   drop(id: string, definitionId?: string): void {
-    const from = definitionId ?? this.cache.get(id)?.definitionId;
+    const resolvedDef = definitionId ?? this.cache.get(id)?.definitionId;
     this.cache.delete(id);
     this.generations.confirm(id);
-    if (from !== undefined) markGone(this.goneIds, from, id);
+    if (resolvedDef !== undefined && !isSystemInstanceId(id))
+      markGone(this.goneIds, resolvedDef, id);
   }
 
   /** The last summary seen for `id`, or nothing when none ever was. */
@@ -210,11 +185,11 @@ export class SummaryCache {
   }
 
   /**
-   * The view ids of a definition known to be gone: those this engine
-   * deleted, and those it knew before it read a whole list that lacked them
-   * (`listing`). An id merely missing from the last list is not among them,
-   * for its view may be newer than that list; one met again (`noteSeen`) no
-   * longer is.
+   * The view ids of a definition known to be gone: those this engine deleted
+   * (`drop`) and has not met again since (`noteSeen`). An id missing from a
+   * list is not among them: the list may be read in parts a view moved
+   * between, lag behind, be cut short, or come from a build that does not
+   * declare the view.
    */
   gone(definitionId: string): ReadonlySet<string> | undefined {
     return this.goneIds.get(definitionId);
@@ -239,6 +214,3 @@ function unmarkGone(
   const gone = goneIds.get(definitionId);
   if (gone?.delete(id) && gone.size === 0) goneIds.delete(definitionId);
 }
-
-/** The key a definition's listings are judged by, apart from any view's id. */
-const listKey = (definitionId: string): string => `list\u0000${definitionId}`;

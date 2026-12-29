@@ -83,11 +83,6 @@ export class PreferenceCache {
   async current(definitionId: string): Promise<ViewPreferences> {
     return this.cache.get(definitionId) ?? (await this.read(definitionId));
   }
-
-  /** The views the preferences held now remember a tab of; none before a read. */
-  cachedTabIds(definitionId: string): readonly string[] {
-    return Object.keys(this.cache.get(definitionId)?.lastTabs ?? {});
-  }
 }
 
 /**

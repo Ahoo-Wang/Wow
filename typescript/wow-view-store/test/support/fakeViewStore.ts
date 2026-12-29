@@ -259,6 +259,16 @@ const sameTabs = (held: unknown, asked: unknown): boolean => {
   );
 };
 
+/** Whether every tab `next` remembers is one `stored` remembers alike. */
+const isLastTabsSubset = (next: unknown, stored: unknown): boolean => {
+  const before = (stored ?? {}) as State;
+  return Object.entries((next ?? {}) as State).every(
+    ([key, value]) =>
+      Object.prototype.hasOwnProperty.call(before, key) &&
+      before[key] === value,
+  );
+};
+
 /** Whether `next` is the state `held`, for which the service records no event. */
 const samePreferencesState = (held: State, next: State): boolean =>
   held.definitionId === next.definitionId &&
@@ -271,21 +281,22 @@ const samePreferencesState = (held: State, next: State): boolean =>
 /**
  * `ViewPreferences.problemOf` of the service, in its order and its words:
  * `next` is the state the command asks for, and a member it leaves as `held`
- * is not checked again.
+ * is not checked again, nor a `lastTabs` that only leaves out some of it.
  */
 function preferencesProblem(next: State, held?: State): string | undefined {
   const orderChanged = !held || !sameOrder(held.order, next.order);
-  const lastTabsChanged = !held || !sameTabs(held.lastTabs, next.lastTabs);
+  const lastTabsNeedsCheck =
+    !held || !isLastTabsSubset(next.lastTabs, held.lastTabs);
   const problem =
     definitionIdProblem(next.definitionId) ??
     (orderChanged ? orderProblem(next.order as unknown[]) : undefined) ??
     (!held || held.defaultInstanceId !== next.defaultInstanceId
       ? defaultInstanceIdProblem(next.defaultInstanceId)
       : undefined) ??
-    (lastTabsChanged
+    (lastTabsNeedsCheck
       ? lastTabsProblem((next.lastTabs ?? {}) as State)
       : undefined);
-  if (problem !== undefined || (!orderChanged && !lastTabsChanged))
+  if (problem !== undefined || (!orderChanged && !lastTabsNeedsCheck))
     return problem;
   const { definitionId, order, defaultInstanceId, autoRun, lastTabs } = next;
   const bytes = new TextEncoder().encode(
@@ -951,8 +962,7 @@ export function fakeViewStore(
           requestId,
         );
       invalid(
-        (typeof body.definitionId !== 'string' ||
-        body.definitionId.trim() === ''
+        (isBlank(body.definitionId)
           ? "A view's definitionId must not be blank."
           : undefined) ??
           titleProblem(body.title) ??

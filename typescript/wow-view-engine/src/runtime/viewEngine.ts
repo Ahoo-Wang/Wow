@@ -158,7 +158,6 @@ export class ViewEngine {
    */
   register(resource: ViewResource): void {
     this.internals.resources.register(resource);
-    this.internals.summaries.forgetList(resource.definition.id);
     notifyDefinitions(this, this.internals.resources.definitions);
     for (const runtime of this.internals.runtimes.all())
       if (runtime instanceof DashboardViewRuntime) runtime.retryReferences();
@@ -172,7 +171,6 @@ export class ViewEngine {
    */
   unregister(definitionId: string): boolean {
     const removed = this.internals.resources.unregister(definitionId);
-    this.internals.summaries.forgetList(definitionId);
     if (removed) notifyDefinitions(this, this.internals.resources.definitions);
     return removed;
   }

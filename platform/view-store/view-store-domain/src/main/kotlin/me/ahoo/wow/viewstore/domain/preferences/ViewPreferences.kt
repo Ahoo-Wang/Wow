@@ -87,18 +87,29 @@ class ViewPreferences(private val state: ViewPreferencesState) {
 
     /**
      * What is wrong with the members [body] changes. A write carries the whole preferences, so a member it leaves as
-     * stored is not checked again: one stored before these limits would otherwise refuse every change of another.
+     * stored is not checked again: one stored before these limits would otherwise refuse every change of another. Nor
+     * is a `lastTabs` that only leaves out some of what is stored, as the pruning of a deleted view does.
      */
     private fun changeProblem(body: SetViewPreferences): String? {
         val existing = state.definitionId.isNotEmpty()
         val lastTabs = body.lastTabs?.ifEmpty { null }
         val orderChanged = !existing || body.order != state.order
         val defaultChanged = !existing || body.defaultInstanceId != state.defaultInstanceId
-        val lastTabsChanged = !existing || lastTabs != state.lastTabs?.ifEmpty { null }
+        val lastTabsNeedsCheck = !existing || !isLastTabsSubset(lastTabs, state.lastTabs?.ifEmpty { null })
         return body.order.takeIf { orderChanged }?.let(::orderProblem)
             ?: body.defaultInstanceId?.takeIf { defaultChanged }?.let(::defaultInstanceIdProblem)
-            ?: lastTabs?.takeIf { lastTabsChanged }?.let(::lastTabsProblem)
-            ?: body.copy(lastTabs = lastTabs).takeIf { orderChanged || lastTabsChanged }?.let(::sizeProblem)
+            ?: lastTabs?.takeIf { lastTabsNeedsCheck }?.let(::lastTabsProblem)
+            ?: body.copy(lastTabs = lastTabs).takeIf { orderChanged || lastTabsNeedsCheck }?.let(::sizeProblem)
+    }
+
+    /** Whether every tab [next] remembers is one [stored] remembers alike. */
+    private fun isLastTabsSubset(
+        next: Map<String, String>?,
+        stored: Map<String, String>?,
+    ): Boolean {
+        if (next.isNullOrEmpty()) return true
+        if (stored.isNullOrEmpty()) return false
+        return next.entries.all { (key, value) -> stored[key] == value }
     }
 
     private fun orderProblem(order: List<String>): String? = when {

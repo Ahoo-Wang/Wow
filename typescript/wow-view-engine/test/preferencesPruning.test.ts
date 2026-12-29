@@ -12,22 +12,20 @@
  */
 
 /**
- * Causal orphaned `lastTabs` cleanup on preference writes (management.md):
- * deleting a view does not write preferences; the next preference write
- * (`reorder`, `setDefault`, `setAutoRun`, or `rememberTab`) prunes ONLY
- * `lastTabs` entries causally proven gone — either deleted through this engine,
- * or already held in cached preferences before a subsequent whole (neither
- * truncated nor failed) `list()` found them absent. Entries first seen in
- * preferences read after a list started, currently open views, or anything
- * under an unloaded, truncated (`cut`), or failed list are NEVER pruned.
+ * Confirmed-deletion `lastTabs` cleanup on preference writes (management.md):
+ * deleting a view through this engine does not write preferences immediately;
+ * the next preference write (`reorder`, `setDefault`, `setAutoRun`, or
+ * `rememberTab`) prunes ONLY `lastTabs` entries for views confirmed deleted by
+ * this engine in the current session. List responses never erase `lastTabs`,
+ * so views moving audience between split list queries, lagging/rebuilding
+ * snapshots, truncated lists, and `system:` views declared by other frontend
+ * builds are always preserved.
  */
 
 import { describe, expect, it, vi } from 'vitest';
 import {
-  isViewWriteError,
   MemoryViewStore,
   ViewEngine,
-  ViewStoreError,
   type RuntimeLimits,
   type ViewInstance,
   type ViewPreferences,
@@ -41,12 +39,16 @@ import {
   testSource,
 } from './fixtures.js';
 
-function board(id: string, title = id): ViewInstance {
+function board(
+  id: string,
+  title = id,
+  scope: ViewInstance['scope'] = 'personal',
+): ViewInstance {
   return {
     id,
     definitionId: 'overview',
     title,
-    scope: 'personal',
+    scope,
     revision: '1',
     config: dashboardConfig({
       tabs: [
@@ -61,21 +63,15 @@ function board(id: string, title = id): ViewInstance {
 function makeEngine(
   store: MemoryViewStore,
   limits?: Partial<RuntimeLimits>,
+  declaredViews: {
+    id: string;
+    title: string;
+    config: ViewInstance['config'];
+  }[] = [{ id: 'summary', title: 'Summary', config: board('summary').config }],
 ): ViewEngine {
   return new ViewEngine({
-    resources: resourcesOf(
-      [
-        overviewDefinition({
-          views: [
-            {
-              id: 'summary',
-              title: 'Summary',
-              config: board('summary').config,
-            },
-          ],
-        }),
-      ],
-      () => testSource(),
+    resources: resourcesOf([overviewDefinition({ views: declaredViews })], () =>
+      testSource(),
     ),
     store,
     environment: testEnvironment().environment,
@@ -90,450 +86,256 @@ function setup({
     defaultInstanceId: null,
     lastTabs: {
       'board-1': 'detail',
-      'deleted-board': 'overview',
+      'board-2': 'overview',
     },
     revision: '1',
   } as ViewPreferences,
   limits,
   pageSize,
+  declaredViews,
 }: {
   instances?: ViewInstance[];
   preferences?: ViewPreferences;
   limits?: Partial<RuntimeLimits>;
   pageSize?: number;
+  declaredViews?: {
+    id: string;
+    title: string;
+    config: ViewInstance['config'];
+  }[];
 } = {}) {
   const store = new MemoryViewStore({
     instances,
     preferences: { overview: preferences },
     ...(pageSize === undefined ? {} : { pageSize }),
   });
-  const engine = makeEngine(store, limits);
+  const engine = makeEngine(store, limits, declaredViews);
   return { store, engine };
 }
 
-describe('causal orphaned lastTabs pruning on preference writes', () => {
-  it('prunes orphaned lastTabs on reorder when cached preferences precede a whole list', async () => {
-    const { store, engine } = setup();
-    await engine.preferences('overview');
-    await engine.list('overview');
-
-    const written = await engine.reorder('overview', ['board-2', 'board-1']);
-
-    expect(written.lastTabs).toEqual({ 'board-1': 'detail' });
-    expect((await store.getPreferences('overview')).lastTabs).toEqual({
+describe('confirmed-deletion lastTabs pruning on preference writes', () => {
+  it('prunes a deleted view on reorder, setDefault, setAutoRun, and rememberTab without writing on delete', async () => {
+    // 1. reorder
+    const r = setup();
+    await r.engine.delete('board-1');
+    expect((await r.store.getPreferences('overview')).lastTabs).toEqual({
       'board-1': 'detail',
+      'board-2': 'overview',
     });
-  });
+    const reordered = await r.engine.reorder('overview', ['board-2']);
+    expect(reordered.lastTabs).toEqual({ 'board-2': 'overview' });
+    expect((await r.store.getPreferences('overview')).lastTabs).toEqual({
+      'board-2': 'overview',
+    });
 
-  it('prunes orphaned lastTabs on setDefault and omits lastTabs when all entries were orphaned', async () => {
-    const { store, engine } = setup({
+    // 2. setDefault omits lastTabs completely when the sole entry was deleted
+    const d = setup({
       preferences: {
         order: [],
         defaultInstanceId: null,
-        lastTabs: { 'deleted-1': 'overview', 'deleted-2': 'detail' },
+        lastTabs: { 'board-1': 'detail' },
         revision: '1',
       },
     });
-    await engine.preferences('overview');
-    await engine.list('overview');
+    await d.engine.delete('board-1');
+    const defaulted = await d.engine.setDefault('overview', 'board-2');
+    expect(defaulted.lastTabs).toBeUndefined();
+    expect((await d.store.getPreferences('overview')).lastTabs).toBeUndefined();
 
-    const written = await engine.setDefault('overview', 'board-1');
-
-    expect(written.lastTabs).toBeUndefined();
-    expect((await store.getPreferences('overview')).lastTabs).toBeUndefined();
-  });
-
-  it('prunes orphaned lastTabs on setAutoRun while keeping declared system view tabs', async () => {
-    const { store, engine } = setup({
+    // 3. setAutoRun keeps live views and declared system views while pruning deleted views
+    const a = setup({
       preferences: {
         order: [],
         defaultInstanceId: null,
         lastTabs: {
           'system:overview:summary': 'detail',
           'board-1': 'detail',
-          'deleted-board': 'overview',
+          'board-2': 'overview',
         },
         revision: '1',
       },
     });
-    await engine.preferences('overview');
-    await engine.list('overview');
-
-    const written = await engine.setAutoRun('overview', false);
-
-    expect(written.lastTabs).toEqual({
+    await a.engine.delete('board-1');
+    const autoRun = await a.engine.setAutoRun('overview', false);
+    expect(autoRun.lastTabs).toEqual({
       'system:overview:summary': 'detail',
-      'board-1': 'detail',
+      'board-2': 'overview',
     });
-    expect((await store.getPreferences('overview')).lastTabs).toEqual({
-      'system:overview:summary': 'detail',
-      'board-1': 'detail',
-    });
-  });
 
-  it('prunes orphaned lastTabs on rememberTab while preserving live views', async () => {
-    const { store, engine } = setup();
-    await engine.preferences('overview');
-    await engine.list('overview');
-
-    await engine.rememberTab('overview', 'board-2', 'detail');
-
-    expect((await store.getPreferences('overview')).lastTabs).toEqual({
-      'board-1': 'detail',
+    // 4. rememberTab prunes deleted views while recording the active board
+    const t = setup();
+    await t.engine.delete('board-1');
+    await t.engine.rememberTab('overview', 'board-2', 'detail');
+    expect((await t.store.getPreferences('overview')).lastTabs).toEqual({
       'board-2': 'detail',
     });
   });
 
-  it('prunes a view deleted through this engine even without re-listing, and keeps newly created views', async () => {
-    const { store, engine } = setup({
-      preferences: {
-        order: [],
-        defaultInstanceId: null,
-        lastTabs: { 'board-1': 'detail' },
-        revision: '1',
-      },
-    });
-    const draft = engine.create('overview', {
-      title: 'Fresh board',
-      audience: 'personal',
-      config: board('fresh').config,
-    });
-    const created = await engine.save(draft);
-    await engine.rememberTab('overview', created.id, 'detail');
-    await engine.delete('board-1');
-
-    const written = await engine.setAutoRun('overview', false);
-
-    expect(written.lastTabs).toEqual({ [created.id]: 'detail' });
-    expect((await store.getPreferences('overview')).lastTabs).toEqual({
-      [created.id]: 'detail',
-    });
-  });
-
-  it('keeps tabs of a view opened by link and remembered across subsequent preference writes (R1-1a / B3)', async () => {
-    const { store, engine } = setup();
-    await engine.preferences('overview');
-    await engine.list('overview');
-
-    // A colleague creates board X after the list completed.
-    const external = await store.create(
-      {
-        definitionId: 'overview',
-        title: 'Shared X',
-        scope: 'shared',
-        config: board('x').config,
-      },
-      { requestId: 'colleague-create' },
-    );
-
-    // Reader opens X by direct link and switches tab, then makes two more preference writes.
-    const opened = await engine.open(external.id);
-    await engine.rememberTab('overview', external.id, 'detail');
-    await engine.setAutoRun('overview', false);
-    await engine.rememberTab('overview', 'board-2', 'detail');
-
-    expect((await store.getPreferences('overview')).lastTabs).toEqual({
-      'board-1': 'detail',
-      'board-2': 'detail',
-      [external.id]: 'detail',
-    });
-    engine.close(opened);
-  });
-
-  it('never prunes entries first seen in preferences read after the list started (B3 cold read & R1-1b conflict reload)', async () => {
-    // (a) Cold preference read after list started (another tab created X in between).
-    const { store: coldStore, engine: coldEngine } = setup({
-      instances: [board('board-1')],
-      preferences: {
-        order: [],
-        defaultInstanceId: null,
-        lastTabs: { 'board-1': 'detail' },
-        revision: '1',
-      },
-    });
-    await coldEngine.list('overview');
-    const createdLater = await coldStore.create(
-      {
-        definitionId: 'overview',
-        title: 'Later',
-        scope: 'personal',
-        config: board('later').config,
-      },
-      { requestId: 'tab-b-create' },
-    );
-    await coldStore.setPreferences(
-      'overview',
-      {
-        order: [],
-        defaultInstanceId: null,
-        lastTabs: { 'board-1': 'detail', [createdLater.id]: 'detail' },
-        revision: '1',
-      },
-      { requestId: 'tab-b-tab' },
-    );
-    await coldEngine.setAutoRun('overview', false);
-    expect((await coldStore.getPreferences('overview')).lastTabs).toEqual({
-      'board-1': 'detail',
-      [createdLater.id]: 'detail',
-    });
-
-    // (b) Cross-tab CONFLICT + reload + second preference write.
-    const sharedStore = new MemoryViewStore({
-      instances: [board('board-1')],
+  it('never prunes a live view that moves from personal to shared between split list queries (F1)', async () => {
+    const store = new MemoryViewStore({
+      instances: [
+        board('board-x', 'X', 'personal'),
+        board('board-y', 'Y', 'personal'),
+      ],
       preferences: {
         overview: {
           order: [],
           defaultInstanceId: null,
-          lastTabs: { 'board-1': 'detail', 'old-orphan': 'overview' },
+          lastTabs: { 'board-x': 'detail', 'board-y': 'detail' },
           revision: '1',
         },
       },
     });
-    const engineA = makeEngine(sharedStore);
-    const engineB = makeEngine(sharedStore);
-
-    await engineA.preferences('overview');
-    await engineA.list('overview');
-
-    // Engine B creates board X and remembers its tab (bumps revision to 2).
-    const createdByB = await sharedStore.create(
-      {
-        definitionId: 'overview',
-        title: 'From B',
-        scope: 'personal',
-        config: board('b').config,
-      },
-      { requestId: 'b-create' },
-    );
-    await engineB.rememberTab('overview', createdByB.id, 'detail');
-
-    // Engine A's setDefault conflicts, reloads preferences (which now contain X), then retries.
-    let conflictError: unknown;
-    try {
-      await engineA.setDefault('overview', 'board-1');
-    } catch (error) {
-      conflictError = error;
-    }
-    expect(isViewWriteError(conflictError)).toBe(true);
-    if (!isViewWriteError(conflictError)) throw new Error('expected conflict');
-    expect(conflictError.state.kind).toBe('conflict');
-
-    await engineA.resolveConflict(conflictError.handle, 'reload');
-    await engineA.setDefault('overview', 'board-1');
-
-    expect((await sharedStore.getPreferences('overview')).lastTabs).toEqual({
-      'board-1': 'detail',
-      [createdByB.id]: 'detail',
-    });
-  });
-
-  it('NEVER prunes lastTabs when the view list has not been loaded yet', async () => {
-    const { store, engine } = setup();
-
-    await engine.reorder('overview', ['board-1']);
-    await engine.setDefault('overview', 'board-1');
-    await engine.setAutoRun('overview', false);
-    await engine.rememberTab('overview', 'board-2', 'detail');
-
-    expect((await store.getPreferences('overview')).lastTabs).toEqual({
-      'board-1': 'detail',
-      'board-2': 'detail',
-      'deleted-board': 'overview',
-    });
-  });
-
-  it('NEVER prunes lastTabs when the view list is truncated (cut)', async () => {
-    const { store, engine } = setup({
-      instances: [board('board-1'), board('board-2'), board('board-3')],
-      preferences: {
-        order: [],
-        defaultInstanceId: null,
-        lastTabs: {
-          'board-1': 'detail',
-          'board-3': 'detail',
-          'deleted-board': 'overview',
-        },
-        revision: '1',
-      },
-      limits: { maxListedViews: 2 },
-      pageSize: 1,
-    });
-
+    const engine = makeEngine(store);
     await engine.preferences('overview');
+
+    // Simulate WowViewStore.list split across two requests (shared, then personal):
+    // between page 1 (shared: empty) and page 2 (personal), board-x is shared elsewhere,
+    // so neither page returns board-x even though board-x is still live.
+    let call = 0;
+    vi.spyOn(store, 'list').mockImplementation(async () => {
+      call += 1;
+      if (call === 1) {
+        await store.changeAudience('board-x', 'shared', '1', {
+          requestId: 'other-device-share',
+        });
+        return { items: [], nextCursor: 'personal-page' };
+      }
+      return {
+        items: [
+          {
+            id: 'board-y',
+            definitionId: 'overview',
+            title: 'Y',
+            scope: 'personal',
+            kind: 'dashboard',
+            revision: '1',
+          },
+        ],
+        nextCursor: null,
+      };
+    });
+
     const listing = await engine.list('overview');
-    expect(listing.cut).toBe(2);
+    expect(listing.cut).toBeUndefined();
+    expect(listing.failed).toBeNull();
 
-    await engine.reorder('overview', ['board-1']);
-    await engine.setDefault('overview', 'board-1');
     await engine.setAutoRun('overview', false);
-    await engine.rememberTab('overview', 'board-2', 'detail');
-
     expect((await store.getPreferences('overview')).lastTabs).toEqual({
-      'board-1': 'detail',
-      'board-2': 'detail',
-      'board-3': 'detail',
-      'deleted-board': 'overview',
+      'board-x': 'detail',
+      'board-y': 'detail',
     });
   });
 
-  it('stops pruning when a subsequent cut or failed list finishes — even if a rename landed while it was in flight (R1-2 / B2)', async () => {
-    // (a) Cut list overtaken by an in-flight rename.
-    const { store: cutStore, engine: cutEngine } = setup({
+  it('never prunes an entry when open or rememberTab runs while a list is in flight (F1)', async () => {
+    const { store, engine } = setup({
       instances: [board('board-1'), board('board-2')],
       preferences: {
-        order: [],
-        defaultInstanceId: null,
-        lastTabs: { 'board-1': 'detail', beyond: 'overview' },
-        revision: '1',
-      },
-      limits: { maxListedViews: 2 },
-      pageSize: 1,
+        overview: {
+          order: [],
+          defaultInstanceId: null,
+          lastTabs: { 'board-1': 'detail', 'board-2': 'overview' },
+          revision: '1',
+        },
+      }.overview,
     });
-    await cutEngine.preferences('overview');
-    expect((await cutEngine.list('overview')).cut).toBeUndefined();
+    await engine.preferences('overview');
 
-    // A third view arrives so the next list is cut.
-    await cutStore.create(
-      {
-        definitionId: 'overview',
-        title: 'Third',
-        scope: 'personal',
-        config: board('third').config,
-      },
-      { requestId: 'third-create' },
-    );
-
-    const realList = cutStore.list.bind(cutStore);
-    const listGate = deferred<void>();
-    const listStarted = deferred<void>();
-    vi.spyOn(cutStore, 'list').mockImplementationOnce(async (defId, opts) => {
-      listStarted.resolve();
-      await listGate.promise;
-      return realList(defId, opts);
+    const gate = deferred<void>();
+    const started = deferred<void>();
+    vi.spyOn(store, 'list').mockImplementationOnce(async () => {
+      started.resolve();
+      await gate.promise;
+      return {
+        items: [
+          {
+            id: 'board-1',
+            definitionId: 'overview',
+            title: 'board-1',
+            scope: 'personal',
+            kind: 'dashboard',
+            revision: '1',
+          },
+        ],
+        nextCursor: null,
+      };
     });
 
-    const listing = cutEngine.list('overview');
-    await listStarted.promise;
-    await cutEngine.rename('board-1', 'Board 1 renamed');
-    listGate.resolve();
-    expect((await listing).cut).toBe(2);
+    const listing = engine.list('overview');
+    await started.promise;
+    const opened = await engine.open('board-2');
+    await engine.rememberTab('overview', 'board-2', 'detail');
+    gate.resolve();
+    await listing;
 
-    await cutEngine.setAutoRun('overview', false);
-    expect((await cutStore.getPreferences('overview')).lastTabs).toEqual({
+    await engine.setAutoRun('overview', false);
+    expect((await store.getPreferences('overview')).lastTabs).toEqual({
       'board-1': 'detail',
-      beyond: 'overview',
+      'board-2': 'detail',
     });
+    engine.close(opened);
+  });
 
-    // (b) Failed list overtaken by an in-flight rename.
-    const { store: failStore, engine: failEngine } = setup();
-    await failEngine.preferences('overview');
-    await failEngine.list('overview');
-
-    const failGate = deferred<void>();
-    const failStarted = deferred<void>();
-    vi.spyOn(failStore, 'list').mockImplementationOnce(async () => {
-      failStarted.resolve();
-      await failGate.promise;
-      throw new ViewStoreError('UNAVAILABLE', 'down');
-    });
-
-    const failedListing = failEngine.list('overview');
-    await failStarted.promise;
-    await failEngine.rename('board-1', 'Renamed during outage');
-    failGate.resolve();
-    expect((await failedListing).failed).not.toBeNull();
-
-    await failEngine.setDefault('overview', 'board-1');
-    expect((await failStore.getPreferences('overview')).lastTabs).toEqual({
-      'board-1': 'detail',
-      'deleted-board': 'overview',
-    });
-
-    // (c) Whole list overtaken by an in-flight rename still un-marks any listed view.
-    const { store: wholeStore, engine: wholeEngine } = setup({
+  it('never prunes undeclared system: views from another frontend build (F2)', async () => {
+    const { store, engine } = setup({
       instances: [board('board-1')],
       preferences: {
         order: [],
         defaultInstanceId: null,
-        lastTabs: { 'board-1': 'detail' },
+        lastTabs: {
+          'system:overview:other-build-board': 'detail',
+          'board-1': 'detail',
+        },
         revision: '1',
       },
-    });
-    await wholeEngine.preferences('overview');
-    await wholeEngine.list('overview');
-
-    const extra = await wholeStore.create(
-      {
-        definitionId: 'overview',
-        title: 'Extra',
-        scope: 'personal',
-        config: board('extra').config,
-      },
-      { requestId: 'extra-create' },
-    );
-
-    const wholeReal = wholeStore.list.bind(wholeStore);
-    const wholeGate = deferred<void>();
-    const wholeStarted = deferred<void>();
-    vi.spyOn(wholeStore, 'list').mockImplementationOnce(async (defId, opts) => {
-      wholeStarted.resolve();
-      await wholeGate.promise;
-      return wholeReal(defId, opts);
+      declaredViews: [],
     });
 
-    const wholeListing = wholeEngine.list('overview');
-    await wholeStarted.promise;
-    await wholeEngine.rename('board-1', 'Renamed during whole list');
-    wholeGate.resolve();
-    expect((await wholeListing).items.map(i => i.id)).toContain(extra.id);
+    await engine.preferences('overview');
+    await engine.list('overview');
+    await engine.setAutoRun('overview', false);
+    await engine.setDefault('overview', 'board-1');
+    await engine.reorder('overview', ['board-1']);
 
-    await wholeEngine.rememberTab('overview', extra.id, 'detail');
-    await wholeEngine.setAutoRun('overview', false);
-    expect((await wholeStore.getPreferences('overview')).lastTabs).toEqual({
+    expect((await store.getPreferences('overview')).lastTabs).toEqual({
+      'system:overview:other-build-board': 'detail',
       'board-1': 'detail',
-      [extra.id]: 'detail',
     });
   });
 
-  it('clears gone knowledge on register, unregister, and forgetCaller (R1-2)', async () => {
-    const { store: regStore, engine: regEngine } = setup();
-    await regEngine.preferences('overview');
-    await regEngine.list('overview');
-    regEngine.register({
-      definition: overviewDefinition({
-        views: [
-          {
-            id: 'summary',
-            title: 'Summary',
-            config: board('summary').config,
-          },
-        ],
-      }),
-    });
-    await regEngine.setDefault('overview', 'board-1');
-    expect((await regStore.getPreferences('overview')).lastTabs).toEqual({
-      'board-1': 'detail',
-      'deleted-board': 'overview',
-    });
+  it('allows reorder, setDefault, and setAutoRun to prune a deleted view alongside a legacy-invalid live lastTabs entry (F3)', async () => {
+    const longTab = 't'.repeat(257);
+    for (const op of ['reorder', 'setDefault', 'setAutoRun'] as const) {
+      const { store, engine } = setup({
+        instances: [board('live'), board('dead')],
+        preferences: {
+          order: ['live'],
+          defaultInstanceId: null,
+          lastTabs: { live: longTab, dead: 'overview' },
+          revision: '1',
+        },
+      });
+      await engine.delete('dead');
 
-    const { store: unregStore, engine: unregEngine } = setup();
-    await unregEngine.preferences('overview');
-    await unregEngine.list('overview');
-    unregEngine.unregister('overview');
-    await unregEngine.setAutoRun('overview', false);
-    expect((await unregStore.getPreferences('overview')).lastTabs).toEqual({
-      'board-1': 'detail',
-      'deleted-board': 'overview',
-    });
+      if (op === 'reorder') await engine.reorder('overview', ['live']);
+      else if (op === 'setDefault') await engine.setDefault('overview', 'live');
+      else await engine.setAutoRun('overview', false);
 
-    const { store: forgetStore, engine: forgetEngine } = setup();
-    await forgetEngine.preferences('overview');
-    await forgetEngine.list('overview');
-    forgetEngine.forgetCaller();
-    await forgetEngine.setDefault('overview', 'board-1');
-    expect((await forgetStore.getPreferences('overview')).lastTabs).toEqual({
+      expect((await store.getPreferences('overview')).lastTabs, op).toEqual({
+        live: longTab,
+      });
+    }
+  });
+
+  it('clears confirmed-deletion tracking on forgetCaller so the next caller keeps its tabs', async () => {
+    const { store, engine } = setup();
+    await engine.delete('board-1');
+    engine.forgetCaller();
+
+    await engine.setDefault('overview', 'board-2');
+    expect((await store.getPreferences('overview')).lastTabs).toEqual({
       'board-1': 'detail',
-      'deleted-board': 'overview',
+      'board-2': 'overview',
     });
   });
 });

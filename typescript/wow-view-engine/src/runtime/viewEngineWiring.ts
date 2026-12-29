@@ -190,27 +190,20 @@ export async function listEngineViews(
 ): Promise<ViewListing> {
   const definition = internals.registry.require(definitionId);
   const declared = systemInstances(definition).map(toListedSummary);
-  // Taken before the list is read: only a view that was there by then can be
-  // told gone by a list that lacks it (`SummaryCache.listing`).
-  const candidates = internals.preferenceCache.cachedTabIds(definitionId);
-  return internals.summaries.listing(
-    definitionId,
-    declared,
-    () =>
-      storedSummaries(
-        internals.store,
-        definitionId,
-        id =>
-          internals.resources.report(
-            issue('view.list.reserved-id', [], { id }),
-            definitionId,
-          ),
-        {
-          limit: internals.limits.maxListedViews,
-          ...(options.signal === undefined ? {} : { signal: options.signal }),
-        },
-      ),
-    candidates,
+  return internals.summaries.listing(definitionId, declared, () =>
+    storedSummaries(
+      internals.store,
+      definitionId,
+      id =>
+        internals.resources.report(
+          issue('view.list.reserved-id', [], { id }),
+          definitionId,
+        ),
+      {
+        limit: internals.limits.maxListedViews,
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      },
+    ),
   );
 }
 

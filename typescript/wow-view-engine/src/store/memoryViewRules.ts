@@ -142,7 +142,7 @@ export function shows(panel: unknown, id: string): boolean {
 export function definitionRefusal(
   definitionId: string,
 ): ViewStoreError | undefined {
-  if (definitionId.trim() === '')
+  if (isKotlinBlank(definitionId))
     return invalid("A view's definitionId must not be blank.");
   return definitionId.length > MAX_VIEW_ID_LENGTH
     ? invalid(
@@ -240,6 +240,7 @@ function referenceRefusal(
  * more entries or more bytes than it keeps. A member left as `held`, what is
  * stored at the revision written against, is not checked again: one stored
  * before these limits would otherwise refuse every change of another member.
+ * Nor is a `lastTabs` that only leaves out some of what is stored.
  */
 export function preferencesRefusal(
   definitionId: string,
@@ -249,16 +250,17 @@ export function preferencesRefusal(
   const { order, defaultInstanceId, lastTabs } = preferences;
   const orderChanged = !held || !sameOrder(held.order, order);
   const defaultChanged = !held || held.defaultInstanceId !== defaultInstanceId;
-  const lastTabsChanged = !held || !sameTabs(held.lastTabs, lastTabs);
+  const lastTabsNeedsCheck =
+    held === undefined || !isLastTabsSubset(lastTabs, held.lastTabs);
   const problem =
     idProblem('definitionId', definitionId) ??
     (orderChanged ? orderProblem(order) : undefined) ??
     (defaultChanged && defaultInstanceId !== null
       ? idProblem('defaultInstanceId', defaultInstanceId)
       : undefined) ??
-    (lastTabsChanged ? lastTabsProblem(lastTabs ?? {}) : undefined);
+    (lastTabsNeedsCheck ? lastTabsProblem(lastTabs ?? {}) : undefined);
   if (problem !== undefined) return invalid(`The preferences' ${problem}`);
-  if (!orderChanged && !lastTabsChanged) return undefined;
+  if (!orderChanged && !lastTabsNeedsCheck) return undefined;
   const bytes = preferencesBytes(definitionId, preferences);
   return bytes > MAX_PREFERENCES_BYTES
     ? invalid(
@@ -399,6 +401,19 @@ function sameTabs(
         Object.prototype.hasOwnProperty.call(after, key) &&
         before[key] === after[key],
     )
+  );
+}
+
+/** Whether every tab `next` remembers is one `stored` remembers alike. */
+function isLastTabsSubset(
+  next: Record<string, string> | undefined,
+  stored: Record<string, string> | undefined,
+): boolean {
+  const before = stored ?? {};
+  return Object.entries(next ?? {}).every(
+    ([key, value]) =>
+      Object.prototype.hasOwnProperty.call(before, key) &&
+      before[key] === value,
   );
 }
 

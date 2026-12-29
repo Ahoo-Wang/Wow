@@ -145,74 +145,40 @@ describe('SummaryCache', () => {
     });
   });
 
-  /** What a preferences write may leave out: only a view known to be gone. */
+  /** What a preferences write may leave out: only a view deleted through this engine. */
   describe('the views it knows are gone', () => {
     const one = toSummary(savedInstance({ id: 'one' }));
 
-    it('are those known before a whole list that lacks them', async () => {
+    it('never marks views gone from list absence alone', async () => {
       const cache = new SummaryCache();
-      const whole = () => Promise.resolve({ stored: [one] });
-
-      await cache.listing('orders', [], whole);
+      await listed(cache, [one]);
       expect(cache.gone('orders')).toBeUndefined();
+      await listed(cache, []);
+      expect(cache.gone('orders')).toBeUndefined();
+    });
 
-      await cache.listing('orders', [], whole, ['one', 'two']);
-      expect(cache.gone('orders')).toEqual(new Set(['two']));
+    it('records a view deleted through drop and ignores system: ids', () => {
+      const cache = new SummaryCache();
+      cache.drop('one', 'orders');
+      cache.drop('system:orders:all', 'orders');
+      expect(cache.gone('orders')).toEqual(new Set(['one']));
       expect(cache.gone('customers')).toBeUndefined();
     });
 
-    it('include one deleted that no list ever told of', () => {
-      const cache = new SummaryCache();
-      cache.drop('one', 'orders');
-      expect(cache.gone('orders')).toEqual(new Set(['one']));
-    });
-
-    it('no longer include one met again, listed, written or opened', async () => {
+    it('no longer includes a view met again via noteSeen, note, or listing, and clears on forget', async () => {
       const cache = new SummaryCache();
       for (const meet of [
         () => cache.noteSeen('orders', 'one'),
         () => cache.note(savedInstance({ id: 'one' })),
         () => listed(cache, [one]),
       ]) {
-        // Not through `drop`: a view met again was never deleted here.
-        await cache.listing(
-          'orders',
-          [],
-          () => Promise.resolve({ stored: [] }),
-          ['one'],
-        );
+        cache.drop('one', 'orders');
         expect(cache.gone('orders')).toEqual(new Set(['one']));
         await meet();
         expect(cache.gone('orders')).toBeUndefined();
       }
-    });
-
-    it('are all in doubt once a list is cut or fails, a write having landed meanwhile or not', async () => {
-      const cache = new SummaryCache();
-      for (const told of [{ cut: 1 }, { failed: { code: 'down' } }])
-        for (const writes of [false, true]) {
-          cache.drop('two', 'orders');
-          const answer = deferred<{ stored: ViewInstanceSummary[] }>();
-          const listing = cache.listing('orders', [], () => answer.promise, [
-            'three',
-          ]);
-          if (writes) cache.note(savedInstance({ id: 'one' }));
-          answer.resolve({ stored: [], ...told });
-          await listing;
-          expect(cache.gone('orders')).toBeUndefined();
-        }
-    });
-
-    it('gain none from a whole list a write overtook', async () => {
-      const cache = new SummaryCache();
-      const answer = deferred<{ stored: ViewInstanceSummary[] }>();
-      const listing = cache.listing('orders', [], () => answer.promise, [
-        'one',
-        'two',
-      ]);
-      cache.note(savedInstance({ id: 'one' }));
-      answer.resolve({ stored: [] });
-      await listing;
+      cache.drop('one', 'orders');
+      cache.forget();
       expect(cache.gone('orders')).toBeUndefined();
     });
   });

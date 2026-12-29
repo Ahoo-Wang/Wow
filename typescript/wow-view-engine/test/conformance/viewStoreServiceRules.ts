@@ -316,6 +316,28 @@ export function describeViewStoreServiceRules(
         ),
         'INVALID',
       );
+      await refusal(
+        alice.create(
+          {
+            definitionId: '\u001F',
+            title: 'Control blank',
+            scope: own,
+            config: recordConfig(),
+          },
+          write(),
+        ),
+        'INVALID',
+      );
+      const bomView = await alice.create(
+        {
+          definitionId: '\uFEFF',
+          title: 'BOM definition',
+          scope: own,
+          config: recordConfig(),
+        },
+        write(),
+      );
+      expect(bomView.definitionId).toBe('\uFEFF');
     });
 
     it('refuses a list cursor it did not issue as INVALID', async () => {
