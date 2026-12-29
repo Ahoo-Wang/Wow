@@ -17,6 +17,15 @@
 # the signing key, the Sonatype credentials and npm's OIDC identity.
 # RELEASING.md is the maintainer's checklist.
 #
+# Secret scope (#8453): the nine publishing secrets (SIGNING_KEYID,
+# SIGNING_SECRETKEY, SIGNING_PASSWORD, SONATYPE_USERNAME, SONATYPE_PASSWORD,
+# DOCKERHUB_USERNAME, DOCKERHUB_TOKEN, ALIYUN_CR_USERNAME, ALIYUN_CR_TOKEN)
+# are read from the `release` GitHub Environment (restricted to v* tags) and
+# must be rotated there; delete repository-level duplicates only after `v9`
+# and any active `release-x.y` branches also declare `environment: release`
+# and no older tag has an unfinished release to re-run. `npm-deploy` publishes
+# via OIDC in the `npm-publish` environment.
+#
 # release-plan.mjs decides what a tag publishes (RELEASING.md): the gates
 # and the Maven publications cover the modules, the BOM and
 # wow-dependencies, the only projects the build has (D262). A pre-release
