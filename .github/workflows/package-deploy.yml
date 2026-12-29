@@ -89,6 +89,7 @@ jobs:
   preflight:
     needs: admission
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 120
     permissions:
       contents: read
@@ -218,6 +219,7 @@ jobs:
   central-deploy:
     needs: preflight
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 60
     permissions:
       contents: read
