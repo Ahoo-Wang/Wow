@@ -126,7 +126,7 @@ internal object DatasetJoinBinder {
             }
             if (joinBound) {
                 tenantProblem(source, keys, scope, rollups, subject)?.let { problems += "$what $it" }
-                val preUnnested = DatasetAdvancedBinder.preUnnestedFor(join.alias, keys, unnests, source, problems)
+                val preUnnested = DatasetAdvancedBinder.preUnnestedFor(join.alias, keys, unnests)
                 joins += BoundJoin(source, join.kind, keys, effectiveMode, effectiveAllowUnmatched, preUnnested)
             } else if (source != null) {
                 // Another side or key is not there for now: every bound side's tenant scope still holds.

@@ -38,7 +38,7 @@ import me.ahoo.wow.analytics.catalog.domain.SourceFixtures.STATE_TABLE
 import me.ahoo.wow.analytics.catalog.domain.SourceFixtures.stateRow
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetPolicy
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetSources
-import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouse
+import me.ahoo.wow.analytics.catalog.domain.dataset.MemoryDatasetWarehouse
 import me.ahoo.wow.analytics.catalog.domain.dataset.datasetModel
 import me.ahoo.wow.analytics.catalog.domain.source.SourceRejections
 import me.ahoo.wow.analytics.catalog.domain.source.sourceModel
@@ -114,7 +114,7 @@ class ApprovalPreconditionsSpec {
             datasetModel(
                 datasetSources = sources,
                 knownAggregates = known,
-                datasetWarehouse = DatasetWarehouse.NONE,
+                datasetWarehouse = MemoryDatasetWarehouse(),
                 datasetPolicy = DatasetPolicy(approvePublications = true),
             ),
             id = AnalyticsCatalogContext.datasetIdOf("shop", "orders"),

@@ -21,6 +21,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
+import me.ahoo.wow.analytics.catalog.domain.dataset.Described
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogTrust
 import me.ahoo.wow.api.wire.DevelopmentHeaders.OWNER
 import me.ahoo.wow.api.wire.DevelopmentHeaders.TENANT
@@ -407,11 +408,11 @@ class DatasetPublicationIntegrationTest {
             ),
         )
         created.map { it.type }.assert().containsExactly("String", "Array(String)")
-        checkNotNull(warehouse.describe("SELECT * FROM `$VIEWS`.`ds_shop_maps_v1`")).map { it.name }
-            .assert().containsExactly("tenant_id", "m")
-        checkNotNull(warehouse.describe("SELECT 1 AS one, toString(now()) AS at")).map { it.type }
+        warehouse.describe("SELECT * FROM `$VIEWS`.`ds_shop_maps_v1`").assert().isEqualTo(Described.Columns(created))
+        (warehouse.describe("SELECT 1 AS one, toString(now()) AS at") as Described.Columns).columns.map { it.type }
             .assert().containsExactly("UInt8", "String")
-        warehouse.describe("SELECT nothing FROM `$VIEWS`.`ds_shop_maps_v1`").assert().isNull()
+        (warehouse.describe("SELECT nothing FROM `$VIEWS`.`ds_shop_maps_v1`") as Described.Refused).reason
+            .assert().contains("nothing")
         warehouse.drop(VIEWS, listOf("ds_shop_maps_v1", "ds_shop_none_v1"))
     }
 

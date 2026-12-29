@@ -62,14 +62,22 @@ internal data class BoundRollup(
 
     fun metricByName(name: String): BoundRollupMetric? = metrics.firstOrNull { it.name == name }
 
+    /** The unnests a subquery of [source] expands before this rollup's own `SELECT` reads them ([DatasetUnnestPlan]). */
+    val expansion: List<UnnestStep> by lazy { DatasetUnnestPlan.ofRollup(unnests) }
+
     /** Inner [RelationScope] representing this rollup's subquery scope (`source` + `unnests`). */
-    val innerScope: RelationScope by lazy { RelationScope.of(source, unnests) }
+    val innerScope: RelationScope by lazy { RelationScope.of(source, unnests, expanded = expansion) }
 
     /** The rollup's output key column holding its source's tenant column, or null when tenantless. */
     fun tenantKeyName(): String? {
         val tenantCol = source.state.tenantColumn ?: return null
         return groupBy.firstOrNull { it.expandedRef.column == tenantCol && it.expandedRef.path.isEmpty() }?.name
     }
+
+    /** Every reference this rollup's own `SELECT` reads, as written: of [source] or of one of [unnests]. */
+    fun ownRefs(): List<DatasetExpression.Ref> = groupBy.map { it.ref } +
+        metrics.flatMap { listOfNotNull(it.ref) + it.expression?.refs().orEmpty() } +
+        filters.flatMap { it.refs() }
 
     /** Every root-expanded reference on [source] read by this rollup (group keys, metrics, filters, unnests). */
     fun allRefs(): List<DatasetExpression.Ref> {
@@ -183,6 +191,8 @@ internal object DatasetRollupBinder {
         )
         if (!unnestsValid) valid = false
         if (unnestSensitive) sensitive = true
+        val steps = DatasetUnnestPlan.ofRollup(rollupUnnests.values)
+        if (!DatasetAdvancedBinder.checkProjectedNames(source, steps, problems)) valid = false
 
         val innerScope = RelationScope.of(
             source = source,

@@ -41,6 +41,7 @@ import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompilation
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
+import me.ahoo.wow.analytics.catalog.domain.dataset.Described
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.tck.containers.ClickHouseCluster
 import me.ahoo.wow.tck.containers.WowContainers
@@ -566,7 +567,7 @@ class DatasetShardedJoinTest {
                 ),
             ),
         )
-        runBlocking { warehouse.describe(published.select) }.assert().isEqualTo(published.columns)
+        runBlocking { warehouse.describe(published.select) }.assert().isEqualTo(Described.Columns(published.columns))
     }
 
     @Test

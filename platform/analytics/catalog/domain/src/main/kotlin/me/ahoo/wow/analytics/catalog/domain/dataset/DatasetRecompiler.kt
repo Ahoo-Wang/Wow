@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
@@ -153,8 +154,15 @@ internal class DatasetRecompiler(
         if (unapproved.isNotEmpty()) {
             return unapproved.map { "${textOf(it)} It takes an approver, which the published version did not." }
         }
-        val columns = warehouse.describe(next.select)
-            ?: return listOf("The warehouse cannot describe the recompiled view of ${current.context}.${current.name}.")
+        val columns = when (val described = warehouse.describe(next.select)) {
+            is Described.Columns -> described.columns
+            is Described.Refused -> {
+                // Logged and not recorded: a reason may name its query's id, and a new text is a new event each time.
+                val view = "${current.context}.${current.name}"
+                logger.warn { "The warehouse cannot describe the recompiled view of $view: ${described.reason}" }
+                return listOf("The warehouse cannot describe the recompiled view of $view.")
+            }
+        }
         if (columns == current.columns) return emptyList()
         val was = current.columns.map { "${it.name} ${it.type}" }
         val now = columns.map { "${it.name} ${it.type}" }
@@ -180,5 +188,9 @@ internal class DatasetRecompiler(
             val unsaid = exposing.filterNot { reason -> problems.any { it.startsWith(reason) } }
             return problems + unsaid
         }
+    }
+
+    private companion object {
+        val logger = KotlinLogging.logger {}
     }
 }

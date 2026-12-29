@@ -37,6 +37,7 @@ import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompilation
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
+import me.ahoo.wow.analytics.catalog.domain.dataset.Described
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.accessPolicy
@@ -164,7 +165,8 @@ class DatasetRollupAccessTest {
                     listOf("none", "300", null, null),
                 )
             // A recompilation that changes nothing must find the columns it published.
-            runBlocking { warehouse.describe(published.select) }.assert().isEqualTo(published.columns)
+            runBlocking { warehouse.describe(published.select) }
+                .assert().isEqualTo(Described.Columns(published.columns))
         }
     }
 

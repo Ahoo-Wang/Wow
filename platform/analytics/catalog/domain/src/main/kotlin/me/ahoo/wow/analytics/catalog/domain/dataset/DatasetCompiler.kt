@@ -58,8 +58,8 @@ sealed interface DatasetCompilation {
  * names columns of the local sorting key only, through `FINAL`, selecting the columns the dataset reads of it by name,
  * so that a column the table computes (`MATERIALIZED`, which `SELECT *` leaves out) is read as any other; a left join
  * keeps empty right sides `NULL` (`join_use_nulls`); a value inside a JSON text column through `JSONExtractString`,
- * inside a `JSON` column through its subcolumn. Every name is quoted and every text literal escaped, so nothing of a
- * definition is spliced in.
+ * inside a `JSON` column through its subcolumn; and no `SELECT` with two `ARRAY JOIN`s ([DatasetUnnestPlan]). Every
+ * name is quoted and every text literal escaped, so nothing of a definition is spliced in.
  */
 object DatasetCompiler {
     /** The database the views are created in unless the service names another. */
@@ -193,13 +193,26 @@ object DatasetCompiler {
         val accessByAlias = accessSources.associateBy { it.alias }
         val rollupsByAlias = dataset.rollupsByAlias
         val relationScope = dataset.scope
-        val source = { bound: BoundSource -> source(bound, read[bound.alias].orEmpty()) }
         val hiddenAccess = hiddenAccessColumnsOf(accessSources, rollupsByAlias.keys)
-        val emittedUnnests = HashSet<String>()
-        fun StringBuilder.appendUnnestsFor(parentAlias: String) {
-            dataset.unnests.filter { it.parentAlias == parentAlias && emittedUnnests.add(it.alias) }.forEach { unnest ->
+        // One at most: where this SELECT would expand more, a subquery of their source does ([DatasetUnnestPlan]).
+        val ownUnnests = dataset.unnests.filter { relationScope.expandedStep(it.alias) == null }
+        val outside = directRefsOf(dataset, scope) + ownUnnests.map { it.parentRef }
+        fun StringBuilder.appendSource(bound: BoundSource) {
+            val columns = read[bound.alias].orEmpty()
+            val access = accessByAlias[bound.alias]
+            val rollup = rollupsByAlias[bound.alias]
+            append(
+                if (rollup != null) {
+                    DatasetCompilerSql.rollupSource(rollup, columns, access, ::source, ::expression)
+                } else {
+                    val steps = dataset.expansions[bound.alias].orEmpty()
+                    DatasetCompilerSql.expandedSource(bound, steps, columns, outside, access, ::source)
+                },
+            )
+        }
+        fun StringBuilder.appendUnnestOf(bound: BoundSource) {
+            ownUnnests.filter { it.rootSourceAlias == bound.alias }.forEach { unnest ->
                 append('\n').append(DatasetCompilerSql.unnestClause(unnest, relationScope))
-                appendUnnestsFor(unnest.alias)
             }
         }
         return buildString {
@@ -211,12 +224,19 @@ object DatasetCompiler {
                 dataset.columns.map { "${column(it, relationScope)} AS ${quote(it.name)}" } +
                 hiddenAccess
             append(columns.joinToString(",\n") { "    $it" })
-            append("\nFROM ").append(source(dataset.subject))
-            appendUnnestsFor(dataset.subject.alias)
+            append("\nFROM ")
+            appendSource(dataset.subject)
+            appendUnnestOf(dataset.subject)
             dataset.joins.forEach { join ->
-                appendJoin(join, dataset, rollupsByAlias, accessByAlias, read, emittedUnnests)
-                appendUnnestsFor(join.source.alias)
-                join.preUnnested.forEach { appendUnnestsFor(it) }
+                append('\n').append(DatasetCompilerSql.joinKeyword(join.kind))
+                appendSource(join.source)
+                append(" ON ")
+                append(
+                    join.on.joinToString(" AND ") { (left, right) ->
+                        DatasetJsonExtraction.joinKeySql(left, right, relationScope)
+                    },
+                )
+                appendUnnestOf(join.source)
             }
             if (dataset.filters.isNotEmpty()) {
                 val where = dataset.filters.joinToString(" AND ") { "(${expression(it, relationScope)})" }
@@ -226,54 +246,6 @@ object DatasetCompiler {
                 append("\nSETTINGS join_use_nulls = 1")
             }
         }
-    }
-
-    @Suppress("LongParameterList")
-    private fun StringBuilder.appendJoin(
-        join: BoundJoin,
-        dataset: BoundDataset,
-        rollupsByAlias: Map<String, BoundRollup>,
-        accessByAlias: Map<String, PublishedDatasetAccessSource>,
-        read: Map<String, List<String>>,
-        emittedUnnests: MutableSet<String>,
-    ) {
-        append('\n').append(DatasetCompilerSql.joinKeyword(join.kind))
-        val rollup = rollupsByAlias[join.source.alias]
-        when {
-            rollup != null -> append(
-                DatasetCompilerSql.rollupSource(
-                    rollup = rollup,
-                    read = read[rollup.alias].orEmpty(),
-                    access = accessByAlias[rollup.alias],
-                    sourceSql = ::source,
-                    exprSql = ::expression,
-                ),
-            )
-
-            join.preUnnested.isNotEmpty() -> {
-                val (outerRead, projectedUnnests) =
-                    DatasetCompilerSql.preUnnestProjections(join, dataset, accessByAlias[join.source.alias])
-                append(
-                    DatasetCompilerSql.preUnnestSource(
-                        join = join,
-                        dataset = dataset,
-                        innerRead = read[join.source.alias].orEmpty(),
-                        outerRead = outerRead,
-                        projectedUnnests = projectedUnnests,
-                        sourceSql = ::source,
-                    ),
-                )
-                emittedUnnests += join.preUnnested
-            }
-
-            else -> append(source(join.source, read[join.source.alias].orEmpty()))
-        }
-        append(" ON ")
-        append(
-            join.on.joinToString(" AND ") { (left, right) ->
-                DatasetJsonExtraction.joinKeySql(left, right, dataset.scope)
-            },
-        )
     }
 
     /**
@@ -293,6 +265,12 @@ object DatasetCompiler {
         columns.map { (column, name) -> "${quote(source.alias)}.${quote(column)} AS ${quote(name)}" }
     }
 
+    /** Every reference the view's own `SELECT` reads, as written: the scope's, the columns', the filters', the join keys'. */
+    private fun directRefsOf(dataset: BoundDataset, scope: CompiledScope): List<DatasetExpression.Ref> =
+        scope.columns.map { it.second } +
+            (dataset.columns.map { it.expression } + dataset.filters).flatMap { it.refs() } +
+            dataset.joins.flatMap { join -> join.on.flatMap { listOf(it.first, it.second) } }
+
     /**
      * The columns the dataset reads of each source, by its alias: the scope's, the columns', the filters', the join
      * keys', and the inlined access columns of governed sources, in the order of the source's own columns.
@@ -302,10 +280,7 @@ object DatasetCompiler {
         scope: CompiledScope,
         accessSources: List<PublishedDatasetAccessSource>,
     ): Map<String, List<String>> {
-        val directRefs = scope.columns.map { it.second } +
-            (dataset.columns.map { it.expression } + dataset.filters).flatMap { it.refs() } +
-            dataset.joins.flatMap { join -> join.on.flatMap { listOf(it.first, it.second) } }
-        val expandedRefs = directRefs.flatMap { ref ->
+        val expandedRefs = directRefsOf(dataset, scope).flatMap { ref ->
             if (dataset.scope.relationOf(ref.alias) is Relation.Totals) {
                 emptyList()
             } else {

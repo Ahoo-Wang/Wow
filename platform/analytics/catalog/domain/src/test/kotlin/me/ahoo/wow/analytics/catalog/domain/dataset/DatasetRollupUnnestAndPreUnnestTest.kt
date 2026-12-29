@@ -289,7 +289,7 @@ class DatasetRollupUnnestAndPreUnnestTest {
     }
 
     @Test
-    fun `right-hand pre-unnest supports multi-level chain, outer child with ifNull, governed access, and avoids state bloat`() {
+    fun `right-hand pre-unnest supports multi-level chain, post-join child with ifNull, governed access, and avoids state bloat`() {
         val sources = mapOf(INVOICE_ID to invoiceSource(), CREDIT_ID to creditSource(governed = true))
         val definition = DatasetDefinition(
             sources = listOf(DatasetSource("inv", INVOICE_ID), DatasetSource("cr", CREDIT_ID)),
@@ -321,19 +321,23 @@ class DatasetRollupUnnestAndPreUnnestTest {
         val compiled = DatasetCompiler.compile(definition, sources, "billing", "pre_unnest_chain", 1)
             as DatasetCompilation.Compiled
         val sql = compiled.artifact.select
+        val kept = "`cr`.`tenant_id` AS `tenant_id`, `cr`.`access` AS `access`, `cr`.`access_region` AS `access_region`"
         sql.assert()
+            .contains("\nLEFT ARRAY JOIN JSONExtractArrayRaw(`inv`.`state`, 'items') AS `item`\n")
             .contains(
-                "\nGLOBAL LEFT JOIN (SELECT `cr`.`tenant_id` AS `tenant_id`, `cr`.`access` AS `access`, " +
-                    "`cr`.`access_region` AS `access_region`, `bline` AS `__unnest_bline` " +
+                "\nGLOBAL LEFT JOIN (SELECT $kept, `cr`.`__unnest_bline` AS `__unnest_bline`, `btag` AS `__unnest_btag` " +
+                    "FROM (SELECT $kept, `bline` AS `__unnest_bline` " +
+                    "FROM (SELECT $kept, `batch` AS `__unnest_batch` " +
                     "FROM (SELECT `tenant_id`, `state`, `access`, `access_region` FROM `analytics`.`billing__credit__state` FINAL) AS `cr` " +
-                    "ARRAY JOIN JSONExtractArrayRaw(`cr`.`state`, 'batches') AS `batch` " +
-                    "ARRAY JOIN JSONExtractArrayRaw(`batch`, 'lines') AS `bline`) AS `cr` " +
+                    "ARRAY JOIN JSONExtractArrayRaw(`cr`.`state`, 'batches') AS `batch`) AS `cr` " +
+                    "ARRAY JOIN JSONExtractArrayRaw(`cr`.`__unnest_batch`, 'lines') AS `bline`) AS `cr` " +
+                    "LEFT ARRAY JOIN JSONExtractArrayRaw(`cr`.`__unnest_bline`, 'tags') AS `btag`) AS `cr` " +
                     "ON `inv`.`tenant_id` = `cr`.`tenant_id` AND " +
                     "nullIf(JSONExtractString(`item`, 'id'), '') = nullIf(JSONExtractString(`cr`.`__unnest_bline`, 'id'), '')",
             )
-            .contains("LEFT ARRAY JOIN JSONExtractArrayRaw(ifNull(`cr`.`__unnest_bline`, ''), 'tags') AS `btag`")
             .contains("toDecimal256OrNull(JSONExtractString(`cr`.`__unnest_bline`, 'amount'), 38) AS `line_amount`")
-            .contains("JSONExtractString(`btag`, 'code') AS `tag_code`")
+            .contains("JSONExtractString(ifNull(`cr`.`__unnest_btag`, ''), 'code') AS `tag_code`")
+        maxArrayJoinsPerSelect(sql).assert().describedAs(sql).isEqualTo(1)
         sql.lines().count { it.startsWith("FROM ") }.assert().isEqualTo(1)
     }
 
@@ -502,4 +506,197 @@ class DatasetRollupUnnestAndPreUnnestTest {
         )
         (DatasetBinder.bind(andLinked, sources) is DatasetBinder.Result.Bound).assert().isTrue()
     }
+
+    @Test
+    fun `top-level chained nested unnests should emit at most one ARRAY JOIN per SELECT level`() {
+        val sources = mapOf(CREDIT_ID to creditSource())
+        val definition = DatasetDefinition(
+            sources = listOf(DatasetSource("cr", CREDIT_ID)),
+            subject = "cr",
+            unnests = listOf(
+                DatasetUnnest("batch", "cr.state.batches"),
+                DatasetUnnest("bline", "batch.lines"),
+            ),
+            columns = listOf(
+                DatasetColumn("id", from = "cr.aggregate_id"),
+                DatasetColumn("batch_id", from = "batch.id"),
+                DatasetColumn("line_id", from = "bline.id"),
+                DatasetColumn("line_amount", from = "bline.amount"),
+            ),
+            identity = "id",
+        )
+        val compiled = DatasetCompiler.compile(definition, sources, "billing", "nested_top_level", 1)
+            as DatasetCompilation.Compiled
+        maxArrayJoinsPerSelect(compiled.artifact.select).assert()
+            .describedAs(compiled.artifact.select)
+            .isLessThanOrEqualTo(1)
+    }
+
+    @Test
+    fun `rollup chained nested unnests should emit at most one ARRAY JOIN per SELECT level`() {
+        val sources = mapOf(INVOICE_ID to invoiceSource(), CREDIT_ID to creditSource())
+        val definition = DatasetDefinition(
+            sources = listOf(DatasetSource("inv", INVOICE_ID)),
+            subject = "inv",
+            rollups = listOf(
+                DatasetRollup(
+                    alias = "cr",
+                    sourceId = CREDIT_ID,
+                    unnests = listOf(
+                        DatasetUnnest("batch", "cr.state.batches"),
+                        DatasetUnnest("bline", "batch.lines"),
+                    ),
+                    groupBy = listOf(
+                        DatasetRollupKey("tenant_id", "cr.tenant_id"),
+                        DatasetRollupKey("line_id", "bline.id"),
+                    ),
+                    metrics = listOf(
+                        DatasetRollupMetric("total_amount", DatasetRollupFunction.SUM, from = "bline.amount"),
+                    ),
+                ),
+            ),
+            joins = listOf(
+                DatasetJoin(
+                    alias = "cr",
+                    kind = DatasetJoinKind.LEFT,
+                    on = listOf(
+                        DatasetJoinKey("inv.tenant_id", "cr.tenant_id"),
+                        DatasetJoinKey("inv.aggregate_id", "cr.line_id"),
+                    ),
+                ),
+            ),
+            columns = listOf(
+                DatasetColumn("id", from = "inv.aggregate_id"),
+                DatasetColumn("total_amount", from = "cr.total_amount"),
+            ),
+            identity = "id",
+        )
+        val compiled = DatasetCompiler.compile(definition, sources, "billing", "nested_rollup", 1)
+            as DatasetCompilation.Compiled
+        maxArrayJoinsPerSelect(compiled.artifact.select).assert()
+            .describedAs(compiled.artifact.select)
+            .isLessThanOrEqualTo(1)
+    }
+
+    @Test
+    fun `pre-unnest chained nested unnests should emit at most one ARRAY JOIN per SELECT level`() {
+        val sources = mapOf(INVOICE_ID to invoiceSource(), CREDIT_ID to creditSource(governed = true))
+        val definition = DatasetDefinition(
+            sources = listOf(DatasetSource("inv", INVOICE_ID), DatasetSource("cr", CREDIT_ID)),
+            subject = "inv",
+            unnests = listOf(
+                DatasetUnnest("item", "inv.state.items"),
+                DatasetUnnest("batch", "cr.state.batches"),
+                DatasetUnnest("bline", "batch.lines"),
+            ),
+            joins = listOf(
+                DatasetJoin(
+                    alias = "cr",
+                    kind = DatasetJoinKind.LEFT,
+                    accessMode = JoinAccessMode.MASK_COLUMNS,
+                    on = listOf(
+                        DatasetJoinKey("inv.tenant_id", "cr.tenant_id"),
+                        DatasetJoinKey("item.id", "bline.id"),
+                    ),
+                ),
+            ),
+            columns = listOf(
+                DatasetColumn("id", from = "inv.aggregate_id"),
+                DatasetColumn("line_amount", from = "bline.amount"),
+            ),
+            identity = "id",
+        )
+        val compiled = DatasetCompiler.compile(definition, sources, "billing", "nested_pre_unnest", 1)
+            as DatasetCompilation.Compiled
+        maxArrayJoinsPerSelect(compiled.artifact.select).assert()
+            .describedAs(compiled.artifact.select)
+            .isLessThanOrEqualTo(1)
+    }
+}
+
+/** Counts the maximum number of `ARRAY JOIN` clauses appearing inside any single `SELECT` level of [sql]. */
+internal fun maxArrayJoinsPerSelect(sql: String): Int {
+    val stack = ArrayDeque<IntArray>()
+    var depth = 0
+    var maxCount = 0
+    var previousWord = ""
+    var i = 0
+    while (i < sql.length) {
+        when (val ch = sql[i]) {
+            '\'', '`' -> {
+                i = skipSqlQuoted(sql, i, ch)
+                previousWord = ""
+            }
+            '(' -> {
+                depth++
+                i++
+                previousWord = ""
+            }
+            ')' -> {
+                maxCount = popClosedSelects(stack, depth, maxCount)
+                depth = (depth - 1).coerceAtLeast(0)
+                i++
+                previousWord = ""
+            }
+            else -> if (ch.isLetter() || ch == '_') {
+                val end = sqlWordEnd(sql, i)
+                val word = sql.substring(i, end).uppercase()
+                maxCount = recordSelectWord(stack, depth, previousWord, word, maxCount)
+                previousWord = word
+                i = end
+            } else {
+                i++
+            }
+        }
+    }
+    stack.forEach { maxCount = maxOf(maxCount, it[1]) }
+    return maxCount
+}
+
+private fun skipSqlQuoted(sql: String, start: Int, quote: Char): Int {
+    var i = start + 1
+    while (i < sql.length) {
+        if (sql[i] == '\\' && quote == '\'') {
+            i += 2
+        } else if (sql[i] == quote) {
+            i++
+            if (i < sql.length && sql[i] == quote) i++ else break
+        } else {
+            i++
+        }
+    }
+    return i
+}
+
+private fun sqlWordEnd(sql: String, start: Int): Int {
+    var i = start
+    while (i < sql.length && (sql[i].isLetterOrDigit() || sql[i] == '_')) i++
+    return i
+}
+
+private fun popClosedSelects(stack: ArrayDeque<IntArray>, depth: Int, maxCount: Int): Int {
+    var max = maxCount
+    while (stack.isNotEmpty() && stack.last()[0] >= depth) {
+        max = maxOf(max, stack.removeLast()[1])
+    }
+    return max
+}
+
+private fun recordSelectWord(
+    stack: ArrayDeque<IntArray>,
+    depth: Int,
+    previousWord: String,
+    word: String,
+    maxCount: Int,
+): Int {
+    if (word == "SELECT") {
+        stack.addLast(intArrayOf(depth, 0))
+        return maxCount
+    }
+    if (word == "JOIN" && previousWord == "ARRAY") {
+        val frame = stack.lastOrNull { it[0] == depth } ?: return maxCount
+        frame[1]++
+        return maxOf(maxCount, frame[1])
+    }
+    return maxCount
 }

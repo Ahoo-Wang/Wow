@@ -85,8 +85,11 @@ class MemoryDatasetWarehouse : DatasetWarehouse {
     /** The columns [create] returns for newly created views. */
     var createdColumns: List<SourceColumn> = COLUMNS
 
-    /** The columns a recompiled view would give; [COLUMNS] unless a test changes them, none when it cannot tell. */
+    /** The columns a compiled query gives; [COLUMNS] unless a test changes them, null when it refuses for [refusal]. */
     var described: List<SourceColumn>? = COLUMNS
+
+    /** Why [describe] refuses a query. */
+    var refusal: String = "Code: 47. Unknown identifier."
 
     override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> {
         outage?.let { throw it }
@@ -97,11 +100,15 @@ class MemoryDatasetWarehouse : DatasetWarehouse {
         return createdColumns
     }
 
-    override suspend fun describe(select: String): List<SourceColumn>? {
+    override suspend fun describe(select: String): Described {
         outage?.let { throw it }
-        if (!select.startsWith("SELECT * FROM ")) return described
-        // A published view gives its columns while it is there.
-        return COLUMNS.takeIf { select.removePrefix("SELECT * FROM ").replace("`", "") in created }
+        val columns = if (select.startsWith("SELECT * FROM ")) {
+            // A published view gives its columns while it is there.
+            COLUMNS.takeIf { select.removePrefix("SELECT * FROM ").replace("`", "") in created }
+        } else {
+            described
+        }
+        return columns?.let { Described.Columns(it) } ?: Described.Refused(refusal)
     }
 
     override suspend fun drop(database: String, views: List<String>) {
@@ -776,6 +783,8 @@ class DatasetPolicyTest {
                     }
                 )
             }
+            DatasetWarehouse.NONE.describe("SELECT 1").assert()
+                .isEqualTo(Described.Refused("The catalog has no warehouse to describe a query in."))
             DatasetWarehouse.NONE.drop("bi", listOf("v"))
         }
     }

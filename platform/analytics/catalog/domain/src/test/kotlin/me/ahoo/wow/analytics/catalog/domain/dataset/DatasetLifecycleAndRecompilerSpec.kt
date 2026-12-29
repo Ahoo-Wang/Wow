@@ -85,7 +85,7 @@ class DatasetLifecycleAndRecompilerSpec {
             return delegate.create(artifact)
         }
 
-        override suspend fun describe(select: String): List<SourceColumn>? {
+        override suspend fun describe(select: String): Described {
             if (unavailableOnDescribe) throw StorageUnavailableException("ClickHouse unavailable on describe.")
             return delegate.describe(select)
         }

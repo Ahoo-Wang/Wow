@@ -79,11 +79,10 @@ internal data class BoundDataset(
 
     val sources: List<BoundSource> get() = listOf(subject) + joins.map { it.source }
 
-    val unnestsByAlias: Map<String, BoundUnnest> get() = unnests.associateBy { it.alias }
-
     val rollupsByAlias: Map<String, BoundRollup> get() = rollups.associateBy { it.alias }
 
-    val preUnnestedAliases: Set<String> get() = joins.flatMap { it.preUnnested }.toSet()
+    /** The unnests a subquery of their source expands, by the source's alias ([DatasetUnnestPlan]). */
+    val expansions: Map<String, List<UnnestStep>> by lazy { DatasetUnnestPlan.of(subject.alias, joins, unnests) }
 
     /** The relational scope resolving every source, unnest, and rollup alias in this dataset. */
     val scope: RelationScope by lazy { RelationScope.of(this) }

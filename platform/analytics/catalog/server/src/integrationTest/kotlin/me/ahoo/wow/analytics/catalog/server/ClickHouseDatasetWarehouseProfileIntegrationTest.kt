@@ -21,6 +21,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
+import me.ahoo.wow.analytics.catalog.domain.dataset.Described
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
@@ -107,10 +108,8 @@ class ClickHouseDatasetWarehouseProfileIntegrationTest {
                     }
                 }.message.assert().contains("nums Array(Int64)")
 
-                val described = checkNotNull(
-                    warehouse.describe("SELECT 'a' AS id, toInt64(1) AS qty, true AS active"),
-                )
-                described.map { it.name }.assert().containsExactly("id", "qty", "active")
+                warehouse.describe("SELECT 'a' AS id, toInt64(1) AS qty, true AS active").assert()
+                    .isEqualTo(Described.Columns(columns))
             }
         }
 
@@ -183,8 +182,7 @@ class ClickHouseDatasetWarehouseProfileIntegrationTest {
                         val warehouse = ClickHouseDatasetWarehouse(c0)
                         val cols = warehouse.create(artifact("v_lock0", "SELECT 'a' AS id"))
                         cols.map { it.name }.assert().containsExactly("id")
-                        checkNotNull(warehouse.describe("SELECT 'a' AS id")).map { it.name }.assert()
-                            .containsExactly("id")
+                        warehouse.describe("SELECT 'a' AS id").assert().isEqualTo(Described.Columns(cols))
                     }
                     connect("cat_lock1", "pw1").use { c1 ->
                         val catalog = ClickHouseWarehouseCatalog(c1, "warehouse", listOf("lock_shop"))

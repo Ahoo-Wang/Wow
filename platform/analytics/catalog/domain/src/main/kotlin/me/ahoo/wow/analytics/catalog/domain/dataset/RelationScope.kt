@@ -71,7 +71,7 @@ internal class RelationScope private constructor(
     private val relations: Map<String, Relation>,
     private val declared: Set<String>,
     private val leftAliases: Set<String>,
-    private val preUnnested: Set<String>,
+    private val expanded: Map<String, UnnestStep>,
 ) {
     /** The bound [Relation] for [alias], or null when [alias] is unknown or did not bind. */
     fun relationOf(alias: String): Relation? = relations[alias]
@@ -82,8 +82,11 @@ internal class RelationScope private constructor(
     /** Whether [sourceAlias] is brought in by a `LEFT JOIN`. */
     fun isLeftJoined(sourceAlias: String): Boolean = sourceAlias in leftAliases
 
-    /** Whether unnest [alias] is projected inside a right-hand pre-unnest join subquery. */
-    fun isPreUnnested(alias: String): Boolean = alias in preUnnested
+    /**
+     * The step by which a subquery of its source has expanded the unnest [alias], so that this scope reads the column it
+     * is projected as, or null when this scope's own `ARRAY JOIN` names its elements.
+     */
+    fun expandedStep(alias: String): UnnestStep? = expanded[alias]
 
     /** Physical ClickHouse type of [column] on [source]. */
     fun physicalType(source: BoundSource, column: String): String =
@@ -308,11 +311,15 @@ internal class RelationScope private constructor(
     }
 
     companion object {
-        /** Builds a single-source scope (`source` + its [unnests]) for rollups and right-hand pre-unnest subqueries. */
+        /**
+         * Builds a single-source scope (`source` + its [unnests]) for rollups and the subqueries that expand unnests,
+         * reading those in [expanded] as the columns they are projected as.
+         */
         fun of(
             source: BoundSource,
             unnests: List<BoundUnnest>,
             declared: Set<String> = emptySet(),
+            expanded: List<UnnestStep> = emptyList(),
         ): RelationScope {
             val map = linkedMapOf<String, Relation>(source.alias to Relation.Table(source))
             unnests.forEach { map[it.alias] = Relation.Elements(it, source) }
@@ -320,7 +327,7 @@ internal class RelationScope private constructor(
                 relations = map,
                 declared = declared + map.keys,
                 leftAliases = emptySet(),
-                preUnnested = emptySet(),
+                expanded = expanded.associateBy { it.unnest.alias },
             )
         }
 
@@ -350,7 +357,7 @@ internal class RelationScope private constructor(
                 relations = map,
                 declared = declared,
                 leftAliases = leftAliases,
-                preUnnested = emptySet(),
+                expanded = emptyMap(),
             )
         }
 
@@ -372,7 +379,7 @@ internal class RelationScope private constructor(
                 relations = map,
                 declared = map.keys,
                 leftAliases = leftAliases,
-                preUnnested = dataset.preUnnestedAliases,
+                expanded = dataset.expansions.values.flatten().associateBy { it.unnest.alias },
             )
         }
     }

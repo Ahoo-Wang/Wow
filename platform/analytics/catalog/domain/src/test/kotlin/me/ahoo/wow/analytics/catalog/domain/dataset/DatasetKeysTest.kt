@@ -41,8 +41,8 @@ import kotlin.time.Duration.Companion.days
 
 /**
  * Contract tests for non-null, non-array dataset keys (#11243): [DatasetKeys.problems] across types and roles,
- * domain-layer view creation / drop enforcement in [DatasetKeys.createView], pre-approval describe refusal, and
- * source-column retyping guard.
+ * domain-layer view creation / drop enforcement in [DatasetKeys.createCommandView], queries the warehouse refuses to
+ * describe (#11664), pre-approval describe refusal, and source-column retyping guard.
  */
 class DatasetKeysTest {
     private val known = KnownAggregates { context, aggregate -> context == "shop" && aggregate == "member" }
@@ -152,7 +152,7 @@ class DatasetKeysTest {
     }
 
     @Test
-    fun `publish rejects nullable identity, nullable tenant scope, and array identity before create or drops on null describe`() {
+    fun `publish rejects nullable identity, nullable tenant scope, and array identity before create or drops the view`() {
         val cases = listOf(
             listOf(SourceColumn("tenant_id", "String"), SourceColumn("order_id", "Nullable(String)")) to
                 "The identity column order_id is Nullable(String)",
@@ -176,19 +176,37 @@ class DatasetKeysTest {
             describedWarehouse.created.assert().isEmpty()
             describedWarehouse.dropped.assert().isEmpty()
 
-            // When describe returns null, createView drops the created view and still rejects with DEFINITION_INVALID.
-            val fallbackWarehouse = MemoryDatasetWarehouse().apply {
-                described = null
-                createdColumns = cols
-            }
-            spec(SOURCES, fallbackWarehouse) {
+            // When only the created view has the bad key, it is dropped and still rejected with DEFINITION_INVALID.
+            val createdWarehouse = MemoryDatasetWarehouse().apply { createdColumns = cols }
+            spec(SOURCES, createdWarehouse) {
                 givenCommands(DraftDataset("shop", "orders", DEFINITION, title = "Orders"))
                 whenCommand(PublishDataset) {
                     expectRejected(DatasetRejections.DEFINITION_INVALID) { message.assert().contains(expected) }
                 }
             }
-            fallbackWarehouse.created.assert().isEmpty()
-            fallbackWarehouse.dropped.assert().containsExactly(DatasetFixtures.ordersView(1))
+            createdWarehouse.created.assert().isEmpty()
+            createdWarehouse.dropped.assert().containsExactly(DatasetFixtures.ordersView(1))
+        }
+    }
+
+    @Test
+    fun `a query the warehouse refuses to describe is rejected with its reason before any view is created or approval requested`() {
+        val reason = "Code: 48. DB::Exception: Not implemented."
+        listOf(false, true).forEach { approvePublications ->
+            val warehouse = MemoryDatasetWarehouse().apply {
+                described = null
+                refusal = reason
+            }
+            spec(SOURCES, warehouse, approvePublications) {
+                givenCommands(DraftDataset("shop", "orders", DEFINITION, title = "Orders"))
+                whenCommand(PublishDataset) {
+                    expectRejected(DatasetRejections.VIEW_FAILED) {
+                        message.assert().isEqualTo("The view ${DatasetFixtures.ordersView(1)}: $reason")
+                    }
+                }
+            }
+            warehouse.created.assert().isEmpty()
+            warehouse.dropped.assert().isEmpty()
         }
     }
 
@@ -232,8 +250,8 @@ class DatasetKeysTest {
                     message.assert().contains("The identity column order_id is Nullable(String)")
                 }
             }
-            // When describe cannot tell (null), approval request proceeds normally.
-            warehouse.described = null
+            // With valid keys, the approval request proceeds normally.
+            warehouse.described = MemoryDatasetWarehouse.COLUMNS
             whenCommand(PublishDataset) { expectEventTypes(DatasetPublicationRequested::class) }
         }
         warehouse.created.assert().isEmpty()

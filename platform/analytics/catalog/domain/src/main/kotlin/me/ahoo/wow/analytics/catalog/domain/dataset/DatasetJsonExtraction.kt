@@ -19,14 +19,19 @@ import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
  * Typed JSON extraction SQL rendering and join-key empty-string guards (`nullIf(..., '')`) over a [RelationScope].
  */
 internal object DatasetJsonExtraction {
-    /** Container SQL for an unnest alias: `` `root`.`__unnest_<alias>` `` when pre-unnested, else `` `<alias>` ``. */
-    fun unnestContainer(unnest: BoundUnnest, scope: RelationScope): String =
-        if (scope.isPreUnnested(unnest.alias)) {
-            "${DatasetCompiler.quote(unnest.rootSourceAlias)}." +
-                DatasetCompiler.quote("${DatasetBinder.HIDDEN_UNNEST_PREFIX}${unnest.alias}")
-        } else {
-            DatasetCompiler.quote(unnest.alias)
-        }
+    /**
+     * Container SQL for an unnest alias: `` `<alias>` `` where the same `SELECT` expands it, else the
+     * `` `root`.`__unnest_<alias>` `` a subquery of its source projects. A `LEFT JOIN` without a match leaves that one
+     * `NULL`: read as `''` for an unnest that keeps empty arrays, the value and the type a `LEFT ARRAY JOIN` after the
+     * join gives it, and as it is for one the join keys on.
+     */
+    fun unnestContainer(unnest: BoundUnnest, scope: RelationScope): String {
+        val step = scope.expandedStep(unnest.alias) ?: return DatasetCompiler.quote(unnest.alias)
+        val projected = "${DatasetCompiler.quote(
+            unnest.rootSourceAlias
+        )}.${DatasetCompiler.quote(unnest.projectedName)}"
+        return if (step.keepsEmpty && scope.isLeftJoined(unnest.rootSourceAlias)) "ifNull($projected, '')" else projected
+    }
 
     /** Renders a ClickHouse extraction expression for JSON keys [keys] inside [containerSql] at [effectiveType]. */
     fun extract(containerSql: String, keys: List<String>, effectiveType: String): String {

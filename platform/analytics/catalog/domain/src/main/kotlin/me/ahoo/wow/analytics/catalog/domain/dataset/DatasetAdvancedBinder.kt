@@ -37,6 +37,13 @@ internal data class BoundUnnest(
     val depth: Int = 1,
     val complete: Boolean = true,
 ) {
+    /** The column that holds its elements where a subquery of its source expands it ([DatasetUnnestPlan]). */
+    val projectedName: String get() = "${DatasetBinder.HIDDEN_UNNEST_PREFIX}$alias"
+
+    /** What it reads of [parentAlias]: the source's [column], or a field of the unnest before it. */
+    val parentRef: DatasetExpression.Ref
+        get() = DatasetExpression.Ref(parentAlias, if (parentAlias == rootSourceAlias) column else parentPath.first())
+
     /** Expands a reference against this unnest alias (`<alias>.<field>[.<rest>]`) into a reference on [rootSourceAlias]. */
     fun expand(ref: DatasetExpression.Ref): DatasetExpression.Ref =
         DatasetExpression.Ref(rootSourceAlias, column, path + ref.column + ref.path)
@@ -200,16 +207,11 @@ internal object DatasetAdvancedBinder {
         ) to sensitive
     }
 
-    /**
-     * Computes the ordered ancestor closure of right-hand unnest aliases used in a join's `ON` keys, validating that no
-     * synthetic `__unnest_<alias>` projection collides with a physical column on [source].
-     */
+    /** Computes the ordered ancestor closure of right-hand unnest aliases used in a join's `ON` keys. */
     fun preUnnestedFor(
         joinAlias: String,
         keys: List<Pair<DatasetExpression.Ref, DatasetExpression.Ref>>,
         unnests: Map<String, BoundUnnest>,
-        source: BoundSource,
-        problems: MutableList<String>,
     ): List<String> {
         val direct = keys.map { it.second.alias }.filter { it != joinAlias && it in unnests }.toSet()
         if (direct.isEmpty()) return emptyList()
@@ -221,16 +223,22 @@ internal object DatasetAdvancedBinder {
                 current = unnests[current]?.parentAlias
             }
         }
-        val ordered = unnests.values.filter { it.alias in closure }.map { it.alias }
+        return unnests.values.filter { it.alias in closure }.map { it.alias }
+    }
+
+    /**
+     * Whether each unnest that a subquery of [source] expands ([steps]) has its [BoundUnnest.projectedName] to itself,
+     * recording into [problems] those that collide with a physical column of [source].
+     */
+    fun checkProjectedNames(source: BoundSource, steps: List<UnnestStep>, problems: MutableList<String>): Boolean {
         val physicalNames = source.state.columns.mapTo(HashSet()) { it.name }
-        ordered.forEach { alias ->
-            val projected = "${DatasetBinder.HIDDEN_UNNEST_PREFIX}$alias"
-            if (projected in physicalNames) {
-                problems += "The join of $joinAlias pre-unnest column $projected collides with physical column " +
-                    "$projected on ${source.state.database}.${source.state.table}."
-            }
+        val colliding = steps.map { it.unnest }.filter { it.projectedName in physicalNames }
+        colliding.forEach { unnest ->
+            problems += "The unnest ${unnest.alias} of ${source.alias} collides with physical column " +
+                "${unnest.projectedName} on ${source.state.database}.${source.state.table}; " +
+                "choose a different unnest alias."
         }
-        return ordered
+        return colliding.isEmpty()
     }
 
     /** Checks for hidden `__access_<a>_<attr>` column name collisions across the sources held to their own access. */
