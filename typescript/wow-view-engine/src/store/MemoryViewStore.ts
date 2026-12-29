@@ -29,6 +29,7 @@ import {
   definitionRefusal,
   isConfigObject,
   nextRevision,
+  normalizePreferences,
   preferencesRefusal,
   preferencesRevisionRefusal,
   reservedRefusal,
@@ -421,10 +422,7 @@ export class MemoryViewStore implements ViewStore {
     if (aborted) return Promise.reject(aborted);
     const replayed = this.preferenceOutcomes.get(context.requestId);
     if (replayed) return Promise.resolve(copy(replayed));
-    const refused = preferencesRefusal(definitionId, preferences);
-    if (refused) return Promise.reject(refused);
     this.reload();
-
     const held = this.preferences.get(definitionId);
     const current = held ?? emptyPreferences();
     if (current.revision !== preferences.revision)
@@ -435,6 +433,8 @@ export class MemoryViewStore implements ViewStore {
           { preferences: copy(current) },
         ),
       );
+    const refused = preferencesRefusal(definitionId, preferences, held);
+    if (refused) return Promise.reject(refused);
     // What is stored already records nothing (`ViewPreferences.onSet`):
     // answered as it is, its revision unmoved.
     if (held && samePreferences(held, preferences)) {
@@ -447,7 +447,7 @@ export class MemoryViewStore implements ViewStore {
     // draft, are its own, and neither what is stored nor a replay's answer
     // moves with them.
     const next: ViewPreferences = copy({
-      ...preferences,
+      ...normalizePreferences(preferences),
       revision: nextRevision(current.revision),
     });
     this.preferences.set(definitionId, next);
@@ -594,8 +594,8 @@ export class MemoryViewStore implements ViewStore {
       this.placeOf(instance.id);
       this.instances.set(instance.id, copy(instance));
     }
-    for (const [definitionId, preferences] of Object.entries(state.preferences))
-      this.preferences.set(definitionId, copy(preferences));
+    for (const [definitionId, held] of Object.entries(state.preferences))
+      this.preferences.set(definitionId, copy(normalizePreferences(held)));
   }
 }
 

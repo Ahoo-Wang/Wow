@@ -70,7 +70,11 @@ export interface WriteLedgerHost {
   /** Remembers the summary of an instance the store has just confirmed. */
   noteInstance(instance: ViewInstance): void;
   /** Forgets a deleted instance and closes every open view of it, `owner` first. */
-  dropInstance(id: string, owner: ManagedViewRuntime | undefined): void;
+  dropInstance(
+    id: string,
+    definitionId: string,
+    owner: ManagedViewRuntime | undefined,
+  ): void;
   /** Remembers preferences the store has just confirmed. */
   notePreferences(definitionId: string, preferences: ViewPreferences): void;
   /** Re-reads preferences through the host, so its cache moves with them too. */

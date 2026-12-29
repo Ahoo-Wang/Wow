@@ -142,6 +142,10 @@ data class ViewPreferencesState(
 | -------------------------------------------------------------------------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------- |
 | **SetViewPreferences** `{definitionId, order, defaultInstanceId, autoRun?, lastTabs?}`（允许创建） | **ViewPreferencesSet** | 聚合 id 由自定义路由在服务端算出后派发；期望版本 0 即「从没写过」，对上 `emptyPreferences()` 的 `'0'` |
 
+- 上限：`order` 与 `lastTabs` 各至多 6000 条（`MAX_PREFERENCE_ENTRIES`）；`definitionId`、`order` 与 `defaultInstanceId` 里的 id、`lastTabs` 的键与值都非空白、不超过 256 字（`ViewConfigs.MAX_ID_LENGTH`，它们按整值索引），`order` 不重复；整份偏好的 JSON 按 UTF-8 不超过 240 KB（`MAX_PREFERENCES_BYTES`，五个成员都算上，没设的算作 `null`），与 `config` 一样低于 WebFlux 默认缓冲的 256 KB 请求体。不合的答「不合法」（**ViewInvalid**）。
+- 空的 `lastTabs` 记为 `null`：它与 `null` 说的是同一件事，两者互换不产生事件；从前存下的空表读作 `null`。
+- 命令带着整份偏好，所以只检查它改动的成员：`order`、`defaultInstanceId`、`lastTabs` 与状态相同的不再检查，`order` 与 `lastTabs` 都没动时也不再量大小。有这些上限之前存下的不合之处，于是不挡住别的成员的写入；`definitionId` 每次都查。
+
 不登录的宿主，偏好挂在 `owner/(shared)` 下，按定义共用一份。
 
 ### 5.3 系统视图

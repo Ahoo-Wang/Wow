@@ -25,6 +25,7 @@ import {
   type ViewInstance,
   type ViewPreferences,
 } from '../src/index.js';
+import { isKotlinBlank } from '../src/store/memoryViewRules.js';
 import { dashboardConfig, recordConfig } from './fixtures.js';
 
 const LONG_ID = 'x'.repeat(257);
@@ -133,17 +134,17 @@ describe("MemoryViewStore answers the view store service's checks", () => {
       ...overrides,
     });
     const maxId = 'x'.repeat(256);
-    const tooManyOrder = Array.from({ length: 1001 }, (_, i) => `v-${i}`);
-    const maxOrder = Array.from({ length: 999 }, (_, i) => `v-${i}`).concat(
+    const tooManyOrder = Array.from({ length: 6001 }, (_, i) => `v-${i}`);
+    const maxOrder = Array.from({ length: 5999 }, (_, i) => `v-${i}`).concat(
       maxId,
     );
     const tooManyTabs = Object.fromEntries(
-      Array.from({ length: 1001 }, (_, i) => [`b-${i}`, 't-1']),
+      Array.from({ length: 6001 }, (_, i) => [`b-${i}`, 't-1']),
     );
-    const maxTabs = Object.fromEntries([
-      ...Array.from({ length: 999 }, (_, i) => [`b-${i}`, 't-1']),
-      [maxId, maxId],
-    ]);
+    const oversizedOrder = Array.from(
+      { length: 1200 },
+      (_, i) => `v-${i}-${'x'.repeat(220)}`,
+    );
 
     expect(
       await refusalOf(store.setPreferences(' ', preferences(), write())),
@@ -162,13 +163,22 @@ describe("MemoryViewStore answers the view store service's checks", () => {
         ),
       ),
     ).toBe(
-      "INVALID: The preferences' order holds 1001 entries; the limit is 1000.",
+      "INVALID: The preferences' order holds 6001 entries; the limit is 6000.",
     );
     expect(
       await refusalOf(
         store.setPreferences(
           'orders',
           preferences({ order: ['a', ' '] }),
+          write(),
+        ),
+      ),
+    ).toBe("INVALID: The preferences' order must not hold a blank id.");
+    expect(
+      await refusalOf(
+        store.setPreferences(
+          'orders',
+          preferences({ order: ['\u001F'] }),
           write(),
         ),
       ),
@@ -222,7 +232,7 @@ describe("MemoryViewStore answers the view store service's checks", () => {
         ),
       ),
     ).toBe(
-      "INVALID: The preferences' lastTabs holds 1001 entries; the limit is 1000.",
+      "INVALID: The preferences' lastTabs holds 6001 entries; the limit is 6000.",
     );
     expect(
       await refusalOf(
@@ -268,15 +278,86 @@ describe("MemoryViewStore answers the view store service's checks", () => {
       await refusalOf(
         store.setPreferences(
           'orders',
+          preferences({ order: oversizedOrder }),
+          write(),
+        ),
+      ),
+    ).toMatch(
+      /^INVALID: The preferences are \d+ bytes; the limit is 245760\.$/,
+    );
+    expect(
+      await refusalOf(
+        store.setPreferences(
+          'orders',
           preferences({
             order: maxOrder,
-            defaultInstanceId: maxId,
-            lastTabs: maxTabs,
+            defaultInstanceId: '\uFEFF',
+            lastTabs: { [maxId]: maxId },
           }),
           write(),
         ),
       ),
     ).toBe('resolved');
+  });
+
+  it("takes for blank what Kotlin's String.isBlank does, no more and no less", () => {
+    // Every UTF-16 unit `Character.isWhitespace(c) || Character.isSpaceChar(c)`
+    // answers, which Kotlin's `Char.isWhitespace` is, as JDK 21 lists them.
+    const blank = [
+      ...[0x0009, 0x000a, 0x000b, 0x000c, 0x000d, 0x001c, 0x001d, 0x001e],
+      ...[0x001f, 0x0020, 0x00a0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003],
+      ...[0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x2028],
+      ...[0x2029, 0x202f, 0x205f, 0x3000],
+    ];
+    const taken = Array.from({ length: 0x10000 }, (_, code) => code).filter(
+      code => isKotlinBlank(String.fromCharCode(code)),
+    );
+    expect(taken).toEqual(blank);
+    expect(isKotlinBlank('')).toBe(true);
+    expect(isKotlinBlank(' \u00a0\u001f')).toBe(true);
+    expect(isKotlinBlank(' v ')).toBe(false);
+  });
+
+  it('normalizes empty lastTabs to undefined on write and read, and lets legacy invalid fields survive unrelated updates', async () => {
+    const store = new MemoryViewStore({
+      preferences: {
+        legacy: {
+          order: ['a', 'a', ' '],
+          defaultInstanceId: ' ',
+          lastTabs: { ' ': 't1' },
+          revision: '1',
+        },
+      },
+    });
+    const createdEmpty = await store.setPreferences(
+      'fresh',
+      { order: [], defaultInstanceId: null, lastTabs: {}, revision: '0' },
+      write(),
+    );
+    expect(createdEmpty.lastTabs).toBeUndefined();
+    expect(await store.getPreferences('fresh')).toEqual(createdEmpty);
+
+    const toggled = await store.setPreferences(
+      'legacy',
+      {
+        order: ['a', 'a', ' '],
+        defaultInstanceId: ' ',
+        autoRun: false,
+        lastTabs: { ' ': 't1' },
+        revision: '1',
+      },
+      write(),
+    );
+    expect(toggled.autoRun).toBe(false);
+    expect(
+      await refusalOf(
+        store.setPreferences(
+          'legacy',
+          { ...toggled, order: ['b', 'b'] },
+          write(),
+        ),
+      ),
+    ).toBe("INVALID: The preferences' order must not hold duplicate ids.");
   });
 
   it('spends a revision on preferences only when something set changes', async () => {

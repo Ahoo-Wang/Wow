@@ -18,6 +18,7 @@ import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.OnCommand
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.reject
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.preferences.SetViewPreferences
 import me.ahoo.wow.viewstore.api.preferences.ViewPreferencesSet
 import me.ahoo.wow.viewstore.domain.ScopedIds
@@ -67,7 +68,8 @@ class ViewPreferences(private val state: ViewPreferencesState) {
     /**
      * What is wrong with [body], or null. The ids the preferences hold are indexed whole as exact values, so none is
      * blank and each is at most [ViewConfigs.MAX_ID_LENGTH] characters, as a view's definition id and panel references
-     * are; the order and the remembered tabs hold at most [MAX_PREFERENCE_ENTRIES] each.
+     * are; the order and the remembered tabs hold at most [MAX_PREFERENCE_ENTRIES] each, and the whole is at most
+     * [MAX_PREFERENCES_BYTES].
      */
     private fun problemOf(body: SetViewPreferences): String? {
         if (body.definitionId.isBlank()) {
@@ -80,9 +82,23 @@ class ViewPreferences(private val state: ViewPreferencesState) {
         if (isTooLong(body.definitionId)) {
             return "The preferences' definitionId holds an id longer than ${ViewConfigs.MAX_ID_LENGTH} characters."
         }
-        return orderProblem(body.order)
-            ?: body.defaultInstanceId?.let(::defaultInstanceIdProblem)
-            ?: body.lastTabs?.let(::lastTabsProblem)
+        return changeProblem(body)
+    }
+
+    /**
+     * What is wrong with the members [body] changes. A write carries the whole preferences, so a member it leaves as
+     * stored is not checked again: one stored before these limits would otherwise refuse every change of another.
+     */
+    private fun changeProblem(body: SetViewPreferences): String? {
+        val existing = state.definitionId.isNotEmpty()
+        val lastTabs = body.lastTabs?.ifEmpty { null }
+        val orderChanged = !existing || body.order != state.order
+        val defaultChanged = !existing || body.defaultInstanceId != state.defaultInstanceId
+        val lastTabsChanged = !existing || lastTabs != state.lastTabs?.ifEmpty { null }
+        return body.order.takeIf { orderChanged }?.let(::orderProblem)
+            ?: body.defaultInstanceId?.takeIf { defaultChanged }?.let(::defaultInstanceIdProblem)
+            ?: lastTabs?.takeIf { lastTabsChanged }?.let(::lastTabsProblem)
+            ?: body.copy(lastTabs = lastTabs).takeIf { orderChanged || lastTabsChanged }?.let(::sizeProblem)
     }
 
     private fun orderProblem(order: List<String>): String? = when {
@@ -125,14 +141,33 @@ class ViewPreferences(private val state: ViewPreferencesState) {
         else -> null
     }
 
+    /** The size is that of the JSON of [preferences], every member written: one never set as null. */
+    private fun sizeProblem(preferences: SetViewPreferences): String? {
+        val bytes = WowJson.mapper.writeValueAsBytes(preferences).size
+        return if (bytes > MAX_PREFERENCES_BYTES) {
+            "The preferences are $bytes bytes; the limit is $MAX_PREFERENCES_BYTES."
+        } else {
+            null
+        }
+    }
+
     private fun isTooLong(id: String): Boolean = id.length > ViewConfigs.MAX_ID_LENGTH
 
     /** The state as the event that sets it; a stored empty map remembers no tab, as null does. */
     private fun ViewPreferencesState.toSet() =
         ViewPreferencesSet(definitionId, appId, order, defaultInstanceId, autoRun, lastTabs?.ifEmpty { null })
 
-    private companion object {
-        /** The most ids the order holds, and the most boards a tab is remembered of. */
-        const val MAX_PREFERENCE_ENTRIES = 1000
+    internal companion object {
+        /**
+         * The most ids the order holds, and the most boards a tab is remembered of: room for the 5000 views a host is
+         * told it may list of one definition (`maxListedViews`), and for those it declares in code.
+         */
+        const val MAX_PREFERENCE_ENTRIES = 6000
+
+        /**
+         * The largest preferences, in UTF-8 bytes of their JSON: as [ViewConfigs.MAX_CONFIG_BYTES], below the 256 KB
+         * request body WebFlux buffers by default.
+         */
+        const val MAX_PREFERENCES_BYTES = 240 * 1024
     }
 }

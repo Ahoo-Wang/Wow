@@ -45,8 +45,17 @@ export const MAX_VIEW_ID_LENGTH = 256;
 /** The most panels a config holds: the service's `ViewConfigs.MAX_PANELS`. */
 export const MAX_VIEW_PANELS = 1000;
 
-/** The most entries a preferences' `order` or `lastTabs` holds, as the service's. */
-const MAX_PREFERENCE_ENTRIES = 1000;
+/**
+ * The most entries a preferences' `order` or `lastTabs` holds: the service's
+ * `ViewPreferences.MAX_PREFERENCE_ENTRIES`.
+ */
+export const MAX_PREFERENCE_ENTRIES = 6000;
+
+/**
+ * The largest preferences, in UTF-8 bytes of their JSON: the service's
+ * `ViewPreferences.MAX_PREFERENCES_BYTES`, as large as a config.
+ */
+export const MAX_PREFERENCES_BYTES = MAX_VIEW_CONFIG_BYTES;
 
 /** Where a panel references a saved view: the service's `ViewConfigs.PANEL_REFERENCES`. */
 const PANEL_REFERENCES = ['instanceId', 'opens', 'click.instanceId'] as const;
@@ -228,27 +237,66 @@ function referenceRefusal(
 /**
  * Preferences the service refuses (`ViewPreferences.problemOf`): an id of
  * theirs that is blank or longer than it indexes, an order that repeats one,
- * or more entries than it keeps.
+ * more entries or more bytes than it keeps. A member left as `held`, what is
+ * stored at the revision written against, is not checked again: one stored
+ * before these limits would otherwise refuse every change of another member.
  */
 export function preferencesRefusal(
   definitionId: string,
   preferences: ViewPreferences,
+  held?: ViewPreferences,
 ): ViewStoreError | undefined {
   const { order, defaultInstanceId, lastTabs } = preferences;
+  const orderChanged = !held || !sameOrder(held.order, order);
+  const defaultChanged = !held || held.defaultInstanceId !== defaultInstanceId;
+  const lastTabsChanged = !held || !sameTabs(held.lastTabs, lastTabs);
   const problem =
     idProblem('definitionId', definitionId) ??
-    orderProblem(order) ??
-    (defaultInstanceId === null
-      ? undefined
-      : idProblem('defaultInstanceId', defaultInstanceId)) ??
-    lastTabsProblem(lastTabs ?? {});
-  return problem === undefined
-    ? undefined
-    : invalid(`The preferences' ${problem}`);
+    (orderChanged ? orderProblem(order) : undefined) ??
+    (defaultChanged && defaultInstanceId !== null
+      ? idProblem('defaultInstanceId', defaultInstanceId)
+      : undefined) ??
+    (lastTabsChanged ? lastTabsProblem(lastTabs ?? {}) : undefined);
+  if (problem !== undefined) return invalid(`The preferences' ${problem}`);
+  if (!orderChanged && !lastTabsChanged) return undefined;
+  const bytes = preferencesBytes(definitionId, preferences);
+  return bytes > MAX_PREFERENCES_BYTES
+    ? invalid(
+        `The preferences are ${bytes} bytes; the limit is ${MAX_PREFERENCES_BYTES}.`,
+      )
+    : undefined;
+}
+
+/**
+ * The size the service measures (`ViewPreferences.sizeProblem`): its
+ * command's JSON with every member written, one never set as `null`.
+ */
+function preferencesBytes(
+  definitionId: string,
+  preferences: ViewPreferences,
+): number {
+  const { order, defaultInstanceId, autoRun, lastTabs } =
+    normalizePreferences(preferences);
+  const command: unknown = {
+    definitionId,
+    order,
+    defaultInstanceId,
+    autoRun: autoRun ?? null,
+    lastTabs: lastTabs ?? null,
+  };
+  return configBytes(command as ViewConfig);
+}
+
+/** `preferences` as the service answers them: no tab remembered is no `lastTabs`. */
+export function normalizePreferences(
+  preferences: ViewPreferences,
+): ViewPreferences {
+  const { lastTabs, ...rest } = preferences;
+  return Object.keys(lastTabs ?? {}).length === 0 ? rest : preferences;
 }
 
 function idProblem(name: string, id: string): string | undefined {
-  if (isBlank(id)) return `${name} must not be blank.`;
+  if (isKotlinBlank(id)) return `${name} must not be blank.`;
   return isTooLong(id)
     ? `${name} holds an id longer than ${MAX_VIEW_ID_LENGTH} characters.`
     : undefined;
@@ -257,7 +305,7 @@ function idProblem(name: string, id: string): string | undefined {
 function orderProblem(order: readonly string[]): string | undefined {
   if (order.length > MAX_PREFERENCE_ENTRIES)
     return `order holds ${order.length} entries; the limit is ${MAX_PREFERENCE_ENTRIES}.`;
-  if (order.some(isBlank)) return 'order must not hold a blank id.';
+  if (order.some(isKotlinBlank)) return 'order must not hold a blank id.';
   if (order.some(isTooLong))
     return `order holds an id longer than ${MAX_VIEW_ID_LENGTH} characters.`;
   return new Set(order).size === order.length
@@ -271,19 +319,43 @@ function lastTabsProblem(
   const keys = Object.keys(lastTabs);
   if (keys.length > MAX_PREFERENCE_ENTRIES)
     return `lastTabs holds ${keys.length} entries; the limit is ${MAX_PREFERENCE_ENTRIES}.`;
-  if (keys.some(isBlank)) return 'lastTabs must not hold a blank key.';
+  if (keys.some(isKotlinBlank)) return 'lastTabs must not hold a blank key.';
   if (keys.some(isTooLong))
     return `lastTabs holds a key longer than ${MAX_VIEW_ID_LENGTH} characters.`;
   const values = Object.values(lastTabs);
-  if (values.some(isBlank)) return 'lastTabs must not hold a blank value.';
+  if (values.some(isKotlinBlank))
+    return 'lastTabs must not hold a blank value.';
   return values.some(isTooLong)
     ? `lastTabs holds a value longer than ${MAX_VIEW_ID_LENGTH} characters.`
     : undefined;
 }
 
-/** Whether `value` names nothing: what a caller hands in may be no string. */
-function isBlank(value: unknown): boolean {
-  return typeof value !== 'string' || value.trim() === '';
+/**
+ * Whether `value` names nothing, as the service's `String.isBlank` judges it:
+ * `trim()` takes U+FEFF for a space, and U+001C to U+001F for none. What a
+ * caller hands in may be no string.
+ */
+export function isKotlinBlank(value: unknown): boolean {
+  if (typeof value !== 'string') return true;
+  for (let at = 0; at < value.length; at += 1)
+    if (!isKotlinWhitespace(value.charCodeAt(at))) return false;
+  return true;
+}
+
+/** Kotlin's `Char.isWhitespace`: the JDK's `isWhitespace` or `isSpaceChar`. */
+function isKotlinWhitespace(code: number): boolean {
+  return (
+    (code >= 0x0009 && code <= 0x000d) ||
+    (code >= 0x001c && code <= 0x0020) ||
+    code === 0x00a0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000
+  );
 }
 
 function isTooLong(value: string): boolean {
@@ -299,11 +371,16 @@ export function samePreferences(
   asked: ViewPreferences,
 ): boolean {
   return (
-    held.order.length === asked.order.length &&
-    held.order.every((id, at) => id === asked.order[at]) &&
+    sameOrder(held.order, asked.order) &&
     held.defaultInstanceId === asked.defaultInstanceId &&
     (held.autoRun ?? null) === (asked.autoRun ?? null) &&
     sameTabs(held.lastTabs, asked.lastTabs)
+  );
+}
+
+function sameOrder(held: readonly string[], asked: readonly string[]): boolean {
+  return (
+    held.length === asked.length && held.every((id, at) => id === asked[at])
   );
 }
 

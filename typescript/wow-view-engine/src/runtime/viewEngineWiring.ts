@@ -84,8 +84,8 @@ export function assembleEngine(
     store,
     newRequestId: options.newRequestId,
     noteInstance: instance => summaries.note(instance),
-    dropInstance: (id, owner) => {
-      summaries.drop(id);
+    dropInstance: (id, definitionId, owner) => {
+      summaries.drop(id, definitionId);
       for (const holder of runtimes.holders(id, owner)) runtimes.forget(holder);
     },
     notePreferences: (definitionId, preferences) =>
@@ -95,13 +95,14 @@ export function assembleEngine(
     referenceOf: readReferences(summaries, store, registry),
     noteChange: change => changes.emit(change),
   });
-  const knownViewIds = (definitionId: string) =>
-    summaries.knownIds(definitionId);
+  const goneViewIds = (definitionId: string) => summaries.gone(definitionId);
+  const noteSeen = (definitionId: string, id: string) =>
+    summaries.noteSeen(definitionId, id);
   const preferenceCommands = new PreferenceCommands({
     cache: preferenceCache,
     guard,
     permissions: (definitionId): ViewPermissions => guard.of(definitionId),
-    knownViewIds,
+    goneViewIds,
     begin: () => {
       const dispatch = ledger.begin();
       return payload => dispatch(payload, undefined);
@@ -109,7 +110,8 @@ export function assembleEngine(
   });
   const tabs = new TabMemory({
     current: definitionId => preferenceCache.current(definitionId),
-    knownViewIds,
+    goneViewIds,
+    noteSeen,
     update: (definitionId, change) =>
       preferenceCommands.quietly(definitionId, change),
     abandon: handle => {
@@ -150,6 +152,7 @@ export function assembleEngine(
     tabs,
     runtimes,
     factory,
+    noteSeen,
   });
   refs.opening = opening;
 
@@ -187,20 +190,27 @@ export async function listEngineViews(
 ): Promise<ViewListing> {
   const definition = internals.registry.require(definitionId);
   const declared = systemInstances(definition).map(toListedSummary);
-  return internals.summaries.listing(definitionId, declared, () =>
-    storedSummaries(
-      internals.store,
-      definitionId,
-      id =>
-        internals.resources.report(
-          issue('view.list.reserved-id', [], { id }),
-          definitionId,
-        ),
-      {
-        limit: internals.limits.maxListedViews,
-        ...(options.signal === undefined ? {} : { signal: options.signal }),
-      },
-    ),
+  // Taken before the list is read: only a view that was there by then can be
+  // told gone by a list that lacks it (`SummaryCache.listing`).
+  const candidates = internals.preferenceCache.cachedTabIds(definitionId);
+  return internals.summaries.listing(
+    definitionId,
+    declared,
+    () =>
+      storedSummaries(
+        internals.store,
+        definitionId,
+        id =>
+          internals.resources.report(
+            issue('view.list.reserved-id', [], { id }),
+            definitionId,
+          ),
+        {
+          limit: internals.limits.maxListedViews,
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+        },
+      ),
+    candidates,
   );
 }
 

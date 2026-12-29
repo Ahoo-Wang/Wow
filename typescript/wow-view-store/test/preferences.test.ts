@@ -204,4 +204,44 @@ describe('WowViewStore.getPreferences, via list query', () => {
       code: 'UNAVAILABLE',
     });
   });
+
+  it('normalizes empty lastTabs on setPreferences and on historical snapshots returned by getPreferences', async () => {
+    const fake = installFake();
+    const store = storeOf();
+    const written = await store.setPreferences(
+      'orders',
+      { order: ['v1'], defaultInstanceId: null, lastTabs: {}, revision: '0' },
+      write(),
+    );
+    expect(written.lastTabs).toBeUndefined();
+    expect(await store.getPreferences('orders')).toEqual(written);
+
+    // Historical snapshot holding an empty lastTabs object still reads as undefined.
+    fake.failNext(
+      /\/view_preferences\/snapshot\/query$/,
+      () =>
+        new Response(
+          JSON.stringify({
+            list: [
+              {
+                version: 1,
+                state: {
+                  definitionId: 'orders',
+                  appId: 'console',
+                  order: ['v1'],
+                  defaultInstanceId: null,
+                  autoRun: null,
+                  lastTabs: {},
+                },
+              },
+            ],
+            limited: false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+    const loaded = await store.getPreferences('orders');
+    expect(loaded.lastTabs).toBeUndefined();
+    expect(loaded).toEqual(written);
+  });
 });
