@@ -18,18 +18,33 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.migrate.example.CartItem
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.runtime.access.AccessSchema
+import me.ahoo.wow.runtime.snapshot.LogProgress
+import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
+import me.ahoo.wow.runtime.snapshot.SnapshotOptions
+import me.ahoo.wow.runtime.snapshot.SnapshotTargets
+import me.ahoo.wow.spi.access.AccessWalk.Companion.IMPORTING
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.hours
 
 /** What a snapshot run says of the snapshots it computed without a field of their events. */
 internal class IncompleteSnapshotsTest : MigrateDataFixtures() {
@@ -219,11 +234,19 @@ internal class IncompleteSnapshotsTest : MigrateDataFixtures() {
             it.importAll(cart)
         }
         val models = MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel))
-        val writer = SnapshotWriter(initial, NineXExample.plan, models, { log }, { countingStore }, checkpoints)
+        val firstWriter = SnapshotWriter(initial, NineXExample.plan, models, { log }, { countingStore }, checkpoints)
 
-        // Clean Run 1 and clean catch-up Run 2 never scan rebuilds.pending.
-        writer.recordWalks(listOf(writer.writeAll(order), writer.writeAll(cart)))
-        writer.recordWalks(listOf(writer.writeAll(order), writer.writeAll(cart)))
+        // Brand-new clean Run 1 (newly claimed) never scans rebuilds.pending.
+        firstWriter.recordWalks(listOf(firstWriter.writeAll(order), firstWriter.writeAll(cart)))
+        pendingCalls.get().assert().isEqualTo(0)
+
+        // Once V10 seals the tables, a new writer's clean catch-up Run 2 also never scans rebuilds.pending.
+        listOf(NineXExample.orderModel.type, cartType).forEach { type ->
+            val current = checkNotNull(store.rebuilds.table(type))
+            store.rebuilds.replace(type, current, current.finished()).assert().isTrue()
+        }
+        val secondWriter = SnapshotWriter(initial, NineXExample.plan, models, { log }, { countingStore }, checkpoints)
+        secondWriter.recordWalks(listOf(secondWriter.writeAll(order), secondWriter.writeAll(cart)))
         pendingCalls.get().assert().isEqualTo(0)
 
         // Absent table (e.g. empty/excluded aggregate under ddl: validate) never touches rebuilds.pending.
@@ -244,6 +267,106 @@ internal class IncompleteSnapshotsTest : MigrateDataFixtures() {
         SnapshotTableClaims.hasPending(emptyCounting, NineXExample.cartModel).assert().isFalse()
         pendingCalls.get().assert().isEqualTo(0)
     }
+
+    private fun standbyMaintenance(
+        regionModel: me.ahoo.wow.kernel.AggregateModel<*>,
+        checkpointStore: InMemoryCheckpointStore,
+    ): SnapshotMaintenance {
+        val group = LeaseGroup.of("example-service", NineXExample.CONTEXT)
+        val codec = EventCodec()
+        return SnapshotMaintenance(
+            context = NineXExample.CONTEXT,
+            group = group,
+            node = "standby-1",
+            models = listOf(NineXExample.orderModel, regionModel),
+            targets = SnapshotTargets.single(store),
+            kernel = Kernel(log, codec),
+            codec = codec,
+            log = log,
+            leases = InMemoryLeaseStore(),
+            progress = listOf(LogProgress(group, log, checkpointStore, InMemoryFailureLedger())),
+            options = SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
+        )
+    }
+
+    private suspend fun appendPastCutover() {
+        val addedEvent = EventRecord("example.cart.CartItemAdded", 1, """{"added":{"productId":"p","quantity":1}}""")
+        log.append(
+            EventStreamRecord(
+                ref = cartType.ref("(0)", "v10-past-cutover"),
+                version = 1,
+                commandId = "cmd-past",
+                commandType = "example.cart.AddCartItem",
+                requestId = "req-past",
+                commitTime = System.currentTimeMillis(),
+                scope = Scope("v10-customer"),
+                events = listOf(addedEvent),
+            ),
+        )
+    }
+
+    @Test
+    fun `dual-run pre-claim and standby-claimed catch-ups still detect epoch-0 pending snapshots`(): Unit =
+        runBlocking {
+            val order = NineXAggregate("example-service", "order")
+            val partialStreams = NineXExample.streams().map { stream ->
+                if (stream.aggregate != cart || stream.version > 1) return@map stream
+                val added = stream.events.single()
+                stream.copy(
+                    events = listOf(added.copy(body = (added.body as ObjectNode).deepCopy().put("coupon", "C-1"))),
+                )
+            }
+            val regionPlan = regionPlan()
+            val checkpoints = InMemoryCheckpointRepository()
+            val checkpointStore = InMemoryCheckpointStore()
+            val cutover = CutoverRecorder(listOf(NineXExample.CONTEXT)) { checkpointStore }
+            val src = InMemoryNineXEventSource(partialStreams)
+            EventStreamImporter(src, regionPlan, { log }, checkpoints, cutover = cutover).also {
+                it.importAll(order)
+                it.importAll(cart)
+            }
+            cutover.record()
+            // Stream past ImportCutover prevents first snapshot from claiming the table (table stays null, epoch 0).
+            appendPastCutover()
+            val regionModel = NineXExample.cartModelWithRegion { "east" }
+            val regionModels = MigrationModels(listOf(NineXExample.orderModel, regionModel))
+            val reported = mutableListOf<String>()
+            fun regionWriter() = SnapshotWriter(
+                src,
+                regionPlan,
+                regionModels,
+                { log },
+                { store },
+                checkpoints,
+                report = reported::add,
+                checkpointStore = { checkpointStore },
+            )
+
+            // Run 1 writes partial @Access row at epoch 0 with table == null; walk stays IMPORTING.
+            regionWriter().also { w -> w.recordWalks(listOf(w.writeAll(order), w.writeAll(cart))) }
+            store.rebuilds.table(cartType).assert().isNull()
+            log.accessWalks.walk(cartType)!!.schema.assert().isEqualTo(IMPORTING)
+
+            // Run 2 (table still null, incomplete == 0): hasPriorCheckpoint catches epoch-0 pending row.
+            reported.clear()
+            regionWriter().also { w -> w.recordWalks(listOf(w.writeAll(order), w.writeAll(cart))) }
+            log.accessWalks.walk(cartType)!!.schema.assert().isEqualTo(IMPORTING)
+            reported.any { it.startsWith("WARNING $cartType:") && "holds pending snapshots" in it }.assert().isTrue()
+
+            // Standby V10 node claims epoch 1 (rebuilding = true, marks = 0); Run 3 still catches epoch-0 pending row.
+            val standby = standbyMaintenance(regionModel, checkpointStore)
+            standby.prepare(standby = true).assert().isEmpty()
+            store.rebuilds.table(cartType)!!.also {
+                it.epoch.assert().isEqualTo(1)
+                it.rebuilding.assert().isTrue()
+                it.marks.assert().isEqualTo(0L)
+            }
+            reported.clear()
+            regionWriter().also { w -> w.recordWalks(listOf(w.writeAll(order), w.writeAll(cart))) }
+            log.accessWalks.walk(cartType)!!.schema.assert().isEqualTo(IMPORTING)
+            reported.any { it.startsWith("WARNING $cartType:") && "holds pending snapshots" in it }.assert().isTrue()
+            standby.stop()
+        }
 
     @Test
     fun `open in-progress walk is not falsely warned as already completed, and pending warning covers epoch bumps`(): Unit =

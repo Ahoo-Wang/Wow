@@ -317,6 +317,45 @@ class DecodeCheckTest {
         }
     }
 
+    @Test
+    fun `a composed domain event mapping with extra entries in lifecycle fields advises removing them`() = runTest {
+        val composedMap = NineXExample.map.copy(
+            aggregates = NineXExample.map.aggregates.map { aggregate ->
+                if (aggregate.source() != cart) {
+                    aggregate
+                } else {
+                    aggregate.copy(
+                        events = aggregate.events.map { event ->
+                            if (event.from != "cart_item_removed") {
+                                event
+                            } else {
+                                event.copy(
+                                    lifecycle = LifecycleMapping(
+                                        Lifecycle.AGGREGATE_DELETED,
+                                        mapOf("productIds" to "productIds"),
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                }
+            },
+        )
+        val streams = NineXExample.cartAs("cart-composed")
+            .holding("cart_item_removed", """{"productIds":["p1"]}""")
+        decoding(
+            InMemoryNineXEventSource(streams),
+            MigrationPlan(composedMap, NineXExample.manifest),
+        ).check(cart).also {
+            it.passed.assert().isFalse()
+            it.unreadProblems.single().assert().contains(
+                Lifecycle.AGGREGATE_DELETED,
+                "productIds",
+                "lifecycle.fields",
+            )
+        }
+    }
+
     /** A class that has the keys of a map as its fields leaves out as many names as the map has keys. */
     @Test
     fun `more fields than a person reads should be cut to the first by name, whatever was read first`() = runTest {

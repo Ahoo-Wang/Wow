@@ -108,7 +108,8 @@ internal class UnreadFields(private val hasAccess: Boolean = false) {
                     "${lifecycle.render()}. The import stores them whole, but unread fields leave snapshot tables " +
                     "rebuilding (Wow-Freshness: rebuilding)$accessClause until resolved. Because $target is Wow's " +
                     "own lifecycle class, map the 9.x event to a V10 domain event class (reading the fields or naming " +
-                    "them in @JsonIgnoreProperties) composed with ${lifecycleSnippet(target)}.",
+                    "them in @JsonIgnoreProperties) composed with ${lifecycleSnippet(target)}, and remove any extra " +
+                    "entries from lifecycle.fields.",
             )
         }
     }.joinToString("\n")

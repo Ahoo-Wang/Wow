@@ -107,8 +107,8 @@ internal class SnapshotWriter(
     private val fingerprint: String? = null,
     private val checkpointStore: (suspend () -> CheckpointStore)? = null,
 ) {
-    /** V10 types whose claim epoch was already bumped in this run after a fingerprint change. */
-    private val reclaimed = HashSet<AggregateType>()
+    /** Per-run snapshot table claim state shared across aggregates of this run. */
+    private val claims = SnapshotTableClaims.RunClaims()
 
     /** Writes the snapshots of [aggregate]'s instances not yet written, and marks its snapshot writing complete. */
     suspend fun writeAll(aggregate: NineXAggregate): SnapshotProgress {
@@ -128,7 +128,7 @@ internal class SnapshotWriter(
         val walked = saved?.takeIf { it.completed && it.failedInstances != null }
         val snapshotEpoch = SnapshotTableClaims.resolveEpoch(
             SnapshotTableClaims.ClaimInput(
-                store, log, model, plan, recorded, fingerprint, reclaimed, checkpointStore, report,
+                store, log, model, plan, recorded, fingerprint, claims, checkpointStore, report,
             ),
         )
         val target = Target(aggregate, aggregatePlan, model, log, store, stampEpochOf(log, model), snapshotEpoch)
@@ -450,7 +450,7 @@ internal class SnapshotWriter(
     private suspend fun recordWalk(type: AggregateType, done: List<SnapshotProgress>) {
         val model = models.of(type)
         val incomplete = done.sumOf { it.incomplete }
-        val hasPending = incomplete > 0L || SnapshotTableClaims.hasPending(storeOf(type.context), model)
+        val hasPending = incomplete > 0L || SnapshotTableClaims.hasPending(storeOf(type.context), model, claims)
         IncompleteSnapshots.pendingWarning(type, model.accessAttributes.isNotEmpty(), incomplete, hasPending)
             ?.let(report)
         val walks = logOf(type.context).accessWalks ?: return
