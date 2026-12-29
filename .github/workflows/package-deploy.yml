@@ -742,6 +742,10 @@ jobs:
       analytics-insights-server-ui-sha256: ${{ needs.npm-pack.outputs.analytics-insights-server-ui-sha256 }}
       migrate-data-artifact-id: ${{ needs.preflight.outputs.migrate-data-artifact-id }}
       migrate-data-sha256: ${{ needs.preflight.outputs.migrate-data-sha256 }}
+    # GitHub Actions requires `secrets: inherit` on the caller for a called workflow job
+    # to resolve `environment: release` secrets (#8453). `image-deploy.yml` is `workflow_call`-only
+    # and package-deploy.test.mjs pins the exact four registry secret names it may read.
+    secrets: inherit
 
   # The wow-service Helm chart at the release's version, as an OCI chart where
   # the images go, beside them; its chart-check reads it back.
@@ -753,6 +757,10 @@ jobs:
       packages: write
       id-token: write
     uses: ./.github/workflows/chart-deploy.yml
+    # GitHub Actions requires `secrets: inherit` on the caller for a called workflow job
+    # to resolve `environment: release` secrets (#8453). `chart-deploy.yml` is `workflow_call`-only
+    # and package-deploy.test.mjs pins the exact two Docker Hub secret names it may read.
+    secrets: inherit
 
   # The GitHub release of the tag: created from the plan's notes template
   # (.github/release-notes/prerelease.md or stable.md) when the run was

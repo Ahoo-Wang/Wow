@@ -113,6 +113,8 @@ On the very commit that is released:
 4. Once `central-deploy` passes, `npm-deploy` runs, then `images` and `chart` (without waiting on `github-deploy`). Images go to GHCR, Docker Hub and Aliyun; the chart to GHCR and Docker Hub; both sign on GHCR and Docker Hub.
 5. `release-notes` waits for `github-deploy` and all read-back checks (`maven-check`, `npm-smoke`, `image-check`, `chart-check`).
 
+The nine publishing secrets (`SIGNING_KEYID`, `SIGNING_SECRETKEY`, `SIGNING_PASSWORD`, `SONATYPE_USERNAME`, `SONATYPE_PASSWORD`, `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `ALIYUN_CR_USERNAME`, `ALIYUN_CR_TOKEN`) live exclusively in the `release` GitHub Environment (restricted to `v*` tags) and are rotated there; `npm-deploy` publishes via OIDC in the `npm-publish` environment.
+
 `release-plan.mjs` decides from all `v*` tags where the version goes:
 
 | | npm dist-tag | Image tags | GitHub release |

@@ -120,6 +120,7 @@ jobs:
   image-deploy:
     name: Push ${{ matrix.image }}
     runs-on: ubuntu-latest
+    # Reads DOCKERHUB_* and ALIYUN_CR_* directly from the `release` environment (v* tags only, #8453).
     environment: release
     # 1.9 to 3.2 minutes with the caches (10.0.0-rc.1); the JVM distributions
     # come from preflight and the console UIs from npm-pack, leaving only

@@ -47,6 +47,7 @@ jobs:
   chart-deploy:
     name: Push wow-service
     runs-on: ubuntu-latest
+    # Reads DOCKERHUB_* directly from the `release` environment (v* tags only, #8453).
     environment: release
     # The GHCR push (5 minutes), the copy's three attempts (10) and the
     # signing (15) fit.

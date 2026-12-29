@@ -1038,19 +1038,37 @@ test('what a release publishes is admitted once: only package-deploy.yml starts 
       );
 });
 
-test('every release publishing secret is scoped to the release environment and no workflow forwards secrets across workflow_call', () => {
+test('every release publishing secret is scoped to the release environment and pinned per job', () => {
   const text = file =>
     readFileSync(join(ROOT, '.github/workflows', file), 'utf8');
   const RELEASE_SECRET =
-    /secrets(?:\.|\[\s*['"])(?:DOCKERHUB_|ALIYUN_CR_|SIGNING_|SONATYPE_)/;
+    /secrets(?:\.|\[\s*['"])(?:DOCKERHUB_|ALIYUN_CR_|SIGNING_|SONATYPE_)/i;
   const RELEASE_ENV =
     /^ {4}environment:\s*(?:['"]?release['"]?(?:\s*#.*)?|\n {6}name:\s*['"]?release['"]?(?:\s*#.*)?)$/m;
-  for (const file of WORKFLOWS)
-    assert.doesNotMatch(
-      text(file),
-      INHERIT,
-      `${file} passes every secret to the workflow it calls`,
-    );
+  // Whole-context reads such as `toJSON(secrets)` or passing `secrets` without a named key.
+  const WHOLE_SECRETS = /\bsecrets\b(?!\s*(?:\.|\[\s*['"]|:))/i;
+  const readSecrets = body =>
+    [
+      ...new Set(
+        [
+          ...body.matchAll(
+            /secrets(?:\.([A-Za-z_]\w*)|\[\s*'([A-Za-z_]\w*)'\s*\]|\[\s*"([A-Za-z_]\w*)"\s*\])/gi,
+          ),
+        ].map(([, dotted, single, double]) =>
+          (dotted ?? single ?? double).toUpperCase(),
+        ),
+      ),
+    ]
+      .filter(name => name !== 'GITHUB_TOKEN')
+      .sort();
+
+  // Only package-deploy.yml's two v*-tag release callers may use `secrets: inherit`,
+  // because GitHub Actions requires it for called workflow jobs to resolve `environment: release`
+  // secrets (#8453). Every other workflow and job forbids `secrets: inherit`.
+  const INHERIT_ALLOWED = new Set([
+    'package-deploy.yml:images',
+    'package-deploy.yml:chart',
+  ]);
   for (const form of [
     'secrets: inherit',
     "secrets: 'inherit'",
@@ -1068,29 +1086,61 @@ test('every release publishing secret is scoped to the release environment and n
   ])
     assert.doesNotMatch(form, INHERIT, form);
 
-  // Every job in every workflow that reads any signing, Sonatype, Docker Hub, or Aliyun
-  // release secret must run inside the `release` environment (v* tags only, #8453).
-  const secretJobs = [];
+  const secretReadsByJob = {};
   for (const file of WORKFLOWS) {
+    const raw = text(file);
+    const jobsIndex = raw.indexOf('\njobs:\n');
+    const header = jobsIndex >= 0 ? raw.slice(0, jobsIndex) : raw;
+    const cleanHeader = header.replace(/^[ \t]*#.*\n?/gm, '');
+    assert.doesNotMatch(
+      cleanHeader,
+      /\bsecrets\b(?:\.|\[|\s*\))/i,
+      `${file} must not reference secrets before jobs:`,
+    );
     for (const [name, { body }] of Object.entries(workflowJobs(file))) {
-      if (!RELEASE_SECRET.test(body)) continue;
-      secretJobs.push(`${file}:${name}`);
+      const id = `${file}:${name}`;
+      const cleanBody = body.replace(/^[ \t]*#.*\n?/gm, '');
+      assert.doesNotMatch(
+        cleanBody,
+        WHOLE_SECRETS,
+        `${id} must not reference the whole secrets context`,
+      );
+      if (INHERIT.test(body)) {
+        assert.ok(
+          INHERIT_ALLOWED.has(id),
+          `${id} passes every secret with secrets: inherit`,
+        );
+      }
+      if (!RELEASE_SECRET.test(cleanBody)) continue;
       assert.match(
         body,
         RELEASE_ENV,
-        `${file}:${name} reads a release secret outside environment: release`,
+        `${id} reads a release secret outside environment: release`,
       );
+      secretReadsByJob[id] = readSecrets(cleanBody);
     }
   }
-  assert.deepEqual(secretJobs.sort(), [
-    'chart-deploy.yml:chart-deploy',
-    'image-deploy.yml:image-deploy',
-    'package-deploy.yml:central-deploy',
-    'package-deploy.yml:preflight',
-  ]);
+  assert.deepEqual(secretReadsByJob, {
+    'chart-deploy.yml:chart-deploy': ['DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME'],
+    'image-deploy.yml:image-deploy': [
+      'ALIYUN_CR_TOKEN',
+      'ALIYUN_CR_USERNAME',
+      'DOCKERHUB_TOKEN',
+      'DOCKERHUB_USERNAME',
+    ],
+    'package-deploy.yml:central-deploy': [
+      'SONATYPE_PASSWORD',
+      'SONATYPE_USERNAME',
+    ],
+    'package-deploy.yml:preflight': [
+      'SIGNING_KEYID',
+      'SIGNING_PASSWORD',
+      'SIGNING_SECRETKEY',
+    ],
+  });
 
-  // Called release workflows take no workflow_call secrets and callers pass none:
-  // their push jobs read their secrets directly from environment: release.
+  // Called release workflows take no workflow_call.secrets declarations: their push jobs
+  // read their pinned credentials directly from `environment: release` via `secrets: inherit`.
   const called = WORKFLOWS.filter(file =>
     triggersOf(file).includes('workflow_call'),
   );
@@ -1100,7 +1150,7 @@ test('every release publishing secret is scoped to the release environment and n
     assert.doesNotMatch(
       on,
       /^ {4}secrets:/m,
-      `${file} must not accept repository secrets via workflow_call.secrets`,
+      `${file} must not declare workflow_call.secrets`,
     );
     const callers = Object.entries(jobs).filter(([, job]) =>
       new RegExp(
@@ -1110,10 +1160,10 @@ test('every release publishing secret is scoped to the release environment and n
     );
     assert.ok(callers.length > 0, `package-deploy.yml calls ${file}`);
     for (const [caller, { body }] of callers) {
-      assert.doesNotMatch(
+      assert.match(
         body,
-        /^ {4}secrets:/m,
-        `${caller} must not forward repository secrets to ${file}`,
+        INHERIT,
+        `${caller} must pass secrets: inherit so ${file} resolves environment: release`,
       );
     }
   }
