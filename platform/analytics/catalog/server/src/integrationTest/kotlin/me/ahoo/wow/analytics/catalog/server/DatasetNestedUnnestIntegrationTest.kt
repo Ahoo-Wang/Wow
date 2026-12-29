@@ -145,7 +145,7 @@ class DatasetNestedUnnestIntegrationTest {
     private fun Client.queryAll(sql: String): List<GenericRecord> = queryAll(sql, emptyMap<String, Any>()).toList()
 
     /** Every sub-item of every line of every batch of a credit, whose rows an access policy decides. */
-    private fun creditSubItems(): DatasetDefinition = DatasetDefinition(
+    private fun creditSubItems(identity: DatasetColumn? = null): DatasetDefinition = DatasetDefinition(
         sources = listOf(DatasetSource("cr", CREDIT_ID)),
         subject = "cr",
         unnests = CREDIT_LINES + DatasetUnnest("sub", "bline.subItems"),
@@ -155,8 +155,8 @@ class DatasetNestedUnnestIntegrationTest {
             DatasetColumn("line_id", from = "bline.id"),
             DatasetColumn("amount", from = "bline.amount"),
             DatasetColumn("code", from = "sub.code"),
-        ),
-        identity = "credit_id",
+        ) + listOfNotNull(identity),
+        identity = identity?.name,
     )
 
     private fun invoices(vararg columns: DatasetColumn): DatasetDefinition = DatasetDefinition(
@@ -192,6 +192,26 @@ class DatasetNestedUnnestIntegrationTest {
                     "t1/cr-2///-//east",
                     "t2/cr-3/b4/inv-1/90/s4/west",
                 )
+        }
+    }
+
+    /** The leaf alone reads empty in each row of an empty array: two of cr-1 share it, and the whole chain has none. */
+    @Test
+    fun `an identity over every unnest of the chain names each row once and the leaf alone does not`() {
+        val rowId = DatasetColumn(
+            "row_id",
+            expression = "concat(cr.aggregate_id, ':', ifNull(toString(batch.id), ''), ':', " +
+                "ifNull(toString(bline.id), ''), ':', ifNull(toString(sub.code), ''))",
+        )
+        val artifact = publish("credit_row_ids", creditSubItems(rowId))
+        analyzers.forEach { (analyzer, client) ->
+            val counts = client.queryAll(
+                "SELECT count() AS total, uniqExact((tenant_id, row_id)) AS keys, " +
+                    "uniqExact((tenant_id, concat(credit_id, ':', ifNull(toString(code), '')))) AS leaves " +
+                    "FROM ${artifact.database}.${artifact.view}",
+            ).single()
+            listOf("total", "keys", "leaves").map { counts.getString(it) }
+                .assert().describedAs(analyzer).containsExactly("7", "7", "6")
         }
     }
 
@@ -242,6 +262,7 @@ class DatasetNestedUnnestIntegrationTest {
                 sources = it.sources + DatasetSource("cr", CREDIT_ID),
                 unnests = CREDIT_LINES,
                 joins = listOf(creditJoin(DatasetJoinKind.LEFT, "inv.aggregate_id", "bline.id")),
+                identity = null,
             )
         }
         val artifact = publish("invoice_lines", definition)
@@ -304,6 +325,7 @@ class DatasetNestedUnnestIntegrationTest {
                         DatasetUnnest("batch", "cr.state.batches"),
                     ),
                     joins = listOf(creditJoin(kind, "item.creditId", "cr.aggregate_id")),
+                    identity = null,
                 )
             }
             val artifact = publish("item_batches_$kind", definition)

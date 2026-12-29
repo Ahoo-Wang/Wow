@@ -21,7 +21,6 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.admission.AdmittedQuery
-import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.SupportMode
@@ -43,8 +42,12 @@ class PositionedRecord(val record: ObjectNode, val position: String) {
 /**
  * The records of [query] as a resumable stream: keyset pages of [CursorQuery.size] records (admitted, never `null`), each its
  * own [QueryBackend.page] call within the admitted timeout, one after the other from after the query's cursor token,
- * until a page comes back short or [limit] records were emitted (`null`: no limit). Each record carries the token of its
- * position.
+ * until no row follows or [limit] records were emitted (`null`: no limit). Each record carries the token of its
+ * position. Each page asks for one row more, the look-ahead that says whether another follows; it is never emitted.
+ *
+ * Two records of a page, the look-ahead among them, that share a position fail the stream with a
+ * [QueryExecutionException][me.ahoo.wow.query.error.QueryExecutionException] before any record of that page is emitted:
+ * the page after them would skip one ([keysetRows]).
  *
  * A backend under a bulkhead takes a permit for each page and gives it back before the page's records are emitted, so
  * a stream holds no permit while its consumer reads, and a lowered limit applies to it from its next page. Pages are
@@ -64,17 +67,13 @@ fun QueryBackend.chunks(query: AdmittedQuery<CursorQuery>, limit: Int? = null): 
         var remaining = limit ?: 0
         while (true) {
             val size = if (limit == null) chunkSize else minOf(chunkSize, remaining)
-            val page = executing(query.timeout) { page(query, PageWindow.Keyset(after, size)) }
-            val rows = page.rows.take(size)
-            if (rows.isEmpty()) return@flow
-            val positions = page.positions
-                ?: throw QueryExecutionException("Backend keyset page must carry each row's position.")
-            rows.forEachIndexed { index, row ->
-                emit(PositionedRecord(row.requireStandardRecord(), tokens.encode(positions[index])))
+            val page = keysetRows(query, after, size)
+            page.rows.forEachIndexed { index, row ->
+                emit(PositionedRecord(row.requireStandardRecord(), tokens.encode(page.positions[index])))
             }
-            if (limit != null) remaining -= rows.size
-            if (rows.size < size || limit != null && remaining == 0) return@flow
-            after = positions[rows.lastIndex]
+            if (limit != null) remaining -= page.rows.size
+            if (!page.more || limit != null && remaining == 0) return@flow
+            after = page.positions[page.rows.lastIndex]
         }
     }
 }

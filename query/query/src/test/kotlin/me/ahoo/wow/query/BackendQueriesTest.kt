@@ -45,6 +45,7 @@ import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.aggregate
+import me.ahoo.wow.query.backend.chunks
 import me.ahoo.wow.query.backend.countBounded
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
@@ -66,6 +67,7 @@ import me.ahoo.wow.query.schema.SupportMode
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
 import java.util.Base64
 
 internal class BackendQueriesTest : BackendQueriesFixtures() {
@@ -195,6 +197,123 @@ internal class BackendQueriesTest : BackendQueriesFixtures() {
             assertThrows<QueryExecutionException> {
                 backend.cursor(QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, size = 1), schema))
             }.message.assert().isEqualTo("Backend keyset page must carry each row's position.")
+            // Fewer positions than rows are no page at all.
+            val short = RecordingBackend(
+                pages = { BackendPage(listOf(row("a"), row("b")), positions = listOf(CursorPosition(listOf("a")))) },
+            )
+            assertThrows<QueryExecutionException> { short.cursor(firstPage(size = 1)) }
+                .message.assert().isEqualTo("Every row needs one cursor position.")
+            // No row has none to carry.
+            RecordingBackend(pages = { BackendPage(emptyList()) }).cursor(firstPage(size = 1)).apply {
+                list.assert().isEmpty()
+                nextCursor.assert().isNull()
+            }
+        }
+    }
+
+    // #11665: a declared identity that several records share.
+
+    private fun firstPage(size: Int, sort: List<Sort> = emptyList()) =
+        QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, sort = sort, size = size), schema)
+
+    /** A backend whose first records lie at [positions], in order, each named by its place. */
+    private fun positioned(vararg positions: List<Any?>) = RecordingBackend(
+        pages = { window ->
+            val asked = positions.take((window as PageWindow.Keyset).limit)
+            BackendPage(asked.indices.map { row("r$it") }, positions = asked.map { CursorPosition(it) })
+        },
+    )
+
+    @Test
+    fun `two records of a page that share a position fail it, the look-ahead row among them`() {
+        runTest {
+            suspend fun refused(size: Int, vararg ids: String) {
+                val backend = positioned(*ids.map { listOf(it) }.toTypedArray())
+                listOf<suspend () -> Unit>(
+                    { backend.cursor(firstPage(size)) },
+                    { backend.chunks(firstPage(size)).toList() },
+                ).forEach { read ->
+                    assertThrows<QueryExecutionException> { read() }.apply {
+                        errorCode.assert().isEqualTo(QueryErrors.FAILED)
+                        message.assert().isEqualTo(
+                            "Two records of [context.aggregate] share one cursor position: the model's identity is " +
+                                "not unique to each record, and going on after one would skip the other. Declare an " +
+                                "identity unique to each record, or none.",
+                        )
+                    }
+                }
+            }
+            // Inside the page, with a record after it and without.
+            refused(3, "a", "a", "b", "c")
+            refused(3, "a", "b", "b")
+            // The page's last record and the look-ahead: the next page would begin after both.
+            refused(2, "a", "b", "b")
+            refused(1, "a", "a")
+            // Beyond the look-ahead, nothing has been read yet: this page is whole.
+            positioned(listOf("a"), listOf("b"), listOf("b")).cursor(firstPage(size = 1)).apply {
+                list.map { it["name"].stringValue() }.assert().containsExactly("r0")
+                nextCursor.assert().isNotNull()
+            }
+        }
+    }
+
+    @Test
+    fun `values a storage orders alike are one position, whatever they are written as`() {
+        runTest {
+            listOf<Pair<Any?, Any?>>(
+                BigDecimal("1.0") to BigDecimal("1.00"),
+                -0.0 to 0.0,
+                Double.NaN to Double.NaN,
+                -0.0f to 0.0f,
+                Float.NaN to Float.NaN,
+                1L to 1L,
+                "a" to "a",
+                null to null,
+            ).forEach { (left, right) ->
+                val backend = positioned(listOf(left, "id"), listOf(right, "id"))
+                val failure = runCatching { backend.cursor(firstPage(size = 2)) }.exceptionOrNull()
+                failure.assert().describedAs("$left and $right").isInstanceOf(QueryExecutionException::class.java)
+            }
+            listOf<Pair<Any?, Any?>>(
+                BigDecimal("1.0") to BigDecimal("1.01"),
+                0.0 to 1.0,
+                Double.NaN to 1.0,
+                1.0 to Double.NaN,
+                0.0f to 1.0f,
+                Float.NaN to 1.0f,
+                1.0f to Float.NaN,
+                BigDecimal.ONE to "1",
+                1.0 to "1",
+                1.0f to "1",
+                null to "a",
+            ).forEach { (left, right) ->
+                positioned(listOf(left, "id"), listOf(right, "id")).cursor(firstPage(size = 2))
+                    .list.assert().describedAs("$left and $right").hasSize(2)
+            }
+        }
+    }
+
+    @Test
+    fun `records of one identity that sort apart are read whole`() {
+        runTest {
+            val byAmount = listOf(Sort(QueryField("amount"), Sort.Direction.ASC))
+            val backend = positioned(listOf(1L, "a"), listOf(2L, "a"), listOf(2L, "b"))
+            val page = backend.cursor(firstPage(size = 2, sort = byAmount))
+            page.list.map { it["name"].stringValue() }.assert().containsExactly("r0", "r1")
+            page.nextCursor.assert().isNotNull()
+            backend.chunks(firstPage(size = 3, sort = byAmount)).toList().map { it.record["name"].stringValue() }
+                .assert().containsExactly("r0", "r1", "r2")
+            // A position of another length is another one.
+            positioned(listOf("a"), listOf("a", "a")).cursor(firstPage(size = 2)).list.assert().hasSize(2)
+        }
+    }
+
+    @Test
+    fun `the largest page size leaves room for the look-ahead row`() {
+        runTest {
+            val backend = positioned(listOf("a"))
+            backend.cursor(firstPage(size = Int.MAX_VALUE - 1)).list.assert().hasSize(1)
+            backend.windows.single().assert().isEqualTo(PageWindow.Keyset(null, Int.MAX_VALUE))
         }
     }
 

@@ -92,7 +92,7 @@ class DatasetRollupUnnestAndPreUnnestTest {
             DatasetColumn("raw_amount", from = "cr.raw_amount"),
             DatasetColumn("secret_hits", from = "cr.secret_hits"),
         ),
-        identity = "id",
+        identity = null,
     )
 
     @Test
@@ -316,7 +316,7 @@ class DatasetRollupUnnestAndPreUnnestTest {
                 DatasetColumn("line_amount", from = "bline.amount"),
                 DatasetColumn("tag_code", from = "btag.code"),
             ),
-            identity = "id",
+            identity = null,
         )
         val compiled = DatasetCompiler.compile(definition, sources, "billing", "pre_unnest_chain", 1)
             as DatasetCompilation.Compiled
@@ -531,7 +531,7 @@ class DatasetRollupUnnestAndPreUnnestTest {
                 DatasetColumn("line_id", from = "bline.id"),
                 DatasetColumn("line_amount", from = "bline.amount"),
             ),
-            identity = "id",
+            identity = null,
         )
         val compiled = DatasetCompiler.compile(definition, sources, "billing", "nested_top_level", 1)
             as DatasetCompilation.Compiled
@@ -612,7 +612,7 @@ class DatasetRollupUnnestAndPreUnnestTest {
                 DatasetColumn("id", from = "inv.aggregate_id"),
                 DatasetColumn("line_amount", from = "bline.amount"),
             ),
-            identity = "id",
+            identity = null,
         )
         val compiled = DatasetCompiler.compile(definition, sources, "billing", "nested_pre_unnest", 1)
             as DatasetCompilation.Compiled

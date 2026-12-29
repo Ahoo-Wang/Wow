@@ -33,6 +33,7 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.chunks
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.paged
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -265,6 +266,33 @@ abstract class DatasetKeyCases internal constructor() : DatasetMatrixCases() {
         }
     }
 
+    /**
+     * An identity is only declared: a dataset may repeat one within a tenant. A page that ends between two records of
+     * one key would skip the second, so a cursor and a stream that meet them fail; sorted apart, they are read
+     * (#11665).
+     */
+    @Test
+    fun `records sharing one identity fail a cursor and a stream instead of skipping one`() = blocking {
+        val repeated = target(REPEATED)
+        assumeSupported(repeated.schema.storage.paging.keyset, "storage.paging.keyset", "keyset pages")
+        fun admitted(field: QueryField<*>, size: Int) = QueryAdmission.Trusted.cursor(
+            CursorQuery(MatchAllFilter, sort = listOf(Sort(field, Sort.Direction.ASC)), size = size),
+            repeated.schema,
+        )
+        suspend fun refused(what: String, read: suspend () -> Unit) {
+            val failure = runCatching { read() }.exceptionOrNull()
+            failure.assert().describedAs(what).isInstanceOf(QueryExecutionException::class.java)
+        }
+        // The page ends between the two, ends after them, and holds every record.
+        listOf(1, 2, 3).forEach { size ->
+            refused("cursor of $size") { repeated.backend.cursor(admitted(CITY, size)) }
+            refused("stream by $size") { repeated.backend.chunks(admitted(CITY, size)).toList() }
+        }
+        repeated.backend.chunks(admitted(LABEL, 1)).toList().map { it.record.path(LABEL.path).stringValue() }
+            .assert().containsExactly("first", "second", "third")
+        Unit
+    }
+
     private companion object {
         const val OWNER = "owner_id"
         const val SPACE = "space_id"
@@ -322,6 +350,18 @@ abstract class DatasetKeyCases internal constructor() : DatasetMatrixCases() {
                 mapOf(ID to BigDecimal("1.50"), TENANT_COLUMN.path to "t1"),
                 mapOf(ID to BigDecimal("2.50"), TENANT_COLUMN.path to "t1"),
             ),
+        )
+
+        val LABEL = QueryField("label")
+
+        /** One tenant's records of one city, two of which share an identity: only their labels tell them apart. */
+        val REPEATED = DatasetTable(
+            name = "repeated_identities",
+            columns = listOf(ID, TENANT_COLUMN.path, CITY.path, LABEL.path)
+                .map { DatasetColumn(it, DatasetColumn.Type.STRING) },
+            rows = listOf("b" to "third", "a" to "second", "a" to "first").map { (id, label) ->
+                mapOf(ID to id, TENANT_COLUMN.path to "t1", CITY.path to "Hangzhou", LABEL.path to label)
+            },
         )
     }
 }

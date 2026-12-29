@@ -134,7 +134,10 @@ interface QueryGateway {
      * query from another node or after a restart reads on from the same place, under its caller's scope again; at most
      * [query]'s limit records are read (`null`: all of them), and its budget bounds neither the limit nor the chunks.
      * Each chunk runs within the query's timeout and under one bulkhead permit, given back before its records are
-     * emitted. Chunks are not one snapshot: see [chunks]. Only for a query [resumes].
+     * emitted. Chunks are not one snapshot: see [chunks]. Two records that share a cursor position, as when a dataset's
+     * identity is not unique to each record, fail the stream with a
+     * [QueryExecutionException][me.ahoo.wow.query.error.QueryExecutionException] before any record of their chunk is
+     * emitted. Only for a query [resumes].
      */
     fun stream(
         query: ListQuery,
@@ -148,7 +151,11 @@ interface QueryGateway {
     /** One page of the records [query] matches, with its total as [PagedQuery.total] asks. */
     suspend fun paged(query: PagedQuery, caller: QueryCaller): PagedList<ObjectNode>
 
-    /** One keyset page of the records [query] matches, with the cursor of the next one. */
+    /**
+     * One keyset page of the records [query] matches, with the cursor of the next one. A page that reads two records
+     * sharing a cursor position, as when a dataset's identity is not unique to each record, fails with a
+     * [QueryExecutionException][me.ahoo.wow.query.error.QueryExecutionException]: the next page would skip one of them.
+     */
     suspend fun cursor(query: CursorQuery, caller: QueryCaller): CursorPage<ObjectNode>
 
     /** How many records [query] matches, bounded by its limit or its budget's. */

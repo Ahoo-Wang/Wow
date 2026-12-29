@@ -55,12 +55,13 @@ class DatasetNestedUnnestTest {
             is DatasetCompilation.Invalid -> error("Compilation failed: ${result.problems.joinToString("; ")}")
         }
 
+    /** The invoice's id identifies a row only while no unnest repeats it (#11665). */
     private fun invoices(vararg unnests: DatasetUnnest, columns: List<DatasetColumn>) = DatasetDefinition(
         sources = listOf(DatasetSource("inv", INVOICE_ID)),
         subject = "inv",
         unnests = unnests.toList(),
         columns = listOf(DatasetColumn("id", from = "inv.aggregate_id")) + columns,
-        identity = "id",
+        identity = "id".takeIf { unnests.isEmpty() },
     )
 
     /** Invoices joined to their credits, each with the arrays its [unnests] expand. */
@@ -374,7 +375,8 @@ class DatasetNestedUnnestTest {
             it.copy(
                 unnests = siblings.unnests,
                 filters = siblings.filters,
-                columns = it.columns + siblings.columns.drop(1)
+                columns = it.columns + siblings.columns.drop(1),
+                identity = siblings.identity,
             )
         }
         val before = mapOf(INVOICE_ID to invoiceSource(), CREDIT_ID to creditSource())

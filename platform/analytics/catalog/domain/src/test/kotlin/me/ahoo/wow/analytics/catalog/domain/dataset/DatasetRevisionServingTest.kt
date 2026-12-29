@@ -141,6 +141,7 @@ class DatasetRevisionServingTest {
 
     private val nested = DEFINITION.copy(
         unnests = listOf(DatasetUnnest("line", "o.document.lines"), DatasetUnnest("tag", "line.tags")),
+        identity = null,
     )
 
     /** Reads the amount in a filter alone, beside a value whose name holds the text of an approved one. */

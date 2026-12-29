@@ -165,6 +165,7 @@ public abstract class me/ahoo/wow/query/tck/DatasetKeyCases : me/ahoo/wow/query/
 	public final fun decimal and temporal identity keys still order rows while refusing ID and IDS system filters ()V
 	public final fun integer dataset keys match canonical system filter text and reject non-canonical forms ()V
 	public final fun mismatched cursor payloads are rejected while nullable keys resume ()V
+	public final fun records sharing one identity fail a cursor and a stream instead of skipping one ()V
 }
 
 public abstract class me/ahoo/wow/query/tck/DatasetMatrixCases : me/ahoo/wow/query/tck/DatasetDateBucketCases {

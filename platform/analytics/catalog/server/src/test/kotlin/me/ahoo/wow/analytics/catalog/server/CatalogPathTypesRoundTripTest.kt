@@ -192,7 +192,7 @@ class CatalogPathTypesRoundTripTest {
             DatasetColumn(name = "taxable", from = "it.taxable"),
             DatasetColumn(name = "tag_count", expression = "length(inv.state.tags)"),
         ),
-        identity = "inv_id",
+        identity = null,
     )
 
     private companion object {
