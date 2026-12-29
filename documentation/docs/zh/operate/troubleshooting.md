@@ -24,6 +24,7 @@ outline: deep
 | 跨上下文 Kafka 主题断档或解码失败 | `wow.subscription.offset.gaps`；`wow.subscription.undecodable.messages` | 调高保留期、同步对端 API 版本或用前缀隔离主题 → [另一个上下文的主题](#a-topic-of-another-context) |
 | 节点运行期间命令主题增加了分区或被删除 | `wow.command.topic.mismatches`；`topics` 健康为 `DEGRADED`，且 `partitions` ≠ `expectedPartitions` | 不要重启节点，否则它们会拒绝启动。先停止发送方，再移动没有节点读取的命令 → [恢复被扩容的命令主题](./kafka#recover-a-grown-command-topic) |
 | 查询返回 `429` / `504` / `400` / `500` | HTTP problem 的 `code`；日志中 `NonContiguousHistoryException` | 检查查询隔板/索引/重放上限；遇日志缺口立即停节点并恢复备份 → [查询被拒绝或很慢](#queries-are-refused-or-slow) |
+| 快照查询持续返回 `Wow-Freshness: behind` | `wow.subscription.parked.aggregates`、`POST /wow/ops/parked/list`、`wow.subscription.backlog`、`_meta.wow_rewrite` 及 Manifest `state.fingerprint` / `snapshot.stateRevision` | 依次排查停放条目、订阅落后、ES 被拒重写或旧 `schema_fingerprint`（未升 `stateRevision` 或跳过的重写条目）→ [排查持续的 `Wow-Freshness: behind`](./observability#triage-wow-freshness-behind) |
 | CoSec 网关偶发 `401 TOKEN_INVALID` | 网关日志与签发方/网关 NTP 时钟偏差 | 签发令牌时将 `iat` 提前 30 秒并校准时钟 → [CoSec 网关偶尔拒绝有效的令牌](#a-cosec-gateway-refuses-a-valid-token-now-and-then) |
 
 ## 节点无法启动 {#a-node-will-not-start}

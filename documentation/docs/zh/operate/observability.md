@@ -155,3 +155,14 @@ Saga 的 `@OnRejected` 处理函数接受、未派生任何命令的拒绝，会
 | `wow.command.hook.failures` 大于 0 | 决定函数的 `onAppendFailure` 补偿（`wow.kind=compensation`）或 `afterAppend` 动作（`wow.kind=after-append`）抛出异常；每个动作只尝试一次 | WARN 日志（写明命令 ID、命令类型、聚合与原因）或失败命令的错误日志；对未撤销成功的外部动作做对账或清理 |
 | `wow.node.fatal.errors` 大于 0 | 某个节点内存耗尽，或遇到了 JVM 的其他致命错误，已交出它的分区，等待重启 | 它的 ERROR 日志；堆的大小（[Kubernetes](./kubernetes#memory)） |
 | `error.type=wow.command.busy` 的 `wow.command.refusals` | 节点在负载下拒绝命令 | 节点数、存储的延迟 |
+
+### 排查持续的 `Wow-Freshness: behind` {#triage-wow-freshness-behind}
+
+当快照查询返回 `Wow-Freshness: behind`（见 [HTTP API](../reference/http#responses)）时，按以下四类原因逐项定位（停放条目与 Elasticsearch 被拒重写优先于 `rebuilding`）：
+
+| 原因 | 确认方式 | 处置方式 |
+| --- | --- | --- |
+| 存在停放条目 | 检查 `wow.subscription.parked.aggregates > 0`（按 `wow.subscription` 标签区分）或 `POST /wow/ops/parked/list`，覆盖查询快照订阅、回填订阅与 `wow.snapshot.rewrite` / `wow.snapshot.rewrite:<store>`（`/actuator/health/wow` 的 `subscriptions` 仅覆盖运行中的订阅，不包含 `wow.snapshot.rewrite`） | 修复根因后重试停放条目（[ops 服务与控制台](./ops-console)）。在表已封口后重试 `wow.snapshot.rewrite` 中的旧形态快照时，`behind` 会在下一次每小时形态检查（或节点重启）后清除 |
+| 订阅落后 | 在持有该分区的节点上通过 `GET /wow/ops/subscriptions` 确认分区的 `position` 仍落后于至少 1 分钟前观测到的 `head`（`wow.subscription.backlog` 增长只是线索而非直接证明）；并用 `/actuator/health/wow`（`ownership`、`subscriptions`）排查无属主、`paused`、`stalled`、`waiting` 或 `failing` 分区 | 恢复分区归属、解除下游故障或停滞、处置 `waiting` 日志尾随（[订阅落后](./troubleshooting#a-subscription-falls-behind)），或扩容处理能力 |
+| Elasticsearch 重写跳过了被拒文档 | 节点 `ERROR` 日志记录分页重写跳过了不合映射的文档，且索引映射的 `_meta.wow_rewrite` 仍未清除 | 用符合映射的新值重新写入被拒聚合，然后重启或滚动一个 `ddl: auto` 节点使其重新加载 schema、重跑重写并清除 `_meta.wow_rewrite`——或直接重建索引（[后来映射的字段](./elasticsearch#field-mapped-later)） |
+| 已存快照保留旧的 `schema_fingerprint` | 停放条目为 `0`、分区归属与检查点均健康，且 Elasticsearch `_update_by_query` 重写已无错完成（`failures: []`、`_meta.wow_rewrite` 已清除；`_update_by_query` 不会更新 `schema_fingerprint`）。先排除近 1 小时内刚完成的 `wow.snapshot.rewrite` 重试或按请求重建（二者在下一次每小时形态检查或节点重启时才清除 `behind`）。否则常见来源有二：近期 `*State` 变更修改了 Manifest 中的 `state.fingerprint` 却未提高 `snapshot.stateRevision`（默认 `1` 时省略），或此前重建时跳过了某条 `wow.snapshot.rewrite` 停放条目留下旧形态快照 | 若未提高 `stateRevision`，请提高 `@AggregateRoot(stateRevision)` 并滚动发布，触发后台重建覆盖所有未重写快照（整表重建封口会立即唤醒形态检查：`rebuilding` → 短暂 `unknown` → `current`；见[调整状态结构](../guide/event-evolution#change-the-state-s-structure)）。若是跳过了重写条目：因重放或存储写入失败停放的，修复缺陷后通过 `POST /<context>/<aggregate>/wow.snapshot.rebuild-snapshot` 按请求重建该聚合（在下一次每小时形态检查或节点重启时清除 `behind`；见[快照：按请求重建部分快照](./replay#snapshots-rebuild-some-on-request)）；若因 `The log holds no stream of it.` 停放，按请求重建会原样保留该快照——请先确认事件日志完整，再提高 `stateRevision` 使重建重新停放该条目并重试以删除该孤立快照（或删除快照表并提高其代数） |

@@ -47,7 +47,7 @@ outline: deep
 4. **处理无法重写的异常快照（单聚合停放）。** 个别损坏聚合不会拖垮整张表：
    - 历史无法重放（事件不可读、溯源函数抛异常）、因自身数据被存储拒绝重写或日志中无流的快照，会被停放在失败台账 `wow.snapshot.rewrite`（非默认快照存储为 `wow.snapshot.rewrite:<store>`）下，记一次日志（`The snapshot-rewrite of <type> skipped <aggregate> (<reason>)`），并计入 `wow.maintenance.skipped`（`kind = snapshot-rewrite`）。
    - 存储宕机、过载或响应慢**不会**停放聚合：当前轮次暂停，下一轮从断点继续。
-   - 只剩已停放快照（且无缺字段快照）时，表即标为已重建；只要 `wow.snapshot.rewrite`（或 `wow.snapshot.rewrite:<store>`）中仍有该类型的停放条目，快照查询会持续返回 `Wow-Freshness: behind`（全部解决或跳过后恢复 `current`）。停放快照保持旧修订号原样：查询像返回普通未重写快照一样返回它，而命令会回退重放日志并在同样位置失败。
+   - 只剩已停放快照（且无缺字段快照）时，表即标为已重建；只要 `wow.snapshot.rewrite`（或 `wow.snapshot.rewrite:<store>`）中仍有该类型的停放条目，快照查询会持续返回 `Wow-Freshness: behind`。停放条目全部解决后（或被跳过且该快照已处于当前状态形态时）恢复 `current`（若表封口后才通过重试重写了旧形态快照，`behind` 会在下一次每小时形态检查或节点重启时清除；若被跳过的快照仍停留在旧状态形态，查询会继续报告 `behind`：因重放或存储写入失败停放的，修复缺陷后按请求重建该聚合，并在下一次每小时形态检查或节点重启后恢复 `current`；若因 `The log holds no stream of it.` 停放，按请求重建会原样保留该快照——确认日志完整后应优先重试该停放条目以删除孤立快照，若已跳过则提高 `stateRevision` 使重建重新停放后再重试，或删除快照表并提高其代数）。停放快照保持旧修订号原样：查询像返回普通未重写快照一样返回它，而命令会回退重放日志并在同样位置失败。
    - 停放条目**不会**自动重试（[停放的聚合](#parked-aggregates)）。部署修复版本后，手动重试该条目即可按表修订号重写并解决（若在非声明修订号节点上重试，会交由对应版本节点处理）；选择跳过则会关闭台账条目，但快照仍保持未重写状态且跳过计数不减。
 
 ## 快照：按请求重建部分快照 {#snapshots-rebuild-some-on-request}
