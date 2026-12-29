@@ -19,12 +19,12 @@ import me.ahoo.wow.runtime.LruStateCache
 import org.junit.jupiter.api.Test
 
 class RecordingStateCacheTest {
-    private val sim = Sim(Tape(intArrayOf()))
     private val ref = SimModel.TYPE.ref(SimRun.TENANT, "tank-0")
-    private val cache = RecordingStateCache(LruStateCache(capacity = 4), 2, 0, sim)
 
     @Test
     fun `each call is recorded with what it gave, and the cache does what it does`() {
+        val sim = Sim(Tape(intArrayOf()))
+        val cache = RecordingStateCache(LruStateCache(capacity = 4), 2, 0, sim)
         cache.take(ref).assert().isNull()
         cache.put(ref, CachedState(Tank(), 3))
         cache.dropBefore(ref, 3).assert().isFalse()

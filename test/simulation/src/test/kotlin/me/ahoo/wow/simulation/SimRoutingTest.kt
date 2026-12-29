@@ -25,17 +25,20 @@ import org.junit.jupiter.api.Test
 /** A caller that gives up on a command run where it arrived: cancelled with it, or left to run, as the caller runs it. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SimRoutingTest {
-    private val sim = Sim(Tape(intArrayOf()))
     private val topology = Topology(1, 1, 1, 64, 32, Executor.DEFAULT_LANE_CAPACITY, Executor.DEFAULT_MAX_BATCH)
-    private val node = SimNode(0, sim, SimStore(1), topology)
-    private val routing = SimRouting(sim, SimOwnership(sim, intArrayOf(0), listOf(node)), listOf(node), 1)
     private val ref = SimModel.TYPE.ref(SimRun.TENANT, "tank-0")
+
+    private data class RunResult(val outcome: Outcome?, val committed: List<String>)
 
     /**
      * The outcome a caller that gives up after 100 ms gets for a check (a decide that does I/O) sent while the node's I/O
      * is frozen: held at its lookup, before its append, which the kernel runs to its end whatever cancels it.
+     * Constructs [Sim] on the test's own thread so JUnit's `SEPARATE_THREAD` timeout mode keeps scheduler checks valid.
      */
-    private fun givingUp(cancels: Boolean): Outcome? {
+    private fun givingUp(cancels: Boolean): RunResult {
+        val sim = Sim(Tape(intArrayOf()))
+        val node = SimNode(0, sim, SimStore(1), topology)
+        val routing = SimRouting(sim, SimOwnership(sim, intArrayOf(0), listOf(node)), listOf(node), 1)
         node.start()
         var outcome: Outcome? = null
         val caller = CoroutineScope(sim.dispatcher("caller"))
@@ -50,20 +53,20 @@ class SimRoutingTest {
         sim.scheduler.advanceTimeBy(1_000)
         sim.scheduler.runCurrent()
         node.stop()
-        return outcome
+        return RunResult(outcome, sim.history.all.filterIsInstance<Commit>().map { it.commandId })
     }
-
-    private fun committed(): List<String> = sim.history.all.filterIsInstance<Commit>().map { it.commandId }
 
     @Test
     fun `a caller that runs its command cancels it as it gives up`() {
-        givingUp(cancels = true).assert().isNull()
-        committed().assert().containsExactly("c1")
+        val result = givingUp(cancels = true)
+        result.outcome.assert().isNull()
+        result.committed.assert().containsExactly("c1")
     }
 
     @Test
     fun `a command run apart from its caller goes on after the caller gives up`() {
-        givingUp(cancels = false).assert().isNull()
-        committed().assert().containsExactly("c1", "c2")
+        val result = givingUp(cancels = false)
+        result.outcome.assert().isNull()
+        result.committed.assert().containsExactly("c1", "c2")
     }
 }
