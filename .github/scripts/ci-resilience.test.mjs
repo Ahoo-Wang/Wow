@@ -648,7 +648,7 @@ test('ci.yml runs :runtime:testOnSpringdocJackson in parallel on JDK 25 without 
   );
 
   // Confirm build.gradle.kts disables JaCoCo on testOnSpringdocJackson (zero Codecov impact),
-  // and check-runtime-springdoc's job timeout exceeds the runtime shard's Gradle task timeout (#10317).
+  // and check-runtime-springdoc's job timeout exceeds the check-shard Gradle task timeout (#10317, #11630).
   const build = readFileSync(join(ROOT, 'build.gradle.kts'), 'utf8');
   assert.match(
     build,
@@ -658,7 +658,7 @@ test('ci.yml runs :runtime:testOnSpringdocJackson in parallel on JDK 25 without 
     /^ {4}timeout-minutes:\s*(\d+)$/m.exec(springdoc.body)?.[1],
   );
   const taskTimeout = Number(
-    /configure\(checkShards\.getValue\("runtime"\)\)[\s\S]*?timeout = Duration\.ofMinutes\((\d+)\)/.exec(
+    /configure\(moduleProjects \+ checkedTools\)[\s\S]*?else \{\s*Duration\.ofMinutes\((\d+)\)\s*\}/.exec(
       build,
     )?.[1],
   );
@@ -666,7 +666,7 @@ test('ci.yml runs :runtime:testOnSpringdocJackson in parallel on JDK 25 without 
     Number.isFinite(jobTimeout) &&
       Number.isFinite(taskTimeout) &&
       jobTimeout > taskTimeout,
-    `check-runtime-springdoc timeout-minutes (${jobTimeout}) must exceed runtime Gradle test timeout (${taskTimeout}m)`,
+    `check-runtime-springdoc timeout-minutes (${jobTimeout}) must exceed check-shard Gradle test timeout (${taskTimeout}m)`,
   );
 });
 
@@ -969,4 +969,193 @@ test('the build outputs are restored with the same pinned action as the dependen
   assert.deepEqual(Object.keys(outputPins).sort(), Object.keys(jobs).sort());
   for (const [name, pin] of Object.entries(outputPins))
     assert.equal(pin, sha, `ci.yml:${name} build outputs restore commit`);
+});
+
+test('all check-shard Test tasks bound hangs with JUnit timeouts, thread dumps, and task timeouts below their CI job timeouts (#11630)', () => {
+  const build = readFileSync(join(ROOT, 'build.gradle.kts'), 'utf8');
+  assert.match(
+    build,
+    /val AUDIT_TEST_TASKS = setOf\(AUDIT_TEST, AUDIT_SPRINGDOC_JACKSON_TEST\)/,
+    'build.gradle.kts must define AUDIT_TEST_TASKS with auditTest and auditTestOnSpringdocJackson',
+  );
+  assert.doesNotMatch(
+    build,
+    /configure\(checkShards\.getValue\("runtime"\)\)/,
+    'check-shard test timeout guard must not be narrowed to the runtime check shard',
+  );
+
+  const exclusionsMatch = /^val NON_CHECK_TEST_TASKS = setOf\(([^)]+)\)/m.exec(
+    build,
+  );
+  assert.ok(
+    exclusionsMatch,
+    'build.gradle.kts must declare NON_CHECK_TEST_TASKS for non-check long-running suites',
+  );
+  const excludedTaskNames = new Set(
+    exclusionsMatch[1]
+      .split(',')
+      .map(part => part.trim())
+      .map(part =>
+        part === 'WowTestLayer.INTEGRATION.taskName'
+          ? 'integrationTest'
+          : part.replace(/^"|"$/g, ''),
+      ),
+  );
+  assert.deepEqual(
+    [...excludedTaskNames].sort(),
+    ['clusterTest', 'integrationTest', 'soakTest'],
+    'only integrationTest, soakTest, and clusterTest may be excluded from check-shard test timeouts',
+  );
+
+  const block =
+    /^configure\(moduleProjects \+ checkedTools\) \{[\s\S]*?^\}/m.exec(
+      build,
+    )?.[0] ?? '';
+  assert.ok(
+    block,
+    'build.gradle.kts must configure check-shard timeout guards across moduleProjects + checkedTools',
+  );
+  assert.match(
+    block,
+    /tasks\.withType<Test>\(\)\.configureEach \{/,
+    'timeout guard must configure all Test tasks lazily via configureEach',
+  );
+  assert.match(
+    block,
+    /if \(name in NON_CHECK_TEST_TASKS\) return@configureEach/,
+    'timeout guard must cover every check-shard Test task (including signatureTest and clusterUnitTest) by excluding only NON_CHECK_TEST_TASKS',
+  );
+  for (const [prop, value] of [
+    ['junit.jupiter.execution.timeout.default', '5 m'],
+    ['junit.jupiter.execution.timeout.mode', 'disabled_on_debug'],
+    ['junit.jupiter.execution.timeout.thread.mode.default', 'SEPARATE_THREAD'],
+    ['junit.jupiter.execution.timeout.threaddump.enabled', 'true'],
+  ]) {
+    assert.ok(
+      block.includes(`systemProperty("${prop}", "${value}")`),
+      `check-shard timeout block must set ${prop}=${value}`,
+    );
+  }
+  assert.match(
+    block,
+    /addTestOutputListener[\s\S]*?" will be interrupted\."[\s\S]*?logger\.lifecycle/,
+    'check-shard timeout block must forward JUnit thread-dump output to the build log',
+  );
+
+  // Every Test task wired into `check` across tracked build scripts must NOT be in NON_CHECK_TEST_TASKS.
+  const listed = spawnSync('git', ['ls-files', '*build.gradle.kts'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+  assert.equal(listed.status, 0, listed.stderr);
+  const checkWiredTasks = [];
+  for (const file of listed.stdout
+    .split('\n')
+    .filter(f => f && !f.startsWith('skills/'))) {
+    const content = readFileSync(join(ROOT, file), 'utf8');
+    for (const [, varName, taskName] of content.matchAll(
+      /val\s+(\w+)\s*=\s*tasks\.register<Test>\("([^"]+)"\)/g,
+    )) {
+      if (
+        new RegExp(
+          `tasks\\.named\\((?:LifecycleBasePlugin\\.CHECK_TASK_NAME|"check")\\)\\s*\\{[\\s\\S]*?dependsOn\\([^)]*\\b${varName}\\b`,
+        ).test(content)
+      ) {
+        checkWiredTasks.push(`${file}:${taskName}`);
+        assert.ok(
+          !excludedTaskNames.has(taskName),
+          `check-wired Test task ${file}:${taskName} must not be excluded by NON_CHECK_TEST_TASKS`,
+        );
+      }
+    }
+  }
+  assert.ok(
+    checkWiredTasks.includes(
+      'test/architecture/build.gradle.kts:signatureTest',
+    ) &&
+      checkWiredTasks.includes(
+        'examples/eshop/e2e/build.gradle.kts:clusterUnitTest',
+      ),
+    `control check: expected signatureTest and clusterUnitTest in check-wired Test tasks, saw ${JSON.stringify(checkWiredTasks)}`,
+  );
+
+  const timeoutMatch =
+    /timeout = if \(name in AUDIT_TEST_TASKS \|\| project\.path == ":architecture"\) \{\s*Duration\.ofMinutes\((\d+)\)\s*\} else \{\s*Duration\.ofMinutes\((\d+)\)\s*\}/.exec(
+      block,
+    );
+  assert.ok(
+    timeoutMatch,
+    'check-shard timeout block must configure distinct Gradle Test task timeouts for architecture/audit tasks and general check tasks',
+  );
+  const archAuditTimeout = Number(timeoutMatch[1]);
+  const defaultTaskTimeout = Number(timeoutMatch[2]);
+  assert.ok(
+    Number.isFinite(archAuditTimeout) &&
+      archAuditTimeout > 0 &&
+      Number.isFinite(defaultTaskTimeout) &&
+      defaultTaskTimeout > 0,
+    'check-shard Gradle Test task timeouts must be positive minutes',
+  );
+
+  const ci = workflowJobs('ci.yml');
+  for (const [jobName, expectedMaxTaskTimeout] of [
+    ['check', defaultTaskTimeout],
+    ['check-runtime-springdoc', defaultTaskTimeout],
+    ['architecture', archAuditTimeout],
+  ]) {
+    const jobTimeout = Number(
+      /^ {4}timeout-minutes:\s*(\d+)$/m.exec(ci[jobName].body)?.[1],
+    );
+    assert.ok(
+      Number.isFinite(jobTimeout) && jobTimeout > expectedMaxTaskTimeout,
+      `ci.yml:${jobName} timeout-minutes (${jobTimeout}) must exceed its Gradle test task timeout (${expectedMaxTaskTimeout}m)`,
+    );
+  }
+});
+
+test('ci.yml aborts stalled git HTTP fetches before job timeouts via top-level GIT_HTTP_LOW_SPEED_* env vars (#11653)', () => {
+  const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+  const topEnv = /^env:\n([\s\S]*?)^jobs:/m.exec(ci)?.[1] ?? '';
+  assert.ok(topEnv, 'ci.yml must declare a top-level env block before jobs');
+
+  assert.equal(
+    ci.match(/^\s+GIT_HTTP_LOW_SPEED_LIMIT:/gm)?.length ?? 0,
+    1,
+    'ci.yml must declare GIT_HTTP_LOW_SPEED_LIMIT once at workflow level without job overrides',
+  );
+  assert.equal(
+    ci.match(/^\s+GIT_HTTP_LOW_SPEED_TIME:/gm)?.length ?? 0,
+    1,
+    'ci.yml must declare GIT_HTTP_LOW_SPEED_TIME once at workflow level without job overrides',
+  );
+  assert.match(
+    topEnv,
+    /^ {2}GIT_HTTP_LOW_SPEED_LIMIT: '1000'$/m,
+    "ci.yml top-level env must set GIT_HTTP_LOW_SPEED_LIMIT: '1000'",
+  );
+  const lowSpeedTimeMatch = /^ {2}GIT_HTTP_LOW_SPEED_TIME: '(\d+)'$/m.exec(
+    topEnv,
+  );
+  assert.ok(
+    lowSpeedTimeMatch,
+    'ci.yml top-level env must set GIT_HTTP_LOW_SPEED_TIME to a quoted integer number of seconds',
+  );
+  const lowSpeedTimeSeconds = Number(lowSpeedTimeMatch[1]);
+  assert.equal(
+    lowSpeedTimeSeconds,
+    30,
+    "ci.yml top-level env must set GIT_HTTP_LOW_SPEED_TIME: '30'",
+  );
+
+  const docsLayout = workflowJobs('ci.yml')['docs-layout'];
+  assert.ok(docsLayout, 'ci.yml must define docs-layout job');
+  const docsLayoutTimeoutMinutes = Number(
+    /^ {4}timeout-minutes:\s*(\d+)$/m.exec(docsLayout.body)?.[1],
+  );
+  // Three checkout attempts at lowSpeedTimeSeconds plus backoff headroom must fit inside docs-layout's job timeout.
+  assert.ok(
+    Number.isFinite(docsLayoutTimeoutMinutes) &&
+      docsLayoutTimeoutMinutes * 60 > lowSpeedTimeSeconds * 3 + 30,
+    `docs-layout timeout (${docsLayoutTimeoutMinutes}m) must leave room for three ${lowSpeedTimeSeconds}s git HTTP low-speed retries plus backoff`,
+  );
 });

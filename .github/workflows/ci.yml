@@ -65,6 +65,9 @@ env:
   # Optional read-only shared HTTP remote Gradle Build Cache (inactive when unset;
   # no credentials in jobs that restore Actions caches, per #8472).
   WOW_GRADLE_CACHE_URL: ${{ vars.WOW_GRADLE_CACHE_URL }}
+  # Abort wedged git-remote-https fetches after 30s at <1 KB/s so actions/checkout retries recover instead of consuming the job timeout (#11653).
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '30'
 
 jobs:
   scope:

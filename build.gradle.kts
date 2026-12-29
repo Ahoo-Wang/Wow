@@ -922,23 +922,32 @@ configure(jacksonTestProjects) {
     tasks.named(LifecycleBasePlugin.CHECK_TASK_NAME) { dependsOn(listOfNotNull(springdocTest, springdocAudit)) }
 }
 
-// A hung unit test in the `runtime` check shard (`:runtime`, `:observability`, `:cocache`, `:spring-cloud`,
-// `:gateway-affinity`) fails by itself and says where (#10317), instead of holding `Check (runtime)` until the CI job
-// is cancelled, which may keep no log. JUnit fails a test or lifecycle method that runs past five minutes and prints
-// the stacks of the platform threads before it interrupts the one it timed out; the test runs in a thread of its own,
-// so one that ignores the interrupt is left behind and the next tests run. JUnit does not bound a dynamic test:
-// `:runtime`'s `boundedTest` does. The task's own timeout ends what neither bounds, before the CI job's limit. Only
-// the unit suites (`test` and `testOnSpringdocJackson`) get these, leaving `:cocache:integrationTest` and
-// `:spring-cloud:integrationTest` on their `wow.test.timeout-minutes` and `HangWatch` configuration; a debugger turns
-// JUnit's timeout off.
-configure(checkShards.getValue("runtime")) {
+// A hung test in any check shard (`moduleProjects + checkedTools`, what `:check` covers without `wow.check.shard`)
+// fails by itself and says where (#10317, #11630), instead of holding its CI job until CI cancels it, which may keep no
+// log. JUnit fails a test or lifecycle method that runs past five minutes and prints the stacks of the platform threads
+// before it interrupts the one it timed out; each runs in a thread of its own, so one that ignores the interrupt is
+// left behind and the next tests run, and what a `@BeforeEach` binds to its thread is not there in the test. JUnit does
+// not bound a dynamic test: `:runtime`'s `boundedTest` does, for the tests made with it. The task's own timeout ends
+// what neither bounds, below the limit of the CI jobs that run it: 15 minutes for `AUDIT_TEST_TASKS` and
+// `:architecture` (the `architecture` job has 20), 30 for every other task (`check` and `check-runtime-springdoc` have
+// 40). A debugger turns JUnit's timeout off.
+//
+// Every `Test` task gets these, a new one too, but `NON_CHECK_TEST_TASKS`, which no `check` runs: `integrationTest` has
+// its `wow.test.timeout-minutes` and `HangWatch`; `soakTest` and `clusterTest` take as long as their soak or cluster
+// run.
+val NON_CHECK_TEST_TASKS = setOf(WowTestLayer.INTEGRATION.taskName, "soakTest", "clusterTest")
+configure(moduleProjects + checkedTools) {
     tasks.withType<Test>().configureEach {
-        if (name != JavaPlugin.TEST_TASK_NAME && name != SPRINGDOC_JACKSON_TEST) return@configureEach
+        if (name in NON_CHECK_TEST_TASKS) return@configureEach
         systemProperty("junit.jupiter.execution.timeout.default", "5 m")
         systemProperty("junit.jupiter.execution.timeout.mode", "disabled_on_debug")
         systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "SEPARATE_THREAD")
         systemProperty("junit.jupiter.execution.timeout.threaddump.enabled", "true")
-        timeout = Duration.ofMinutes(30)
+        timeout = if (name in AUDIT_TEST_TASKS || project.path == ":architecture") {
+            Duration.ofMinutes(15)
+        } else {
+            Duration.ofMinutes(30)
+        }
         // Gradle keeps a test's output in its report: the threads go to the build log too, where a CI job shows them.
         val hung = ConcurrentHashMap.newKeySet<String>()
         addTestOutputListener { test, output ->
