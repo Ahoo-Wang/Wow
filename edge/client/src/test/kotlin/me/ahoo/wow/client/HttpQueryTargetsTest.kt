@@ -216,7 +216,7 @@ class HttpQueryTargetsTest {
             defaultMode = PeerMode.SERVICE,
             serviceName = SERVICE,
         )
-        val routed = RoutedQueryApi(local, peers, emptySet())
+        val routed = RoutedQueryApi(local, peers, emptySet()) { false }
         val localType = AggregateType("local", "item")
 
         // Local models delegate to local.of(caller, target) and local.of(caller).
@@ -244,7 +244,7 @@ class HttpQueryTargetsTest {
             serviceName = SERVICE,
         )
         assertThrows<IllegalStateException> {
-            RoutedQueryApi(local, fakePeers, emptySet()).tenant("t1").revealed().snapshots(BOX)
+            RoutedQueryApi(local, fakePeers, emptySet()) { false }.tenant("t1").revealed().snapshots(BOX)
         }.message.assert().contains("cannot ask it to reveal")
     }
 
@@ -266,7 +266,7 @@ class HttpQueryTargetsTest {
         // Never as the acting copy, which would carry neither the target nor the caller's own tenant: the plain API
         // is not asked of(acting) at all (a strict mock refuses it).
         val acting = admin.copyWith(tenantId = "t2", scope = Scope("bob"))
-        RoutedQueryApi(local, peers, emptySet()).of(admin, acting, target).snapshots(localType)
+        RoutedQueryApi(local, peers, emptySet()) { false }.of(admin, acting, target).snapshots(localType)
             .assert().isSameAs(targeted.snapshots(localType))
     }
 

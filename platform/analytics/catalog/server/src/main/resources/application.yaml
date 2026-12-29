@@ -29,6 +29,11 @@ wow:
       tenant: (platform)
   internal:
     port: 9097
+  query:
+    sensitivity:
+      # The datasets this node serves hold other services' values, so it reveals their DISPLAY values to no peer: a read
+      # that asks for them raw (Wow-Reveal) is refused with 403.
+      display-shared: false
   # The warehouse the catalog reads (decision D241): set wow.clickhouse.endpoint (WOW_CLICKHOUSE_ENDPOINT), such as
   # http://localhost:8123, with its username, password and database. The catalog writes no table of its own there:
   # its client starts no Sink, which only wow.clickhouse.sink.enabled switches on.

@@ -555,7 +555,10 @@ class InProcessQueryApi @InternalWowApi constructor(
     private fun datasetGateway(name: DatasetName, caller: QueryCaller): QueryGateway =
         engine.datasets[name]?.takeIf {
             engine.datasetVisibility.visible(it.dataset, caller)
-        } ?: throw Misuse.Argument("No dataset $name is served.")
+        } ?: throw Misuse.Argument(
+            "No dataset $name is served. A dataset a peer hosts is queried through of(caller), with " +
+                "wow.peers.<context>.datasets listing it for that peer.",
+        )
 
     private fun snapshotGateway(type: AggregateType): QueryGateway =
         engine.snapshots(type) ?: throw QueryNotServedException(QueryModelRef.Snapshot(type))

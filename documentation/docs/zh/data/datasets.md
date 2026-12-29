@@ -12,7 +12,7 @@ description: 在 ClickHouse 上定义受治理的跨服务宽表：自动继承�
 - **脱敏与权限血缘自动传递：** 列自动继承 `wow_catalog` 中的 `@Sensitive` 保护级别与聚合 `AccessPolicy`；`LEFT` 关联无权查看的来源时，只遮盖右表列而不丢弃主表行，主表汇总依然准确。
 - **架构级防跨租户误关联：** 关联必须配对租户列（经审批的共享维表除外），定义使用受限表达式而非原始 SQL。
 - **版本化视图与零 DDL 发布回滚：** 每次发布编译为独立 ClickHouse 视图（`ds_<context>_<name>_<digest>_v<N>`），`stable`/`canary` 灰度固定与回滚只需切换版本号。
-- **目录停机不影响查询：** 订阅发布流的服务（加上 `implementation("me.ahoo.wow:wow-analytics-catalog-client")` 并设 `wow.query.dataset.catalog.enabled: true`，默认关闭）提前在本地缓存已发布定义（可配 `lkg-path` 落盘），查询直接命中本地节点与数仓，不依赖分析目录在线。
+- **两种消费方式（本地订阅与远程查询）：** 订阅发布流的服务（引入 `implementation("me.ahoo.wow:wow-analytics-catalog-client")`、开启 `wow.query.dataset.catalog.enabled: true`（默认关闭）并具备本地 ClickHouse 数据集后端）提前在本地缓存已发布定义（可配 `lkg-path` 落盘），查询直接命中本地节点与数仓，目录停机不影响查询。未开启本地数据集后端的服务（例如 `wow.clickhouse.query.enabled: false`）可在 `wow.peers.<context>.datasets` 中声明由分析目录托管数据集，经内部端口远程查询（[查询对端托管的数据集](../guide/datasets#read-datasets-a-peer-hosts)）；远程查询在查询时依赖分析目录在线。
 
 仅基于单个服务自有表的数据集，可直接在服务内用 JSON 文件声明（[从服务发布数据集](../guide/datasets)）。面向业务租户开放自助探索与看板，请部署 [Wow Insights](./insights)。
 
@@ -235,6 +235,7 @@ flowchart LR
 - **作用域隔离：** 调用方仅能读取自身租户、所有者与空间内的行（并受聚合 `AccessPolicy` 约束）。按所有者划分、无访问策略且未声明所有者列的数据集对所有者级调用方和未声明租户级的无所有者调用方均不可见，只有已声明租户级的调用方才能读取（绑定到 `Ownership.TENANT` 聚合或受主来源 `AccessPolicy` 管辖的数据集按该租户或策略判定）。以共享维表为主体的数据集按 `tenantless` 提供，供默认租户及读取默认租户的跨租户调用方查询。
 - **只读与聚合引用：** 数据集本身只读，不提供命令；声明的聚合引用列可将行关联回拥有聚合的服务，供应用视图发起领域命令。
 - **独立舱壁：** 数据集查询运行在每节点独立的并发舱壁内（`wow.query.dataset.max-concurrent`，默认 8），满载时返回 `429 wow.query.busy`，避免分析查询拖垮 ClickHouse Sink 写入。未知数据集返回 `404 wow.query.dataset-not-found`。
+- **流式读取与预物化：** 可续传的 `stream()` 按每段 500 行（`wow.query.stream.chunk-size`）做游标分页，每段都是一次独立的 ClickHouse 查询，段间不保证同一快照。若对跨库实时宽表视图流式读取数万行，每段都会重复执行整张视图的 `GLOBAL JOIN` 与 `FINAL` 合并，并持续占用与交互查询共享的并发舱壁。对于不受 `AccessPolicy` 管辖的大规模批处理扫描，建议在独立的分析库中通过定时刷新的 Refreshable Materialized View 将结果预物化到按 `(tenant_id, <identity>)` 排序的 `MergeTree` 目标表，并将该目标表登记为 `ANALYST` 来源。低频（按天或按小时）原子换表与 `CatalogWatcher` 兼容（列结构不变时仅更新 `table_uuid` 且重编译无变更），而分钟级高频换表会在每次刷新时追加 `SourceTableChanged` 并触发 `RecompileDataset` 扇出；切勿预物化受 `AccessPolicy` 管辖的来源，以免丢失行级访问控制。
 
 ## 角色 {#roles}
 

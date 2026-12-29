@@ -348,7 +348,9 @@ class PeerProperties {
  * One peer context: its internal port's base [url] (service mode), `http://host:port` of an address in its
  * internal network, never its public port, which refuses calls; its public routes' base [publicUrl] (user mode);
  * the [mode] it is called in, over `wow.peer.mode`; where its [contract] comes from (`jar`, or `manifest` for a
- * peer called by its Manifest alone); and its [timeout], over `wow.peer.timeout`.
+ * peer called by its Manifest alone); its [timeout], over `wow.peer.timeout`; and the [datasets] this peer hosts,
+ * whatever context they name (on an entry for a context this node serves, the address is ignored while `datasets` are
+ * still validated and mark those names as this service's own, not read from a peer).
  */
 @InternalWowApi
 class PeerTargetProperties {
@@ -366,6 +368,9 @@ class PeerTargetProperties {
 
     /** How long a call to the peer may take, over `wow.peer.timeout`. */
     var timeout: Duration? = null
+
+    /** The datasets this peer hosts, whatever context they name: `*`, `<context>.*` or `<context>.<dataset>`. */
+    var datasets: MutableList<String> = ArrayList()
 
     /** Where a peer's contract comes from. */
     @InternalWowApi

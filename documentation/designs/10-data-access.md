@@ -71,7 +71,7 @@
 
 ### 受信的读也默认遮罩，要 `DISPLAY` 原值须写 `revealed()`
 
-受信的读，结果常常直接进了答复；默认给原值，字段哪天标成 `DISPLAY`，哪天就漏出去。替用户读的没有这个写法。`CONFIDENTIAL` 对谁都不给原值，服务自己也一样：要读回的密钥不放进状态。状态视图缓存存的也是遮罩后的值。`wow.query.sensitivity.display-shared` 关掉后，别的服务来要也不给。
+受信的读，结果常常直接进了答复；默认给原值，字段哪天标成 `DISPLAY`，哪天就漏出去。替用户读的没有这个写法。`CONFIDENTIAL` 对谁都不给原值，服务自己也一样：要读回的密钥不放进状态。状态视图缓存存的也是遮罩后的值。`wow.query.sensitivity.display-shared` 关掉后，别的服务来要也不给；分析目录默认将其关闭，避免其他服务的 `DISPLAY` 原值经目录读出。服务以自身身份在内部端口读取数据集时，虽跳过访问策略与第 3 层动态策略，但仍限定在所指租户内，并受对端 `wow.callers.<service>.reads` 约束。
 
 - 没取：受信的代码默认读到原值，靠写代码的人记得别返回
 - 守住：`PeerRevealTest` `StateViewMasksTest`

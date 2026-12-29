@@ -16,8 +16,17 @@ package me.ahoo.wow.analytics.catalog.server
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.wire.CallWire
+import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.cosec.CoSecCallerResolver
 import me.ahoo.wow.http.caller.CallerResolver
+import me.ahoo.wow.http.query.HttpQueries
+import me.ahoo.wow.spi.wire.CallWires
 import org.junit.jupiter.api.Test
 
 /** The analytics catalog as it starts without a warehouse: in development, and behind the gateway. */
@@ -65,8 +74,36 @@ class AnalyticsCatalogDefaultsTest {
         }
     }
 
+    @Test
+    @OptIn(InternalWowApi::class, WowSpi::class)
+    fun `the catalog should share no DISPLAY value with peers by default`() {
+        startCatalog("wow.analytics.catalog.watch.enabled" to false).use { node ->
+            node.context.getBean(HttpQueries::class.java).displayShared.assert().isFalse()
+            val call = CallWires.encode(
+                CallWire(
+                    commandId = "req-1",
+                    tenantId = "t1",
+                    causation = Causation("req-1", "req-1"),
+                    operator = Operator("service:shop-service", "t1"),
+                ),
+            )
+            val answer = node.server.internal.post(
+                "/analytics-catalog/source/snapshot/query",
+                """{"kind":"count"}""",
+                mapOf(
+                    WowHeaders.SERVICE to "shop-service",
+                    WowHeaders.CALL to call,
+                    WowHeaders.REVEAL to WowHeaders.REVEAL_DISPLAY,
+                ),
+            )
+            answer.assertProblem(FORBIDDEN, FrameworkCodes.AUTH_FORBIDDEN)
+            answer.text.assert().contains("wow.query.sensitivity.display-shared")
+        }
+    }
+
     private companion object {
         const val OK = 200
         const val UNAUTHORIZED = 401
+        const val FORBIDDEN = 403
     }
 }

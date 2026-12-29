@@ -72,6 +72,14 @@ import tools.jackson.databind.node.ObjectNode
 import java.io.IOException
 import kotlin.time.Duration
 
+/** The queries of a peer, which also reads the datasets the peer hosts for other contexts. */
+internal interface PeerQueries : Queries {
+    override fun observing(listener: FreshnessListener): PeerQueries
+
+    /** The queries of the dataset [name] that [peer] hosts, at [peer]'s own dataset route of that name. */
+    fun <R : Any> datasets(peer: String, name: DatasetName, rowType: Class<R>): DatasetQueries<R>
+}
+
 /**
  * The [QueryApi] of the peers' HTTP read routes: the same queries as in process, sent
  * as JSON (`{"kind": "list", ...}`) to the query route of each model, `POST /{context}/{aggregate}/{model}/query`,
@@ -154,8 +162,8 @@ internal class HttpQueryApi(
         val revealing: Boolean = false,
         val target: TargetScope? = null,
         val listener: FreshnessListener? = null,
-    ) : Queries {
-        override fun observing(listener: FreshnessListener): Queries =
+    ) : PeerQueries {
+        override fun observing(listener: FreshnessListener): PeerQueries =
             Scoped(caller, revealing, target, this.listener.andThen(listener))
 
         fun report(freshness: ReadFreshness) {
@@ -172,6 +180,9 @@ internal class HttpQueryApi(
 
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> =
             Datasets(name, this) { decode(it, rowType) }
+
+        override fun <R : Any> datasets(peer: String, name: DatasetName, rowType: Class<R>): DatasetQueries<R> =
+            Datasets(name, this, peer) { decode(it, rowType) }
 
         /** The root a service-mode read asserts ([rootOf]): [caller]'s request in [target]; none in user mode. */
         fun root(): CallWire? =

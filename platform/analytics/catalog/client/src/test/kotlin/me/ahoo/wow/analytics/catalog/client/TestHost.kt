@@ -16,17 +16,27 @@
 package me.ahoo.wow.analytics.catalog.client
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.runtime.node.ServiceNode
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.web.server.reactive.context.ReactiveWebServerApplicationContext
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
 
 /** A query node with no aggregates of its own, as one that only serves the catalog's datasets is. */
 @SpringBootConfiguration(proxyBeanMethods = false)
 @EnableAutoConfiguration
 class CatalogTestApp
+
+/** The node's dataset backend, which a node that subscribes needs: the in-memory reference storage, with no rows. */
+@Configuration(proxyBeanMethods = false)
+class MemoryDatasets {
+    @Bean
+    fun memoryDatasetStorage(): InMemoryDatasetStorage = InMemoryDatasetStorage()
+}
 
 /** A node started in this JVM for development, on in-memory stores and ports the system chooses. */
 class Host(val context: ConfigurableApplicationContext) : AutoCloseable {
@@ -49,9 +59,12 @@ private val HOST_PROPERTIES: Map<String, Any> = mapOf(
     "wow.cluster.drain-timeout" to "1s",
 )
 
-/** Starts a host with [HOST_PROPERTIES] and [properties] over them. */
-fun startHost(vararg properties: Pair<String, Any>): Host = Host(
-    SpringApplicationBuilder(CatalogTestApp::class.java)
+/** Starts a host of [sources], without a dataset backend by default, with [HOST_PROPERTIES] and [properties] over them. */
+fun startHost(
+    vararg properties: Pair<String, Any>,
+    sources: List<Class<*>> = listOf(CatalogTestApp::class.java),
+): Host = Host(
+    SpringApplicationBuilder(*sources.toTypedArray())
         .properties(HOST_PROPERTIES + properties.toMap())
         .run(),
 )

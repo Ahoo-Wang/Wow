@@ -174,6 +174,28 @@ fun enterpriseDatasetPolicy(): DatasetPolicyResolver = DatasetPolicyResolver { c
 - **非有限浮点数与 PostgreSQL `numeric`（`NaN`、`±Infinity`）：** 任何查询只要读到已存储的 `NaN` 或无穷大——无论出现在返回行、过滤比较、排序、`terms`/`histogram` 分组、指标（含表达式、`first`/`last` 排序键及指标过滤）还是游标位置中——都会在 `having` 或 `limit` 截断前在所有后端一致失败，返回 `500 wow.query.failed` 并指明对应字段、分组或指标（按带索引浮点列或 `numeric` 列排序且带 `limit` 时，存储层可能在读完前置有限行后提前终止）。被租户、访问策略或既非浮点列也非 PostgreSQL `numeric` 列的过滤条件排除的行不会被读取，也不会触发失败。在 PostgreSQL 上，非有限守卫会将浮点列与 `numeric` 列的过滤条件包在 `CASE` 中（使该列上的索引无法用于这些条件），将浮点列与 `numeric` 列的聚合指标通过物化 CTE 校验，并在带守卫的普通视图外加 `OFFSET 0` 围栏（阻止索引序与 `LIMIT` 穿透视图下推）。有限输入运算溢出仍遵循[表达式溢出规则](../reference/query-language#search-and-expressions)。如需安全提供此类列，请通过视图将其转为 `NULL`——ClickHouse 使用 `ifNotFinite(ratio, NULL) AS ratio`，PostgreSQL 浮点列使用 `CASE WHEN ratio IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8) THEN NULL ELSE ratio END AS ratio`，PostgreSQL `numeric` 列使用 `CASE WHEN amount - amount = 'NaN'::numeric THEN NULL ELSE amount END AS amount`——并将该列声明为 `"nullable": true`。
 - **PostgreSQL 时间值与过滤操作数范围：** 对 PostgreSQL `date`、`timestamp` 与 `timestamptz` 列的过滤条件要求下沉后的比较边界落在 `-4712-01-01T00:00:00Z`（公元前 4713-01-01）至 `+294276-12-31T23:59:59.999999Z` 之间（日期过滤按毫秒粒度比较）；任何下沉后超出该范围的条件——包括相对时间过滤或下沉后越过上界的 `gt`/`lte` 条件——会直接返回 `400 wow.query.invalid`（`storage-unsupported`），而不会静默绑定为 `-infinity` 或在 PostgreSQL 中失败。已存储的 `'infinity'` 与 `'-infinity'` 在记录读取（`list`、`single`、`page`、`cursor`、`stream`）中一致返回 `"infinity"` 与 `"-infinity"`，并正常参与排序和比较（包括 `first`/`last` 排序键）；而在参与日期计算（`date-histogram`、`date-part`、`date-diff`）时，存活行上的无穷时间会在 `having` 或 `limit` 截断前返回 `500 wow.query.failed` 并指明分组、指标或列名（`date-diff` 只要任一操作数为无穷时间即拒绝，即使另一端为 `NULL`；按带索引列排序且带 `limit` 时可能在前置行提前终止）。强类型 Kotlin/Java 行模型（`datasets(name, rowType)`）中的 `Instant` 属性无法反序列化 `"infinity"`/`"-infinity"`——此类开区间列应声明为 `String`，或在视图中转为 `NULL`（`CASE WHEN isfinite(valid_to) THEN valid_to END AS valid_to`）并声明 `"nullable": true`。如需对开区间表做日期计算，请在查询中过滤掉两端的无穷时间（例如 `valid_to gte "0001-01-01T00:00:00Z"` 且 `valid_to lt "9999-12-31T00:00:00Z"`），或使用该视图映射。
 
+## 读取对端托管的数据集 {#read-datasets-a-peer-hosts}
+
+没有数据集后端的服务，可以向托管数据集的服务查询：在该对端的 `wow.peers.<context>.datasets`*（10.0 中为实验性）*下列出数据集。分析目录托管它发布的全部数据集：
+
+<!-- sample: fragment -->
+
+```yaml
+wow:
+  peers:
+    analytics-catalog:
+      contract: manifest
+      url: http://analytics-catalog:9097
+      datasets: ["*"]
+```
+
+此后 `QueryApi.of(caller).datasets(…)` 与处理器中的 `context.queries.datasets(…)` 会通过 HTTP 查询该对端，并使用该对端自己的 `mode`。
+
+- **条目：** `*` 表示任意数据集，也可写 `<context>.*` 或 `<context>.<dataset>`；最具体的条目决定托管方。写成其他形式或重复列出时，节点拒绝启动。
+- **路由：** 本节点提供的数据集始终在本节点读取，即使它对调用方隐藏、当前不可用（`409`）或网关重建失败。列在本节点自身上下文下的 `datasets` 也留在本节点，不向对端读取。其他数据集先找列出的托管方，再找数据集所属上下文的对端，都没有则拒绝。`trusted()` 查询不会离开本节点。
+- **行与敏感值：** 调用方能看到哪些行、哪些服务可以读取（`wow.callers.<service>.reads`），由托管方决定。处理器只读取其提交所属的租户。分析目录不共享任何 `DISPLAY` 值（`wow.query.sensitivity.display-shared: false`），因此对它的 `revealed()` 读取返回 `403`。
+- **托管方不可用时：** 查询以 `wow.peer.unavailable` 失败；订阅会等待，待托管方恢复后再处理该提交。
+
 ## 订阅分析目录 {#subscribe-to-an-analytics-catalog}
 
 需要关联多个服务数仓表、或由分析师评审发布而无需发版的数据集，应交由**分析目录**管理：分析目录将每个版本发布为 ClickHouse 视图（[数据集与分析目录](../data/datasets)）。具备 `wow-clickhouse` 数据集后端且已连接至目录所在 ClickHouse 数仓（拥有 `wow_datasets` 及已发布视图底层源表的 `SELECT` 权限）的服务，引入 `me.ahoo.wow:wow-analytics-catalog-client`*（10.0 中为实验性）*并开启 `wow.query.dataset.catalog.enabled: true`，即可在本地同步并提供目录发布的数据集（仅配置 PostgreSQL 数据集后端的节点会拒绝 ClickHouse 目录发布）：
@@ -200,6 +222,7 @@ wow:
           Authorization: "Bearer ${CATALOG_FEED_TOKEN}"
 ```
 
+- **必须有查询面与数据集后端：** 开启订阅的节点在查询面关闭（`wow.query.enabled: false`）时会拒绝启动（需开启 `wow.query.enabled` 或关闭订阅）；查询面开启但没有数据集后端时同样拒绝启动，此时应关闭订阅并改为[向托管对端查询](#read-datasets-a-peer-hosts)。
 - **筛选条件（`channel`、`app`、`contexts`、`tags`）：** 作为查询参数传给 `GET /analytics-catalog/publications`。`channel` 默认为 `stable`。`app`、`contexts` 与 `tags` 均按逻辑或（OR）匹配各数据集的 `distribution.targets`（`app` 还会同时选定匹配的 `appOverrides` 固定版本）：三者均未配置时接收全部已发布数据集；一旦配置任一选择器，未命中该目标的数据集会被排除。目录发布流所需鉴权头通过 `headers` 发送（[分析目录控制台](../operate/analytics-catalog-console#who-may-do-what)）。
 - **轮询与全量对账（非 SSE）：** 订阅客户端按 `poll-interval`（默认 `30s`，单次请求受 `request-timeout` 约束，默认 `10s`）通过 HTTP 携带增量游标 `since` 轮询 `GET /analytics-catalog/publications`——增量轮询已对下线、改投或移出通道的数据集下发 `RETIRED` 撤回墓碑；每 `reconcile-interval`（默认 `5m`；设为 `0` 则每次轮询均全量拉取）不带 `since` 做一次全量对账。
 - **冷启动兜底（`lkg-path`）：** 配置后，每次同步成功的快照会原子落盘到 `<lkg-path>.<digest>`（`<digest>` 为选定订阅 URL 的 SHA-256 前 16 位十六进制，排除 `headers` 与 endpoint 用户信息）。节点冷启动时若目录不可达，会自动加载最近一次有效（LKG）快照继续提供查询。

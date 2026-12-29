@@ -13,12 +13,23 @@
 
 package me.ahoo.wow.test.server
 
+import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.read.datasets
+import me.ahoo.wow.api.subscribe.SagaContext
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.kernel.ModelProvider
+import me.ahoo.wow.kernel.ProcessorBinding
+import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.kernel.aggregate
+import tools.jackson.databind.node.ObjectNode
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 const val TELLER = "teller"
 
@@ -49,4 +60,38 @@ class TellerModels : ModelProvider {
             evolve<TillOpened> { teller = it.teller }
         },
     )
+
+    override fun processors(dependencies: Dependencies): List<ProcessorBinding<*>> {
+        val saga = dependencies.find(TillSaga::class.java, null) as TillSaga? ?: return emptyList()
+        return listOf(
+            // From the log's beginning, so a till opened before the subscription starts is not passed over.
+            ProcessorBinding.saga(
+                "TillSaga",
+                "onTillOpened",
+                Till::class.java,
+                startFrom = StartFrom.BEGINNING,
+            ) { _, context ->
+                saga.onTillOpened(context)
+                emptyList()
+            },
+        )
+    }
+}
+
+/**
+ * A saga of the tills, bound by hand as the compiler binds a `@Saga`: for each till opened it reads the dataset [sales]
+ * in the commit's tenant, and derives nothing. A node runs it only when its application has a bean of it.
+ */
+class TillSaga(private val sales: DatasetName) {
+    /** How often it was called, a call that failed included. */
+    val calls = AtomicInteger()
+
+    /** The ids of the sales it read, by the tenant whose commit it read them for. */
+    val read = ConcurrentHashMap<String, List<String>>()
+
+    suspend fun onTillOpened(context: SagaContext) {
+        calls.incrementAndGet()
+        val rows = context.queries.datasets<ObjectNode>(sales).list(ListQuery(MatchAllFilter)).toList()
+        read[context.queries.tenantId] = rows.map { it["id"].asString() }
+    }
 }

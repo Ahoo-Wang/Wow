@@ -114,7 +114,7 @@ class ServiceRoutePeerReadsTest {
             manifest = manifest,
             callers = MatrixCallers.resolver,
             tenants = TenantPolicy.CALLERS.withReserved(listOf(SHARED)),
-            serviceRoutes = ServiceRoutes(listOf(reads), queries = RoutedQueryApi(local, peers, emptySet())),
+            serviceRoutes = ServiceRoutes(listOf(reads), queries = RoutedQueryApi(local, peers, emptySet()) { false }),
         ) { HttpQueries.NONE }
     }
 

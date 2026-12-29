@@ -437,15 +437,17 @@ class InProcessReadAdmissionTest {
             events.dynamic(ObjectNode::class.java).count(CountQuery(MatchAllFilter)).count.assert().isEqualTo(1)
             cross.datasets(datasetName, ObjectNode::class.java).list(ListQuery(MatchAllFilter)).toList()
                 .single()["total"].asInt().assert().isEqualTo(42)
-            assertThrows<IllegalArgumentException> {
-                cross.datasets(DatasetName.of("shop", "missing"), ObjectNode::class.java)
-            }
-            // A dataset hidden from the admitted caller by DatasetVisibility is not served.
+            val missing = DatasetName.of("shop", "missing")
+            val absent = assertThrows<IllegalArgumentException> { cross.datasets(missing, ObjectNode::class.java) }
+            absent.message.assert().contains("of(caller)", "wow.peers.<context>.datasets")
+            // A dataset hidden from the admitted caller by DatasetVisibility is not served, and is refused in the words
+            // of an absent one, which do not tell that it exists.
             val hiddenApi = targetedApi(DatasetVisibility { _, _ -> false })
-            assertThrows<IllegalArgumentException> {
+            val hidden = assertThrows<IllegalArgumentException> {
                 hiddenApi.of(admin, TargetScope.of("other", Scope("bob")))
                     .datasets(datasetName, ObjectNode::class.java)
             }
+            hidden.message.assert().isEqualTo(absent.message!!.replace("$missing", "$datasetName"))
         }
 
     @OptIn(ExperimentalWowApi::class)
