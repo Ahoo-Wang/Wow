@@ -146,7 +146,10 @@ export class Failure {
     if (this.problem === undefined && this.rejection) return 'CONFLICT';
     switch (this.problem?.status) {
       case 400:
+      case 413:
       case 422:
+        // A 413 is a body larger than the server's codecs take, refused at the
+        // door: the same body is refused again, so no retry gets past it.
         return 'INVALID';
       case 401:
       case 403:
