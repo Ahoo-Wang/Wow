@@ -38,7 +38,9 @@ import kotlin.time.TimeSource
  * separate tail for [me.ahoo.wow.spi.transport.ReadPosition.First] vs [me.ahoo.wow.spi.transport.ReadPosition.Resume]
  * on topics is intentional so a first read is never tied to a resuming worker's gap or truncation stop) cannot join:
  * it reads the partition itself from its own cursor (catch-up) and joins once its read position matches `head` (or
- * advances `head` when ahead and no worker is joined). The check and the join happen under `lock`, which the shared
+ * advances `head` when ahead and no worker is joined). One whose filter names aggregates reads theirs alone where the
+ * source can ([tailOf]), and on the log, never on a topic, joins too once a run it passed over took it from below `head`
+ * to past it ([steppedPast]). The check and the join happen under `lock`, which the shared
  * tail also holds while it fans an entry out and moves `head`, so the first entry the shared tail fans to a newly
  * joined worker is the one right after `head`: nothing is skipped. An entry the worker already took is dropped by the
  * worker, so nothing is taken twice.
@@ -539,11 +541,12 @@ internal class PartitionRunner(
                     }
                     if (!tryJoin(worker)) {
                         reader.beganTail()
-                        source.tail(partition, worker.readPosition())
+                        source.tailOf(worker, partition)
                             .takeWhile { entry ->
+                                val before = worker.cursor
                                 worker.accept(entry)
                                 reader.succeeded()
-                                !tryJoin(worker)
+                                !tryJoin(worker, before)
                             }
                             .collect()
                     }
@@ -562,7 +565,8 @@ internal class PartitionRunner(
     private fun uncheckedHistoryOf(worker: SubscriptionWorker): SinkHistory? =
         worker.subscription.externalSink?.history?.takeUnless { it.isChecked(partition) }
 
-    private suspend fun tryJoin(worker: SubscriptionWorker): Boolean = lock.withLock {
+    /** Joins [worker] to the shared tail when it may; [previousCursor] is where it stood before the entry it just took. */
+    private suspend fun tryJoin(worker: SubscriptionWorker, previousCursor: Long? = null): Boolean = lock.withLock {
         val position = worker.readPosition()
         if (!headed.isCompleted) {
             head.setFrom(position)
@@ -575,6 +579,11 @@ internal class PartitionRunner(
             }
             position.offset > head.position && joined.isEmpty() -> {
                 head.setFrom(position)
+                joined += worker
+                true
+            }
+            // It drops what the shared tail still brings it up to its cursor: nothing is skipped, nor taken twice.
+            source.steppedPast(position, head.readPosition(), previousCursor) -> {
                 joined += worker
                 true
             }

@@ -36,12 +36,14 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.FilteredTailLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.log.TailPacer
+import me.ahoo.wow.spi.log.TailSignal
 import me.ahoo.wow.spi.log.requireChains
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.store.StoreCallMarks
@@ -71,7 +73,8 @@ import javax.sql.DataSource
  * snapshot, which also reads the partition's counter. It emits only a contiguous run from the last sequence: entries
  * the snapshot should hold but does not (a table registered after this log last read the registry) make it read the
  * registry again and retry, and it never steps over a missing sequence; one that waits at a missing sequence for
- * [PostgresEventLogOptions.stallWarning] warns, naming the partition and the sequence ([TailStall]).
+ * [PostgresEventLogOptions.stallWarning] warns, naming the partition and the sequence ([TailStall]). A tail of some
+ * aggregates ([FilteredTailLog]) is the same statement and the same run, the other tables read by position alone.
  *
  * **Request ids.** The request key is `(tenant_id, request_id)` within each aggregate table: a request id reused by
  * two aggregate types commits twice (the reuse is the caller's error). The kernel's pre-check, the
@@ -99,7 +102,8 @@ class PostgresEventLog(
     /** The node's observer, told of a check of the log's start that failed. */
     private val observer: Observer = Observer.NONE,
 ) : EventLog,
-    AppendConcurrency {
+    AppendConcurrency,
+    FilteredTailLog {
     init {
         // First, before PostgreSQL is asked anything: a count that is not valid is refused when the log is built.
         partitions?.let(Partitioner::requirePartitions)
@@ -351,6 +355,33 @@ class PostgresEventLog(
     ): CreationClaim = claim
 
     override fun tail(partition: Int, after: Long?): Flow<LogEntry> = flow {
+        readOn(partition, after, emptySet()) { batch, _ -> batch.entries.forEach { emit(it) } }
+    }
+
+    /**
+     * The tail of [aggregates] alone, in the same statement over every table of the context: the others' rows are read
+     * by position ([PostgresTailReads.readTail]), and each read tells how far it went past its last entry.
+     */
+    override fun tail(partition: Int, after: Long?, aggregates: Set<String>): Flow<TailSignal> {
+        if (aggregates.isEmpty()) return tail(partition, after)
+        return flow {
+            readOn(partition, after, aggregates) { batch, last ->
+                batch.entries.forEach { emit(it) }
+                val delivered = batch.entries.lastOrNull()?.position?.sequence ?: last
+                if (batch.through > delivered) {
+                    emit(TailSignal.Advanced.of(LogPosition(partition, batch.through)))
+                }
+            }
+        }
+    }
+
+    /** Reads [partition] on from [after] and hands [deliver] each batch with the sequence it was read after. */
+    private suspend fun readOn(
+        partition: Int,
+        after: Long?,
+        aggregates: Set<String>,
+        deliver: suspend (PostgresTailReads.TailBatch, Long) -> Unit,
+    ) {
         require(partition in 0 until partitions) { "No partition $partition among $partitions." }
         var last = after ?: 0L
         var idle = pacer.interval
@@ -358,14 +389,15 @@ class PostgresEventLog(
         val stall = TailStall(context, partition, stallWarning)
         while (true) {
             val mark = pacer.mark(partition)
-            val batch = dispatcher.jdbc { dataSource.autoCommitted { tailReads.readTail(it, partition, last) } }
-            stall.observe(batch, last)
-            batch.entries.forEach {
-                emit(it)
-                last = it.position.sequence
+            val readAfter = last
+            val batch = dispatcher.jdbc {
+                dataSource.autoCommitted { tailReads.readTail(it, partition, readAfter, aggregates) }
             }
+            stall.observe(batch, readAfter)
+            deliver(batch, readAfter)
+            last = batch.through
             if (!batch.again) {
-                val pace = pacer.await(partition, mark, batch.entries.isNotEmpty(), idle, woken && !batch.behind)
+                val pace = pacer.await(partition, mark, last > readAfter, idle, woken && !batch.behind)
                 idle = pace.idle
                 woken = pace.woken
             }

@@ -35,10 +35,13 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.FilteredTailLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.SnapshotTailReader
+import me.ahoo.wow.spi.log.TailSignal
+import me.ahoo.wow.spi.log.tailFiltered
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -292,7 +295,8 @@ private class TrackedEventLog(
     val activity: StoreActivity,
     private val pressure: StoreWritePressure?,
 ) : EventLog,
-    AppendConcurrency {
+    AppendConcurrency,
+    FilteredTailLog {
     override val partitions: Int get() = log.partitions
 
     override val appendsAcrossPartitions: Boolean get() = log.appendsAcrossPartitions
@@ -363,6 +367,10 @@ private class TrackedEventLog(
     ): CreationClaim = activity.call(::unavailable) { log.claimCreation(type, tenantId, requestId, claim) }
 
     override fun tail(partition: Int, after: Long?): Flow<LogEntry> = log.tail(partition, after).tracked(activity)
+
+    /** [log]'s own filtered tail when it has one, else derived from its [EventLog.tail] ([tailFiltered]). */
+    override fun tail(partition: Int, after: Long?, aggregates: Set<String>): Flow<TailSignal> =
+        log.tailFiltered(partition, after, aggregates).tracked(activity)
 
     override suspend fun head(partition: Int): Long? = activity.call(::unavailable) { log.head(partition) }
 

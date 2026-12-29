@@ -72,6 +72,8 @@ class LocalExecutionTest {
         val directory = mockk<SubscriptionDirectory> {
             coEvery { hasHandled(any(), any()) } returns true
             every { kindOf(any(), any()) } returns kind
+            // Its subscriptions take the order's commits; one that leaves them out is UncoveredHopWaitTest's.
+            every { covers(any(), any()) } returns true
         }
         return LocalExecution(executor, directory, Observer.NONE, Clock.systemUTC()) { origin }
     }

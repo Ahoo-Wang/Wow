@@ -21,7 +21,6 @@ import com.mongodb.client.model.Projections
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -45,11 +44,13 @@ import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.ExecutionLease
+import me.ahoo.wow.spi.log.FilteredTailLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.TailPacer
+import me.ahoo.wow.spi.log.TailSignal
 import me.ahoo.wow.spi.log.requireChains
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.store.HeldStoreCallMarks
@@ -95,6 +96,8 @@ import kotlin.time.Duration.Companion.seconds
  * this log does not know yet, so it reads the registry again. A node that hands a partition off closes its block's remainder then ([handedOff]),
  * and an append run without the partition's lease takes exactly its own sequence: neither leaves the next owner's tail
  * a grace to wait. A node that stops without handing off, a crash or a lost lease, still does, once per open block.
+ * A tail of some aggregates ([FilteredTailLog]) follows the same rules over every collection, and reads those of the
+ * other aggregates by position alone ([MongoTailReads.read]).
  *
  * **Read concern.** Every read, the tail, [head], the version slot reads ([readEntries], [positionOf]) and the
  * request lookups included, reads what a majority of the replica set has committed (`readConcern: majority`).
@@ -141,7 +144,8 @@ class MongoEventLog(
     options: MongoEventLogOptions = MongoEventLogOptions(),
     /** The node's observer, told of a step of the log's upkeep that failed. */
     observer: Observer = Observer.NONE,
-) : EventLog {
+) : EventLog,
+    FilteredTailLog {
     init {
         // First, before MongoDB is asked anything: a count that is not valid is refused when the log is built.
         partitions?.let(Partitioner::requirePartitions)
@@ -225,6 +229,9 @@ class MongoEventLog(
         client::electedPrimary,
         observer = observer,
     )
+
+    /** The open tails: each reads on through [tailReads]. */
+    private val tails = MongoTails(this.partitions, tailReads, pacer, dispatcher, ::missingSequencesOf)
 
     /** The frontiers of the partitions: the head, or the point below it nothing commits under any more. */
     private val frontiers =
@@ -477,27 +484,10 @@ class MongoEventLog(
         claim: CreationClaim,
     ): CreationClaim = creationClaims.claim(type, tenantId, requestId, claim)
 
-    override fun tail(partition: Int, after: Long?): Flow<LogEntry> = flow {
-        require(partition in 0 until partitions) { "No partition $partition among $partitions." }
-        var last = after ?: 0L
-        var idle = pacer.interval
-        var woken = false
-        val missingSequences = missingSequencesOf(partition)
-        while (true) {
-            val mark = pacer.mark(partition)
-            val batch = dispatcher.mongo { tailReads.read(partition, last) }
-            batch.entries.forEach { emit(it) }
-            last = batch.through
-            val missing = batch.missing
-            // Once it closed a remainder, the tail reads again at once: the placeholder lets it on.
-            val closed = missingSequences.met(missing, batch.sealing)
-            if (!batch.again && !closed) {
-                val pace = pacer.await(partition, mark, batch.entries.isNotEmpty(), idle, woken && missing == null)
-                idle = pace.idle
-                woken = pace.woken
-            }
-        }
-    }
+    override fun tail(partition: Int, after: Long?): Flow<LogEntry> = tails.entries(partition, after)
+
+    override fun tail(partition: Int, after: Long?, aggregates: Set<String>): Flow<TailSignal> =
+        if (aggregates.isEmpty()) tail(partition, after) else tails.signals(partition, after, aggregates)
 
     private fun missingSequencesOf(partition: Int): MongoMissingSequences =
         MongoMissingSequences(context, partition, sequencer, placeholders, collections, committedCounters, dispatcher)

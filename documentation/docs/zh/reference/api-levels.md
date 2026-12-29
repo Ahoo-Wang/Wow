@@ -117,12 +117,16 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.spi.log.LogPosition` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.LogEntry` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.Transport` | class | `wow-spi` |
+| `me.ahoo.wow.spi.log.FilteredTailLog` | interface | `wow-spi` |
+| `me.ahoo.wow.spi.log.tailFiltered` | fun | `wow-spi` |
 | `me.ahoo.wow.spi.log.KeyChanges` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.Partitioner` | object | `wow-spi` |
 | `me.ahoo.wow.spi.log.RequestLookup` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.log.SnapshotTailReader` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.log.TailPacer` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.TailPolling` | class | `wow-spi` |
+| `me.ahoo.wow.spi.log.TailSignal` | interface | `wow-spi` |
+| `me.ahoo.wow.spi.log.TailSignal.Advanced` | class | `wow-spi` |
 | `me.ahoo.wow.spi.observation.CommandHookFailed` | class | `wow-spi` |
 | `me.ahoo.wow.spi.observation.NodeStepFailed` | class | `wow-spi` |
 | `me.ahoo.wow.spi.observation.ObservedEvent` | class | `wow-spi` |

@@ -21,20 +21,23 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendConcurrency
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.FilteredTailLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.TailSignal
+import me.ahoo.wow.spi.log.tailFiltered
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.TailRead.Reason
 import me.ahoo.wow.spi.observation.Observer
@@ -45,65 +48,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
-
-/**
- * How a node hands its own commits to its tails in memory, always: the constants of the hand-off,
- * not settings:
- *
- * - [capacity]: the most entries one tail holds that it has not taken yet; a tail that falls further behind drops what
- *   comes next and reads the store instead, so the append path never waits for it;
- * - [gapWait]: the longest a tail waits for a missing sequence that an append of this node still in flight may
- *   hold, before it reads the store from its position. Appends
- *   hand their commits over in the order their callers return, so a sequence is often missing
- *   for a moment, and a pause of the process (a GC, a starved CPU) stretches that moment past any timer.
- * So a tail does not wait on the clock: it waits for the appends that may hold the missing sequence, those
- *   in flight when the gap appeared, and reads the store as soon as every one of them returned without it (another
- *   node's append during a hand-off; an unknown outcome). The wait only bounds an append that does not
- *   return: 1 s, the longest poll interval, which bounds how late another node's entries are read anyway;
- * - [probeInterval]: how late a tail may see an entry another node appended through a block or reservation this node
- *   has not seen: the log's longest poll interval (`wow.log.max-poll-interval`). The node probes all its tails at once
- *   every half of it ([HandoffProber]);
- * - [backstopInterval]: how often the node also reads the exact heads of its tails' partitions, for what the probe's
- *   answer may leave out (an entry appended into a block already seen, by a node that went on writing after the
- *   partition moved): 10 s, the node sampler's cadence, at which one batched read is noise, or the probe interval
- *   when that is longer;
- * - [scheduledProbes]: how long after it opens a tail checks the head every [probeInterval] whatever this node
- *   commits ([ObservedEvent.TailRead.Reason.SCHEDULED]). A tail opens as its node acquires the partition, while other
- *   nodes may still append there without the lease, their routes not naming the new owner yet; this node keeps
- *   committing, so without it the first probe could wait for a pause, or for the end of its block. Zero, the default,
- *   for none: a node without a cluster ([me.ahoo.wow.runtime.node.handoffOf] sets it for one).
- */
-@InternalWowApi
-@Poko
-class HandoffOptions @InternalWowApi constructor(
-    val capacity: Int = DEFAULT_CAPACITY,
-    val gapWait: Duration = 1.seconds,
-    val probeInterval: Duration = 1.seconds,
-    val scheduledProbes: Duration = Duration.ZERO,
-    val backstopInterval: Duration = maxOf(DEFAULT_BACKSTOP, probeInterval),
-) {
-    init {
-        require(capacity >= 1) { "A tail holds at least one entry handed over." }
-        require(gapWait.isPositive()) { "The gap wait is positive." }
-        require(probeInterval.isPositive()) { "The probe interval is positive." }
-        require(!scheduledProbes.isNegative()) { "The scheduled probes last zero or more." }
-        require(backstopInterval >= probeInterval) { "The backstop reads no more often than the probe." }
-    }
-
-    /** These options with [scheduledProbes] in place of their own. */
-    fun copyWith(scheduledProbes: Duration): HandoffOptions =
-        HandoffOptions(capacity, gapWait, probeInterval, scheduledProbes, backstopInterval)
-
-    @InternalWowApi
-    companion object {
-        private const val DEFAULT_CAPACITY = 4_096
-
-        /** The backstop's interval unless the probe's is longer: the node sampler's, at which one batched read is noise. */
-        private val DEFAULT_BACKSTOP = 10.seconds
-    }
-}
 
 /**
  * A log whose own commits reach its tails in memory: each stream an append of this node commits is
@@ -144,6 +89,9 @@ class HandoffOptions @InternalWowApi constructor(
  * to [readBack]: among them are the commits of other nodes, which no hand-over brings. A node that does not own a
  * partition opens no tail of it, so what it appends there (Local execution) is handed to no one; its owner's tails
  * read it from the store.
+ *
+ * A tail of some aggregates ([FilteredTailLog]) goes by the same rules: it reads the store through [log]'s own filtered
+ * tail, and goes past an entry of another aggregate that is handed over ([TailSignal.Advanced]) as past one it reads.
  */
 @InternalWowApi
 class HandoffLog(
@@ -164,7 +112,8 @@ class HandoffLog(
      */
     private val readBack: (LogEntry) -> Unit = {},
 ) : EventLog by log,
-    AppendConcurrency {
+    AppendConcurrency,
+    FilteredTailLog {
     override val catchUpAppendsInFlight: Int
         get() = (log as? AppendConcurrency)?.catchUpAppendsInFlight ?: 0
 
@@ -289,13 +238,20 @@ class HandoffLog(
         return true
     }
 
-    override fun tail(partition: Int, after: Long?): Flow<LogEntry> {
+    // A tail of every aggregate goes past none: each of its signals is an entry.
+    override fun tail(partition: Int, after: Long?): Flow<LogEntry> =
+        signals(partition, after, emptySet()).filterIsInstance<LogEntry>()
+
+    override fun tail(partition: Int, after: Long?, aggregates: Set<String>): Flow<TailSignal> =
+        if (aggregates.isEmpty()) tail(partition, after) else signals(partition, after, aggregates)
+
+    private fun signals(partition: Int, after: Long?, aggregates: Set<String>): Flow<TailSignal> {
         require(partition in 0 until log.partitions) { "No partition $partition among ${log.partitions}." }
         return flow {
             val listener = Listener(options.capacity)
             listeners[partition] += listener
             try {
-                Tail(partition, after ?: 0L, listener).run(this)
+                Tail(partition, after ?: 0L, listener, aggregates).run(this)
             } finally {
                 listeners[partition] -= listener
             }
@@ -355,6 +311,8 @@ class HandoffLog(
         override val partition: Int,
         cursor: Long,
         private val listener: Listener,
+        /** The aggregates it delivers the entries of; every one's when empty. */
+        private val aggregates: Set<String>,
     ) : HandoffProber.Probed {
         /** Entries handed over past the next one the run needs, by sequence. */
         private val pending = TreeMap<Long, LogEntry>()
@@ -391,7 +349,7 @@ class HandoffLog(
             return lastRead.elapsedNow() >= options.probeInterval
         }
 
-        suspend fun run(collector: FlowCollector<LogEntry>) {
+        suspend fun run(collector: FlowCollector<TailSignal>) {
             prober.register(this)
             try {
                 var reason = Reason.START
@@ -410,7 +368,7 @@ class HandoffLog(
          * taken first. For a probe ([ObservedEvent.TailRead.Reason.IDLE]), not while an append of this node in flight
          * hands over what the head shows ([ownCommitAhead]).
          */
-        private suspend fun FlowCollector<LogEntry>.fromStore(reason: Reason) {
+        private suspend fun FlowCollector<TailSignal>.fromStore(reason: Reason) {
             // Cleared before the head is read: an entry dropped before this was committed before it, so at or below it.
             listener.overflowed.set(false)
             lastRead = TimeSource.Monotonic.markNow()
@@ -432,17 +390,17 @@ class HandoffLog(
                 reads.incrementAndGet()
                 observer.observed(ObservedEvent.TailRead(context, partition, reason))
                 try {
-                    log.tail(partition, cursor.takeIf { it > 0 })
+                    log.tailFiltered(partition, cursor.takeIf { it > 0 }, aggregates)
                         .transformWhile {
                             emit(it)
                             it.position.sequence < head
                         }
-                        .collect { entry ->
+                        .collect { signal ->
                             // One at or below the cursor delivers nothing ([deliver]), and is not read back.
-                            if (entry.position.sequence > cursor) {
-                                readBack(entry)
-                                deliver(entry)
-                                readBackCount++
+                            if (signal.position.sequence > cursor) {
+                                if (signal is LogEntry) readBack(signal)
+                                deliver(signal)
+                                if (signal is LogEntry) readBackCount++
                             }
                         }
                 } finally {
@@ -474,7 +432,7 @@ class HandoffLog(
         }
 
         /** Delivers the run of entries handed over that continues from the cursor. */
-        private suspend fun FlowCollector<LogEntry>.deliverRun() {
+        private suspend fun FlowCollector<TailSignal>.deliverRun() {
             if (pending.isEmpty()) {
                 return
             }
@@ -486,7 +444,7 @@ class HandoffLog(
         }
 
         /** Continues the run from memory; returns why the store must be read. */
-        private suspend fun FlowCollector<LogEntry>.fromMemory(): Reason {
+        private suspend fun FlowCollector<TailSignal>.fromMemory(): Reason {
             while (true) {
                 deliverRun()
                 if (listener.overflowed.get()) {
@@ -592,13 +550,17 @@ class HandoffLog(
             }
         }
 
-        private suspend fun FlowCollector<LogEntry>.deliver(entry: LogEntry) {
-            if (entry.position.sequence > cursor) {
-                emit(entry)
-                cursor = entry.position.sequence
+        /** Goes on to [signal]'s position: with it, or past it when it is an entry of an aggregate not asked for. */
+        private suspend fun FlowCollector<TailSignal>.deliver(signal: TailSignal) {
+            if (signal.position.sequence > cursor) {
+                emit(if (signal is LogEntry && !takes(signal)) TailSignal.Advanced.of(signal.position) else signal)
+                cursor = signal.position.sequence
                 active = TimeSource.Monotonic.markNow()
             }
         }
+
+        private fun takes(entry: LogEntry): Boolean =
+            aggregates.isEmpty() || entry.stream.ref.type.name in aggregates
     }
 }
 

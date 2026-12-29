@@ -88,6 +88,7 @@ class DuplicateSignalsTogetherTest {
     }
     private val directory = mockk<SubscriptionDirectory> {
         every { kindOf(any(), any()) } returns FunctionKind.SYSTEM
+        every { covers(any(), any()) } returns true
         // The snapshot is past the first commit for good: the duplicate reached its hop at once.
         coEvery { hasHandled(any(), any()) } returns true
     }
