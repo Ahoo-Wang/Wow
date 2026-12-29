@@ -2232,7 +2232,7 @@ test('RUNNER_PROFILES and createServer export 8 gradle-plugin forks on 16-vCPU r
       `${label} (${profile.machineType}) gradlePluginTestMaxParallelForks`,
     );
     const script = buildStartupScript({
-      jitConfig: 'ENCODED_JIT',
+      registrationUrl: 'https://dispatcher.example/registration',
       internalCacheUrl: '',
       cachePush: false,
       profile,
@@ -2268,6 +2268,7 @@ test('RUNNER_PROFILES and createServer export 8 gradle-plugin forks on 16-vCPU r
     maxConcurrentRunners: 12,
     budgetDisableThreshold: 0.9,
     budgetInvokerSaEmail: '',
+    registrationUrl: 'https://dispatcher.example/registration',
   };
 
   async function launchStartupScript(label, configOverrides = {}) {
@@ -2302,6 +2303,9 @@ test('RUNNER_PROFILES and createServer export 8 gradle-plugin forks on 16-vCPU r
       }
       if (target.includes('/generate-jitconfig')) {
         return json({ encoded_jit_config: 'JIT-CONFIG' });
+      }
+      if (target.includes('secretmanager.googleapis.com')) {
+        return json({ name: 'secret-ok' });
       }
       if (/\/operations\/[^/]+\/wait$/.test(target)) {
         return json({ status: 'DONE' });
@@ -2362,6 +2366,7 @@ test('RUNNER_PROFILES and createServer export 8 gradle-plugin forks on 16-vCPU r
     startupOverride,
     /^WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=6$/m,
   );
+});
 
 /** A resource block of a Terraform file, by type and name, up to its closing brace at column 0. */
 function tfResource(tf, type, name) {
@@ -2450,6 +2455,8 @@ test('the runner and the dispatcher hold only what they use, the dispatcher only
   // runner VMs as the dispatcher names them, and its secrets by name.
   assert.deepEqual(of('dispatcher'), [
     'google_project_iam_member.dispatcher_compute',
+    'google_project_iam_member.dispatcher_registration_create',
+    'google_project_iam_member.dispatcher_registrations',
     'google_secret_manager_secret_iam_member.dispatcher_app_key',
     'google_secret_manager_secret_iam_member.dispatcher_webhook_secret',
     'google_service_account_iam_member.dispatcher_act_as_runner',
@@ -2508,6 +2515,7 @@ test('the runner and the dispatcher hold only what they use, the dispatcher only
       `${label}: every other disk is a local SSD`,
     );
   }
+});
 
 /** An RSA key pair and a signer of Compute Engine identity tokens with it, as Google signs them. */
 function identityIssuer(kid = 'k1') {
