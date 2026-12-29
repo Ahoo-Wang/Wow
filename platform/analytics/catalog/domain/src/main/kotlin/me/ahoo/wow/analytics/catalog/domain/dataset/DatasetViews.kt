@@ -98,5 +98,7 @@ internal class DatasetViews(private val state: DatasetState, private val warehou
 }
 
 /** The columns [artifact]'s view gives now; null when it is gone, or can be read no more. */
-internal suspend fun DatasetWarehouse.columnsOf(artifact: DatasetArtifact): List<SourceColumn>? =
-    describe("SELECT * FROM ${DatasetCompiler.quote(artifact.database)}.${DatasetCompiler.quote(artifact.view)}")
+internal suspend fun DatasetWarehouse.columnsOf(artifact: DatasetArtifact): List<SourceColumn>? {
+    val view = "${DatasetCompiler.quote(artifact.database)}.${DatasetCompiler.quote(artifact.view)}"
+    return (describe("SELECT * FROM $view") as? Described.Columns)?.columns
+}

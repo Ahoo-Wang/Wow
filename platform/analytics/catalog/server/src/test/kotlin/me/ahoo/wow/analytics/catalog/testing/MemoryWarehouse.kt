@@ -16,6 +16,7 @@ package me.ahoo.wow.analytics.catalog.testing
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouse
+import me.ahoo.wow.analytics.catalog.domain.dataset.Described
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
 import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
@@ -107,13 +108,19 @@ class MemoryDatasetWarehouse : DatasetWarehouse {
         return (scope + artifact.fields.map { it.name }).map { SourceColumn(it, columnTypes[it] ?: "String") }
     }
 
-    /** The columns of a view created, or that the published artifact's select gives: text, by the artifact's names. */
-    override suspend fun describe(select: String): List<SourceColumn>? {
+    /**
+     * The columns of a view created, by its name or by its query: text, by the artifact's names. A view that is not
+     * there is refused, and a query of no view created gives no column.
+     */
+    override suspend fun describe(select: String): Described {
         val artifact = created.values.firstOrNull {
             select == it.select || select.replace("`", "") == "SELECT * FROM ${it.database}.${it.view}"
         }
-            ?: created.values.firstOrNull { it.select == select }
-        return artifact?.let { columnsOf(it) }
+        return when {
+            artifact != null -> Described.Columns(columnsOf(artifact))
+            select.startsWith("SELECT * FROM ") -> Described.Refused("Code: 60. Unknown table.")
+            else -> Described.Columns(emptyList())
+        }
     }
 
     override suspend fun drop(database: String, views: List<String>) {

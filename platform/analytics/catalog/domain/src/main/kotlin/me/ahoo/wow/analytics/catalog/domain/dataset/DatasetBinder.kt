@@ -39,7 +39,7 @@ internal object DatasetBinder {
     /** Reserved column-name prefix for hidden access columns inlined into compiled wide-table views. */
     const val HIDDEN_ACCESS_PREFIX: String = "__access_"
 
-    /** Reserved prefix for pre-unnest projections in right-hand join subqueries. */
+    /** Reserved prefix for the elements of the unnests that a subquery of their source expands ([DatasetUnnestPlan]). */
     const val HIDDEN_UNNEST_PREFIX: String = "__unnest_"
 
     private val NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
@@ -140,6 +140,11 @@ internal object DatasetBinder {
 
         // Check for hidden __access_<a>_<attr> column name collisions across governed sources.
         DatasetAdvancedBinder.checkHiddenAccessCollisions(subject, joins, rollups.keys, problems)
+
+        // Check for __unnest_<alias> collisions with physical columns, wherever a source's subquery expands an unnest.
+        DatasetUnnestPlan.of(definition.subject, joins, unnests.values).forEach { (alias, steps) ->
+            DatasetAdvancedBinder.checkProjectedNames(aliases.getValue(alias), steps, problems)
+        }
 
         val referenceOnlyAliases = definition.joins.filter { it.accessMode == JoinAccessMode.REFERENCE_ONLY }
             .mapTo(HashSet()) { it.alias }

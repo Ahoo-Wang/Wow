@@ -62,8 +62,11 @@ internal data class BoundRollup(
 
     fun metricByName(name: String): BoundRollupMetric? = metrics.firstOrNull { it.name == name }
 
+    /** The unnests a subquery of [source] expands before this rollup's own `SELECT` reads them ([DatasetUnnestPlan]). */
+    val expansion: List<UnnestStep> by lazy { DatasetUnnestPlan.ofRollup(unnests) }
+
     /** Inner [RelationScope] representing this rollup's subquery scope (`source` + `unnests`). */
-    val innerScope: RelationScope by lazy { RelationScope.of(source, unnests) }
+    val innerScope: RelationScope by lazy { RelationScope.of(source, unnests, expanded = expansion) }
 
     /** The rollup's output key column holding its source's tenant column, or null when tenantless. */
     fun tenantKeyName(): String? {
@@ -183,6 +186,8 @@ internal object DatasetRollupBinder {
         )
         if (!unnestsValid) valid = false
         if (unnestSensitive) sensitive = true
+        val steps = DatasetUnnestPlan.ofRollup(rollupUnnests.values)
+        if (!DatasetAdvancedBinder.checkProjectedNames(source, steps, problems)) valid = false
 
         val innerScope = RelationScope.of(
             source = source,

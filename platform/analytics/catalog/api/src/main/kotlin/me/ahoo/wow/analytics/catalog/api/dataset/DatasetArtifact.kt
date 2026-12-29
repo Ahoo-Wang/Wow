@@ -22,7 +22,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
  * [eventTime] columns. [sources] are the catalog's sources it reads; [approvals] say why publishing it takes an
  * approver, empty when it does not. [columns] are the view's columns as the warehouse created them, their warehouse
  * types: what a query node declares each field as; empty until the publication creates the view. [select] is the
- * query the view is, which the catalog asks the warehouse to describe before it publishes a recompilation.
+ * query the view is, which the catalog asks the warehouse to describe before it publishes the version.
  * [sourceColumns] are the columns it reads of its sources, each named `<source id>/<column>`, with the type it had when
  * the version was compiled: once one has another type, the version is served no more.
  */

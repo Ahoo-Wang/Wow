@@ -25,25 +25,35 @@ import me.ahoo.wow.api.decide.reject
 internal object DatasetKeys {
     private const val ARRAY_PREFIX = "Array("
 
-    /** Rejects [artifact] with [DatasetRejections.DEFINITION_INVALID] if [warehouse] describes an invalid key. */
+    /**
+     * Rejects [artifact] with [DatasetRejections.VIEW_FAILED] and the warehouse's reason if [warehouse] refuses its
+     * query, and with [DatasetRejections.DEFINITION_INVALID] if it describes an invalid key.
+     */
     suspend fun requireDescribedKeys(artifact: DatasetArtifact, warehouse: DatasetWarehouse) {
-        val keyProblems = warehouse.describe(artifact.select)?.let { problems(artifact, it) }.orEmpty()
+        val columns = when (val described = warehouse.describe(artifact.select)) {
+            is Described.Columns -> described.columns
+            is Described.Refused -> rejectView(artifact, described.reason)
+        }
+        val keyProblems = problems(artifact, columns)
         if (keyProblems.isNotEmpty()) reject(DatasetRejections.DEFINITION_INVALID, keyProblems.joinToString(" "))
     }
 
     /**
-     * Validates keys via `describe` before creating [artifact]'s view on a command path; if `describe` returned null
-     * and the created view still has an invalid key, drops it and rejects with [DatasetRejections.DEFINITION_INVALID].
-     * A view the warehouse refuses is rejected with [DatasetRejections.VIEW_FAILED].
+     * Validates [artifact]'s query and keys via `describe` before creating its view on a command path; if the created
+     * view has an invalid key all the same, drops it and rejects with [DatasetRejections.DEFINITION_INVALID]. A view
+     * the warehouse refuses is rejected with [DatasetRejections.VIEW_FAILED].
      */
     suspend fun createCommandView(artifact: DatasetArtifact, warehouse: DatasetWarehouse): List<SourceColumn> {
         requireDescribedKeys(artifact, warehouse)
         return try {
             createChecked(artifact, warehouse) { reject(DatasetRejections.DEFINITION_INVALID, it) }
         } catch (failed: DatasetWarehouseException) {
-            reject(DatasetRejections.VIEW_FAILED, "The view ${artifact.database}.${artifact.view}: ${failed.message}")
+            rejectView(artifact, failed.message)
         }
     }
+
+    private fun rejectView(artifact: DatasetArtifact, reason: String?): Nothing =
+        reject(DatasetRejections.VIEW_FAILED, "The view ${artifact.database}.${artifact.view}: $reason")
 
     /**
      * Creates [artifact]'s view where no command asked for that version by name (a recompilation, a pin kept), dropping

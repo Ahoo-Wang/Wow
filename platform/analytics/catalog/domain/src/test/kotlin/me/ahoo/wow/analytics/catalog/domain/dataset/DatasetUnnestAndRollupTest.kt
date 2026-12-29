@@ -445,7 +445,7 @@ class DatasetUnnestAndRollupTest {
             as DatasetCompilation.Compiled
         compiled.artifact.select.assert()
             .contains("LEFT ARRAY JOIN JSONExtractArrayRaw(`o`.`state`, 'items') AS `item`")
-            .contains("LEFT ARRAY JOIN JSONExtractArrayRaw(`item`, 'tags') AS `tag`")
+            .contains("LEFT ARRAY JOIN JSONExtractArrayRaw(`o`.`__unnest_item`, 'tags') AS `tag`")
             .contains("min(`pay`.`paid_amount`) AS `min_paid`")
             .contains("max(`pay`.`paid_amount`) AS `max_paid`")
     }

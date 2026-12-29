@@ -31,12 +31,14 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouse
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
+import me.ahoo.wow.analytics.catalog.domain.dataset.Described
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.ClickHouseSql
+import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
@@ -52,13 +54,14 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The datasets' views on a ClickHouse server, over the host's client-v2 [client]: a publication
- * creates its database if it is not there, runs its DDL and reads the view's columns back (a view whose column a
- * dataset cannot serve, such as a map, is dropped again and refused); the end of a retirement drops the views. The account
- * needs `CREATE DATABASE`, `CREATE VIEW` and `DROP VIEW` on the datasets' database, and `SELECT` on the sources the
- * views read.
+ * creates its database if it is not there, runs its DDL, queries the view for no row and reads its columns back (a new
+ * view the server refuses to query, or whose column a dataset cannot serve, such as a map, is dropped again and
+ * refused, while a view that already existed is left in place); the end of a retirement drops the views. The account
+ * needs `CREATE DATABASE`, `CREATE VIEW`, `DROP VIEW` and `SELECT` on the datasets' database, and `SELECT` on the
+ * sources the views read.
  *
- * Only what the server itself said of a statement is a refusal, a [DatasetWarehouseException] ([describe] gives null
- * for one). An outage, or an answer cut short, is a [StorageUnavailableException], and any other failure goes on as it
+ * Only what the server itself said of a statement is a refusal, a [DatasetWarehouseException] ([describe] gives
+ * [Described.Refused] for one). An outage, or an answer cut short, is a [StorageUnavailableException], and any other failure goes on as it
  * came: neither says anything of the view.
  */
 @OptIn(InternalWowApi::class)
@@ -72,13 +75,15 @@ class ClickHouseDatasetWarehouse(
 
     override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> = warehouseOperation {
         execute("CREATE DATABASE IF NOT EXISTS ${ClickHouseSql.identifier(artifact.database)}")
+        val existed = viewExists(artifact.database, artifact.view)
         execute(artifact.ddl)
+        probe(artifact, dropOnRefusal = !existed)
         val columns = columns(artifact.database, artifact.view)
         val unserved = columns.filterNot {
             DatasetCompiler.isHiddenAccess(it.name) || ClickHouseDatasetColumns.servable(it.type)
         }
         if (unserved.isNotEmpty()) {
-            dropViews(artifact.database, listOf(artifact.view))
+            if (!existed) dropViews(artifact.database, listOf(artifact.view))
             throw DatasetWarehouseException(
                 "a dataset serves no column of the types of ${unserved.map { "${it.name} ${it.type}" }}.",
             )
@@ -87,22 +92,79 @@ class ClickHouseDatasetWarehouse(
     }
 
     /**
-     * Runs [select] for no row, so the server plans it against its tables as they are now (a `DESCRIBE` of a view may
-     * answer from the view's own metadata), and reads its columns' names and types from the result's header. The server
-     * writes both lines of it even for no row: an answer without them was cut short, and refuses nothing.
+     * Runs [select] for no row, so the server plans it against its tables as they are now: a `DESCRIBE` of a view may
+     * answer from the view's own metadata.
      */
-    override suspend fun describe(select: String): List<SourceColumn>? = try {
-        warehouseOperation {
-            val header = header("SELECT * FROM ($select) LIMIT 0")
-            if (header.size != 2 || header[0].size() != header[1].size()) {
-                throw StorageUnavailableException("ClickHouse answered without the query's columns; retry later.")
-            }
-            val names = header[0].values().map { it.asString() }
-            val types = header[1].values().map { it.asString() }
-            names.zip(types) { name, type -> SourceColumn(name, type) }
+    override suspend fun describe(select: String): Described = try {
+        Described.Columns(warehouseOperation { plannedColumns("($select)") })
+    } catch (refused: DatasetWarehouseException) {
+        Described.Refused(refused.message ?: "Warehouse rejected dataset query")
+    }
+
+    /**
+     * Queries [artifact]'s view for no row, as a query node will query it: the server stores a view without planning
+     * every query of it. When [dropOnRefusal] is true (this call created the view), a view it refuses is dropped, as
+     * far as it can be, before the refusal is thrown; an already-existing view is left in place so a refused command
+     * never takes down a served version.
+     */
+    private suspend fun probe(artifact: DatasetArtifact, dropOnRefusal: Boolean) {
+        try {
+            plannedColumns(ClickHouseSql.qualified(artifact.database, artifact.view))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // The client raises a failure of any type, told apart below.
+            failed: Exception,
+        ) {
+            val verdict = translateFailure(failed)
+            if (dropOnRefusal && verdict is DatasetWarehouseException) dropRefused(artifact, verdict)
+            throw verdict
         }
-    } catch (_: DatasetWarehouseException) {
-        null
+    }
+
+    /**
+     * Whether [database].[view] already exists before this call runs DDL: returns true when present or hidden
+     * (`ACCESS_DENIED`), failing safe so a refused probe never drops a view this call did not create.
+     */
+    private suspend fun viewExists(database: String, view: String): Boolean {
+        val settings = ClickHouseMetadata.querySettings(
+            ClickHouseFormat.JSONEachRow,
+            ClickHouseCatalogProtocol.READ_SETTINGS + ClickHouseJsonRows.SETTINGS,
+        )
+        val lookup = ClickHouseMetadata.existence {
+            queryRows(ClickHouseMetadata.existsTableSql(database, view), emptyMap(), settings) { body ->
+                ClickHouseMetadata.decodeExists(ClickHouseJsonRows.objects(body).toList())
+            }
+        }
+        return lookup != ObjectLookup.Absent
+    }
+
+    private suspend fun dropRefused(artifact: DatasetArtifact, refused: DatasetWarehouseException) {
+        try {
+            dropViews(artifact.database, listOf(artifact.view))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever kept the view there, the refusal is what is told.
+            failed: Exception,
+        ) {
+            refused.addSuppressed(failed)
+        }
+    }
+
+    /**
+     * The columns of [from], a table or a query in parentheses, as the result of a query of it for no row is headed. The
+     * server writes both lines, names and types, even for no row: an answer without them was cut short, and refuses
+     * nothing.
+     */
+    private suspend fun plannedColumns(from: String): List<SourceColumn> {
+        val header = header("SELECT * FROM $from LIMIT 0")
+        if (header.size != 2 || header[0].size() != header[1].size()) {
+            throw StorageUnavailableException("ClickHouse answered without the query's columns; retry later.")
+        }
+        val names = header[0].values().map { it.asString() }
+        val types = header[1].values().map { it.asString() }
+        return names.zip(types) { name, type -> SourceColumn(name, type) }
     }
 
     override suspend fun drop(database: String, views: List<String>) {

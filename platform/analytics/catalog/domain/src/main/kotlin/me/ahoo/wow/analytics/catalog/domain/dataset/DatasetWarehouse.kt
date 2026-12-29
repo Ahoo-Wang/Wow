@@ -29,18 +29,18 @@ import kotlin.time.Duration.Companion.days
 interface DatasetWarehouse {
     /**
      * Runs [artifact]'s DDL, creating (or replacing) its view, and gives the view's columns, in order; a
-     * [DatasetWarehouseException] says why it did not, or why a query node could not serve the view it made. Throws
-     * [me.ahoo.wow.spi.StorageUnavailableException] when the warehouse cannot give a verdict now (unreachable,
+     * [DatasetWarehouseException] says why it did not, or why no query, or no query node, could read the view it made.
+     * Throws [me.ahoo.wow.spi.StorageUnavailableException] when the warehouse cannot give a verdict now (unreachable,
      * overloaded, timed out, or out of memory).
      */
     suspend fun create(artifact: DatasetArtifact): List<SourceColumn>
 
     /**
-     * The columns [select] gives now, in order, as the warehouse describes it without running it; null when the
-     * warehouse refuses it as a verdict (a column it reads is gone, say). Throws
-     * [me.ahoo.wow.spi.StorageUnavailableException] when the warehouse cannot give a verdict now.
+     * What the warehouse says of [select] now, without running it: the columns it gives, or why it refuses it (a column
+     * it reads is gone, say). Throws [me.ahoo.wow.spi.StorageUnavailableException] when the warehouse cannot give a
+     * verdict now.
      */
-    suspend fun describe(select: String): List<SourceColumn>?
+    suspend fun describe(select: String): Described
 
     /**
      * Drops the [views] of [database] that are there; throws [me.ahoo.wow.spi.StorageUnavailableException] when the
@@ -55,11 +55,21 @@ interface DatasetWarehouse {
             override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> =
                 throw DatasetWarehouseException("The catalog has no warehouse to create ${artifact.view} in.")
 
-            override suspend fun describe(select: String): List<SourceColumn>? = null
+            override suspend fun describe(select: String): Described =
+                Described.Refused("The catalog has no warehouse to describe a query in.")
 
             override suspend fun drop(database: String, views: List<String>) = Unit
         }
     }
+}
+
+/** What a [DatasetWarehouse] says of a query it was asked to describe: its [Columns], or that it is [Refused]. */
+sealed interface Described {
+    /** The [columns] the query gives, in order. */
+    data class Columns(val columns: List<SourceColumn>) : Described
+
+    /** The warehouse does not run the query, for the [reason] it gave. */
+    data class Refused(val reason: String) : Described
 }
 
 /** Why the warehouse did not run a dataset's DDL, as the warehouse said. */

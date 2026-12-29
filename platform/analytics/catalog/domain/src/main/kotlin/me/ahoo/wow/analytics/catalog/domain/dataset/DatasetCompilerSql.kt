@@ -18,8 +18,8 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 
 /**
- * SQL rendering helpers for collection `unnest` (`LEFT ARRAY JOIN` / inner `ARRAY JOIN`), right-hand pre-unnest join
- * subqueries, pre-aggregated `rollup` subqueries, and the values an expression computes with.
+ * SQL rendering helpers for collection `unnest` (`LEFT ARRAY JOIN` / inner `ARRAY JOIN`), the subqueries that expand a
+ * source's unnests, pre-aggregated `rollup` subqueries, and the values an expression computes with.
  */
 internal object DatasetCompilerSql {
     /** The keyword of a table join: its right side is read once, by the node that runs the view, whatever the tables are. */
@@ -29,19 +29,15 @@ internal object DatasetCompilerSql {
     }
 
     /**
-     * Renders an `ARRAY JOIN` clause for [unnest]: outer `LEFT ARRAY JOIN` when [inner] is false, inner `ARRAY JOIN`
-     * inside rollups and right-hand pre-unnest subqueries. Wraps nullable parent expressions (such as a `LEFT JOIN`
-     * source under `join_use_nulls = 1` or a `Nullable(String)` column) in `ifNull(..., '')` so ClickHouse never fails
-     * analysis with `Nested type Array(String) cannot be inside Nullable type`.
+     * Renders an `ARRAY JOIN` clause for [unnest]: `LEFT ARRAY JOIN` when [inner] is false, inner `ARRAY JOIN` inside
+     * rollups and for the unnests a join keys on. Wraps nullable parent expressions (such as a `LEFT JOIN` source under
+     * `join_use_nulls = 1` or a `Nullable(String)` column) in `ifNull(..., '')` so ClickHouse never fails analysis with
+     * `Nested type Array(String) cannot be inside Nullable type`.
      */
     fun unnestClause(unnest: BoundUnnest, scope: RelationScope, inner: Boolean = false): String {
-        val parentUnnest = (scope.relationOf(unnest.parentAlias) as? Relation.Elements)?.unnest
-        val rawParent = when {
-            parentUnnest != null && !inner && scope.isPreUnnested(parentUnnest.alias) ->
-                DatasetJsonExtraction.unnestContainer(parentUnnest, scope)
-            parentUnnest != null -> DatasetCompiler.quote(parentUnnest.alias)
-            else -> "${DatasetCompiler.quote(unnest.parentAlias)}.${DatasetCompiler.quote(unnest.column)}"
-        }
+        val rawParent = (scope.relationOf(unnest.parentAlias) as? Relation.Elements)
+            ?.let { DatasetJsonExtraction.unnestContainer(it.unnest, scope) }
+            ?: "${DatasetCompiler.quote(unnest.parentAlias)}.${DatasetCompiler.quote(unnest.column)}"
         val parentExpr = if (isParentNullable(unnest, scope, inner)) "ifNull($rawParent, '')" else rawParent
         val extract = if (unnest.parentPath.isEmpty()) {
             "JSONExtractArrayRaw($parentExpr)"
@@ -61,59 +57,67 @@ internal object DatasetCompilerSql {
         return false
     }
 
-    /** Physical/access columns and pre-unnested aliases referenced outside a right-hand pre-unnest subquery. */
-    fun preUnnestProjections(
-        join: BoundJoin,
-        dataset: BoundDataset,
-        access: PublishedDatasetAccessSource?,
-    ): Pair<List<String>, List<String>> {
-        val preSet = join.preUnnested.toSet()
-        val alias = join.source.alias
-        val outerRefs = (dataset.columns.map { it.expression } + dataset.filters).flatMap { it.refs() } +
-            dataset.joins.flatMap { j -> j.on.flatMap { listOf(it.first, it.second) } }
-        val outerUnnests = dataset.unnests.filter { it.alias !in preSet }
-        val physicalNames = outerRefs.filter { it.alias == alias }.mapTo(HashSet()) { it.column } +
-            outerUnnests.filter { it.parentAlias == alias }.map { it.column } +
-            accessColumns(access).keys
-        val outerRead = join.source.state.columns.map { it.name }.filter { it in physicalNames }
-        val neededUnnests = outerRefs.mapTo(HashSet()) { it.alias } + outerUnnests.map { it.parentAlias }
-        val projectedUnnests = join.preUnnested.filter { it in neededUnnests }
-        return outerRead to projectedUnnests
-    }
-
     /**
-     * Renders a single-line right-hand pre-unnest subquery (no line starts with `FROM `, preserving
-     * [DatasetExposure.readOf] line scanning), keeping `FINAL` innermost, projecting only needed physical/access
-     * columns (never bloating the join hash table with unused `state`) and externally referenced `__unnest_<alias>`
-     * projections.
+     * Renders [source], reading its columns [read], with the unnests of [steps] expanded: a subquery around another for
+     * each, so that none has two `ARRAY JOIN`s, and [source] itself without any. All of it is one line, as
+     * [DatasetExposure.readOf] takes the first line that starts with `FROM ` for the view's own.
+     *
+     * `FINAL` stays innermost. Each subquery projects only what later steps, [plan] and the hidden columns of [access]
+     * still read, extracting JSON sub-path values as scalar columns at the earliest step where their container is live
+     * so raw JSON columns and parent unnest elements end where their arrays are expanded and never fill a join's hash
+     * table (unless [plan] keeps them raw).
      */
     @Suppress("LongParameterList")
-    fun preUnnestSource(
-        join: BoundJoin,
-        dataset: BoundDataset,
-        innerRead: List<String>,
-        outerRead: List<String>,
-        projectedUnnests: List<String>,
+    fun expandedSource(
+        source: BoundSource,
+        steps: List<UnnestStep>,
+        read: List<String>,
+        plan: SourceExpansionPlan,
+        access: PublishedDatasetAccessSource?,
         sourceSql: (BoundSource, List<String>) -> String,
     ): String {
-        val alias = DatasetCompiler.quote(join.source.alias)
-        val preUnnests = join.preUnnested.map { dataset.unnestsByAlias.getValue(it) }
-        val innerScope = RelationScope.of(join.source, preUnnests)
-        val projections = outerRead.map { col -> "$alias.${DatasetCompiler.quote(col)} AS ${DatasetCompiler.quote(col)}" } +
-            projectedUnnests.map { uAlias ->
-                "${DatasetCompiler.quote(uAlias)} AS " +
-                    DatasetCompiler.quote("${DatasetBinder.HIDDEN_UNNEST_PREFIX}$uAlias")
+        val alias = DatasetCompiler.quote(source.alias)
+        val unnests = steps.map { it.unnest }
+        return steps.foldIndexed(sourceSql(source, read)) { index, from, step ->
+            val scope = RelationScope.of(source, unnests, expanded = steps.take(index))
+            val laterParents = unnests.drop(index + 1).map { it.parentRef }
+            val columns = plan.rawColumns +
+                laterParents.filter { it.alias == source.alias }.map { it.column } +
+                accessColumns(access).keys
+            val elements = plan.rawUnnests + laterParents.map { it.alias }
+            fun projected(unnest: BoundUnnest): String =
+                "${DatasetJsonExtraction.unnestContainer(
+                    unnest,
+                    scope
+                )} AS ${DatasetCompiler.quote(unnest.projectedName)}"
+            val carried = plan.extractions.filter { it.stepIndex < index }.map { ext ->
+                "$alias.${DatasetCompiler.quote(ext.columnName)} AS ${DatasetCompiler.quote(ext.columnName)}"
             }
-        return buildString {
-            append("(SELECT ")
-            append(projections.joinToString(", "))
-            append(" FROM ").append(sourceSql(join.source, innerRead))
-            preUnnests.forEach { unnest ->
-                append(' ').append(unnestClause(unnest, innerScope, inner = true))
+            val extractedHere = plan.extractions.filter { it.stepIndex == index }.map { ext ->
+                "${renderExtraction(ext, scope)} AS ${DatasetCompiler.quote(ext.columnName)}"
             }
-            append(") AS $alias")
+            val projections = source.state.columns.map { it.name }.filter { it in columns }
+                .map { "$alias.${DatasetCompiler.quote(it)} AS ${DatasetCompiler.quote(it)}" } +
+                unnests.take(index + 1).filter { it.alias in elements }.map(::projected) +
+                carried +
+                extractedHere
+            // Its rows count even where nothing reads a value of them, and a subquery projects one column at least.
+            val shown = projections.ifEmpty { listOf(projected(step.unnest)) }.joinToString(", ")
+            "(SELECT $shown FROM $from ${unnestClause(step.unnest, scope, inner = !step.keepsEmpty)}) AS $alias"
         }
     }
+
+    private fun renderExtraction(extraction: ProjectedExtraction, scope: RelationScope): String =
+        when (extraction.key.mode) {
+            ExtractionMode.VALUE -> DatasetJsonExtraction.refSql(extraction.key.ref, scope, forceText = false)
+            ExtractionMode.TEXT -> DatasetJsonExtraction.refSql(extraction.key.ref, scope, forceText = true)
+            ExtractionMode.LENGTH -> checkNotNull(
+                DatasetJsonExtraction.jsonLengthSql(
+                    DatasetExpression.Call("length", listOf(extraction.key.ref)),
+                    scope,
+                ),
+            )
+        }
 
     /**
      * [sql], the text of [expression], as an operator or a function computes with it: a decimal of more than 38 digits
@@ -152,21 +156,39 @@ internal object DatasetCompilerSql {
         exprSql: (DatasetExpression, RelationScope) -> String,
     ): String {
         val innerScope = rollup.innerScope
-        val groupExprs = rollup.groupBy.map { exprSql(it.ref, innerScope) }
-        val projections = rollup.groupBy.map { "${exprSql(it.ref, innerScope)} AS ${DatasetCompiler.quote(it.name)}" } +
+        val plan = if (rollup.expansion.isEmpty()) {
+            SourceExpansionPlan()
+        } else {
+            val rollupExprs = rollup.groupBy.map { it.ref } +
+                rollup.metrics.mapNotNull { it.ref } +
+                rollup.metrics.mapNotNull { it.expression } +
+                rollup.filters
+            DatasetUnnestPlan.planExtractions(
+                sources = mapOf(rollup.alias to rollup.source),
+                expansions = mapOf(rollup.alias to rollup.expansion),
+                scope = innerScope,
+                expressions = rollupExprs,
+                joinKeys = emptyList(),
+                ownUnnests = emptyList(),
+            )[rollup.alias] ?: SourceExpansionPlan()
+        }
+        val renderScope = innerScope.withExtracted(plan.extractions.associateBy { it.key })
+        val groupExprs = rollup.groupBy.map { exprSql(it.ref, renderScope) }
+        val projections = rollup.groupBy.map { "${exprSql(it.ref, renderScope)} AS ${DatasetCompiler.quote(it.name)}" } +
             rollup.metrics.map { metric ->
-                "${rollupAggregate(metric, innerScope, exprSql)} AS ${DatasetCompiler.quote(metric.name)}"
+                "${rollupAggregate(metric, renderScope, exprSql)} AS ${DatasetCompiler.quote(metric.name)}"
             } +
             listOfNotNull(accessRecords(rollup, access))
         return buildString {
             append("(SELECT ")
             append(projections.joinToString(", "))
-            append(" FROM ").append(sourceSql(rollup.source, read))
-            rollup.unnests.forEach { unnest ->
+            append(" FROM ")
+            append(expandedSource(rollup.source, rollup.expansion, read, plan, access, sourceSql))
+            rollup.unnests.filter { innerScope.expandedStep(it.alias) == null }.forEach { unnest ->
                 append(' ').append(unnestClause(unnest, innerScope, inner = true))
             }
             if (rollup.filters.isNotEmpty()) {
-                append(" WHERE ").append(rollup.filters.joinToString(" AND ") { "(${exprSql(it, innerScope)})" })
+                append(" WHERE ").append(rollup.filters.joinToString(" AND ") { "(${exprSql(it, renderScope)})" })
             }
             append(" GROUP BY ").append(groupExprs.joinToString(", "))
             append(") AS ${DatasetCompiler.quote(rollup.alias)}")

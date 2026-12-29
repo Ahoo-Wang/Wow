@@ -49,7 +49,7 @@ wow:
       # Polling cadence (refresh-interval) defaults to 30s (decision D241 ④).
       datasets:
         # The warehouse database the datasets' views are created in (decision D259): the catalog's account needs
-        # CREATE DATABASE, CREATE VIEW and DROP VIEW there.
+        # CREATE DATABASE, CREATE VIEW, DROP VIEW and SELECT there.
         database: wow_datasets
         # How long a retired dataset's views stay before they are dropped.
         retention: 7d

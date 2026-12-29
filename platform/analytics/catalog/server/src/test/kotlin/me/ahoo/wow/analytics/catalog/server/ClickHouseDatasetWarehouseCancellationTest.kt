@@ -39,6 +39,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
+import me.ahoo.wow.analytics.catalog.domain.dataset.Described
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.clickhouse.ClickHouseJsonRows
@@ -105,7 +106,7 @@ class ClickHouseDatasetWarehouseCancellationTest {
                 client.execute(any<String>())
             } returns CompletableFuture<CommandResponse>().apply { completeExceptionally(verdict) }
 
-            warehouse.describe("SELECT 1").assert().isNull()
+            warehouse.describe("SELECT 1").assert().isEqualTo(Described.Refused(checkNotNull(verdict.message)))
             assertThrows<DatasetWarehouseException> { runBlocking { warehouse.create(artifact) } }
             assertThrows<DatasetWarehouseException> {
                 runBlocking { warehouse.drop("wow_datasets", listOf("ds_orders_v1")) }
@@ -269,7 +270,7 @@ class ClickHouseDatasetWarehouseCancellationTest {
     }
 
     @Test
-    fun `describe propagates CancellationException and maps verdict warehouse errors to null`(): Unit = runBlocking {
+    fun `describe propagates CancellationException and gives verdict warehouse errors as refusals`(): Unit = runBlocking {
         val client = mockk<Client>()
         val cancelled = CompletableFuture<QueryResponse>().apply { cancel(true) }
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns cancelled
@@ -279,11 +280,10 @@ class ClickHouseDatasetWarehouseCancellationTest {
             runBlocking { warehouse.describe("SELECT 1") }
         }
 
-        val failed = CompletableFuture<QueryResponse>().apply {
-            completeExceptionally(ServerException(62, "Code: 62. DB::Exception: Syntax error", 400, "q-62"))
-        }
+        val verdict = ServerException(62, "Code: 62. DB::Exception: Syntax error", 400, "q-62")
+        val failed = CompletableFuture<QueryResponse>().apply { completeExceptionally(verdict) }
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns failed
-        warehouse.describe("SELECT 1").assert().isNull()
+        warehouse.describe("SELECT 1").assert().isEqualTo(Described.Refused(checkNotNull(verdict.message)))
     }
 
     @Test
@@ -382,9 +382,8 @@ class ClickHouseDatasetWarehouseCancellationTest {
 
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
             responseOf("""["id","amount"]""" + "\n" + """["String","Decimal(18, 2)"]""" + "\n")
-        warehouse.describe("SELECT 1").assert().containsExactly(
-            SourceColumn("id", "String"),
-            SourceColumn("amount", "Decimal(18, 2)"),
+        warehouse.describe("SELECT 1").assert().isEqualTo(
+            Described.Columns(listOf(SourceColumn("id", "String"), SourceColumn("amount", "Decimal(18, 2)"))),
         )
     }
 
@@ -583,6 +582,28 @@ class ClickHouseDatasetWarehouseCancellationTest {
         return CompletableFuture.completedFuture(response)
     }
 
+    private fun headerResponse(vararg columns: Pair<String, String>): CompletableFuture<QueryResponse> {
+        val names = columns.joinToString(",", prefix = "[", postfix = "]") { (name, _) -> "\"$name\"" }
+        val types = columns.joinToString(",", prefix = "[", postfix = "]") { (_, type) -> "\"$type\"" }
+        val response = mockk<QueryResponse>(relaxed = true) {
+            every { inputStream } returns ByteArrayInputStream("$names\n$types\n".toByteArray())
+        }
+        return CompletableFuture.completedFuture(response)
+    }
+
+    /** What the server answers [sql] of a view of [columns]: existence check, no-row header probe, or column rows. */
+    private fun viewResponse(sql: String, vararg columns: Pair<String, String>): CompletableFuture<QueryResponse> =
+        when {
+            sql.startsWith("EXISTS TABLE ") -> {
+                val response = mockk<QueryResponse>(relaxed = true) {
+                    every { inputStream } returns ByteArrayInputStream("""{"result":0}""".toByteArray())
+                }
+                CompletableFuture.completedFuture(response)
+            }
+            sql.endsWith(" LIMIT 0") -> headerResponse(*columns)
+            else -> columnsResponse(*columns)
+        }
+
     private fun governedArtifact(): DatasetArtifact = DatasetArtifact(
         context = "shop",
         name = "orders",
@@ -623,14 +644,16 @@ class ClickHouseDatasetWarehouseCancellationTest {
             }
             val artifact = governedArtifact()
             val warehouse = ClickHouseDatasetWarehouse(client)
-            every { client.query(any<String>(), any<Map<String, Any>>(), capture(capturedSettings)) } returns
-                columnsResponse(
+            every { client.query(any<String>(), any<Map<String, Any>>(), capture(capturedSettings)) } answers {
+                viewResponse(
+                    firstArg<String>(),
                     "id" to "String",
                     "__access_o__raw" to "String",
                     "__access_o_levels" to "Array(Int64)",
                     "__access_o_flags" to "Array(Bool)",
                     "__access_p__records" to "Array(Tuple(access String))",
                 )
+            }
 
             warehouse.create(artifact).assert().containsExactly(
                 SourceColumn("id", "String"),
@@ -640,17 +663,23 @@ class ClickHouseDatasetWarehouseCancellationTest {
                 SourceColumn("__access_p__records", "Array(Tuple(access String))"),
             )
             executed.none { it.startsWith("DROP VIEW") }.assert().isTrue()
-            capturedSettings.single().allSettings.mapKeys { it.key.substringAfterLast("clickhouse_setting_") }
-                .assert()
-                .containsAllEntriesOf(ClickHouseCatalogProtocol.READ_SETTINGS)
-                .containsAllEntriesOf(ClickHouseJsonRows.SETTINGS)
+            // The existence check, the probe of the view, and the read of its columns.
+            capturedSettings.assert().hasSize(3)
+            capturedSettings.forEach { settings ->
+                settings.allSettings.mapKeys { it.key.substringAfterLast("clickhouse_setting_") }
+                    .assert()
+                    .containsAllEntriesOf(ClickHouseCatalogProtocol.READ_SETTINGS)
+                    .containsAllEntriesOf(ClickHouseJsonRows.SETTINGS)
+            }
 
-            every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
-                columnsResponse(
+            every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+                viewResponse(
+                    firstArg<String>(),
                     "id" to "String",
                     "__access_o_levels" to "Array(Int64)",
                     "nums" to "Array(Int64)",
                 )
+            }
             assertThrows<DatasetWarehouseException> {
                 runBlocking { warehouse.create(artifact) }
             }.message.assert().contains("nums Array(Int64)")
