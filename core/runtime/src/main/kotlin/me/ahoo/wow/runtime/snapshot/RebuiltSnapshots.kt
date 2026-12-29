@@ -19,6 +19,7 @@ import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.ReplayedHistory
 import me.ahoo.wow.kernel.replay
+import me.ahoo.wow.kernel.streamFrom
 import me.ahoo.wow.runtime.ledger.replaying
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
@@ -37,31 +38,51 @@ internal sealed interface Rederivation {
 }
 
 /**
- * Attempts to derive what [stored] becomes under claim [epoch] without reading its log:
+ * Attempts to derive what [stored] becomes under claim [epoch] without replaying its log:
  * - [Rederivation.Skip] when [stored] is absent or its tag already moved from [pending]'s;
  * - [Rederivation.Replay] when [pending] carries a stale mark, [stored] is incomplete or of another state revision,
- *   or [Kernel.snapshotState] rejects or fails to decode its state;
+ *   [Kernel.snapshotState] rejects or fails to decode its state, or, for a store [apart] from its log, the log does
+ *   not hold the stream it was taken of ([goesWithLog]): the new epoch would say of a lost commit that it was checked;
  * - [Rederivation.Derived] with refreshed access attributes and [epoch] otherwise.
+ *
+ * It reads the log only for a store [apart] from it, one stream. What fails over the snapshot's own data is a
+ * [replaying] of it; what the log's read throws is thrown as it is, for an outage parks no aggregate.
  */
-internal fun <S : Any> rederived(
+internal suspend fun <S : Any> rederived(
     kernel: Kernel,
     model: AggregateModel<S>,
     pending: PendingSnapshot,
     stored: SnapshotRecord?,
     epoch: Int,
+    apart: Boolean = false,
 ): Rederivation {
     if (stored == null || stored.tag != pending.tag) return Rederivation.Skip
     if (pending.tag.staleVersion != null || stored.incomplete) return Rederivation.Replay
     if (stored.stateRevision != model.stateRevision) return Rederivation.Replay
-    val state = kernel.snapshotState(model, stored) ?: return Rederivation.Replay
-    return Rederivation.Derived(stored.copyWith(access = kernel.accessOf(model, state.state), epoch = epoch))
+    val derived = replaying(stored.ref) {
+        kernel.snapshotState(model, stored)?.let {
+            stored.copyWith(access = kernel.accessOf(model, it.state), epoch = epoch)
+        }
+    }
+    if (derived == null || (apart && !kernel.goesWithLog(stored))) return Rederivation.Replay
+    return Rederivation.Derived(derived)
 }
+
+/**
+ * Whether the log holds, at [snapshot]'s version, the stream it was taken of ([Kernel.snapshotMatches]), by one read: not
+ * when its log ends before that version, nor when it lost that one and goes on past it.
+ */
+internal suspend fun Kernel.goesWithLog(snapshot: SnapshotRecord): Boolean =
+    streamFrom(snapshot.ref, snapshot.version)?.let { snapshotMatches(snapshot, it) } == true
 
 /**
  * The snapshots [SnapshotMaintenance]'s rebuilds write, each from an aggregate's whole log in [log], replayed by
  * [kernel] and encoded by [codec] at its model's state revision.
  */
 internal class RebuiltSnapshots(private val kernel: Kernel, private val codec: EventCodec, private val log: EventLog) {
+    /** Whether the log holds no stream of [ref]: one read, which replays nothing. */
+    suspend fun holdsNone(ref: AggregateRef): Boolean = kernel.streamFrom(ref, 1) == null
+
     /**
      * The snapshot of [ref] rebuilt from its whole log, at [model]'s state revision; null when the log holds no stream
      * of [ref]. Fails as unreplayable when the log holds streams whose history is not contiguous or cannot be replayed.

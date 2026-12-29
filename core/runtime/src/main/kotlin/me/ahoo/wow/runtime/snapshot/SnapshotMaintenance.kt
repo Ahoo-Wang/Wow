@@ -41,6 +41,7 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.SnapshotRejected
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildRequested
@@ -62,7 +63,8 @@ import kotlin.time.TimeSource
  *   different access schema claims once no live member serves the recorded one);
  * - runs in-place epoch-fenced rebuilds via [SnapshotRebuildLoop] under a [me.ahoo.wow.runtime.access.WalkLease];
  * - backfills new or renewed tables ([SnapshotBackfills], [SnapshotGenerations]);
- * - serves operator rebuild requests ([REBUILD_SUBSCRIPTION]), retries, and single-aggregate [SnapshotRefreshes].
+ * - serves operator rebuild requests ([REBUILD_SUBSCRIPTION]), retries, and single-aggregate [SnapshotRefreshes];
+ * - checks, once started, the tables of which the start could not tell whether they go with the log ([SnapshotAudit]).
  */
 @InternalWowApi
 class SnapshotMaintenance(
@@ -101,6 +103,8 @@ class SnapshotMaintenance(
     private val subscriptionBackfilling: MutableSet<Pair<String, AggregateType>> = ConcurrentHashMap.newKeySet(),
     /** What the backfills of a store tell of the snapshots there that they give up ([SnapshotBackfills]). */
     private val rejectedIn: (String) -> ((AggregateRef, SnapshotRejected.Reason?) -> Unit)? = { null },
+    /** Counts the snapshots the audit rejects ([SnapshotRejected]). */
+    observer: Observer = Observer.NONE,
 ) : SnapshotStatus {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val accessSchemas: Map<AggregateType, String> = this.models.mapValues { AccessSchema.of(it.value) }
@@ -132,11 +136,14 @@ class SnapshotMaintenance(
     internal val membershipHeld: Boolean get() = membership.held
 
     /** The in-place rebuild of the tables claimed at this node's model, one table at a time. */
-    private val rebuilds = SnapshotRebuildLoop(node, leases, options, skips, kernel, membership, time) { model, ref ->
-        records.recordOf(model, ref)
-    }
+    private val rebuilds = SnapshotRebuildLoop(
+        node, leases, options, skips, kernel, membership, time, targets::isApart, records::recordOf,
+    )
 
     private val targetRebuilder = SnapshotTargetRebuild(targets, records, membership, epochs, tables, ::matchesModel)
+
+    /** The check of the tables of which the start could not tell whether they go with the log. */
+    internal val audit = SnapshotAudit(context, targets, kernel, options, skips, observer, ::recorded)
 
     init {
         if (ownsMembership) {
@@ -206,6 +213,9 @@ class SnapshotMaintenance(
             }
         }
     }
+
+    /** Whether [store] may keep [type]'s snapshots of another point in time than its log ([SnapshotTargets.isApart]). */
+    internal fun isApart(store: String, type: AggregateType): Boolean = targets.isApart(store, type)
 
     /** Whether [table] is claimed for this node's `(stateRevision, accessSchema)` of [type]. */
     internal fun matchesModel(type: AggregateType, table: SnapshotTable): Boolean =
@@ -327,11 +337,13 @@ class SnapshotMaintenance(
             delay(options.maintenanceInterval)
             reportRound("maintain the snapshot tables") { maintain() }
         }
+        audit.start(scope)
     }
 
-    /** Stops the refreshes and maintenance loop, releases rebuild leases, and leaves [membership] if owned. */
+    /** Stops the refreshes, audit and maintenance loop, releases rebuild leases, and leaves [membership] if owned. */
     suspend fun stop() {
         refreshes.stop()
+        audit.stop()
         loop?.cancelAndJoin()
         loop = null
         if (ownsMembership) {
@@ -433,7 +445,7 @@ class SnapshotMaintenance(
     internal suspend fun retry(store: String, ref: AggregateRef, parkingId: String?): RetryOutcome {
         val model = models[ref.type] ?: return RetryOutcome.PARKED
         val storeSkips = skips[store] ?: return RetryOutcome.PARKED
-        return storeSkips.retry(ref, parkingId) { targetRebuilder.rebuildSingle(store, model, ref) }
+        return targetRebuilder.retry(storeSkips, store, model, ref, parkingId)
     }
 
     private suspend fun rebuildRequested(entry: SubscribedEntry) {
@@ -462,7 +474,7 @@ class SnapshotMaintenance(
         val recorded = claimLoop(store, type, revision, schema, storeRebuilds)
         val claimed = generations.claimed(store, type, storeRebuilds, recorded)
         epochs.learn(store to type, claimed.epoch, matchesModel(type, claimed))
-        tables[store to type] = claimed
+        tables.see(store to type, claimed)
         generations.seen(store, type, claimed, round)
         if (claimed.removed) {
             generations.removed(store, type, claimed)
@@ -480,6 +492,7 @@ class SnapshotMaintenance(
         repeat(MAX_CAS_ATTEMPTS) {
             val table = storeRebuilds.table(type)
             if (table == null) {
+                tables.remove(store to type)
                 storeRebuilds.prepare(type)
                 val fill = firstFill(store, type)
                 val first = SnapshotTable(
@@ -518,32 +531,15 @@ class SnapshotMaintenance(
 
     private fun recorded(store: String, type: AggregateType, table: SnapshotTable) {
         epochs.learn(store to type, table.epoch, matchesModel(type, table))
-        tables[store to type] = table
+        tables.see(store to type, table)
         if (table.removed) {
             generations.removed(store, type, table)
         }
     }
 
-    /**
-     * Marks [type]'s table in [store] backfilled at [generation] via whole-record CAS; null when removed or renewed.
-     */
-    private suspend fun markedBackfilled(store: String, type: AggregateType, generation: Int): SnapshotTable? {
-        val storeRebuilds = rebuildsOf(store)
-        repeat(MAX_CAS_ATTEMPTS) {
-            val current = storeRebuilds.table(type) ?: return null
-            if (current.removed || current.generation != generation) return null
-            if (current.backfilled) {
-                tables[store to type] = current
-                return current
-            }
-            val filled = current.filled()
-            if (storeRebuilds.replace(type, current, filled)) {
-                tables[store to type] = filled
-                return filled
-            }
-        }
-        return null
-    }
+    /** Marks [type]'s table in [store] backfilled at [generation]; null when removed or renewed. */
+    private suspend fun markedBackfilled(store: String, type: AggregateType, generation: Int): SnapshotTable? =
+        SnapshotTableMarks.markBackfilled(rebuildsOf(store), type, generation)?.also { tables.see(store to type, it) }
 
     /**
      * Called on [prepare] when the log is empty and the table is filled by its subscription: marks backfilled, but not
@@ -567,7 +563,7 @@ class SnapshotMaintenance(
         }
         val sealed = filled.finished()
         if (storeRebuilds.replace(type, filled, sealed)) {
-            tables[store to type] = sealed
+            tables.see(store to type, sealed)
             return sealed
         }
         return filled

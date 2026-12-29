@@ -371,12 +371,6 @@ object LogOnlyCatchRules {
         // #10347: topic subscription round failures.
         ("$RUNTIME_MAIN/source/TopicSubscriptions.kt" to "tellEarlier") to
             TrackedDefect(1, "tracked by #10347: topic subscription loops do not yet report round failures to health"),
-
-        // L95/Part 1: stale snapshot detection and restore audit.
-        ("$RUNTIME_MAIN/node/RestoredLogs.kt" to "checkSnapshot") to
-            TrackedDefect(1, "tracked by #11565: returns null on StorageUnavailableException without health/metric"),
-        ("$RUNTIME_MAIN/node/RestoredLogs.kt" to "recordedGeneration") to
-            TrackedDefect(1, "tracked by #11565: unread, SnapshotsAheadException may name too low a generation to raise"),
     )
 
     private val FUNCTION = Regex(

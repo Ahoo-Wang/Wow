@@ -171,6 +171,7 @@ class RestoredSnapshotStoreTest {
                 .contains(ORDER.toString())
                 .contains("o-2")
                 .contains("delete")
+                .doesNotContain("is empty")
                 .contains("wow.aggregates.[shop.order].snapshot.generation")
                 .contains("from 1 to 2")
 
@@ -346,10 +347,29 @@ class RestoredSnapshotStoreTest {
             empty.start()
             empty.stop()
 
-            // 4) Unsupported store starts cleanly even when holding stale rows (PG/Mongo limit).
-            val unsupportedNode = node(InMemoryEventLog(PARTITIONS), primaryTargets(unsupported(snapshots)))
-            unsupportedNode.start()
-            unsupportedNode.stop()
+            // 4) Apart unsupported store holding rows over an empty log refuses startup (wrong log URL / wiped log),
+            //    while a co-located unsupported store or an apart store with an empty table starts cleanly.
+            val emptyLogRefusal = assertThrows<SnapshotsAheadException> {
+                node(InMemoryEventLog(PARTITIONS), primaryTargets(unsupported(snapshots))).start()
+            }
+            emptyLogRefusal.message.assert()
+                .contains("search")
+                .contains(ORDER.toString())
+                .contains("delete")
+                .contains("wow.aggregates.[shop.order].snapshot.generation")
+            assertChecksLogStoreFirst(checkNotNull(emptyLogRefusal.message))
+            val emptyApartNode = node(
+                InMemoryEventLog(PARTITIONS),
+                primaryTargets(unsupported(InMemorySnapshotStore())),
+            )
+            emptyApartNode.start()
+            emptyApartNode.stop()
+            val colocatedNode = node(
+                InMemoryEventLog(PARTITIONS),
+                SnapshotTargets.single(unsupported(snapshots)),
+            )
+            colocatedNode.start()
+            colocatedNode.stop()
 
             // 5) SnapshotStoreRouter delegates newest(type) to the matching store (lagging caught up o-2).
             val otherStore = InMemorySnapshotStore()
@@ -362,6 +382,42 @@ class RestoredSnapshotStoreTest {
             val table = SnapshotTable.of(revision = 1, fill = SnapshotFill.SUBSCRIPTION, removed = true)
             snapshots.rebuilds.replace(ORDER, snapshots.rebuilds.table(ORDER), table).assert().isTrue()
             snapshots.rebuilds.newest(ORDER).assert().isEqualTo(SnapshotNewest.None)
+        }
+
+    /** A wrong log URL looks the same as a wiped log: [message] has it checked before anything is deleted. */
+    private fun assertChecksLogStoreFirst(message: String) {
+        val advice = message.indexOf("The event log of $ORDER is empty: before you delete any snapshot table or index")
+        advice.assert().isGreaterThan(0)
+        message.assert().contains("wow.log.store").contains("URL")
+        message.indexOf("delete its snapshot table or index").assert().isGreaterThan(advice)
+    }
+
+    @Test
+    fun `unreadable table record on ahead snapshot reports unknown recorded generation in startup refusal`(): Unit =
+        runBlocking {
+            val originalLog = InMemoryEventLog(PARTITIONS)
+            val external = InMemorySnapshotStore()
+            val first = node(originalLog, primaryTargets(external))
+            first.start()
+            first.place("o-1")
+            eventually { external.load(ORDER.ref(TENANT, "o-1")) != null }
+            first.stop()
+
+            val unreadableTable = object : SnapshotStore by external {
+                override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by external.rebuilds {
+                    override suspend fun table(type: AggregateType): SnapshotTable? =
+                        throw StorageUnavailableException("Metadata table temporarily unavailable.")
+                }
+            }
+            val refused = assertThrows<SnapshotsAheadException> {
+                node(InMemoryEventLog(PARTITIONS), primaryTargets(unreadableTable, generation = 1)).start()
+            }
+            refused.message.assert()
+                .contains("search")
+                .contains(ORDER.toString())
+                .contains("wow.aggregates.[shop.order].snapshot.generation")
+                .contains(StorageUnavailableException::class.java.name)
+                .contains("The event log of $ORDER is empty")
         }
 
     private companion object {

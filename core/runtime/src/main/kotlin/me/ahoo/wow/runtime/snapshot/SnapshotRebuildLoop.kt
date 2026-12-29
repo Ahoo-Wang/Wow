@@ -20,17 +20,15 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
-import me.ahoo.wow.kernel.SnapshotPastLogException
 import me.ahoo.wow.kernel.lacksLessThan
 import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.runtime.access.ClaimedRun
 import me.ahoo.wow.runtime.access.ModelMembership
 import me.ahoo.wow.runtime.access.WalkLease
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
-import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
-import me.ahoo.wow.runtime.ledger.replaying
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildContext
+import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
@@ -44,10 +42,13 @@ import kotlin.time.TimeSource
  * - pages pending snapshots (`epoch != claim.epoch || stale_version IS NOT NULL`) carrying their [PendingSnapshot.tag];
  * - stops immediately if a row carries a higher epoch than `claim.epoch`;
  * - for clean rows (`staleVersion == null`), tries O(1) state-derived [rederived] (`Derived | Replay | Skip`) before
- *   replaying the log;
+ *   replaying the log, checked against the log's stream where the store is apart from it ([isApart]);
  * - rewrites every row via 4-field tag compare-and-set (`rewrite(record, pending.tag)`), using `lacksLessThan`
  *   atomically through `pending.tag` for incomplete snapshots;
- * - parks a row past the end of its log, once, and leaves it as it is: no store writes a lower version over it;
+ * - moves a row past the end of its log back to the version the log ends at, in two visits: the first retracts it
+ *   ([SnapshotRebuildStore.retract]), which leaves it marked stale, and the second replays the log again, confirms it and
+ *   clears the mark. A node that stops between the two leaves the second to the next one, for the table is not sealed;
+ * - never deletes a row the log holds no stream of: it is parked, for an operator to retry ([SnapshotTargetRebuild]);
  * - seals the table atomically via whole-record CAS `replace(type, claim, claim.finished())` only after a clean scan
  *   from key 0 (under unchanged `claim.epoch` and `claim.marks`) finds nothing unparked and no foreign member is alive.
  */
@@ -59,6 +60,8 @@ internal class SnapshotRebuildLoop(
     private val kernel: Kernel,
     private val membership: ModelMembership,
     private val time: TimeSource,
+    /** Whether a store may keep a type's snapshots of another point in time than its log ([SnapshotTargets.isApart]). */
+    private val isApart: (String, AggregateType) -> Boolean = { _, _ -> false },
     private val recordOf: suspend (AggregateModel<*>, AggregateRef) -> SnapshotRecord?,
 ) {
     /** Where each table's rebuild stopped, by store and aggregate type. */
@@ -262,7 +265,8 @@ internal class SnapshotRebuildLoop(
             withContext(SnapshotRebuildContext) {
                 val derived = if (pending.tag.staleVersion == null) {
                     val stored = target.load(ref)
-                    replaying(ref) { rederived(kernel, model as AggregateModel<Any>, pending, stored, claim.epoch) }
+                    val apart = isApart(store, ref.type)
+                    rederived(kernel, model as AggregateModel<Any>, pending, stored, claim.epoch, apart)
                 } else {
                     Rederivation.Replay
                 }
@@ -271,7 +275,7 @@ internal class SnapshotRebuildLoop(
                     is Rederivation.Derived ->
                         if (rebuilds.rewrite(derived.record, pending.tag)) Rewrite.WRITTEN else Rewrite.SKIPPED
 
-                    Rederivation.Replay -> replayAndRewrite(target, store, model, claim, pending)
+                    Rederivation.Replay -> replayAndRewrite(target, model, claim, pending)
                 }
             }
         }
@@ -289,27 +293,32 @@ internal class SnapshotRebuildLoop(
     }
 
     /**
-     * Leaves [pending], whose log ends at [head], before it: every store refuses the lower version, so trying again would
-     * replay the log for nothing until it caught up. With a skip ledger it is parked, for an operator, as a history that
-     * does not replay is; without one it is warned of. Either way it no longer keeps the table rebuilding.
+     * Moves [pending] back to [record], what its log ends at, before it. Only a row marked stale is retracted, so one
+     * that is not, its epoch another's, is marked first and met again in the next pass. A row [retracted] stays marked, at
+     * [record]'s version, and is met again too: the replay of that visit confirms it. False from the store says that
+     * the row moved since the scan, or is gone: the next pass meets what stands then.
      */
-    private fun leftPastLog(store: String, pending: PendingSnapshot, head: Int): Rewrite {
-        val pastLog = SnapshotPastLogException(pending.ref, head, pending.tag.version)
-        if (skips[store] != null) throw UnreplayableHistoryException(pending.ref, pastLog)
-        logger.warn { "${pastLog.message} Its snapshot in $store is left as it is." }
-        return Rewrite.PARKED
+    private suspend fun retracted(
+        rebuilds: SnapshotRebuildStore,
+        pending: PendingSnapshot,
+        record: SnapshotRecord,
+    ): Rewrite = when {
+        pending.tag.staleVersion == null ->
+            if (rebuilds.markStale(pending.ref)) Rewrite.MARKED_STALE else Rewrite.SKIPPED
+
+        rebuilds.retract(pending.ref, pending.tag, record) -> Rewrite.RETRACTED
+        else -> Rewrite.SKIPPED
     }
 
     private suspend fun replayAndRewrite(
         target: SnapshotStore,
-        store: String,
         model: AggregateModel<*>,
         claim: SnapshotTable,
         pending: PendingSnapshot,
     ): Rewrite {
         val rebuilds = target.rebuilds
         val record = recordOf(model, pending.ref)?.copyWith(epoch = claim.epoch) ?: return Rewrite.NO_STREAM
-        if (record.version < pending.tag.version) return leftPastLog(store, pending, record.version)
+        if (record.version < pending.tag.version) return retracted(rebuilds, pending, record)
         if (!record.incomplete) {
             return if (rebuilds.rewrite(record, pending.tag)) Rewrite.WRITTEN else Rewrite.SKIPPED
         }
@@ -325,15 +334,30 @@ internal class SnapshotRebuildLoop(
         return if (written) Rewrite.WRITTEN_INCOMPLETE else Rewrite.LEFT_INCOMPLETE
     }
 
-    /** How the rewrite of one pending snapshot ended. */
-    private enum class Rewrite(val incomplete: Boolean = false, val resolves: Boolean = true) {
-        WRITTEN,
+    /**
+     * How the rewrite of one pending snapshot ended: whether it [resolves] the aggregate's entry in the skip ledger,
+     * [rewrote] the row, or left it to a node of a newer release ([incomplete]).
+     */
+    private enum class Rewrite(
+        val incomplete: Boolean = false,
+        val resolves: Boolean = true,
+        val rewrote: Boolean = false,
+    ) {
+        WRITTEN(rewrote = true),
         SKIPPED(resolves = false),
+
+        /** Past the end of its log and marked stale, so that the next pass may retract it. */
+        MARKED_STALE(resolves = false),
+
+        /** Moved back to the end of its log, and marked stale until the next visit confirms it. */
+        RETRACTED(resolves = false, rewrote = true),
 
         /** Left as it is, in the skip ledger where there is one: it does not keep the table rebuilding. */
         PARKED(resolves = false),
-        NO_STREAM,
-        WRITTEN_INCOMPLETE(incomplete = true, resolves = false),
+
+        /** The log holds no stream of it: the entry that says so stands, rather than be resolved and parked anew. */
+        NO_STREAM(resolves = false),
+        WRITTEN_INCOMPLETE(incomplete = true, resolves = false, rewrote = true),
         LEFT_INCOMPLETE(incomplete = true, resolves = false),
     }
 
@@ -370,7 +394,7 @@ internal class SnapshotRebuildLoop(
             after = ref
             parkedOnly = parkedOnly && ended == Rewrite.PARKED
             if (ended.incomplete) incomplete++
-            rewrote = rewrote || ended == Rewrite.WRITTEN || ended == Rewrite.WRITTEN_INCOMPLETE
+            rewrote = rewrote || ended.rewrote
         }
 
         fun restart() {

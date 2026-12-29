@@ -36,6 +36,7 @@ import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.node.ContextNode
 import me.ahoo.wow.runtime.node.LogGroupNode
 import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.snapshot.isUnchecked
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.ledger.FailureLedger
@@ -205,6 +206,8 @@ class ReadFreshnessSampler(
         val targets = maintenance.targets
         val storeName = queryStore ?: targets.placementOf(type).query
         var signal = storeReplicaSignal(storeName)
+        // Asked before the table is: the audit records the mark it leaves there, then ends.
+        if (maintenance.isUnchecked(storeName, type, node.standby)) signal = signal.merge(FreshnessSignal.UNKNOWN)
         if (node.standby) {
             val status = standbyTables[GroupKey(type.context, storeName)]
             if (status == null || !status.readable || isExpired(status.sampledAt)) {

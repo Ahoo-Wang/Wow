@@ -185,9 +185,9 @@ class SnapshotRefreshes(
  *   written again from the log, via tag compare-and-set. When the state replayed does not decode either, a row that only
  *   did not decode is left as it is, while one of another shape or history is still written: the queries read it. Either
  *   is then remembered by its tag, so that the loads that go on offering it have nothing replayed until it changes.
- * - One past the end of its log is marked stale, without a replay, and its table for the rebuild. No store lowers a
- *   version, so the rebuild parks it, once ([SnapshotRebuildLoop]), and it stays as it is, until the log reaches its
- *   version and the subscription checks it, or a later repair takes it back. One the rebuild parked is not marked again.
+ * - One past the end of its log is marked stale, without a replay, and its table for the rebuild, which moves it back to
+ *   the version the log ends at ([SnapshotRebuildLoop]). One the log holds no stream of the rebuild parks, for an
+ *   operator to delete by a retry; it is not marked again while it is parked.
  * - One at a version its log lost, while the log goes on past it, is not past its end: the replay fails on the gap
  *   ([UnreplayableHistoryException]), and nothing is marked or written.
  *

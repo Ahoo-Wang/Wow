@@ -7,8 +7,8 @@
 快照（`SnapshotRecord`）是一个聚合最新的已提交状态，加上版本、归属、删除标记、首末两次提交的时间与操作人、访问属性。两个用处：加载状态时从它加日志尾部算起；作默认的读模型，不写投影就能按字段查。
 
 - **它是缓存，不是事实。** 内置订阅 `wow.snapshot` 从日志写它，不在追加的事务里。读不到、读不懂、读超时，都改读日志。
-- **只有更高的版本才覆盖**，重放、旧属主迟到都不会把它写退。
-- **用它之前核对它属于这段历史**：它那一版的提交时间、归属与操作人，要与日志里的相同；不同就是日志恢复到旧备份之后留下的，弃用并重放。命令、订阅、历史状态与等到某一版的读取都这样核对；`wow.snapshot` 遇到同版本不符时就地重写，读最新状态与快照查询本身不逐条核对（#10329）。守 `StaleSnapshotVerificationTest` `StaleSnapshotSubscriptionTest`。
+- **只有更高的版本才覆盖**，重放、旧属主迟到都不会把它写退；唯一例外是经 `stale_version` 与四字段标签守卫的 `SnapshotRebuildStore.retract`：重建把超前于已恢复日志的行退回到日志版本（仍保留 `stale_version`，待二次重放确认后再清除），日志无此聚合流时不自动删行而停放进台账，仅运维重试调用 `retract(null)` 删除并复读日志。
+- **用它之前核对它属于这段历史**：它那一版的提交时间、归属与操作人，要与日志里的相同；不同或超前就是日志恢复到旧备份后留下的，弃用重放，并通过 `SnapshotRejected`（`wow.snapshot.rejections`，带存储、类型与原因）报出。命令、订阅、历史状态与等到某一版的读取都核对；与日志不同库的快照存储上，不带最低版本的最新状态读取与纯访问重建重算（`rederived`）也先核对日志，同库不增额外开销。快照查询不逐条核对；恢复日志时删表并抬代数是必做的步骤，启动时的核对只是漏做时的安全网：Elasticsearch 核对最新一条、独立 PostgreSQL/MongoDB 在空日志有行时拒启（先提示核对日志存储的配置），其余由 `SnapshotAudit` 启动后后台按 `committedAfter` 扫一次（无法连上的 Elasticsearch 也交给它重试），从日志最新提交之前 60 秒扫起，因为提交时间在尝试开始时就读，先开始的可能后追加；审计完前查询标 `unknown`，检出不符后标过时并改表为 `rebuilding` 由重建退回或停放；待机节点还没核对过，与日志不同库的一律标 `unknown`。已知边界：审计进度只在内存，不往 `wow_checkpoint` 加键，恢复后收了新提交、审计没跑完就停，或另一节点在新提交之后才启动，都不再找窗口内的行（命令与独立存储上的状态读取碰到仍会核对修复）；依赖提交时间，超过 60 秒的尝试、`@OccurredAt` 与时钟偏差仍可漏检；两套部署不可共用同一快照存储。守 `StaleSnapshotVerificationTest` `StaleSnapshotStateReadsTest` `StaleSnapshotRefreshesTest` `StaleSnapshotRejectionReportingTest` `SnapshotRetractRebuildTest` `SnapshotAuditTest` `RestoredSnapshotStoreTest` `PostgresRestoredLogHostTest` `MongoRestoredLogHostTest`。
 - **访问属性不由少读了事件字段的状态派生**：末条流带着本模型的就照抄，否则空着，策略不放行。守 `PartialSnapshotAccessTest`。
 - **换到没用过的存储，分两步**：先把它配成这个类型的查询副本，填完再设成它自己的。一步换过去也会回填，但填完前默认的等待可能等不到。换回以前用过的，或类型退回后又回来，启动时自动换一代重填，填完前查询答 `rebuilding`（见[谁在写哪张快照表，记在检查点里](#谁在写哪张快照表记在检查点里)）。
 
@@ -46,10 +46,10 @@
 
 ### 快照对不上而重放时，在后台重写这一份
 
-指纹或略过字段对不上，加载与历史读取（含重放超限）就交出聚合进有界队列，满则丢、下次再交；仅在持有 `<context>#model` 成员资格（`membership.held`）时运行，改写前重读表确认归属并以 `SnapshotTag` CAS 写回（运维按聚合重建同理）。先写查询副本再写自身快照，中途失败下次重来；日志吃紧让路，记作 `*` 的不写。类型声明了访问属性的，读最新状态遇它也在上限内重放，按现算的属性判，不信它存的。
+指纹、略过字段、解码失败或与日志分叉对不上，加载与历史读取（含重放超限）就交出聚合进有界队列，满则丢、下次再交；持 `<context>#model` 成员资格（`membership.held`）时重读表确认归属并以 `SnapshotTag` CAS 写回（运维按聚合重建同理；重放后仍解不出则记标签防风暴）。超前于日志末尾的不重放，标过时并标表重建，由 `SnapshotRebuildLoop` 经 `retract` 退回再确认。先写查询副本再写自身，失败重来；日志吃紧让路，记 `*` 的不写。声明了访问属性的，最新读取遇它也在上限内重放重算。
 
-- 没取：每聚合只重写一次（滚动升级旧节点会留下）；只写读全字段的状态（类搬走仍每次重放）
-- 守住：`DiscardedSnapshotTest` `SnapshotRefreshesTest` `QuietSnapshotRefreshTest` `KernelStateReadsUnfittingAccessTest`
+- 没取：每聚合只写一次（滚动升级旧节点会留下）；只写全字段（类搬走仍每次重放）
+- 守住：`DiscardedSnapshotTest` `SnapshotRefreshesTest` `StaleSnapshotRefreshesTest` `QuietSnapshotRefreshTest` `KernelStateReadsUnfittingAccessTest`
 - 来历：#10332
 
 ### 一个聚合类型只有一份快照存储，检索用的副本另外点名

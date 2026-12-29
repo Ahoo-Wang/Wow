@@ -75,7 +75,7 @@
   解：开发配置信任请求头里的身份，是宿主选的，只在写明的开发配置里成立。
 - 〔明确允许〕能碰整个租户的调用方，由解析器明说；没说又没有所有者的，碰不到归个人所有的已有数据。服务用自己的身份行事就是明说；替用户转发的，仍按那个用户判。守 `EntryMatrixTest` `ReadMatrixTest`。
 - 〔能碰谁的数据〕命令、状态、历史、事件、查询、汇总、流、数据集与运维，对同一调用方是同一条边界。守 `EntryMatrixTest` `ReadMatrixTest` `AccessFilterSpec` `DatasetAccessSpec` `PublicRouteIsolationSweepTest` `OperatorMatrixTest`。
-- 〔判断不了，必须拒绝〕解析器、授权器或访问策略抛错、超时、说不清时，不当作允许，也不当作匿名：当场能答复的拒绝；已受理的命令留着再判，判不了就停放。守 `RelayedAuthorizationTest` `ProblemMapperRoutesTest` `KernelAccessPolicyTest` `AuthorizationParityTest` `DeciderFailureMatrixTest`。缺▲ `DatasetPolicyResolver` 抛错与超时。
+- 〔判断不了，必须拒绝〕解析器、授权器或访问策略抛错、超时、说不清时，不当作允许，也不当作匿名：当场能答复的拒绝；已受理的命令留着再判，判不了就停放。守 `RelayedAuthorizationTest` `ProblemMapperRoutesTest` `KernelAccessPolicyTest` `AuthorizationParityTest` `DeciderFailureMatrixTest`。
 - 〔必须看不到〕调用方无权看到的，答复与不存在时一样：状态码、错误码、正文与响应头都分不出，原因只进审计。日志、指标与框架自己写的错误文字里，除聚合的身份外不出现业务值。守 `StateVisibilityRoutesTest` `KernelAccessPolicyTest` `CommandBodyTextTest` `InvisibilityResponseParityTest` `CanaryValueRedactionTest`。
   解：看得到但改不了的、动作未获授权的，照实答“不允许”；创建也是。因为要重放太多、历史断档或算不出访问属性而判不出的，可以照实答，露出的只是编号存在。领域写给调用方的拒绝理由（决定函数里 `require` 的文字也是）照原样给，也会进台账，所以不得写敏感值；业务代码抛出的异常原文只进节点日志，不出服务。
 
@@ -92,8 +92,8 @@
 
 - 〔能查、能处理〕失败都落在答复、台账、健康检查或指标里，只有日志不算；要人处理的，必须落在台账或健康检查。撤销动作的失败、“已受理”之后的失败也一样。守 `FailureLedgerSpec` `SubscriptionParkingTest` `SnapshotRewriteSkipsTest` `OpenApiAgreementTest` `LogOnlyCatchRulesTest`。
   解：“已受理”不等于落盘，节点断电会丢，这一级的含义里写明；节点没断电的失败，照样要留下。
-- 〔必须弃用〕存下的数据，核对过属于日志现在这段历史才用；对不上的不用，在健康检查或指标里报出是哪个存储、哪个类型，并自动重写，重写好才再用。日志恢复到旧备份后，比它新的快照、检查点、索引、数仓与缓存都是对不上。守 `StaleSnapshotVerificationTest` `StaleSnapshotStateReadsTest` `CheckpointPastTheLogTest` `LostHistoryTest` `SinkHistoryTest` `RestoredSnapshotStoreTest`。缺▲ 报出不能只写日志；没说最低版本的状态读取与快照查询，遇到超前的、或版本相同而内容属于旧历史的快照；对不上的不等下次提交就重写；与日志不同库的 PostgreSQL、MongoDB 快照各恢复一次。
-  解：模型改了、还没重写到的快照是落后，不是对不上：命令不用它，查询可以用，但要标明。分不清哪些受影响，可以不启动。
+- 〔必须弃用〕存下的数据，核对过属于日志现在这段历史才用；对不上的不用，在健康检查或指标里报出是哪个存储、哪个类型，并自动重写，重写好才再用。日志恢复到旧备份后，比它新的快照、检查点、索引、数仓与缓存都是对不上。守 `StaleSnapshotVerificationTest` `StaleSnapshotStateReadsTest` `StaleSnapshotRefreshesTest` `StaleSnapshotRejectionReportingTest` `SnapshotRetractRebuildTest` `SnapshotAuditTest` `CheckpointPastTheLogTest` `LostHistoryTest` `SinkHistoryTest` `RestoredSnapshotStoreTest` `PostgresRestoredLogHostTest` `MongoRestoredLogHostTest`。
+  解：模型改了、还没重写到的快照是落后，不是对不上：命令不用它，查询可以用，但要标明。分不清哪些受影响，可以不启动。启动审计完之前快照查询标 unknown，已知对不上的行修复期间可标 rebuilding 并继续回答。
 - 〔不得当作没有〕历史断档时，命令、读取、订阅与导出都停在断档处，答“历史不完整”。守 `BrokenHistoryTest` `StateLostHistoryRoutesTest` `PostgresTailReadsTest` `TopicVersionGapTest` `KafkaTransportUnitTest` `TopicBeginningsTest` `TopicBeginningsWaitTest` `EventStreamExporterTest` `EventLogSpec`。见例外 1。
   解：分区里缺一个序号，不知道属于谁，停住整个分区不算拖住别的聚合。从头读主题的，还留着的最早一条就是起点，不算断档，每个分区报一次；读过以后，没读到的被清掉了才是断档，用户写明才可越过。主题被人删掉又重建的，按新主题从头读，并报出。
 - 〔不得拖住〕处理函数超时或抛错，只停放它自己的聚合；同一条在原地连试，占位总共不超过一个上限（默认 5 分钟，到时正在跑的那次跑完为止），到了就停放，以后再试。停分区只为公共故障；凭几个聚合一起失败推断出来的停顿必须有上限，到了就各自停放。守 `InferredPauseBoundTest` `InPlaceBudgetTest` `SubscriptionOrderingTest`。见例外 2。
@@ -103,7 +103,7 @@
 ## 第八条　诚实
 
 - 〔不确定〕请求可能已送出、又没等到确定答复的，转发、HTTP、事件流、两种客户端与界面都答“结果不明”，不说成失败，也不说成没送出；带着原请求 ID，再发时用它。界面可以只让人先核对，不给再发。守 `UnansweredRequestsTest` `settledCommands.test.ts` `HttpCommandStreamEventsTest` `commandBounds.test.ts` `actionRunner.test.tsx`。
-- 〔近似或不全〕截断、近似与只数到上限，答复或描述符里有字段写明，进程内调用与界面也一样；只写在文档里不算。守 `SnapshotRecordCases` `QueryModelDescriptionTest` `resultIssues.test.tsx` `chartHonesty.test.tsx` `BackendNumbersReferenceTest`。缺▲ 按双精度算的方差、标准差、分位数、算式与派生指标，描述符里也写明。
+- 〔近似或不全〕截断、近似与只数到上限，答复或描述符里有字段写明，进程内调用与界面也一样；只写在文档里不算。守 `SnapshotRecordCases` `QueryModelDescriptionTest` `RoundingContractTest` `DescriptorRoundingAndOverflowTest` `resultIssues.test.tsx` `chartHonesty.test.tsx` `BackendNumbersReferenceTest`。
   解：调用方要前 N 组，得到 N 组不算不全；系统替他截的才要标。
 - 〔判得出〕算不出的，不答成空、零或不存在，也不悄悄漏算：已有提交而表没建，或表被删，就拒绝或标明，一条提交也没有的答空就是对的；没有记录可算的合计与平均答 null，算明说；策略要隐去的小计数，按实际命中判，不按调用方要数几条。守 `PostgresSnapshotTableRemovedTest` `RemovedSinkDestinationTest` `DatasetMinimumGroupTest` `SnapshotAggregationCases` `ClickHouseColdStartProvisionalTest` `DatasetColdStartRebuildingRoutesTest`。
 - 〔落后〕查询、视图与仪表盘落后时看得出来，不拿读取时间冒充数据的时间；说不出的（如外来数据）写明不知道，重建中的写明在重建。守 `SnapshotRebuildRoutesTest` `HostReadFreshnessTest` `HostReadFreshnessEdgeCasesTest` `ReadFreshnessRoutesTest` `QueryFreshnessContractTest` `freshness.test.tsx`。
@@ -112,7 +112,7 @@
 
 - 〔自动接手〕一个节点停了，它在做的读日志、读主题与发定时，都有别的节点接着做；没有只能由一个节点做的事。被接手的节点若还在提交命令或发定时，也只依据最新的版本提交，同一请求 ID 不多变一次。守 `ClusterTest` `FatalNodeTest` `ScheduledCommandsTest`。缺 逐个循环写明由谁接手；杀掉握着定时的节点。
   解：停不下来的处理函数可能重做同一条，属于至少一次。
-- 〔看得出来〕循环停了或每轮都失败、订阅落后、分区没人管、到期的定时没发出（用户设了过期作废的除外），健康检查或指标都点得出是哪一个。守 `NodeLivenessTest` `NodeSubscriptionHealthTest` `NodeHealthTest` `FailingLoopsTest` `SwallowerRulesTest`。缺▲ 新鲜度采样（`freshness:*`）的存储读取一直失败。
+- 〔看得出来〕循环停了或每轮都失败、订阅落后、分区没人管、到期的定时没发出（用户设了过期作废的除外），健康检查或指标都点得出是哪一个。守 `NodeLivenessTest` `NodeSubscriptionHealthTest` `NodeHealthTest` `FailingLoopsTest` `ReadFreshnessSamplerResilienceTest` `SwallowerRulesTest`。
 
 ## 第十条　演进
 

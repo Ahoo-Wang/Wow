@@ -51,7 +51,7 @@ internal class SnapshotAssembly(
     private val epochs: ClaimEpochs<Pair<String, AggregateType>> = ClaimEpochs(),
     /** Whether this node's model membership is held; gates snapshot saves. */
     private val membershipHeld: () -> Boolean = { true },
-    /** Counts the snapshots the subscriptions reject, each by the store that holds it ([SnapshotRejected]). */
+    /** Counts the snapshots the subscriptions and the audit reject, each by the store that holds it ([SnapshotRejected]). */
     private val observer: Observer = Observer.NONE,
 ) {
     /** The aggregate types each target store keeps, own or copied. */
@@ -142,7 +142,7 @@ internal class SnapshotAssembly(
             context, group, node, snapshotted, it, kernel, codec, log, leases, progress, options, address,
             gate, skips, refreshes = refreshes, membership = membership, epochs = epochs, ownsMembership = false,
             backfillThrottle = throttleOf(options), subscriptionBackfilling = subscriptionBackfilling,
-            rejectedIn = ::rejectedIn,
+            rejectedIn = ::rejectedIn, observer = observer,
         )
     }
 }

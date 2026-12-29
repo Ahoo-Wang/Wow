@@ -24,6 +24,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 
 /**
@@ -125,5 +126,39 @@ internal class SnapshotTableMarks(private val store: SnapshotStore) {
                 "Could not mark snapshot table of $type rebuilding after $MAX_CAS_ATTEMPTS attempts.",
             )
         }
+
+        /**
+         * Marks [type]'s table record backfilled at [generation] via whole-record CAS: what then stands; null when the
+         * table is removed or renewed, or its record moved at every attempt.
+         */
+        suspend fun markBackfilled(
+            rebuilds: SnapshotRebuildStore,
+            type: AggregateType,
+            generation: Int,
+        ): SnapshotTable? {
+            repeat(MAX_CAS_ATTEMPTS) {
+                val current = rebuilds.table(type) ?: return null
+                if (current.removed || current.generation != generation) return null
+                if (current.backfilled) return current
+                val filled = current.filled()
+                if (rebuilds.replace(type, current, filled)) return filled
+            }
+            return null
+        }
+    }
+}
+
+/**
+ * Keeps [table] as the record last seen of its store and aggregate type, [key], unless the one seen before carries a later
+ * mark of the same claim: a round that read the record just before another part of this node marked it would else have the
+ * queries told that nothing is rebuilt until the next round.
+ */
+internal fun ConcurrentHashMap<Pair<String, AggregateType>, SnapshotTable>.see(
+    key: Pair<String, AggregateType>,
+    table: SnapshotTable,
+) {
+    merge(key, table) { seen, read ->
+        val sameClaim = seen.epoch == read.epoch && seen.generation == read.generation
+        if (sameClaim && seen.marks > read.marks && !read.removed) seen else read
     }
 }
