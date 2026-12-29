@@ -9,7 +9,7 @@ outline: deep
 In Wow you write your domain in plain Kotlin: commands, events, state, and an aggregate that decides. The compiler binds them into models and a Manifest at build time, and the Spring Boot host turns them into HTTP routes, validation, RFC 9457 error responses, and snapshot queries — with no controller or repository to write.
 
 ::: warning Pre-release
-Wow 10.0.0-rc.34 is a pre-release. Its API, configuration, and stored formats may still change before 10.0.0.
+Wow 10.0.0-rc.35 is a pre-release. Its API, configuration, and stored formats may still change before 10.0.0.
 :::
 
 ## Option A: Run it in two minutes
@@ -57,7 +57,7 @@ Create `build.gradle.kts`:
 plugins {
     kotlin("jvm") version "2.4.21"
     // One-module service plugin: wires KSP + wow-compiler, wow-bom, wow-kernel, and the service Manifest.
-    id("me.ahoo.wow.service") version "10.0.0-rc.34"
+    id("me.ahoo.wow.service") version "10.0.0-rc.35"
     application
 }
 
@@ -94,7 +94,7 @@ tasks.test {
 }
 ```
 
-The plugin and its marker live on Maven Central, so `pluginManagement` needs `mavenCentral()`. Pre-releases require an exact version (`10.0.0-rc.34`).
+The plugin and its marker live on Maven Central, so `pluginManagement` needs `mavenCentral()`. Pre-releases require an exact version (`10.0.0-rc.35`).
 
 ### 2. Write the commands and events
 
