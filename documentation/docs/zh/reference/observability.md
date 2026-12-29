@@ -146,6 +146,6 @@ tracer 名为 `me.ahoo.wow`，版本为 Wow 的版本。从到达的东西开始
 | `sinks` | 节点运行 Sink 时出现；某个 Sink 未准备完成、有表的 `wow_catalog` 行未能写入，或被更新写入者替换的 `_state_flat` 视图缺少当前版本期望的列（不计入就绪检查）时为 `DEGRADED`（从不 `DOWN`） |
 | `executor` | `wow.health.executor.*`：`saturation` |
 | `liveness` | `wow.health.liveness.*`：`stall-timeout` |
-| `queries` | 每个存储的查询上限及其压力；自适应上限最近一次评估失败（`lastEvaluationFailure`，次数见 `evaluationFailures`），或有监听器未能跟上某个数据集最近一次变更（`failedDatasetCommits` 按数据集列出，次数见 `datasetCommitFailures`）时为 `DEGRADED`（从不 `DOWN`，不计入就绪），均只给出失败的异常类名 |
+| `queries` | 每个存储的查询上限及其压力；自适应上限最近一次评估失败（`lastEvaluationFailure`，次数见 `evaluationFailures`），或有监听器未能跟上某个数据集最近一次变更（`failedDatasetCommits` 按数据集列出，次数见 `datasetCommitFailures`）时为 `DEGRADED`（从不 `DOWN`，不计入就绪），均只给出失败的异常类名。`QueryObserver` 抛出异常时，详情还列出 `observerFailures` 与 `lastObserverFailure`（仅异常类名），不改变状态 |
 
 `DEGRADED` 从不改变分组的状态。[健康](../operate/observability#health)说明每个组件何时为 down 或 degraded，以及哪些会让就绪或存活检查失败。处于待机的节点把它的租约分组和 topic 报告为 `standby`，而不是 down。

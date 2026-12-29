@@ -407,7 +407,7 @@ class RelayHardeningTest {
         }
         try {
             val client = RelayHttpClients.webClient(
-                connectTimeout = Duration.ofNanos(500),
+                connectTimeout = Duration.ofSeconds(5),
                 responseTimeout = Duration.ofSeconds(5),
                 resourceFactory = factory,
             )
@@ -424,6 +424,17 @@ class RelayHardeningTest {
             factory.destroy()
             upstream.stop(0)
         }
+    }
+
+    @Test
+    fun `RelayHttpClients rejects non-positive connectTimeout and accepts sub-millisecond durations`() {
+        assertThrows<IllegalArgumentException> {
+            RelayHttpClients.connector(connectTimeout = Duration.ZERO)
+        }
+        assertThrows<IllegalArgumentException> {
+            RelayHttpClients.connector(connectTimeout = Duration.ofMillis(-1))
+        }
+        RelayHttpClients.connector(connectTimeout = Duration.ofNanos(500)).assert().isNotNull()
     }
 
     @Test
