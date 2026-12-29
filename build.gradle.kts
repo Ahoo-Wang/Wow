@@ -922,18 +922,18 @@ configure(jacksonTestProjects) {
     tasks.named(LifecycleBasePlugin.CHECK_TASK_NAME) { dependsOn(listOfNotNull(springdocTest, springdocAudit)) }
 }
 
-// A hung unit test in the `runtime` check shard (`:runtime`, `:observability`, `:cocache`, `:spring-cloud`,
-// `:gateway-affinity`) fails by itself and says where (#10317), instead of holding `Check (runtime)` until the CI job
-// is cancelled, which may keep no log. JUnit fails a test or lifecycle method that runs past five minutes and prints
-// the stacks of the platform threads before it interrupts the one it timed out; the test runs in a thread of its own,
-// so one that ignores the interrupt is left behind and the next tests run. JUnit does not bound a dynamic test:
-// `:runtime`'s `boundedTest` does. The task's own timeout ends what neither bounds, before the CI job's limit. Only
-// the unit suites (`test` and `testOnSpringdocJackson`) get these, leaving `:cocache:integrationTest` and
-// `:spring-cloud:integrationTest` on their `wow.test.timeout-minutes` and `HangWatch` configuration; a debugger turns
-// JUnit's timeout off.
-configure(checkShards.getValue("runtime")) {
+// A hung unit or audit test in any check shard (`moduleProjects + checkedTools`, what `:check` covers without
+// `wow.check.shard`) fails by itself and says where (#10317, #11630), instead of holding its `Check` job until CI
+// cancels it, which may keep no log. JUnit fails a test or lifecycle method that runs past five minutes and prints the
+// stacks of the platform threads before it interrupts the one it timed out; the test runs in a thread of its own, so
+// one that ignores the interrupt is left behind and the next tests run. JUnit does not bound a dynamic test:
+// `:runtime`'s `boundedTest` does, for the tests made with it. The task's own timeout ends what neither bounds, before
+// the CI job's limit. Only the unit and audit suites (`UNIT_TEST_TASKS + AUDIT_TEST_TASKS`) get these, leaving every
+// `integrationTest` on its `wow.test.timeout-minutes` and `HangWatch` configuration; a debugger turns JUnit's timeout
+// off.
+configure(moduleProjects + checkedTools) {
     tasks.withType<Test>().configureEach {
-        if (name != JavaPlugin.TEST_TASK_NAME && name != SPRINGDOC_JACKSON_TEST) return@configureEach
+        if (name !in UNIT_TEST_TASKS + AUDIT_TEST_TASKS) return@configureEach
         systemProperty("junit.jupiter.execution.timeout.default", "5 m")
         systemProperty("junit.jupiter.execution.timeout.mode", "disabled_on_debug")
         systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "SEPARATE_THREAD")
