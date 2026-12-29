@@ -122,7 +122,7 @@ describe("MemoryViewStore answers the view store service's checks", () => {
     );
   });
 
-  it('refuses preferences of a blank definition, or holding an id longer than the service indexes', async () => {
+  it('refuses preferences of a blank definition, or outside the service bounds', async () => {
     const store = new MemoryViewStore();
     const preferences = (
       overrides: Partial<ViewPreferences> = {},
@@ -132,6 +132,19 @@ describe("MemoryViewStore answers the view store service's checks", () => {
       revision: '0',
       ...overrides,
     });
+    const maxId = 'x'.repeat(256);
+    const tooManyOrder = Array.from({ length: 1001 }, (_, i) => `v-${i}`);
+    const maxOrder = Array.from({ length: 999 }, (_, i) => `v-${i}`).concat(
+      maxId,
+    );
+    const tooManyTabs = Object.fromEntries(
+      Array.from({ length: 1001 }, (_, i) => [`b-${i}`, 't-1']),
+    );
+    const maxTabs = Object.fromEntries([
+      ...Array.from({ length: 999 }, (_, i) => [`b-${i}`, 't-1']),
+      [maxId, maxId],
+    ]);
+
     expect(
       await refusalOf(store.setPreferences(' ', preferences(), write())),
     ).toBe("INVALID: The preferences' definitionId must not be blank.");
@@ -140,6 +153,35 @@ describe("MemoryViewStore answers the view store service's checks", () => {
     ).toBe(
       "INVALID: The preferences' definitionId holds an id longer than 256 characters.",
     );
+    expect(
+      await refusalOf(
+        store.setPreferences(
+          'orders',
+          preferences({ order: tooManyOrder }),
+          write(),
+        ),
+      ),
+    ).toBe(
+      "INVALID: The preferences' order holds 1001 entries; the limit is 1000.",
+    );
+    expect(
+      await refusalOf(
+        store.setPreferences(
+          'orders',
+          preferences({ order: ['a', ' '] }),
+          write(),
+        ),
+      ),
+    ).toBe("INVALID: The preferences' order must not hold a blank id.");
+    expect(
+      await refusalOf(
+        store.setPreferences(
+          'orders',
+          preferences({ order: ['a', 'b', 'a'] }),
+          write(),
+        ),
+      ),
+    ).toBe("INVALID: The preferences' order must not hold duplicate ids.");
     expect(
       await refusalOf(
         store.setPreferences(
@@ -155,6 +197,15 @@ describe("MemoryViewStore answers the view store service's checks", () => {
       await refusalOf(
         store.setPreferences(
           'orders',
+          preferences({ defaultInstanceId: ' ' }),
+          write(),
+        ),
+      ),
+    ).toBe("INVALID: The preferences' defaultInstanceId must not be blank.");
+    expect(
+      await refusalOf(
+        store.setPreferences(
+          'orders',
           preferences({ defaultInstanceId: LONG_ID }),
           write(),
         ),
@@ -162,6 +213,70 @@ describe("MemoryViewStore answers the view store service's checks", () => {
     ).toBe(
       "INVALID: The preferences' defaultInstanceId holds an id longer than 256 characters.",
     );
+    expect(
+      await refusalOf(
+        store.setPreferences(
+          'orders',
+          preferences({ lastTabs: tooManyTabs }),
+          write(),
+        ),
+      ),
+    ).toBe(
+      "INVALID: The preferences' lastTabs holds 1001 entries; the limit is 1000.",
+    );
+    expect(
+      await refusalOf(
+        store.setPreferences(
+          'orders',
+          preferences({ lastTabs: { ' ': 't-1' } }),
+          write(),
+        ),
+      ),
+    ).toBe("INVALID: The preferences' lastTabs must not hold a blank key.");
+    expect(
+      await refusalOf(
+        store.setPreferences(
+          'orders',
+          preferences({ lastTabs: { [LONG_ID]: 't-1' } }),
+          write(),
+        ),
+      ),
+    ).toBe(
+      "INVALID: The preferences' lastTabs holds a key longer than 256 characters.",
+    );
+    expect(
+      await refusalOf(
+        store.setPreferences(
+          'orders',
+          preferences({ lastTabs: { 'b-1': ' ' } }),
+          write(),
+        ),
+      ),
+    ).toBe("INVALID: The preferences' lastTabs must not hold a blank value.");
+    expect(
+      await refusalOf(
+        store.setPreferences(
+          'orders',
+          preferences({ lastTabs: { 'b-1': LONG_ID } }),
+          write(),
+        ),
+      ),
+    ).toBe(
+      "INVALID: The preferences' lastTabs holds a value longer than 256 characters.",
+    );
+    expect(
+      await refusalOf(
+        store.setPreferences(
+          'orders',
+          preferences({
+            order: maxOrder,
+            defaultInstanceId: maxId,
+            lastTabs: maxTabs,
+          }),
+          write(),
+        ),
+      ),
+    ).toBe('resolved');
   });
 
   it('spends a revision on preferences only when something set changes', async () => {
@@ -183,7 +298,10 @@ describe("MemoryViewStore answers the view store service's checks", () => {
       ['another tab', { lastTabs: { board: 'two' } }, true],
       ['one more tab', { lastTabs: { board: 'two', other: 'x' } }, true],
       ['no tabs', { lastTabs: undefined }, true],
+      ['empty tabs when none stored', { lastTabs: {} }, false],
       ['tabs again', { lastTabs: { board: 'two' } }, true],
+      ['empty tabs clearing stored tabs', { lastTabs: {} }, true],
+      ['undefined tabs after empty tabs', { lastTabs: undefined }, false],
       ['auto-run off', { autoRun: false }, true],
       ['another order', { order: ['b'] }, true],
       ['a longer order', { order: ['b', 'c'] }, true],

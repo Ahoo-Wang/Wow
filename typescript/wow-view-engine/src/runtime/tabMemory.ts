@@ -18,12 +18,15 @@ import type {
 } from '../model/index.js';
 import { tabsOf } from '../dashboard/index.js';
 import { Generations } from './generations.js';
+import { pruneLastTabs } from './preferences.js';
 import { isViewWriteError, type WriteHandle } from './write.js';
 
 /** What the memory borrows of the engine: the preferences and their writes. */
 interface TabMemoryHost {
   /** The preferences a board opens on (`PreferenceCache.current`). */
   current(definitionId: string): Promise<ViewPreferences>;
+  /** The definition's view ids, when all are known (`SummaryCache.knownIds`). */
+  knownViewIds(definitionId: string): ReadonlySet<string> | undefined;
   /**
    * One preference change, written behind the reader's own writes and never
    * refusing one (`PreferenceCommands.quietly`).
@@ -90,6 +93,8 @@ export class TabMemory {
    * come and the preferences are read: a switch made meanwhile is the one to
    * remember. Judged before the read only, a first switch to the tab already
    * remembered ended the burst and took the later switch with it (#5508).
+   * The tabs of views known to be gone are left out, but never this board's:
+   * it may have been created elsewhere since the last list.
    */
   private async write(
     latest: () => boolean,
@@ -104,7 +109,14 @@ export class TabMemory {
           ? null
           : {
               ...current,
-              lastTabs: { ...current.lastTabs, [instanceId]: tabId },
+              lastTabs: {
+                ...pruneLastTabs(
+                  current.lastTabs,
+                  this.host.knownViewIds(definitionId),
+                  instanceId,
+                ),
+                [instanceId]: tabId,
+              },
             },
       );
     } catch (error) {

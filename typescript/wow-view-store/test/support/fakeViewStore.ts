@@ -171,6 +171,9 @@ const KINDS = ['record', 'analysis', 'dashboard'];
 /** `ViewConfigs.MAX_TITLE_LENGTH` and `MAX_CONFIG_BYTES` of the service. */
 const MAX_TITLE = 120;
 const MAX_CONFIG_BYTES = 240 * 1024;
+/** `ViewConfigs.MAX_ID_LENGTH`, and `MAX_PREFERENCE_ENTRIES` of `ViewPreferences`. */
+const MAX_ID_LENGTH = 256;
+const MAX_PREFERENCE_ENTRIES = 1000;
 
 class Answer {
   constructor(readonly response: Response) {}
@@ -210,6 +213,48 @@ function fail(
   extra?: Record<string, unknown>,
 ): never {
   throw new Answer(problem(status, code, detail, extra));
+}
+
+const isBlank = (value: unknown): boolean =>
+  typeof value !== 'string' || value.trim() === '';
+
+const isTooLong = (value: unknown): boolean =>
+  typeof value === 'string' && value.length > MAX_ID_LENGTH;
+
+/** `ViewPreferences.problemOf` of the service, in its order and its words. */
+function preferencesProblem(body: State): string | undefined {
+  if (isBlank(body.definitionId))
+    return "The preferences' definitionId must not be blank.";
+  if (isTooLong(body.definitionId))
+    return `The preferences' definitionId holds an id longer than ${MAX_ID_LENGTH} characters.`;
+  const order = (body.order ?? []) as unknown[];
+  if (order.length > MAX_PREFERENCE_ENTRIES)
+    return `The preferences' order holds ${order.length} entries; the limit is ${MAX_PREFERENCE_ENTRIES}.`;
+  if (order.some(isBlank))
+    return "The preferences' order must not hold a blank id.";
+  if (order.some(isTooLong))
+    return `The preferences' order holds an id longer than ${MAX_ID_LENGTH} characters.`;
+  if (new Set(order).size !== order.length)
+    return "The preferences' order must not hold duplicate ids.";
+  const defaultInstanceId = body.defaultInstanceId ?? null;
+  if (defaultInstanceId !== null && isBlank(defaultInstanceId))
+    return "The preferences' defaultInstanceId must not be blank.";
+  if (isTooLong(defaultInstanceId))
+    return `The preferences' defaultInstanceId holds an id longer than ${MAX_ID_LENGTH} characters.`;
+  const lastTabs = (body.lastTabs ?? {}) as State;
+  const keys = Object.keys(lastTabs);
+  if (keys.length > MAX_PREFERENCE_ENTRIES)
+    return `The preferences' lastTabs holds ${keys.length} entries; the limit is ${MAX_PREFERENCE_ENTRIES}.`;
+  if (keys.some(isBlank))
+    return "The preferences' lastTabs must not hold a blank key.";
+  if (keys.some(isTooLong))
+    return `The preferences' lastTabs holds a key longer than ${MAX_ID_LENGTH} characters.`;
+  const values = Object.values(lastTabs);
+  if (values.some(isBlank))
+    return "The preferences' lastTabs must not hold a blank value.";
+  if (values.some(isTooLong))
+    return `The preferences' lastTabs holds a value longer than ${MAX_ID_LENGTH} characters.`;
+  return undefined;
 }
 
 /** The value at a dotted path of a record. */
@@ -1007,19 +1052,15 @@ export function fakeViewStore(
         ref,
         requestId,
       );
-    if (typeof body.definitionId !== 'string' || body.definitionId === '')
-      invalid(
-        "The preferences' definitionId must not be blank.",
-        ref,
-        requestId,
-      );
+    invalid(preferencesProblem(body), ref, requestId);
+    const lastTabs = (body.lastTabs ?? {}) as State;
     const next = {
       definitionId: body.definitionId,
       appId: app,
       order: body.order ?? [],
       defaultInstanceId: body.defaultInstanceId ?? null,
       autoRun: body.autoRun ?? null,
-      lastTabs: body.lastTabs ?? null,
+      lastTabs: Object.keys(lastTabs).length === 0 ? null : lastTabs,
     };
     aggregate ??= create(
       'view_preferences',

@@ -45,6 +45,9 @@ export const MAX_VIEW_ID_LENGTH = 256;
 /** The most panels a config holds: the service's `ViewConfigs.MAX_PANELS`. */
 export const MAX_VIEW_PANELS = 1000;
 
+/** The most entries a preferences' `order` or `lastTabs` holds, as the service's. */
+const MAX_PREFERENCE_ENTRIES = 1000;
+
 /** Where a panel references a saved view: the service's `ViewConfigs.PANEL_REFERENCES`. */
 const PANEL_REFERENCES = ['instanceId', 'opens', 'click.instanceId'] as const;
 
@@ -223,33 +226,68 @@ function referenceRefusal(
 }
 
 /**
- * Preferences the service refuses (`ViewPreferences.problemOf`): a blank
- * definition id, or an id of theirs longer than it indexes.
+ * Preferences the service refuses (`ViewPreferences.problemOf`): an id of
+ * theirs that is blank or longer than it indexes, an order that repeats one,
+ * or more entries than it keeps.
  */
 export function preferencesRefusal(
   definitionId: string,
   preferences: ViewPreferences,
 ): ViewStoreError | undefined {
-  if (definitionId.trim() === '')
-    return invalid("The preferences' definitionId must not be blank.");
-  const ids: [string, readonly string[]][] = [
-    ['definitionId', [definitionId]],
-    ['order', preferences.order],
-    ...(preferences.defaultInstanceId === null
-      ? []
-      : ([['defaultInstanceId', [preferences.defaultInstanceId]]] as [
-          string,
-          readonly string[],
-        ][])),
-  ];
-  const long = ids.find(([, values]) =>
-    values.some(value => value.length > MAX_VIEW_ID_LENGTH),
-  );
-  return long
-    ? invalid(
-        `The preferences' ${long[0]} holds an id longer than ${MAX_VIEW_ID_LENGTH} characters.`,
-      )
+  const { order, defaultInstanceId, lastTabs } = preferences;
+  const problem =
+    idProblem('definitionId', definitionId) ??
+    orderProblem(order) ??
+    (defaultInstanceId === null
+      ? undefined
+      : idProblem('defaultInstanceId', defaultInstanceId)) ??
+    lastTabsProblem(lastTabs ?? {});
+  return problem === undefined
+    ? undefined
+    : invalid(`The preferences' ${problem}`);
+}
+
+function idProblem(name: string, id: string): string | undefined {
+  if (isBlank(id)) return `${name} must not be blank.`;
+  return isTooLong(id)
+    ? `${name} holds an id longer than ${MAX_VIEW_ID_LENGTH} characters.`
     : undefined;
+}
+
+function orderProblem(order: readonly string[]): string | undefined {
+  if (order.length > MAX_PREFERENCE_ENTRIES)
+    return `order holds ${order.length} entries; the limit is ${MAX_PREFERENCE_ENTRIES}.`;
+  if (order.some(isBlank)) return 'order must not hold a blank id.';
+  if (order.some(isTooLong))
+    return `order holds an id longer than ${MAX_VIEW_ID_LENGTH} characters.`;
+  return new Set(order).size === order.length
+    ? undefined
+    : 'order must not hold duplicate ids.';
+}
+
+function lastTabsProblem(
+  lastTabs: Readonly<Record<string, string>>,
+): string | undefined {
+  const keys = Object.keys(lastTabs);
+  if (keys.length > MAX_PREFERENCE_ENTRIES)
+    return `lastTabs holds ${keys.length} entries; the limit is ${MAX_PREFERENCE_ENTRIES}.`;
+  if (keys.some(isBlank)) return 'lastTabs must not hold a blank key.';
+  if (keys.some(isTooLong))
+    return `lastTabs holds a key longer than ${MAX_VIEW_ID_LENGTH} characters.`;
+  const values = Object.values(lastTabs);
+  if (values.some(isBlank)) return 'lastTabs must not hold a blank value.';
+  return values.some(isTooLong)
+    ? `lastTabs holds a value longer than ${MAX_VIEW_ID_LENGTH} characters.`
+    : undefined;
+}
+
+/** Whether `value` names nothing: what a caller hands in may be no string. */
+function isBlank(value: unknown): boolean {
+  return typeof value !== 'string' || value.trim() === '';
+}
+
+function isTooLong(value: string): boolean {
+  return value.length > MAX_VIEW_ID_LENGTH;
 }
 
 /**
@@ -269,18 +307,20 @@ export function samePreferences(
   );
 }
 
+/** None and an empty record say the same: no tab is remembered. */
 function sameTabs(
   held: Record<string, string> | undefined,
   asked: Record<string, string> | undefined,
 ): boolean {
-  if (held === undefined || asked === undefined) return held === asked;
-  const keys = Object.keys(held);
+  const before = held ?? {};
+  const after = asked ?? {};
+  const keys = Object.keys(before);
   return (
-    keys.length === Object.keys(asked).length &&
+    keys.length === Object.keys(after).length &&
     keys.every(
       key =>
-        Object.prototype.hasOwnProperty.call(asked, key) &&
-        held[key] === asked[key],
+        Object.prototype.hasOwnProperty.call(after, key) &&
+        before[key] === after[key],
     )
   );
 }

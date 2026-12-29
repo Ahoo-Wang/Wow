@@ -95,10 +95,13 @@ export function assembleEngine(
     referenceOf: readReferences(summaries, store, registry),
     noteChange: change => changes.emit(change),
   });
+  const knownViewIds = (definitionId: string) =>
+    summaries.knownIds(definitionId);
   const preferenceCommands = new PreferenceCommands({
     cache: preferenceCache,
     guard,
     permissions: (definitionId): ViewPermissions => guard.of(definitionId),
+    knownViewIds,
     begin: () => {
       const dispatch = ledger.begin();
       return payload => dispatch(payload, undefined);
@@ -106,6 +109,7 @@ export function assembleEngine(
   });
   const tabs = new TabMemory({
     current: definitionId => preferenceCache.current(definitionId),
+    knownViewIds,
     update: (definitionId, change) =>
       preferenceCommands.quietly(definitionId, change),
     abandon: handle => {

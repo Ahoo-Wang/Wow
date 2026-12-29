@@ -87,7 +87,7 @@ export class PreferenceCache {
 
 /**
  * Preferred order first, then whatever the server returned. An id that no
- * longer exists is ignored rather than removed: the next write cleans it up.
+ * longer exists is ignored rather than removed: the next reorder leaves it out.
  */
 export function orderSummaries(
   summaries: readonly ViewInstanceSummary[],
@@ -119,6 +119,23 @@ export function resolveDefault(
   return orderSummaries(summaries, preferences)[0]?.id ?? null;
 }
 
+/**
+ * The remembered tabs of the views in `known`, and of `keepId` whether it is
+ * there or not; `undefined` when none is left. Unless every view of the
+ * definition is known, one that is missing may still exist: all are kept.
+ */
+export function pruneLastTabs(
+  lastTabs: Record<string, string> | undefined,
+  known: ReadonlySet<string> | undefined,
+  keepId?: string,
+): Record<string, string> | undefined {
+  if (lastTabs === undefined || known === undefined) return lastTabs;
+  const kept = Object.entries(lastTabs).filter(
+    ([id]) => known.has(id) || (keepId !== undefined && id === keepId),
+  );
+  return kept.length === 0 ? undefined : Object.fromEntries(kept);
+}
+
 /** Hands one write to the ledger, for the caller its command began under. */
 type Dispatch = (payload: WritePayload) => Promise<unknown>;
 
@@ -128,6 +145,8 @@ export interface PreferenceCommandsParts {
   readonly guard: PermissionGuard;
   /** The definition's permissions, as `ViewEngine.permissions` answers. */
   permissions(definitionId: string): ViewPermissions;
+  /** The definition's view ids, when all are known (`SummaryCache.knownIds`). */
+  knownViewIds(definitionId: string): ReadonlySet<string> | undefined;
   /**
    * The way a command that begins now hands its write to the engine's
    * ledger, which settles its outcome (`WriteLedger.begin`).
@@ -140,7 +159,9 @@ export interface PreferenceCommandsParts {
  * order of the list, the default view, whether analyses run on their own.
  * Each writes the whole state over the last one read or confirmed
  * (`PreferenceCache.current`), through the ledger. `ViewEngine.reorder`,
- * `setDefault` and `setAutoRun` hand on to them.
+ * `setDefault` and `setAutoRun` hand on to them. A delete writes no
+ * preferences, so each leaves out the tabs remembered of views since gone
+ * (`pruneLastTabs`).
  *
  * The ledger lets one preferences write of a definition out at a time, and
  * refuses another as `view.write.in-flight`. A change no reader made (a
@@ -224,10 +245,15 @@ export class PreferenceCommands {
     return run;
   }
 
-  /** The preferences a reader's command starts from, once no quiet change is out. */
+  /**
+   * The preferences a reader's command starts from, once no quiet change is
+   * out: without the tabs of views known to be gone.
+   */
   private async current(definitionId: string): Promise<ViewPreferences> {
     await settled(this.quiet.get(definitionId));
-    return this.parts.cache.current(definitionId);
+    const { lastTabs, ...rest } = await this.parts.cache.current(definitionId);
+    const kept = pruneLastTabs(lastTabs, this.parts.knownViewIds(definitionId));
+    return kept === undefined ? rest : { ...rest, lastTabs: kept };
   }
 
   /**

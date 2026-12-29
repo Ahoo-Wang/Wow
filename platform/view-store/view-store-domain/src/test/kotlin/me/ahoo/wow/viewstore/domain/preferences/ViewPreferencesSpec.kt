@@ -25,6 +25,7 @@ import me.ahoo.wow.viewstore.domain.ViewFixtures.APP
 import me.ahoo.wow.viewstore.domain.ViewFixtures.BOB
 import me.ahoo.wow.viewstore.domain.ViewFixtures.OTHER_APP
 import me.ahoo.wow.viewstore.domain.ViewFixtures.TENANT
+import me.ahoo.wow.viewstore.domain.ViewFixtures.owner
 import me.ahoo.wow.viewstore.domain.ViewFixtures.preferencesAccess
 import me.ahoo.wow.viewstore.domain.ViewFixtures.user
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
@@ -91,17 +92,114 @@ class ViewPreferencesSpec {
     @Test
     fun `preferences should hold ids a store can index`() = spec {
         val long = "x".repeat(ViewConfigs.MAX_ID_LENGTH + 1)
+        val tooManyOrder = (1..1001).map { "v-$it" }
+
         whenCommand(SetViewPreferences(" ")) {
             expectRejected(ViewStoreRejections.INVALID) { message.assert().contains("blank") }
         }
         whenCommand(SetViewPreferences(long)) {
             expectRejected(ViewStoreRejections.INVALID) { message.assert().contains("definitionId") }
         }
+        whenCommand(SetViewPreferences("orders", order = tooManyOrder)) {
+            expectRejected(ViewStoreRejections.INVALID) {
+                message.assert().contains("order").contains("1000")
+            }
+        }
+        whenCommand(SetViewPreferences("orders", order = listOf("a", " "))) {
+            expectRejected(ViewStoreRejections.INVALID) {
+                message.assert().contains("order").contains("blank")
+            }
+        }
+        whenCommand(SetViewPreferences("orders", order = listOf("a", "b", "a"))) {
+            expectRejected(ViewStoreRejections.INVALID) {
+                message.assert().contains("order").contains("duplicate")
+            }
+        }
         whenCommand(SetViewPreferences("orders", order = listOf(long))) {
             expectRejected(ViewStoreRejections.INVALID) { message.assert().contains("order") }
         }
+        whenCommand(SetViewPreferences("orders", defaultInstanceId = " ")) {
+            expectRejected(ViewStoreRejections.INVALID) {
+                message.assert().contains("defaultInstanceId").contains("blank")
+            }
+        }
         whenCommand(SetViewPreferences("orders", defaultInstanceId = long)) {
             expectRejected(ViewStoreRejections.INVALID) { message.assert().contains("defaultInstanceId") }
+        }
+    }
+
+    @Test
+    fun `preferences should bound lastTabs and admit values at the limit`() = spec {
+        val long = "x".repeat(ViewConfigs.MAX_ID_LENGTH + 1)
+        val maxId = "x".repeat(ViewConfigs.MAX_ID_LENGTH)
+        val maxOrder = (1..999).map { "v-$it" } + maxId
+        val tooManyTabs = (1..1001).associate { "b-$it" to "t-1" }
+        val maxTabs = (1..999).associate { "b-$it" to "t-1" } + (maxId to maxId)
+
+        whenCommand(SetViewPreferences("orders", lastTabs = tooManyTabs)) {
+            expectRejected(ViewStoreRejections.INVALID) {
+                message.assert().contains("lastTabs").contains("1000")
+            }
+        }
+        whenCommand(SetViewPreferences("orders", lastTabs = mapOf(" " to "t-1"))) {
+            expectRejected(ViewStoreRejections.INVALID) {
+                message.assert().contains("lastTabs").contains("blank")
+            }
+        }
+        whenCommand(SetViewPreferences("orders", lastTabs = mapOf(long to "t-1"))) {
+            expectRejected(ViewStoreRejections.INVALID) {
+                message.assert().contains("lastTabs").contains("${ViewConfigs.MAX_ID_LENGTH}")
+            }
+        }
+        whenCommand(SetViewPreferences("orders", lastTabs = mapOf("b-1" to " "))) {
+            expectRejected(ViewStoreRejections.INVALID) {
+                message.assert().contains("lastTabs").contains("blank")
+            }
+        }
+        whenCommand(SetViewPreferences("orders", lastTabs = mapOf("b-1" to long))) {
+            expectRejected(ViewStoreRejections.INVALID) {
+                message.assert().contains("lastTabs").contains("${ViewConfigs.MAX_ID_LENGTH}")
+            }
+        }
+        // Exactly at the limit is admitted.
+        whenCommand(
+            SetViewPreferences("orders", order = maxOrder, defaultInstanceId = maxId, lastTabs = maxTabs),
+            expectedVersion = 0,
+        ) {
+            expectEventTypes(ViewPreferencesSet::class)
+        }
+    }
+
+    @Test
+    fun `preferences should treat emptyMap and null lastTabs as equivalent`() = spec {
+        whenCommand(SetViewPreferences("orders", lastTabs = emptyMap()), expectedVersion = 0) {
+            expectEvents(ViewPreferencesSet("orders", APP, emptyList(), null, null, null))
+            expectState {
+                lastTabs.assert().isNull()
+            }
+        }
+        whenCommand(SetViewPreferences("orders", lastTabs = null)) { expectUnchanged() }
+        whenCommand(SetViewPreferences("orders", lastTabs = emptyMap())) { expectUnchanged() }
+        whenCommand(SetViewPreferences("orders", lastTabs = mapOf("b-1" to "t-1"))) {
+            expectEvents(ViewPreferencesSet("orders", APP, emptyList(), null, null, mapOf("b-1" to "t-1")))
+        }
+        whenCommand(SetViewPreferences("orders", lastTabs = emptyMap())) {
+            expectEvents(ViewPreferencesSet("orders", APP, emptyList(), null, null, null))
+            expectState {
+                lastTabs.assert().isNull()
+            }
+        }
+        whenCommand(SetViewPreferences("orders", lastTabs = null)) { expectUnchanged() }
+    }
+
+    @Test
+    fun `preferences with historical emptyMap lastTabs should treat null and emptyMap as unchanged`() = spec {
+        given(ViewPreferencesSet("orders", APP, listOf("v1"), null, null, emptyMap()), scope = owner(ALICE))
+        whenCommand(SetViewPreferences("orders", order = listOf("v1"), lastTabs = null)) {
+            expectUnchanged()
+        }
+        whenCommand(SetViewPreferences("orders", order = listOf("v1"), lastTabs = emptyMap())) {
+            expectUnchanged()
         }
     }
 

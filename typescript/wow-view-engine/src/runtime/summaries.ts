@@ -102,6 +102,11 @@ export class SummaryCache {
   private cache = new Map<string, ViewInstanceSummary>();
   /** Which listing may still say what a view is (`Generations.admit`). */
   private generations = new Generations<string>();
+  /**
+   * The view ids of each definition whose last list came whole, neither
+   * failed nor cut: only then is an id it lacks known to be gone.
+   */
+  private fullLists = new Map<string, Set<string>>();
 
   /**
    * A definition's list, read through and remembered: the views it declares
@@ -112,14 +117,16 @@ export class SummaryCache {
    * as it came, the next rename went out against a revision this engine had
    * itself moved past and was refused as a conflict nobody caused (#5545).
    */
-  listing<T extends { stored: ViewInstanceSummary[] }>(
+  listing<
+    T extends { stored: ViewInstanceSummary[]; failed?: unknown; cut?: number },
+  >(
     definitionId: string,
     declared: readonly ViewInstanceSummary[],
     read: () => Promise<T>,
   ): Promise<Omit<T, 'stored'> & { items: ViewInstanceSummary[] }> {
     // What a listing lands in is what it was issued for; see `forget`.
-    const { cache, generations } = this;
-    return generations.run(`list\u0000${definitionId}`, async ticket => {
+    const { cache, generations, fullLists } = this;
+    return generations.run(listKey(definitionId), async ticket => {
       const { stored, ...told } = await read();
       const items = [...declared, ...stored].flatMap(listed => {
         if (generations.admit(ticket, listed.id)) {
@@ -137,6 +144,11 @@ export class SummaryCache {
         const cached = cache.get(listed.id);
         return cached ? [cached] : [];
       });
+      if (generations.admit(ticket)) {
+        if (told.failed != null || told.cut !== undefined)
+          fullLists.delete(definitionId);
+        else fullLists.set(definitionId, new Set(items.map(item => item.id)));
+      }
       return { items, ...told };
     });
   }
@@ -145,22 +157,48 @@ export class SummaryCache {
   forget(): void {
     this.cache = new Map();
     this.generations = new Generations();
+    this.fullLists = new Map();
   }
 
-  /** Remembers the instance a write has just confirmed, as its summary. */
+  /** Forgets which views a definition has: it was registered anew, or retired. */
+  forgetList(definitionId: string): void {
+    this.fullLists.delete(definitionId);
+    this.generations.confirm(listKey(definitionId));
+  }
+
+  /**
+   * Remembers the instance a write has just confirmed, as its summary. A
+   * listing still out may lack it, so that one never tells the full list.
+   */
   note(instance: ViewInstance): void {
     this.cache.set(instance.id, toListedSummary(instance));
     this.generations.confirm(instance.id);
+    this.generations.confirm(listKey(instance.definitionId));
+    this.fullLists.get(instance.definitionId)?.add(instance.id);
   }
 
   /** Forgets a view that is gone; nothing may be written against it again. */
   drop(id: string): void {
+    const existing = this.cache.get(id);
     this.cache.delete(id);
     this.generations.confirm(id);
+    if (existing) this.fullLists.get(existing.definitionId)?.delete(id);
+    else for (const known of this.fullLists.values()) known.delete(id);
   }
 
   /** The last summary seen for `id`, or nothing when none ever was. */
   get(id: string): ViewInstanceSummary | undefined {
     return this.cache.get(id);
   }
+
+  /**
+   * Every view id of a definition, declared and stored, as its last list and
+   * the writes since tell; `undefined` unless that list came whole.
+   */
+  knownIds(definitionId: string): ReadonlySet<string> | undefined {
+    return this.fullLists.get(definitionId);
+  }
 }
+
+/** The key a definition's listings are judged by, apart from any view's id. */
+const listKey = (definitionId: string): string => `list\u0000${definitionId}`;
