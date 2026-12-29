@@ -1124,18 +1124,33 @@ test('every secret a job reads is named and pinned per job, and a release publis
   ])
     assert.doesNotMatch(form, INHERIT, form);
 
+  /** Drops only comment lines that contain no GitHub expression (`${{`). */
+  const stripPlainComments = source =>
+    source.replace(/^[ \t]*#(?!.*\$\{\{).*\n?/gm, '');
+  const countNamedSecrets = source =>
+    [...source.matchAll(new RegExp(NAMED_SECRET, 'gi'))].length;
+  /** YAML alias on `env:` or `secrets:` could smuggle secrets without naming `secrets`. */
+  const SECRET_ALIAS = /\b(?:env|secrets)[ \t]*:[ \t]*\*/i;
+  /** Any job-level `secrets:` mapping key (including block scalars like `secrets: >-`). */
+  const JOB_SECRETS_KEY = /^ {4}secrets:/m;
+
   /** Checks how one job reads secrets, and returns the names it reads. */
   const checkedReads = (id, body) => {
-    const cleanBody = body.replace(/^[ \t]*#.*\n?/gm, '');
+    const cleanBody = stripPlainComments(body);
     assert.doesNotMatch(
       cleanBody,
       WHOLE_SECRETS,
       `${id} must read each secret by its name`,
     );
-    if (INHERIT.test(body))
+    assert.doesNotMatch(
+      cleanBody,
+      SECRET_ALIAS,
+      `${id} must not use a YAML alias for env: or secrets:`,
+    );
+    if (JOB_SECRETS_KEY.test(cleanBody) || INHERIT.test(body))
       assert.ok(
         INHERIT_ALLOWED.has(id),
-        `${id} passes every secret with secrets: inherit`,
+        `${id} declares job-level secrets: outside the allowlist`,
       );
     const names = readSecrets(cleanBody);
     if (names.some(name => RELEASE_SECRET.test(name)))
@@ -1146,28 +1161,60 @@ test('every secret a job reads is named and pinned per job, and a release publis
       );
     return names;
   };
-  /** The names each job reads, for every job that reads any. */
-  const readsByJob = bodies =>
-    Object.fromEntries(
-      Object.entries(bodies)
-        .map(([id, body]) => [id, checkedReads(id, body)])
-        .filter(([, names]) => names.length > 0),
+  /** Checks one workflow file fail-closed against its parsed jobs, and returns its job reads. */
+  const checkWorkflowSecrets = (file, raw, parsedJobs) => {
+    const cleanRaw = stripPlainComments(raw);
+    assert.doesNotMatch(
+      cleanRaw,
+      WHOLE_SECRETS,
+      `${file} must read each secret by its name`,
     );
-
-  const bodies = {};
-  for (const file of WORKFLOWS) {
-    const raw = text(file);
+    assert.doesNotMatch(
+      cleanRaw,
+      SECRET_ALIAS,
+      `${file} must not use a YAML alias for env: or secrets:`,
+    );
     const jobsIndex = raw.indexOf('\njobs:\n');
     const header = jobsIndex >= 0 ? raw.slice(0, jobsIndex) : raw;
-    const cleanHeader = header.replace(/^[ \t]*#.*\n?/gm, '');
+    const cleanHeader = stripPlainComments(header);
     for (const read of [WHOLE_SECRETS, NAMED_SECRET])
       assert.doesNotMatch(
         cleanHeader,
         read,
         `${file} must not reference secrets before jobs:`,
       );
-    for (const [name, { body }] of Object.entries(workflowJobs(file)))
-      bodies[`${file}:${name}`] = body;
+    let parsedCount = 0;
+    const reads = {};
+    for (const [name, { body }] of Object.entries(parsedJobs)) {
+      const id = `${file}:${name}`;
+      parsedCount += countNamedSecrets(stripPlainComments(body));
+      const names = checkedReads(id, body);
+      if (names.length > 0) reads[id] = names;
+    }
+    assert.equal(
+      parsedCount,
+      countNamedSecrets(cleanRaw),
+      `${file} contains a secret read outside its parsed job bodies`,
+    );
+    const allowedSecretKeys = Object.keys(parsedJobs).filter(name =>
+      INHERIT_ALLOWED.has(`${file}:${name}`),
+    ).length;
+    assert.equal(
+      [...cleanRaw.matchAll(/^[ \t]*secrets:/gm)].length,
+      allowedSecretKeys,
+      `${file} contains an unexpected secrets: mapping key`,
+    );
+    return reads;
+  };
+
+  const secretReadsByJob = {};
+  const parsedByFile = {};
+  for (const file of WORKFLOWS) {
+    parsedByFile[file] = workflowJobs(file);
+    Object.assign(
+      secretReadsByJob,
+      checkWorkflowSecrets(file, text(file), parsedByFile[file]),
+    );
   }
   // Every job of the repository that reads a secret, a release's or not:
   // `secrets: inherit` offers all of them to every job of image-deploy.yml and
@@ -1192,16 +1239,64 @@ test('every secret a job reads is named and pinned per job, and a release publis
     ],
     'renovate.yml:renovate': ['RENOVATE_TOKEN'],
   };
-  assert.deepEqual(readsByJob(bodies), SECRET_READS);
-  // A job that reads only a secret no release publishes with is not passed over.
-  const imageCheck = 'image-deploy.yml:image-check';
-  assert.ok(bodies[imageCheck], `no job ${imageCheck}`);
-  const planted = readsByJob({
-    ...bodies,
-    [imageCheck]: `${bodies[imageCheck]}    env:\n      TOKEN: \${{ secrets.RENOVATE_TOKEN }}\n`,
-  });
-  assert.deepEqual(planted[imageCheck], ['RENOVATE_TOKEN']);
-  assert.notDeepEqual(planted, SECRET_READS);
+  assert.deepEqual(secretReadsByJob, SECRET_READS);
+
+  // Planted-bypass proofs: each form must either fail checkWorkflowSecrets or
+  // diverge from SECRET_READS instead of passing silently.
+  const imageRaw = text('image-deploy.yml');
+  const imageJobs = parsedByFile['image-deploy.yml'];
+  assert.ok(imageJobs['image-check'], 'no job image-deploy.yml:image-check');
+  const extraJobRead = checkedReads(
+    'image-deploy.yml:image-check',
+    `${imageJobs['image-check'].body}    env:\n      TOKEN: \${{ secrets.RENOVATE_TOKEN }}\n`,
+  );
+  assert.deepEqual(extraJobRead, ['RENOVATE_TOKEN']);
+  for (const [label, mutatedRaw] of [
+    [
+      'expression on a # line inside run: |',
+      `${imageRaw}          # \${{ secrets.RENOVATE_TOKEN }}\n`,
+    ],
+    [
+      'top-level env: placed after jobs:',
+      `${imageRaw}\nenv:\n  TOKEN: \${{ secrets.RENOVATE_TOKEN }}\n`,
+    ],
+    [
+      'quoted job id outside workflowJobs()',
+      `${imageRaw}\n  "image-audit":\n    runs-on: ubuntu-latest\n    env:\n      TOKEN: \${{ secrets.RENOVATE_TOKEN }}\n`,
+    ],
+    [
+      'secret on final line with no trailing newline',
+      `${imageRaw.trimEnd()}\n      TOKEN: \${{ secrets.RENOVATE_TOKEN }}`,
+    ],
+    [
+      'YAML alias on env:',
+      `${imageRaw}\n  image-check-alias:\n    env: *creds\n`,
+    ],
+  ])
+    assert.throws(
+      () => checkWorkflowSecrets('image-deploy.yml', mutatedRaw, imageJobs),
+      assert.AssertionError,
+      `planted bypass must fail: ${label}`,
+    );
+  for (const [label, mutatedBody] of [
+    [
+      'folded block-scalar secrets: inherit',
+      '    uses: org/repo/.github/workflows/x.yml@main\n    secrets: >-\n      inherit\n',
+    ],
+    [
+      'anchored secrets: &all inherit',
+      '    uses: org/repo/.github/workflows/x.yml@main\n    secrets: &all inherit\n',
+    ],
+    [
+      'aliased secrets: *all',
+      '    uses: org/repo/.github/workflows/x.yml@main\n    secrets: *all\n',
+    ],
+  ])
+    assert.throws(
+      () => checkedReads('other.yml:caller', mutatedBody),
+      assert.AssertionError,
+      `planted job-level secrets: must fail: ${label}`,
+    );
 
   // Called release workflows take no workflow_call.secrets declarations: their push jobs
   // read their pinned credentials directly from `environment: release` via `secrets: inherit`.
