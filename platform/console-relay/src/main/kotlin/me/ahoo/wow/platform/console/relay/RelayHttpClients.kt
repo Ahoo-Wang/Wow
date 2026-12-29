@@ -34,16 +34,20 @@ import java.time.Duration
 object RelayHttpClients {
     val DEFAULT_CONNECT_TIMEOUT: Duration = Duration.ofSeconds(5)
 
+    internal fun connectTimeoutMillis(connectTimeout: Duration): Int {
+        require(!connectTimeout.isZero && !connectTimeout.isNegative) {
+            "Relay connect timeout must be positive."
+        }
+        return connectTimeout.toMillis().coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+    }
+
     /** Builds a [ReactorClientHttpConnector] applying identical relay hardening with or without [resourceFactory]. */
     fun connector(
         connectTimeout: Duration = DEFAULT_CONNECT_TIMEOUT,
         responseTimeout: Duration? = null,
         resourceFactory: ReactorResourceFactory? = null,
     ): ReactorClientHttpConnector {
-        require(!connectTimeout.isZero && !connectTimeout.isNegative) {
-            "Relay connect timeout must be positive."
-        }
-        val connectTimeoutMs = connectTimeout.toMillis().coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        val connectTimeoutMs = connectTimeoutMillis(connectTimeout)
         val configure: (HttpClient) -> HttpClient = { client ->
             var configured = client
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, connectTimeoutMs)
