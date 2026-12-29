@@ -45,8 +45,6 @@ import me.ahoo.wow.test.reactorSpec
 import me.ahoo.wow.test.rejectedReceipt
 import me.ahoo.wow.test.sagaSpec
 import me.ahoo.wow.test.stateEvent
-import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.net.URLClassLoader
 import kotlin.time.Duration.Companion.minutes
@@ -73,21 +71,23 @@ class ProcessorSpecTest {
     private val stock = AggregateType("inventory", "stock").ref("tenant", "apple")
     private val payment = AggregateType("pay", "payment").ref("tenant", "order-1")
 
-    private val loader = Thread.currentThread().contextClassLoader
-
     /**
      * The order's contract on the class path, as its api jar puts it: a spec names the Remind its sagas schedule for
-     * the order by it, as a node does, and a target no contract describes takes none.
+     * the order by it, as a node does, and a target no contract describes takes none. Bound on the test's own thread
+     * rather than in `@BeforeEach` so JUnit's `SEPARATE_THREAD` timeout mode keeps it visible to the test body.
      */
-    @BeforeEach
-    fun orderContract() {
-        Thread.currentThread().contextClassLoader =
-            URLClassLoader(arrayOf(requireNotNull(javaClass.getResource("/contracts/shop-order/"))), loader)
-    }
-
-    @AfterEach
-    fun restoreLoader() {
-        Thread.currentThread().contextClassLoader = loader
+    private fun <T> withOrderContract(block: () -> T): T {
+        val thread = Thread.currentThread()
+        val previous = thread.contextClassLoader
+        val contract = requireNotNull(javaClass.getResource("/contracts/shop-order/"))
+        return URLClassLoader(arrayOf(contract), previous).use { loader ->
+            thread.contextClassLoader = loader
+            try {
+                block()
+            } finally {
+                thread.contextClassLoader = previous
+            }
+        }
     }
 
     /** A saga, as a user writes it. */
@@ -187,38 +187,40 @@ class ProcessorSpecTest {
     }
 
     @Test
-    fun `a saga derives its commands and schedules from a commit`() = sagaSpec(orderSagaHandlers()) {
-        processor.assert().isEqualTo("OrderSaga")
-        whenEvent(stateEvent(order, Order("order-1"), OrderPlaced(2), version = 3)) {
-            expectHandledBy("onOrder", "onCancelled")
-            expectHandledBy("OrderSaga.onOrder", "OrderSaga.onCancelled")
-            expectCommands(Reserve("order-1", 2))
-            expectCommandTypes(Reserve::class)
-            expectCommand(Reserve("order-1", 2), to = stock)
-            expectCommandEnvelope<Reserve> {
-                ref.assert().isEqualTo(stock)
-                causation.assert().isEqualTo(Causation("command-3", "shop.order/tenant/order-1@3"))
-                id.assert().isEqualTo(
-                    ExecutionSagaContext.derivedId(
-                        ExecutionId(order.type.context, "OrderSaga.onOrder", order, 3),
-                        stock,
-                        Reserve::class.java
-                    ),
-                )
+    fun `a saga derives its commands and schedules from a commit`() = withOrderContract {
+        sagaSpec(orderSagaHandlers()) {
+            processor.assert().isEqualTo("OrderSaga")
+            whenEvent(stateEvent(order, Order("order-1"), OrderPlaced(2), version = 3)) {
+                expectHandledBy("onOrder", "onCancelled")
+                expectHandledBy("OrderSaga.onOrder", "OrderSaga.onCancelled")
+                expectCommands(Reserve("order-1", 2))
+                expectCommandTypes(Reserve::class)
+                expectCommand(Reserve("order-1", 2), to = stock)
+                expectCommandEnvelope<Reserve> {
+                    ref.assert().isEqualTo(stock)
+                    causation.assert().isEqualTo(Causation("command-3", "shop.order/tenant/order-1@3"))
+                    id.assert().isEqualTo(
+                        ExecutionSagaContext.derivedId(
+                            ExecutionId(order.type.context, "OrderSaga.onOrder", order, 3),
+                            stock,
+                            Reserve::class.java
+                        ),
+                    )
+                }
+                expectScheduled("remind", Remind("order-1"), ScheduleRule.after(10.minutes), target = order)
+                expectScheduled("remind", Remind("order-1"))
+                schedules.single().id.assert()
+                    .isEqualTo(
+                        ExecutionSagaContext.scheduleId(
+                            ExecutionId(order.type.context, "OrderSaga.onOrder", order, 3),
+                            order,
+                            me.ahoo.wow.api.schedule.SetSchedule::class.java,
+                            "remind",
+                        ),
+                    )
+                expectNoError()
+                expectDeterministic()
             }
-            expectScheduled("remind", Remind("order-1"), ScheduleRule.after(10.minutes), target = order)
-            expectScheduled("remind", Remind("order-1"))
-            schedules.single().id.assert()
-                .isEqualTo(
-                    ExecutionSagaContext.scheduleId(
-                        ExecutionId(order.type.context, "OrderSaga.onOrder", order, 3),
-                        order,
-                        me.ahoo.wow.api.schedule.SetSchedule::class.java,
-                        "remind",
-                    ),
-                )
-            expectNoError()
-            expectDeterministic()
         }
     }
 
@@ -254,159 +256,173 @@ class ProcessorSpecTest {
     }
 
     @Test
-    fun `a saga's handler is called alone when it is named`() = sagaSpec(orderSagaHandlers()) {
-        whenEvent(stateEvent(order, Order("order-1"), OrderCancelled("no")), handler = "onCancelled") {
-            handled.assert().containsExactly("OrderSaga.onCancelled")
-            expectCommand(Release("order-1"), to = stock)
-            expectScheduleCancelled("remind", target = order)
-            expectScheduleCancelled("remind")
-        }
-        whenEvent(stateEvent(order, Order("order-1"), OrderCancelled("no")), handler = "OrderSaga.onOrder") {
-            expectNoCommand()
-            expectNoSchedule()
-        }
-    }
-
-    @Test
-    fun `a saga reads a stream another context publishes`() = sagaSpec(orderSagaHandlers()) {
-        whenEvent(stateEvent(payment, Quote(3), publishedEvent("pay.payment.Declined", mapOf("why" to "card")))) {
-            expectHandledBy("onQuote")
-            expectCommand(Cancel("declined"), to = order)
-        }
-        publishedEvent("pay.payment.Declined", mapOf("why" to "card")).body.assert().isEqualTo("""{"why":"card"}""")
-    }
-
-    @Test
-    fun `a rejection of a command the saga derived goes to its OnRejected handler`() = sagaSpec(orderSagaHandlers()) {
-        whenEvent(stateEvent(order, Order("order-1"), OrderPlaced(2))) {
-            whenRejected(commands.single(), code = "inventory.stock.insufficient", message = "Only 1.") {
-                handled.assert().containsExactly("OrderSaga.onReserveRejected")
-                expectCommand(Cancel("Only 1."), to = order)
-                expectDeterministic()
+    fun `a saga's handler is called alone when it is named`() = withOrderContract {
+        sagaSpec(orderSagaHandlers()) {
+            whenEvent(stateEvent(order, Order("order-1"), OrderCancelled("no")), handler = "onCancelled") {
+                handled.assert().containsExactly("OrderSaga.onCancelled")
+                expectCommand(Release("order-1"), to = stock)
+                expectScheduleCancelled("remind", target = order)
+                expectScheduleCancelled("remind")
+            }
+            whenEvent(stateEvent(order, Order("order-1"), OrderCancelled("no")), handler = "OrderSaga.onOrder") {
+                expectNoCommand()
                 expectNoSchedule()
             }
         }
-        val rejected = CommandReceipt.Rejected<Reserve>(
-            commandId = "derived-1",
-            commandType = "inventory.stock.Reserve",
-            ref = stock,
-            error = ErrorInfo("inventory.stock.insufficient", "None."),
-            causation = Causation("command-1", "shop.order/tenant/order-1@1"),
-            executionId = ExecutionId(order.type.context, "OrderSaga.onOrder", order, 1),
-        )
-        whenRejected(rejected, Reserve::class) { expectCommands(Cancel("None.")) }
-        // A rejection no @OnRejected handler takes parks the aggregate at once, as the runtime does.
-        whenRejected(rejected, Release::class) {
-            expectHandledBy()
-            expectParked().message.assert().contains("was rejected: inventory.stock.insufficient")
-        }
-        assertThrownBy<IllegalArgumentException> {
-            whenRejected(
-                rejected.copyWith(executionId = ExecutionId(order.type.context, "Other.onOrder", order, 1)),
-                Reserve::class
-            ) { }
-        }
-        assertThrownBy<IllegalArgumentException> {
-            whenRejected(Command("x", "x", stock, Reserve("order-1", 1)), code = "c") { }
+    }
+
+    @Test
+    fun `a saga reads a stream another context publishes`() = withOrderContract {
+        sagaSpec(orderSagaHandlers()) {
+            whenEvent(stateEvent(payment, Quote(3), publishedEvent("pay.payment.Declined", mapOf("why" to "card")))) {
+                expectHandledBy("onQuote")
+                expectCommand(Cancel("declined"), to = order)
+            }
+            publishedEvent("pay.payment.Declined", mapOf("why" to "card")).body.assert().isEqualTo("""{"why":"card"}""")
         }
     }
 
     @Test
-    fun `a commit of a command the saga derived goes to its OnCommitted handler`() = sagaSpec(orderSagaHandlers()) {
-        whenEvent(stateEvent(order, Order("order-1"), OrderPlaced(2))) {
-            val reserve = commands.single()
-            whenCommitted(reserve, version = 4) {
-                handled.assert().containsExactly("OrderSaga.onReserved")
-                expectCommand(Confirm("apple", 4, duplicate = false), to = order)
-                expectCommandEnvelope<Confirm> { causation!!.causationId.assert().isEqualTo(reserve.id) }
-                expectDeterministic()
-                expectNoSchedule()
+    fun `a rejection of a command the saga derived goes to its OnRejected handler`() = withOrderContract {
+        sagaSpec(orderSagaHandlers()) {
+            whenEvent(stateEvent(order, Order("order-1"), OrderPlaced(2))) {
+                whenRejected(commands.single(), code = "inventory.stock.insufficient", message = "Only 1.") {
+                    handled.assert().containsExactly("OrderSaga.onReserveRejected")
+                    expectCommand(Cancel("Only 1."), to = order)
+                    expectDeterministic()
+                    expectNoSchedule()
+                }
             }
-            // A duplicate request is answered with the aggregate it created (decision D191).
-            whenCommitted(reserve, version = 1, aggregateId = "pear", duplicate = true) {
-                expectCommands(Confirm("pear", 1, duplicate = true))
-            }
-        }
-        val committed = CommandReceipt.Committed<Reserve>(
-            commandId = "derived-1",
-            commandType = "inventory.stock.Reserve",
-            ref = stock,
-            version = 2,
-            result = CommandResult(
+            val rejected = CommandReceipt.Rejected<Reserve>(
                 commandId = "derived-1",
-                requestId = "derived-1",
-                correlationId = "command-1",
+                commandType = "inventory.stock.Reserve",
                 ref = stock,
-                hop = Hop.committed("inventory"),
-                function = FunctionInfo(FunctionKind.COMMAND, "inventory", "stock", "Reserve"),
-                status = CommandResult.Status.SUCCEEDED,
-                version = 2,
-                signalTime = 0L,
-            ),
-            causation = Causation("command-1", "shop.order/tenant/order-1@1"),
-            executionId = ExecutionId(order.type.context, "OrderSaga.onOrder", order, 1),
-        )
-        whenCommitted(committed, Reserve::class) { expectCommands(Confirm("apple", 2, duplicate = false)) }
-        // A saga without a handler of the command's receipts, or a receipt of another saga's command, fails.
-        assertThrownBy<AssertionError> { whenCommitted(committed, Release::class) { } }
-        assertThrownBy<IllegalArgumentException> {
-            whenCommitted(
-                committed.copyWith(executionId = ExecutionId(order.type.context, "Other.onOrder", order, 1)),
-                Reserve::class
-            ) { }
-        }
-        assertThrownBy<IllegalArgumentException> {
-            whenCommitted(Command("x", "x", stock, Reserve("order-1", 1))) { }
-        }
-    }
-
-    @Test
-    fun `an exception of a handler is expected by its type`() = sagaSpec(orderSagaHandlers()) {
-        whenEvent(stateEvent(order, Order("order-1"), OrderPlaced(-1)), handler = "onOrder") {
-            expectError<IllegalArgumentException> { message.assert().isEqualTo("A total is never negative.") }
-            error.assert().isNotNull()
-            assertThrownBy<AssertionError> { commands }
-            assertThrownBy<AssertionError> { expectNoError() }
-            assertThrownBy<AssertionError> { expectError<IllegalStateException>() }
-            assertThrownBy<AssertionError> { expectDeterministic() }
-        }
-        assertThrownBy<IllegalArgumentException> {
-            whenEvent(stateEvent(order, Order("order-1"), OrderPlaced(-1)), handler = "onOrder") { }
-        }
-    }
-
-    @Test
-    fun `wrong expectations fail`() = sagaSpec(orderSagaHandlers()) {
-        whenEvent(stateEvent(order, Order("order-1"), OrderPlaced(2))) {
-            assertThrownBy<AssertionError> { expectHandledBy("onOrder") }
-            assertThrownBy<AssertionError> { expectNoCommand() }
-            assertThrownBy<AssertionError> { expectCommands(Reserve("order-1", 3)) }
-            assertThrownBy<AssertionError> { expectCommandTypes(Release::class) }
-            assertThrownBy<AssertionError> { expectCommand(Reserve("order-1", 3)) }
-            assertThrownBy<AssertionError> { expectCommand(Reserve("order-1", 2), to = order) }
-            assertThrownBy<AssertionError> { expectCommand<Release>() }
-            assertThrownBy<AssertionError> { expectScheduled("other", Remind("order-1")) }
-            assertThrownBy<AssertionError> { expectScheduled("remind", Remind("order-2")) }
-            assertThrownBy<AssertionError> {
-                expectScheduled(
-                    "remind",
-                    Remind("order-1"),
-                    ScheduleRule.after(1.minutes)
-                )
+                error = ErrorInfo("inventory.stock.insufficient", "None."),
+                causation = Causation("command-1", "shop.order/tenant/order-1@1"),
+                executionId = ExecutionId(order.type.context, "OrderSaga.onOrder", order, 1),
+            )
+            whenRejected(rejected, Reserve::class) { expectCommands(Cancel("None.")) }
+            // A rejection no @OnRejected handler takes parks the aggregate at once, as the runtime does.
+            whenRejected(rejected, Release::class) {
+                expectHandledBy()
+                expectParked().message.assert().contains("was rejected: inventory.stock.insufficient")
             }
-            assertThrownBy<AssertionError> { expectScheduleCancelled("remind") }
-            assertThrownBy<AssertionError> { expectNoSchedule() }
-            assertThrownBy<AssertionError> { expectError<IllegalStateException>() }
+            assertThrownBy<IllegalArgumentException> {
+                whenRejected(
+                    rejected.copyWith(executionId = ExecutionId(order.type.context, "Other.onOrder", order, 1)),
+                    Reserve::class
+                ) { }
+            }
+            assertThrownBy<IllegalArgumentException> {
+                whenRejected(Command("x", "x", stock, Reserve("order-1", 1)), code = "c") { }
+            }
         }
-        whenEvent(stateEvent(order, Order("order-1"), OrderCancelled("x")), handler = "onCancelled") {
-            assertThrownBy<AssertionError> { expectCommand<Release> { orderId.assert().isEqualTo("x") } }
-        }
-        assertThrownBy<AssertionError> { whenEvent(stateEvent(stock, "a string", OrderPlaced(1))) { } }
-        assertThrownBy<IllegalArgumentException> { whenEvent(stateEvent(order, Order("o"), 1), handler = "nope") { } }
     }
 
     @Test
-    fun `a saga that derives other commands on a retry is caught`() {
+    fun `a commit of a command the saga derived goes to its OnCommitted handler`() = withOrderContract {
+        sagaSpec(orderSagaHandlers()) {
+            whenEvent(stateEvent(order, Order("order-1"), OrderPlaced(2))) {
+                val reserve = commands.single()
+                whenCommitted(reserve, version = 4) {
+                    handled.assert().containsExactly("OrderSaga.onReserved")
+                    expectCommand(Confirm("apple", 4, duplicate = false), to = order)
+                    expectCommandEnvelope<Confirm> { causation!!.causationId.assert().isEqualTo(reserve.id) }
+                    expectDeterministic()
+                    expectNoSchedule()
+                }
+                // A duplicate request is answered with the aggregate it created (decision D191).
+                whenCommitted(reserve, version = 1, aggregateId = "pear", duplicate = true) {
+                    expectCommands(Confirm("pear", 1, duplicate = true))
+                }
+            }
+            val committed = CommandReceipt.Committed<Reserve>(
+                commandId = "derived-1",
+                commandType = "inventory.stock.Reserve",
+                ref = stock,
+                version = 2,
+                result = CommandResult(
+                    commandId = "derived-1",
+                    requestId = "derived-1",
+                    correlationId = "command-1",
+                    ref = stock,
+                    hop = Hop.committed("inventory"),
+                    function = FunctionInfo(FunctionKind.COMMAND, "inventory", "stock", "Reserve"),
+                    status = CommandResult.Status.SUCCEEDED,
+                    version = 2,
+                    signalTime = 0L,
+                ),
+                causation = Causation("command-1", "shop.order/tenant/order-1@1"),
+                executionId = ExecutionId(order.type.context, "OrderSaga.onOrder", order, 1),
+            )
+            whenCommitted(committed, Reserve::class) { expectCommands(Confirm("apple", 2, duplicate = false)) }
+            // A saga without a handler of the command's receipts, or a receipt of another saga's command, fails.
+            assertThrownBy<AssertionError> { whenCommitted(committed, Release::class) { } }
+            assertThrownBy<IllegalArgumentException> {
+                whenCommitted(
+                    committed.copyWith(executionId = ExecutionId(order.type.context, "Other.onOrder", order, 1)),
+                    Reserve::class
+                ) { }
+            }
+            assertThrownBy<IllegalArgumentException> {
+                whenCommitted(Command("x", "x", stock, Reserve("order-1", 1))) { }
+            }
+        }
+    }
+
+    @Test
+    fun `an exception of a handler is expected by its type`() = withOrderContract {
+        sagaSpec(orderSagaHandlers()) {
+            whenEvent(stateEvent(order, Order("order-1"), OrderPlaced(-1)), handler = "onOrder") {
+                expectError<IllegalArgumentException> { message.assert().isEqualTo("A total is never negative.") }
+                error.assert().isNotNull()
+                assertThrownBy<AssertionError> { commands }
+                assertThrownBy<AssertionError> { expectNoError() }
+                assertThrownBy<AssertionError> { expectError<IllegalStateException>() }
+                assertThrownBy<AssertionError> { expectDeterministic() }
+            }
+            assertThrownBy<IllegalArgumentException> {
+                whenEvent(stateEvent(order, Order("order-1"), OrderPlaced(-1)), handler = "onOrder") { }
+            }
+        }
+    }
+
+    @Test
+    fun `wrong expectations fail`() = withOrderContract {
+        sagaSpec(orderSagaHandlers()) {
+            whenEvent(stateEvent(order, Order("order-1"), OrderPlaced(2))) {
+                assertThrownBy<AssertionError> { expectHandledBy("onOrder") }
+                assertThrownBy<AssertionError> { expectNoCommand() }
+                assertThrownBy<AssertionError> { expectCommands(Reserve("order-1", 3)) }
+                assertThrownBy<AssertionError> { expectCommandTypes(Release::class) }
+                assertThrownBy<AssertionError> { expectCommand(Reserve("order-1", 3)) }
+                assertThrownBy<AssertionError> { expectCommand(Reserve("order-1", 2), to = order) }
+                assertThrownBy<AssertionError> { expectCommand<Release>() }
+                assertThrownBy<AssertionError> { expectScheduled("other", Remind("order-1")) }
+                assertThrownBy<AssertionError> { expectScheduled("remind", Remind("order-2")) }
+                assertThrownBy<AssertionError> {
+                    expectScheduled(
+                        "remind",
+                        Remind("order-1"),
+                        ScheduleRule.after(1.minutes)
+                    )
+                }
+                assertThrownBy<AssertionError> { expectScheduleCancelled("remind") }
+                assertThrownBy<AssertionError> { expectNoSchedule() }
+                assertThrownBy<AssertionError> { expectError<IllegalStateException>() }
+            }
+            whenEvent(stateEvent(order, Order("order-1"), OrderCancelled("x")), handler = "onCancelled") {
+                assertThrownBy<AssertionError> { expectCommand<Release> { orderId.assert().isEqualTo("x") } }
+            }
+            assertThrownBy<AssertionError> { whenEvent(stateEvent(stock, "a string", OrderPlaced(1))) { } }
+            assertThrownBy<IllegalArgumentException> {
+                whenEvent(stateEvent(order, Order("o"), 1), handler = "nope") { }
+            }
+        }
+    }
+
+    @Test
+    fun `a saga that derives other commands on a retry is caught`() = withOrderContract {
         var calls = 0
         val handlers = listOf(
             ProcessorBinding.saga<Any>("Flaky", "onAny", null, derives = listOf(Remind::class.java)) { event, context ->
@@ -537,18 +553,18 @@ class ProcessorSpecTest {
     }
 
     @Test
-    fun `receipts of a command another execution derived are built with the factories`() = sagaSpec(
-        orderSagaHandlers()
-    ) {
-        val execution = ExecutionId(order.type.context, "OrderSaga.onOrder", order, 1)
-        val reserve = Command("derived-1", "derived-1", stock, Reserve("order-1", 1))
-        val rejected = rejectedReceipt(reserve, execution, "inventory.stock.insufficient", "None.")
-        rejected.commandType.assert().isEqualTo("inventory.stock.Reserve")
-        rejected.error.assert().isEqualTo(ErrorInfo("inventory.stock.insufficient", "None."))
-        whenRejected(rejected, Reserve::class) { expectCommands(Cancel("None.")) }
-        val committed = committedReceipt(reserve, execution, version = 3, aggregateId = "pear", duplicate = true)
-        committed.ref.id.assert().isEqualTo("pear")
-        committed.result.function.name.assert().isEqualTo("Reserve")
-        whenCommitted(committed, Reserve::class) { expectCommands(Confirm("pear", 3, duplicate = true)) }
+    fun `receipts of a command another execution derived are built with the factories`() = withOrderContract {
+        sagaSpec(orderSagaHandlers()) {
+            val execution = ExecutionId(order.type.context, "OrderSaga.onOrder", order, 1)
+            val reserve = Command("derived-1", "derived-1", stock, Reserve("order-1", 1))
+            val rejected = rejectedReceipt(reserve, execution, "inventory.stock.insufficient", "None.")
+            rejected.commandType.assert().isEqualTo("inventory.stock.Reserve")
+            rejected.error.assert().isEqualTo(ErrorInfo("inventory.stock.insufficient", "None."))
+            whenRejected(rejected, Reserve::class) { expectCommands(Cancel("None.")) }
+            val committed = committedReceipt(reserve, execution, version = 3, aggregateId = "pear", duplicate = true)
+            committed.ref.id.assert().isEqualTo("pear")
+            committed.result.function.name.assert().isEqualTo("Reserve")
+            whenCommitted(committed, Reserve::class) { expectCommands(Confirm("pear", 3, duplicate = true)) }
+        }
     }
 }
