@@ -41,8 +41,9 @@ import java.util.concurrent.TimeUnit
  * [record] before each insert of a record into the log's or the timers' registry: each throws to fail it. [slowed]
  * gives the filter such a read sends, to which a test adds a wait on the server (a `$where` that sleeps). [majority]
  * gives the filter a majority read of a log collection sends (`readConcern: majority`, its `committed` handle): a
- * test narrows it to hide a document the primary holds, as a majority that does not hold it yet would. [real] is the
- * client faulted: the fixture's, or one that counts its commands.
+ * test narrows it to hide a document the primary holds, as a majority that does not hold it yet would. [opened] wraps
+ * each majority `find` iterable of a log collection (`readConcern: majority`), so a test can observe or hold its
+ * cursor. [real] is the client faulted: the fixture's, or one that counts its commands.
  */
 internal fun faulty(
     many: (List<Document>, (List<Document>) -> Unit) -> Unit = { documents, write -> write(documents) },
@@ -51,10 +52,11 @@ internal fun faulty(
     reserve: () -> Unit = {},
     record: (Document) -> Unit = {},
     majority: (Bson) -> Bson = { it },
+    opened: (FindIterable<Document>) -> FindIterable<Document> = { it },
     real: MongoClient = MongoLogFixture.client,
     insert: (Document, () -> Unit) -> Unit = { _, write -> write() },
 ): MongoClient {
-    val faults = Faults(insert, many, find, slowed, reserve, record, majority)
+    val faults = Faults(insert, many, find, slowed, reserve, record, majority, opened)
     return object : MongoClient by real {
         override fun getDatabase(databaseName: String): MongoDatabase =
             FaultyDatabase(real.getDatabase(databaseName), faults)
@@ -69,6 +71,7 @@ private class Faults(
     val reserve: () -> Unit,
     val record: (Document) -> Unit,
     val majority: (Bson) -> Bson,
+    val opened: (FindIterable<Document>) -> FindIterable<Document>,
 )
 
 /**
@@ -88,12 +91,16 @@ private class FaultyDatabase(private val real: MongoDatabase, private val faults
     override fun withReadPreference(readPreference: ReadPreference): MongoDatabase =
         FaultyDatabase(real.withReadPreference(readPreference), faults)
 
+    override fun withReadConcern(readConcern: ReadConcern): MongoDatabase =
+        FaultyDatabase(real.withReadConcern(readConcern), faults)
+
     override fun getCollection(collectionName: String): MongoCollection<Document> {
         val collection = real.getCollection(collectionName)
         return when {
             collectionName in REGISTRIES -> FaultyRegistry(collection, faults)
             collectionName.startsWith("wow_log_partition__") -> FaultyCounters(collection, faults)
-            collectionName.startsWith("wow_log__") -> Faulty(collection, faults)
+            collectionName.startsWith("wow_log__") ->
+                Faulty(collection, faults, collection.readConcern == ReadConcern.MAJORITY)
             else -> collection
         }
     }
@@ -105,6 +112,9 @@ private class Faulty(
     private val faults: Faults,
     private val majority: Boolean = false,
 ) : MongoCollection<Document> by real {
+    override fun withCodecRegistry(codecRegistry: CodecRegistry) =
+        Faulty(real.withCodecRegistry(codecRegistry), faults, majority)
+
     override fun withWriteConcern(writeConcern: WriteConcern) =
         Faulty(real.withWriteConcern(writeConcern), faults, majority)
 
@@ -131,7 +141,8 @@ private class Faulty(
 
     override fun find(filter: Bson): FindIterable<Document> {
         faults.find(filter)
-        return real.find(faults.slowed(if (majority) faults.majority(filter) else filter))
+        val found = real.find(faults.slowed(if (majority) faults.majority(filter) else filter))
+        return if (majority) faults.opened(found) else found
     }
 }
 
