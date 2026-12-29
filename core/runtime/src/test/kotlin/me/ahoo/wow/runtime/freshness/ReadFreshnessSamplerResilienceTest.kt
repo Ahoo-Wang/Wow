@@ -218,7 +218,13 @@ class ReadFreshnessSamplerResilienceTest {
             node.start(standby = true)
             sampler.sample()
             sampler.snapshots(cartType).assert().isEqualTo(FreshnessSignal.CURRENT)
-            sampler.snapshots(orderType).assert().isEqualTo(FreshnessSignal.CURRENT)
+            // No configuration tells the copy's database, and nothing checked a copy apart from its log on standby.
+            sampler.snapshots(orderType).assert().isEqualTo(FreshnessSignal.UNKNOWN)
+            val copied = checkNotNull(copySnap.table(orderType))
+            copySnap.replace(orderType, copied, copied.marked()).assert().isTrue()
+            sampler.sample()
+            sampler.snapshots(orderType).assert().isEqualTo(FreshnessSignal.REBUILDING)
+            sampler.snapshots(cartType).assert().isEqualTo(FreshnessSignal.CURRENT)
 
             // Copy store table read fails -> only order (reading search) degrades to UNKNOWN; cart stays CURRENT!
             failCopy.set(true)

@@ -235,4 +235,19 @@ class SnapshotTargetsTest {
         gated.isApart(order).assert().isTrue()
         gated.isApart(cart).assert().isFalse()
     }
+
+    /** What an access-only rebuild asks of each table: a copy's database is not told, so the log is asked there too. */
+    @Test
+    fun `a type's own store is apart as the type is, and its copy always`() {
+        val memory = InMemorySnapshotStore()
+        val targets = SnapshotTargets(
+            "own",
+            mapOf("own" to memory, "copy" to memory),
+            mapOf(order to SnapshotPlacement("own", "copy")),
+            apart = { it == cart },
+        )
+        targets.isApart("own", order).assert().isFalse()
+        targets.isApart("copy", order).assert().isTrue()
+        targets.isApart("own", cart).assert().isTrue()
+    }
 }

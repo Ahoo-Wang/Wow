@@ -28,14 +28,14 @@ outline: deep
 
 | 组件 | 何时 `DOWN`（未就绪） | 何时 `DEGRADED` |
 | --- | --- | --- |
-| `node` | 节点没有在运行：启动中、排空中或已停止；或者它遇到了[致命错误](#fatal-errors)，此后一直如此。在 `unmodelledLogTypes` 下列出日志存储中登记过、而服务模型不认识的聚合类型，不改变状态 | |
+| `node` | 节点没有在运行：启动中、排空中或已停止；或者它遇到了[致命错误](#fatal-errors)，此后一直如此。在 `unmodelledLogTypes` 下列出日志存储中登记过、而服务模型不认识的聚合类型，并在 `failedChecks` 下按 `<step>/<target>` 列出未阻断启动但失败的启动检查及其异常类名，均不改变状态 | |
 | `stores` | 某个日志，或写入需要的某个存储（存放日志的存储、某个聚合类型自己的快照存储），持续失败了 `wow.health.stores.down-after`（15 秒），期间没有成功过 | 其中某个在 `wow.health.stores.window`（1 分钟）内失败过 |
 | `secondaryStores` | 从不：写入路径之外的每个存储实例（额外的快照存储、查询或搜索存储）按与 `stores` 相同的规则变为 `DOWN`，但它的故障只降级它所服务的读取，不影响节点，所以就绪检查不包含它 | 它在 `wow.health.stores.window`（1 分钟）内失败过 |
 | `ownership` | 它的租约存储不可用，或者在 `wow.health.ownership.handover-grace`（1 分钟）之后，节点仍没有拥有某个租约组中应得的任何分区 | 它在这么长时间内拥有的分区集合不是它应得的那份，租约存储最近失败过，或者节点已永久退出该组（`steppedOut`：遇到致命错误之后，或者它的租约续约结束之后），转发该组的命令 |
 | `topics` | 它读取的另一个上下文的某个主题仍在加入中（除非 `wow.health.topics.required: false`） | 在 `wow.health.topics.required: false` 时仍在加入中；或者节点读取的命令主题的分区数不再与日志相同，列出 `context`、`partitions`（0 表示主题不存在）、`expectedPartitions`、`since`，被删除并重建时还带有 `recreated: true`（[恢复被扩容的命令主题](./kafka#recover-a-grown-command-topic)） |
 | `subscriptions` | 从不 | 某个订阅落后了 `lag-degraded-at`（10,000）个条目，有 `parked-degraded-at`（100）个停放条目或比上一次采样时多，暂停了某个分区，在某个分区停滞（一次尝试已运行 `wow.subscription.stalled-after`，即 1 分钟，及以上，列在 `stalled` 下，带分区与 `stalledMillis`），在某个日志分区落后于头部且无在途条目达 1 分钟（列在 `waiting` 下，带分区与 `waitingMillis`；MongoDB 见[尾随停在没有块持有的序号上](./mongodb#a-tail-that-waits-at-a-sequence-no-block-holds)，PostgreSQL 见[管理 schema](./postgresql#manage-the-schema)），或者读不到：读取一直失败的分区列在 `failing` 下，带 `failingMillis` 与失败的类名，直到某次读取成功（没有条目可读、只是等待的读取，满 2 分钟算成功），需要你动手时还带 `remedy`；`unread` 表示读不到它的日志或主题的头部，因此落后多少未知（主题只有部分分区读不到时，`unreadPartitions` 只列出这些分区，落后数按其余分区报告） |
 | `schedules` | 从不 | 本节点因未声明某个非分片 `@OnSchedule` 任务（`SYSTEM` 或 `TENANT`）而持续重试其触发定时器（以 `<context>.<job>` 列在 `unknownJobs` 下）；待声明该任务的节点接手分区或所有已启用实例被停用后恢复 `UP` |
-| `loops` | 从不 | 节点某个后台循环的每一轮都在失败，已持续 `wow.health.stores.down-after`（15 秒），期间没有一轮成功：定时器、订阅检查点保存（`checkpoints`）与停放条目扫描（`parked scan`）、租约与成员关系的维持、快照的维护与刷新、访问标记的遍历、失败台账的发布、定时任务的启动、命令主题分区数检查（`partition check of <topic>`：检查失败表示无法从 broker 读取，期间维持该主题上次已知的状态），或节点的采样器。存储答得上探针时看不出这一点：它可能只拒绝某种写入，或缺少某张表。每个循环以 `<component>/<name>/<loop>` 列出，例如 `timer/timers/writes of sales`，带 `failingMillis`、`failures` 与 `lastError`（失败的类名），直到某一轮成功、循环停止，或它的分区被交出。有活才去尝试的循环，在最后一次失败之后最多再列 `wow.health.stores.window`（1 分钟）。节点日志说得更多：循环开始失败时一条带调用栈的 WARN，恢复时一条 INFO |
+| `loops` | 从不 | 节点某个后台循环的每一轮都在失败，已持续 `wow.health.stores.down-after`（15 秒），期间没有一轮成功：定时器、订阅检查点保存（`checkpoints`）与停放条目扫描（`parked scan`）、租约与成员关系的维持、快照的维护、刷新与启动审计、访问标记的遍历、失败台账的发布、定时任务的启动、命令主题分区数检查（`partition check of <topic>`：检查失败表示无法从 broker 读取，期间维持该主题上次已知的状态），或节点的采样器。存储答得上探针时看不出这一点：它可能只拒绝某种写入，或缺少某张表。每个循环以 `<component>/<name>/<loop>` 列出，例如 `timer/timers/writes of sales`，带 `failingMillis`、`failures` 与 `lastError`（失败的类名），直到某一轮成功、循环停止，或它的分区被交出。有活才去尝试的循环，在最后一次失败之后最多再列 `wow.health.stores.window`（1 分钟）。节点日志说得更多：循环开始失败时一条带调用栈的 WARN，恢复时一条 INFO |
 | `sinks` | 从不 | 节点运行 Sink 时出现：某个 Sink 启动准备失败，有表的 `wow_catalog` 行未能写入（列出 Sink、表以及缺少的列或失败的异常类名；没有 `wow_catalog` 的数据库保持 `UP`），或者被更新写入者替换的 `_state_flat` 视图缺少当前版本期望的列（列出视图与缺少的列；不计入就绪检查） |
 | `queries` | 从不 | 节点提供存储查询或数据集服务时出现：某个存储最近一次自适应查询上限评估失败（`evaluationFailures` 与 `lastEvaluationFailure`，仅异常类名），或某个 `QueryDatasets` 监听器在提交阶段失败（`datasetCommitFailures` 与 `failedDatasetCommits`，数据集名映射到异常类名）；下一次评估或提交成功后恢复 `UP` |
 | `executor` | | 执行器的在途量达到其上限的 `saturation`（90%），或者某个上下文有失败的 `accepted` 命令正在等待写入失败台账（`accepted.waitingForLedger > 0`），或因超出待写上限而丢失（`accepted.overflow > 0`） |
@@ -102,6 +102,8 @@ span 以属性的形式带着上下文、聚合、租户、命令和订阅（`wo
 | `wow.subscription.stalled` | Gauge | 订阅在某个分区最早的一次尝试已运行的秒数，达到它的 stalled-after 及以上时才计 |
 | `wow.subscription.throttled.partitions` | Gauge | 订阅因背压限流的分区数 |
 | `wow.subscription.undecodable.messages` | Counter | 这个版本无法解码的主题消息 |
+| `wow.snapshot.rejections` | Counter | 因无法解码、与日志分叉或超前于日志而被弃用的已存快照数，按上下文、聚合、存储与原因标记 |
+| `wow.node.step.failures` | Counter | 未阻断启动但失败的启动检查、后台维护或停止步骤数，按步骤与异常类名标记 |
 | `wow.reservation.losses` | Counter | 某次提交预留了、现在却已不再持有的唯一键；每个都会让它的聚合停放在 `wow.reservation` 下 |
 | `wow.timer.delay` | Timer | 定时器在到期时间之后延迟多久触发 |
 | `wow.timer.overdue` | Gauge | 本节点能读到的最早到期定时器已等待发送多少秒（含退避重试中的定时器），读正常且没有逾期的则为 0 |

@@ -182,9 +182,9 @@ class StaleSnapshotRefreshesTest {
         if (table.rebuilding) replace(TYPE, table, table.finished()).assert().isTrue()
     }
 
-    /** No store lets the log's lower version replace it: tried again each round, it was replayed for ever. */
+    /** One replay to move it back and one to confirm it: neither a replay each round nor an entry for an operator. */
     @Test
-    fun `the rebuild parks a snapshot past the end of its log once, ends, and replays it no more`(): Unit =
+    fun `the rebuild moves a snapshot past the end of its log back, confirms it, and replays it no more`(): Unit =
         runBlocking {
             val ref = stored { it.copyWith(version = 9) }
             val counted = CountedLog(log)
@@ -193,41 +193,43 @@ class StaleSnapshotRefreshesTest {
             val maintenance = maintenance(log = counted, skips = mapOf(SnapshotTargets.DEFAULT_STORE to skips))
                 .apply { prepare() }
             maintenance.refresh(ref).assert().isTrue()
-            val stale = memory.load(ref)
+            memory.load(ref)!!.staleVersion.assert().isEqualTo(9)
             memory.table(TYPE)!!.rebuilding.assert().isTrue()
 
             counted.reads.set(0)
             maintenance.maintain()
-            counted.reads.get().assert().isEqualTo(1)
+            counted.reads.get().assert().isEqualTo(2)
             memory.table(TYPE)!!.rebuilding.assert().isFalse()
             repeat(2) { maintenance.maintain() }
-            counted.reads.get().assert().isEqualTo(1)
+            counted.reads.get().assert().isEqualTo(2)
 
-            memory.table(TYPE)!!.rebuilding.assert().isFalse()
-            memory.load(ref).assert().isEqualTo(stale)
-            val parked = ledger.list(SubscriptionId(CONTEXT, MaintenanceSkips.SNAPSHOT_REWRITE)).single()
-            parked.ref.assert().isEqualTo(ref)
-            parked.reason.assert().contains("ends at version 3").contains("snapshot of version 9")
+            val repaired = checkNotNull(memory.load(ref))
+            repaired.version.assert().isEqualTo(3)
+            repaired.staleVersion.assert().isNull()
+            repaired.state.assert().contains("\"total\":3")
+            ledger.list(SubscriptionId(CONTEXT, MaintenanceSkips.SNAPSHOT_REWRITE)).assert().isEmpty()
 
-            // The loads that go on offering it do not have the table rebuilt, and the row replayed, again.
+            // It goes with its log now: the loads that offered it have nothing marked or replayed again.
             maintenance.refresh(ref).assert().isFalse()
             memory.table(TYPE)!!.rebuilding.assert().isFalse()
         }
 
     @Test
-    fun `without a skip ledger the rebuild leaves a snapshot past the end of its log, and ends`(): Unit = runBlocking {
+    fun `without a skip ledger the rebuild moves a snapshot past the end of its log back too`(): Unit = runBlocking {
         val ref = stored { it.copyWith(version = 9) }
         val counted = CountedLog(log)
         val maintenance = maintenance(log = counted).apply { prepare() }
         maintenance.refresh(ref).assert().isTrue()
-        val stale = memory.load(ref)
 
         counted.reads.set(0)
         repeat(3) { maintenance.maintain() }
 
-        counted.reads.get().assert().isEqualTo(1)
+        counted.reads.get().assert().isEqualTo(2)
         memory.table(TYPE)!!.rebuilding.assert().isFalse()
-        memory.load(ref).assert().isEqualTo(stale)
+        memory.load(ref)!!.let {
+            it.version.assert().isEqualTo(3)
+            it.staleVersion.assert().isNull()
+        }
     }
 
     /** A gap is the log's own damage, which no rebuild mends: the snapshot is not ahead of a log that goes on past it. */

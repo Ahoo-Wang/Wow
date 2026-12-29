@@ -79,7 +79,7 @@ internal class NodeSnapshots(
         membershipHeld: () -> Boolean = { true },
         observer: Observer = Observer.NONE,
     ): SnapshotAssembly {
-        val targets = backends.snapshots
+        val targets = backends.snapshots?.placedBy(backends::isApart)
         val snapshotted = if (targets == null) emptyList() else models.filter { enabled(it) }
         return SnapshotAssembly(
             context,
@@ -95,6 +95,17 @@ internal class NodeSnapshots(
             observer,
         )
     }
+}
+
+/**
+ * Whether the snapshot store named [store] is on another database than the log of [type], so that one may be restored
+ * without the other: by the two stores' [me.ahoo.wow.spi.store.Store.location], for two of other names may share one.
+ * Null for backends an application opened itself, whose databases no configuration tells.
+ */
+internal fun ContextBackends.isApart(store: String, type: AggregateType): Boolean? {
+    val log = placements?.logStoreOf(type) ?: return null
+    val snapshots = stores.all.firstOrNull { it.name == store } ?: return null
+    return snapshots.location != log.location
 }
 
 /**

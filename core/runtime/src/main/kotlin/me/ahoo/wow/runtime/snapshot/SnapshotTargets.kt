@@ -67,7 +67,8 @@ class SnapshotPlacement(
  * A cache miss loads each type's snapshot from its own store as [loading] holds it ([loads]): the store as it is, or
  * behind a gate that skips its loads while it does not answer ([withLoads]).
  *
- * [apart] tells the types whose own store is on another database than their log ([isApart]).
+ * [apart] tells the types whose own store is on another database than their log ([isApart]), and [placed] whether a
+ * store, own or copy, is, where the host's configuration tells the databases; null where it does not ([placedBy]).
  */
 @InternalWowApi
 class SnapshotTargets(
@@ -77,6 +78,7 @@ class SnapshotTargets(
     val fallback: SnapshotPlacement = SnapshotPlacement(default),
     private val loading: Map<String, SnapshotStore> = stores,
     private val apart: (AggregateType) -> Boolean = { false },
+    private val placed: (String, AggregateType) -> Boolean? = { _, _ -> null },
 ) {
     private val placements: Map<AggregateType, SnapshotPlacement> = placements.toMap()
 
@@ -99,6 +101,19 @@ class SnapshotTargets(
      */
     fun isApart(type: AggregateType): Boolean = apart(type)
 
+    /**
+     * Whether the snapshots of [type] that [store] keeps may be of another point in time than its log: when the two are
+     * on different databases, as [placedBy] tells. Where nothing tells, [isApart] for the type's own store, and always
+     * for its copy, a store of another name: one taken for apart that is not costs a rebuild a read of the log for each
+     * snapshot, and a node on standby an answer that its freshness is unknown, never a wrong one.
+     */
+    fun isApart(store: String, type: AggregateType): Boolean =
+        placed(store, type) ?: (placementOf(type).isCopy(store) || isApart(type))
+
+    /** These targets, each store of which is apart from a type's log as [placed] tells, own and copy alike ([isApart]). */
+    internal fun placedBy(placed: (String, AggregateType) -> Boolean?): SnapshotTargets =
+        SnapshotTargets(default, stores, placements, fallback, loading, apart, placed)
+
     /** The store [type]'s snapshots are read from by its commands and its state reads: its own. */
     fun primaryOf(type: AggregateType): SnapshotStore = stores.getValue(placementOf(type).store)
 
@@ -120,7 +135,7 @@ class SnapshotTargets(
     /** These targets, each store's cache-miss loads through what [gate] makes of it, by the store's name. */
     fun withLoads(gate: (String, SnapshotStore) -> SnapshotStore): SnapshotTargets {
         val gated = stores.mapValues { (name, store) -> gate(name, store) }
-        return SnapshotTargets(default, stores, placements, fallback, gated, apart)
+        return SnapshotTargets(default, stores, placements, fallback, gated, apart, placed)
     }
 
     /**
