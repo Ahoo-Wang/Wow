@@ -18,12 +18,17 @@ import com.mongodb.MongoSocketReadException
 import com.mongodb.MongoSocketWriteException
 import com.mongodb.ServerAddress
 import com.mongodb.WriteConcern
+import com.mongodb.client.FindIterable
+import com.mongodb.client.MongoClient
+import com.mongodb.client.MongoCursor
 import com.mongodb.client.model.Filters
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
@@ -41,9 +46,15 @@ import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.StoreCallMarks
 import me.ahoo.wow.tck.log.EventLogSpec
+import org.bson.Document
 import org.junit.jupiter.api.Test
 import java.io.IOException
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -229,55 +240,153 @@ class MongoEventLogTest : EventLogSpec() {
             marks.commands.assert().isEqualTo(counted)
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `a commit of this log costs its idle tail one read`(): Unit = runBlocking {
-        // The poll a commit wakes finds the entry and keeps the backoff, without a run of short polls. A read the
-        // commit woke before a majority had the entry finds nothing and waits, so it is not counted as polling on.
+        // B.D diagnostics: the poll a commit wakes finds the entry and keeps the backoff, without a run of short polls.
+        // What makes the count certain (#11628, mirroring PostgresEventLogTest #7709): the tail waits on a clock the
+        // test holds, so only a commit or the test ends a wait and no idle poll falls among the commits, however slow
+        // the runner; and its last idle read is held once its collection cursor has closed (after both the counter
+        // find and the collection find have answered), so the first commit comes after every read so far has queried.
+        // A read that took its mark before a commit and queried after it would find the entry unwoken, and rightly
+        // bring the tail back to its poll interval.
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val clock = TestCoroutineScheduler()
+        // The clock's time as each read of the tail queries: when the wait before it ended.
+        val queriedAt = CopyOnWriteArrayList<Long>()
         val context = MongoLogFixture.newContext()
+        val type = AggregateType(context, "order")
+        val client = holdingTailRead(CountedMongo.client, IDLE_POLLS + 1, held, release) {
+            queriedAt += clock.currentTime
+        }
         val log = MongoEventLog(
-            CountedMongo.client,
+            client,
             MongoLogFixture.DATABASE,
             context,
             1,
             options = MongoEventLogOptions(pollInterval = 1.milliseconds, maxPollInterval = 1.hours),
         ).also { it.createSchema() }
-        val type = AggregateType(context, "order")
         log.append(stream("a", 1, aggregate = type))
         val counters = countersCollection(context)
 
         // Each read of the tail begins with one find of the partition's counter.
         fun reads(mark: Int) = CountedMongo.since(mark).count { it.name == "find" && it.collection == counters }
-        val start = CountedMongo.begin()
         val received = Channel<LogEntry>(Channel.UNLIMITED)
-        val tail = launch(Dispatchers.Default) { log.tail(0).collect { received.send(it) } }
+        val tail = launch(UnconfinedTestDispatcher(clock)) { log.tail(0).collect { received.send(it) } }
         try {
             withTimeout(tailTimeout) { received.receive() }
-            // Twelve empty polls back the tail off to seconds between polls.
+            // Twelve empty polls, each fired by the clock, back the tail off to seconds between polls; the twelfth is
+            // held once its collection cursor has closed.
             withTimeout(tailTimeout) {
-                while (reads(start) < IDLE_POLLS) {
-                    delay(10)
+                while (held.count > 0) {
+                    clock.advanceUntilIdle()
+                    delay(1)
                 }
             }
-            for (version in 2..COMMITS + 1) {
-                val mark = CountedMongo.begin()
+            val mark = CountedMongo.begin()
+            val idleSince = queriedAt.last()
+            // A commit the held read cannot find: released, the tail finds the commit counted since its mark, so its
+            // next poll is woken.
+            log.append(stream("a", 2, aggregate = type))
+            release.countDown()
+            withTimeout(tailTimeout) { received.receive() }.stream.version.assert().isEqualTo(2)
+            for (version in 3..COMMITS + 1) {
                 log.append(stream("a", version, aggregate = type))
                 withTimeout(tailTimeout) { received.receive() }.stream.version.assert().isEqualTo(version)
-                // The read that found the entry, after any that ran before a majority had it (a loaded runner).
-                reads(mark).assert().isGreaterThanOrEqualTo(1)
-                // Then the tail keeps its backoff: no run of short polls until the next commit.
-                val found = CountedMongo.begin()
-                delay(SETTLE_MS)
-                reads(found).assert().isZero()
             }
+            reads(mark).assert().isEqualTo(COMMITS)
+            // The backoff is kept: the clock moved on, the tail reads next once the wait it had backed off to is over,
+            // not after its poll interval. That read's time is the one taken as it queried: by the time the clock is
+            // read again, it may have run the wait after that read too.
+            val woken = queriedAt.size
+            withTimeout(tailTimeout) {
+                while (queriedAt.size == woken) {
+                    clock.advanceUntilIdle()
+                    delay(1)
+                }
+            }
+            (queriedAt[woken] - idleSince).milliseconds.assert().isEqualTo(BACKED_OFF)
         } finally {
+            release.countDown()
             tail.cancel()
         }
     }
 
+    /**
+     * [target], calling [queried] as each majority tail read of a log collection opens its cursor, and whose [nth]
+     * read, once its cursor has closed, counts [held] down and waits for [release]: what is committed meanwhile, that
+     * read cannot find.
+     */
+    private fun holdingTailRead(
+        target: MongoClient,
+        nth: Int,
+        held: CountDownLatch,
+        release: CountDownLatch,
+        queried: () -> Unit,
+    ): MongoClient {
+        val reads = AtomicInteger()
+        return faulty(
+            opened = { iterable -> holdingFindIterable(iterable, reads, nth, held, release, queried) },
+            real = target,
+        )
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun holdingFindIterable(
+        real: FindIterable<Document>,
+        reads: AtomicInteger,
+        nth: Int,
+        held: CountDownLatch,
+        release: CountDownLatch,
+        queried: () -> Unit,
+    ): FindIterable<Document> {
+        lateinit var wrapped: FindIterable<Document>
+        wrapped = Proxy.newProxyInstance(
+            FindIterable::class.java.classLoader,
+            arrayOf(FindIterable::class.java),
+        ) { _, method, args ->
+            try {
+                if ((method.name == "iterator" || method.name == "cursor") && args.isNullOrEmpty()) {
+                    queried()
+                    val cursor = method.invoke(real) as MongoCursor<Document>
+                    if (reads.incrementAndGet() != nth) cursor else holdingOnClose(cursor, held, release)
+                } else {
+                    val result = method.invoke(real, *(args ?: emptyArray()))
+                    if (result === real) wrapped else result
+                }
+            } catch (target: InvocationTargetException) {
+                throw target.targetException
+            }
+        } as FindIterable<Document>
+        return wrapped
+    }
+
+    private fun holdingOnClose(
+        cursor: MongoCursor<Document>,
+        held: CountDownLatch,
+        release: CountDownLatch,
+    ): MongoCursor<Document> = object : MongoCursor<Document> by cursor {
+        private val closed = AtomicBoolean(false)
+
+        override fun close() {
+            try {
+                cursor.close()
+            } finally {
+                if (closed.compareAndSet(false, true)) {
+                    held.countDown()
+                    release.await()
+                }
+            }
+        }
+    }
+
     private companion object {
-        const val IDLE_POLLS = 13
+        const val IDLE_POLLS = 12
         const val COMMITS = 5
-        const val SETTLE_MS = 100L
+
+        /** The wait [IDLE_POLLS] empty polls back a tail off to from a poll interval of 1 ms, each doubling it. */
+        val BACKED_OFF = (1 shl IDLE_POLLS).milliseconds
         const val QUOTA_EXCEEDED = 12_501
 
         /** At least the TCK's tail timeout, the longest a case holds a write. */
