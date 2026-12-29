@@ -2095,4 +2095,160 @@ test('closed writer link reopens, human reopen needs new cause, flake checks, pa
     'src/a.test.ts > prints FAIL  in output',
     'a.spec.ts > foo',
   ]);
+
+  // Sibling tests sharing first & last segments or a word-prefix are not swallowed by a linked issue
+  assert.deepEqual(
+    await done({
+      runs: [ci()],
+      jobs: { 1: [[HOST]] },
+      logs: {
+        [HOST.name]: logged(
+          'OrderTest > when paid > ships it() FAILED',
+          'OrderTest > when cancelled > ships it() FAILED',
+        ),
+      },
+      issues: [
+        issue({
+          number: 8,
+          title: 'Failing test: OrderTest > when paid > ships it',
+          body: `Red in ${jobUrl(1)}`,
+          user: PERSON,
+          author_association: 'OWNER',
+        }),
+      ],
+    }),
+    ['create Failing test: OrderTest > when cancelled > ships it'],
+    'sibling nested test with same first and last segment must still get its own issue',
+  );
+  assert.deepEqual(
+    await done({
+      runs: [ci()],
+      jobs: { 1: [[HOST]] },
+      logs: {
+        [HOST.name]: logged(
+          'OrderTest > ships() FAILED',
+          'OrderTest > ships twice() FAILED',
+        ),
+      },
+      issues: [
+        issue({
+          number: 8,
+          title: 'Failing test: OrderTest > ships twice',
+          body: `OrderTest > ships twice failed in ${jobUrl(1)}`,
+          user: PERSON,
+          author_association: 'OWNER',
+        }),
+      ],
+    }),
+    ['create Failing test: OrderTest > ships'],
+    'word-prefix sibling test must not be swallowed by longer-named issue',
+  );
+
+  // Bot-opened issue renamed by a writer still matches when its job failed two tests
+  assert.deepEqual(
+    await done({
+      runs: [ci()],
+      jobs: { 1: [[HOST]] },
+      logs: { [HOST.name]: `${A}${logged('BTest > b() FAILED')}` },
+      issues: [
+        issue({
+          number: 8,
+          title: 'ATest > a: the pool closes first',
+          body: `See ${jobUrl(1)}`,
+        }),
+      ],
+    }),
+    ['create Failing test: BTest > b'],
+    'renamed bot issue naming ATest > a is not duplicated',
+  );
+
+  // Bare run link in an issue about a non-test failure must not swallow a test failure in the same run
+  assert.deepEqual(
+    await done({
+      runs: [ci()],
+      jobs: { 1: [[job('Quality', 'failure'), HOST]] },
+      logs: { Quality: logged('error TS2345'), [HOST.name]: A },
+      issues: [
+        issue({
+          number: 8,
+          title: 'The type check of main is red',
+          body: `See ${url(1)}`,
+          user: PERSON,
+          author_association: 'OWNER',
+        }),
+      ],
+    }),
+    ['create Failing test: ATest > a'],
+    'run with a non-test failure is not alone.run for a bare run link',
+  );
+
+  // Nightly ci.yml cancelled by hand after a named test failed leaves the night unfinished
+  const cancelledAfterTest = {
+    runs: [
+      ci({
+        id: 2,
+        event: 'workflow_dispatch',
+        conclusion: 'cancelled',
+        created_at: NIGHT,
+      }),
+    ],
+    jobs: { 2: [[HOST, job('Quality', 'cancelled')]] },
+    logs: { [HOST.name]: A },
+  };
+  assert.deepEqual(
+    await done({
+      ...cancelledAfterTest,
+      issues: [
+        issue({
+          title: 'Nightly: CI failed',
+          body: `- [Quality](${jobUrl(1)}), attempt 1 of [CI #8](${url(1)}), 2026-12-27T19:00:00Z, prev`,
+        }),
+      ],
+      comments: [CAUSE],
+      tip: 'newer',
+    }),
+    ['comment 5', 'create Failing test: ATest > a'],
+    'cancelled ci.yml night must not close Nightly: CI failed as passed',
+  );
+  assert.deepEqual(
+    await done({ ...cancelledAfterTest, tip: 'newer' }),
+    ['create Nightly: CI failed', 'create Failing test: ATest > a'],
+    'cancelled ci.yml night still reports unfinished night when main moved',
+  );
+
+  // Nightly: CI failed must not close when the job it tracks was skipped behind a test failure
+  assert.deepEqual(
+    await done({
+      runs: [ci({ id: 2, event: 'workflow_dispatch', created_at: NIGHT })],
+      jobs: {
+        2: [[HOST, job('View engine', 'skipped'), job(GATE, 'failure')]],
+      },
+      logs: { [HOST.name]: A },
+      issues: [
+        issue({
+          title: 'Nightly: CI failed',
+          body: `- [View engine](${jobUrl(1)}), attempt 1 of [CI #8](${url(1)}), 2026-12-27T19:00:00Z, prev`,
+        }),
+      ],
+      comments: [CAUSE],
+    }),
+    ['create Failing test: ATest > a'],
+    'skipped dependent job must not close Nightly: CI failed',
+  );
+
+  // Open test issue must not auto-close while its linked run is currently re-running (in_progress)
+  assert.deepEqual(
+    await done({
+      runs: [ci({ id: 1, status: 'in_progress', conclusion: null })],
+      issues: [
+        issue({
+          title: 'Failing test: ATest > a',
+          body: reported(1).body,
+        }),
+      ],
+      comments: [CAUSE],
+    }),
+    [],
+    'in-progress rerun of linked run blocks not-met-again auto-close',
+  );
 });

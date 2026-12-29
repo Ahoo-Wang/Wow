@@ -445,6 +445,30 @@ async function settle(
   }
 }
 
+/**
+ * Whether `text` contains every segment of `parts` in order on a single line,
+ * each bounded by non-word characters.
+ */
+function namesInOrder(text, parts) {
+  return text.split('\n').some(line => {
+    let from = 0;
+    for (const part of parts) {
+      let at = line.indexOf(part, from);
+      while (at >= 0) {
+        const before = at === 0 || !/\w/.test(line[at - 1]);
+        const after =
+          at + part.length === line.length ||
+          !/\w/.test(line[at + part.length]);
+        if (before && after) break;
+        at = line.indexOf(part, at + 1);
+      }
+      if (at < 0) return false;
+      from = at + part.length;
+    }
+    return true;
+  });
+}
+
 /** Reports the last nights of a workflow on main, and one that has no run. */
 async function sweepWorkflow(workflow, github) {
   const { first, issues, now } = github;
@@ -474,6 +498,25 @@ async function sweepWorkflow(workflow, github) {
     const found = all.filter(
       failure => workflow !== CI || github.titlesOf(failure).length === 0,
     );
+    // A ci.yml run stopped by hand after a named test failed did not finish its
+    // other jobs, so it leaves the night unfinished (unless a job hung at its
+    // time limit and no other non-advisory job was cancelled by hand).
+    if (workflow === CI && !finished && found.length === 0) {
+      const latestJobs = (await github.jobsOf(run)).at(-1) ?? [];
+      const stoppedIds = new Set(
+        all.filter(f => f.stopped && f.job).map(f => f.job.id),
+      );
+      const stoppedByHand =
+        stoppedIds.size === 0 ||
+        latestJobs.some(
+          j =>
+            j.name !== GATE &&
+            j.name !== ADVISORY &&
+            j.conclusion === 'cancelled' &&
+            !stoppedIds.has(j.id),
+        );
+      if (stoppedByHand) continue;
+    }
     if (!latest) [latest, passed] = [run, found.length === 0];
     failures.push(...found);
   }
@@ -499,6 +542,37 @@ async function sweepWorkflow(workflow, github) {
   }
   const title = `${NIGHTLY}${WORKFLOW_NAMES[workflow]} failed`;
   const [issue] = openFirst(issues.filter(it => it.title === title));
+  // If ci.yml had test-owned failures on the latest night, do not close an open
+  // `Nightly: CI failed` issue when a job named in its reports was skipped or
+  // cancelled behind those failures instead of passing.
+  if (
+    workflow === CI &&
+    latest &&
+    passed &&
+    issue &&
+    isOpen(issue) &&
+    (await github.failuresOf(latest)).length > 0
+  ) {
+    const trusted = [issue, ...(await github.commentsOf(issue))].filter(
+      said => isReport(said) || isWriter(said),
+    );
+    const reportedJobs = new Set(
+      trusted.flatMap(({ body }) =>
+        [...(body ?? '').matchAll(/^- \[([^\]]+)\]\(https?:\/\//gm)].map(
+          ([, name]) => name,
+        ),
+      ),
+    );
+    if (reportedJobs.size > 0) {
+      const latestJobs = (await github.jobsOf(latest)).at(-1) ?? [];
+      if (
+        latestJobs.some(
+          j => reportedJobs.has(plain(j.name)) && j.conclusion !== 'success',
+        )
+      )
+        passed = false;
+    }
+  }
   await settle(
     { title, label: LABEL, issue, failures, passed: () => passed },
     github,
@@ -592,13 +666,14 @@ async function issueOf(title, found, { commentsOf, issues }) {
       !it.title.startsWith(NIGHTLY) &&
       Date.parse(it.updated_at) >= since,
   );
-  const parts = title.slice(TEST.length).split(' > ');
+  const fullName = title.slice(TEST.length);
+  const parts = fullName.split(' > ');
   for (const other of openFirst(others)) {
     const otherTest = other.title.startsWith(TEST);
-    const text = `${other.title}\n${other.body ?? ''}`;
-    const names =
-      isWriter(other) &&
-      [parts[0], parts.at(-1)].every(part => holds(text, part));
+    const trustedIssue = isWriter(other) || isReport(other);
+    const baseText = otherTest
+      ? (other.body ?? '').replaceAll(other.title.slice(TEST.length), '')
+      : `${other.title}\n${other.body ?? ''}`;
     const trusted = [other, ...(await commentsOf(other))].filter(
       said => isReport(said) || isWriter(said),
     );
@@ -606,7 +681,15 @@ async function issueOf(title, found, { commentsOf, issues }) {
       found.some(failure => {
         const kind = failure.in(said);
         if (!kind) return false;
-        if (names) return true;
+        if (trustedIssue) {
+          let scrubbed = baseText;
+          const longer = (failure.siblings ?? [])
+            .filter(s => s !== fullName && s.includes(fullName))
+            .sort((a, b) => b.length - a.length);
+          for (const sibling of longer)
+            scrubbed = scrubbed.replaceAll(sibling, '');
+          if (namesInOrder(scrubbed, parts)) return true;
+        }
         return kind === 'job'
           ? failure.alone.job
           : !otherTest && failure.alone.run;
@@ -623,6 +706,7 @@ async function sweepTests(github) {
   const since = new Date(now - WINDOW).toISOString();
   const failures = new Map();
   const finished = new Map();
+  const inProgress = new Set();
   const seenRuns = new Set();
   const batches = [];
   for (const event of [
@@ -642,7 +726,10 @@ async function sweepTests(github) {
     for (const run of runs) {
       if (seenRuns.has(run.id)) continue;
       seenRuns.add(run.id);
-      if (run.status !== 'completed') continue;
+      if (run.status !== 'completed') {
+        if (run.html_url) inProgress.add(run.html_url);
+        continue;
+      }
       // Only a dispatch has the names it asks for: others are called what their author likes.
       if (run.event === 'workflow_dispatch' && !testedInFull(run)) continue;
       if (run.event !== 'pull_request' && run.conclusion !== 'cancelled')
@@ -652,9 +739,14 @@ async function sweepTests(github) {
         github.titlesOf(failure),
       ]);
       const inRun = new Set(owned.flatMap(([, titles]) => titles)).size;
+      const allNamed = owned.every(([, titles]) => titles.length > 0);
       for (const [failure, titles] of owned) {
-        const alone = { job: titles.length === 1, run: inRun === 1 };
-        const found = { ...failure, alone };
+        const alone = {
+          job: titles.length === 1,
+          run: inRun === 1 && allNamed,
+        };
+        const siblings = titles.map(t => t.slice(TEST.length));
+        const found = { ...failure, alone, siblings };
         for (const title of titles)
           failures.set(title, [...(failures.get(title) ?? []), found]);
       }
@@ -669,7 +761,22 @@ async function sweepTests(github) {
   );
   const green = (found, from, to) =>
     passedIn(found, from, to, { jobsOf: github.jobsOf, mains });
-  const passed = async found => {
+  const passed = async (found, issue) => {
+    if (found.length === 0) {
+      // Do not close as "not met again" while a run the issue links is still running.
+      if (issue && inProgress.size > 0) {
+        const trusted = [issue, ...(await github.commentsOf(issue))].filter(
+          said => isReport(said) || isWriter(said),
+        );
+        if (
+          trusted.some(({ body }) =>
+            [...inProgress].some(url => holds(body ?? '', url)),
+          )
+        )
+          return false;
+      }
+      return true;
+    }
     const latest = Math.max(...found.map(({ began }) => began));
     return (await green(found, latest, Infinity)).all;
   };
@@ -701,7 +808,7 @@ async function sweepTests(github) {
     await settle(
       {
         ...about,
-        passed: () => passed(found),
+        passed: () => passed(found, issue),
         repaired: () => repaired(found),
       },
       github,
