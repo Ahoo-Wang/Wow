@@ -106,17 +106,6 @@ on:
       migrate-data-sha256:
         type: string
         required: true
-    # Each secret it reads but the job's own token, passed by name: a called
-    # workflow gets no other (package-deploy.yml, #8453).
-    secrets:
-      DOCKERHUB_USERNAME:
-        required: true
-      DOCKERHUB_TOKEN:
-        required: true
-      ALIYUN_CR_USERNAME:
-        required: true
-      ALIYUN_CR_TOKEN:
-        required: true
 
 permissions: {}
 
@@ -131,6 +120,7 @@ jobs:
   image-deploy:
     name: Push ${{ matrix.image }}
     runs-on: ubuntu-latest
+    environment: release
     # 1.9 to 3.2 minutes with the caches (10.0.0-rc.1); the JVM distributions
     # come from preflight and the console UIs from npm-pack, leaving only
     # Docker buildx and pushes here.

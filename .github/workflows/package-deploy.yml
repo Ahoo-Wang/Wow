@@ -325,6 +325,7 @@ jobs:
   preflight:
     needs: admission
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 60
     permissions:
       contents: read
@@ -531,6 +532,7 @@ jobs:
   central-deploy:
     needs: [preflight, npm-pack, npm-check]
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 60
     permissions:
       contents: read
@@ -740,13 +742,6 @@ jobs:
       analytics-insights-server-ui-sha256: ${{ needs.npm-pack.outputs.analytics-insights-server-ui-sha256 }}
       migrate-data-artifact-id: ${{ needs.preflight.outputs.migrate-data-artifact-id }}
       migrate-data-sha256: ${{ needs.preflight.outputs.migrate-data-sha256 }}
-    # Only the registries' credentials, each by name: not the signing key, Sonatype's
-    # or any other secret of the repository.
-    secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-      ALIYUN_CR_USERNAME: ${{ secrets.ALIYUN_CR_USERNAME }}
-      ALIYUN_CR_TOKEN: ${{ secrets.ALIYUN_CR_TOKEN }}
 
   # The wow-service Helm chart at the release's version, as an OCI chart where
   # the images go, beside them; its chart-check reads it back.
@@ -758,11 +753,6 @@ jobs:
       packages: write
       id-token: write
     uses: ./.github/workflows/chart-deploy.yml
-    # Only the registries' credentials, each by name: not the signing key, Sonatype's
-    # or any other secret of the repository.
-    secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   # The GitHub release of the tag: created from the plan's notes template
   # (.github/release-notes/prerelease.md or stable.md) when the run was

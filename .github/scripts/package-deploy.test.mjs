@@ -78,8 +78,8 @@ test('the job that signs installs nothing from npm, before or while it signs', (
 });
 
 test("a job that holds a secret or an OIDC identity runs no npm tooling but npm-deploy's pinned npm", () => {
-  // `chart` and `images` pass the registries' credentials to the workflows
-  // they call, and run no step of their own here.
+  // `chart` and `images` grant `id-token: write` to the workflows they call for
+  // keyless signing, and run no step of their own here.
   assert.deepEqual(holders.sort(), [
     'central-deploy',
     'chart',
@@ -989,7 +989,7 @@ function publishes(text, body) {
   )
     return true;
   if (
-    /^ {4}environment:\s*(?:['"]?npm-publish|\n {6}name:\s*['"]?npm-publish)/m.test(
+    /^ {4}environment:\s*(?:['"]?(?:npm-publish|release)|\n {6}name:\s*['"]?(?:npm-publish|release))/m.test(
       body,
     )
   )
@@ -1038,23 +1038,13 @@ test('what a release publishes is admitted once: only package-deploy.yml starts 
       );
 });
 
-test('a called workflow is given by name the secrets it reads, and no other: no workflow passes them all', () => {
+test('every release publishing secret is scoped to the release environment and no workflow forwards secrets across workflow_call', () => {
   const text = file =>
     readFileSync(join(ROOT, '.github/workflows', file), 'utf8');
-  // The secrets a workflow reads, `secrets.X` or `secrets['X']`, but the job's
-  // own token, which every job has.
-  const reads = file =>
-    [
-      ...new Set(
-        [
-          ...text(file).matchAll(
-            /secrets(?:\.([A-Za-z_]\w*)|\[\s*'([A-Za-z_]\w*)'\s*\])/g,
-          ),
-        ].map(([, dotted, quoted]) => dotted ?? quoted),
-      ),
-    ]
-      .filter(name => name !== 'GITHUB_TOKEN')
-      .sort();
+  const RELEASE_SECRET =
+    /secrets(?:\.|\[\s*['"])(?:DOCKERHUB_|ALIYUN_CR_|SIGNING_|SONATYPE_)/;
+  const RELEASE_ENV =
+    /^ {4}environment:\s*(?:['"]?release['"]?(?:\s*#.*)?|\n {6}name:\s*['"]?release['"]?(?:\s*#.*)?)$/m;
   for (const file of WORKFLOWS)
     assert.doesNotMatch(
       text(file),
@@ -1077,26 +1067,41 @@ test('a called workflow is given by name the secrets it reads, and no other: no 
     '    secrets: \'inherit"',
   ])
     assert.doesNotMatch(form, INHERIT, form);
+
+  // Every job in every workflow that reads any signing, Sonatype, Docker Hub, or Aliyun
+  // release secret must run inside the `release` environment (v* tags only, #8453).
+  const secretJobs = [];
+  for (const file of WORKFLOWS) {
+    for (const [name, { body }] of Object.entries(workflowJobs(file))) {
+      if (!RELEASE_SECRET.test(body)) continue;
+      secretJobs.push(`${file}:${name}`);
+      assert.match(
+        body,
+        RELEASE_ENV,
+        `${file}:${name} reads a release secret outside environment: release`,
+      );
+    }
+  }
+  assert.deepEqual(secretJobs.sort(), [
+    'chart-deploy.yml:chart-deploy',
+    'image-deploy.yml:image-deploy',
+    'package-deploy.yml:central-deploy',
+    'package-deploy.yml:preflight',
+  ]);
+
+  // Called release workflows take no workflow_call secrets and callers pass none:
+  // their push jobs read their secrets directly from environment: release.
   const called = WORKFLOWS.filter(file =>
     triggersOf(file).includes('workflow_call'),
   );
   assert.deepEqual(called, ['chart-deploy.yml', 'image-deploy.yml']);
   for (const file of called) {
-    // What its workflow_call declares, each required.
     const on = /^on:\n((?:(?: .*)?\n)+)/m.exec(text(file))?.[1] ?? '';
-    const declared = /^ {4}secrets:\n((?: {6,}.*\n)+)/m.exec(on)?.[1] ?? '';
-    const names = [...declared.matchAll(/^ {6}([A-Za-z_]\w*):/gm)].map(
-      ([, name]) => name,
+    assert.doesNotMatch(
+      on,
+      /^ {4}secrets:/m,
+      `${file} must not accept repository secrets via workflow_call.secrets`,
     );
-    assert.deepEqual([...names].sort(), reads(file), `${file} declares`);
-    for (const name of names)
-      assert.match(
-        declared,
-        new RegExp(`^ {6}${name}:\\n {8}required: true$`, 'm'),
-        `${file} requires ${name}`,
-      );
-    // What the job of package-deploy.yml that calls it passes: each by its
-    // own name, and nothing else.
     const callers = Object.entries(jobs).filter(([, job]) =>
       new RegExp(
         `^ {4}uses: \\./\\.github/workflows/${file.replace('.', '\\.')}$`,
@@ -1105,18 +1110,10 @@ test('a called workflow is given by name the secrets it reads, and no other: no 
     );
     assert.ok(callers.length > 0, `package-deploy.yml calls ${file}`);
     for (const [caller, { body }] of callers) {
-      const passed = /^ {4}secrets:\n((?: {6}.*\n)+)/m.exec(body)?.[1] ?? '';
-      assert.deepEqual(
-        [...passed.matchAll(/^ {6}(\w+): \$\{\{ secrets\.(\w+) \}\}$/gm)].map(
-          ([, to, from]) => `${to}=${from}`,
-        ),
-        names.map(name => `${name}=${name}`),
-        `${caller} passes ${file}`,
-      );
-      assert.equal(
-        passed.split('\n').filter(Boolean).length,
-        names.length,
-        `${caller} passes ${file} only these`,
+      assert.doesNotMatch(
+        body,
+        /^ {4}secrets:/m,
+        `${caller} must not forward repository secrets to ${file}`,
       );
     }
   }
