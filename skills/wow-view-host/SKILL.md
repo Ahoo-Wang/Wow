@@ -15,7 +15,7 @@ The engine owns the mechanism — where a command is placed, the confirmation, a
   The clients `wow-generator` generates from the service's Manifest (`…SnapshotQueryClient`, `…EventQueryClient`), or wow-client's `SnapshotQueryClient` and `EventQueryClient`, are those routes, and each is a source as it is: no adapter.
 - **Datasets:** `GET /wow/dataset` lists the wide and warehouse tables the service publishes at run time; `DatasetResources` with `datasetCatalogOf` registers them.
 - **Commands:** the generated command clients, which send `Wow-Wait` and read problem+json refusals.
-- **Saved views:** the V10 view store service (`platform/view-store`), two Wow aggregates reached through `WowViewStore`. It takes who is asking from the caller's principal and authorizes every write itself.
+- **Saved views:** the V10 view store service (`platform/view-store`), three Wow aggregates (`View`, `ViewPreferences`, and `DatasetWording`; `WowViewStore` reaches the first two, `WowDatasetWordings` the third). It takes who is asking from the caller's principal and authorizes every write itself.
 
 ## Before writing
 
@@ -59,6 +59,7 @@ The references hold names, shapes, rules and gotchas; each links the page of htt
 
 - $wow-view-definition: what each definition declares, its words, system views and boards.
 - $wow-client: the command and query clients themselves, errors and wait stages, and generating the typed clients the sources and actions use.
+- $wow-operate: operating the Ops Console at runtime (inspecting, retrying, or skipping parked aggregates) rather than wiring `ViewHost` in code.
 - $wow-migrate: a host still on 9.x clients (`@ahoo-wang/fetcher-wow`, the 9.x wow-client) or the 9.x view store moves to V10 first.
 
 ## When this Skill is wrong

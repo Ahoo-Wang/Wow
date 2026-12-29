@@ -20,7 +20,7 @@ Ask for JSON (`Accept: application/json`) and check response headers (`ETag`, `W
 - `dynamic[]`: fields under the keys of a map, written with `{key}` in place of the key (`state.labels.{key}`), carrying `sensitivity` (`level`, `comparable`, `aggregationFilterable`) when the map or its values are marked `@Sensitive`.
 - `record`: `identity`, `paging` (`list`, `paged`, `cursor`), `defaultScope`, `rootOperators` (operators that name no field: `id`, `aggregate-id`, `tenant-id`, `owner-id`, `space-id`, `deletion`, …), `search` (`modes`: those of a `search` that names no field; `fields`: the record's fields a `search` may name; absent where the model offers none), `stream` (`resumable`: whether a streamed `list` resumes).
 - `limits`: list, page, page window, filter nodes and values, sort fields, aggregation limits. They win over anything remembered.
-- `analysis`: metric kinds, `approximate`, `expressions`, `having`, `sort`, `dense`, `dateUnits`, `dateParts`, `dateDiffUnits`, `windows`, `rounding` (optional list of `{arithmetic, functions, fields}` naming aggregations and computed analyses computed in `double` or `decimal128`: backend-rounded plain-field metrics, per-field `stddev`/`variance`/`percentile`, and model-level `expression`/`derived` with `fields: []`).
+- `analysis`: metric kinds, `approximate`, `expressions`, `having`, `sort`, `dense`, `dateUnits`, `dateParts`, `dateDiffUnits`, `windows`, `rounding` (optional list of `{arithmetic, functions, fields}` naming aggregations and computed analyses run in `double` or `decimal128`: backend-rounded plain-field metrics `sum`/`avg`/`min`/`max`, per-field `stddev`/`variance`/`percentile`, and model-level `expression`/`derived` with `fields: []`; their `having` comparisons run in the same arithmetic).
 - `metrics[]` (datasets): predefined semantic KPIs (`{name, metric, title?, description?}`) authored with the dataset.
 - `access`: `{scoped, maskedColumns?}` — whether row-level access policies or masked dataset columns narrow what this caller sees.
 - `constraints[]`: `cursor-unique-sort`, `count-requires-filter` (a count or paged total must not match everything), `aggregate-required` (an `events` query must name the aggregate), `starts-with-requires-prefix`, `nor-refused` (a root, element, or metric filter must not use `nor`), `sort-starts-indexed` (the first written sort key of `single`, `list`, `paged`, `cursor`, or streamed `list` must not have `sort.indexed: false`; an unindexed field may still follow another leading key, so `sort.paged` and `sort.cursor` stay `true`), `parallel-array-sort`, `null-or-empty-as-missing`, `array-equality`, `overlong-keyword-skipped` (fields whose index skips strings past its keyword length limit), `computed-overflow-omitted` (computed expression values past a double's range are omitted as no value).
@@ -73,7 +73,7 @@ A property a kind does not have is refused (`unknown-property`): send only its o
      {"op": "gt", "field": "body.amount", "value": 1000}]}}]}}
 ```
 
-A `count` of the events model counts commits; counting events needs an aggregation that expands `"elements": [{"path": "events"}]`, where the descriptor's `analysis` and the field's `aggregate` allow it. Without the aggregate named, an `events` query may be refused (`aggregate-required`, or `storage-unsupported` on `aggregateId`).
+A `count` of the events model counts commits; counting events needs an aggregation that expands `"elements": [{"path": "events"}]`, where the descriptor's `analysis` and the field's `aggregate` allow it. Only payload fields declared by events still at revision 1 keep filter/group capabilities; a body path declared by an event past revision 1 has its capabilities stripped, so conditions on it are refused with `400 wow.query.invalid` (`unsupported-capability`). Without the aggregate named, an `events` query may be refused (`aggregate-required`, or `storage-unsupported` on `aggregateId`).
 
 ## Problems
 
@@ -85,8 +85,8 @@ A refusal is `application/problem+json` with `code`, `status`, `detail` and `vio
 | `wow.query.invalid` | 400 | The model refuses it (`unknown-field`, `unsupported-capability`, `value-mismatch`, `element-scope-required`, `protected-comparison`, `protected-aggregation`, `size-out-of-range`, `filter-too-large`, `expensive-operator-disabled`, `count-requires-filter`, `invalid-cursor`, `storage-unsupported`, `model-search-unsupported` (a `search` without `fields` where the model offers none), …) | Fix within the descriptor; never work around protection |
 | `wow.query.not-found` | 404 | A `single` matched nothing | Answer "none" |
 | `wow.query.dataset-not-found` | 404 | No such dataset for this caller | Re-read `GET /wow/dataset` |
-| `wow.query.dataset-unavailable` | 409 | The dataset is being revised | Try later, or answer from another source and say so |
-| `wow.query.busy` | 429 | The store's query bulkhead is full | Wait `Retry-After`, then retry once |
+| `wow.query.dataset-unavailable` | 409 | The dataset is being revised | Try later, or answer from another source and say so; escalate persistent 409s to `wow-operate` |
+| `wow.query.busy` | 429 | The store's query bulkhead is full | Wait `Retry-After`, then retry once; escalate sustained 429s to `wow-operate` |
 | `wow.query.timeout` | 504 | Too heavy for the budget | Narrow the filter or the period |
 | `wow.query.too-many-groups` | 400 | An aggregation that does not name both a `sort` and a `limit` has more groups than its limit, 100 when it names none | Name both for a top-N, or raise `limit` |
 | `wow.query.out-of-range` | 400 | A computed value went beyond a double's range on this backend (PostgreSQL); the others answer it as no value | Narrow the operands, or compute from stored fields |

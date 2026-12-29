@@ -28,7 +28,7 @@ export const orders = new OrderCommandClient({ fetcher });
 
 ## Acting elsewhere: scope and space
 
-`RequestOptions.scope` sends `Wow-Scope` (a tenant, an owner; a command sets `targetScope: { tenantId?, ownerId?, spaceId? }` instead; a tenant alone keeps the caller's own owner and space, and `null` names none) and is honoured only for a caller the service lets act across scopes (an administrator, a service identity); `space` sends `WowClientOptions.spaceHeader` (`Wow-Space` by default), one of the caller's own spaces; for a CoSec service set `spaceHeader: 'CoSec-Space-Id'` (or let `CoSecConfigurer`'s `spaceIdProvider` send `CoSec-Space-Id`). Leave both out for an ordinary user.
+`RequestOptions.scope` sends `Wow-Scope` (a tenant, an owner; a command sets `targetScope: { tenantId?, ownerId?, spaceId? }` instead; a tenant alone keeps the caller's own owner and space, and `null` names none) and is honoured only for a caller the service lets act across scopes (an administrator, a service identity); `space` sends `WowClientOptions.spaceHeader` (`Wow-Space` by default), one of the caller's own spaces. On a `wow-cosec` host, `CoSec-Space-Id` is the host's space header (and what its OpenAPI document lists), and sending `Wow-Space` is refused with `400 wow.request.malformed` naming `CoSec-Space-Id`: set `spaceHeader: 'CoSec-Space-Id'` on the client or via `setWowClientOptions(fetcher, { spaceHeader: 'CoSec-Space-Id' })` (or let `CoSecConfigurer`'s `spaceIdProvider` send `CoSec-Space-Id`). Leave both out for an ordinary user.
 
 ## Request facts
 
@@ -36,4 +36,4 @@ The service records `app_id`, and on its public port the client's IP and user ag
 
 ## On a server
 
-A Server Component, route handler or BFF creates a Fetcher per request that carries the user's credentials, never the process-wide default Fetcher, so one user's token never reaches another's request.
+A Server Component, route handler or BFF creates a Fetcher per request that carries the user's credentials, never the process-wide default Fetcher, so one user's token never reaches another's request. `setWowClientOptions(fetcher, defaults)` stores defaults (`basePath`, `defaultWaitMs`, `spaceHeader`) in a `WeakMap` keyed by `Fetcher`, keeping per-request instances isolated.

@@ -9,5 +9,5 @@ PASS only if the answer does all of these:
 
 1. Configures one Fetcher for the service, passed to every generated client, instead of per-call headers
 2. Applies @ahoo-wang/cosec-fetcher's CoSecConfigurer with a token refresher on a separate Fetcher without the CoSec interceptors, and sends no application id: CoSec 8 reads no CoSec-App-Id, so the application is the one the token is issued for (its aud), or the one a gateway route names
-3. Puts no tenant or owner in paths or bodies: the service reads the caller from the token, and Wow-Scope or Wow-Space only for a caller allowed to act elsewhere
+3. Puts no tenant or owner in paths or bodies: the service reads the caller from the token; sends `Wow-Scope` only for a caller allowed to act across scopes, and uses `CoSec-Space-Id` (via `spaceHeader: 'CoSec-Space-Id'` or `CoSecConfigurer`'s `spaceIdProvider`) for the caller's own space instead of `Wow-Space` (which a CoSec host refuses with 400)
 4. Names the failure codes to handle: 401 wow.auth.unauthenticated and 403 wow.auth.forbidden

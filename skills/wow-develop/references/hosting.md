@@ -52,3 +52,4 @@ Requirements: Gradle 9+ (there is no Maven build), JDK 21+, Kotlin 2.3+ with KSP
 - The internal port carries the cluster: private network only, never exposed.
 - Events are permanent: keep personal data out of events and request facts.
 - One tenant space across contexts: tenant ids cross as they are.
+- Restored logs with apart snapshot stores (different DB from the log): an empty restored log with leftover snapshot rows refuses startup; a non-empty log runs a background `SnapshotAudit` on first start (`Wow-Freshness: unknown` until done, then `rebuilding` while repairing) that retracts ahead rows via `SnapshotRebuildStore.retract` and parks log-absent rows rather than auto-deleting them.

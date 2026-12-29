@@ -26,21 +26,25 @@ export function PaidOrders({ client, page }: { client: OrderSnapshotQueryClient;
 - Pass the client's fields type as the second type argument: TypeScript does not infer it from `execute` once the first is written.
 - Hand the options on and a newer query, `abort()`, `reset()` or an unmount cancels the request; pass a method through an arrow function, or it loses its `this`.
 - Create the client once, outside the component or memoized; never build one inside `execute`.
-- `requestOptions` adds the scope, the space or headers to every run; a change by content runs the query again, so keep header values stable across renders.
+- `requestOptions` (`Omit<O, 'signal' | 'onFreshness'>`) adds the scope, the space or headers to every run; a change by content runs the query again, so keep header values stable across renders.
+- Query hooks take `QueryHookOptions` (`autoExecute?`, `execute`, `initialQuery?`, `onError?`, `onSuccess?`, `query?`, `requestOptions?`) and return `QueryHookReturn` (`abort`, `error`, `execute`, `getQuery`, `loading`, `problem`, `reset`, `result`, `setQuery`, `status`: `'idle' | 'loading' | 'success' | 'error'`).
+- `useSingleQuery` keeps `R | undefined` as `result`, `useCountQuery` keeps `CountResult` (`{ count, exact }`), `usePagedQuery` keeps `PagedList<R>` (`{ list, total, exact }`), `useListQuery` keeps `ListResult<R>` (`{ list, limited }`), and `useAggregateQuery` keeps `AggregationResult<ROW>` (`{ rows }`).
 - `error` is an `Error`, a `WowProblemError` (`code`, `status`, `retryAfterMs`) when the service answered with a problem; `problem` is that error's RFC 9457 body (`code`, `status`, `detail`, `violations`), else `undefined`. An `AbortError` the run's own signal did not cause is a failure, not an abort.
 - A change of `query` or `requestOptions` aborts the request in flight, `autoExecute` or not; a cursor hook's `hasMore` is false while its controlled query is `undefined`.
 
 ## Cursor pages and aggregations
 
-`useCursorQuery` owns the cursor: its query has none, `execute: (query, options) => client.cursor(query, options)` receives the cursor of each page, and it returns `items` (every page read), `hasMore` and `fetchNext()`. `useListQuery` keeps the `ListResult` (`{ list, limited }`) of `client.list` as `result`, and `useAggregateQuery` keeps the `AggregationResult` (`{ rows }`) of `client.aggregate` as `result`.
+`useCursorQuery` owns the cursor: its query has none (`Omit<CursorQuery<FIELDS>, 'cursor'>`), `execute: (query, options) => client.cursor(query, options)` receives `Q & { cursor: string | null }` for each page, and it returns `{ abort, error, execute, fetchNext, getQuery, hasMore, items, loading, problem, reset, setQuery, status }` (no `result`; `items` holds every page read).
 
 ## Streams
 
-`useStreamQuery` takes `execute: (query, options) => client.streamRows(query, options)` and returns `items`, `done` and `position`, the last record's position. To resume after a remount, save `position` and pass `requestOptions: { resume: { lastEventId: saved } }`.
+`useStreamQuery` takes `execute: StreamExecutor<Q, R>` (`(query, options: StreamOptions & { readonly signal: AbortSignal }) => Promise<ReadableStream<Positioned<R>>>`, matching `client.streamRows(query, options)`) and returns `{ abort, done, error, execute, getQuery, items, loading, position, problem, reset, setQuery, status }` (no `result`). To resume after a remount, save `position` and pass `requestOptions: { resume: { lastEventId: saved } }`.
 
 ## Datasets and descriptors
 
-A dataset has no generated client: `const sales = new DatasetClient(options).dataset('eshop-ordering', 'sales')`, created once, then `execute: (query, options) => sales.paged(query, options)`. `useDatasets(datasetClient, options?)` lists available datasets and prepares a `readyClient`, and `useQueryDescriptor(queryClient, options?)` reads a model's capability descriptor.
+A dataset has no generated client: `const sales = new DatasetClient(options).dataset('eshop-ordering', 'sales')`, created once, then `execute: (query, options) => sales.paged(query, options)`.
+- `useDatasets(client: DatasetClient | null | undefined, options?: { enabled?, key?, requestOptions?: Omit<RequestOptions, 'signal'>, tag? })` returns `{ datasets, error, loading, missing, problem, reload, version }`.
+- `useQueryDescriptor(client: QueryModelClient<R, FIELDS> | null | undefined, options?: { enabled?, key?, requestOptions?: Omit<RequestOptions, 'signal'> })` returns `{ descriptor, error, loading, problem, readyClient, reload, version }` — use `readyClient` when passing the described model to a query hook.
 
 ## Gaps
 

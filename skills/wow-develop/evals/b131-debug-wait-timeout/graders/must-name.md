@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: 'wow.wait.timeout'
+pattern: 'wow\.wait\.timeout'
 match: contains
 target: last_message
 ---

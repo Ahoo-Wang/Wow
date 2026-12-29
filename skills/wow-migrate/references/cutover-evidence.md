@@ -2,7 +2,7 @@
 
 The job: move traffic from a 9.x service to its V10 service with the history intact, and keep a way back that is real. 9.x and V10 never write the same data at once: there is no mixed-version protocol between them.
 
-**Offline is the default**: stop 9.x's writes, import everything, compare, write the snapshots, which stamps the imported streams with their access attributes, and start V10. It has the fewest steps and the least that can go wrong, and most 9.x systems import within a maintenance window; the rehearsal's timing proves whether this one does. **Online is the option** for a system whose import does not fit a window it can stop for: 9.x keeps serving while the data is imported and followed, V10 waits on standby, and the write stop shrinks to a final pass. Choose by the rehearsal's measured import time against the stop the business accepts, and record the choice. Every step below needs the authorization of its own scope: rehearsal writes, production reads, production data writes, the traffic switch and the release are separate.
+**Offline is the default**: stop 9.x writes, import everything, compare, write snapshots (stamping imported streams with access attributes), and start V10. Most 9.x systems fit a maintenance window; rehearsal timings decide. **Online is the option** when the import exceeds the acceptable write stop: 9.x keeps serving while `tail` follows it, V10 waits on standby, and the stop shrinks to a final pass. Record the choice. Each scope requires its own authorization: rehearsal writes, production reads, production data writes, traffic switch, and release.
 
 ## Inventory before any write
 
@@ -37,27 +37,27 @@ Rolling back after V10 has written needs every stream V10 wrote to have a 9.x fo
 
 - **An event whose V10 revision moved past the map's `toRevision`**: the V10 class was upgraded (`@Upgrade`) beyond the shape 9.x stored, often at the migration itself (a 9.x `OrderCreated` imported as revision 1 that V10 writes as revision 2). Every stream V10 appends with the new revision has no way back to 9.x: a new order created in V10 blocks the rollback.
 - **An event or aggregate V10 added** that no single 9.x aggregate uniquely maps to (many-to-one merged aggregates included), or **a decimal exceeding BSON `Decimal128` precision** (>34 significant digits or exponent outside `[-6176, 6111]`).
-- **`wow.schedule.ScheduleSet` and `wow.schedule.ScheduleCancelled` in an aggregate's stream**: no Manifest lists Wow's own events; check each aggregate's Manifest entry for `schedules` (streams of `<context>.schedule` for `@OnSchedule` jobs stay in V10 and do not block `export`).
-- **A deletion or restore the map has no entry for**, when 9.x stored none so `draft-map` had nothing to map: map `default_aggregate_deleted` and `default_aggregate_recovered` before the import anyway (`check` only warns).
+- **`wow.schedule.ScheduleSet` and `wow.schedule.ScheduleCancelled` in an aggregate's stream**: no Manifest lists Wow's own events; check each aggregate's Manifest `schedules` (`<context>.schedule` streams for `@OnSchedule` jobs stay in V10 and do not block `export`).
+- **An unmapped deletion or restore** (when 9.x stored none so `draft-map` skipped it): map `default_aggregate_deleted` and `default_aggregate_recovered` before import (`check` only warns).
 
-Each such type, once V10 writes it in production, makes the export refuse: the first such write is **the end of the rollback window**, and the cut-over plan names it as such. Either accept that the cut-over is one-way from that write, or keep those shapes and types out of the first V10 release until the window has closed. It is the user's decision; record it.
+Once V10 writes any such type in production, `export` refuses: that first write is **the end of the rollback window**. Either accept a one-way cut-over from it or defer those types until the window closes; record the user's decision.
 
-A reserved key closes no window but is checked at the same time: V10 stores a key as its digest alone, and 9.x prepares a key by its text. For each namespace of the map's `reservations`, and each one V10 added, name the event or the state field that holds the key's text. Where none does, a rollback after V10 writes loses the keys V10 reserved, and 9.x accepts a second owner of each: report it to the user beside the list above.
+A reserved key closes no window, but V10 stores only its digest while 9.x prepares by text. For each namespace in `reservations` (and any V10 added), name the event or state field holding its text; otherwise rollback after V10 writes loses those keys and 9.x allows duplicate owners. Report gaps beside the list above.
 
 ## The offline switch (default)
 
-1. **Announce the window; stop 9.x's writes.** Stop ingress to the 9.x services, external command producers included, and drain their command queues. **Then drain the events:** wait until no 9.x consumer group of the service has any `LAG` (`kafka-consumer-groups --describe`), and look again until a pass finds none, since a saga's command makes new events. Only then stop the 9.x nodes, and the compensation service with them. V10's sagas and reactors pass over the imported history, so an event a 9.x consumer had not handled at the stop is handled by no one, and neither `compare` nor any V10 metric shows it. Check that no 9.x writer is left (the inventory), and that in-flight work meets the agreed gate.
-2. **Take and verify the backup** of the 9.x stores.
-3. **Import:** `check`, then `import` (the streams, then the reservations and the unresolved executions; resumable from its checkpoint if it stops).
-4. **Gate:** `compare` shows only the signed-off kinds; no unexplained `UNRESOLVED` key or execution. Otherwise stop here and restart 9.x: V10 has written nothing. The next window runs these steps again over the same target and checkpoint: `import` brings in the streams 9.x committed since; it does not walk the reserved keys and the executions again, so a service that has either plans that window for `import --restart`, or, where the commit-time index may be created, for `tail --once` then `import --final`.
-5. **Prepare the read side:** `snapshot`, which also stamps the imported streams with their access attributes, inside the write stop.
-6. **Start the V10 services** against the production target and probe the critical paths: a command on a migrated aggregate, a read, a query, a subscription, the ops service's parked entries. From this start on V10 writes (its jobs, retries of imported executions, and probe commands), so rolling back from here uses the second path (`export`) below, not a plain restart of 9.x.
-7. **Move the external consumers** of the 9.x bus to the V10 Kafka Sink.
-8. **Check that nothing is left to stamp** where an access policy, or an owner or a space, reads the `events` model: `wow.access.walk.pending` 0 for every type, as `snapshot` leaves it (`data.md`). A type it did not finish is walked by the V10 nodes, and those events queries leave its streams out until then; nothing else waits for it.
-9. **Switch traffic to V10**, the external command producers with it, **remove `wow.node.standby=true` from deployment configuration** (so new or restarted pods do not come up on standby refusing commands with 503 `wow.node.standby`), and then scale V10 out. Keep 9.x stopped, not deleted.
-10. **Observe** the agreed signals: errors and problem codes, latency, command waits, subscription lag and parked aggregates, and the consumers. The rollback decision is taken on them.
+1. **Stop 9.x writes and drain events.** Stop ingress and external command producers; drain command queues. Wait until every 9.x consumer group reports zero `LAG` (`kafka-consumer-groups --describe`) on repeated passes (a saga's command emits new events). Only then stop 9.x nodes and the compensation service: V10 sagas/reactors skip imported history, so unhandled 9.x events are silently lost. Confirm no writer remains and in-flight work meets the gate.
+2. **Back up and verify** the 9.x stores.
+3. **Import:** `check`, then `import` (streams, reservations, unresolved executions; resumable from checkpoint).
+4. **Gate:** `compare` shows only signed-off kinds and no unexplained `UNRESOLVED` key/execution. Otherwise stop and restart 9.x (V10 has written nothing). On the next window over the same target/checkpoint, `import` fetches new streams only; if reservations or executions exist, run `import --restart`, or `tail --once` then `import --final` (if the commit-time index exists).
+5. **Prepare reads:** `snapshot` (also stamps access attributes) inside the write stop.
+6. **Start V10 and probe** against production: a command on a migrated aggregate, read, query, subscription, and ops parked entries. From here on V10 writes (jobs, retries, probe commands), so rollback requires `export`, not a plain 9.x restart.
+7. **Move external consumers** of the 9.x bus to the V10 Kafka Sink.
+8. **Confirm stamping** where an access policy, owner, or space filters `events` queries: `wow.access.walk.pending` is `0` per type (`data.md`). Unfinished types are walked by V10 nodes and omitted from those events queries until complete.
+9. **Switch traffic** to V10 (external command producers included), **remove `wow.node.standby=true`** from deployment config (so restarted/new pods do not refuse commands with 503 `wow.node.standby`), then scale V10 out. Keep 9.x stopped, not deleted.
+10. **Observe** errors/problem codes, latency, command waits, subscription lag, parked aggregates, and consumers.
 
-No `tail`, no standby and no final pass: they exist only to shorten the stop, and offline does not need them.
+No `tail`, standby, or final pass is needed for offline.
 
 ## The online switch (option, for large systems)
 
@@ -65,22 +65,22 @@ Use it only when the rehearsal shows the full import does not fit the stop the b
 
 ### The dual-run window
 
-From the first import until the switch, 9.x serves and V10 waits on standby. Start every V10 node with `wow.node.standby=true` against the production target: it serves state reads and queries of what the import writes, refuses every command with 503 `wow.node.standby` (Wow's clients treat it as retryable), and joins no lease or topic group, so it runs no subscription, retries no parked entry and runs no job, timer or snapshot maintenance. The read side can be checked against production data before the switch, and V10 commits nothing of its own: as it starts it creates its tables or collections and its topics, and claims its snapshot tables. A standby node reports ready: `/actuator/health/readiness` is `UP`, its lease groups and topics marked `standby` rather than `DOWN`, so the load balancer can send it reads during the dual-run (traffic stays on 9.x until the switch decides otherwise). `GET /wow/node/standby` on a node's internal port says whether it is on standby.
+From first import until switch, 9.x serves and V10 waits on standby (`wow.node.standby=true`): it serves state reads/queries, refuses commands with retryable 503 `wow.node.standby`, joins no lease/topic group, and runs no subscriptions, retries, jobs, timers, or snapshot maintenance. On startup it creates its tables/collections/topics and claims snapshot tables, reporting readiness `UP` (lease groups/topics marked `standby`). Check mode with `GET /wow/node/standby` on the internal port.
 
 ### The switch
 
 1. **Announce the window; stop 9.x's writes** as offline does: ingress, command queues, then every 9.x consumer group's `LAG` at zero before the 9.x nodes and the compensation service stop. `tail` copies the streams, not the work 9.x's consumers still owe. Check that no 9.x writer is left (the inventory), and that in-flight work meets the agreed gate.
 2. **Take and verify the final backup** of the 9.x stores.
 3. **Final pass**, then `compare` and `snapshot`:
-   - Stop the continuous `tail` process first so it releases its checkpoint lock, then run **`import --final`** when `tail` followed 9.x continuously until it stopped (pass `--overwrite-compensation` only if intentionally replacing V10 ledger state). It first checks that every mapped aggregate's full import completed and that its tail's last pass ended within `final.maxTailAgeMillis` (10 minutes by default) of the command's start; otherwise it writes nothing, says why and exits `1`, and the final pass is `import --restart`. It then runs one tail pass from the checkpoint, reading again `final.lookbackMillis` before it (60 s by default; size it as twice the larger of the 9.x nodes' clock skew and the slowest 9.x commit latency), then the reservations and the unresolved executions again. Its cost is what 9.x committed since the tail last read.
-   - **`import --restart`** when the tail did not run continuously: the complete pass over every instance, as long as the whole history (half the write stop of a 50,000-order rehearsal).
+   - Stop continuous `tail` first to release its checkpoint lock, then run **`import --final`** (pass `--overwrite-compensation` only if intentionally replacing V10 ledger state). It requires every mapped aggregate's full import to be complete and its last tail pass within `final.maxTailAgeMillis` (10 min default), else exits `1` writing nothing (fall back to `import --restart`). It re-reads `final.lookbackMillis` (60 s default; size as twice max(clock skew, slowest 9.x commit)) before the checkpoint, then reservations and unresolved executions.
+   - Run **`import --restart`** when tail did not run continuously (full pass over every instance).
 4. **Gate:** `compare` shows only the signed-off kinds, whichever pass ran; no unexplained `UNRESOLVED` key or execution. Otherwise stop here and go back to 9.x: the V10 nodes are still on standby and have committed nothing.
 5. **Probe the standby nodes** against the production target: reads and queries of migrated aggregates, the ops service's parked entries.
 6. **Move the external consumers** of the 9.x bus to the V10 Kafka Sink.
-7. **Activate every V10 node:** `POST /wow/node/activate` on each node's internal port, naming the node's service in `Wow-Service`, with a body `{"by": "<operator>", "reason": "<why>"}` (`by` is required: without it the node answers 400). The node admits commands from when it starts to join its groups (`NodeLifecycle.activate`), not at the end, then starts the rest of its work; the activation ends the write stop. So a node whose activation failed may already have committed: run `export --dry-run` before V10 is taken as unwritten. A subscription that starts at the end of its stream starts where the stream ends at the activation. Each activation is recorded in the node's process and its log alone (node, time, operator, reason) and returned by `GET /wow/node/standby` (also naming the service in `Wow-Service`); check every node reports it, and keep the answers for the report. An activation that fails stops the node: start it again on standby, find the cause in its log, and activate it before the switch; a node that is not on standby treats an activation as a no-op.
-8. **Check that nothing is left to stamp**, as offline does; a walk `snapshot` left starts at the activation.
-9. **Switch traffic to V10**, the external command producers with it. Once every node answers `standby: false`, take `wow.node.standby` out of the configuration, and only then scale V10 out: activation lives in the running process alone, so while the key stays set, any node added, redeployed, or restarted comes up on standby, reports ready, and refuses every command (503 `wow.node.standby`) until activated (do not remove it earlier, or a restarting unactivated node starts active on its own). Keep 9.x stopped, not deleted.
-10. **Observe** as offline does.
+7. **Activate every V10 node:** `POST /wow/node/activate` (internal port, `Wow-Service` header, body `{"by": "<operator>", "reason": "<why>"}`; missing `by` returns 400). Activation admits commands from when group join starts (`NodeLifecycle.activate`), ending the write stop—so run `export --dry-run` before assuming a failed activation wrote nothing. Activation is recorded in process/log only and returned by `GET /wow/node/standby` (`Wow-Service`); verify every node. A failed activation stops the node (restart on standby, diagnose, retry). Activating a non-standby node is a no-op.
+8. **Confirm stamping**, as offline; any pending walk starts at activation.
+9. **Switch traffic** (external command producers included). Only after every node reports `standby: false`, remove `wow.node.standby` from config, then scale V10 out (while set, restarted/new pods boot on standby refusing commands with 503; removing it early lets unactivated restarts go active). Keep 9.x stopped, not deleted.
+10. **Observe** as offline.
 
 ## External command producers
 
@@ -115,22 +115,22 @@ Two paths, never confused:
 
 ## Once the cut-over is final: delete the 9.x keys
 
-`migrate-data` records the 9.x keys it imports as their text, email addresses and user names among them, to converge with a 9.x that still runs. V10 itself holds only digests. Once no `import` will run again and the rollback window is closed, have the owner of the data delete what holds them, which needs its own authorization, and do not report the cut-over complete before:
+`migrate-data` stores imported 9.x keys as text (emails, usernames) to converge with a running 9.x; V10 stores only digests. Once no `import` will run again and the rollback window closes, delete (with authorization):
 
-- a file checkpoint: the checkpoint file, `<checkpoint>.reservations.jsonl` beside it, and what a stopped run left of either (`<checkpoint>.*.tmp`), on every machine the tool ran on;
-- a checkpoint in the target: `wow_migrate_checkpoint` and `wow_migrate_imported_key` in the V10 database, which every later backup copies;
-- the tool's saved output, whose `UNRESOLVED`, `RELEASED` and `DIFFERS` lines name keys.
+- file checkpoints: checkpoint file, `<checkpoint>.reservations.jsonl`, and any `<checkpoint>.*.tmp` on every runner machine;
+- target checkpoints: `wow_migrate_checkpoint` and `wow_migrate_imported_key` in the V10 database (copied into later backups);
+- saved tool output containing `UNRESOLVED`, `RELEASED`, or `DIFFERS` lines naming keys.
 
 ## An estate of services
 
 9.x services that consume each other's events, send each other commands, call each other's Wow routes or share api jars cut over together: V10 reads no 9.x topic, 9.x reads no V10 stream (no 9.x-format sink), Wow routes change, and no module mixes 9.x and V10 api jars. The site's Cut Over page, section *Cut over an estate*, is the procedure; check it at the pinned target. What the agent must not miss:
 
-- **Find the estate** from each service's `runtimeClasspath` and its api module's (other services' `*-api` jars, cycles), its 9.x processors, sagas and projections of other services' events, the commands and clients it uses, the services its configuration names, and the 9.x brokers' consumer groups (`kafka-consumer-groups --describe --all-groups`). Report the table of services and links; a link not checked is `MISSING EVIDENCE`.
-- **One write stop**, drained: stop ingress estate-wide, wait until no 9.x consumer group lags, then stop every 9.x node and compensation service; record the stop instant. Each service picks offline or online on its own; every `migrate-data` run (one per V10 log store) passes its own gate, and one failed gate sends the whole estate back to 9.x.
-- **Imported history reaches peers marked** (X-38): each appending pass records the cut-over (`CUTOVER` line; checkpoint rows `wow.migrate/<context>` / `cutover` in the target), and an activated service's transport sink publishes every record up to it with `imported: true`. A peer's saga or reactor passes over those records, its projection builds from them; nothing to configure. Size the published topics' retention for the whole history. Confirm the pinned target prints `CUTOVER`; an older one does not mark the history, and a cross-context saga then acts on all of it again: record it, and set those subscriptions' `start` to the write stop.
-- **V10 topics apart from 9.x topics**: a 9.x state topic and a V10 published stream share `wow.<context>.<aggregate>.state`; on a shared broker V10 needs `wow.kafka.topics.prefix`, else a V10 topic subscription stops at the first 9.x record (the read fails, logged with the topic and the prefix; nothing parks).
-- **Start every node on standby, activate together**, callees of synchronous calls first; switch traffic, front ends, gateways and external command producers with it, only once every node is active. Then take `wow.node.standby` out of every service's configuration (offline-imported services included) before any scales out or redeploys (the online switch, step 9).
-- **Roll back the whole estate or none**: every service's `export --dry-run` verdict must allow it, so the earliest window to close closes the estate's.
+- **Find the estate** from `runtimeClasspath` and api jars (other services' `*-api`, cycles), 9.x processors/sagas/projections of peer events, commands/clients, config, and broker consumer groups (`kafka-consumer-groups --describe --all-groups`). Report services and links; unchecked links are `MISSING EVIDENCE`.
+- **One drained write stop:** stop ingress estate-wide, wait for zero lag across all 9.x consumer groups, stop every 9.x node and compensation service, record the stop instant. Each service picks offline or online; every `migrate-data` run must pass its gate or the whole estate returns to 9.x.
+- **Imported history reaches peers marked** (`CUTOVER` line; target rows `wow.migrate/<context>` / `cutover`): an activated service's transport sink publishes records up to it with `imported: true`, so peer sagas/reactors skip them and projections build. Size topic retention for the full history. If an older target omits `CUTOVER`, set cross-context subscriptions' `start` to the write stop.
+- **Separate topics on shared brokers:** 9.x state topic and V10 published stream share `wow.<context>.<aggregate>.state`; set `wow.kafka.topics.prefix` so V10 subscriptions do not stall on 9.x records.
+- **Start on standby, activate together** (callees first), switch traffic/front-ends/gateways/external producers only once every node is active, then remove `wow.node.standby` from every service (offline-imported included) before scaling out or redeploying.
+- **All-or-none rollback:** every service's `export --dry-run` verdict must allow it; the earliest closed window closes the estate's.
 
 ## Report
 
