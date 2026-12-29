@@ -36,6 +36,8 @@ import {
   jvmTestJobs,
   LONG_RUNS,
   longRunsFor,
+  NIGHTLY_ACTOR,
+  nightlyRuns,
   PATROL,
   readExceptions,
   releaseKind,
@@ -1022,6 +1024,30 @@ test('the nightly refuses when a commit of main has waited two days for one to f
   requireNightly([ran(9)], commits.slice(2), NOW);
 });
 
+test('nightlyRuns filters completed workflow_dispatch runs client-side to github-actions[bot]', () => {
+  const botRun = {
+    head_sha: 'a',
+    conclusion: 'success',
+    actor: { login: NIGHTLY_ACTOR },
+  };
+  const humanRun = {
+    head_sha: 'b',
+    conclusion: 'success',
+    actor: { login: 'Ahoo-Wang' },
+  };
+  const spoofRun = {
+    head_sha: 'c',
+    conclusion: 'success',
+    actor: { login: `${NIGHTLY_ACTOR}-extra` },
+  };
+  const missingActor = { head_sha: 'd', conclusion: 'success' };
+  const nullActor = { head_sha: 'e', conclusion: 'success', actor: null };
+  assert.deepEqual(
+    nightlyRuns([humanRun, botRun, spoofRun, missingActor, nullActor, null]),
+    [botRun],
+  );
+});
+
 test('a long run is one with the default inputs: any other says so in its name, and no job of it is skipped', () => {
   for (const workflow of FOUR) {
     const text = repositoryFile(`.github/workflows/${workflow}`);
@@ -1141,7 +1167,7 @@ const IN_MILESTONE = 'issues?state=open&milestone=4&per_page=100';
 const BREAKING =
   'issues?state=closed&labels=breaking-change&since=2027-01-01T00%3A00%3A00Z&per_page=100';
 const NIGHTLY =
-  'actions/runs?branch=main&event=workflow_dispatch&status=completed&actor=github-actions%5Bbot%5D&per_page=20';
+  'actions/runs?branch=main&event=workflow_dispatch&status=completed&per_page=100';
 const JOBS = `actions/runs/100/jobs?per_page=${JOBS_PER_PAGE}`;
 const DRAFT_ADVISORIES = 'security-advisories?state=draft&per_page=100';
 const TRIAGE_ADVISORIES = 'security-advisories?state=triage&per_page=100';
@@ -1211,7 +1237,15 @@ function release(
     [`releases/tags/v${version}`]: { body: '## Breaking\n\nNone.' },
     [BREAKING]: [],
     [PATROLS]: [patrolled(3)],
-    [NIGHTLY]: { workflow_runs: [{ head_sha: sha, conclusion: 'failure' }] },
+    [NIGHTLY]: {
+      workflow_runs: [
+        {
+          head_sha: sha,
+          conclusion: 'failure',
+          actor: { login: NIGHTLY_ACTOR },
+        },
+      ],
+    },
     [READ_THROUGHS]: [record(3, { title: `Read-through: ${version}` })],
     [VIOLATIONS]: [{ number: 3, state: 'closed' }],
     'issues/9899': { number: 9899, state: 'closed' },
@@ -1637,6 +1671,37 @@ test('a question or a start that fails once does not end the wait', async () => 
     /:\n- no answer about the start of soak\.yml \(HTTP 403\); re-run this job.*$/,
   );
   assert.equal(never.started.length, 4);
+});
+
+test('admit filters main workflow_dispatch runs by github-actions[bot] client-side', async () => {
+  const humanOnly = release('10.1.0');
+  humanOnly.github[NIGHTLY] = {
+    workflow_runs: [
+      {
+        head_sha: humanOnly.sha,
+        conclusion: 'success',
+        actor: { login: 'Ahoo-Wang' },
+      },
+    ],
+  };
+  assert.match(await refusalOf(humanOnly), /no nightly run has finished/);
+
+  const botBehindHuman = release('10.1.0');
+  botBehindHuman.github[NIGHTLY] = {
+    workflow_runs: [
+      {
+        head_sha: botBehindHuman.sha,
+        conclusion: 'success',
+        actor: { login: 'Ahoo-Wang' },
+      },
+      {
+        head_sha: botBehindHuman.sha,
+        conclusion: 'success',
+        actor: { login: NIGHTLY_ACTOR },
+      },
+    ],
+  };
+  await botBehindHuman.admit();
 });
 
 test('a dry run says what the release would lack, and starts and waits for nothing', async () => {
