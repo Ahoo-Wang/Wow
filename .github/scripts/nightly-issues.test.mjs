@@ -121,6 +121,7 @@ function world({
   hung = [],
   issues = [],
   comments = [],
+  events = [],
   tip = SHA,
 }) {
   const given = new Set([
@@ -154,6 +155,8 @@ function world({
     const [, second, id, , attempt] = pathname.split('/').slice(4);
     if (pathname.endsWith('/comments'))
       return Array.isArray(comments) ? comments : (comments[second] ?? []);
+    if (pathname.endsWith('/events'))
+      return Array.isArray(events) ? events : (events[second] ?? []);
     if (pathname.endsWith('/issues'))
       return issues.filter(
         ({ labels }) =>
@@ -1670,4 +1673,374 @@ test('nightly-issues.yml runs both scripts, with what each may read and write', 
       'pull-requests: read',
     ],
   );
+});
+
+test('closed writer link reopens, human reopen needs new cause, flake checks, pagination dedup, ReDoS, cross-issue run link, old nightly ci.yml, nested Gradle', async () => {
+  // A writer's link on a closed issue without a Cause explaining it must reopen and comment
+  for (const [what, about] of [
+    [
+      'closed test issue',
+      {
+        runs: [ci()],
+        jobs: { 1: [[HOST]] },
+        logs: { [HOST.name]: A },
+        issues: [
+          closed('2026-12-25T00:00:00Z', {
+            title: 'Failing test: ATest > a',
+            updated_at: '2026-12-29T00:00:00Z',
+          }),
+        ],
+        comments: [
+          comment(`Failed again: ${jobUrl(1)}`, {
+            created_at: '2026-12-29T00:00:00Z',
+          }),
+        ],
+      },
+    ],
+    [
+      'closed nightly issue',
+      {
+        ...SOAK,
+        issues: [
+          closed('2026-12-25T00:00:00Z', {
+            updated_at: '2026-12-29T00:00:00Z',
+          }),
+        ],
+        comments: [
+          comment(`Failed again: ${jobUrl(1)}`, {
+            created_at: '2026-12-29T00:00:00Z',
+          }),
+        ],
+      },
+    ],
+    [
+      'closed issue of another title linked by writer',
+      {
+        runs: [ci()],
+        jobs: { 1: [[HOST]] },
+        logs: { [HOST.name]: A },
+        issues: [
+          closed('2026-12-25T00:00:00Z', {
+            title: 'Flaky ATest',
+            body: 'Old report.',
+            updated_at: '2026-12-29T00:00:00Z',
+          }),
+        ],
+        comments: [
+          comment(`Seen in ${jobUrl(1)}`, {
+            created_at: '2026-12-29T00:00:00Z',
+          }),
+        ],
+      },
+    ],
+  ])
+    assert.deepEqual(await done(about), ['reopen 5', 'comment 5'], what);
+
+  // Issue closed by `Fixes #` (no bot closing comment) and reopened by a person stays open until a newer Cause
+  const humanReopened = issue({
+    state_reason: 'reopened',
+    comments: 2,
+    body: 'Opened earlier.',
+  });
+  const reopenEvents = [
+    {
+      event: 'reopened',
+      actor: PERSON,
+      created_at: '2026-12-29T03:00:00Z',
+    },
+  ];
+  assert.deepEqual(
+    await done({
+      issues: [humanReopened],
+      comments: [
+        comment('Cause: fixed by #100.', {
+          created_at: '2026-12-21T00:00:00Z',
+        }),
+        comment('Still happens.', { created_at: '2026-12-29T03:01:00Z' }),
+      ],
+      events: reopenEvents,
+    }),
+    [],
+    'old Cause must not close a human-reopened issue',
+  );
+  assert.deepEqual(
+    await done({
+      issues: [humanReopened],
+      comments: [
+        comment('Cause: fixed by #100.', {
+          created_at: '2026-12-21T00:00:00Z',
+        }),
+        comment('Cause: second fix in #200.', {
+          created_at: '2026-12-29T04:00:00Z',
+        }),
+      ],
+      events: reopenEvents,
+    }),
+    ['close 5'],
+    'Cause newer than human reopen closes the issue',
+  );
+  // Bot-authored reopen event must not override a Cause newer than the failure timestamp
+  assert.deepEqual(
+    await done({
+      issues: [humanReopened],
+      comments: [
+        comment('Cause: fixed by #100.', {
+          created_at: '2026-12-28T20:00:00Z',
+        }),
+        reported(1, FAILED_AT, { created_at: '2026-12-29T01:30:00Z' }),
+      ],
+      events: [
+        {
+          event: 'reopened',
+          actor: BOT,
+          created_at: '2026-12-29T01:29:59Z',
+        },
+      ],
+    }),
+    ['close 5'],
+    'bot reopen event does not invalidate a Cause newer than the failure',
+  );
+
+  // reportedUntil handles null body safely
+  assert.deepEqual(
+    await done({
+      issues: [issue()],
+      comments: [report(null, { created_at: '2026-12-28T19:30:00Z' }), CAUSE],
+    }),
+    ['close 5'],
+    'null bot comment body does not throw in reportedUntil',
+  );
+
+  // More than 10 job-less pushes between green run and second failure must not hide red-green-red-green flake
+  const filler = Array.from({ length: 12 }, (_, i) =>
+    ci({
+      id: 20 + i,
+      head_sha: `fill-${i}`,
+      conclusion: 'success',
+      created_at: `2026-12-28T${String(20 + Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 10 + 1).padStart(2, '0')}:00Z`,
+    }),
+  );
+  assert.deepEqual(
+    await done({
+      runs: [
+        ci({
+          id: 1,
+          head_sha: 's1',
+          created_at: '2026-12-28T18:00:00Z',
+        }),
+        ci({
+          id: 2,
+          head_sha: 's2',
+          conclusion: 'success',
+          created_at: '2026-12-28T19:00:00Z',
+        }),
+        ...filler,
+        ci({
+          id: 3,
+          head_sha: 's3',
+          created_at: '2026-12-29T01:00:00Z',
+        }),
+        ci({
+          id: 4,
+          head_sha: 's4',
+          conclusion: 'success',
+          created_at: '2026-12-29T02:00:00Z',
+        }),
+      ],
+      jobs: {
+        1: [[HOST]],
+        2: [[PASSED]],
+        ...Object.fromEntries(
+          filler.map(({ id }) => [id, [[job('Lint', 'success')]]]),
+        ),
+        3: [[HOST]],
+        4: [[PASSED]],
+      },
+      logs: { [HOST.name]: A },
+    }),
+    ['create Failing test: ATest > a'],
+    'cap in between-failures check fails closed so flake is reported',
+  );
+
+  // Same-commit rerun pass or same-commit green main run proves a flake
+  for (const [what, runs, jobs] of [
+    [
+      'push A fails att 1 & passes att 2, push C fails, push D passes',
+      [
+        ci({
+          id: 1,
+          head_sha: 's1',
+          conclusion: 'success',
+          run_attempt: 2,
+          created_at: '2026-12-28T18:00:00Z',
+        }),
+        ci({ id: 2, head_sha: 's2', created_at: '2026-12-28T20:00:00Z' }),
+        ci({
+          id: 3,
+          head_sha: 's3',
+          conclusion: 'success',
+          created_at: '2026-12-28T21:00:00Z',
+        }),
+      ],
+      { 1: [[HOST], [PASSED]], 2: [[HOST]], 3: [[PASSED]] },
+    ],
+    [
+      'push A fails, manual dispatch A passes, push C fails, push D passes',
+      [
+        ci({ id: 1, head_sha: 's1', created_at: '2026-12-28T18:00:00Z' }),
+        ci({
+          id: 2,
+          event: 'workflow_dispatch',
+          actor: PERSON,
+          head_sha: 's1',
+          conclusion: 'success',
+          created_at: '2026-12-28T19:00:00Z',
+        }),
+        ci({ id: 3, head_sha: 's2', created_at: '2026-12-28T20:00:00Z' }),
+        ci({
+          id: 4,
+          head_sha: 's3',
+          conclusion: 'success',
+          created_at: '2026-12-28T21:00:00Z',
+        }),
+      ],
+      { 1: [[HOST]], 2: [[PASSED]], 3: [[HOST]], 4: [[PASSED]] },
+    ],
+    [
+      'push sha1 fails, push sha2 passes, manual dispatch sha2 fails, push sha3 passes',
+      [
+        ci({
+          id: 99,
+          event: 'workflow_dispatch',
+          head_sha: SHA,
+          conclusion: 'success',
+          created_at: NIGHT,
+        }),
+        ci({ id: 1, head_sha: 's1', created_at: '2026-12-28T18:00:00Z' }),
+        ci({
+          id: 2,
+          head_sha: 's2',
+          conclusion: 'success',
+          created_at: '2026-12-28T19:00:00Z',
+        }),
+        ci({
+          id: 3,
+          event: 'workflow_dispatch',
+          actor: PERSON,
+          head_sha: 's2',
+          created_at: '2026-12-28T20:00:00Z',
+        }),
+        ci({
+          id: 4,
+          head_sha: 's3',
+          conclusion: 'success',
+          created_at: '2026-12-28T21:00:00Z',
+        }),
+      ],
+      {
+        99: [[job('Lint', 'success')]],
+        1: [[HOST]],
+        2: [[PASSED]],
+        3: [[HOST]],
+        4: [[PASSED]],
+      },
+    ],
+  ])
+    assert.deepEqual(
+      await done({ runs, jobs, logs: { [HOST.name]: A } }),
+      ['create Failing test: ATest > a'],
+      what,
+    );
+
+  // Paginated ci.yml run repeated across page boundaries is reported once
+  const dupWorld = world({
+    runs: [ci()],
+    jobs: { 1: [[HOST]] },
+    logs: { [HOST.name]: A },
+  });
+  const dupWrites = [];
+  await sweep({
+    gh: (...args) => {
+      if (args[0] === 'issue') {
+        dupWrites.push(args.slice(1));
+        return '';
+      }
+      if (args[0] === 'label') return '';
+      if (args.includes('--slurp') && args.at(-1).includes('event=push')) {
+        const page = JSON.parse(dupWorld.gh(...args))[0];
+        return JSON.stringify([page, page]);
+      }
+      return dupWorld.gh(...args);
+    },
+    now: NOW,
+    log: () => {},
+  });
+  assert.equal(dupWrites.length, 1);
+  assert.equal(
+    dupWrites[0][6].match(/^- \[Check \(host\)\]/gm)?.length,
+    1,
+    'duplicate run across pages must emit only one failure line',
+  );
+
+  // Bare run link on another Failing test issue must not hijack an unrelated test failure
+  assert.deepEqual(
+    await done({
+      runs: [ci()],
+      jobs: { 1: [[HOST]] },
+      logs: { [HOST.name]: A },
+      issues: [
+        issue({
+          number: 7,
+          title: 'Failing test: BTest > b',
+          body: 'BTest failed earlier.',
+        }),
+      ],
+      comments: {
+        7: [
+          comment(`Green for BTest in ${url(1)}`, {
+            created_at: '2026-12-29T00:00:00Z',
+          }),
+        ],
+      },
+    }),
+    ['create Failing test: ATest > a'],
+    'bare run link on another test issue must not swallow ATest',
+  );
+
+  // Red nightly ci.yml older than WINDOW naming a test falls back to Nightly: CI failed
+  assert.deepEqual(
+    await done({
+      runs: [
+        ci({
+          event: 'workflow_dispatch',
+          created_at: '2026-12-27T18:00:00Z',
+          updated_at: '2026-12-27T18:40:00Z',
+        }),
+      ],
+      jobs: { 1: [[HOST]] },
+      logs: { [HOST.name]: A },
+      tip: SHA,
+    }),
+    ['create Nightly: CI failed'],
+    'nightly ci.yml outside 36h window is still owned by Nightly: CI failed',
+  );
+
+  // ReDoS resistance, Playwright newline guard, nested Gradle class ending in (Type)
+  const start = performance.now();
+  const hostile = [
+    `${'FAIL  '.repeat(2000)}${'x.test.'.repeat(2000)} y`,
+    `${' '.repeat(32000)}1) a.spec.ts:1:1 › foo`,
+    `  1) [unclosed\nstill] › e2e/shop.spec.ts:12:3 › suite › test`,
+    'OrderTest > ship(Order) > rejects() FAILED',
+    ' FAIL  src/a.test.ts > prints FAIL  in output [ src/a.test.ts ]',
+  ].join('\n');
+  const parsed = failedTests(hostile);
+  assert.ok(
+    performance.now() - start < 200,
+    'hostile log lines must parse in linear time (<200ms)',
+  );
+  assert.deepEqual(parsed, [
+    'OrderTest > ship(Order) > rejects',
+    'src/a.test.ts > prints FAIL  in output',
+  ]);
 });

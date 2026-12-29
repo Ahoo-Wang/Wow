@@ -86,32 +86,99 @@ export function lastNight(now, workflow) {
   return FIRST_NIGHT + Math.floor(since / every) * every;
 }
 
-/** How each runner prints a test that failed, without what differs from run to run: parameters, rows, lines, browsers. */
-const FAILED_TESTS = [
-  // Gradle: Class > method(Parameters) > row FAILED. The types stand right
-  // behind the name, and the first is a class or a primitive.
-  /^(\w[^>\n]* > .+?)(?:(?<=\S)\((?:(?=[A-Z]|(?:boolean|byte|char|double|float|int|long|short)\b)[\w$.,<>?[\] ]*)?\)(?: > .+)?)? FAILED$/gm,
-  // Vitest, under pnpm or not: FAIL project (browser) file > describe > test.
-  // Only `[ file ]`, with its inner spaces, is dropped.
-  /^.*\bFAIL {2,}(?:.* )??(\S+\.(?:test|spec)\.\S+(?: > .+?)?)(?: \[ [^[\]\n]+ \])?$/gm,
-  // Playwright: 1) [project] › file:line:column › describe › test ─────
-  /^ *\d+\) (?:\[[^\]]+\] › )?(\S+?):\d+:\d+ › (.+?)[ ─]*$/gm,
-  // Node, in its summary: the file, then the test, indented when it is a subtest
-  /^test at (\S+?):\d+:\d+\n *✖ (.+?)(?: \([\d.]+ms\))?$/gm,
-];
+/** Maximum log line length parsed for test names, bounding regex work on hostile output. */
+const MAX_LOG_LINE = 2000;
+const GRADLE_PARAMS =
+  /(?<=\S)\((?:(?=[A-Z]|(?:boolean|byte|char|double|float|int|long|short)\b)[\w$.,<>?[\] ]*)?\)(?: > .+)?$/;
+const PLAYWRIGHT_TEST = /^\d+\) (?:\[[^\]\n]+\] › )?(\S+?):\d+:\d+ › (.+)$/;
+const NODE_AT = /^test at (\S+?):\d+:\d+$/;
+const NODE_FAIL = /^✖ (.+?)(?: \([\d.]+ms\))?$/;
+const VITEST_FILE = /^\S+\.(?:test|spec)\.\S+$/;
+
+function gradleFailed(line) {
+  if (!line.endsWith(' FAILED') || !/^\w/.test(line)) return undefined;
+  const body = line.slice(0, -' FAILED'.length);
+  const split = body.indexOf(' > ');
+  if (split < 0) return undefined;
+  // A trailing `()` marks a zero-arg method (including under a nested class whose
+  // display name ends in `(Type)`): strip only that suffix.
+  if (body.endsWith('()')) return body.slice(0, -2);
+  const rest = body.slice(split + 3).replace(GRADLE_PARAMS, '');
+  return `${body.slice(0, split)} > ${rest}`;
+}
+
+function vitestFailed(line) {
+  let at = -1;
+  for (
+    let i = line.indexOf('FAIL  ');
+    i >= 0;
+    i = line.indexOf('FAIL  ', i + 1)
+  ) {
+    if (i === 0 || !/\w/.test(line[i - 1])) {
+      at = i + 'FAIL  '.length;
+      break;
+    }
+  }
+  if (at < 0) return undefined;
+  const rest = line
+    .slice(at)
+    .trimStart()
+    .replace(/ \[ [^[\]\n]+ \]$/, '');
+  const [head, ...tail] = rest.split(' > ');
+  const file = head.trimEnd().split(/ +/).at(-1);
+  if (!file || !VITEST_FILE.test(file)) return undefined;
+  return [file, ...tail].join(' > ');
+}
+
+function playwrightFailed(line) {
+  const trimmed = line.trimStart().replace(/[ ─]+$/, '');
+  const match = PLAYWRIGHT_TEST.exec(trimmed);
+  return match
+    ? `${match[1]} > ${match[2].replaceAll(' › ', ' > ')}`
+    : undefined;
+}
 
 /** The names of the tests that failed, from a job's log: job, step and time before each line, a colour as it is or as `^[[31m`. */
 export function failedTests(log) {
-  const text = log
+  const raw = log
     // eslint-disable-next-line no-control-regex
     .replace(/(?:\u001b|\^\[)\[[\d;?]*[A-Za-z]|\r/g, '')
-    .replace(/^[^\t\n]*\t[^\t\n]*\t\uFEFF?\S+Z /gm, '');
-  const names = FAILED_TESTS.flatMap(pattern =>
-    [...text.matchAll(pattern)].map(([, ...parts]) =>
-      parts.filter(Boolean).join(' > ').replaceAll(' › ', ' > '),
-    ),
-  );
-  return [...new Set(names)];
+    .split('\n');
+  const lines = raw.map(line => {
+    const first = line.indexOf('\t');
+    const second = first >= 0 ? line.indexOf('\t', first + 1) : -1;
+    let text = line;
+    if (second >= 0) {
+      const after = line.slice(second + 1);
+      const stamp = /^\uFEFF?\S+Z /.exec(after);
+      if (stamp) text = after.slice(stamp[0].length);
+    }
+    return text.length > MAX_LOG_LINE ? '' : text;
+  });
+  const byRunner = [[], [], [], []];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line) continue;
+    const g = gradleFailed(line);
+    if (g) {
+      byRunner[0].push(g);
+      continue;
+    }
+    const v = vitestFailed(line);
+    if (v) {
+      byRunner[1].push(v);
+      continue;
+    }
+    const p = playwrightFailed(line);
+    if (p) {
+      byRunner[2].push(p);
+      continue;
+    }
+    const at = NODE_AT.exec(line);
+    const fail = at && NODE_FAIL.exec((lines[i + 1] ?? '').trimStart());
+    if (fail) byRunner[3].push(`${at[1]} > ${fail[1]}`);
+  }
+  return [...new Set(byRunner.flat())];
 }
 
 const NIGHTLY = 'Nightly: ';
@@ -169,8 +236,9 @@ function linkIn({ body, created_at }, { job, failed, url }) {
  * closed an issue: one that a person opens again needs a new cause.
  */
 function reportedUntil({ body, created_at }) {
-  const lines = body.startsWith('Failed again.')
-    ? body.split('\n').filter(line => line.startsWith('- '))
+  const text = body ?? '';
+  const lines = text.startsWith('Failed again.')
+    ? text.split('\n').filter(line => line.startsWith('- '))
     : [];
   const times = lines.map(
     line => /, ([\d-]+T[\d:]+Z), [0-9a-f]+\r?$/.exec(line)?.[1] ?? created_at,
@@ -211,7 +279,13 @@ async function failuresOf(run, github) {
   if (run.run_attempt === 1 && (pull || run.conclusion === 'success'))
     return [];
   const name = `[${plain(run.name)} #${run.run_number}](${run.html_url})`;
-  const failure = (what, job, attempt, stopped = false) => {
+  const failure = (
+    what,
+    job,
+    attempt,
+    stopped = false,
+    rerunPassed = false,
+  ) => {
     const failed = Date.parse(
       job?.completed_at ?? run.updated_at ?? run.created_at,
     );
@@ -220,6 +294,7 @@ async function failuresOf(run, github) {
       job,
       attempt,
       stopped,
+      rerunPassed,
       url: run.html_url,
       sha: run.head_sha,
       began: Date.parse(run.created_at),
@@ -248,7 +323,7 @@ async function failuresOf(run, github) {
       if (!FAILED.has(job.conclusion) && !stopped) continue;
       const how = `${stopped ? ', stopped at its time limit' : ''}${passed ? ', passed on a re-run' : ''}`;
       const what = `[${plain(job.name)}](${job.html_url}), attempt ${at + 1} of ${name}${how}`;
-      failures.push(failure(what, job, at + 1, stopped));
+      failures.push(failure(what, job, at + 1, stopped, passed));
     }
   // A job that hung turns the gate red as well, though GitHub calls it cancelled.
   const blamed =
@@ -291,7 +366,7 @@ async function settle(
   { title, label, issue, failures, passed, repaired = () => false },
   github,
 ) {
-  const { commentsOf, ensureTestLabel, log, write } = github;
+  const { commentsOf, ensureTestLabel, eventsOf, log, write } = github;
   const report = found => `${list(found)}\n\n${NEXT}`;
   if (!issue) {
     if (failures.length === 0) return;
@@ -318,19 +393,31 @@ async function settle(
   );
   // Never true without a cause, which has no date.
   const explains = failed => Date.parse(cause?.created_at) >= failed;
-  // A failure after the cause was named is reported even when a person linked
-  // it: the reports alone tell that this cause does not explain it.
+  // A failure after the cause was named, or on a closed issue without a cause
+  // explaining it, is still reported: a writer linking it must not leave it closed.
   const known = (said, { failed }) =>
-    isReport(said) || (isWriter(said) && (!cause || explains(failed)));
+    isReport(said) || (isWriter(said) && (cause ? explains(failed) : open));
   const fresh = later.filter(
     failure =>
       ![issue, ...comments].some(
         said => failure.in(said) && known(said, failure),
       ),
   );
+  // An issue closed by `Fixes #` and reopened by a person has no closing comment
+  // from the bot, so its reopen event marks when a new cause became necessary.
+  const reopened =
+    open && cause && issue.state_reason === 'reopened'
+      ? (await eventsOf(issue))
+          .filter(
+            ({ event, actor }) =>
+              event === 'reopened' && actor?.login !== NIGHTLY_ACTOR,
+          )
+          .map(({ created_at }) => Date.parse(created_at))
+      : [];
   const last = Math.max(
     ...later.map(({ failed }) => failed),
     ...comments.filter(isReport).map(reportedUntil),
+    ...reopened,
   );
   const number = String(issue.number);
   if (open && explains(last) && (await passed())) {
@@ -368,9 +455,11 @@ async function sweepWorkflow(workflow, github) {
     if (!finished && all.length === 0) continue;
     // Whoever started a run sees it fail; it makes up for a night only when green.
     if (nightlyRuns([run]).length === 0 && all.length > 0) continue;
-    // What names a test is the business of that test's issue.
+    // What names a test inside WINDOW is the business of that test's issue.
+    const inWindow = Date.parse(run.created_at) >= now - WINDOW;
     const found = all.filter(
-      failure => workflow !== CI || github.titlesOf(failure).length === 0,
+      failure =>
+        workflow !== CI || !inWindow || github.titlesOf(failure).length === 0,
     );
     if (!latest) [latest, passed] = [run, found.length === 0];
     failures.push(...found);
@@ -433,6 +522,35 @@ async function passedIn(failures, from, to, { jobsOf, mains }) {
 }
 
 /**
+ * Whether any job in `failures` also passed between the first and last failure
+ * (on any commit or attempt, including a re-run of an earlier failing run):
+ * red, green and red again proves a flake. Fails closed when more than TRIES
+ * runs sit in between so the cap never hides a flake.
+ */
+async function flakedBetween(failures, { jobsOf, mains }) {
+  if (failures.length < 2) return false;
+  const began = failures.map(it => it.began);
+  const [first, last] = [Math.min(...began), Math.max(...began)];
+  if (first === last) return false;
+  if (failures.some(it => it.began < last && it.rerunPassed)) return true;
+  const names = new Set(failures.map(({ job }) => job.name));
+  const between = mains.filter(({ created_at }) => {
+    const at = Date.parse(created_at);
+    return at > first && at < last;
+  });
+  for (const run of between.slice(0, TRIES)) {
+    const jobs = (await jobsOf(run)).flat();
+    if (
+      jobs.some(
+        ({ name, conclusion }) => names.has(name) && conclusion === 'success',
+      )
+    )
+      return true;
+  }
+  return between.length > TRIES;
+}
+
+/**
  * The issue that `title` goes on with: the open one of that title; else one
  * that links a failure of `found` and is about this test, since nothing else
  * failed there or since the person who filed it names the test; else the one of
@@ -450,6 +568,7 @@ async function issueOf(title, found, { commentsOf, issues }) {
   );
   const parts = title.slice(TEST.length).split(' > ');
   for (const other of openFirst(others)) {
+    const otherTest = other.title.startsWith(TEST);
     const text = `${other.title}\n${other.body ?? ''}`;
     const names =
       isWriter(other) &&
@@ -460,7 +579,11 @@ async function issueOf(title, found, { commentsOf, issues }) {
     const linked = trusted.some(said =>
       found.some(failure => {
         const kind = failure.in(said);
-        return kind && (names || failure.alone[kind]);
+        if (!kind) return false;
+        if (names) return true;
+        return kind === 'job'
+          ? failure.alone.job
+          : !otherTest && failure.alone.run;
       }),
     );
     if (linked) return other;
@@ -474,6 +597,7 @@ async function sweepTests(github) {
   const since = new Date(now - WINDOW).toISOString();
   const failures = new Map();
   const finished = new Map();
+  const seenRuns = new Set();
   for (const event of [
     'push&branch=main',
     'workflow_dispatch&branch=main',
@@ -484,6 +608,8 @@ async function sweepTests(github) {
       'workflow_runs',
     );
     for (const run of runs) {
+      if (seenRuns.has(run.id)) continue;
+      seenRuns.add(run.id);
       if (run.status !== 'completed') continue;
       // Only a dispatch has the names it asks for: others are called what their author likes.
       if (run.event === 'workflow_dispatch' && !testedInFull(run)) continue;
@@ -519,8 +645,7 @@ async function sweepTests(github) {
     if (found.some(({ nightly }) => nightly) || !(await passed(found)))
       return false;
     // Green between two failures: it comes and goes, and green proves nothing.
-    const began = found.map(it => it.began);
-    return !(await green(found, Math.min(...began), Math.max(...began))).some;
+    return !(await flakedBetween(found, { jobsOf: github.jobsOf, mains }));
   };
 
   // One issue may be about two tests, and is settled once.
@@ -645,6 +770,10 @@ export async function sweep({
         comments === 0
           ? []
           : await all(`issues/${number}/comments?per_page=100`),
+      ({ number }) => number,
+    ),
+    eventsOf: once(
+      async ({ number }) => await all(`issues/${number}/events?per_page=100`),
       ({ number }) => number,
     ),
     // GitHub refuses an issue with a label that the repository does not have.
