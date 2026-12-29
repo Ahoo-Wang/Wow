@@ -65,7 +65,7 @@ internal object DatasetCompilerSql {
      * `FINAL` stays innermost. Each subquery projects only what later steps, [plan] and the hidden columns of [access]
      * still read, extracting JSON sub-path values as scalar columns at the earliest step where their container is live
      * so raw JSON columns and parent unnest elements end where their arrays are expanded and never fill a join's hash
-     * table (unless read whole or by an outer unnest).
+     * table (unless [plan] keeps them raw).
      */
     @Suppress("LongParameterList")
     fun expandedSource(

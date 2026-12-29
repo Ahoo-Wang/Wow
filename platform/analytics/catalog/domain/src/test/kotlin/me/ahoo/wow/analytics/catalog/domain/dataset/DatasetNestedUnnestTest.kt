@@ -332,6 +332,38 @@ class DatasetNestedUnnestTest {
     }
 
     @Test
+    fun `the only unnest a joined source expands is projected as it always was, beside one of the subject too`() {
+        val sql = sqlOf(
+            joined(
+                DatasetJoinKind.LEFT,
+                DatasetJoinKey("item.id", "cl.originalItemId"),
+                DatasetUnnest("item", "inv.state.items"),
+                DatasetUnnest("cl", "cr.state.lines"),
+                columns = listOf(
+                    DatasetColumn("line_id", from = "cl.id"),
+                    DatasetColumn("amount", from = "cl.amount"),
+                    DatasetColumn("credit_kind", from = "cr.state.kind"),
+                ),
+            ),
+        )
+        sql.assert()
+            .contains(
+                "\nFROM (SELECT `tenant_id`, `aggregate_id`, `state` FROM `analytics`.`billing__invoice__state` FINAL) AS `inv`\n" +
+                    "LEFT ARRAY JOIN JSONExtractArrayRaw(`inv`.`state`, 'items') AS `item`\n" +
+                    "GLOBAL LEFT JOIN (SELECT `cr`.`tenant_id` AS `tenant_id`, `cr`.`state` AS `state`, " +
+                    "`cr`.`access` AS `access`, `cr`.`access_region` AS `access_region`, `cl` AS `__unnest_cl` " +
+                    "FROM (SELECT `tenant_id`, `state`, `access`, `access_region` FROM `analytics`.`billing__credit__state` FINAL) AS `cr` " +
+                    "ARRAY JOIN JSONExtractArrayRaw(`cr`.`state`, 'lines') AS `cl`) AS `cr` " +
+                    "ON `inv`.`tenant_id` = `cr`.`tenant_id` AND " +
+                    "nullIf(JSONExtractString(`item`, 'id'), '') = nullIf(JSONExtractString(`cr`.`__unnest_cl`, 'originalItemId'), '')",
+            )
+            .contains("    JSONExtractString(`cr`.`__unnest_cl`, 'id') AS `line_id`")
+            .contains("    toDecimal256OrNull(JSONExtractString(`cr`.`__unnest_cl`, 'amount'), 38) AS `amount`")
+            .contains("    JSONExtractString(`cr`.`state`, 'kind') AS `credit_kind`")
+            .doesNotContain("__unnest_v_")
+    }
+
+    @Test
     fun `a view with nested subqueries is held to what its sources ask today as any other`() {
         val definition = rolledUp(DatasetUnnest("cl", "cr.state.lines")).let {
             val siblings = linkedSiblings()

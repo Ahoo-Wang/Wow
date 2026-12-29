@@ -74,11 +74,6 @@ internal data class BoundRollup(
         return groupBy.firstOrNull { it.expandedRef.column == tenantCol && it.expandedRef.path.isEmpty() }?.name
     }
 
-    /** Every reference this rollup's own `SELECT` reads, as written: of [source] or of one of [unnests]. */
-    fun ownRefs(): List<DatasetExpression.Ref> = groupBy.map { it.ref } +
-        metrics.flatMap { listOfNotNull(it.ref) + it.expression?.refs().orEmpty() } +
-        filters.flatMap { it.refs() }
-
     /** Every root-expanded reference on [source] read by this rollup (group keys, metrics, filters, unnests). */
     fun allRefs(): List<DatasetExpression.Ref> {
         val byAlias = unnestsByAlias

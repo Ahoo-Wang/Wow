@@ -14,8 +14,9 @@
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
 /**
- * An [unnest] that a subquery of its source expands and projects as [BoundUnnest.projectedName]: by a
- * `LEFT ARRAY JOIN` when it [keepsEmpty], so a row whose array is empty stays, else by an `ARRAY JOIN`, which drops it.
+ * An [unnest] that a subquery of its source expands: by a `LEFT ARRAY JOIN` when it [keepsEmpty], so a row whose array
+ * is empty stays, else by an `ARRAY JOIN`, which drops it. Its element is projected as [BoundUnnest.projectedName] only
+ * while something further out still reads it raw ([SourceExpansionPlan]).
  */
 internal data class UnnestStep(val unnest: BoundUnnest, val keepsEmpty: Boolean)
 
@@ -57,7 +58,7 @@ internal data class ProjectedExtraction(
 /**
  * What an expanded source's subqueries project to the outer `SELECT`: extracted scalar leaf columns ([extractions]),
  * physical columns still read whole or by an outer unnest ([rawColumns]), and raw unnest elements still read by an
- * outer unnest ([rawUnnests]).
+ * outer unnest ([rawUnnests]). Of a source that expands one join key alone, all that is read outside is raw.
  */
 internal data class SourceExpansionPlan(
     val extractions: List<ProjectedExtraction> = emptyList(),
@@ -101,6 +102,10 @@ internal object DatasetUnnestPlan {
      * Plans leaf scalar extractions for every source in [expansions], so raw JSON-text columns and parent unnest
      * elements are dropped as soon as their last child unnest finishes instead of being duplicated onto every element
      * row or into a `GLOBAL JOIN` hash table.
+     *
+     * A joined source that expands only the one unnest its `ON` reads extracts nothing: its subquery never had two
+     * `ARRAY JOIN`s, and another text would have [DatasetExposure] find that a view published before reads its sources
+     * otherwise, though its rows are the same.
      */
     @Suppress("LongParameterList")
     fun planExtractions(
@@ -132,6 +137,14 @@ internal object DatasetUnnestPlan {
         val sourceAlias = source.alias
         val stepIndexByAlias = steps.withIndex().associate { (index, step) -> step.unnest.alias to index }
         val ownParents = ownUnnests.filter { it.rootSourceAlias == sourceAlias }.map { it.parentRef }
+        val onlyKey = steps.singleOrNull()?.takeUnless { it.keepsEmpty }
+        if (onlyKey != null) {
+            val read = outerKeys.map { it.ref } + ownParents
+            return SourceExpansionPlan(
+                rawColumns = read.filter { it.alias == sourceAlias }.mapTo(LinkedHashSet()) { it.column },
+                rawUnnests = setOf(onlyKey.unnest.alias),
+            )
+        }
         val rawColumns = rawColumnsOf(source, outerKeys, ownParents, scope)
         val rawUnnests = ownParents.filter { it.alias in stepIndexByAlias }.mapTo(LinkedHashSet()) { it.alias }
         val reserved = (source.state.columns.map { it.name } + steps.map { it.unnest.projectedName }).toMutableSet()
