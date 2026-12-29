@@ -240,7 +240,8 @@ function referenceRefusal(
  * more entries or more bytes than it keeps. A member left as `held`, what is
  * stored at the revision written against, is not checked again: one stored
  * before these limits would otherwise refuse every change of another member.
- * Nor is a `lastTabs` that only leaves out some of what is stored.
+ * Nor is a `lastTabs` that only leaves out some of what is stored. An id that
+ * is no string is refused as blank, though it is stored.
  */
 export function preferencesRefusal(
   definitionId: string,
@@ -248,19 +249,20 @@ export function preferencesRefusal(
   held?: ViewPreferences,
 ): ViewStoreError | undefined {
   const { order, defaultInstanceId, lastTabs } = preferences;
-  const orderChanged = !held || !sameOrder(held.order, order);
+  const orderNeedsCheck =
+    !held || !sameOrder(held.order, order) || !order.every(isString);
   const defaultChanged = !held || held.defaultInstanceId !== defaultInstanceId;
   const lastTabsNeedsCheck =
     held === undefined || !isLastTabsSubset(lastTabs, held.lastTabs);
   const problem =
-    idProblem('definitionId', definitionId) ??
-    (orderChanged ? orderProblem(order) : undefined) ??
+    preferencesDefinitionIdProblem(definitionId) ??
+    (orderNeedsCheck ? orderProblem(order) : undefined) ??
     (defaultChanged && defaultInstanceId !== null
       ? idProblem('defaultInstanceId', defaultInstanceId)
       : undefined) ??
     (lastTabsNeedsCheck ? lastTabsProblem(lastTabs ?? {}) : undefined);
   if (problem !== undefined) return invalid(`The preferences' ${problem}`);
-  if (!orderChanged && !lastTabsNeedsCheck) return undefined;
+  if (!orderNeedsCheck && !lastTabsNeedsCheck) return undefined;
   const bytes = preferencesBytes(definitionId, preferences);
   return bytes > MAX_PREFERENCES_BYTES
     ? invalid(
@@ -295,6 +297,23 @@ export function normalizePreferences(
 ): ViewPreferences {
   const { lastTabs, ...rest } = preferences;
   return Object.keys(lastTabs ?? {}).length === 0 ? rest : preferences;
+}
+
+/**
+ * Why the service keeps no preferences of `definitionId`, asked in the order
+ * of `ViewPreferences.problemOf`. Their id is derived from it, so a control
+ * character is refused (`ScopedIds.partProblem`): in no other id of theirs,
+ * nor in a view's definition id (`definitionRefusal`).
+ */
+function preferencesDefinitionIdProblem(
+  definitionId: string,
+): string | undefined {
+  if (isKotlinBlank(definitionId)) return 'definitionId must not be blank.';
+  if (holdsControlCharacter(definitionId))
+    return 'definitionId holds a control character (\\u0000 to \\u001f, \\u007f to \\u009f): the view store derives the id it is kept under from it, joined to the other parts by \\u0000.';
+  return isTooLong(definitionId)
+    ? `definitionId holds an id longer than ${MAX_VIEW_ID_LENGTH} characters.`
+    : undefined;
 }
 
 function idProblem(name: string, id: string): string | undefined {
@@ -360,6 +379,14 @@ function isKotlinWhitespace(code: number): boolean {
   );
 }
 
+/** Whether `value` holds a control character: `\p{Cc}` is the JDK's `Character.isISOControl`. */
+export function holdsControlCharacter(value: string): boolean {
+  return /\p{Cc}/u.test(value);
+}
+
+/** What a caller hands in, or an older store kept, may be no string. */
+const isString = (value: unknown): value is string => typeof value === 'string';
+
 function isTooLong(value: string): boolean {
   return value.length > MAX_VIEW_ID_LENGTH;
 }
@@ -404,7 +431,7 @@ function sameTabs(
   );
 }
 
-/** Whether every tab `next` remembers is one `stored` remembers alike. */
+/** Whether every tab `next` remembers is a string `stored` remembers alike. */
 function isLastTabsSubset(
   next: Record<string, string> | undefined,
   stored: Record<string, string> | undefined,
@@ -412,6 +439,7 @@ function isLastTabsSubset(
   const before = stored ?? {};
   return Object.entries(next ?? {}).every(
     ([key, value]) =>
+      isString(value) &&
       Object.prototype.hasOwnProperty.call(before, key) &&
       before[key] === value,
   );

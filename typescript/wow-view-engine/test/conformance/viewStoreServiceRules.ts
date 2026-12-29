@@ -232,9 +232,36 @@ export function describeViewStoreServiceRules(
           lastTabs: { 'b-1': long },
           revision: '0',
         },
+        {
+          order: ['a', null as unknown as string],
+          defaultInstanceId: null,
+          revision: '0',
+        },
+        {
+          order: [],
+          defaultInstanceId: null,
+          lastTabs: { 'b-1': null as unknown as string },
+          revision: '0',
+        },
       ]) {
         await refusal(
           alice.setPreferences(definitionId, bad, write()),
+          'INVALID',
+        );
+      }
+      for (const control of [
+        '\u0000',
+        '\u0001',
+        '\u007f',
+        '\u0085',
+        '\u009f',
+      ]) {
+        await refusal(
+          alice.setPreferences(
+            `${definitionId}${control}`,
+            { order: [], defaultInstanceId: null, revision: '0' },
+            write(),
+          ),
           'INVALID',
         );
       }
@@ -243,13 +270,45 @@ export function describeViewStoreServiceRules(
         defaultInstanceId: null,
         revision: '0',
       });
-      // U+FEFF is not blank in Kotlin's Char.isWhitespace and must be admitted alike.
-      const bom = await alice.setPreferences(
+      // Control characters are refused only on a preferences' definitionId, not on order ids or a view's definitionId.
+      const withTabs = await alice.setPreferences(
         definitionId,
-        { order: ['\uFEFF'], defaultInstanceId: null, revision: '0' },
+        {
+          order: ['\uFEFF', 'a\u0001b'],
+          defaultInstanceId: null,
+          lastTabs: { 'b-1': 't-1' },
+          revision: '0',
+        },
         write(),
       );
-      expect(bom.order).toEqual(['\uFEFF']);
+      expect(withTabs.order).toEqual(['\uFEFF', 'a\u0001b']);
+      // Adding an absent key with a null value on an update must be refused, leaving stored preferences unchanged.
+      await refusal(
+        alice.setPreferences(
+          definitionId,
+          {
+            ...withTabs,
+            lastTabs: {
+              'b-1': 't-1',
+              ' ': null as unknown as string,
+              [long]: null as unknown as string,
+            },
+          },
+          write(),
+        ),
+        'INVALID',
+      );
+      expect(await alice.getPreferences(definitionId)).toEqual(withTabs);
+      const controlView = await alice.create(
+        {
+          definitionId: `${definitionId}\u0001`,
+          title: 'Control definition',
+          scope: own,
+          config: recordConfig(),
+        },
+        write(),
+      );
+      expect(controlView.definitionId).toBe(`${definitionId}\u0001`);
     });
 
     it('holds preferences to the byte of their JSON, and only to what a write changes', async () => {

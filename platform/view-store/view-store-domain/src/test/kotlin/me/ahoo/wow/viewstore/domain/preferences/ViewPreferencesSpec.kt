@@ -309,6 +309,85 @@ class ViewPreferencesSpec {
         }
 
     @Test
+    fun `preferences should refuse a null in order and in lastTabs`() = spec {
+        // Wow's JSON refuses nulls in both lists and maps on decode, but JVM type erasure still lets an in-process
+        // caller pass them; the aggregate refuses them as INVALID rather than crashing or bypassing subset checks.
+        whenCommand(SetViewPreferences("orders", order = NULL_ORDER), expectedVersion = 0) {
+            expectRejected(ViewStoreRejections.INVALID) {
+                message.assert().contains("order").contains("blank id")
+            }
+        }
+        whenCommand(SetViewPreferences("orders", lastTabs = erasedTabs("b-1" to null)), expectedVersion = 0) {
+            expectRejected(ViewStoreRejections.INVALID) {
+                message.assert().contains("lastTabs").contains("blank value")
+            }
+        }
+        whenCommand(SetViewPreferences("orders", lastTabs = erasedTabs(null to "t-1")), expectedVersion = 0) {
+            expectRejected(ViewStoreRejections.INVALID) {
+                message.assert().contains("lastTabs").contains("blank key")
+            }
+        }
+
+        // On existing preferences, a key that is not stored and holds null is no part of what is stored.
+        given(
+            ViewPreferencesSet("orders", APP, listOf("a"), null, null, mapOf("b-1" to "t-1")),
+            scope = owner(ALICE),
+        )
+        val longKey = "x".repeat(5000)
+        whenCommand(
+            SetViewPreferences(
+                "orders",
+                order = listOf("a"),
+                lastTabs = erasedTabs("b-1" to "t-1", " " to null, longKey to null),
+            ),
+        ) {
+            expectRejected(ViewStoreRejections.INVALID) {
+                message.assert().contains("lastTabs").contains("blank key")
+            }
+        }
+        whenCommand(
+            SetViewPreferences(
+                "orders",
+                order = listOf("a"),
+                lastTabs = erasedTabs("b-1" to "t-1", "b-2" to null),
+            ),
+        ) {
+            expectRejected(ViewStoreRejections.INVALID) {
+                message.assert().contains("lastTabs").contains("blank value")
+            }
+        }
+    }
+
+    @Test
+    fun `preferences should refuse a stored null sent back, and take lastTabs without it`() {
+        val storedNullTabs = erasedTabs("b-1" to "t-1", "b-2" to null)
+        spec {
+            givenState(scope = owner(ALICE)) {
+                onSourcing(ViewPreferencesSet("orders", APP, listOf("a"), null, null, storedNullTabs))
+            }
+            whenCommand(SetViewPreferences("orders", listOf("a"), autoRun = false, lastTabs = storedNullTabs)) {
+                expectRejected(ViewStoreRejections.INVALID) {
+                    message.assert().contains("lastTabs").contains("blank value")
+                }
+            }
+            val pruned = mapOf("b-1" to "t-1")
+            whenCommand(SetViewPreferences("orders", listOf("a"), autoRun = false, lastTabs = pruned)) {
+                expectEvents(ViewPreferencesSet("orders", APP, listOf("a"), null, false, pruned))
+            }
+        }
+        spec {
+            givenState(scope = owner(ALICE)) {
+                onSourcing(ViewPreferencesSet("orders", APP, NULL_ORDER, null, null, null))
+            }
+            whenCommand(SetViewPreferences("orders", order = NULL_ORDER, autoRun = false)) {
+                expectRejected(ViewStoreRejections.INVALID) {
+                    message.assert().contains("order").contains("blank id")
+                }
+            }
+        }
+    }
+
+    @Test
     fun `preferences should treat emptyMap and null lastTabs as equivalent`() = spec {
         whenCommand(SetViewPreferences("orders", lastTabs = emptyMap()), expectedVersion = 0) {
             expectEvents(ViewPreferencesSet("orders", APP, emptyList(), null, null, null))
@@ -354,8 +433,17 @@ class ViewPreferencesSpec {
         return listOf("订单") + List(count) { "v-$it-".padEnd(left / count + if (it < left % count) 1 else 0, 'x') }
     }
 
+    /** A `lastTabs` map holding null keys or values, as JVM erasure lets an in-process caller build one. */
+    @Suppress("UNCHECKED_CAST")
+    private fun erasedTabs(vararg entries: Pair<String?, String?>): Map<String, String> =
+        linkedMapOf(*entries) as Map<String, String>
+
     companion object {
         /** The id the service derives for Alice's preferences of `orders` in [APP]. */
         val ID = ScopedIds.preferences(TENANT, ALICE, APP, "orders")
+
+        /** An order holding a null, as the JVM lets a caller build one. */
+        @Suppress("UNCHECKED_CAST")
+        private val NULL_ORDER = listOf<String?>("a", null) as List<String>
     }
 }

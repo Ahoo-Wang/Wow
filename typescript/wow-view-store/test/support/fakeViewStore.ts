@@ -237,6 +237,10 @@ const isBlank = (value: unknown): boolean =>
   typeof value !== 'string' ||
   [...value].every(char => isWhitespace(char.charCodeAt(0)));
 
+/** The JDK's `Character.isISOControl`, of any character of `value`. */
+const holdsControlCharacter = (value: unknown): boolean =>
+  typeof value === 'string' && /\p{Cc}/u.test(value);
+
 const isTooLong = (value: unknown): boolean =>
   typeof value === 'string' && value.length > MAX_ID_LENGTH;
 
@@ -259,11 +263,12 @@ const sameTabs = (held: unknown, asked: unknown): boolean => {
   );
 };
 
-/** Whether every tab `next` remembers is one `stored` remembers alike. */
+/** Whether every tab `next` remembers is a string `stored` remembers alike. */
 const isLastTabsSubset = (next: unknown, stored: unknown): boolean => {
   const before = (stored ?? {}) as State;
   return Object.entries((next ?? {}) as State).every(
     ([key, value]) =>
+      typeof value === 'string' &&
       Object.prototype.hasOwnProperty.call(before, key) &&
       before[key] === value,
   );
@@ -281,22 +286,26 @@ const samePreferencesState = (held: State, next: State): boolean =>
 /**
  * `ViewPreferences.problemOf` of the service, in its order and its words:
  * `next` is the state the command asks for, and a member it leaves as `held`
- * is not checked again, nor a `lastTabs` that only leaves out some of it.
+ * is not checked again, nor a `lastTabs` that only leaves out some of it. An
+ * id that is no string is refused as blank, though it is held.
  */
 function preferencesProblem(next: State, held?: State): string | undefined {
-  const orderChanged = !held || !sameOrder(held.order, next.order);
+  const orderNeedsCheck =
+    !held ||
+    !sameOrder(held.order, next.order) ||
+    !((next.order as unknown[]) ?? []).every(item => typeof item === 'string');
   const lastTabsNeedsCheck =
     !held || !isLastTabsSubset(next.lastTabs, held.lastTabs);
   const problem =
     definitionIdProblem(next.definitionId) ??
-    (orderChanged ? orderProblem(next.order as unknown[]) : undefined) ??
+    (orderNeedsCheck ? orderProblem(next.order as unknown[]) : undefined) ??
     (!held || held.defaultInstanceId !== next.defaultInstanceId
       ? defaultInstanceIdProblem(next.defaultInstanceId)
       : undefined) ??
     (lastTabsNeedsCheck
       ? lastTabsProblem((next.lastTabs ?? {}) as State)
       : undefined);
-  if (problem !== undefined || (!orderChanged && !lastTabsNeedsCheck))
+  if (problem !== undefined || (!orderNeedsCheck && !lastTabsNeedsCheck))
     return problem;
   const { definitionId, order, defaultInstanceId, autoRun, lastTabs } = next;
   const bytes = new TextEncoder().encode(
@@ -313,9 +322,15 @@ function preferencesProblem(next: State, held?: State): string | undefined {
     : undefined;
 }
 
+/**
+ * Of preferences alone: their id is derived from it, so a control character is
+ * refused (`ScopedIds.partProblem`), as it is not in a view's definition id.
+ */
 function definitionIdProblem(definitionId: unknown): string | undefined {
   if (isBlank(definitionId))
     return "The preferences' definitionId must not be blank.";
+  if (holdsControlCharacter(definitionId))
+    return "The preferences' definitionId holds a control character (\\u0000 to \\u001f, \\u007f to \\u009f): the view store derives the id it is kept under from it, joined to the other parts by \\u0000.";
   if (isTooLong(definitionId))
     return `The preferences' definitionId holds an id longer than ${MAX_ID_LENGTH} characters.`;
   return undefined;

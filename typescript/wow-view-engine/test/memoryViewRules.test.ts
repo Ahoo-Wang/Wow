@@ -25,7 +25,10 @@ import {
   type ViewInstance,
   type ViewPreferences,
 } from '../src/index.js';
-import { isKotlinBlank } from '../src/store/memoryViewRules.js';
+import {
+  holdsControlCharacter,
+  isKotlinBlank,
+} from '../src/store/memoryViewRules.js';
 import { dashboardConfig, recordConfig } from './fixtures.js';
 
 const LONG_ID = 'x'.repeat(257);
@@ -155,6 +158,21 @@ describe("MemoryViewStore answers the view store service's checks", () => {
     expect(
       await refusalOf(store.setPreferences(' ', preferences(), write())),
     ).toBe("INVALID: The preferences' definitionId must not be blank.");
+    expect(
+      await refusalOf(store.setPreferences('\u001F', preferences(), write())),
+    ).toBe("INVALID: The preferences' definitionId must not be blank.");
+    expect(
+      await refusalOf(store.setPreferences('a\u0001b', preferences(), write())),
+    ).toBe(
+      "INVALID: The preferences' definitionId holds a control character (\\u0000 to \\u001f, \\u007f to \\u009f): the view store derives the id it is kept under from it, joined to the other parts by \\u0000.",
+    );
+    expect(
+      await refusalOf(
+        store.setPreferences('\u0001'.repeat(300), preferences(), write()),
+      ),
+    ).toBe(
+      "INVALID: The preferences' definitionId holds a control character (\\u0000 to \\u001f, \\u007f to \\u009f): the view store derives the id it is kept under from it, joined to the other parts by \\u0000.",
+    );
     expect(
       await refusalOf(store.setPreferences(LONG_ID, preferences(), write())),
     ).toBe(
@@ -324,6 +342,22 @@ describe("MemoryViewStore answers the view store service's checks", () => {
     expect(isKotlinBlank(' v ')).toBe(false);
   });
 
+  it("takes for control characters what Java's Character.isISOControl does, no more and no less", () => {
+    const controls = [
+      ...Array.from({ length: 0x20 }, (_, code) => code),
+      ...Array.from({ length: 0x21 }, (_, i) => 0x7f + i),
+    ];
+    const taken = Array.from({ length: 0x10000 }, (_, code) => code).filter(
+      code => holdsControlCharacter(String.fromCharCode(code)),
+    );
+    expect(taken).toEqual(controls);
+    expect(holdsControlCharacter('orders')).toBe(false);
+    expect(holdsControlCharacter('a\u0001b')).toBe(true);
+    expect(holdsControlCharacter('a\u007fb')).toBe(true);
+    expect(holdsControlCharacter('a\u0085b')).toBe(true);
+    expect(holdsControlCharacter('a\u009fb')).toBe(true);
+  });
+
   it('normalizes empty lastTabs to undefined on write and read, and lets legacy invalid fields survive unrelated updates', async () => {
     const store = new MemoryViewStore({
       preferences: {
@@ -399,6 +433,65 @@ describe("MemoryViewStore answers the view store service's checks", () => {
     ).toBe(
       "INVALID: The preferences' lastTabs holds a value longer than 256 characters.",
     );
+
+    // A stored null in order or lastTabs is refused even when sent back unchanged,
+    // while dropping the null lastTabs entry succeeds as the way out.
+    const nullTabsStore = new MemoryViewStore({
+      preferences: {
+        tabs: {
+          order: ['a'],
+          defaultInstanceId: null,
+          lastTabs: { a: 't', b: null as unknown as string },
+          revision: '1',
+        },
+        ordered: {
+          order: ['a', null as unknown as string],
+          defaultInstanceId: null,
+          revision: '1',
+        },
+      },
+    });
+    expect(
+      await refusalOf(
+        nullTabsStore.setPreferences(
+          'tabs',
+          {
+            order: ['a'],
+            defaultInstanceId: null,
+            autoRun: false,
+            lastTabs: { a: 't', b: null as unknown as string },
+            revision: '1',
+          },
+          write(),
+        ),
+      ),
+    ).toBe("INVALID: The preferences' lastTabs must not hold a blank value.");
+    const cleaned = await nullTabsStore.setPreferences(
+      'tabs',
+      {
+        order: ['a'],
+        defaultInstanceId: null,
+        autoRun: false,
+        lastTabs: { a: 't' },
+        revision: '1',
+      },
+      write(),
+    );
+    expect(cleaned.lastTabs).toEqual({ a: 't' });
+    expect(
+      await refusalOf(
+        nullTabsStore.setPreferences(
+          'ordered',
+          {
+            order: ['a', null as unknown as string],
+            defaultInstanceId: null,
+            autoRun: false,
+            revision: '1',
+          },
+          write(),
+        ),
+      ),
+    ).toBe("INVALID: The preferences' order must not hold a blank id.");
   });
 
   it('spends a revision on preferences only when something set changes', async () => {
