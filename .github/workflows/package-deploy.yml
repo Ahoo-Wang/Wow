@@ -17,6 +17,15 @@
 # the signing key, the Sonatype credentials and npm's OIDC identity.
 # RELEASING.md is the maintainer's checklist.
 #
+# Secret scope (#8453): the nine publishing secrets (SIGNING_KEYID,
+# SIGNING_SECRETKEY, SIGNING_PASSWORD, SONATYPE_USERNAME, SONATYPE_PASSWORD,
+# DOCKERHUB_USERNAME, DOCKERHUB_TOKEN, ALIYUN_CR_USERNAME, ALIYUN_CR_TOKEN)
+# are read from the `release` GitHub Environment (restricted to v* tags) and
+# must be rotated there; delete repository-level duplicates only after `v9`
+# and any active `release-x.y` branches also declare `environment: release`
+# and no older tag has an unfinished release to re-run. `npm-deploy` publishes
+# via OIDC in the `npm-publish` environment.
+#
 # release-plan.mjs decides what a tag publishes (RELEASING.md): the gates
 # and the Maven publications cover the modules, the BOM and
 # wow-dependencies, the only projects the build has (D262). A pre-release
@@ -325,6 +334,7 @@ jobs:
   preflight:
     needs: admission
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 60
     permissions:
       contents: read
@@ -531,6 +541,7 @@ jobs:
   central-deploy:
     needs: [preflight, npm-pack, npm-check]
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 60
     permissions:
       contents: read
@@ -740,13 +751,10 @@ jobs:
       analytics-insights-server-ui-sha256: ${{ needs.npm-pack.outputs.analytics-insights-server-ui-sha256 }}
       migrate-data-artifact-id: ${{ needs.preflight.outputs.migrate-data-artifact-id }}
       migrate-data-sha256: ${{ needs.preflight.outputs.migrate-data-sha256 }}
-    # Only the registries' credentials, each by name: not the signing key, Sonatype's
-    # or any other secret of the repository.
-    secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-      ALIYUN_CR_USERNAME: ${{ secrets.ALIYUN_CR_USERNAME }}
-      ALIYUN_CR_TOKEN: ${{ secrets.ALIYUN_CR_TOKEN }}
+    # GitHub Actions requires `secrets: inherit` on the caller for a called workflow job
+    # to resolve `environment: release` secrets (#8453). `image-deploy.yml` is `workflow_call`-only
+    # and package-deploy.test.mjs pins the exact four registry secret names it may read.
+    secrets: inherit
 
   # The wow-service Helm chart at the release's version, as an OCI chart where
   # the images go, beside them; its chart-check reads it back.
@@ -758,11 +766,10 @@ jobs:
       packages: write
       id-token: write
     uses: ./.github/workflows/chart-deploy.yml
-    # Only the registries' credentials, each by name: not the signing key, Sonatype's
-    # or any other secret of the repository.
-    secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    # GitHub Actions requires `secrets: inherit` on the caller for a called workflow job
+    # to resolve `environment: release` secrets (#8453). `chart-deploy.yml` is `workflow_call`-only
+    # and package-deploy.test.mjs pins the exact two Docker Hub secret names it may read.
+    secrets: inherit
 
   # The GitHub release of the tag: created from the plan's notes template
   # (.github/release-notes/prerelease.md or stable.md) when the run was

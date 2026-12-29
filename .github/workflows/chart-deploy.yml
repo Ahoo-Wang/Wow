@@ -33,13 +33,6 @@
 name: Helm Chart Deploy
 on:
   workflow_call:
-    # Each secret it reads but the job's own token, passed by name: a called
-    # workflow gets no other (package-deploy.yml, #8453).
-    secrets:
-      DOCKERHUB_USERNAME:
-        required: true
-      DOCKERHUB_TOKEN:
-        required: true
 
 permissions: {}
 
@@ -54,6 +47,8 @@ jobs:
   chart-deploy:
     name: Push wow-service
     runs-on: ubuntu-latest
+    # Reads DOCKERHUB_* directly from the `release` environment (v* tags only, #8453).
+    environment: release
     # The GHCR push (5 minutes), the copy's three attempts (10) and the
     # signing (15) fit.
     timeout-minutes: 40
