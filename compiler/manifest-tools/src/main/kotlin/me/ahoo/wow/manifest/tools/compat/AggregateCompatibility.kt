@@ -22,6 +22,7 @@ import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.ChangeKind
 import me.ahoo.wow.manifest.tools.Changes
 import me.ahoo.wow.manifest.tools.ManifestChange
@@ -116,7 +117,10 @@ private fun Changes.compareAccess(path: String, baseline: AccessAttributeManifes
  * snapshot is a cache, and one that no longer reads is dropped and the state replayed from the log (#8431), so what
  * the comparison of stored records finds unreadable is breaking here. Only a raised revision has every snapshot written
  * again, so a field added, renamed or narrowed from `null` without one says what the stored snapshots keep and which
- * revision to write ([snapshotsStay], [snapshotsKeepName], [snapshotsKeepNull], #10332, #10798).
+ * revision to write ([snapshotsStay], [snapshotsKeepName], [snapshotsKeepNull], #10332, #10798). Where none of these
+ * names a revision but the state's fingerprint moved ([reshaped]) at an unchanged one, with snapshots enabled on both
+ * sides, an additive change at the state revision warns that the stored snapshots keep the earlier shape
+ * ([snapshotsKeepShape]).
  */
 private fun Changes.compareState(
     path: String,
@@ -169,8 +173,15 @@ private fun Changes.compareState(
             }
         }
     }
+    if (stay && reshaped(baseline.state, current.state) && schemaChanges.none { it.namesRewrite }) {
+        additive("$path.snapshot.stateRevision", snapshotsKeepShape(new + 1))
+    }
     readerBreaks("$path.state", baseline.state.schema, current.state.schema, schemaChanges, exposure.state)
 }
+
+/** Whether the state's JSON shape changed: its fingerprint moved, where both sides carry one. */
+private fun reshaped(baseline: StateManifest, current: StateManifest): Boolean =
+    baseline.fingerprint != null && current.fingerprint != null && baseline.fingerprint != current.fingerprint
 
 /** The mark of a change that names the state revision to write: [BaselineGate] warns of each one it records. */
 private const val REWRITE = "write @AggregateRoot(stateRevision = "
@@ -204,6 +215,16 @@ internal fun snapshotsKeepName(stateRevision: Int): String =
 internal fun snapshotsKeepNull(stateRevision: Int): String =
     "stored snapshots that hold null keep it until their aggregates commit again, or, where the state's shape changes " +
         "too, are loaded past the cache, and a query by its value misses them; ${rewrite(stateRevision)}"
+
+/**
+ * What a state's changed JSON shape leaves behind when the state revision stays and no field-level change already
+ * names a revision: stored snapshots keep the earlier shape until rewritten, and snapshot queries report
+ * `Wow-Freshness: behind` while any is left.
+ */
+internal fun snapshotsKeepShape(stateRevision: Int): String =
+    "the state's JSON shape changed at state revision ${stateRevision - 1}: stored snapshots keep the earlier shape " +
+        "until their aggregates commit again or are loaded past the cache, and snapshot queries answer " +
+        "Wow-Freshness: behind while any is left; leave it if that will do, or ${rewrite(stateRevision)}"
 
 /** Whether this path is [ancestor] or within it: a field, an item or a value of it. */
 internal fun String.isUnder(ancestor: String): Boolean =

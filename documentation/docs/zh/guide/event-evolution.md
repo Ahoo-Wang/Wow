@@ -160,7 +160,7 @@ internal fun withConfigKind(node: ObjectNode): ObjectNode {
 
 当已保存的快照不再匹配新的状态类或演化逻辑（重命名/改类型、修改推导规则、或新增需要被查询过滤的非空/计算字段）时，提升 `@AggregateRoot(stateRevision = n)`，服务会在后台自动从事件日志重建快照。
 
-新增默认值为 `null` 的可空字段时，未重写快照仍可读作 `null`（缓存未命中时在[重放上限](./reading-state#replaying-is-bounded)内从日志重放），**但快照查询会持续报告 `Wow-Freshness: behind`**（启动时及每小时检查一次），直至所有旧形态快照（带有旧 `schema_fingerprint`，去除 ` without ` 后缀）都被重写——提高 `@AggregateRoot(stateRevision)`（并刷新 Manifest 基线）可提前一次性重建，并在重建封口后立即恢复 `current`。在 **Elasticsearch** 上，`ddl: auto` 自动触发的 `_update_by_query` 映射重写保持 `_source` 不变，不会更新 `schema_fingerprint`，因此即使重写无错完成，未重写的历史快照仍会报告 `behind`（[后来映射的字段](../operate/elasticsearch#field-mapped-later)）。对于非空默认值、计算属性、重命名的状态字段以及从 `null` 收窄的类型，`checkWowManifest`（以及 `updateWowManifestBaseline` 的告警）都会直接提示应提升的 `stateRevision`，避免查询漏掉旧快照。
+新增默认值为 `null` 的可空字段时，未重写快照仍可读作 `null`（缓存未命中时在[重放上限](./reading-state#replaying-is-bounded)内从日志重放），**但快照查询会持续报告 `Wow-Freshness: behind`**（启动时及每小时检查一次），直至所有旧形态快照（带有旧 `schema_fingerprint`，去除 ` without ` 后缀）都被重写——提高 `@AggregateRoot(stateRevision)`（并刷新 Manifest 基线）可提前一次性重建，并在重建封口后立即恢复 `current`；若同一次发布前有多个 PR 调整状态结构，发布前合升一次即可。在 **Elasticsearch** 上，`ddl: auto` 自动触发的 `_update_by_query` 映射重写保持 `_source` 不变，不会更新 `schema_fingerprint`，因此即使重写无错完成，未重写的历史快照仍会报告 `behind`（[后来映射的字段](../operate/elasticsearch#field-mapped-later)）。对于非空默认值、计算属性、重命名的状态字段以及从 `null` 收窄的类型，`checkWowManifest`（以及 `updateWowManifestBaseline` 的告警）都会直接提示应提升的 `stateRevision`，避免查询漏掉旧快照；即使不涉及这些情形，只要状态 JSON 形态指纹在 `stateRevision` 未变时发生变动（例如新增可空字段），两者也会发出告警说明 `Wow-Freshness: behind` 影响并给出下一个 `stateRevision`，同时不阻断更新基线。
 
 ## 测试 {#test-it}
 
