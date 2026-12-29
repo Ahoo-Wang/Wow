@@ -94,7 +94,6 @@ class SnapshotClockSkewTest : SnapshotSubscriptionFixtures() {
         }
         // Each is written from its view: the subscription loaded no snapshot and read no log.
         listOf(counts.loads, counts.tails).assert().containsExactly(0L, 0L)
-        live.mismatchRewrites.assert().isEqualTo(0L)
     }
 
     @Test
@@ -113,7 +112,6 @@ class SnapshotClockSkewTest : SnapshotSubscriptionFixtures() {
             started.stop()
             assertStored(two, firstTime = 1_000L)
             assertStored(three, firstTime = 1_000L)
-            replaying.mismatchRewrites.assert().isEqualTo(0L)
         }
 
         val rebuilt = RebuiltSnapshots(skewed, codec, log)
@@ -142,6 +140,5 @@ class SnapshotClockSkewTest : SnapshotSubscriptionFixtures() {
         val fourth = commit("inc", 990L)
         eventually { started.hasHandled(SystemSubscriptions.SNAPSHOT, fourth) }
         assertStored(fourth, firstTime = 1_000L)
-        next.mismatchRewrites.assert().isEqualTo(0L)
     }
 }

@@ -23,6 +23,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.FirstCommit
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.reportRejected
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.state.SerializedState
 import me.ahoo.wow.runtime.state.SharedStateOptions
@@ -37,9 +38,9 @@ import me.ahoo.wow.runtime.subscription.SubscriptionStops
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.observation.SnapshotRejected
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
-import java.util.concurrent.atomic.LongAdder
 
 /**
  * The built-in `wow.snapshot` subscription of one bounded [context]: keeps the latest
@@ -131,13 +132,15 @@ class SnapshotSubscription(
     private val membershipHeld: () -> Boolean = { true },
     /** Optional pre-attempt admission gate (e.g. backfill pacing, outside handler timeout and abortable on stop). */
     private val admission: EntryAdmission? = null,
+    /**
+     * Told of each snapshot of [store] that is given up, and why; null, the kernel's `discarded`, which takes it for one
+     * of the type's own store: a subscription that writes another names its store itself ([SnapshotAssembly]).
+     */
+    rejected: ((AggregateRef, SnapshotRejected.Reason?) -> Unit)? = null,
 ) {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val written = LruMap<AggregateRef, Written>(capacity)
-    private val rewrittenMismatches = LongAdder()
-
-    /** Cumulative count of same-version snapshots rewritten in place after disagreeing with the event log. */
-    val mismatchRewrites: Long get() = rewrittenMismatches.sum()
+    private val told: (AggregateRef, SnapshotRejected.Reason?) -> Unit = rejected ?: kernel::reportRejected
 
     /** The batched writes of every partition. */
     // The override, when set, fixes the count steady and behind alike. Else the store's two, a catch-up count under its
@@ -182,7 +185,7 @@ class SnapshotSubscription(
     )
 
     private val reader =
-        SharedStateReader(name, models, kernel, codec, this.views, store) { writes.countsIfRead?.logRead() }
+        SharedStateReader(name, models, kernel, codec, this.views, store, told) { writes.countsIfRead?.logRead() }
 
     /** The subscription to register: [name]d, of the snapshotted aggregate types only. */
     val subscription: Subscription = Subscription.coalescing(
@@ -237,10 +240,15 @@ class SnapshotSubscription(
             handleStored(model, entry, stored, known, generation)
             return
         }
-        val state = entry.state(stored)
+        // A retried entry's row of another history is no base, and the refused save tells of it.
+        val state = entry.state(stored?.takeUnless { diverges(it, stream) })
         val first = known ?: state.first ?: firstOf(ref)
         save(snapshotOf(model, stream, state, first), stream, partition, entry.retried, generation, stored)
     }
+
+    /** Whether [stored] is of [stream]'s version, but of another history than the log's. */
+    private fun diverges(stored: SnapshotRecord, stream: EventStreamRecord): Boolean =
+        stored.version == stream.version && !kernel.snapshotMatches(stored, stream)
 
     private suspend fun handleStored(
         model: AggregateModel<*>,
@@ -251,8 +259,11 @@ class SnapshotSubscription(
     ) {
         val stream = entry.stream
         val ref = stream.ref
-        if (stored.version == stream.version && !kernel.snapshotMatches(stored, stream)) {
-            val state = entry.state(stored)
+        if (diverges(stored, stream)) {
+            // Told here, and not handed on: a state evolved from a view held never looks at it, and any other tells of it
+            // a second time.
+            told(ref, SnapshotRejected.Reason.DIVERGED)
+            val state = entry.state(null)
             val first = known ?: state.first ?: firstOf(ref)
             rewriteMismatch(snapshotOf(model, stream, state, first), stream, stored, generation)
             return
@@ -315,7 +326,7 @@ class SnapshotSubscription(
      * Saves [snapshot] with the saves waiting, of any partition, or [alone] and durably: written or not, the store then
      * holds its version or a later one (a version-guarded save). When the store itself refuses the save (never when
      * coalesced into a higher version of the same batch), checks whether the stored row is a same-version mismatch from
-     * a lost history and rewrites it in place from the log.
+     * a lost history, tells of it, and rewrites it in place from the log.
      */
     private suspend fun save(
         snapshot: SnapshotRecord,
@@ -330,7 +341,8 @@ class SnapshotSubscription(
             (loadedStored == null || loadedStored.version <= snapshot.version)
         ) {
             val stored = loads.load(snapshot.ref)
-            if (stored != null && stored.version == snapshot.version && !kernel.snapshotMatches(stored, stream)) {
+            if (stored != null && diverges(stored, stream)) {
+                told(snapshot.ref, SnapshotRejected.Reason.DIVERGED)
                 rewriteMismatch(snapshot, stream, stored, generation)
                 return
             }
@@ -368,7 +380,6 @@ class SnapshotSubscription(
                 requireMembership(
                     "Model membership lapsed during snapshot mismatch rewrite; refusing checkpoint advancement.",
                 )
-                rewrittenMismatches.increment()
                 logger.warn {
                     "The snapshot of $ref at version ${snapshot.version} does not match its log; rewrote it in place."
                 }

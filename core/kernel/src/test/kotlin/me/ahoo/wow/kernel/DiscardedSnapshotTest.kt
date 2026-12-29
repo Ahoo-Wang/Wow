@@ -27,6 +27,7 @@ import me.ahoo.wow.spi.log.readSnapshotTailApart
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.SnapshotLoaded.Outcome
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.observation.SnapshotRejected
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -51,17 +52,19 @@ class DiscardedSnapshotTest {
     enum class Stored(
         val outcome: Outcome,
         val told: Boolean,
+        val reason: SnapshotRejected.Reason?,
         val misfit: SnapshotMisfit?,
         val of: (SnapshotRecord) -> SnapshotRecord,
     ) {
-        FITTING(Outcome.HIT, false, null, { it }),
-        OTHER_REVISION(Outcome.DISCARDED, false, SnapshotMisfit.REVISION, { it.copyWith(stateRevision = 2) }),
-        OTHER_SCHEMA(Outcome.DISCARDED, true, SnapshotMisfit.SCHEMA, { it.copyWith(schemaFingerprint = OTHER) }),
+        FITTING(Outcome.HIT, false, null, null, { it }),
+        OTHER_REVISION(Outcome.DISCARDED, false, null, SnapshotMisfit.REVISION, { it.copyWith(stateRevision = 2) }),
+        OTHER_SCHEMA(Outcome.DISCARDED, true, null, SnapshotMisfit.SCHEMA, { it.copyWith(schemaFingerprint = OTHER) }),
 
         /** The event's class as an earlier release named it, which no class here is called any more. */
         MOVED_CLASS(
             Outcome.DISCARDED,
             true,
+            null,
             SnapshotMisfit.LEFT_OUT,
             { it.copyWith(schemaFingerprint = "${it.schemaFingerprint} without Added:com.old.Added.amount") },
         ),
@@ -70,20 +73,44 @@ class DiscardedSnapshotTest {
         MANY_LEFT_OUT(
             Outcome.DISCARDED,
             false,
+            null,
             SnapshotMisfit.MANY_LEFT_OUT,
             { it.copyWith(schemaFingerprint = "${it.schemaFingerprint} without *") },
         ),
         MANY_LEFT_OUT_OF_OTHER_SCHEMA(
             Outcome.DISCARDED,
             true,
+            null,
             SnapshotMisfit.SCHEMA,
             { it.copyWith(schemaFingerprint = "$OTHER without *") },
         ),
 
-        /** Told by its state alone, once it was loaded: the rewrite would store the same text. */
-        UNDECODABLE(Outcome.HIT, false, null, { it.copyWith(state = """{"total":"many"}""") }),
-        OF_ANOTHER_HISTORY(Outcome.HIT, false, null, { it.copyWith(lastEventTime = it.lastEventTime + 1) }),
-        BEYOND_ITS_LOG(Outcome.HIT, false, null, { it.copyWith(version = 9) }),
+        /** Rejected once decoded or checked against the log: reported as [SnapshotRejected] and offered for refresh. */
+        UNDECODABLE(
+            Outcome.HIT,
+            true,
+            SnapshotRejected.Reason.UNDECODABLE,
+            null,
+            { it.copyWith(state = """{"total":"many"}""") },
+        ),
+        OF_ANOTHER_HISTORY(
+            Outcome.HIT,
+            true,
+            SnapshotRejected.Reason.DIVERGED,
+            null,
+            { it.copyWith(lastEventTime = it.lastEventTime + 1) },
+        ),
+        BEYOND_ITS_LOG(
+            Outcome.HIT,
+            true,
+            SnapshotRejected.Reason.AHEAD,
+            null,
+            { it.copyWith(version = 9) },
+        ),
+        ;
+
+        /** Whether header inspection alone (`misfitOf`) says a rewrite may help before decoding or reading the log. */
+        val headerTold: Boolean get() = misfit?.rewritten == true
     }
 
     private val codec = EventCodec()
@@ -91,7 +118,7 @@ class DiscardedSnapshotTest {
     private val snapshots = InMemorySnapshotStore()
     private val ref = TALLY.ref("t", "a-1")
     private val loaded = ArrayList<ObservedEvent.SnapshotLoaded>()
-    private val told = ArrayList<AggregateRef>()
+    private val told = ArrayList<Pair<AggregateRef, SnapshotRejected.Reason?>>()
     private val model = aggregate<Tally>(TALLY.context, TALLY.name) {
         initial { Tally() }
         decide<Add>(Creation.ALLOWED) { _, body -> Decision.events(Added(body.amount)) }
@@ -112,7 +139,7 @@ class DiscardedSnapshotTest {
             }
         },
         snapshotTailReaders = { reader.takeIf { together } },
-        discarded = told::add,
+        discarded = { ref, reason -> told += ref to reason },
     )
 
     /** [commits] of 1 each, and [stored], the snapshot of the one at [version]. */
@@ -150,7 +177,7 @@ class DiscardedSnapshotTest {
             told.clear()
             totalSeenBy(kernel(together)).assert().contains("3")
             loaded.map { it.outcome }.assert().containsExactly(stored.outcome)
-            told.assert().isEqualTo(if (stored.told) listOf(ref) else emptyList())
+            told.assert().isEqualTo(if (stored.told) listOf(ref to stored.reason) else emptyList())
         }
     }
 
@@ -160,7 +187,7 @@ class DiscardedSnapshotTest {
         history(commits = 3, version = 3, stored)
         val misfit = codec.misfitOf(model, snapshots.load(ref)!!)
         misfit.assert().isEqualTo(stored.misfit)
-        (misfit?.rewritten == true).assert().isEqualTo(stored.told)
+        (misfit?.rewritten == true).assert().isEqualTo(stored.headerTold)
     }
 
     /** The read ends in its limit: nothing but the rewrite would ever have the next one answered. */
@@ -177,7 +204,7 @@ class DiscardedSnapshotTest {
         ).forEach { read ->
             told.clear()
             assertThrows<ReplayLimitExceededException> { read() }
-            told.assert().containsExactly(ref)
+            told.assert().containsExactly(ref to null)
         }
     }
 
@@ -189,7 +216,7 @@ class DiscardedSnapshotTest {
         assertThrows<ReplayLimitExceededException> {
             kernel().stateAt(model, ref, 4, snapshots.load(ref), maxReplay = 2)
         }
-        told.assert().isEqualTo(if (stored.told) listOf(ref) else emptyList())
+        told.assert().isEqualTo(if (stored.headerTold) listOf(ref to null) else emptyList())
     }
 
     @Test

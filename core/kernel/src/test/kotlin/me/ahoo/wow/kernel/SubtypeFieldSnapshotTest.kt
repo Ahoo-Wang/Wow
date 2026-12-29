@@ -406,7 +406,7 @@ class SubtypeFieldSnapshotTest {
                     if (event is ObservedEvent.SnapshotLoaded) v1Loaded += event
                 }
             },
-            discarded = v1Told::add,
+            discarded = { ref, _ -> v1Told += ref },
         )
         log.streamsRead = 0
         val v1Seen = (v1Kernel.execute(model, Command("c-1", "r-1", ref, Look("v1"))) as CommandOutcome.Committed)
@@ -429,7 +429,7 @@ class SubtypeFieldSnapshotTest {
                     if (event is ObservedEvent.SnapshotLoaded) v2Loaded += event
                 }
             },
-            discarded = v2Told::add,
+            discarded = { ref, _ -> v2Told += ref },
         )
         log.streamsRead = 0
         val v2Seen = (v2Kernel.execute(model, Command("c-2", "r-2", ref, Look("v2"))) as CommandOutcome.Committed)

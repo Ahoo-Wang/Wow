@@ -15,6 +15,7 @@ package me.ahoo.wow.kernel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.takeWhile
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -27,6 +28,7 @@ import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.log.VersionPages
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.observation.SnapshotRejected
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 
@@ -34,10 +36,12 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
  * Where the [Kernel] gets an aggregate's committed state, and how the log's streams fold into it. On a cache miss, the
  * state comes from the aggregate's snapshot in [snapshots] and the log's tail after it when the snapshot fits the
  * model's state schema (03-snapshots.md §3), else from replaying the whole log. A snapshot is only a cache: one
- * that does not fit, or a store that fails, is logged and costs a full replay, never the command. One that does not fit
- * for its fingerprint, and that the log is replayed in place of, is told to [discarded] before that replay, so also when
- * the replay is refused as too long: a rewrite may have it fit ([SnapshotMisfit.rewritten]). The fold is the one
- * [StateHistory]'s reads use too.
+ * that does not fit, or a store that fails, is logged and costs a full replay, never the command. One that the log is
+ * replayed in place of is told to [discarded] before that replay, so also when the replay is refused as too long: with
+ * no reason when it does not fit for its fingerprint and a rewrite may have it fit ([SnapshotMisfit.rewritten]), and
+ * with its [SnapshotRejected.Reason] when it fits but does not decode, or does not go with the log. A caller that hands
+ * in a snapshot of a store it knows names who is told instead (`told`). The fold is the one [StateHistory]'s reads use
+ * too.
  */
 internal class StateSourcing(
     private val log: EventLog,
@@ -46,7 +50,7 @@ internal class StateSourcing(
     snapshots: SnapshotStore?,
     snapshotTailReaders: (AggregateType) -> SnapshotTailReader?,
     options: KernelOptions,
-    private val discarded: (AggregateRef) -> Unit,
+    internal val discarded: (AggregateRef, SnapshotRejected.Reason?) -> Unit,
 ) {
     /**
      * The snapshots a cache miss reads with the log's tail, a failing load, or one late past
@@ -190,49 +194,112 @@ internal class StateSourcing(
             restored,
             log.read(snapshot.ref, snapshot.version, until),
             committedBy,
-            maxReplay
+            maxReplay,
+            bounded = until < Int.MAX_VALUE,
         )
     }
 
-    /** [stateOf], where the log is replayed when it is null, so [handOver] is asked. */
-    private fun <S : Any> startOf(model: AggregateModel<S>, snapshot: SnapshotRecord): CachedState? {
-        stateOf(model, snapshot)?.let { return it }
-        handOver(model, snapshot)
+    /**
+     * [stateOf], where the log is replayed when it is null, so [told], [discarded] by default, hears of [snapshot]: with
+     * no reason when it does not fit and a rewrite may help ([misfitOf]), and as undecodable when it fits but does not
+     * decode.
+     */
+    internal fun <S : Any> startOf(
+        model: AggregateModel<S>,
+        snapshot: SnapshotRecord,
+        told: (AggregateRef, SnapshotRejected.Reason?) -> Unit = discarded,
+    ): CachedState? {
+        if (snapshot.ref.type != model.type) {
+            return null
+        }
+        val decoded = codec.decodeFitting(model, snapshot)
+        decoded.logUnread(snapshot)
+        when (decoded) {
+            is DecodedSnapshot.State -> return cachedOf(model, snapshot, decoded.state)
+            is DecodedSnapshot.Misfit -> if (decoded.misfit.rewritten) told(snapshot.ref, null)
+            is DecodedSnapshot.Undecodable -> told(snapshot.ref, SnapshotRejected.Reason.UNDECODABLE)
+        }
         return null
+    }
+
+    /**
+     * [startOf] of [snapshot] once [stream], the one the log holds at its version, proves it ([matches]); null, and
+     * [told] that it diverged, when it disagrees.
+     */
+    internal fun <S : Any> verifiedSnapshot(
+        model: AggregateModel<S>,
+        snapshot: SnapshotRecord,
+        stream: EventStreamRecord,
+        told: (AggregateRef, SnapshotRejected.Reason?) -> Unit = discarded,
+    ): CachedState? {
+        if (!matches(snapshot, stream)) {
+            diverged(snapshot, told)
+            return null
+        }
+        return startOf(model, snapshot, told)
     }
 
     /** Tells [discarded] of [snapshot], of no use to the read under way, when a rewrite may help ([misfitOf]). */
     internal fun handOver(model: AggregateModel<*>, snapshot: SnapshotRecord) {
         if (snapshot.ref.type == model.type && codec.misfitOf(model, snapshot)?.rewritten == true) {
-            discarded(snapshot.ref)
+            discarded(snapshot.ref, null)
         }
     }
+
+    /** [snapshot] is of another history than its log's: one the log lost to a point-in-time restore, say. */
+    private fun diverged(snapshot: SnapshotRecord, told: (AggregateRef, SnapshotRejected.Reason?) -> Unit) {
+        logger.warn {
+            "The snapshot of ${snapshot.ref} at version ${snapshot.version} does not match its log; replaying it."
+        }
+        told(snapshot.ref, SnapshotRejected.Reason.DIVERGED)
+    }
+
+    /** [snapshot] is past the end of its log. */
+    private fun ahead(snapshot: SnapshotRecord, told: (AggregateRef, SnapshotRejected.Reason?) -> Unit) {
+        logger.warn {
+            "The snapshot of ${snapshot.ref} is at version ${snapshot.version}, beyond its log; replaying it."
+        }
+        told(snapshot.ref, SnapshotRejected.Reason.AHEAD)
+    }
+
+    /** Whether the log ends before [snapshot]'s version, rather than going on past it with that version lost. */
+    private suspend fun endsBefore(snapshot: SnapshotRecord): Boolean =
+        log.read(snapshot.ref, snapshot.version).firstOrNull() == null
 
     /**
      * The state [snapshot] holds, with the metadata it keeps beside it (its version, scope, deleted mark and schedules),
      * or null when it does not fit [model]: of another aggregate type, written at another state revision or for another
      * state schema, computed without a field this node reads, or not decodable. Each call decodes a fresh copy; nothing
-     * is read. The one place a snapshot becomes a state, so a field the snapshot gains reaches every path.
+     * is read, and [discarded] is not told: that is [startOf]'s, for a caller that replays the log instead.
      */
     internal fun <S : Any> stateOf(model: AggregateModel<S>, snapshot: SnapshotRecord): CachedState? {
         if (snapshot.ref.type != model.type) {
             return null
         }
-        val state = codec.fitting(model, snapshot) ?: return null
-        return CachedState(
-            state,
-            snapshot.version,
-            snapshot.scope,
-            snapshot.deleted,
-            snapshot.schedules,
-            codec.leftOutOf(model, snapshot),
-        )
+        return codec.fitting(model, snapshot)?.let { cachedOf(model, snapshot, it) }
     }
+
+    /**
+     * [state], decoded from [snapshot], with the metadata the snapshot keeps beside it. The one place a snapshot becomes
+     * a state, so a field the snapshot gains reaches every path.
+     */
+    private fun cachedOf(model: AggregateModel<*>, snapshot: SnapshotRecord, state: Any): CachedState = CachedState(
+        state,
+        snapshot.version,
+        snapshot.scope,
+        snapshot.deleted,
+        snapshot.schedules,
+        codec.leftOutOf(model, snapshot),
+    )
 
     /**
      * [restored], the state [snapshot] holds ([stateOf]), evolved with [tail], the log's streams of its aggregate from
      * the snapshot's own version on, or null when the tail does not start with the snapshot's own matching stream (see
-     * [matches] and the other [fromSnapshot]).
+     * [matches] and the other [fromSnapshot]). [told], [discarded] by default, hears of it then: the snapshot is ahead of
+     * a log that ends before it, and diverged from one that holds another stream at its version. A log that lost that
+     * version and goes on past it says nothing of the snapshot: the replay in its place fails on the gap. An empty [tail]
+     * does not tell the two apart when it was read [bounded] at a version, which costs one more read of the log, then
+     * alone ([endsBefore]).
      */
     internal suspend fun <S : Any> fromSnapshot(
         model: AggregateModel<S>,
@@ -241,6 +308,8 @@ internal class StateSourcing(
         tail: Flow<EventStreamRecord>,
         committedBy: Long = Long.MAX_VALUE,
         maxReplay: Int = Int.MAX_VALUE,
+        bounded: Boolean = false,
+        told: (AggregateRef, SnapshotRejected.Reason?) -> Unit = discarded,
     ): CachedState? {
         var current: CachedState? = null
         var first: EventStreamRecord? = null
@@ -272,18 +341,23 @@ internal class StateSourcing(
                     evolve(model, base, stream)
                 }
             }
-        return current ?: run {
-            val seen = first
-            if (seen != null && seen.version == snapshot.version) {
-                logger.warn {
-                    "The snapshot of ${snapshot.ref} at version ${snapshot.version} does not match its log; replaying it."
-                }
-            } else {
-                logger.warn {
-                    "The snapshot of ${snapshot.ref} is at version ${snapshot.version}, beyond its log; replaying it."
-                }
-            }
-            null
+        if (current == null) {
+            rejected(snapshot, first, bounded, told)
+        }
+        return current
+    }
+
+    /** Tells [told] what [first], the first stream of [snapshot]'s tail, says of it ([fromSnapshot]). */
+    private suspend fun rejected(
+        snapshot: SnapshotRecord,
+        first: EventStreamRecord?,
+        bounded: Boolean,
+        told: (AggregateRef, SnapshotRejected.Reason?) -> Unit,
+    ) {
+        if (first == null) {
+            if (!bounded || endsBefore(snapshot)) ahead(snapshot, told)
+        } else if (first.version == snapshot.version) {
+            diverged(snapshot, told)
         }
     }
 

@@ -194,7 +194,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         val refreshes = SnapshotRefreshes(context)
         val kernel = kernelOf(log, backends, reserved, codec, names, states, refreshes, accessEpochs::get)
         val snaps = wiring.nodeSnapshots.assembly(
-            context, models, backends, kernel, routed, codec, refreshes, snapshotEpochs, membership::held,
+            context, models, backends, kernel, routed, codec, refreshes, snapshotEpochs, membership::held, observer,
         )
         val readers = stateReaders(context, models, snaps.readers, application)
         val views = SharedStates(codec, readers, options.sharedStates, gate = wiring.replayGate, observer = observer)
@@ -474,7 +474,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             ),
             snapshotTailReaders = backends.snapshotTails::of,
             policies = admission.policies,
-            discarded = refreshes::offer,
+            discarded = refreshes.discarded(observer, backends.snapshots),
             accessEpochs = accessEpochs,
         )
 

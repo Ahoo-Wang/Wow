@@ -20,12 +20,14 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.SnapshotPastLogException
 import me.ahoo.wow.kernel.lacksLessThan
 import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.runtime.access.ClaimedRun
 import me.ahoo.wow.runtime.access.ModelMembership
 import me.ahoo.wow.runtime.access.WalkLease
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
+import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.runtime.ledger.replaying
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildContext
@@ -45,6 +47,7 @@ import kotlin.time.TimeSource
  *   replaying the log;
  * - rewrites every row via 4-field tag compare-and-set (`rewrite(record, pending.tag)`), using `lacksLessThan`
  *   atomically through `pending.tag` for incomplete snapshots;
+ * - parks a row past the end of its log, once, and leaves it as it is: no store writes a lower version over it;
  * - seals the table atomically via whole-record CAS `replace(type, claim, claim.finished())` only after a clean scan
  *   from key 0 (under unchanged `claim.epoch` and `claim.marks`) finds nothing unparked and no foreign member is alive.
  */
@@ -268,7 +271,7 @@ internal class SnapshotRebuildLoop(
                     is Rederivation.Derived ->
                         if (rebuilds.rewrite(derived.record, pending.tag)) Rewrite.WRITTEN else Rewrite.SKIPPED
 
-                    Rederivation.Replay -> replayAndRewrite(target, model, claim, pending)
+                    Rederivation.Replay -> replayAndRewrite(target, store, model, claim, pending)
                 }
             }
         }
@@ -285,14 +288,28 @@ internal class SnapshotRebuildLoop(
         return ended
     }
 
+    /**
+     * Leaves [pending], whose log ends at [head], before it: every store refuses the lower version, so trying again would
+     * replay the log for nothing until it caught up. With a skip ledger it is parked, for an operator, as a history that
+     * does not replay is; without one it is warned of. Either way it no longer keeps the table rebuilding.
+     */
+    private fun leftPastLog(store: String, pending: PendingSnapshot, head: Int): Rewrite {
+        val pastLog = SnapshotPastLogException(pending.ref, head, pending.tag.version)
+        if (skips[store] != null) throw UnreplayableHistoryException(pending.ref, pastLog)
+        logger.warn { "${pastLog.message} Its snapshot in $store is left as it is." }
+        return Rewrite.PARKED
+    }
+
     private suspend fun replayAndRewrite(
         target: SnapshotStore,
+        store: String,
         model: AggregateModel<*>,
         claim: SnapshotTable,
         pending: PendingSnapshot,
     ): Rewrite {
         val rebuilds = target.rebuilds
         val record = recordOf(model, pending.ref)?.copyWith(epoch = claim.epoch) ?: return Rewrite.NO_STREAM
+        if (record.version < pending.tag.version) return leftPastLog(store, pending, record.version)
         if (!record.incomplete) {
             return if (rebuilds.rewrite(record, pending.tag)) Rewrite.WRITTEN else Rewrite.SKIPPED
         }
@@ -312,6 +329,8 @@ internal class SnapshotRebuildLoop(
     private enum class Rewrite(val incomplete: Boolean = false, val resolves: Boolean = true) {
         WRITTEN,
         SKIPPED(resolves = false),
+
+        /** Left as it is, in the skip ledger where there is one: it does not keep the table rebuilding. */
         PARKED(resolves = false),
         NO_STREAM,
         WRITTEN_INCOMPLETE(incomplete = true, resolves = false),

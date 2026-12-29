@@ -41,6 +41,7 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.observation.SnapshotRejected
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildRequested
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
@@ -70,7 +71,7 @@ class SnapshotMaintenance(
     private val node: String,
     models: Collection<AggregateModel<*>>,
     val targets: SnapshotTargets,
-    private val kernel: Kernel,
+    internal val kernel: Kernel,
     private val codec: EventCodec,
     private val log: EventLog,
     private val leases: LeaseStore,
@@ -81,7 +82,7 @@ class SnapshotMaintenance(
     /** Per-store skip ledgers keyed by store name (`wow.snapshot.rewrite` / `wow.snapshot.rewrite:<store>`). */
     val skips: Map<String, MaintenanceSkips> = emptyMap(),
     private val time: TimeSource = TimeSource.Monotonic,
-    private val refreshes: SnapshotRefreshes = SnapshotRefreshes(context),
+    internal val refreshes: SnapshotRefreshes = SnapshotRefreshes(context),
     /** Shared per-context model membership; defaults to one owned by this maintenance for standalone tests. */
     internal val membership: ModelMembership = ModelMembership(
         group,
@@ -98,6 +99,8 @@ class SnapshotMaintenance(
     private val ownsMembership: Boolean = true,
     internal val backfillThrottle: BackfillThrottle? = BackfillThrottle.of(options, time),
     private val subscriptionBackfilling: MutableSet<Pair<String, AggregateType>> = ConcurrentHashMap.newKeySet(),
+    /** What the backfills of a store tell of the snapshots there that they give up ([SnapshotBackfills]). */
+    private val rejectedIn: (String) -> ((AggregateRef, SnapshotRejected.Reason?) -> Unit)? = { null },
 ) : SnapshotStatus {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val accessSchemas: Map<AggregateType, String> = this.models.mapValues { AccessSchema.of(it.value) }
@@ -114,6 +117,7 @@ class SnapshotMaintenance(
         time = time,
         throttle = backfillThrottle,
         subscriptionBackfilling = subscriptionBackfilling,
+        rejectedIn = rejectedIn,
     )
     private val generations = SnapshotGenerations(targets, backfills::freeGeneration)
 

@@ -66,6 +66,8 @@ class SnapshotPlacement(
  *
  * A cache miss loads each type's snapshot from its own store as [loading] holds it ([loads]): the store as it is, or
  * behind a gate that skips its loads while it does not answer ([withLoads]).
+ *
+ * [apart] tells the types whose own store is on another database than their log ([isApart]).
  */
 @InternalWowApi
 class SnapshotTargets(
@@ -74,6 +76,7 @@ class SnapshotTargets(
     placements: Map<AggregateType, SnapshotPlacement> = emptyMap(),
     val fallback: SnapshotPlacement = SnapshotPlacement(default),
     private val loading: Map<String, SnapshotStore> = stores,
+    private val apart: (AggregateType) -> Boolean = { false },
 ) {
     private val placements: Map<AggregateType, SnapshotPlacement> = placements.toMap()
 
@@ -89,6 +92,12 @@ class SnapshotTargets(
 
     /** The configured generation of [type]'s table in [store] ([SnapshotPlacement.generationOf]). */
     fun generationOf(store: String, type: AggregateType): Int = placementOf(type).generationOf(store)
+
+    /**
+     * Whether [type]'s own store is on another database than its log, so that one can be restored to another point in
+     * time than the other: a state read then proves the snapshot against the log before it answers it.
+     */
+    fun isApart(type: AggregateType): Boolean = apart(type)
 
     /** The store [type]'s snapshots are read from by its commands and its state reads: its own. */
     fun primaryOf(type: AggregateType): SnapshotStore = stores.getValue(placementOf(type).store)
@@ -109,8 +118,10 @@ class SnapshotTargets(
     )
 
     /** These targets, each store's cache-miss loads through what [gate] makes of it, by the store's name. */
-    fun withLoads(gate: (String, SnapshotStore) -> SnapshotStore): SnapshotTargets =
-        SnapshotTargets(default, stores, placements, fallback, stores.mapValues { (name, store) -> gate(name, store) })
+    fun withLoads(gate: (String, SnapshotStore) -> SnapshotStore): SnapshotTargets {
+        val gated = stores.mapValues { (name, store) -> gate(name, store) }
+        return SnapshotTargets(default, stores, placements, fallback, gated, apart)
+    }
 
     /**
      * The subscription that writes the snapshots [store] keeps, own or copied: `wow.snapshot` for the [default] store,

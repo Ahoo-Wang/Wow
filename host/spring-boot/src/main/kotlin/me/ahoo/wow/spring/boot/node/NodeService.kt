@@ -273,7 +273,9 @@ internal class NodeService {
     ): StateReads {
         val opened = backends.contexts
         val contexts = node.contexts.mapNotNull { (name, context) ->
-            opened[name]?.primarySnapshots?.let { name to KernelStateReads.ContextReads(context.kernel, it) }
+            opened[name]?.snapshots?.let { targets ->
+                name to KernelStateReads.ContextReads(context.kernel, targets.primary, targets::isApart)
+            }
         }.toMap()
         // The query plane's gate runs a state read's replay under its log store's bulkhead,
         // and `wow.query.state.max-replay` bounds it.

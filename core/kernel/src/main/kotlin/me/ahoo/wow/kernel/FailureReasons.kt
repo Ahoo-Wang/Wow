@@ -191,6 +191,8 @@ internal enum class KernelPhrase {
     WHICH_THE_CLASS,
     CARRIES_THREW,
     FIX_IT_IN_THE_PRODUCERS_API_TAKE_IT_THEN_RETRY,
+    THE_LOG_ENDS_AT_VERSION,
+    BEFORE_ITS_SNAPSHOT_OF_VERSION,
 }
 
 /**
@@ -199,21 +201,22 @@ internal enum class KernelPhrase {
  * ([HandlerTimeoutException]), a stored schedule's rule this node cannot step through
  * ([UnreadableScheduleRuleException], by its key and the part that fails, never the rule's text), and a log history
  * whose stream versions are not contiguous ([NonContiguousHistoryException], by its expected and actual versions), and
+ * a log that ends before its aggregate's snapshot ([SnapshotPastLogException], by the version of each), and
  * an upgrade an event's class carries that threw on a published record ([PeerUpgradeException], by the event, the
  * revision and the class). A
  * name a description does not take (too long, or holding a character a name does not) is left out, the rest kept.
  */
 internal object KernelDescriptions : FailureDescriber {
     override fun describe(failure: Throwable): FailureDescription? = when (failure) {
-        is UnreadableEventException -> listOfNotNull(
+        is UnreadableEventException -> described(
             phrase(KernelPhrase.EVENT),
             runCatching { name(failure.name) }.getOrNull(),
             phrase(KernelPhrase.REVISION),
             code(failure.revision.toLong()),
             phrase(KernelPhrase.NOT_READABLE),
-        ).let { FailureDescription.of(*it.toTypedArray()) }
+        )
 
-        is EventRevisionException -> listOfNotNull(
+        is EventRevisionException -> described(
             phrase(KernelPhrase.EVENT),
             runCatching { name(failure.name) }.getOrNull(),
             phrase(KernelPhrase.REVISION),
@@ -221,14 +224,14 @@ internal object KernelDescriptions : FailureDescriber {
             phrase(KernelPhrase.IS_NEWER_THAN_REVISION),
             code(failure.known.toLong()),
             phrase(KernelPhrase.THIS_MODEL_READS),
-        ).let { FailureDescription.of(*it.toTypedArray()) }
+        )
 
-        is UnknownEventException -> listOfNotNull(
+        is UnknownEventException -> described(
             phrase(KernelPhrase.EVENT),
             runCatching { name(failure.name) }.getOrNull(),
             phrase(KernelPhrase.IS_UNKNOWN_IN),
             runCatching { name(failure.aggregate.toString()) }.getOrNull(),
-        ).let { FailureDescription.of(*it.toTypedArray()) }
+        )
 
         is HandlerTimeoutException -> FailureDescription.of(
             phrase(KernelPhrase.TIMED_OUT_AFTER),
@@ -236,14 +239,14 @@ internal object KernelDescriptions : FailureDescriber {
             phrase(KernelPhrase.MS),
         )
 
-        is UnreadableScheduleRuleException -> listOfNotNull(
+        is UnreadableScheduleRuleException -> described(
             phrase(KernelPhrase.SCHEDULE),
             runCatching { name(failure.key) }.getOrNull(),
             phrase(failure.part),
             phrase(KernelPhrase.NOT_READABLE),
-        ).let { FailureDescription.of(*it.toTypedArray()) }
+        )
 
-        is PeerUpgradeException -> listOfNotNull(
+        is PeerUpgradeException -> described(
             phrase(KernelPhrase.EVENT),
             runCatching { name(failure.name) }.getOrNull(),
             phrase(KernelPhrase.ITS_UPGRADE_FROM_REVISION),
@@ -252,7 +255,7 @@ internal object KernelDescriptions : FailureDescriber {
             runCatching { name(failure.type.simpleName) }.getOrNull(),
             phrase(KernelPhrase.CARRIES_THREW),
             phrase(KernelPhrase.FIX_IT_IN_THE_PRODUCERS_API_TAKE_IT_THEN_RETRY),
-        ).let { FailureDescription.of(*it.toTypedArray()) }
+        )
 
         is NonContiguousHistoryException -> FailureDescription.of(
             phrase(KernelPhrase.HISTORY_NOT_CONTIGUOUS_EXPECTED_VERSION),
@@ -261,8 +264,19 @@ internal object KernelDescriptions : FailureDescriber {
             code(failure.actual.toLong()),
         )
 
+        is SnapshotPastLogException -> FailureDescription.of(
+            phrase(KernelPhrase.THE_LOG_ENDS_AT_VERSION),
+            code(failure.head.toLong()),
+            phrase(KernelPhrase.BEFORE_ITS_SNAPSHOT_OF_VERSION),
+            code(failure.version.toLong()),
+        )
+
         else -> null
     }
+
+    /** The description of [parts] without the names it does not take, each null. */
+    private fun described(vararg parts: FailureDescription.Part?): FailureDescription =
+        FailureDescription.of(*parts.filterNotNull().toTypedArray())
 }
 
 /** The words of Jackson's descriptions. */

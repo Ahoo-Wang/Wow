@@ -86,7 +86,9 @@ class LeftOutFieldStatesTest {
     private fun reads(model: AggregateModel<Order>, maxReplay: Int = KernelStateReads.DEFAULT_MAX_REPLAY) =
         KernelStateReads(
             ModelRegistry(listOf(model)),
-            mapOf(TYPE.context to KernelStateReads.ContextReads(Kernel(log, discarded = told::add), snapshots)),
+            mapOf(
+                TYPE.context to KernelStateReads.ContextReads(Kernel(log, discarded = { ref, _ -> told += ref }), snapshots),
+            ),
             gate,
             maxReplay,
         )

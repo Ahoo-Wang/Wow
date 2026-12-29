@@ -100,7 +100,12 @@ class StoreLayout(
             add(snapshot)
             placed.values.forEach { addAll(it.targets) }
         }
-        val targets = SnapshotTargets(snapshot, names.associateWith { stores.getValue(it).snapshots(context) }, placed)
+        val targets = SnapshotTargets(
+            snapshot,
+            names.associateWith { stores.getValue(it).snapshots(context) },
+            placed,
+            apart = apartOf(context, stores),
+        )
         // A context on one store alone, its log, the checkpoints its snapshot subscription saves and every snapshot
         // target: those checkpoints cover its snapshot writes there (CoveredSnapshots). Split, none is covered.
         val covering = if (groups.isEmpty() && names == setOf(log)) {
@@ -128,6 +133,19 @@ class StoreLayout(
             covering = covering,
             placements = LogPlacements(stores.values, default, logs.mapValues { (_, store) -> stores.getValue(store) }),
         )
+    }
+
+    /**
+     * Which aggregate types of [context] have their own snapshots on another database than their log
+     * ([SnapshotTargets.isApart]), by their stores' [Store.location]: two stores of other names may share one.
+     */
+    private fun apartOf(context: String, stores: Map<String, Store>): (AggregateType) -> Boolean {
+        fun apart(logStore: String, own: String): Boolean =
+            stores.getValue(logStore).location != stores.getValue(own).location
+        val byDefault = apart(log, snapshot)
+        val byType = (logs.keys + snapshots.keys).filter { it.context == context }
+            .associateWith { apart(logStoreOf(it), snapshotStoreOf(it)) }
+        return { type -> byType[type] ?: byDefault }
     }
 
     /**

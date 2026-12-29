@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.snapshot
 
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
@@ -23,6 +24,8 @@ import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.observation.SnapshotRejected
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import java.util.concurrent.ConcurrentHashMap
@@ -48,6 +51,8 @@ internal class SnapshotAssembly(
     private val epochs: ClaimEpochs<Pair<String, AggregateType>> = ClaimEpochs(),
     /** Whether this node's model membership is held; gates snapshot saves. */
     private val membershipHeld: () -> Boolean = { true },
+    /** Counts the snapshots the subscriptions reject, each by the store that holds it ([SnapshotRejected]). */
+    private val observer: Observer = Observer.NONE,
 ) {
     /** The aggregate types each target store keeps, own or copied. */
     private val stores: Map<String, Set<AggregateType>> = targets?.storesOf(snapshotted.map { it.type }).orEmpty()
@@ -97,7 +102,22 @@ internal class SnapshotAssembly(
                 epochOf = { type -> epochs.get(store to type) },
                 membershipHeld = membershipHeld,
                 admission = throttle?.admission(backfilling),
+                rejected = rejectedIn(store),
             )
+        }
+    }
+
+    /**
+     * What a subscription of [store], its own or a backfill's, tells of each snapshot there that it gives up: one rejected
+     * for a reason is counted as [store]'s, own or copied. It is offered to the [refreshes] where [store] is its type's
+     * own alone: they look at that one, and a copy says nothing of it.
+     */
+    private fun rejectedIn(store: String): (AggregateRef, SnapshotRejected.Reason?) -> Unit = { ref, reason ->
+        if (reason != null) {
+            observer.observed(SnapshotRejected(ref.type, store, reason))
+        }
+        if (targets?.placementOf(ref.type)?.store == store) {
+            refreshes.offer(ref)
         }
     }
 
@@ -122,6 +142,7 @@ internal class SnapshotAssembly(
             context, group, node, snapshotted, it, kernel, codec, log, leases, progress, options, address,
             gate, skips, refreshes = refreshes, membership = membership, epochs = epochs, ownsMembership = false,
             backfillThrottle = throttleOf(options), subscriptionBackfilling = subscriptionBackfilling,
+            rejectedIn = ::rejectedIn,
         )
     }
 }

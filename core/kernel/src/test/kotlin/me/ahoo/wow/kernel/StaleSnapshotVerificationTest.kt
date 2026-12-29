@@ -18,6 +18,7 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
@@ -31,8 +32,10 @@ import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.observation.SnapshotRejected
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
 import java.time.Instant
 
@@ -55,6 +58,7 @@ class StaleSnapshotVerificationTest {
         val kernel: Kernel,
         val snapshots: InMemorySnapshotStore,
         val log: CountingLog,
+        val rejected: MutableList<Pair<AggregateRef, SnapshotRejected.Reason?>>,
     )
 
     private val codec = EventCodec()
@@ -121,13 +125,15 @@ class StaleSnapshotVerificationTest {
         val restored = CountingLog()
         before.read(ref, 1, 2).toList().forEach { restored.append(it, null) }
         var restoredNow = 3_000L
+        val rejected = ArrayList<Pair<AggregateRef, SnapshotRejected.Reason?>>()
         val kernel = Kernel(
             log = restored,
             codec = codec,
             clock = { restoredNow.also { restoredNow += 1_000L } },
             snapshots = snapshots,
+            discarded = { ref, reason -> rejected += ref to reason },
         )
-        return Restored(kernel, snapshots, restored)
+        return Restored(kernel, snapshots, restored, rejected)
     }
 
     @Test
@@ -173,11 +179,124 @@ class StaleSnapshotVerificationTest {
             }
             warnings.any { "beyond its log" in it }.assert().isTrue()
             warnings.any { "does not match its log" in it }.assert().isTrue()
+            restored.rejected.assert().containsExactly(
+                ref to SnapshotRejected.Reason.AHEAD,
+                ref to SnapshotRejected.Reason.DIVERGED,
+            )
             warnings.forEach { message ->
                 message.assert().doesNotContain("pear")
                 message.assert().doesNotContain("plum")
             }
         }
+
+    @Test
+    fun `an undecodable snapshot reports UNDECODABLE via discarded and replays from the log`(): Unit = runTest {
+        val restored = restoredBehind(stale = true) { it.copyWith(version = 2, lastEventTime = 2_000L, state = "{bad") }
+        val outcome = send(restored.kernel, AddItem("plum", 5), operator = alice) as CommandOutcome.Committed
+        outcome.stream.version.assert().isEqualTo(3)
+        (outcome.state as CartState).items.assert().isEqualTo(mapOf("apple" to 1, "plum" to 5))
+        restored.rejected.assert().containsExactly(ref to SnapshotRejected.Reason.UNDECODABLE)
+    }
+
+    @Test
+    fun `a log gap at the snapshot version is not reported as AHEAD and replay throws NonContiguousHistoryException`():
+        Unit = runTest {
+        val restored = restoredBehind(stale = false)
+        val third = send(restored.kernel, AddItem("plum", 5), operator = alice) as CommandOutcome.Committed
+        val v2Snapshot = codec.snapshotOf(
+            cartModel,
+            ref,
+            CartState(ref.id).apply { items["apple"] = 1 },
+            2,
+            owned,
+            firstEventTime = 1_000L,
+            lastEventTime = 2_000L,
+            operator = alice,
+            firstOperator = alice,
+        )
+        val gappedLog = object : EventLog by restored.log {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+                restored.log.read(ref, fromVersion, toVersion).filter { it.version != 2 }
+        }
+        val rejected = ArrayList<Pair<AggregateRef, SnapshotRejected.Reason?>>()
+        val kernel = Kernel(gappedLog, codec, discarded = { r, reason -> rejected += r to reason })
+        assertThrows<NonContiguousHistoryException> {
+            kernel.stateAt(cartModel, ref, third.stream.version, v2Snapshot)
+        }
+        rejected.assert().isEmpty()
+    }
+
+    /** The read ends at the version the log lost, so its tail is as empty as that of a log that ends before it. */
+    @Test
+    fun `a read bounded at the version a log lost does not report its snapshot as AHEAD`(): Unit = runTest {
+        val restored = restoredBehind(stale = true)
+        val v3Snapshot = restored.snapshots.load(ref)!!
+        // Control: a log that ends before the snapshot, read up to its version, is what AHEAD says.
+        restored.kernel.stateAt(cartModel, ref, 3, v3Snapshot).assert().isNull()
+        restored.rejected.assert().containsExactly(ref to SnapshotRejected.Reason.AHEAD)
+
+        send(restored.kernel, AddItem("plum", 5), operator = alice) as CommandOutcome.Committed
+        val fourth = send(restored.kernel, AddItem("plum", 1), operator = alice) as CommandOutcome.Committed
+        fourth.stream.version.assert().isEqualTo(4)
+        val gappedLog = object : EventLog by restored.log {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+                restored.log.read(ref, fromVersion, toVersion).filter { it.version != 3 }
+        }
+        val rejected = ArrayList<Pair<AggregateRef, SnapshotRejected.Reason?>>()
+        val kernel = Kernel(gappedLog, codec, discarded = { r, reason -> rejected += r to reason })
+        assertThrows<NonContiguousHistoryException> { kernel.stateAt(cartModel, ref, 3, v3Snapshot) }
+        assertThrows<NonContiguousHistoryException> { kernel.trace(cartModel, ref, 4, 4, 1, v3Snapshot) }
+        // A subscription's rebuild, which hands in the state it decoded and replays the log on a null.
+        val decoded = kernel.snapshotState(cartModel, v3Snapshot)!!
+        kernel.fromSnapshot(cartModel, v3Snapshot, decoded, 3).assert().isNull()
+        rejected.assert().isEmpty()
+
+        kernel.streamFrom(ref, 3)!!.version.assert().isEqualTo(4)
+        kernel.streamFrom(ref, 5).assert().isNull()
+    }
+
+    @Test
+    fun `who hands in a snapshot of another store is told of it in place of the kernel's own`(): Unit = runTest {
+        val restored = restoredBehind(stale = true)
+        val ahead = restored.snapshots.load(ref)!!
+        val told = ArrayList<Pair<AggregateRef, SnapshotRejected.Reason?>>()
+        val teller: (AggregateRef, SnapshotRejected.Reason?) -> Unit = { r, reason -> told += r to reason }
+        val second = restored.log.read(ref, 2, 2).toList().single()
+
+        val decoded = restored.kernel.startSnapshot(cartModel, ahead, teller)!!
+        restored.kernel.fromSnapshot(cartModel, ahead, decoded, 3, teller).assert().isNull()
+        restored.kernel.verifiedSnapshot(cartModel, ahead.copyWith(version = 2), second, teller).assert().isNull()
+        restored.kernel.startSnapshot(cartModel, ahead.copyWith(state = "{bad"), teller).assert().isNull()
+        told.map { it.second }.assert().containsExactly(
+            SnapshotRejected.Reason.AHEAD,
+            SnapshotRejected.Reason.DIVERGED,
+            SnapshotRejected.Reason.UNDECODABLE,
+        )
+        restored.rejected.assert().isEmpty()
+
+        restored.kernel.reportRejected(ref, SnapshotRejected.Reason.DIVERGED)
+        restored.rejected.assert().containsExactly(ref to SnapshotRejected.Reason.DIVERGED)
+
+        // Default callbacks (null rejected) fall back to the kernel's discarded callback; wrong type returns null.
+        restored.rejected.clear()
+        val otherModel = aggregate<CartState>("example", "other") { initial { CartState(it.id) } }
+        restored.kernel.startSnapshot(otherModel, ahead).assert().isNull()
+        restored.kernel.startSnapshot(cartModel, ahead).assert().isNotNull()
+        restored.kernel.verifiedSnapshot(cartModel, ahead.copyWith(version = 2), second).assert().isNull()
+        restored.kernel.fromSnapshot(cartModel, ahead, decoded, 3, null).assert().isNull()
+        restored.rejected.map { it.second }.assert().containsExactly(
+            SnapshotRejected.Reason.DIVERGED,
+            SnapshotRejected.Reason.AHEAD,
+        )
+        assertThrows<IllegalArgumentException> { restored.kernel.streamFrom(ref, 0) }
+    }
+
+    /** What an operator reads of a snapshot the rebuild parks: both versions, as an exception's message is never kept. */
+    @Test
+    fun `a log that ends before its snapshot is described by both versions`() {
+        FailureReasons.DEFAULT.reasonOf(SnapshotPastLogException(ref, head = 3, version = 9)).assert()
+            .endsWith("the log ends at version 3 before its snapshot of version 9")
+    }
 
     @Test
     fun `a stale snapshot's scope, deleted mark, or operator mismatch is never adopted on the command path`(): Unit =
