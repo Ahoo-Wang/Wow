@@ -379,6 +379,9 @@ internal class MigrateDataCheckTest : MigrateDataFixtures() {
         printed.assert()
             .contains("2 event types hold unread fields.")
             .contains("Remove each @Upgrade leftover in @Upgrade")
-            .contains("composed with lifecycle instead of directly to a wow.lifecycle.* event.")
+            .contains(
+                "composed with lifecycle instead of directly to a wow.lifecycle.* event, " +
+                    "and remove any extra entries from lifecycle.fields.",
+            )
     }
 }

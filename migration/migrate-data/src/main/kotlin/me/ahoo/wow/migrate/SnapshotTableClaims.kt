@@ -76,7 +76,7 @@ internal object SnapshotTableClaims {
         val type = input.model.type
         val sameType = input.plan.aggregates.keys.filter { input.plan.of(it).target == type }
         val hadPrior = input.claims.hadPriorCheckpoint.getOrPut(type) {
-            sameType.any { input.recorded.snapshotsOf(it) != null }
+            sameType.any { input.recorded.snapshotsOf(it)?.let { cp -> cp.written > 0L || cp.skipped > 0L } == true }
         }
         val reclaim = input.fingerprint != null && type !in input.claims.reclaimed &&
             sameType.any { input.recorded.snapshotsOf(it)?.fingerprint?.let { fp -> fp != input.fingerprint } == true }
@@ -216,13 +216,15 @@ internal object SnapshotTableClaims {
      *
      * Short-circuits in O(1) without scanning `rebuilds.pending` (and without touching absent collections/tables under
      * `ddl: validate`) when:
-     * - no table record exists and no earlier snapshot checkpoint existed for the type;
+     * - no table record exists and no earlier snapshot checkpoint recorded any written or skipped snapshot;
      * - the table is already sealed (`!rebuilding`);
-     * - this run itself newly created the epoch-1 claim with no prior checkpoint and zero rebuild marks (`marks == 0`).
+     * - this run itself newly created the epoch-1 claim with no prior written/skipped checkpoint and zero rebuild
+     *   marks (`marks == 0`).
      *
-     * Otherwise runs a bounded `limit = 1` pending check (at `epoch = 1` when `table == null` with a prior checkpoint,
-     * catching pre-claim epoch-0 rows; or at `table.epoch` when rebuilding, catching standby-claimed epoch-1 tables
-     * over earlier epoch-0 rows, marked tables, and reclaimed epochs).
+     * Otherwise invokes `rebuilds.pending(..., limit = 1)` (at `epoch = 1` when `table == null` with prior written or
+     * skipped snapshots, catching pre-claim epoch-0 rows; or at `table.epoch` when rebuilding, catching standby-claimed
+     * epoch-1 tables over earlier epoch-0 rows, marked tables, and reclaimed epochs). Note that when no row is pending,
+     * `PendingSnapshots.scan` steps through the table in `STEP`-sized batches (`O(N)`).
      */
     suspend fun hasPending(store: SnapshotStore, model: AggregateModel<*>, claims: RunClaims): Boolean = hasPending(
         store,

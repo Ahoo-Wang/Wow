@@ -189,7 +189,7 @@ internal class CheckCommand(
             if (unreadEntries.any { it.hasLifecycle }) {
                 append(
                     " Map any 9.x event with extra fields to a V10 domain event composed with lifecycle instead of " +
-                        "directly to a wow.lifecycle.* event.",
+                        "directly to a wow.lifecycle.* event, and remove any extra entries from lifecycle.fields.",
                 )
             }
         }

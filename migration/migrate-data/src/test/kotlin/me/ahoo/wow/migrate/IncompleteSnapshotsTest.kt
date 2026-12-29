@@ -268,6 +268,55 @@ internal class IncompleteSnapshotsTest : MigrateDataFixtures() {
         pendingCalls.get().assert().isEqualTo(0)
     }
 
+    @Test
+    fun `run 2 of an empty aggregate with a zero-written prior checkpoint skips rebuilds pending scan`(): Unit =
+        runBlocking {
+            val pendingCalls = AtomicInteger(0)
+            val emptyStore = me.ahoo.wow.kernel.memory.InMemorySnapshotStore()
+            val countingStore = object : SnapshotStore by emptyStore {
+                override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by emptyStore {
+                    override suspend fun pending(
+                        type: AggregateType,
+                        epoch: Int,
+                        after: AggregateRef?,
+                        limit: Int,
+                    ): List<PendingSnapshot> {
+                        pendingCalls.incrementAndGet()
+                        return emptyStore.pending(type, epoch, after, limit)
+                    }
+                }
+            }
+            val emptySource = InMemoryNineXEventSource(emptyList())
+            val checkpoints = InMemoryCheckpointRepository()
+            val checkpointStore = InMemoryCheckpointStore()
+            val order = NineXAggregate("example-service", "order")
+            EventStreamImporter(emptySource, NineXExample.plan, { log }, checkpoints).also {
+                it.importAll(order)
+                it.importAll(cart)
+            }
+            // Stream past ImportCutover keeps table == null on Run 1 while Run 1 saves a 0-written checkpoint.
+            appendPastCutover()
+            val models = MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel))
+            fun writer() = SnapshotWriter(
+                emptySource,
+                NineXExample.plan,
+                models,
+                { log },
+                { countingStore },
+                checkpoints,
+                checkpointStore = { checkpointStore },
+            )
+
+            writer().also { w -> w.recordWalks(listOf(w.writeAll(order), w.writeAll(cart))) }
+            emptyStore.rebuilds.table(cartType).assert().isNull()
+            checkpoints.load().snapshotsOf(cart)!!.also {
+                it.written.assert().isEqualTo(0L)
+                it.skipped.assert().isEqualTo(0L)
+            }
+            writer().also { w -> w.recordWalks(listOf(w.writeAll(order), w.writeAll(cart))) }
+            pendingCalls.get().assert().isEqualTo(0)
+        }
+
     private fun standbyMaintenance(
         regionModel: me.ahoo.wow.kernel.AggregateModel<*>,
         checkpointStore: InMemoryCheckpointStore,
