@@ -194,7 +194,7 @@ class TimerRunner(
     override suspend fun stop() {
         var first: CancellationException? = null
         try {
-            for (partition in parts.keys.toList()) {
+            for (partition in ArrayList(parts.keys)) {
                 try {
                     stopPartition(partition)
                 } catch (cancelled: CancellationException) {

@@ -231,7 +231,7 @@ class ParkedReplayTest {
             resolve()
             appender.append("x")
 
-            untilOrScans(SCANS) { handled.versionsOf("x").size == 3 }
+            untilOrScans(SCANS) { handled.versionsOf("x").size == 3 && inner.parked(ID, cart("x")) == null }
 
             handled.versionsOf("x").assert().containsExactly(1, 2, 3)
             inner.parked(ID, cart("x")).assert().isNull()
@@ -371,7 +371,9 @@ class ParkedReplayTest {
             // Then resolved behind the worker, and no further entry of x comes to mark it again.
             resolve()
 
-            untilOrScans(ParkStates.RECHECK.toInt() + SCANS) { handled.versionsOf("x").size == 2 }
+            untilOrScans(ParkStates.RECHECK.toInt() + SCANS) {
+                handled.versionsOf("x").size == 2 && inner.parked(ID, cart("x")) == null
+            }
             handled.versionsOf("x").assert().containsExactly(1, 2)
             inner.parked(ID, cart("x")).assert().isNull()
         }

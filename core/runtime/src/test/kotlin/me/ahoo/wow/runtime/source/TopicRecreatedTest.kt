@@ -32,6 +32,9 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testLeaseGroup
 import me.ahoo.wow.runtime.subscription.testOptions
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
@@ -43,6 +46,7 @@ import me.ahoo.wow.spi.transport.SourceSignal
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -69,6 +73,7 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
         refresh: Duration = Duration.INFINITE,
         node: String = "node-1",
         checkpoints: CheckpointStore = this.checkpoints,
+        ledger: FailureLedger = this.ledger,
     ) = TopicSubscriptions(
         service = SERVICE,
         topic = ORDER_TOPIC,
@@ -178,15 +183,18 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
         }
 
     /** Parks `o-1` at version 2 in incarnation A, read from the topic, and lets it succeed from then on. */
-    private suspend fun parkedInA(refresh: Duration): TopicSubscriptions {
+    private suspend fun parkedInA(
+        refresh: Duration,
+        ledger: FailureLedger = this.ledger,
+    ): TopicSubscriptions {
         failing = "o-1" to 2
-        val subscriptions = reading(refresh).also {
+        val subscriptions = reading(refresh, ledger = ledger).also {
             it.start()
             it.awaitStarted()
         }
         source.current.publish(orderRecord("o-1", 1), orderRecord("o-1", 2))
-        eventually { ledger.parked(BOARD_ID, order("o-1")) != null }
-        val parked = ledger.parked(BOARD_ID, order("o-1"))!!
+        eventually { this.ledger.parked(BOARD_ID, order("o-1")) != null }
+        val parked = this.ledger.parked(BOARD_ID, order("o-1"))!!
         parked.fromIncarnation.assert().isEqualTo(A)
         parked.fromPosition.assert().isEqualTo(1L)
         handled.versionsOf("o-1").assert().containsExactly(1)
@@ -317,6 +325,118 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
         eventually { checkpoints.list(groupOf(subscriptions, B)).sumOf { it.position } == 4L }
         return subscriptions
     }
+
+    @Test
+    fun `an aggregate failing again in the new incarnation replaces the earlier entry atomically without an empty-ledger gap`():
+        Unit = runBlocking {
+        val transitions = CopyOnWriteArrayList<Pair<ParkedAggregate?, ParkedAggregate?>>()
+        val sawEmpty = AtomicBoolean(false)
+        val tracking = AtomicBoolean(false)
+        val spyLedger = object : FailureLedger by ledger {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                val applied = ledger.replace(before, after)
+                // Both sides of a replacement have one key.
+                val ofOrder = (before ?: after)?.ref == order("o-1")
+                if (applied && tracking.get() && ofOrder) {
+                    if (ledger.parked(BOARD_ID, order("o-1")) == null || ledger.list(BOARD_ID).isEmpty()) {
+                        sawEmpty.set(true)
+                    }
+                    // Last: the test waits for it, and then reads the rest.
+                    transitions += before to after
+                }
+                return applied
+            }
+        }
+        parkedInA(refresh = 20.milliseconds, ledger = spyLedger)
+        tracking.set(true)
+
+        source.recreate(B)
+        source.current.publish(orderRecord("o-1", 3), orderRecord("o-1", 4))
+        eventually { handled.versionsOf("o-1") == listOf(1, 3, 4) }
+        failing = "o-1" to 5
+        source.current.publish(orderRecord("o-1", 5), orderRecord("o-1", 6))
+        eventually { transitions.any { (_, after) -> after?.fromIncarnation == B } }
+
+        sawEmpty.get().assert().isFalse()
+        transitions.filter { (_, after) -> after == null }.assert().isEmpty()
+        val replacement = transitions.single { (before, after) ->
+            before?.fromIncarnation == A && after?.fromIncarnation == B
+        }
+        val before = checkNotNull(replacement.first)
+        val after = checkNotNull(replacement.second)
+        after.failedAt.assert().isGreaterThan(before.failedAt)
+        after.revision.assert().isEqualTo(before.revision + 1)
+    }
+
+    @Test
+    fun `a lost answer when replacing an earlier incarnation's entry still settles and logs the replacement`():
+        Unit = runBlocking {
+        val warnings = warningsOf<SubscriptionWorker>()
+        val dropOnce = AtomicBoolean(true)
+        val flakyLedger = object : FailureLedger by ledger {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                val applied = ledger.replace(before, after)
+                val overEarlier = before?.fromIncarnation == A && after?.fromIncarnation == B
+                if (applied && overEarlier && dropOnce.compareAndSet(true, false)) {
+                    throw StorageUnavailableException("Lost answer after atomic earlier-incarnation replacement.")
+                }
+                return applied
+            }
+        }
+        val subscriptions = parkedInA(refresh = 20.milliseconds, ledger = flakyLedger)
+
+        source.recreate(B)
+        source.current.publish(orderRecord("o-1", 3), orderRecord("o-1", 4))
+        eventually { handled.versionsOf("o-1") == listOf(1, 3, 4) }
+        failing = "o-1" to 5
+        source.current.publish(orderRecord("o-1", 5), orderRecord("o-1", 6))
+        eventually { ledger.parked(BOARD_ID, order("o-1"))?.fromIncarnation == B }
+        eventually { checkpoints.list(groupOf(subscriptions, B)).sumOf { it.position } == 4L }
+
+        dropOnce.get().assert().isFalse()
+        warnings.messages.single { "is replaced" in it }.assert()
+            .contains("incarnation $B of").contains("earlier incarnation $A, parked from version 2")
+        failing = null
+        subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.RESOLVED)
+        handled.versionsOf("o-1").assert().containsExactly(1, 3, 4, 5, 6)
+    }
+
+    @Test
+    fun `an earlier entry with no named incarnation is replaced atomically and named so in the warning`(): Unit =
+        runBlocking {
+            val warnings = warningsOf<SubscriptionWorker>()
+            val unnamed = ParkedAggregate.of(
+                subscription = BOARD_ID,
+                ref = order("o-1"),
+                partition = partitionOf("o-1"),
+                fromVersion = 1,
+                reason = "old-reason",
+                failedAt = 100L,
+                fromPosition = 0L,
+                fromIncarnation = null,
+            )
+            ledger.replace(null, unnamed).assert().isTrue()
+
+            failing = "o-1" to 2
+            val subscriptions = reading().also {
+                it.start()
+                it.awaitStarted()
+            }
+            val afterStart = checkNotNull(ledger.parked(BOARD_ID, order("o-1")))
+            source.current.publish(orderRecord("o-1", 1), orderRecord("o-1", 2))
+            eventually { ledger.parked(BOARD_ID, order("o-1"))?.fromIncarnation == A }
+            eventually { checkpoints.list(groupOf(subscriptions, A)).sumOf { it.position } == 2L }
+
+            val replaced = checkNotNull(ledger.parked(BOARD_ID, order("o-1")))
+            replaced.fromVersion.assert().isEqualTo(2)
+            replaced.failedAt.assert().isGreaterThan(afterStart.failedAt)
+            replaced.revision.assert().isEqualTo(afterStart.revision + 1)
+            warnings.messages.single { "is replaced" in it }.assert()
+                .contains("earlier incarnation none named, parked from version 1").contains("old-reason")
+            failing = null
+            subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.RESOLVED)
+            handled.versionsOf("o-1").assert().containsExactly(1, 2)
+        }
 
     @Test
     fun `an aggregate failing again in the new incarnation parks there over the old entry, and its retry takes all`(): Unit =

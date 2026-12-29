@@ -65,7 +65,7 @@ internal class AccessWalkClaims(
     private val warned = ConcurrentHashMap<AggregateType, Int>()
 
     /** The walk of each type, as this node last read or claimed it. */
-    fun walks(): Map<AggregateType, AccessWalk> = walked.toMap()
+    fun walks(): Map<AggregateType, AccessWalk> = HashMap(walked)
 
     /** The walk of [type] of this node's access schema, as this node last read or claimed it; null otherwise. */
     fun ownWalk(type: AggregateType): AccessWalk? = walked[type]?.takeIf { it.schema == schemas[type] }

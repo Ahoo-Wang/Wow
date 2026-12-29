@@ -19,9 +19,14 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -312,5 +317,28 @@ class MembershipLeaveTest {
         caught.assert().isInstanceOf(IllegalStateException::class.java)
         caught!!.message.assert().isEqualTo("refresh failed")
         caught.suppressedExceptions.assert().containsExactly(rollbackFailure)
+    }
+
+    @Test
+    fun `leaving two groups concurrently never throws from heartbeat group snapshotting`(): Unit = runBlocking {
+        val store = InMemoryLeaseStore()
+        val membership = ServiceMembership(
+            GROUP.service,
+            NODE,
+            { "$NODE.internal:7070" },
+            store,
+            context = Dispatchers.Default,
+        )
+        repeat(1_000) {
+            membership.join(GROUP) {}
+            membership.join(PAYMENTS) {}
+            coroutineScope {
+                listOf(
+                    async(Dispatchers.Default) { membership.leave(GROUP) },
+                    async(Dispatchers.Default) { membership.leave(PAYMENTS) },
+                ).awaitAll()
+            }
+        }
+        store.members(GROUP.service).assert().isEmpty()
     }
 }

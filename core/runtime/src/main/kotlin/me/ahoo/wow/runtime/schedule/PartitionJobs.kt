@@ -88,7 +88,7 @@ internal class PartitionJobs(
     }
 
     override suspend fun stop() {
-        sending.keys.toList().forEach { stopPartition(it) }
+        ArrayList(sending.keys).forEach { stopPartition(it) }
     }
 
     /** An instance this acquisition changed is logged, with the definition it applied: the release's own. */

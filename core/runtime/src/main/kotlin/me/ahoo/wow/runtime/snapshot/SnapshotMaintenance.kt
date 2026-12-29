@@ -185,7 +185,7 @@ class SnapshotMaintenance(
     )
 
     /** The table records last seen, by store and aggregate type. */
-    fun tables(): Map<Pair<String, AggregateType>, SnapshotTable> = tables.toMap()
+    fun tables(): Map<Pair<String, AggregateType>, SnapshotTable> = HashMap(tables)
 
     /** The tables whose incomplete snapshots this node leaves to a node of a newer release. */
     fun leftAlone(): List<LeftAloneTable> = rebuilds.leftAlone()

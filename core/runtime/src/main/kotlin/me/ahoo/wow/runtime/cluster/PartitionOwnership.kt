@@ -409,7 +409,7 @@ class PartitionOwnership internal constructor(
             onTheWayOut("leave ${group.display}", RECORD_EXPIRES) { membership.leave(group) }
             reconcileLock.withLock {
                 target = emptySet()
-                runs.handOff(gates.keys.toList())
+                runs.handOff(ArrayList(gates.keys))
             }
             timers.forEach { onTheWayOut("stop the timers of ${group.display}", START_UNDONE) { it.stop() } }
             started.reversed().forEach {
@@ -433,7 +433,7 @@ class PartitionOwnership internal constructor(
             onTheWayOut("leave ${group.display}", RECORD_EXPIRES) { membership.leave(group) }
             reconcileLock.withLock {
                 target = emptySet()
-                runs.handOff(gates.keys.toList())
+                runs.handOff(ArrayList(gates.keys))
             }
         } finally {
             withContext(NonCancellable) { runs.stop() }
@@ -470,7 +470,7 @@ class PartitionOwnership internal constructor(
                 run.membershipJob.join()
                 reconcileLock.withLock {
                     target = emptySet()
-                    runs.handOff(gates.keys.toList())
+                    runs.handOff(ArrayList(gates.keys))
                 }
                 true
             } == true

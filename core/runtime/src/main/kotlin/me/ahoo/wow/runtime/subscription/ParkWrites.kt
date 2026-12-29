@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.Parking
 import me.ahoo.wow.spi.ledger.ParkingToken
+import me.ahoo.wow.spi.ledger.placedAs
 import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.ledger.tokenInPartition
 import me.ahoo.wow.spi.redacted
@@ -78,8 +79,9 @@ internal class ParkWrites(
      * Parks [sourced]'s aggregate at [fromVersion] (its own, or the one a gap before it misses), and at [fromPosition]
      * in a topic (defaults to [sourced]'s own position), after [failure], once the partition
      * runs again ([PartitionPause]), retried until it is stored. What completes with this write ends at the sequence
-     * [through] (defaults to [sourced]'s own). Returns the entry, and whether the ledger changed
-     * ([ParkedAggregates.park]): the worker then holds the aggregate back and tells of the parking.
+     * [through] (defaults to [sourced]'s own). An entry of another incarnation of the topic gives way to it in the same
+     * write ([placedOver]). Returns the entry, and whether the ledger changed ([ParkedAggregates.parkOver]): the worker
+     * then holds the aggregate back and tells of the parking.
      */
     suspend fun park(
         sourced: SourcedEntry,
@@ -121,14 +123,19 @@ internal class ParkWrites(
         // The ledger may sit on what paused the partition: it is written once the partition runs again. With no lane
         // left to end the pause, this wait does, at its bound (#10762); the write is then retried until it is stored.
         pause.awaitRunning()
-        replaceEarlierIncarnation(stream.ref)
         val attempt = ParkAttempt()
+        val replacedById = HashMap<String, ParkedAggregate>()
         var stored: ParkedAggregate?
         do {
             stored = retryForever(readRetry, { "park ${stream.ref} for $subscription" }) {
-                attempt.run { id ->
-                    entries.park(template.copyWith(parkingId = id, failedAt = attempt.nextFailedAt(clock.millis())))
-                }.afterOrNull
+                var currentId = ""
+                val outcome = attempt.run { id ->
+                    currentId = id
+                    val entry = template.copyWith(parkingId = id, failedAt = attempt.nextFailedAt(clock.millis()))
+                    entries.parkOver(entry) { current, incoming -> placedOver(current, incoming, replacedById) }
+                }
+                earlierReplaced(outcome, attempt, currentId, replacedById)?.let(::warnReplaced)
+                outcome.afterOrNull
             }
             // Unchanged, another parking holds the failed entry back, unless it was resolved since: then it parks anew.
         } while (stored == null && !holds(stream.ref, through))
@@ -276,27 +283,59 @@ internal class ParkWrites(
     }
 
     /**
-     * Resolves [ref]'s entry when it is of another incarnation of the topic (#7410). The start re-parks such an entry as
-     * skip-only, holding nothing back, so the aggregate's records of this incarnation are handled; left there, it would
-     * keep the ledger from taking this parking ([ParkedAggregates.park] keeps the entry there), which no operator would see
-     * and nothing would retry. Asked only of a source that tells incarnations: one read before each of its parks,
-     * parks being rare. Not atomic with the park that follows: a park of another writer that lands between the two is
-     * kept, and a stop between them leaves the failing record before the checkpoint, for the next owner to park.
+     * What [incoming] makes of [current], the parking there: as [ParkedAggregates.park], unless [current] is of another
+     * incarnation of the topic (#7410). The start re-parks such an entry as skip-only, holding nothing back, so the
+     * aggregate's records of this incarnation are handled; left there, it would keep the ledger from taking this
+     * parking, which no operator would see and nothing would retry. [incoming] takes its place whole then, failed later
+     * and at the next revision: nothing [current] skipped, held back or was asked counts in this incarnation.
+     *
+     * [replacedById] keeps, by [incoming]'s `parkingId`, the entry of the other incarnation it is to replace, for
+     * [earlierReplaced]; a write that lost its race asks again, and one that meets another writer's parking forgets it.
      */
-    private suspend fun replaceEarlierIncarnation(ref: AggregateRef) {
-        if (source.incarnation == null) {
-            return
+    private fun placedOver(
+        current: ParkedAggregate,
+        incoming: ParkedAggregate,
+        replacedById: MutableMap<String, ParkedAggregate>,
+    ): ParkedAggregate? {
+        if (source.ofAnotherIncarnation(current)) {
+            replacedById[incoming.parkingId] = current
+            return incoming.copyWith(
+                failedAt = maxOf(incoming.failedAt, current.failedAt + 1),
+                revision = current.revision + 1,
+            )
         }
-        val earlier = retryForever(readRetry, { "read the entry of $ref for $subscription" }) {
-            ledger.parked(subscription, ref)
-        }?.takeIf { source.ofAnotherIncarnation(it) } ?: return
-        retryForever(readRetry, { "resolve the earlier incarnation's entry of $ref for $subscription" }) {
-            entries.resolve(earlier.tokenInPartition)
+        replacedById.remove(incoming.parkingId)
+        return if (current.fromVersion <= incoming.fromVersion) null else current.placedAs(incoming)
+    }
+
+    /**
+     * The entry of another incarnation that [outcome], of the try [currentId] of [attempt], replaced; null when it
+     * replaced none. An earlier try whose answer was lost comes back without what it replaced: [replacedById] tells it
+     * then, unless that try inserted its entry, at revision 0, the other one gone by the time it wrote.
+     */
+    private fun earlierReplaced(
+        outcome: Parking,
+        attempt: ParkAttempt,
+        currentId: String,
+        replacedById: Map<String, ParkedAggregate>,
+    ): ParkedAggregate? {
+        if (outcome !is Parking.Changed) return null
+        val before = outcome.before
+        val after = outcome.after ?: return null
+        return when {
+            before != null -> before.takeIf { it.parked && source.ofAnotherIncarnation(it) }
+            after.revision > 0L && attempt.isEarlierTry(after.parkingId, currentId) -> replacedById[after.parkingId]
+            else -> null
         }
+    }
+
+    /** Warns that a park replaced [earlier], the aggregate's entry of an earlier incarnation of the topic. */
+    private fun warnReplaced(earlier: ParkedAggregate) {
         workerLogger.warn {
-            "Subscription $subscription parks $ref again, in incarnation ${source.incarnation} of ${source.name}: " +
-                "its entry of the earlier incarnation ${earlier.fromIncarnation ?: "none named"}, parked from version " +
-                "${earlier.fromVersion} for ${earlier.reason}, is replaced; what it held back of that topic went with it."
+            "Subscription $subscription parks ${earlier.ref} again, in incarnation ${source.incarnation} of " +
+                "${source.name}: its entry of the earlier incarnation ${earlier.fromIncarnation ?: "none named"}, " +
+                "parked from version ${earlier.fromVersion} for ${earlier.reason}, is replaced; what it held back of " +
+                "that topic went with it."
         }
     }
 
