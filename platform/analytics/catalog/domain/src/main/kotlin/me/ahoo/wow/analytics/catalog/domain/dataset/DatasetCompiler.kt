@@ -196,7 +196,15 @@ object DatasetCompiler {
         val hiddenAccess = hiddenAccessColumnsOf(accessSources, rollupsByAlias.keys)
         // One at most: where this SELECT would expand more, a subquery of their source does ([DatasetUnnestPlan]).
         val ownUnnests = dataset.unnests.filter { relationScope.expandedStep(it.alias) == null }
-        val outside = directRefsOf(dataset, scope) + ownUnnests.map { it.parentRef }
+        val plans = DatasetUnnestPlan.planExtractions(
+            sources = dataset.sources.associateBy { it.alias },
+            expansions = dataset.expansions,
+            scope = relationScope,
+            expressions = scope.columns.map { it.second } + dataset.columns.map { it.expression } + dataset.filters,
+            joinKeys = dataset.joins.flatMap { it.on },
+            ownUnnests = ownUnnests,
+        )
+        val renderScope = relationScope.withExtracted(plans.values.flatMap { it.extractions }.associateBy { it.key })
         fun StringBuilder.appendSource(bound: BoundSource) {
             val columns = read[bound.alias].orEmpty()
             val access = accessByAlias[bound.alias]
@@ -206,7 +214,8 @@ object DatasetCompiler {
                     DatasetCompilerSql.rollupSource(rollup, columns, access, ::source, ::expression)
                 } else {
                     val steps = dataset.expansions[bound.alias].orEmpty()
-                    DatasetCompilerSql.expandedSource(bound, steps, columns, outside, access, ::source)
+                    val plan = plans[bound.alias] ?: SourceExpansionPlan()
+                    DatasetCompilerSql.expandedSource(bound, steps, columns, plan, access, ::source)
                 },
             )
         }
@@ -219,9 +228,9 @@ object DatasetCompiler {
             append("SELECT\n")
             val sensitive = scope.protected.mapTo(HashSet()) { it.name }
             val columns = scope.columns.map { (name, ref) ->
-                "${shown(ref, name in sensitive, relationScope)} AS ${quote(name)}"
+                "${shown(ref, name in sensitive, renderScope)} AS ${quote(name)}"
             } +
-                dataset.columns.map { "${column(it, relationScope)} AS ${quote(it.name)}" } +
+                dataset.columns.map { "${column(it, renderScope)} AS ${quote(it.name)}" } +
                 hiddenAccess
             append(columns.joinToString(",\n") { "    $it" })
             append("\nFROM ")
@@ -233,13 +242,13 @@ object DatasetCompiler {
                 append(" ON ")
                 append(
                     join.on.joinToString(" AND ") { (left, right) ->
-                        DatasetJsonExtraction.joinKeySql(left, right, relationScope)
+                        DatasetJsonExtraction.joinKeySql(left, right, renderScope)
                     },
                 )
                 appendUnnestOf(join.source)
             }
             if (dataset.filters.isNotEmpty()) {
-                val where = dataset.filters.joinToString(" AND ") { "(${expression(it, relationScope)})" }
+                val where = dataset.filters.joinToString(" AND ") { "(${expression(it, renderScope)})" }
                 append("\nWHERE ").append(where)
             }
             if (dataset.joins.any { it.kind == DatasetJoinKind.LEFT }) {

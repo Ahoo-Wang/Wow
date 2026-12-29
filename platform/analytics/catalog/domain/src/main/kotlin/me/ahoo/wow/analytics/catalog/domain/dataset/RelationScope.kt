@@ -72,6 +72,7 @@ internal class RelationScope private constructor(
     private val declared: Set<String>,
     private val leftAliases: Set<String>,
     private val expanded: Map<String, UnnestStep>,
+    private val extracted: Map<ExtractionKey, ProjectedExtraction> = emptyMap(),
 ) {
     /** The bound [Relation] for [alias], or null when [alias] is unknown or did not bind. */
     fun relationOf(alias: String): Relation? = relations[alias]
@@ -87,6 +88,14 @@ internal class RelationScope private constructor(
      * is projected as, or null when this scope's own `ARRAY JOIN` names its elements.
      */
     fun expandedStep(alias: String): UnnestStep? = expanded[alias]
+
+    /** Returns a copy of this scope reading each [ProjectedExtraction] from its projected scalar column. */
+    fun withExtracted(extractions: Map<ExtractionKey, ProjectedExtraction>): RelationScope =
+        if (extractions.isEmpty()) this else RelationScope(relations, declared, leftAliases, expanded, extractions)
+
+    /** The projected scalar column for ([ref], [mode]) when an expanded source subquery extracted it, or null. */
+    fun extractedColumn(ref: DatasetExpression.Ref, mode: ExtractionMode): ProjectedExtraction? =
+        extracted[DatasetUnnestPlan.normalizeKey(ExtractionKey(ref, mode), this)]
 
     /** Physical ClickHouse type of [column] on [source]. */
     fun physicalType(source: BoundSource, column: String): String =

@@ -112,16 +112,19 @@ class DatasetNestedUnnestTest {
         sql.assert()
             .contains(
                 "\nFROM (SELECT `inv`.`tenant_id` AS `tenant_id`, `inv`.`aggregate_id` AS `aggregate_id`, " +
-                    "`inv`.`__unnest_item` AS `__unnest_item`, `adj` AS `__unnest_adj` " +
+                    "`inv`.`__unnest_v_0` AS `__unnest_v_0`, `inv`.`__unnest_v_2` AS `__unnest_v_2`, " +
+                    "toDecimal256OrNull(JSONExtractString(`adj`, 'delta'), 38) AS `__unnest_v_1`, " +
+                    "JSONExtractString(`adj`, 'itemId') AS `__unnest_v_3` " +
                     "FROM (SELECT `inv`.`tenant_id` AS `tenant_id`, `inv`.`aggregate_id` AS `aggregate_id`, " +
-                    "`inv`.`state` AS `state`, `item` AS `__unnest_item` " +
+                    "`inv`.`state` AS `state`, JSONExtractString(`item`, 'sku') AS `__unnest_v_0`, " +
+                    "JSONExtractString(`item`, 'id') AS `__unnest_v_2` " +
                     "FROM (SELECT `tenant_id`, `aggregate_id`, `state` FROM `analytics`.`billing__invoice__state` FINAL) AS `inv` " +
                     "LEFT ARRAY JOIN JSONExtractArrayRaw(`inv`.`state`, 'items') AS `item`) AS `inv` " +
                     "LEFT ARRAY JOIN JSONExtractArrayRaw(`inv`.`state`, 'adjustments') AS `adj`) AS `inv`\n" +
-                    "WHERE ((JSONExtractString(`inv`.`__unnest_item`, 'id') = JSONExtractString(`inv`.`__unnest_adj`, 'itemId')))",
+                    "WHERE ((`inv`.`__unnest_v_2` = `inv`.`__unnest_v_3`))",
             )
-            .contains("    JSONExtractString(`inv`.`__unnest_item`, 'sku') AS `sku`")
-            .contains("    toDecimal256OrNull(JSONExtractString(`inv`.`__unnest_adj`, 'delta'), 38) AS `delta`")
+            .contains("    `inv`.`__unnest_v_0` AS `sku`")
+            .contains("    `inv`.`__unnest_v_1` AS `delta`")
         maxArrayJoinsPerSelect(sql).assert().describedAs(sql).isEqualTo(1)
     }
 
@@ -136,16 +139,21 @@ class DatasetNestedUnnestTest {
         )
         val kept = "`cr`.`access` AS `access`, `cr`.`access_region` AS `access_region`"
         sql.assert().contains(
-            "sum(toDecimal256OrNull(JSONExtractString(`cr`.`__unnest_cl`, 'amount'), 38)) AS `amount`, " +
+            "sum(`cr`.`__unnest_v_1`) AS `amount`, " +
                 "CAST(groupUniqArray(tuple(`cr`.`access`, `cr`.`access_region`)), " +
                 "'Array(Tuple(`access` String, `access_region` String))') AS `__access_cr__records` " +
-                "FROM (SELECT `cr`.`tenant_id` AS `tenant_id`, $kept, `cr`.`__unnest_cl` AS `__unnest_cl`, `batch` AS `__unnest_batch` " +
-                "FROM (SELECT `cr`.`tenant_id` AS `tenant_id`, `cr`.`state` AS `state`, $kept, `cl` AS `__unnest_cl` " +
+                "FROM (SELECT `cr`.`tenant_id` AS `tenant_id`, $kept, `cr`.`__unnest_v_0` AS `__unnest_v_0`, " +
+                "`cr`.`__unnest_v_1` AS `__unnest_v_1`, `cr`.`__unnest_v_2` AS `__unnest_v_2`, " +
+                "JSONExtractString(`batch`, 'id') AS `__unnest_v_3` " +
+                "FROM (SELECT `cr`.`tenant_id` AS `tenant_id`, `cr`.`state` AS `state`, $kept, " +
+                "JSONExtractString(`cl`, 'originalItemId') AS `__unnest_v_0`, " +
+                "toDecimal256OrNull(JSONExtractString(`cl`, 'amount'), 38) AS `__unnest_v_1`, " +
+                "JSONExtractString(`cl`, 'id') AS `__unnest_v_2` " +
                 "FROM (SELECT `tenant_id`, `state`, `access`, `access_region` FROM `analytics`.`billing__credit__state` FINAL) AS `cr` " +
                 "ARRAY JOIN JSONExtractArrayRaw(`cr`.`state`, 'lines') AS `cl`) AS `cr` " +
                 "ARRAY JOIN JSONExtractArrayRaw(`cr`.`state`, 'batches') AS `batch`) AS `cr` " +
-                "WHERE ((JSONExtractString(`cr`.`__unnest_cl`, 'id') = JSONExtractString(`cr`.`__unnest_batch`, 'id'))) " +
-                "GROUP BY `cr`.`tenant_id`, JSONExtractString(`cr`.`__unnest_cl`, 'originalItemId')) AS `cr` ON ",
+                "WHERE ((`cr`.`__unnest_v_2` = `cr`.`__unnest_v_3`)) " +
+                "GROUP BY `cr`.`tenant_id`, `cr`.`__unnest_v_0`) AS `cr` ON ",
         )
         sql.assert().doesNotContain("LEFT ARRAY JOIN")
         maxArrayJoinsPerSelect(sql).assert().describedAs(sql).isEqualTo(1)
@@ -153,17 +161,22 @@ class DatasetNestedUnnestTest {
 
     @Test
     fun `an unnest of a joined source beside one of the subject is expanded before the join and keeps empty arrays`() {
+        val left = "(SELECT `inv`.`tenant_id` AS `tenant_id`, `inv`.`aggregate_id` AS `aggregate_id`, " +
+            "JSONExtractString(`item`, 'sku') AS `__unnest_v_0`, JSONExtractString(`item`, 'id') AS `__unnest_v_1` " +
+            "FROM (SELECT `tenant_id`, `aggregate_id`, `state` FROM `analytics`.`billing__invoice__state` FINAL) AS `inv` " +
+            "LEFT ARRAY JOIN JSONExtractArrayRaw(`inv`.`state`, 'items') AS `item`) AS `inv`"
         val right = "(SELECT `cr`.`tenant_id` AS `tenant_id`, `cr`.`aggregate_id` AS `aggregate_id`, " +
-            "`cr`.`access` AS `access`, `cr`.`access_region` AS `access_region`, `cl` AS `__unnest_cl` " +
+            "`cr`.`access` AS `access`, `cr`.`access_region` AS `access_region`, " +
+            "JSONExtractString(`cl`, 'id') AS `__unnest_v_0` " +
             "FROM (SELECT `tenant_id`, `aggregate_id`, `state`, `access`, `access_region` " +
             "FROM `analytics`.`billing__credit__state` FINAL) AS `cr` " +
             "LEFT ARRAY JOIN JSONExtractArrayRaw(`cr`.`state`, 'lines') AS `cl`) AS `cr` " +
-            "ON `inv`.`tenant_id` = `cr`.`tenant_id` AND nullIf(JSONExtractString(`item`, 'id'), '') = `cr`.`aggregate_id`"
-        val element = mapOf(
-            DatasetJoinKind.INNER to "`cr`.`__unnest_cl`",
-            DatasetJoinKind.LEFT to "ifNull(`cr`.`__unnest_cl`, '')",
+            "ON `inv`.`tenant_id` = `cr`.`tenant_id` AND nullIf(`inv`.`__unnest_v_1`, '') = `cr`.`aggregate_id`"
+        val lineRead = mapOf(
+            DatasetJoinKind.INNER to "`cr`.`__unnest_v_0`",
+            DatasetJoinKind.LEFT to "ifNull(`cr`.`__unnest_v_0`, '')",
         )
-        element.forEach { (kind, read) ->
+        lineRead.forEach { (kind, read) ->
             val sql = sqlOf(
                 joined(
                     kind,
@@ -174,13 +187,99 @@ class DatasetNestedUnnestTest {
                 ),
             )
             sql.assert()
-                .contains(
-                    "\nLEFT ARRAY JOIN JSONExtractArrayRaw(`inv`.`state`, 'items') AS `item`\nGLOBAL $kind JOIN $right"
-                )
-                .contains("    JSONExtractString(`item`, 'sku') AS `sku`")
-                .contains("    JSONExtractString($read, 'id') AS `line_id`")
+                .contains("\nFROM $left\nGLOBAL $kind JOIN $right")
+                .contains("    `inv`.`__unnest_v_0` AS `sku`")
+                .contains("    $read AS `line_id`")
             maxArrayJoinsPerSelect(sql).assert().describedAs(sql).isEqualTo(1)
         }
+    }
+
+    @Test
+    fun `an expanded joined source extracts outer JSON state paths and drops raw state before GLOBAL JOIN`() {
+        val sql = sqlOf(
+            joined(
+                DatasetJoinKind.LEFT,
+                DatasetJoinKey("item.id", "cr.aggregate_id"),
+                DatasetUnnest("item", "inv.state.items"),
+                DatasetUnnest("cl", "cr.state.lines"),
+                columns = listOf(
+                    DatasetColumn("line_id", from = "cl.id"),
+                    DatasetColumn("credit_kind", from = "cr.state.kind"),
+                    DatasetColumn("line_count", expression = "length(cr.state.lines)"),
+                ),
+            ),
+        )
+        val joinLine = sql.lines().first { it.startsWith("GLOBAL LEFT JOIN ") }
+        joinLine.assert()
+            .doesNotContain("`cr`.`state` AS `state`")
+            .doesNotContain("AS `__unnest_cl`")
+            .contains("JSONExtractString(`cr`.`state`, 'kind') AS `__unnest_v_1`")
+            .contains("JSONLength(`cr`.`state`, 'lines') AS `__unnest_v_2`")
+            .contains("JSONExtractString(`cl`, 'id') AS `__unnest_v_0`")
+        sql.assert()
+            .contains("    ifNull(`cr`.`__unnest_v_0`, '') AS `line_id`")
+            .contains("    `cr`.`__unnest_v_1` AS `credit_kind`")
+            .contains("    toString(`cr`.`__unnest_v_2`) AS `line_count`")
+        maxArrayJoinsPerSelect(sql).assert().describedAs(sql).isEqualTo(1)
+    }
+
+    @Test
+    fun `chained unnests of a joined source extract parent fields early and drop parent elements before GLOBAL JOIN`() {
+        val sql = sqlOf(
+            joined(
+                DatasetJoinKind.LEFT,
+                DatasetJoinKey("inv.aggregate_id", "bline.id"),
+                DatasetUnnest("batch", "cr.state.batches"),
+                DatasetUnnest("bline", "batch.lines"),
+                columns = listOf(
+                    DatasetColumn("credit_kind", from = "cr.state.kind"),
+                    DatasetColumn("batch_id", from = "batch.id"),
+                    DatasetColumn("amount", from = "bline.amount"),
+                ),
+            ),
+        )
+        val joinLine = sql.lines().first { it.startsWith("GLOBAL LEFT JOIN ") }
+        val outerProjection = joinLine.substringAfter("GLOBAL LEFT JOIN (SELECT ").substringBefore(" FROM ")
+        outerProjection.assert()
+            .doesNotContain("`state`")
+            .doesNotContain("`__unnest_batch`")
+            .doesNotContain("`__unnest_bline`")
+            .contains("`cr`.`__unnest_v_0` AS `__unnest_v_0`")
+            .contains("`cr`.`__unnest_v_1` AS `__unnest_v_1`")
+            .contains("toDecimal256OrNull(JSONExtractString(`bline`, 'amount'), 38) AS `__unnest_v_2`")
+            .contains("JSONExtractString(`bline`, 'id') AS `__unnest_v_3`")
+        joinLine.assert()
+            .contains("JSONExtractString(`cr`.`state`, 'kind') AS `__unnest_v_0`")
+            .contains("JSONExtractString(`batch`, 'id') AS `__unnest_v_1`")
+        sql.assert()
+            .contains("    `cr`.`__unnest_v_0` AS `credit_kind`")
+            .contains("    `cr`.`__unnest_v_1` AS `batch_id`")
+            .contains("    `cr`.`__unnest_v_2` AS `amount`")
+            .contains(
+                "ON `inv`.`tenant_id` = `cr`.`tenant_id` AND `inv`.`aggregate_id` = nullIf(`cr`.`__unnest_v_3`, '')",
+            )
+        maxArrayJoinsPerSelect(sql).assert().describedAs(sql).isEqualTo(1)
+    }
+
+    @Test
+    fun `extracted scalar column names skip colliding physical columns on the expanded source`() {
+        val taken = creditSource(governed = true, extraCols = listOf(SourceColumn("__unnest_v_0", "String")))
+        val definition = joined(
+            DatasetJoinKind.LEFT,
+            DatasetJoinKey("item.id", "cr.aggregate_id"),
+            DatasetUnnest("item", "inv.state.items"),
+            DatasetUnnest("cl", "cr.state.lines"),
+            columns = listOf(
+                DatasetColumn("line_id", from = "cl.id"),
+                DatasetColumn("credit_kind", from = "cr.state.kind"),
+            ),
+        )
+        val compiled = compile(definition, sources + (CREDIT_ID to taken)) as DatasetCompilation.Compiled
+        val joinLine = compiled.artifact.select.lines().first { it.startsWith("GLOBAL LEFT JOIN ") }
+        joinLine.assert()
+            .doesNotContain("AS `__unnest_v_0`")
+            .contains("AS `__unnest_v_1`")
+            .contains("AS `__unnest_v_2`")
     }
 
     @Test

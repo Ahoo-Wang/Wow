@@ -30,12 +30,14 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.io.ByteArrayInputStream
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * [ClickHouseDatasetWarehouse.create] queries the view it made for no row (#11664): a view the server refuses to query
- * is dropped and never published, while a query that got no verdict says nothing of the view and leaves it there.
+ * [ClickHouseDatasetWarehouse.create] queries the view it made for no row (#11664): a newly created view the server
+ * refuses to query is dropped and never published, an already-existing view is left in place so a refused command never
+ * takes down a served version, and a query that got no verdict says nothing of the view and leaves it there.
  */
 class ClickHouseDatasetWarehouseProbeTest {
     private val executed = CopyOnWriteArrayList<String>()
@@ -56,8 +58,16 @@ class ClickHouseDatasetWarehouseProbeTest {
         sourceColumns = emptyList(),
     )
 
-    /** Every query is answered by [answer], and every statement runs but the drop when it is given a [dropFailure]. */
-    private fun answering(dropFailure: Exception? = null, answer: CompletableFuture<QueryResponse>.() -> Unit) {
+    /**
+     * Answers `EXISTS TABLE` according to [existed] / [existsFailure], answers the probe query by [answer], and runs
+     * every statement except `DROP VIEW` when given a [dropFailure].
+     */
+    private fun answering(
+        existed: Boolean = false,
+        existsFailure: Exception? = null,
+        dropFailure: Exception? = null,
+        answer: CompletableFuture<QueryResponse>.() -> Unit,
+    ) {
         every { client.execute(any<String>()) } answers {
             val sql = firstArg<String>()
             executed += sql
@@ -68,8 +78,20 @@ class ClickHouseDatasetWarehouseProbeTest {
             }
         }
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
-            queried += firstArg<String>()
-            CompletableFuture<QueryResponse>().apply(answer)
+            val sql = firstArg<String>()
+            queried += sql
+            if (sql == EXISTS) {
+                if (existsFailure != null) {
+                    CompletableFuture<QueryResponse>().apply { completeExceptionally(existsFailure) }
+                } else {
+                    val body = """{"result":${if (existed) 1 else 0}}"""
+                    val response = mockk<QueryResponse>(relaxed = true)
+                    every { response.inputStream } returns ByteArrayInputStream(body.toByteArray())
+                    CompletableFuture.completedFuture(response)
+                }
+            } else {
+                CompletableFuture<QueryResponse>().apply(answer)
+            }
         }
     }
 
@@ -78,8 +100,28 @@ class ClickHouseDatasetWarehouseProbeTest {
         answering { completeExceptionally(VERDICT) }
         assertThrows<DatasetWarehouseException> { runBlocking { warehouse.create(artifact) } }
             .message.assert().isEqualTo(VERDICT.message)
-        queried.assert().containsExactly(PROBE)
+        queried.assert().containsExactly(EXISTS, PROBE)
         executed.assert().containsExactly("CREATE DATABASE IF NOT EXISTS `wow_datasets`", artifact.ddl, DROP)
+    }
+
+    @Test
+    fun `create keeps an already-existing view when the server refuses the query of it`() {
+        val denied = ServerException(497, "Code: 497. DB::Exception: Not enough privileges", 403, "q-497")
+        answering(existed = true) { completeExceptionally(denied) }
+        assertThrows<DatasetWarehouseException> { runBlocking { warehouse.create(artifact) } }
+            .message.assert().isEqualTo(denied.message)
+        queried.assert().containsExactly(EXISTS, PROBE)
+        executed.assert().containsExactly("CREATE DATABASE IF NOT EXISTS `wow_datasets`", artifact.ddl)
+    }
+
+    @Test
+    fun `create keeps a hidden view when EXISTS TABLE returns 497 ACCESS_DENIED`() {
+        val denied = ServerException(497, "Code: 497. DB::Exception: Not enough privileges", 403, "q-497")
+        answering(existsFailure = denied) { completeExceptionally(denied) }
+        assertThrows<DatasetWarehouseException> { runBlocking { warehouse.create(artifact) } }
+            .message.assert().isEqualTo(denied.message)
+        queried.assert().containsExactly(EXISTS, PROBE)
+        executed.assert().containsExactly("CREATE DATABASE IF NOT EXISTS `wow_datasets`", artifact.ddl)
     }
 
     @Test
@@ -102,11 +144,12 @@ class ClickHouseDatasetWarehouseProbeTest {
         answering { completeExceptionally(exhausted) }
         assertThrows<StorageUnavailableException> { runBlocking { warehouse.create(artifact) } }
 
-        queried.assert().containsExactly(PROBE, PROBE)
+        queried.assert().containsExactly(EXISTS, PROBE, EXISTS, PROBE)
         executed.assert().doesNotContain(DROP)
     }
 
     private companion object {
+        const val EXISTS = "EXISTS TABLE `wow_datasets`.`ds_credits_v1`"
         const val PROBE = "SELECT * FROM `wow_datasets`.`ds_credits_v1` LIMIT 0"
         const val DROP = "DROP VIEW IF EXISTS `wow_datasets`.`ds_credits_v1`"
 

@@ -62,15 +62,17 @@ internal object DatasetCompilerSql {
      * each, so that none has two `ARRAY JOIN`s, and [source] itself without any. All of it is one line, as
      * [DatasetExposure.readOf] takes the first line that starts with `FROM ` for the view's own.
      *
-     * `FINAL` stays innermost. Each subquery projects only what the ones around it, [outside] and the hidden columns of
-     * [access] still read, so a JSON column ends where its arrays are expanded and never fills a join's hash table.
+     * `FINAL` stays innermost. Each subquery projects only what later steps, [plan] and the hidden columns of [access]
+     * still read, extracting JSON sub-path values as scalar columns at the earliest step where their container is live
+     * so raw JSON columns and parent unnest elements end where their arrays are expanded and never fill a join's hash
+     * table (unless read whole or by an outer unnest).
      */
     @Suppress("LongParameterList")
     fun expandedSource(
         source: BoundSource,
         steps: List<UnnestStep>,
         read: List<String>,
-        outside: List<DatasetExpression.Ref>,
+        plan: SourceExpansionPlan,
         access: PublishedDatasetAccessSource?,
         sourceSql: (BoundSource, List<String>) -> String,
     ): String {
@@ -78,22 +80,44 @@ internal object DatasetCompilerSql {
         val unnests = steps.map { it.unnest }
         return steps.foldIndexed(sourceSql(source, read)) { index, from, step ->
             val scope = RelationScope.of(source, unnests, expanded = steps.take(index))
-            val needed = outside + unnests.drop(index + 1).map { it.parentRef }
-            val columns = needed.filter { it.alias == source.alias }.map { it.column }.toSet() + accessColumns(access).keys
-            val elements = needed.mapTo(HashSet()) { it.alias }
+            val laterParents = unnests.drop(index + 1).map { it.parentRef }
+            val columns = plan.rawColumns +
+                laterParents.filter { it.alias == source.alias }.map { it.column } +
+                accessColumns(access).keys
+            val elements = plan.rawUnnests + laterParents.map { it.alias }
             fun projected(unnest: BoundUnnest): String =
                 "${DatasetJsonExtraction.unnestContainer(
                     unnest,
                     scope
                 )} AS ${DatasetCompiler.quote(unnest.projectedName)}"
+            val carried = plan.extractions.filter { it.stepIndex < index }.map { ext ->
+                "$alias.${DatasetCompiler.quote(ext.columnName)} AS ${DatasetCompiler.quote(ext.columnName)}"
+            }
+            val extractedHere = plan.extractions.filter { it.stepIndex == index }.map { ext ->
+                "${renderExtraction(ext, scope)} AS ${DatasetCompiler.quote(ext.columnName)}"
+            }
             val projections = source.state.columns.map { it.name }.filter { it in columns }
                 .map { "$alias.${DatasetCompiler.quote(it)} AS ${DatasetCompiler.quote(it)}" } +
-                unnests.take(index + 1).filter { it.alias in elements }.map(::projected)
+                unnests.take(index + 1).filter { it.alias in elements }.map(::projected) +
+                carried +
+                extractedHere
             // Its rows count even where nothing reads a value of them, and a subquery projects one column at least.
             val shown = projections.ifEmpty { listOf(projected(step.unnest)) }.joinToString(", ")
             "(SELECT $shown FROM $from ${unnestClause(step.unnest, scope, inner = !step.keepsEmpty)}) AS $alias"
         }
     }
+
+    private fun renderExtraction(extraction: ProjectedExtraction, scope: RelationScope): String =
+        when (extraction.key.mode) {
+            ExtractionMode.VALUE -> DatasetJsonExtraction.refSql(extraction.key.ref, scope, forceText = false)
+            ExtractionMode.TEXT -> DatasetJsonExtraction.refSql(extraction.key.ref, scope, forceText = true)
+            ExtractionMode.LENGTH -> checkNotNull(
+                DatasetJsonExtraction.jsonLengthSql(
+                    DatasetExpression.Call("length", listOf(extraction.key.ref)),
+                    scope,
+                ),
+            )
+        }
 
     /**
      * [sql], the text of [expression], as an operator or a function computes with it: a decimal of more than 38 digits
@@ -132,22 +156,39 @@ internal object DatasetCompilerSql {
         exprSql: (DatasetExpression, RelationScope) -> String,
     ): String {
         val innerScope = rollup.innerScope
-        val groupExprs = rollup.groupBy.map { exprSql(it.ref, innerScope) }
-        val projections = rollup.groupBy.map { "${exprSql(it.ref, innerScope)} AS ${DatasetCompiler.quote(it.name)}" } +
+        val plan = if (rollup.expansion.isEmpty()) {
+            SourceExpansionPlan()
+        } else {
+            val rollupExprs = rollup.groupBy.map { it.ref } +
+                rollup.metrics.mapNotNull { it.ref } +
+                rollup.metrics.mapNotNull { it.expression } +
+                rollup.filters
+            DatasetUnnestPlan.planExtractions(
+                sources = mapOf(rollup.alias to rollup.source),
+                expansions = mapOf(rollup.alias to rollup.expansion),
+                scope = innerScope,
+                expressions = rollupExprs,
+                joinKeys = emptyList(),
+                ownUnnests = emptyList(),
+            )[rollup.alias] ?: SourceExpansionPlan()
+        }
+        val renderScope = innerScope.withExtracted(plan.extractions.associateBy { it.key })
+        val groupExprs = rollup.groupBy.map { exprSql(it.ref, renderScope) }
+        val projections = rollup.groupBy.map { "${exprSql(it.ref, renderScope)} AS ${DatasetCompiler.quote(it.name)}" } +
             rollup.metrics.map { metric ->
-                "${rollupAggregate(metric, innerScope, exprSql)} AS ${DatasetCompiler.quote(metric.name)}"
+                "${rollupAggregate(metric, renderScope, exprSql)} AS ${DatasetCompiler.quote(metric.name)}"
             } +
             listOfNotNull(accessRecords(rollup, access))
         return buildString {
             append("(SELECT ")
             append(projections.joinToString(", "))
             append(" FROM ")
-            append(expandedSource(rollup.source, rollup.expansion, read, rollup.ownRefs(), access, sourceSql))
+            append(expandedSource(rollup.source, rollup.expansion, read, plan, access, sourceSql))
             rollup.unnests.filter { innerScope.expandedStep(it.alias) == null }.forEach { unnest ->
                 append(' ').append(unnestClause(unnest, innerScope, inner = true))
             }
             if (rollup.filters.isNotEmpty()) {
-                append(" WHERE ").append(rollup.filters.joinToString(" AND ") { "(${exprSql(it, innerScope)})" })
+                append(" WHERE ").append(rollup.filters.joinToString(" AND ") { "(${exprSql(it, renderScope)})" })
             }
             append(" GROUP BY ").append(groupExprs.joinToString(", "))
             append(") AS ${DatasetCompiler.quote(rollup.alias)}")

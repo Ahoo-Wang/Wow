@@ -77,11 +77,13 @@ class DatasetLifecycleAndRecompilerSpec {
         val delegate = MemoryDatasetWarehouse()
         var unavailableOnDescribe: Boolean = false
         var unavailableOnCreate: Boolean = false
+        var refusalOnCreate: (() -> String?)? = null
         var unavailableOnDropView: (String) -> Boolean = { false }
         var verdictFailureOnDropView: (String) -> String? = { null }
 
         override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> {
             if (unavailableOnCreate) throw StorageUnavailableException("ClickHouse unavailable on create.")
+            refusalOnCreate?.invoke()?.let { throw DatasetWarehouseException(it) }
             return delegate.create(artifact)
         }
 
@@ -612,6 +614,34 @@ class DatasetLifecycleAndRecompilerSpec {
             }
         }
     }
+
+    @Test
+    fun `repeated recompile with warehouse refusals differing only in ClickHouse queryId emits no duplicate event`() =
+        spec {
+            givenCommands(DraftDataset("shop", "orders", DEFINITION, title = "Orders"), PublishDataset)
+            catalog[ORDERS_ID] = relaxedOrders()
+            var call = 0
+            warehouse.refusalOnCreate = {
+                call++
+                "Code: 497. DB::Exception: Not enough privileges (queryId= 00000000-0000-0000-0000-00000000000$call)"
+            }
+
+            whenCommand(RecompileDataset) {
+                expectEventTypes(DatasetNeedsRevision::class)
+                expectState {
+                    status.assert().isEqualTo(DatasetStatus.NEEDS_REVISION)
+                    problems.single().assert()
+                        .contains("Code: 497. DB::Exception: Not enough privileges")
+                        .doesNotContain("queryId")
+                }
+            }
+            whenCommand(RecompileDataset) {
+                expectUnchanged()
+                expectState {
+                    status.assert().isEqualTo(DatasetStatus.NEEDS_REVISION)
+                }
+            }
+        }
 
     private companion object {
         const val DROP_VIEWS = "analytics-catalog.dataset.DropDatasetViews"

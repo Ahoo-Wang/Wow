@@ -591,9 +591,18 @@ class ClickHouseDatasetWarehouseCancellationTest {
         return CompletableFuture.completedFuture(response)
     }
 
-    /** What the server answers [sql] of a view of [columns]: the header of a query of it for no row, or their rows. */
+    /** What the server answers [sql] of a view of [columns]: existence check, no-row header probe, or column rows. */
     private fun viewResponse(sql: String, vararg columns: Pair<String, String>): CompletableFuture<QueryResponse> =
-        if (sql.endsWith(" LIMIT 0")) headerResponse(*columns) else columnsResponse(*columns)
+        when {
+            sql.startsWith("EXISTS TABLE ") -> {
+                val response = mockk<QueryResponse>(relaxed = true) {
+                    every { inputStream } returns ByteArrayInputStream("""{"result":0}""".toByteArray())
+                }
+                CompletableFuture.completedFuture(response)
+            }
+            sql.endsWith(" LIMIT 0") -> headerResponse(*columns)
+            else -> columnsResponse(*columns)
+        }
 
     private fun governedArtifact(): DatasetArtifact = DatasetArtifact(
         context = "shop",
@@ -654,8 +663,8 @@ class ClickHouseDatasetWarehouseCancellationTest {
                 SourceColumn("__access_p__records", "Array(Tuple(access String))"),
             )
             executed.none { it.startsWith("DROP VIEW") }.assert().isTrue()
-            // The probe of the view, and the read of its columns.
-            capturedSettings.assert().hasSize(2)
+            // The existence check, the probe of the view, and the read of its columns.
+            capturedSettings.assert().hasSize(3)
             capturedSettings.forEach { settings ->
                 settings.allSettings.mapKeys { it.key.substringAfterLast("clickhouse_setting_") }
                     .assert()

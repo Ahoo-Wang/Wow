@@ -48,6 +48,8 @@ internal object DatasetJsonExtraction {
 
     /** Renders [ref] in [scope], forcing `JSONExtractString` text extraction when [forceText] is true. */
     fun refSql(ref: DatasetExpression.Ref, scope: RelationScope, forceText: Boolean = false): String {
+        val mode = if (forceText) ExtractionMode.TEXT else ExtractionMode.VALUE
+        scope.extractedColumn(ref, mode)?.let { return extractedSql(it, scope) }
         val rel = checkNotNull(scope.relationOf(ref.alias))
         if (rel is Relation.Elements) {
             val container = unnestContainer(rel.unnest, scope)
@@ -73,6 +75,7 @@ internal object DatasetJsonExtraction {
     fun jsonLengthSql(call: DatasetExpression.Call, scope: RelationScope): String? {
         if (call.function != "length" || call.arguments.size != 1) return null
         val ref = call.arguments[0] as? DatasetExpression.Ref ?: return null
+        scope.extractedColumn(ref, ExtractionMode.LENGTH)?.let { return extractedSql(it, scope) }
         val resolved = scope[ref]
         return when (val rel = resolved.relation) {
             is Relation.Elements -> {
@@ -91,6 +94,22 @@ internal object DatasetJsonExtraction {
                 "JSONLength($base, $keys)"
             }
             is Relation.Totals -> null
+        }
+    }
+
+    /**
+     * Reads an extracted leaf column from an expanded source's subquery, preserving exact `LEFT JOIN` defaults for
+     * non-nullable `String` and `UInt64` outputs of `LEFT ARRAY JOIN` (`keepsEmpty`) unnests.
+     */
+    private fun extractedSql(extraction: ProjectedExtraction, scope: RelationScope): String {
+        val projected =
+            "${DatasetCompiler.quote(extraction.rootSourceAlias)}.${DatasetCompiler.quote(extraction.columnName)}"
+        if (!extraction.keepsEmpty || !scope.isLeftJoined(extraction.rootSourceAlias)) return projected
+        return when (extraction.key.mode) {
+            ExtractionMode.LENGTH -> "ifNull($projected, toUInt64(0))"
+            ExtractionMode.TEXT -> "ifNull($projected, '')"
+            ExtractionMode.VALUE ->
+                if (extraction.valueType == DatasetPathTypes.CH_STRING) "ifNull($projected, '')" else projected
         }
     }
 

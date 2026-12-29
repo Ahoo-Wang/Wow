@@ -38,6 +38,7 @@ import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.ClickHouseSql
+import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
@@ -53,10 +54,11 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The datasets' views on a ClickHouse server, over the host's client-v2 [client]: a publication
- * creates its database if it is not there, runs its DDL, queries the view for no row and reads its columns back (a view
- * the server refuses to query, or whose column a dataset cannot serve, such as a map, is dropped again and refused); the
- * end of a retirement drops the views. The account needs `CREATE DATABASE`, `CREATE VIEW`, `DROP VIEW` and `SELECT` on
- * the datasets' database, and `SELECT` on the sources the views read.
+ * creates its database if it is not there, runs its DDL, queries the view for no row and reads its columns back (a new
+ * view the server refuses to query, or whose column a dataset cannot serve, such as a map, is dropped again and
+ * refused, while a view that already existed is left in place); the end of a retirement drops the views. The account
+ * needs `CREATE DATABASE`, `CREATE VIEW`, `DROP VIEW` and `SELECT` on the datasets' database, and `SELECT` on the
+ * sources the views read.
  *
  * Only what the server itself said of a statement is a refusal, a [DatasetWarehouseException] ([describe] gives
  * [Described.Refused] for one). An outage, or an answer cut short, is a [StorageUnavailableException], and any other failure goes on as it
@@ -73,14 +75,15 @@ class ClickHouseDatasetWarehouse(
 
     override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> = warehouseOperation {
         execute("CREATE DATABASE IF NOT EXISTS ${ClickHouseSql.identifier(artifact.database)}")
+        val existed = viewExists(artifact.database, artifact.view)
         execute(artifact.ddl)
-        probe(artifact)
+        probe(artifact, dropOnRefusal = !existed)
         val columns = columns(artifact.database, artifact.view)
         val unserved = columns.filterNot {
             DatasetCompiler.isHiddenAccess(it.name) || ClickHouseDatasetColumns.servable(it.type)
         }
         if (unserved.isNotEmpty()) {
-            dropViews(artifact.database, listOf(artifact.view))
+            if (!existed) dropViews(artifact.database, listOf(artifact.view))
             throw DatasetWarehouseException(
                 "a dataset serves no column of the types of ${unserved.map { "${it.name} ${it.type}" }}.",
             )
@@ -99,10 +102,12 @@ class ClickHouseDatasetWarehouse(
     }
 
     /**
-     * Queries [artifact]'s new view for no row, as a query node will query it: the server stores a view without
-     * planning every query of it. A view it refuses then is dropped, as far as it can be, and the refusal thrown.
+     * Queries [artifact]'s view for no row, as a query node will query it: the server stores a view without planning
+     * every query of it. When [dropOnRefusal] is true (this call created the view), a view it refuses is dropped, as
+     * far as it can be, before the refusal is thrown; an already-existing view is left in place so a refused command
+     * never takes down a served version.
      */
-    private suspend fun probe(artifact: DatasetArtifact) {
+    private suspend fun probe(artifact: DatasetArtifact, dropOnRefusal: Boolean) {
         try {
             plannedColumns(ClickHouseSql.qualified(artifact.database, artifact.view))
         } catch (cancelled: CancellationException) {
@@ -112,9 +117,26 @@ class ClickHouseDatasetWarehouse(
             failed: Exception,
         ) {
             val verdict = translateFailure(failed)
-            if (verdict is DatasetWarehouseException) dropRefused(artifact, verdict)
+            if (dropOnRefusal && verdict is DatasetWarehouseException) dropRefused(artifact, verdict)
             throw verdict
         }
+    }
+
+    /**
+     * Whether [database].[view] already exists before this call runs DDL: returns true when present or hidden
+     * (`ACCESS_DENIED`), failing safe so a refused probe never drops a view this call did not create.
+     */
+    private suspend fun viewExists(database: String, view: String): Boolean {
+        val settings = ClickHouseMetadata.querySettings(
+            ClickHouseFormat.JSONEachRow,
+            ClickHouseCatalogProtocol.READ_SETTINGS + ClickHouseJsonRows.SETTINGS,
+        )
+        val lookup = ClickHouseMetadata.existence {
+            queryRows(ClickHouseMetadata.existsTableSql(database, view), emptyMap(), settings) { body ->
+                ClickHouseMetadata.decodeExists(ClickHouseJsonRows.objects(body).toList())
+            }
+        }
+        return lookup != ObjectLookup.Absent
     }
 
     private suspend fun dropRefused(artifact: DatasetArtifact, refused: DatasetWarehouseException) {

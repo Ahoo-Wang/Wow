@@ -114,7 +114,8 @@ internal class DatasetRecompiler(
         val columns = try {
             DatasetKeys.createRecompiledView(artifact, warehouse)
         } catch (failed: DatasetWarehouseException) {
-            val problem = "The view ${artifact.database}.${artifact.view}: ${failed.message}"
+            val reason = failed.message?.replace(QUERY_ID_SUFFIX, "")?.trim().orEmpty()
+            val problem = "The view ${artifact.database}.${artifact.view}: $reason"
             return needsRevision(listOf(problem), exposure)
         }
         return Recompilation.Published(
@@ -192,5 +193,8 @@ internal class DatasetRecompiler(
 
     private companion object {
         val logger = KotlinLogging.logger {}
+
+        /** ClickHouse client-v2 appends `(queryId= <uuid>)` to server errors; strip it so identical causes deduplicate. */
+        val QUERY_ID_SUFFIX = Regex("""\s*\((?:queryId|query_id)=\s*[^)]+\)""")
     }
 }

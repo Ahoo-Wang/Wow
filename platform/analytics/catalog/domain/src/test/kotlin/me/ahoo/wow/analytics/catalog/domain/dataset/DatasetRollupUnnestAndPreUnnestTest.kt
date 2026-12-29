@@ -323,20 +323,28 @@ class DatasetRollupUnnestAndPreUnnestTest {
         val sql = compiled.artifact.select
         val kept = "`cr`.`tenant_id` AS `tenant_id`, `cr`.`access` AS `access`, `cr`.`access_region` AS `access_region`"
         sql.assert()
-            .contains("\nLEFT ARRAY JOIN JSONExtractArrayRaw(`inv`.`state`, 'items') AS `item`\n")
             .contains(
-                "\nGLOBAL LEFT JOIN (SELECT $kept, `cr`.`__unnest_bline` AS `__unnest_bline`, `btag` AS `__unnest_btag` " +
-                    "FROM (SELECT $kept, `bline` AS `__unnest_bline` " +
+                "\nFROM (SELECT `inv`.`tenant_id` AS `tenant_id`, `inv`.`aggregate_id` AS `aggregate_id`, " +
+                    "JSONExtractString(`item`, 'id') AS `__unnest_v_0` " +
+                    "FROM (SELECT `tenant_id`, `aggregate_id`, `state` FROM `analytics`.`billing__invoice__state` FINAL) AS `inv` " +
+                    "LEFT ARRAY JOIN JSONExtractArrayRaw(`inv`.`state`, 'items') AS `item`) AS `inv`\n",
+            )
+            .contains(
+                "\nGLOBAL LEFT JOIN (SELECT $kept, `cr`.`__unnest_v_0` AS `__unnest_v_0`, " +
+                    "`cr`.`__unnest_v_2` AS `__unnest_v_2`, JSONExtractString(`btag`, 'code') AS `__unnest_v_1` " +
+                    "FROM (SELECT $kept, `bline` AS `__unnest_bline`, " +
+                    "toDecimal256OrNull(JSONExtractString(`bline`, 'amount'), 38) AS `__unnest_v_0`, " +
+                    "JSONExtractString(`bline`, 'id') AS `__unnest_v_2` " +
                     "FROM (SELECT $kept, `batch` AS `__unnest_batch` " +
                     "FROM (SELECT `tenant_id`, `state`, `access`, `access_region` FROM `analytics`.`billing__credit__state` FINAL) AS `cr` " +
                     "ARRAY JOIN JSONExtractArrayRaw(`cr`.`state`, 'batches') AS `batch`) AS `cr` " +
                     "ARRAY JOIN JSONExtractArrayRaw(`cr`.`__unnest_batch`, 'lines') AS `bline`) AS `cr` " +
                     "LEFT ARRAY JOIN JSONExtractArrayRaw(`cr`.`__unnest_bline`, 'tags') AS `btag`) AS `cr` " +
                     "ON `inv`.`tenant_id` = `cr`.`tenant_id` AND " +
-                    "nullIf(JSONExtractString(`item`, 'id'), '') = nullIf(JSONExtractString(`cr`.`__unnest_bline`, 'id'), '')",
+                    "nullIf(`inv`.`__unnest_v_0`, '') = nullIf(`cr`.`__unnest_v_2`, '')",
             )
-            .contains("toDecimal256OrNull(JSONExtractString(`cr`.`__unnest_bline`, 'amount'), 38) AS `line_amount`")
-            .contains("JSONExtractString(ifNull(`cr`.`__unnest_btag`, ''), 'code') AS `tag_code`")
+            .contains("    `cr`.`__unnest_v_0` AS `line_amount`")
+            .contains("    ifNull(`cr`.`__unnest_v_1`, '') AS `tag_code`")
         maxArrayJoinsPerSelect(sql).assert().describedAs(sql).isEqualTo(1)
         sql.lines().count { it.startsWith("FROM ") }.assert().isEqualTo(1)
     }

@@ -88,20 +88,20 @@ class DatasetNestedUnnestIntegrationTest {
         execute(
             """
             INSERT INTO $DATABASE.billing__credit__state VALUES
-            ('t1', 'cr-1', 1, '{"batches":[{"id":"b0","lines":[{"id":"inv-1","amount":7,"subItems":[]}]}]}', '{}', 'north')
+            ('t1', 'cr-1', 1, '{"kind":"STALE","batches":[{"id":"b0","lines":[{"id":"inv-1","amount":7,"subItems":[]}]}]}', '{}', 'north')
             """.trimIndent(),
         )
         execute(
             """
             INSERT INTO $DATABASE.billing__credit__state VALUES
-            ('t1', 'cr-1', 2, '{"batches":[
+            ('t1', 'cr-1', 2, '{"kind":"REFUND","batches":[
                 {"id":"b1","lines":[
                     {"id":"inv-1","amount":15,"subItems":[{"code":"s1"},{"code":"s2"}]},
                     {"id":"inv-2","amount":22,"subItems":[]}]},
                 {"id":"b2","lines":[]},
                 {"id":"b3","lines":[{"id":"inv-1","amount":5,"subItems":[{"code":"s3"}]}]}]}', '{}', 'east'),
-            ('t1', 'cr-2', 1, '{"batches":[]}', '{}', 'east'),
-            ('t2', 'cr-3', 1, '{"batches":[{"id":"b4","lines":[{"id":"inv-1","amount":90,"subItems":[{"code":"s4"}]}]}]}', '{}', 'west')
+            ('t1', 'cr-2', 1, '{"kind":"EMPTY","batches":[]}', '{}', 'east'),
+            ('t2', 'cr-3', 1, '{"kind":"REFUND","batches":[{"id":"b4","lines":[{"id":"inv-1","amount":90,"subItems":[{"code":"s4"}]}]}]}', '{}', 'west')
             """.trimIndent(),
         )
     }
@@ -231,10 +231,12 @@ class DatasetNestedUnnestIntegrationTest {
     }
 
     @Test
-    fun `chained unnests a join keys on leave a row without a match null under either analyzer`() {
+    fun `chained unnests a join keys on leave a row without a match null and drop raw containers under either analyzer`() {
         val definition = invoices(
+            DatasetColumn("credit_kind", from = "cr.state.kind"),
             DatasetColumn("batch_id", from = "batch.id"),
-            DatasetColumn("amount", from = "bline.amount")
+            DatasetColumn("batch_lines", expression = "length(batch.lines)"),
+            DatasetColumn("amount", from = "bline.amount"),
         ).let {
             it.copy(
                 sources = it.sources + DatasetSource("cr", CREDIT_ID),
@@ -243,47 +245,86 @@ class DatasetNestedUnnestIntegrationTest {
             )
         }
         val artifact = publish("invoice_lines", definition)
+        val joinProjection = artifact.select.lines().first { it.startsWith("GLOBAL LEFT JOIN ") }
+            .substringAfter("GLOBAL LEFT JOIN (SELECT ").substringBefore(" FROM ")
+        joinProjection.assert()
+            .doesNotContain("`state`")
+            .doesNotContain("`__unnest_batch`")
+            .doesNotContain("`__unnest_bline`")
         analyzers.forEach { (analyzer, client) ->
-            client.rowsOf(artifact, "tenant_id", "invoice_id", "batch_id", "amount", "__access_cr_region")
+            client.rowsOf(
+                artifact,
+                "tenant_id",
+                "invoice_id",
+                "credit_kind",
+                "batch_id",
+                "batch_lines",
+                "amount",
+                "__access_cr_region",
+            )
                 .assert().describedAs(analyzer).containsExactlyInAnyOrder(
-                    "t1/inv-1/b1/15/east",
-                    "t1/inv-1/b3/5/east",
-                    "t1/inv-2/b1/22/east",
-                    "t1/inv-3/-/-/-",
-                    "t2/inv-1/b4/90/west",
+                    "t1/inv-1/REFUND/b1/2/15/east",
+                    "t1/inv-1/REFUND/b3/1/5/east",
+                    "t1/inv-2/REFUND/b1/2/22/east",
+                    "t1/inv-3/-/-/-/-/-",
+                    "t2/inv-1/REFUND/b4/1/90/west",
                 )
         }
     }
 
     /**
-     * The row of i3, whose credit has no batch, stays whatever the join's kind. Read by the server's own analyzer alone:
-     * the join keys on an element of the view's own `ARRAY JOIN`, which is no matter of how many a `SELECT` has.
+     * Both subject and joined unnests expand in subqueries, projecting extracted scalars (dropping raw `state` and raw
+     * elements) so the view runs under either analyzer and keeps matched empty-array rows as well as unmatched LEFT rows.
      */
     @Test
-    fun `an unnest of a joined source beside one of the subject keeps each row the join matched`() {
-        val matched = listOf("t1/inv-1/i1/b1", "t1/inv-1/i1/b2", "t1/inv-1/i1/b3", "t1/inv-2/i3/", "t2/inv-1/i4/b4")
+    fun `an unnest of a joined source beside one of the subject keeps each row the join matched under either analyzer`() {
+        val matched = listOf(
+            "t1/inv-1/i1/REFUND/3/b1/2",
+            "t1/inv-1/i1/REFUND/3/b2/0",
+            "t1/inv-1/i1/REFUND/3/b3/1",
+            "t1/inv-2/i3/EMPTY/0//0",
+            "t2/inv-1/i4/REFUND/1/b4/1",
+        )
         val expected = mapOf(
             DatasetJoinKind.INNER to matched,
-            DatasetJoinKind.LEFT to matched + listOf("t1/inv-1/i2/", "t1/inv-3//"),
+            DatasetJoinKind.LEFT to matched + listOf("t1/inv-1/i2/-/-//0", "t1/inv-3//-/-//0"),
         )
         expected.forEach { (kind, rows) ->
             val definition = invoices(
                 DatasetColumn("item_id", from = "item.id"),
-                DatasetColumn("batch_id", from = "batch.id")
+                DatasetColumn("credit_kind", from = "cr.state.kind"),
+                DatasetColumn("batch_count", expression = "length(cr.state.batches)"),
+                DatasetColumn("batch_id", from = "batch.id"),
+                DatasetColumn("line_count", expression = "length(batch.lines)"),
             ).let {
                 it.copy(
                     sources = it.sources + DatasetSource("cr", CREDIT_ID),
                     unnests = listOf(
                         DatasetUnnest("item", "inv.state.items"),
-                        DatasetUnnest("batch", "cr.state.batches")
+                        DatasetUnnest("batch", "cr.state.batches"),
                     ),
                     joins = listOf(creditJoin(kind, "item.creditId", "cr.aggregate_id")),
                 )
             }
-            val artifact = compile("item_batches_$kind", definition)
-            runBlocking { ClickHouseDatasetWarehouse(client).create(artifact) }
-            client.rowsOf(artifact, "tenant_id", "invoice_id", "item_id", "batch_id")
-                .assert().describedAs(kind.name).containsExactlyInAnyOrderElementsOf(rows)
+            val artifact = publish("item_batches_$kind", definition)
+            val joinProjection = artifact.select.lines().first { it.startsWith("GLOBAL $kind JOIN ") }
+                .substringAfter("GLOBAL $kind JOIN (SELECT ").substringBefore(" FROM ")
+            joinProjection.assert()
+                .doesNotContain("AS `state`")
+                .doesNotContain("AS `__unnest_batch`")
+            analyzers.forEach { (analyzer, client) ->
+                client.rowsOf(
+                    artifact,
+                    "tenant_id",
+                    "invoice_id",
+                    "item_id",
+                    "credit_kind",
+                    "batch_count",
+                    "batch_id",
+                    "line_count",
+                )
+                    .assert().describedAs("${kind.name} / $analyzer").containsExactlyInAnyOrderElementsOf(rows)
+            }
         }
     }
 
@@ -388,6 +429,7 @@ class DatasetNestedUnnestIntegrationTest {
             CREDIT_ID to wowState(
                 "credit",
                 listOf(
+                    SourcePathType("state.kind", SourcePathType.SCALAR, "string", arrayDepth = 0),
                     SourcePathType("state.batches", SourcePathType.ARRAY, arrayDepth = 0),
                     SourcePathType("state.batches.id", SourcePathType.SCALAR, "string", arrayDepth = 1),
                     SourcePathType("state.batches.lines", SourcePathType.ARRAY, arrayDepth = 1),
